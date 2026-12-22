@@ -51,6 +51,17 @@ Run the checks any time with:
 npm test
 ```
 
+### Try it without signing in
+
+```bash
+npm run test-mode
+```
+
+Open `http://localhost:8790`. The app is already signed in as a made-up owner with three simulated
+projects, and an amber bar marks every screen as test mode. It is for trying and developing the
+app only: it answers on this computer alone, cannot use live hardware, never reads or changes
+`data/`, and deletes everything when you press Ctrl+C. The normal start always asks for the full sign-in.
+
 ## What you get
 
 | | |
@@ -251,7 +262,7 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
 public/      index.html, css/, js/ (dom, api, app, catalog, twin3d, twin2d, widgets, qr, views/)
 hardware/    eg_node.py (reference node client), README.md (protocol)
-tools/       mcp-bridge.js (stdio bridge for Claude Desktop)
+tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed-in demo on throwaway data)
 test/        smoke.test.js (end-to-end security and behaviour checks)
 ```
 
