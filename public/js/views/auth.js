@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Signed-out screens: first-run setup, sign in, and waiting for device approval.
+import { h, s, clear, icon, logo, field, copyText } from '../dom.js';
+import { api } from '../api.js';
+import { TAGLINE } from '../catalog.js';
+import { qrMatrix, qrPath } from '../qr.js';
+
+/** The enrolment link as a scannable code. Drawn locally: nothing is fetched and nothing leaves the page. */
+function qrFigure(text) {
+  try {
+    const q = qrMatrix(text), side = q.size + 8; // four light modules of quiet zone on every side
+    return h('figure.qr',
+      s('svg', { viewBox: `0 0 ${side} ${side}`, role: 'img', 'aria-label': 'QR code for your authenticator app', 'shape-rendering': 'crispEdges' },
+        s('rect', { width: side, height: side, fill: '#ffffff' }),
+        s('path', { d: qrPath(q), fill: '#000000' })),
+      h('figcaption', 'Scan with your authenticator app'));
+  } catch {
+    return null; // the key below still works
+  }
+}
+
+function orbit() {
+  const ring = (rx, ry, rot, color, cls) => s('g', { class: cls }, s('ellipse', { cx: 280, cy: 280, rx, ry, fill: 'none', stroke: color, 'stroke-width': 1, transform: `rotate(${rot} 280 280)` }),
+    s('circle', { cx: 280 + rx, cy: 280, r: 4, fill: color, transform: `rotate(${rot} 280 280)` }));
+  return s('svg', { class: 'orbit', viewBox: '0 0 560 560', 'aria-hidden': 'true' },
+    ring(250, 96, -24, '#36c5d6', 'spin'), ring(190, 70, 18, '#3ddc97', 'spin rev'), ring(120, 44, -8, '#f2b84b', 'spin'),
+    s('path', { d: 'M280 214c34 28 48 54 48 76a48 48 0 0 1-96 0c0-22 14-48 48-76z', fill: '#3ddc97', opacity: 0.9 }),
+    s('path', { d: 'M280 262v76', stroke: '#070b0a', 'stroke-width': 5, 'stroke-linecap': 'round' }));
+}
+
+function hero() {
+  return h('section.gate-hero',
+    orbit(),
+    h('div.brand', logo(30), h('span', 'Enriched Gravity')),
+    h('div',
+      h('h1', 'Grow more.', h('br'), h('span', 'Run on less.')),
+      h('p.tagline', TAGLINE)),
+    h('div.gate-points',
+      h('div', h('b', 'Yours alone'), 'One owner, approved devices only. Nothing is hosted for anyone else.'),
+      h('div', h('b', 'Open and repairable'), 'Free software, open hardware, standard parts you can fix.'),
+      h('div', h('b', 'Simulate, then build'), 'A live digital twin before you buy a single fitting.')));
+}
+
+const input = (attrs) => h('input.input', attrs);
+
+function setupPanel(done) {
+  const panel = h('div');
+  const err = h('p.error', { role: 'alert' });
+  let setupToken = '';
+  const steps = (n) => h('div.steps', [1, 2, 3].map((i) => h('i', { class: i <= n ? 'on' : '' })));
+  const run = (btn, fn) => async (e) => {
+    e.preventDefault();
+    err.textContent = '';
+    btn.disabled = true;
+    try {
+      await fn();
+    } catch (ex) {
+      err.textContent = ex.message;
+    }
+    btn.disabled = false;
+  };
+
+  function step1() {
+    const token = input({ autocomplete: 'off', spellcheck: 'false', required: true, placeholder: 'XXXXX-XXXXX-XXXXX-XXXXX' });
+    const user = input({ autocomplete: 'username', required: true, minlength: 3, maxlength: 40 });
+    const pw = input({ type: 'password', autocomplete: 'new-password', required: true, minlength: 12 });
+    const pw2 = input({ type: 'password', autocomplete: 'new-password', required: true });
+    const btn = h('button.btn.primary.block', { type: 'submit' }, 'Continue');
+    clear(panel).append(h('span.eyebrow', 'First-run setup · 1 of 3'), h('h2.mt', 'Claim this instance'), steps(1),
+      h('form.col.gap-lg', { on: { submit: run(btn, async () => {
+        if (pw.value !== pw2.value) throw new Error('The two passwords do not match.');
+        setupToken = token.value.trim();
+        const r = await api.post('/api/setup/begin', { setupToken, username: user.value.trim(), password: pw.value });
+        step2(r, user.value.trim());
+      }) } },
+        field('Setup token', token, 'Proves you control the server. Copy it from data/setup-token.txt (also printed in the server console).'),
+        field('Username', user),
+        field('Password', pw, 'At least 12 characters. A long passphrase works well.'),
+        field('Repeat password', pw2),
+        err, btn),
+      h('p.hint.mt', 'There is exactly one account. Once it exists, setup closes permanently.'));
+    token.focus();
+  }
+
+  function step2(r) {
+    const code = h('input.input.code', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, required: true, placeholder: '000000' });
+    const name = input({ maxlength: 60, placeholder: 'e.g. Workshop laptop' });
+    const btn = h('button.btn.primary.block', { type: 'submit' }, 'Verify and finish');
+    const grouped = r.totpSecret.match(/.{1,4}/g).join(' ');
+    clear(panel).append(h('span.eyebrow', 'First-run setup · 2 of 3'), h('h2.mt', 'Add your authenticator'), steps(2),
+      h('form.col.gap-lg', { on: { submit: run(btn, async () => {
+        const out = await api.post('/api/setup/complete', { setupToken, code: code.value.trim(), deviceName: name.value });
+        step3(out.recoveryCodes);
+      }) } },
+        h('p.muted', 'Sign-in always needs a 6-digit code from an authenticator app (any TOTP app works, including free and open-source ones). Scan the code with the app, or add the key by hand.'),
+        h('div.enrol',
+          qrFigure(r.otpauth),
+          h('div.col',
+            h('span.eyebrow', 'Or enter this key'),
+            h('div.secret', grouped),
+            h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: () => copyText(r.totpSecret, 'Key copied') } }, icon('copy', 14), 'Copy key'),
+              h('a.btn.sm', { href: r.otpauth }, icon('device', 14), 'Open in authenticator app')),
+            h('p.hint', 'This key was generated at random for this setup and is drawn here in your browser. Treat the code like a password: anyone who scans it can produce your sign-in codes.'))),
+        field('Current 6-digit code', code),
+        field('Name this device', name, 'This browser becomes your first trusted device.'),
+        err, btn));
+    code.focus();
+  }
+
+  function step3(codes) {
+    const ack = h('input', { type: 'checkbox' });
+    const btn = h('button.btn.primary.block', { type: 'button', disabled: true, on: { click: done } }, 'Open my dashboard');
+    ack.addEventListener('change', () => (btn.disabled = !ack.checked));
+    clear(panel).append(h('span.eyebrow', 'First-run setup · 3 of 3'), h('h2.mt', 'Save your recovery codes'), steps(3),
+      h('div.col.gap-lg',
+        h('p.muted', 'Each code works once, in place of the authenticator code, and also approves the device you use it on. They are shown only now. Store them offline.'),
+        h('div.codes', codes.map((c) => h('span', c))),
+        h('button.btn.sm', { type: 'button', on: { click: () => copyText(codes.join('\n'), 'Recovery codes copied') } }, icon('copy', 14), 'Copy all'),
+        h('label.check', ack, h('span', 'I have stored these codes somewhere safe.')),
+        btn));
+  }
+
+  step1();
+  return panel;
+}
+
+function pendingPanel(info, done) {
+  const status = h('p.muted.small', 'Waiting for approval…');
+  const timer = setInterval(async () => {
+    try {
+      const r = await api.get('/api/auth/device-status');
+      if (r.status === 'trusted') {
+        clearInterval(timer);
+        await api.post('/api/auth/continue');
+        done();
+      } else if (r.status !== 'pending') {
+        clearInterval(timer);
+        status.textContent = 'This request expired or was declined. Reload to sign in again.';
+      }
+    } catch {
+      /* keep waiting */
+    }
+  }, 3000);
+  return h('div.col.gap-lg',
+    h('span.eyebrow', 'New device'), h('h2', 'Approve this device'),
+    h('p.muted', 'Your password and code were correct, but this device is not on your trusted list yet. On a device that is already signed in, open Security → Devices and enter this code:'),
+    h('div.bigcode', info.approvalCode),
+    status,
+    h('p.hint', 'No trusted device at hand? Reload and sign in with a recovery code instead of the authenticator code: that approves this device directly.'));
+}
+
+function loginPanel(done) {
+  const panel = h('div');
+  const err = h('p.error', { role: 'alert' });
+  const user = input({ autocomplete: 'username', required: true, maxlength: 80 });
+  const pw = input({ type: 'password', autocomplete: 'current-password', required: true, maxlength: 256 });
+  const code = h('input.input', { autocomplete: 'one-time-code', required: true, maxlength: 20, placeholder: '6-digit code or recovery code' });
+  const name = input({ maxlength: 60, placeholder: 'Only needed on a new device' });
+  const btn = h('button.btn.primary.block', { type: 'submit' }, icon('lock', 16), 'Sign in');
+  const submit = async (e) => {
+    e.preventDefault();
+    err.textContent = '';
+    btn.disabled = true;
+    try {
+      const r = await api.post('/api/auth/login', { username: user.value, password: pw.value, code: code.value, deviceName: name.value });
+      if (r.status === 'device_pending') clear(panel).append(pendingPanel(r, done));
+      else return done();
+    } catch (ex) {
+      err.textContent = ex.message;
+      code.value = '';
+    }
+    btn.disabled = false;
+  };
+  panel.append(h('span.eyebrow', 'Private instance'), h('h2.mt', 'Sign in'),
+    h('form.col.gap-lg.mt-lg', { on: { submit } },
+      field('Username', user), field('Password', pw), field('Authenticator code', code), field('Device name (optional)', name), err, btn),
+    h('p.hint.mt', 'Only the owner of this instance can sign in, and only from devices the owner has approved.'));
+  setTimeout(() => user.focus());
+  return panel;
+}
+
+export function gateView(state, done) {
+  const body = state.setupRequired ? setupPanel(done) : state.pendingDevice ? pendingPanel(state.pendingDevice, done) : loginPanel(done);
+  return h('div.gate', hero(), h('section.gate-panel', h('div', body)));
+}

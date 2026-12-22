@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Configuration. Everything is read from the environment once, at start-up.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const env = process.env;
+const root = path.resolve(import.meta.dirname, '..');
+const port = Number(env.EG_PORT) || 8787;
+const origin = (env.EG_ORIGIN || `http://localhost:${port}`).replace(/\/+$/, '');
+
+let originUrl;
+try {
+  originUrl = new URL(origin);
+} catch {
+  fatal(`EG_ORIGIN is not a valid URL: ${origin}`);
+}
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+const loopback = LOOPBACK.has(originUrl.hostname);
+const secure = originUrl.protocol === 'https:';
+
+// Machinery must never be driven over a connection that can be read or altered
+// on the way. Plain HTTP is accepted for loopback development only.
+if (!secure && !loopback) {
+  fatal(
+    `Refusing to start: EG_ORIGIN (${origin}) is plain HTTP on a non-loopback host.\n` +
+      'Put the app behind HTTPS (EG_TLS_CERT/EG_TLS_KEY, or a TLS reverse proxy) and set EG_ORIGIN to the https:// address.',
+  );
+}
+
+const allowedOrigins = new Set([origin]);
+const allowedHosts = new Set([originUrl.host]);
+if (loopback) {
+  const p = originUrl.port ? `:${originUrl.port}` : '';
+  for (const h of LOOPBACK) {
+    allowedOrigins.add(`${originUrl.protocol}//${h}${p}`);
+    allowedHosts.add(`${h}${p}`);
+  }
+}
+
+const dataDir = path.resolve(env.EG_DATA_DIR || path.join(root, 'data'));
+fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+try {
+  fs.chmodSync(dataDir, 0o700);
+} catch {
+  /* best effort on filesystems without POSIX modes */
+}
+
+function loadMasterKey() {
+  if (env.EG_MASTER_KEY) {
+    const k = Buffer.from(env.EG_MASTER_KEY, 'hex');
+    if (k.length !== 32) fatal('EG_MASTER_KEY must be 64 hex characters (32 bytes).');
+    return k;
+  }
+  const file = path.join(dataDir, 'master.key');
+  if (fs.existsSync(file)) {
+    const k = Buffer.from(fs.readFileSync(file, 'utf8').trim(), 'hex');
+    if (k.length !== 32) fatal(`${file} is corrupt (expected 32 bytes of hex).`);
+    return k;
+  }
+  const k = crypto.randomBytes(32);
+  fs.writeFileSync(file, k.toString('hex') + '\n', { mode: 0o600 });
+  return k;
+}
+
+function fatal(msg) {
+  console.error(`\n[enriched-gravity] ${msg}\n`);
+  process.exit(1);
+}
+
+export const cfg = Object.freeze({
+  version: '0.1.0',
+  root,
+  publicDir: path.join(root, 'public'),
+  dataDir,
+  port,
+  host: env.EG_HOST || '127.0.0.1',
+  origin,
+  secure,
+  loopback,
+  allowedOrigins,
+  allowedHosts,
+  tlsCert: env.EG_TLS_CERT || null,
+  tlsKey: env.EG_TLS_KEY || null,
+  // Set only when a reverse proxy you control sits directly in front of the app.
+  trustProxy: env.EG_TRUST_PROXY === '1',
+  // "__Host-" cookies are bound to this exact host, need Secure and cannot be
+  // set by a sibling subdomain. Browsers only honour the prefix over HTTPS.
+  cookie: Object.freeze({
+    session: secure ? '__Host-eg_s' : 'eg_s',
+    device: secure ? '__Host-eg_d' : 'eg_d',
+  }),
+  sessionIdleMs: (Number(env.EG_SESSION_IDLE_MIN) || 480) * 60_000,
+  sessionMaxMs: (Number(env.EG_SESSION_MAX_DAYS) || 14) * 86_400_000,
+  // How long a fresh authenticator code keeps sensitive actions unlocked (1-60 minutes).
+  sudoMs: Math.min(60, Math.max(1, Number(env.EG_STEPUP_MIN) || 10)) * 60_000,
+  scryptN: Number(env.EG_SCRYPT_N) || 1 << 17,
+});
+
+export const masterKey = loadMasterKey();

@@ -1,0 +1,684 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// 3D digital twin. A small, dependency-free WebGL renderer that draws a validated
+// scene description (see server/schema.js) from built-in procedural parts.
+// The scene is data: nothing in it is executed, and all text goes through textContent.
+import { h } from './dom.js';
+
+const DEG = Math.PI / 180;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+/* ---------- tiny linear algebra (3x3 row-major, 4x4 column-major) ---------- */
+const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+const rx = (a) => { const c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, c, -s, 0, s, c]; };
+const ry = (a) => { const c = Math.cos(a), s = Math.sin(a); return [c, 0, s, 0, 1, 0, -s, 0, c]; };
+const rz = (a) => { const c = Math.cos(a), s = Math.sin(a); return [c, -s, 0, s, c, 0, 0, 0, 1]; };
+function mul3(a, b) {
+  const o = new Array(9);
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) o[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
+  return o;
+}
+const app3 = (m, v) => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]];
+const appT3 = (m, v) => [m[0] * v[0] + m[3] * v[1] + m[6] * v[2], m[1] * v[0] + m[4] * v[1] + m[7] * v[2], m[2] * v[0] + m[5] * v[1] + m[8] * v[2]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const scale = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const len = (a) => Math.hypot(a[0], a[1], a[2]);
+const norm = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+/** Rotation whose local Y axis points along dir (for pipe segments). */
+function alongY(dir) {
+  const y = norm(dir);
+  const ref = Math.abs(y[1]) > 0.99 ? [1, 0, 0] : [0, 1, 0];
+  const x = norm(cross(ref, y));
+  const z = cross(x, y);
+  return [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]];
+}
+function mul4(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+  return o;
+}
+function perspective(fovy, aspect, near, far) {
+  const f = 1 / Math.tan(fovy / 2);
+  const o = new Float32Array(16);
+  o[0] = f / aspect; o[5] = f; o[10] = (far + near) / (near - far); o[11] = -1; o[14] = (2 * far * near) / (near - far);
+  return o;
+}
+function lookAt(eye, target) {
+  const f = norm(sub(target, eye));
+  const r = norm(cross(f, [0, 1, 0]));
+  const u = cross(r, f);
+  const o = new Float32Array(16);
+  o[0] = r[0]; o[4] = r[1]; o[8] = r[2]; o[12] = -dot(r, eye);
+  o[1] = u[0]; o[5] = u[1]; o[9] = u[2]; o[13] = -dot(u, eye);
+  o[2] = -f[0]; o[6] = -f[1]; o[10] = -f[2]; o[14] = dot(f, eye);
+  o[15] = 1;
+  return { m: o, f, r, u };
+}
+
+/* ---------- unit geometry ---------- */
+function boxGeo() {
+  const v = [], idx = [];
+  for (let a = 0; a < 3; a++) for (const sgn of [1, -1]) {
+    const n = [0, 0, 0], u = [0, 0, 0], w = [0, 0, 0];
+    n[a] = sgn; u[(a + 1) % 3] = 1; w[(a + 2) % 3] = 1;
+    const base = v.length / 6;
+    for (const [su, sw] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) v.push(n[0] * 0.5 + u[0] * su * 0.5 + w[0] * sw * 0.5, n[1] * 0.5 + u[1] * su * 0.5 + w[1] * sw * 0.5, n[2] * 0.5 + u[2] * su * 0.5 + w[2] * sw * 0.5, ...n);
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  return { v, idx };
+}
+function cylGeo(seg = 28) {
+  const v = [], idx = [];
+  for (let i = 0; i <= seg; i++) {
+    const a = (i / seg) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+    v.push(c * 0.5, -0.5, s * 0.5, c, 0, s, c * 0.5, 0.5, s * 0.5, c, 0, s);
+    if (i < seg) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+  }
+  for (const y of [-0.5, 0.5]) {
+    const centre = v.length / 6;
+    v.push(0, y, 0, 0, y * 2, 0);
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      v.push(Math.cos(a) * 0.5, y, Math.sin(a) * 0.5, 0, y * 2, 0);
+      if (i < seg) idx.push(centre, centre + 1 + i, centre + 2 + i);
+    }
+  }
+  return { v, idx };
+}
+function sphereGeo(lat = 12, lon = 20) {
+  const v = [], idx = [];
+  for (let i = 0; i <= lat; i++) {
+    const t = (i / lat) * Math.PI;
+    for (let j = 0; j <= lon; j++) {
+      const p = (j / lon) * Math.PI * 2;
+      const n = [Math.sin(t) * Math.cos(p), Math.cos(t), Math.sin(t) * Math.sin(p)];
+      v.push(n[0] * 0.5, n[1] * 0.5, n[2] * 0.5, ...n);
+      if (i < lat && j < lon) {
+        const a = i * (lon + 1) + j, b = a + lon + 1;
+        idx.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    }
+  }
+  return { v, idx };
+}
+const EDGES = (() => {
+  const c = [];
+  for (let i = 0; i < 8; i++) c.push([(i & 1) - 0.5, ((i >> 1) & 1) - 0.5, ((i >> 2) & 1) - 0.5]);
+  const out = [];
+  for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) out.push(...c[i], ...c[i | bit]);
+  return out;
+})();
+
+const VS = `
+attribute vec3 aPos; attribute vec3 aNor;
+uniform mat4 uVP; uniform mat4 uM; uniform mat3 uN;
+varying vec3 vN; varying vec3 vW;
+void main() { vec4 w = uM * vec4(aPos, 1.0); vW = w.xyz; vN = uN * aNor; gl_Position = uVP * w; }`;
+const FS = `
+precision mediump float;
+uniform vec4 uColor; uniform float uEmit; uniform vec3 uEye; uniform vec3 uFog; uniform vec2 uFogRange;
+varying vec3 vN; varying vec3 vW;
+void main() {
+  vec3 n = normalize(vN);
+  vec3 view = normalize(uEye - vW);
+  if (dot(n, view) < 0.0) n = -n;
+  float key = max(dot(n, normalize(vec3(0.45, 0.8, 0.35))), 0.0);
+  float fill = max(dot(n, normalize(vec3(-0.6, 0.25, -0.5))), 0.0);
+  float sky = 0.5 + 0.5 * n.y;
+  vec3 lit = uColor.rgb * (0.22 + 0.26 * sky + 0.72 * key + 0.16 * fill);
+  float rim = pow(1.0 - max(dot(n, view), 0.0), 3.0);
+  lit += rim * vec3(0.10, 0.30, 0.24);
+  vec3 col = mix(lit, uColor.rgb, uEmit);
+  float fog = smoothstep(uFogRange.x, uFogRange.y, length(uEye - vW));
+  gl_FragColor = vec4(mix(col, uFog, fog * (1.0 - uEmit * 0.6)), uColor.a);
+}`;
+const LVS = 'attribute vec3 aPos; uniform mat4 uVP; uniform mat4 uM; void main() { gl_Position = uVP * uM * vec4(aPos, 1.0); }';
+const LFS = 'precision mediump float; uniform vec4 uColor; void main() { gl_FragColor = uColor; }';
+
+/* ---------- colours ---------- */
+const hex = (s) => [parseInt(s.slice(1, 3), 16) / 255, parseInt(s.slice(3, 5), 16) / 255, parseInt(s.slice(5, 7), 16) / 255];
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const C = {
+  body: hex('#5f7d73'), dark: hex('#222d2a'), metal: hex('#8b9a95'), steel: hex('#50645d'), glass: hex('#a8dce4'), water: hex('#2bb3c9'),
+  accent: hex('#3ddc97'), aqua: hex('#36c5d6'), amber: hex('#f2b84b'), danger: hex('#ff6b6b'), leaf: hex('#3fae5a'), soil: hex('#3a2f26'),
+  lamp: hex('#fff0c9'), pv: hex('#10294a'), pvLit: hex('#2f7de0'), pipe: hex('#3d8fa0'), wire: hex('#f2b84b'), duct: hex('#6d7f79'),
+};
+const hash = (i) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+
+/* ---------- procedural parts: each returns pieces in the object's local frame (origin = bottom centre) ---------- */
+const P = (g, p, s, c, extra) => ({ g, p, s, c, ...extra });
+const BUILD = {
+  box: (o, w, hh, d) => [P('box', [0, hh / 2, 0], [w, hh, d], o.c || C.body, { a: o.opacity })],
+  cylinder: (o, w, hh, d) => [P('cyl', [0, hh / 2, 0], [w, hh, d], o.c || C.body, { a: o.opacity })],
+  sphere: (o, w, hh, d) => [P('sph', [0, hh / 2, 0], [w, hh, d], o.c || C.body, { a: o.opacity })],
+  frame(o, w, hh, d) {
+    const t = clamp(Math.min(w, hh, d) * 0.035, 0.012, 0.09), c = o.c || C.metal, out = [];
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) out.push(P('box', [sx * (w - t) / 2, hh / 2, sz * (d - t) / 2], [t, hh, t], c));
+    for (const y of [t / 2, hh - t / 2]) {
+      for (const sz of [-1, 1]) out.push(P('box', [0, y, sz * (d - t) / 2], [w, t, t], c));
+      for (const sx of [-1, 1]) out.push(P('box', [sx * (w - t) / 2, y, 0], [t, t, d], c));
+    }
+    const n = o.props?.shelves || 0;
+    for (let i = 1; i <= n; i++) out.push(P('box', [0, (hh * i) / (n + 1), 0], [w - t, t * 0.5, d - t], C.steel));
+    if (o.opacity) out.push(P('box', [0, hh / 2, 0], [w, hh, d], C.glass, { a: o.opacity }));
+    return out;
+  },
+  tank: (o, w, hh, d, x) => vessel('cyl', o, w, hh, d, x),
+  reservoir: (o, w, hh, d, x) => vessel('box', o, w, hh, d, x),
+  valve(o, w, hh, d, x) {
+    const open = o.bind?.state ? x.frac(o.bind.state) : 0.5, cy = hh * 0.36;
+    return [
+      P('cyl', [0, cy, 0], [hh * 0.5, w, d * 0.8], o.c || C.metal, { r: rz(90 * DEG) }),
+      P('sph', [0, cy, 0], [hh * 0.66, hh * 0.66, d], o.c || C.steel),
+      P('cyl', [0, hh * 0.72, 0], [hh * 0.14, hh * 0.4, hh * 0.14], C.steel),
+      P('box', [0, hh * 0.95, 0], [w * 0.95, hh * 0.1, d * 0.28], mix(C.amber, C.accent, open), { r: ry((1 - open) * 90 * DEG), e: 0.35 }),
+    ];
+  },
+  pump(o, w, hh, d, x) {
+    const on = o.bind?.state ? x.frac(o.bind.state) > 0 : false;
+    return [
+      P('box', [0, hh * 0.08, 0], [w, hh * 0.16, d], C.dark),
+      P('cyl', [-w * 0.14, hh * 0.56, 0], [hh * 0.7, w * 0.62, d * 0.8], o.c || C.steel, { r: rz(90 * DEG) }),
+      P('cyl', [w * 0.3, hh * 0.56, 0], [hh * 0.84, d * 0.6, hh * 0.84], on ? C.accent : C.metal, { r: rx(90 * DEG), e: on ? 0.35 + 0.25 * Math.sin(x.t * 6) : 0 }),
+    ];
+  },
+  grow_tray(o, w, hh, d) {
+    const out = [P('box', [0, hh / 2, 0], [w, hh, d], o.c || C.dark), P('box', [0, hh * 0.97, 0], [w * 0.94, hh * 0.12, d * 0.9], C.soil)];
+    if (o.props?.plants === false) return out;
+    let nx = clamp(Math.round(w / 0.17), 1, 12), nz = clamp(Math.round(d / 0.17), 1, 6);
+    while (nx * nz > 48) nx -= 1;
+    const ps = Math.min(w / nx, d / nz) * 0.8;
+    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+      const k = hash(i * 13 + j * 7 + o.seed), sz = ps * (0.75 + 0.35 * k);
+      out.push(P('sph', [(i + 0.5) * (w / nx) - w / 2, hh + sz * 0.42, (j + 0.5) * (d / nz) - d / 2], [sz, sz * 0.9, sz], mix(C.leaf, C.accent, k * 0.35)));
+    }
+    return out;
+  },
+  grow_light(o, w, hh, d, x) {
+    const I = o.bind?.state ? x.frac(o.bind.state) : 0.7, thr = o.props?.throw ?? 0.35;
+    const out = [P('box', [0, hh / 2, 0], [w, hh, d], C.dark), P('box', [0, hh * 0.08, 0], [w * 0.95, hh * 0.3, d * 0.82], mix(C.steel, o.c || C.lamp, I), { e: I })];
+    if (I > 0.02 && thr > 0) out.push(P('box', [0, -thr / 2, 0], [w * 1.04, thr, d * 1.5], o.c || C.lamp, { a: 0.03 + 0.09 * I, e: 1 }));
+    return out;
+  },
+  solar_panel(o, w, hh, d, x) {
+    const tilt = (o.props?.tilt ?? 20) * DEG, r = rx(-tilt), power = o.bind?.state ? x.frac(o.bind.state) : 0.35;
+    const lift = Math.abs(Math.sin(tilt)) * d / 2 + hh / 2;
+    return [
+      P('box', [0, lift, 0], [w, hh, d], C.metal, { r }),
+      P('box', add([0, lift, 0], app3(r, [0, hh * 0.35, 0])), [w * 0.96, hh * 0.6, d * 0.97], mix(C.pv, C.pvLit, power * 0.75), { r, e: 0.1 + 0.3 * power }),
+    ];
+  },
+  battery(o, w, hh, d, x) {
+    const soc = o.bind?.level ? x.frac(o.bind.level) : 0.7, bar = Math.max(0.01, hh * 0.76 * soc);
+    return [
+      P('box', [0, hh / 2, 0], [w, hh, d], o.c || C.dark),
+      P('cyl', [-w * 0.25, hh * 1.03, 0], [w * 0.12, hh * 0.06, w * 0.12], C.danger),
+      P('cyl', [w * 0.25, hh * 1.03, 0], [w * 0.12, hh * 0.06, w * 0.12], C.metal),
+      P('box', [0, hh / 2, d / 2 + 0.004], [w * 0.46, hh * 0.82, 0.006], [0.03, 0.05, 0.045]),
+      P('box', [0, hh * 0.12 + bar / 2, d / 2 + 0.009], [w * 0.36, bar, 0.006], soc > 0.5 ? C.accent : soc > 0.2 ? C.amber : C.danger, { e: 0.9 }),
+    ];
+  },
+  sensor(o, w, hh, d, x) {
+    const m = Math.max(w, d);
+    return [P('cyl', [0, (hh - m / 2) / 2, 0], [w * 0.36, Math.max(0.002, hh - m / 2), d * 0.36], C.steel), P('sph', [0, hh - m / 2, 0], [m, m, m], o.c || C.aqua, { e: 0.55 + 0.3 * Math.sin(x.t * 2 + o.seed) })];
+  },
+  controller(o, w, hh, d, x) {
+    const led = Math.min(w, hh, d) * 0.16;
+    return [P('box', [0, hh / 2, 0], [w, hh, d], o.c || C.dark), P('box', [0, hh / 2, d / 2 + 0.002], [w * 0.8, hh * 0.8, 0.004], C.steel),
+      P('sph', [w * 0.28, hh * 0.78, d / 2 + 0.006], [led, led, led], x.live ? C.accent : C.amber, { e: x.live ? 0.6 + 0.4 * Math.sin(x.t * 3 + o.seed) : 0.5 })];
+  },
+  fan(o, w, hh, d, x) {
+    const on = o.bind?.state ? x.frac(o.bind.state) > 0 : true, th = on ? x.t * 9 : o.seed, q = rx(90 * DEG);
+    const out = [P('cyl', [0, hh / 2, 0], [w, d, hh], o.c || C.steel, { r: q, a: 0.3 }), P('cyl', [0, hh / 2, 0], [w * 0.24, d * 1.1, hh * 0.24], C.dark, { r: q })];
+    for (let k = 0; k < 3; k++) {
+      const a = th + (k * Math.PI * 2) / 3;
+      out.push(P('box', [Math.cos(a) * w * 0.25, hh / 2 + Math.sin(a) * hh * 0.25, 0], [w * 0.4, hh * 0.13, d * 0.25], on ? C.aqua : C.metal, { r: rz(a), e: on ? 0.3 : 0 }));
+    }
+    return out;
+  },
+};
+function vessel(g, o, w, hh, d, x) {
+  const lvl = o.bind?.level ? x.frac(o.bind.level) : 0.6, lh = Math.max(0.002, hh * 0.93 * lvl), rim = Math.max(0.006, hh * 0.03);
+  return [
+    P(g, [0, rim / 2, 0], [w * 1.03, rim, d * 1.03], C.steel),
+    P(g, [0, hh * 0.03 + lh / 2, 0], [w * 0.9, lh, d * 0.9], o.c || C.water, { a: 0.88, e: 0.12 }),
+    P(g, [0, hh / 2, 0], [w, hh, d], C.glass, { a: 0.16 }),
+    P(g, [0, hh - rim / 2, 0], [w * 1.03, rim, d * 1.03], C.steel),
+  ];
+}
+
+export class Twin3D {
+  static supported() {
+    try {
+      return !!document.createElement('canvas').getContext('webgl');
+    } catch {
+      return false;
+    }
+  }
+
+  constructor(host, { onSelect } = {}) {
+    this.host = host;
+    this.onSelect = onSelect;
+    this.canvas = h('canvas', { tabindex: 0, 'aria-label': 'Interactive 3D model. Drag to orbit, scroll to zoom, arrow keys to rotate.' });
+    this.labels = h('div.twin-labels');
+    host.append(this.canvas, this.labels);
+    const gl = (this.gl = this.canvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'low-power' }));
+    this.prog = this.program(VS, FS, ['uVP', 'uM', 'uN', 'uColor', 'uEmit', 'uEye', 'uFog', 'uFogRange']);
+    this.lprog = this.program(LVS, LFS, ['uVP', 'uM', 'uColor']);
+    this.geo = { box: this.mesh(boxGeo()), cyl: this.mesh(cylGeo()), sph: this.mesh(sphereGeo()) };
+    this.edgeBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.edgeBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(EDGES), gl.STATIC_DRAW);
+    this.gridBuf = gl.createBuffer();
+    this.gridCount = 0;
+    this.cam = { az: 35 * DEG, el: 24 * DEG, dist: 6, target: [0, 0.5, 0] };
+    this.scene = { objects: [], links: [] };
+    this.items = [];
+    this.links = [];
+    this.bounds = { centre: [0, 0, 0], radius: 1 };
+    this.home = structuredClone(this.cam);
+    this.channels = new Map();
+    this.values = {};
+    this.live = false;
+    this.selected = null;
+    this.hovered = null;
+    this.showLabels = true;
+    this.labelEls = new Map();
+    this.t0 = performance.now();
+    this.reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.dirty = true;
+    this.visible = true;
+    this.bind();
+    this.resize();
+    this.loop = this.loop.bind(this);
+    this.raf = requestAnimationFrame(this.loop);
+  }
+
+  program(vs, fs, uniforms) {
+    const gl = this.gl;
+    const make = (type, src) => {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      return sh;
+    };
+    const p = gl.createProgram();
+    gl.attachShader(p, make(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, make(gl.FRAGMENT_SHADER, fs));
+    gl.bindAttribLocation(p, 0, 'aPos');
+    gl.bindAttribLocation(p, 1, 'aNor');
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const u = {};
+    for (const n of uniforms) u[n] = gl.getUniformLocation(p, n);
+    return { p, u };
+  }
+
+  mesh({ v, idx }) {
+    const gl = this.gl;
+    const vb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+    const ib = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+    return { vb, ib, n: idx.length };
+  }
+
+  /* ----- data ----- */
+
+  setScene(scene, channels, keepCamera = false) {
+    this.scene = scene;
+    this.channels = new Map(channels.map((c) => [c.key, c]));
+    this.items = scene.objects.map((o, i) => {
+      const rot = typeof o.rotation === 'number' ? ry(o.rotation * DEG) : Array.isArray(o.rotation) ? mul3(mul3(ry(o.rotation[1] * DEG), rx(o.rotation[0] * DEG)), rz(o.rotation[2] * DEG)) : I3;
+      return { o: { ...o, c: o.color ? hex(o.color) : null, seed: i * 1.7 }, R: rot, pos: o.position };
+    });
+    this.links = scene.links.map((l) => {
+      const seg = [];
+      let total = 0;
+      for (let i = 0; i < l.path.length - 1; i++) {
+        const L = len(sub(l.path[i + 1], l.path[i]));
+        seg.push(L);
+        total += L;
+      }
+      const r = l.radius ?? (l.type === 'wire' ? 0.006 : l.type === 'duct' ? 0.06 : 0.014);
+      return { l, seg, total, r, c: l.color ? hex(l.color) : C[l.type] || C.pipe };
+    });
+    // Bounds, for auto-framing and the ground grid.
+    let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    const grow = (p) => { for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], p[i]); hi[i] = Math.max(hi[i], p[i]); } };
+    for (const { o } of this.items) {
+      const r = Math.hypot(o.size[0], o.size[2]) / 2;
+      grow([o.position[0] - r, o.position[1], o.position[2] - r]);
+      grow([o.position[0] + r, o.position[1] + o.size[1], o.position[2] + r]);
+    }
+    for (const l of scene.links) l.path.forEach(grow);
+    if (!Number.isFinite(lo[0])) { lo = [-1, 0, -1]; hi = [1, 1, 1]; }
+    this.bounds = { centre: scale(add(lo, hi), 0.5), radius: Math.max(0.3, len(sub(hi, lo)) / 2) };
+    this.home = scene.camera
+      ? { az: scene.camera.azimuth * DEG, el: scene.camera.elevation * DEG, dist: scene.camera.distance, target: [...scene.camera.target] }
+      : { az: 35 * DEG, el: 22 * DEG, dist: this.bounds.radius * 2.7, target: [...this.bounds.centre] };
+    if (!keepCamera) this.cam = structuredClone(this.home);
+    this.buildGrid(scene.ground?.grid === false ? 0 : Math.max(scene.ground?.size || 0, this.bounds.radius * 2.6));
+    this.labels.replaceChildren();
+    this.labelEls.clear();
+    for (const { o } of this.items) {
+      if (!o.label) continue;
+      const el = h('div.twin-label', h('span', o.label), h('b'));
+      this.labels.append(el);
+      this.labelEls.set(o.id, el);
+    }
+    if (this.selected && !scene.objects.some((o) => o.id === this.selected)) this.selected = null;
+    this.updateLabelText();
+    this.dirty = true;
+  }
+
+  buildGrid(size) {
+    const gl = this.gl, v = [];
+    if (size > 0) {
+      const step = size <= 4 ? 0.25 : size <= 12 ? 0.5 : size <= 40 ? 1 : size / 40;
+      const n = Math.ceil(size / 2 / step), cx = Math.round(this.bounds.centre[0] / step) * step, cz = Math.round(this.bounds.centre[2] / step) * step;
+      for (let i = -n; i <= n; i++) v.push(cx + i * step, 0, cz - n * step, cx + i * step, 0, cz + n * step, cx - n * step, 0, cz + i * step, cx + n * step, 0, cz + i * step);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.gridBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+    this.gridCount = v.length / 3;
+  }
+
+  setValues(values, live) {
+    this.values = values;
+    this.live = live;
+    this.updateLabelText();
+    this.dirty = true;
+  }
+
+  frac(key) {
+    const c = this.channels.get(key), v = this.values[key];
+    if (!c || v === undefined) return 0;
+    return c.type === 'boolean' ? (v ? 1 : 0) : clamp((v - c.min) / (c.max - c.min), 0, 1);
+  }
+
+  updateLabelText() {
+    for (const { o } of this.items) {
+      const el = this.labelEls.get(o.id);
+      if (!el) continue;
+      const key = o.bind?.value || o.bind?.level || o.bind?.state, c = this.channels.get(key), v = this.values[key];
+      el.lastChild.textContent = !c || v === undefined ? '' : c.type === 'boolean' ? (v ? 'on' : 'off') : `${Number(v).toFixed(c.precision ?? 1)}${c.unit ? ' ' + c.unit : ''}`;
+      el.classList.toggle('sel', o.id === this.selected);
+    }
+  }
+
+  select(id) {
+    this.selected = id;
+    this.updateLabelText();
+    this.dirty = true;
+  }
+  setLabels(on) {
+    this.showLabels = on;
+    this.labels.classList.toggle('hidden', !on);
+    this.dirty = true;
+  }
+  resetView() {
+    this.cam = structuredClone(this.home);
+    this.dirty = true;
+  }
+
+  /* ----- interaction ----- */
+
+  bind() {
+    const cv = this.canvas, pts = new Map();
+    let moved = 0, pinch = 0;
+    const on = (el, ev, fn, opts) => { el.addEventListener(ev, fn, opts); (this.unbind ||= []).push(() => el.removeEventListener(ev, fn, opts)); };
+    on(cv, 'pointerdown', (e) => {
+      cv.setPointerCapture(e.pointerId);
+      pts.set(e.pointerId, [e.clientX, e.clientY]);
+      moved = 0;
+      pinch = 0;
+      cv.classList.add('dragging');
+    });
+    on(cv, 'pointermove', (e) => {
+      const prev = pts.get(e.pointerId);
+      if (!prev) {
+        const id = this.pick(e);
+        if (id !== this.hovered) { this.hovered = id; cv.style.setProperty('cursor', id ? 'pointer' : ''); this.dirty = true; }
+        return;
+      }
+      const dx = e.clientX - prev[0], dy = e.clientY - prev[1];
+      pts.set(e.pointerId, [e.clientX, e.clientY]);
+      moved += Math.abs(dx) + Math.abs(dy);
+      if (pts.size === 2) {
+        const [a, b] = [...pts.values()], dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (pinch) this.zoom(pinch / dist);
+        pinch = dist;
+      } else if (e.buttons === 2 || e.shiftKey) {
+        const k = this.cam.dist * 0.0016, { r, u } = this.view();
+        this.cam.target = add(this.cam.target, add(scale(r, -dx * k), scale(u, dy * k)));
+      } else {
+        this.cam.az -= dx * 0.006;
+        this.cam.el = clamp(this.cam.el + dy * 0.006, 2 * DEG, 88 * DEG);
+      }
+      this.dirty = true;
+    });
+    const up = (e) => {
+      if (!pts.delete(e.pointerId)) return;
+      cv.classList.remove('dragging');
+      if (moved < 5 && e.type === 'pointerup') {
+        const id = this.pick(e);
+        this.select(id);
+        this.onSelect?.(id);
+      }
+    };
+    on(cv, 'pointerup', up);
+    on(cv, 'pointercancel', up);
+    on(cv, 'contextmenu', (e) => e.preventDefault());
+    on(cv, 'wheel', (e) => { e.preventDefault(); this.zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
+    on(cv, 'keydown', (e) => {
+      const k = e.key;
+      if (k === 'ArrowLeft') this.cam.az += 0.1;
+      else if (k === 'ArrowRight') this.cam.az -= 0.1;
+      else if (k === 'ArrowUp') this.cam.el = clamp(this.cam.el + 0.08, 2 * DEG, 88 * DEG);
+      else if (k === 'ArrowDown') this.cam.el = clamp(this.cam.el - 0.08, 2 * DEG, 88 * DEG);
+      else if (k === '+' || k === '=') this.zoom(0.88);
+      else if (k === '-') this.zoom(1.14);
+      else return;
+      e.preventDefault();
+      this.dirty = true;
+    });
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(this.host);
+    this.io = new IntersectionObserver(([en]) => (this.visible = en.isIntersecting));
+    this.io.observe(this.host);
+  }
+
+  zoom(f) {
+    this.cam.dist = clamp(this.cam.dist * f, this.bounds ? this.bounds.radius * 0.25 : 0.2, this.bounds ? this.bounds.radius * 12 : 500);
+    this.dirty = true;
+  }
+
+  resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2), w = this.host.clientWidth, hh = this.host.clientHeight;
+    if (!w || !hh) return;
+    this.w = w;
+    this.h = hh;
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round(hh * dpr);
+    this.dirty = true;
+  }
+
+  view() {
+    const { az, el, dist, target } = this.cam;
+    const eye = add(target, [dist * Math.cos(el) * Math.sin(az), dist * Math.sin(el), dist * Math.cos(el) * Math.cos(az)]);
+    const v = lookAt(eye, target);
+    const proj = perspective(40 * DEG, this.w / this.h, Math.max(0.01, dist * 0.02), dist * 30 + 50);
+    return { eye, vp: mul4(proj, v.m), f: v.f, r: v.r, u: v.u };
+  }
+
+  /** Ray-cast against each object's oriented bounding box. */
+  pick(e) {
+    const rect = this.canvas.getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1, ny = 1 - ((e.clientY - rect.top) / rect.height) * 2;
+    const { eye, f, r, u } = this.view(), tan = Math.tan(20 * DEG);
+    const dir = norm(add(f, add(scale(r, nx * tan * (this.w / this.h)), scale(u, ny * tan))));
+    // Frames are open structures: they are only selectable where nothing else is under the pointer.
+    let best = null, bestT = Infinity, shell = null, shellT = Infinity;
+    for (const { o, R, pos } of this.items) {
+      const lo = appT3(R, sub(eye, pos)), ld = appT3(R, dir);
+      const pad = 0.012, mn = [-o.size[0] / 2 - pad, -pad, -o.size[2] / 2 - pad], mx = [o.size[0] / 2 + pad, o.size[1] + pad, o.size[2] / 2 + pad];
+      let t0 = 0, t1 = Infinity;
+      for (let i = 0; i < 3 && t0 <= t1; i++) {
+        if (Math.abs(ld[i]) < 1e-9) { if (lo[i] < mn[i] || lo[i] > mx[i]) t0 = Infinity; continue; }
+        const a = (mn[i] - lo[i]) / ld[i], b = (mx[i] - lo[i]) / ld[i];
+        t0 = Math.max(t0, Math.min(a, b));
+        t1 = Math.min(t1, Math.max(a, b));
+      }
+      if (t0 > t1) continue;
+      if (o.type === 'frame') { if (t0 < shellT) { shellT = t0; shell = o.id; } }
+      else if (t0 < bestT) { bestT = t0; best = o.id; }
+    }
+    return best ?? shell;
+  }
+
+  /* ----- drawing ----- */
+
+  loop() {
+    this.raf = requestAnimationFrame(this.loop);
+    if (!this.visible || document.hidden) return;
+    const now = performance.now();
+    // Animate at ~30 fps while on screen; with reduced motion, draw only when something changed.
+    if (!this.dirty && (this.reduced || now - (this.last || 0) < 33)) return;
+    this.last = now;
+    this.dirty = false;
+    this.draw((now - this.t0) / 1000);
+  }
+
+  draw(t) {
+    const gl = this.gl, { prog, lprog } = this;
+    if (!this.w) return;
+    const { eye, vp } = this.view();
+    const fog = [0.027, 0.047, 0.043];
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.clearColor(...fog, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+
+    // Collect every piece in world space.
+    const x = { t: this.reduced ? 0 : t, frac: (k) => this.frac(k), live: this.live };
+    const solid = [], clear = [];
+    const put = (g, pos, R, s, c, a = 1, e = 0) => (a < 0.995 ? clear : solid).push({ g, pos, R, s, c, a, e });
+    for (const { o, R, pos } of this.items) {
+      for (const p of (BUILD[o.type] || BUILD.box)(o, o.size[0], o.size[1], o.size[2], x)) {
+        put(p.g, add(pos, app3(R, p.p)), p.r ? mul3(R, p.r) : R, p.s, p.c, p.a ?? 1, p.e ?? 0);
+      }
+    }
+    for (const { l, seg, total, r, c } of this.links) {
+      const flowing = l.bind?.flow ? this.frac(l.bind.flow) > 0 : false;
+      for (let i = 0; i < seg.length; i++) {
+        const a = l.path[i], b = l.path[i + 1];
+        if (seg[i] > 1e-6) put('cyl', scale(add(a, b), 0.5), alongY(sub(b, a)), [r * 2, seg[i], r * 2], c, 1, flowing ? 0.25 : 0.05);
+        put('sph', a, I3, [r * 2.25, r * 2.25, r * 2.25], c, 1, flowing ? 0.25 : 0.05);
+      }
+      put('sph', l.path.at(-1), I3, [r * 2.25, r * 2.25, r * 2.25], c, 1, 0.05);
+      if (flowing && total > 0 && !this.reduced) {
+        const n = clamp(Math.floor(total / 0.22), 1, 14);
+        for (let k = 0; k < n; k++) {
+          let dd = (((t * 0.4) / total + k / n) % 1) * total, i = 0;
+          while (i < seg.length - 1 && dd > seg[i]) dd -= seg[i++];
+          const f = seg[i] ? dd / seg[i] : 0;
+          put('sph', add(l.path[i], scale(sub(l.path[i + 1], l.path[i]), f)), I3, [r * 3.4, r * 3.4, r * 3.4], mix(c, [1, 1, 1], 0.55), 1, 1);
+        }
+      }
+    }
+    clear.sort((p, q) => len(sub(q.pos, eye)) - len(sub(p.pos, eye)));
+
+    // Ground grid and outlines (lines).
+    gl.useProgram(lprog.p);
+    gl.uniformMatrix4fv(lprog.u.uVP, false, vp);
+    gl.enableVertexAttribArray(0);
+    gl.disableVertexAttribArray(1);
+    const ident = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    if (this.gridCount) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.gridBuf);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      gl.uniformMatrix4fv(lprog.u.uM, false, ident);
+      gl.uniform4f(lprog.u.uColor, 0.11, 0.2, 0.175, 1);
+      gl.drawArrays(gl.LINES, 0, this.gridCount);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.edgeBuf);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    for (const [id, col] of [[this.hovered, [0.21, 0.77, 0.84, 1]], [this.selected, [0.24, 0.86, 0.59, 1]]]) {
+      const it = id && this.items.find((i) => i.o.id === id);
+      if (!it) continue;
+      const s = it.o.size.map((v) => v * 1.06 + 0.02);
+      gl.uniformMatrix4fv(lprog.u.uM, false, this.model(add(it.pos, app3(it.R, [0, it.o.size[1] / 2, 0])), it.R, s));
+      gl.uniform4f(lprog.u.uColor, ...col);
+      gl.drawArrays(gl.LINES, 0, 24);
+    }
+
+    // Solids, then see-through pieces back to front.
+    gl.useProgram(prog.p);
+    gl.enableVertexAttribArray(1);
+    gl.uniformMatrix4fv(prog.u.uVP, false, vp);
+    gl.uniform3f(prog.u.uEye, ...eye);
+    gl.uniform3f(prog.u.uFog, ...fog);
+    gl.uniform2f(prog.u.uFogRange, this.cam.dist * 1.6 + this.bounds.radius, this.cam.dist * 6 + this.bounds.radius * 6);
+    let bound = null;
+    const drawPiece = (p) => {
+      const m = this.geo[p.g];
+      if (bound !== m) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, m.vb);
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+        gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ib);
+        bound = m;
+      }
+      const R = p.R, s = p.s;
+      gl.uniformMatrix4fv(prog.u.uM, false, this.model(p.pos, R, s));
+      gl.uniformMatrix3fv(prog.u.uN, false, [R[0] / s[0], R[3] / s[0], R[6] / s[0], R[1] / s[1], R[4] / s[1], R[7] / s[1], R[2] / s[2], R[5] / s[2], R[8] / s[2]]);
+      gl.uniform4f(prog.u.uColor, p.c[0], p.c[1], p.c[2], p.a);
+      gl.uniform1f(prog.u.uEmit, clamp(p.e, 0, 1));
+      gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0);
+    };
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    solid.forEach(drawPiece);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    clear.forEach(drawPiece);
+    gl.depthMask(true);
+
+    // Labels are ordinary DOM text positioned over the canvas.
+    if (this.showLabels) {
+      for (const { o, pos, R } of this.items) {
+        const el = this.labelEls.get(o.id);
+        if (!el) continue;
+        const w = add(pos, app3(R, [0, o.size[1], 0]));
+        const cw = vp[3] * w[0] + vp[7] * w[1] + vp[11] * w[2] + vp[15];
+        const sx = ((vp[0] * w[0] + vp[4] * w[1] + vp[8] * w[2] + vp[12]) / cw * 0.5 + 0.5) * this.w;
+        const sy = (0.5 - (vp[1] * w[0] + vp[5] * w[1] + vp[9] * w[2] + vp[13]) / cw * 0.5) * this.h;
+        const show = cw > 0 && sx > -40 && sx < this.w + 40 && sy > 0 && sy < this.h + 20;
+        el.style.setProperty('display', show ? '' : 'none');
+        if (show) el.style.setProperty('transform', `translate(${Math.round(sx)}px, ${Math.round(sy - 12)}px) translate(-50%, -100%)`);
+      }
+    }
+  }
+
+  model(pos, R, s) {
+    return new Float32Array([R[0] * s[0], R[3] * s[0], R[6] * s[0], 0, R[1] * s[1], R[4] * s[1], R[7] * s[1], 0, R[2] * s[2], R[5] * s[2], R[8] * s[2], 0, pos[0], pos[1], pos[2], 1]);
+  }
+
+  destroy() {
+    cancelAnimationFrame(this.raf);
+    this.ro.disconnect();
+    this.io.disconnect();
+    this.unbind?.forEach((f) => f());
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    this.canvas.remove();
+    this.labels.remove();
+  }
+}

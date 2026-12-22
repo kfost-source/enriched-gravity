@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Live data: signed ingest from hardware nodes, the built-in simulator, command
+// queueing with hard limits and expiry, history, and the browser event stream.
+import { col, db, audit } from './store.js';
+import * as S from './security.js';
+import { HttpError } from './security.js';
+
+const now = S.now;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+/* ---------- live state ---------- */
+
+const live = new Map(); // projectId -> { values: {key: {v, t}}, saved: {key: t} }
+const liveOf = (pid) => live.get(pid) || live.set(pid, { values: {}, saved: {} }).get(pid);
+export const latest = (pid) => Object.fromEntries(Object.entries(liveOf(pid).values).map(([k, x]) => [k, { v: x.v, t: x.t }]));
+
+const insertSample = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
+
+export function ingest(project, values) {
+  const L = liveOf(project.id);
+  const t = now();
+  const out = {};
+  for (const c of project.channels) {
+    let v = values[c.key];
+    if (typeof v === 'boolean') v = v ? 1 : 0;
+    if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > 1e9) continue;
+    if (c.type === 'boolean') v = v ? 1 : 0;
+    v = Math.round(v * 1e4) / 1e4;
+    const prev = L.values[c.key];
+    L.values[c.key] = { v, t };
+    out[c.key] = v;
+    // History: every change of a switch or setpoint, otherwise one sample per 10 s.
+    const discrete = c.kind === 'actuator' || c.type === 'boolean';
+    if (!prev || (discrete && prev.v !== v) || t - (L.saved[c.key] || 0) >= 10_000) {
+      insertSample.run(project.id, c.key, t, v);
+      L.saved[c.key] = t;
+    }
+  }
+  if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, v: out });
+  return Object.keys(out).length;
+}
+
+export function history(pid, channel, minutes) {
+  const since = now() - clamp(minutes, 1, 60 * 24 * 30) * 60_000;
+  const rows = db.prepare('SELECT ts, value FROM samples WHERE project = ? AND channel = ? AND ts >= ? ORDER BY ts').all(pid, channel, since);
+  const stride = Math.ceil(rows.length / 600) || 1;
+  return rows.filter((_, i) => i % stride === 0 || i === rows.length - 1).map((r) => [r.ts, r.value]);
+}
+
+export function forgetProject(pid) {
+  live.delete(pid);
+  sim.delete(pid);
+  db.prepare('DELETE FROM samples WHERE project = ?').run(pid);
+  for (const n of col.nodes.all()) if (n.projectId === pid) col.nodes.del(n.id);
+  for (const res of streams.get(pid) || []) res.end();
+}
+
+/* ---------- browser event stream (SSE) ---------- */
+
+const streams = new Map(); // projectId -> Set<res>
+let streamCount = 0;
+
+export function broadcast(pid, event, data) {
+  const set = streams.get(pid);
+  if (!set?.size) return;
+  const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of set) res.write(frame);
+}
+
+/* ---------- commands: bounded, attributable, and short-lived ---------- */
+
+const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must never fire later
+const commands = new Map(); // projectId -> [cmd]
+
+export function queueCommand(project, channelKey, value, actor, ip = '') {
+  const c = project.channels.find((x) => x.key === channelKey);
+  if (!c) throw new HttpError(404, 'unknown_channel', `No channel called "${channelKey}".`);
+  if (c.kind !== 'actuator') throw new HttpError(400, 'not_an_actuator', `"${channelKey}" is a sensor and cannot be commanded.`);
+  if (typeof value === 'boolean') value = value ? 1 : 0;
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new HttpError(400, 'bad_value', 'Value must be a number or true/false.');
+  if (c.type === 'boolean' && value !== 0 && value !== 1) throw new HttpError(400, 'bad_value', 'This channel is on/off.');
+  if (value < c.min || value > c.max) throw new HttpError(400, 'out_of_range', `${c.label} accepts ${c.min} to ${c.max} ${c.unit}.`.trim());
+  if (!S.rateLimit(`cmd:${project.id}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
+
+  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, created: now(), status: 'pending' };
+  audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
+
+  if (project.sim?.enabled) {
+    simOf(project).vals[c.key] = value;
+    cmd.status = 'acked';
+    ingest(project, { [c.key]: value });
+  } else {
+    const q = commands.get(project.id) || commands.set(project.id, []).get(project.id);
+    // A newer command for the same channel supersedes an undelivered older one.
+    for (const old of q) if (old.channel === c.key && old.status !== 'acked') old.status = 'superseded';
+    q.push(cmd);
+  }
+  broadcast(project.id, 'command', { id: cmd.id, channel: cmd.channel, value, status: cmd.status, by: actor });
+  return { id: cmd.id, status: cmd.status };
+}
+
+function sweepCommands() {
+  const t = now();
+  for (const [pid, q] of commands) {
+    for (const c of q) {
+      if ((c.status === 'pending' || c.status === 'sent') && t - c.created > COMMAND_TTL) {
+        c.status = 'expired';
+        broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by });
+      }
+    }
+    commands.set(pid, q.filter((c) => c.status === 'pending' || c.status === 'sent'));
+  }
+}
+
+/* ---------- built-in simulator ---------- */
+
+const sim = new Map(); // projectId -> { vals, t0 }
+
+function simOf(project) {
+  let st = sim.get(project.id);
+  if (!st) {
+    st = { vals: {}, t0: now() };
+    sim.set(project.id, st);
+  }
+  for (const c of project.channels) {
+    if (st.vals[c.key] !== undefined) continue;
+    const s = c.sim || {};
+    st.vals[c.key] = c.initial ?? s.initial ?? s.value ?? s.base ?? s.offset ?? (c.type === 'boolean' ? 0 : (c.min + c.max) / 2);
+  }
+  return st;
+}
+
+function simStep(project, dt) {
+  const st = simOf(project);
+  const by = new Map(project.channels.map((c) => [c.key, c]));
+  for (const k of Object.keys(st.vals)) if (!by.has(k)) delete st.vals[k];
+  const frac = (key) => {
+    const c = by.get(key);
+    if (!c) return 0;
+    return c.type === 'boolean' ? (st.vals[key] ? 1 : 0) : clamp((st.vals[key] - c.min) / (c.max - c.min), 0, 1);
+  };
+  const rnd = () => Math.random() - 0.5;
+  const t = (now() - st.t0) / 1000;
+  for (const c of project.channels) {
+    if (c.kind === 'actuator') continue;
+    const s = c.sim || { model: 'noise', base: (c.min + c.max) / 2, amplitude: (c.max - c.min) * 0.03 };
+    let v = st.vals[c.key];
+    if (s.model === 'constant') v = s.value ?? v;
+    else if (s.model === 'noise') {
+      const a = s.amplitude ?? 1;
+      v += ((s.base ?? v) - v) * Math.min(1, 0.08 * dt) + rnd() * a * 0.35 * Math.sqrt(dt);
+    } else if (s.model === 'sine') {
+      v = (s.base ?? 0) + (s.amplitude ?? 1) * Math.sin((2 * Math.PI * t) / (s.periodSec ?? 120)) + rnd() * (s.amplitude ?? 1) * 0.02;
+    } else if (s.model === 'tank') {
+      v += dt * ((s.inflow || 0) - (s.leak || 0) + (s.fillBy ? (s.fillRate || 0) * frac(s.fillBy) : 0) - (s.drainBy ? (s.drainRate || 0) * frac(s.drainBy) : 0));
+    } else if (s.model === 'follow') {
+      const src = st.vals[s.source] ?? 0;
+      const target = (s.offset || 0) + (s.requires && frac(s.requires) <= 0.001 ? 0 : (s.gain ?? 1) * src);
+      v += (target - v) * (s.lag ? 1 - Math.exp(-dt / s.lag) : 1) + rnd() * (s.noise || 0);
+    }
+    st.vals[c.key] = c.type === 'boolean' ? (v ? 1 : 0) : clamp(v, c.min, c.max);
+  }
+  ingest(project, st.vals);
+}
+
+export function resetSim(pid) {
+  sim.delete(pid);
+}
+
+/* ---------- hardware nodes ---------- */
+
+const nonces = new Map(); // `${nodeId}:${nonce}` -> expiry
+const SKEW = 90_000;
+
+function authenticateNode(ctx) {
+  const h = ctx.req.headers;
+  const node = col.nodes.get(String(h['x-eg-node'] || ''));
+  const ts = Number(h['x-eg-timestamp']);
+  const nonce = String(h['x-eg-nonce'] || '');
+  const sig = String(h['x-eg-signature'] || '');
+  const deny = (code, extra, sign) => {
+    const e = new HttpError(401, code);
+    if (extra) e.extra = extra;
+    e.sign = sign;
+    throw e;
+  };
+  if (!node || node.revoked || !/^[A-Za-z0-9_-]{8,64}$/.test(nonce) || !/^[0-9a-f]{64}$/.test(sig)) deny('node_unauthorized');
+  if (!S.rateLimit(`node:${node.id}`, 300, 60_000)) throw new HttpError(429, 'rate_limited');
+  const key = S.unseal(node.key, `node:${node.id}`);
+  const expected = S.hmacHex(key, `v1:${node.id}:${h['x-eg-timestamp']}:${nonce}:${S.sha256(ctx.raw)}`);
+  if (!S.safeEqual(sig, expected)) deny('node_unauthorized');
+  // Only an authenticated node learns the server clock (to correct its own).
+  if (!Number.isFinite(ts) || Math.abs(now() - ts) > SKEW) deny('clock_skew', { serverTime: now() }, { key, nonce });
+  const nk = `${node.id}:${nonce}`;
+  if (nonces.has(nk)) deny('replayed');
+  nonces.set(nk, now() + 2 * SKEW);
+  return { node, key, nonce };
+}
+
+export function nodeView(n) {
+  return { id: n.id, name: n.name, created: n.created, lastSeen: n.lastSeen || null, online: !!n.lastSeen && now() - n.lastSeen < 20_000, channels: n.channels || [] };
+}
+
+/* ---------- routes ---------- */
+
+export function registerTelemetry(route) {
+  const projectOf = (ctx) => {
+    const p = col.projects.get(ctx.params.id);
+    if (!p) throw new HttpError(404, 'not_found');
+    return p;
+  };
+
+  route('GET', '/api/projects/:id/stream', { auth: 'session' }, (ctx) => {
+    const p = projectOf(ctx);
+    if (streamCount >= 16) throw new HttpError(503, 'too_many_streams', 'Too many live views are open.');
+    const { res } = ctx;
+    ctx.streaming = true;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ values: latest(p.id) })}\n\n`);
+    const set = streams.get(p.id) || streams.set(p.id, new Set()).get(p.id);
+    set.add(res);
+    streamCount += 1;
+    const hash = ctx.session.hash;
+    const beat = setInterval(() => {
+      // A stream must not outlive the session that opened it.
+      if (!col.sessions.get(hash)) return res.end();
+      res.write(': keep-alive\n\n');
+    }, 20_000);
+    res.on('close', () => {
+      clearInterval(beat);
+      set.delete(res);
+      streamCount -= 1;
+    });
+  });
+
+  route('GET', '/api/projects/:id/history', { auth: 'session' }, (ctx) => {
+    const p = projectOf(ctx);
+    const channel = String(ctx.query.get('channel') || '');
+    if (!p.channels.some((c) => c.key === channel)) throw new HttpError(404, 'unknown_channel');
+    return { channel, points: history(p.id, channel, Number(ctx.query.get('minutes')) || 30) };
+  });
+
+  route('POST', '/api/projects/:id/commands', { auth: 'session' }, (ctx) => {
+    const p = projectOf(ctx);
+    return queueCommand(p, String(ctx.body.channel || ''), ctx.body.value, 'owner', ctx.ip);
+  });
+
+  route('POST', '/api/projects/:id/nodes', { auth: 'sudo' }, (ctx) => {
+    const p = projectOf(ctx);
+    if (col.nodes.all().filter((n) => n.projectId === p.id).length >= 20) throw new HttpError(400, 'too_many_nodes', 'A project can have up to 20 nodes.');
+    const id = `n_${S.rid(9)}`;
+    const key = S.rid(32);
+    const node = { id, projectId: p.id, name: S.cleanText(ctx.body.name, 60, 'Controller'), key: S.seal(key, `node:${id}`), created: now(), lastSeen: null, channels: [] };
+    col.nodes.put(id, node);
+    audit('owner', 'node_created', `${p.name}: "${node.name}"`, ctx.ip);
+    broadcast(p.id, 'nodes', {});
+    return { node: nodeView(node), key }; // the key is shown once and stored only in sealed form
+  });
+
+  route('DELETE', '/api/nodes/:id', { auth: 'sudo', emptyOk: true }, (ctx) => {
+    const n = col.nodes.get(ctx.params.id);
+    if (!n) throw new HttpError(404, 'not_found');
+    col.nodes.del(n.id);
+    audit('owner', 'node_removed', `"${n.name}"`, ctx.ip);
+    broadcast(n.projectId, 'nodes', {});
+    return { ok: true };
+  });
+
+  // Hardware -> hub. Outbound-only for the node: it posts readings and receives
+  // pending commands in the reply. Request and reply are both HMAC-signed.
+  route('POST', '/api/node/v1/sync', { auth: 'open', limit: 32 * 1024 }, (ctx) => {
+    let auth;
+    try {
+      auth = authenticateNode(ctx);
+    } catch (e) {
+      if (!(e instanceof HttpError && e.extra)) throw e;
+      // Signed like a normal reply, so a node can trust the clock correction it carries.
+      const body = { error: e.code, ...e.extra };
+      return { __status: e.status, body, __headers: { 'X-EG-Signature': S.hmacHex(e.sign.key, `v1:reply:${e.sign.nonce}:${S.sha256(JSON.stringify(body))}`) } };
+    }
+    const { node, key, nonce } = auth;
+    const project = col.projects.get(node.projectId);
+    if (!project) throw new HttpError(404, 'not_found');
+    const body = ctx.body || {};
+    const t = now();
+    const firstContact = !node.lastSeen || t - node.lastSeen > 20_000;
+    node.lastSeen = t;
+
+    let accepted = 0;
+    let commandsOut = [];
+    if (project.sim?.enabled) {
+      // Simulation and live hardware never mix: readings are ignored and nothing is commanded.
+    } else {
+      if (body.values && typeof body.values === 'object' && !Array.isArray(body.values)) {
+        accepted = ingest(project, body.values);
+        const keys = Object.keys(body.values).filter((k) => project.channels.some((c) => c.key === k)).sort();
+        if (keys.join() !== (node.channels || []).join()) node.channels = keys;
+      }
+      const q = commands.get(project.id) || [];
+      if (Array.isArray(body.acks)) {
+        for (const id of body.acks.slice(0, 50)) {
+          const c = q.find((x) => x.id === id && x.status === 'sent' && x.node === node.id);
+          if (c) {
+            c.status = 'acked';
+            broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'acked', by: c.by });
+          }
+        }
+      }
+      sweepCommands();
+      // Deliver each command to the node that reports that channel (or to the only node).
+      const siblings = col.nodes.all().filter((n) => n.projectId === project.id);
+      for (const c of commands.get(project.id) || []) {
+        if (c.status !== 'pending') continue;
+        const owner = siblings.find((n) => (n.channels || []).includes(c.channel));
+        if (owner ? owner.id !== node.id : siblings.length > 1) continue;
+        c.status = 'sent';
+        c.node = node.id;
+        commandsOut.push({ id: c.id, channel: c.channel, value: c.value, issued: c.created });
+        broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
+      }
+    }
+    if (firstContact || t - (node.saved || 0) > 60_000) {
+      node.saved = t;
+      col.nodes.put(node.id, node);
+      if (firstContact) broadcast(project.id, 'nodes', {});
+    }
+
+    const reply = { ok: true, serverTime: t, mode: project.sim?.enabled ? 'simulation' : 'live', accepted, commands: commandsOut };
+    // On request, tell the node which channels its project defines (used by the client's --demo link test).
+    if (body.describe === true) reply.channels = project.channels.map((c) => ({ key: c.key, kind: c.kind, type: c.type, min: c.min, max: c.max, initial: c.initial, warnLow: c.warnLow, warnHigh: c.warnHigh }));
+    const payload = JSON.stringify(reply);
+    ctx.res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-EG-Signature': S.hmacHex(key, `v1:reply:${nonce}:${S.sha256(payload)}`),
+    });
+    ctx.res.end(payload);
+  });
+}
+
+export function startTelemetry() {
+  let last = now();
+  setInterval(() => {
+    const t = now();
+    const dt = clamp((t - last) / 1000, 0.1, 5);
+    last = t;
+    for (const p of col.projects.all()) {
+      if (!p.sim?.enabled) continue;
+      try {
+        simStep(p, dt);
+      } catch (e) {
+        console.error('[enriched-gravity] simulator error:', e.message);
+      }
+    }
+    sweepCommands();
+    for (const [k, exp] of nonces) if (exp < t) nonces.delete(k);
+  }, 1000).unref();
+
+  // Retention: drop samples older than each project's setting.
+  const prune = () => {
+    for (const p of col.projects.all()) {
+      db.prepare('DELETE FROM samples WHERE project = ? AND ts < ?').run(p.id, now() - (p.settings?.retentionDays || 30) * 86_400_000);
+    }
+  };
+  prune();
+  setInterval(prune, 3_600_000).unref();
+}

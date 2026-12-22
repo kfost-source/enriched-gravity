@@ -1,0 +1,15 @@
+{
+  "name": "enriched-gravity",
+  "version": "0.1.0",
+  "description": "Self-hosted, single-owner hub for automated, energy-efficient hydroponic and off-grid systems: live dashboards, digital twins and a Claude connector.",
+  "license": "AGPL-3.0-or-later",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\""
+  }
+}

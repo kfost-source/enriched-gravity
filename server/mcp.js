@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Model Context Protocol endpoint (Streamable HTTP, stateless, JSON responses).
+// This is what turns the instance into a connector/plugin for Claude.
+import { cfg } from './config.js';
+import { col, audit } from './store.js';
+import * as S from './security.js';
+import { HttpError } from './security.js';
+import { authenticateBearer } from './oauth.js';
+import { DESIGN_GUIDE } from './schema.js';
+import { applyDesign, summary, view } from './projects.js';
+import { history, latest, queueCommand } from './telemetry.js';
+
+const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+const pid = { type: 'string', description: 'Project id from list_projects.' };
+
+const TOOLS = [
+  {
+    name: 'get_design_guide',
+    scope: 'read',
+    description: 'Read this first. Explains how to design for Enriched Gravity: the scene format for the 2D/3D digital twin, channels, simulation models, the build guide, and the security rules.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    run: () => DESIGN_GUIDE.replaceAll('{origin}', cfg.origin),
+  },
+  {
+    name: 'list_projects',
+    scope: 'read',
+    description: "List the owner's projects with their scale, data source and build progress.",
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    run: () => ({ projects: col.projects.all().map(summary) }),
+  },
+  {
+    name: 'get_project',
+    scope: 'read',
+    description: "Get one project in full: the owner's settings and brief, the current scene, channels, build guide, connected hardware nodes and latest readings.",
+    inputSchema: { type: 'object', properties: { project_id: pid }, required: ['project_id'], additionalProperties: false },
+    run: (a) => {
+      const v = view(project(a));
+      return { ...v, channels: v.channelDefs, channelDefs: undefined, nodes: v.nodeList, nodeList: undefined };
+    },
+  },
+  {
+    name: 'set_channels',
+    scope: 'design',
+    description: 'Replace the project\'s channel list (sensors and actuators, with optional simulation models). Send the complete list. See get_design_guide.',
+    inputSchema: { type: 'object', properties: { project_id: pid, channels: { type: 'array', items: { type: 'object' } } }, required: ['project_id', 'channels'], additionalProperties: false },
+    run: (a, who, ip) => applyDesign(project(a), { channels: a.channels }, who, ip),
+  },
+  {
+    name: 'set_scene',
+    scope: 'design',
+    description: "Replace the project's digital-twin scene. The owner's browser redraws it immediately. Send the complete scene as declarative JSON. See get_design_guide.",
+    inputSchema: { type: 'object', properties: { project_id: pid, scene: { type: 'object' } }, required: ['project_id', 'scene'], additionalProperties: false },
+    run: (a, who, ip) => applyDesign(project(a), { scene: a.scene }, who, ip),
+  },
+  {
+    name: 'set_build_guide',
+    scope: 'design',
+    description: "Replace the project's step-by-step build guide (parts, safety, wiring, firmware, connecting the controller, testing). Send the complete guide. See get_design_guide.",
+    inputSchema: { type: 'object', properties: { project_id: pid, guide: { type: 'object' } }, required: ['project_id', 'guide'], additionalProperties: false },
+    run: (a, who, ip) => applyDesign(project(a), { guide: a.guide }, who, ip),
+  },
+  {
+    name: 'get_telemetry',
+    scope: 'read',
+    description: 'Latest value of every channel, plus recent history when a channel is named.',
+    inputSchema: {
+      type: 'object',
+      properties: { project_id: pid, channel: { type: 'string', description: 'Optional channel key for history.' }, minutes: { type: 'number', description: 'History window, default 60.' } },
+      required: ['project_id'],
+      additionalProperties: false,
+    },
+    run: (a) => {
+      const p = project(a);
+      const out = { source: p.sim?.enabled ? 'simulation' : 'live hardware', latest: latest(p.id) };
+      if (a.channel) {
+        if (!p.channels.some((c) => c.key === a.channel)) throw new HttpError(404, 'unknown_channel', `No channel called "${a.channel}".`);
+        out.history = history(p.id, a.channel, Number(a.minutes) || 60);
+      }
+      return out;
+    },
+  },
+  {
+    name: 'send_command',
+    scope: 'control',
+    description: 'Set an actuator channel (for example open a valve to 40 %). Only works when the owner enabled AI control for the project. Values outside the channel limits are refused. Confirm with the owner before actuating real hardware.',
+    inputSchema: {
+      type: 'object',
+      properties: { project_id: pid, channel: { type: 'string' }, value: { type: ['number', 'boolean'] } },
+      required: ['project_id', 'channel', 'value'],
+      additionalProperties: false,
+    },
+    run: (a, who, ip) => {
+      const p = project(a);
+      if (!p.aiControl) throw new HttpError(403, 'ai_control_disabled', 'The owner has not enabled AI control for this project (project Settings tab).');
+      return queueCommand(p, String(a.channel), a.value, who, ip);
+    },
+  },
+];
+
+function project(a) {
+  const p = col.projects.get(String(a?.project_id || ''));
+  if (!p) throw new HttpError(404, 'not_found', 'No such project. Call list_projects.');
+  return p;
+}
+
+const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
+
+function dispatch(msg, token, ip) {
+  if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return rpcError(msg?.id, -32600, 'Invalid request');
+  const { id, method, params } = msg;
+  const isNotification = id === undefined || id === null;
+  const ok = (result) => (isNotification ? null : { jsonrpc: '2.0', id, result });
+  const who = `ai:${token.name}`;
+
+  switch (method) {
+    case 'initialize':
+      return ok({
+        protocolVersion: PROTOCOLS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOLS[0],
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'enriched-gravity', title: 'Enriched Gravity', version: cfg.version },
+        instructions:
+          'Enriched Gravity is the owner\'s self-hosted hub for automated hydroponic and off-grid systems. Call get_design_guide before designing. Designs are declarative JSON only. Never ask the owner to share passwords, authenticator codes or node keys.',
+      });
+    case 'ping':
+      return ok({});
+    case 'tools/list':
+      return ok({ tools: TOOLS.filter((t) => token.scopes.includes(t.scope)).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
+    case 'tools/call': {
+      const tool = TOOLS.find((t) => t.name === params?.name);
+      if (!tool) return rpcError(id, -32602, `Unknown tool: ${params?.name}`);
+      const text = (t, isError = false) => ok({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t) }], isError });
+      if (!token.scopes.includes(tool.scope)) {
+        return text(`This connection does not have the "${tool.scope}" permission. The owner can grant it in Enriched Gravity under AI connection.`, true);
+      }
+      const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+      try {
+        const result = tool.run(args, who, ip);
+        if (tool.scope === 'read') audit(who, `mcp:${tool.name}`, String(args.project_id || ''), ip);
+        return text(result);
+      } catch (e) {
+        if (e instanceof HttpError) return text(`${e.code}: ${e.message}`, true);
+        console.error('[enriched-gravity] MCP tool error:', e);
+        return text('internal_error', true);
+      }
+    }
+    default:
+      return isNotification ? null : rpcError(id, -32601, `Method not found: ${method}`);
+  }
+}
+
+export function registerMcp(route) {
+  route('POST', '/mcp', { auth: 'open', limit: 768 * 1024 }, (ctx) => {
+    // Browsers must not be able to reach this endpoint from another site.
+    const origin = ctx.req.headers.origin;
+    if (origin && !cfg.allowedOrigins.has(origin)) throw new HttpError(403, 'bad_origin');
+    const token = authenticateBearer(ctx);
+    const body = ctx.body;
+    const replies = (Array.isArray(body) ? body.slice(0, 20) : [body]).map((m) => dispatch(m, token, ctx.ip)).filter(Boolean);
+    if (!replies.length) {
+      ctx.res.writeHead(202, { 'Cache-Control': 'no-store' });
+      return ctx.res.end();
+    }
+    return Array.isArray(body) ? { __status: 200, body: replies } : replies[0];
+  });
+  // No server-initiated stream and no sessions: GET and DELETE are not offered.
+  const no = () => {
+    const e = new HttpError(405, 'method_not_allowed');
+    e.headers = { Allow: 'POST' };
+    throw e;
+  };
+  route('GET', '/mcp', { auth: 'open' }, no);
+  route('DELETE', '/mcp', { auth: 'open', emptyOk: true }, no);
+}

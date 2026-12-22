@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Enriched Gravity server: one hardened HTTP(S) listener, no third-party code.
+import http from 'node:http';
+import https from 'node:https';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { cfg } from './config.js';
+import * as S from './security.js';
+import { HttpError } from './security.js';
+import { registerAuth, loadSession, initSetup } from './auth.js';
+import { registerProjects } from './projects.js';
+import { registerTelemetry, startTelemetry } from './telemetry.js';
+import { registerMcp } from './mcp.js';
+import { registerOAuth } from './oauth.js';
+import { registerAi } from './ai.js';
+
+/* ---------- routes ---------- */
+
+const routes = [];
+/**
+ * auth: 'public'  browser endpoint that works signed-out (same-origin checks apply)
+ *       'session' signed-in owner on a trusted device
+ *       'sudo'    signed-in owner who re-proved possession of the authenticator recently
+ *       'open'    machine endpoint that authenticates itself (bearer token, node signature, OAuth)
+ */
+function route(method, pattern, opts, handler) {
+  const keys = [];
+  const rx = new RegExp(
+    '^' +
+      pattern
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/:[a-zA-Z]+/g, (m) => (keys.push(m.slice(1)), '([A-Za-z0-9_-]{1,64})')) +
+      '$',
+  );
+  routes.push({ method, rx, keys, opts, handler });
+}
+registerAuth(route);
+registerProjects(route);
+registerTelemetry(route);
+registerMcp(route);
+registerOAuth(route);
+registerAi(route);
+
+/* ---------- static files: an exact allow-list built at start-up, so no path can escape ---------- */
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+};
+const statics = new Map();
+(function walk(dir, prefix) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (ent.name.startsWith('.')) continue;
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) walk(full, `${prefix}${ent.name}/`);
+    else if (ent.isFile() && TYPES[path.extname(ent.name)]) {
+      const buf = fs.readFileSync(full);
+      statics.set(`${prefix}${ent.name}`, {
+        buf,
+        type: TYPES[path.extname(ent.name)],
+        etag: `"${crypto.createHash('sha256').update(buf).digest('base64url').slice(0, 22)}"`,
+      });
+    }
+  }
+})(cfg.publicDir, '/');
+const SPA_PATHS = new Set(['/', '/oauth/authorize']);
+
+function serveStatic(req, res, pathname) {
+  const f = statics.get(SPA_PATHS.has(pathname) ? '/index.html' : pathname);
+  if (!f) return plain(res, 404, 'Not found');
+  if (req.method !== 'GET' && req.method !== 'HEAD') return plain(res, 405, 'Method not allowed');
+  if (req.headers['if-none-match'] === f.etag) {
+    res.writeHead(304, { ETag: f.etag, 'Cache-Control': 'no-cache' });
+    return res.end();
+  }
+  res.writeHead(200, { 'Content-Type': f.type, 'Content-Length': f.buf.length, ETag: f.etag, 'Cache-Control': 'no-cache' });
+  res.end(req.method === 'HEAD' ? undefined : f.buf);
+}
+
+function plain(res, status, text) {
+  res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(text);
+}
+
+/* ---------- request pipeline ---------- */
+
+const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const API_PREFIX = /^\/(api\/|mcp$|oauth\/(token|register)$|\.well-known\/)/;
+
+async function handle(req, res) {
+  S.securityHeaders(res);
+
+  // Host allow-list: defeats DNS rebinding and stray virtual-host traffic.
+  if (!cfg.allowedHosts.has(String(req.headers.host || '').toLowerCase())) return plain(res, 421, 'Misdirected request');
+  if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return plain(res, 405, 'Method not allowed');
+  if (req.url.length > 2048) return plain(res, 414, 'URI too long');
+
+  let url;
+  try {
+    url = new URL(req.url, cfg.origin);
+  } catch {
+    return plain(res, 400, 'Bad request');
+  }
+  const pathname = url.pathname;
+  if (!API_PREFIX.test(pathname)) return serveStatic(req, res, pathname);
+
+  const ip = S.clientIp(req);
+  const ctx = { req, res, url, query: url.searchParams, params: {}, body: null, raw: null, ip, cookies: S.parseCookies(req) };
+  try {
+    if (!S.rateLimit(`ip:${ip}`, 600, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many requests.');
+
+    let match = null;
+    let pathKnown = false;
+    for (const r of routes) {
+      const m = r.rx.exec(pathname);
+      if (!m) continue;
+      pathKnown = true;
+      if (r.method !== req.method) continue;
+      match = r;
+      r.keys.forEach((k, i) => (ctx.params[k] = m[i + 1]));
+      break;
+    }
+    if (!match) throw new HttpError(pathKnown ? 405 : 404, pathKnown ? 'method_not_allowed' : 'not_found');
+    const { opts } = match;
+
+    if (opts.auth !== 'open') {
+      // Browser-facing endpoints: same-origin only, custom header required, then CSRF token.
+      const sfs = req.headers['sec-fetch-site'];
+      if (sfs && sfs !== 'same-origin' && !(sfs === 'none' && req.method === 'GET')) throw new HttpError(403, 'cross_site');
+      if (UNSAFE.has(req.method)) {
+        if (!cfg.allowedOrigins.has(req.headers.origin)) throw new HttpError(403, 'bad_origin');
+        if (req.headers['x-eg-request'] !== 'fetch') throw new HttpError(403, 'csrf');
+      }
+      loadSession(ctx);
+      if (opts.auth === 'session' || opts.auth === 'sudo') {
+        if (!ctx.session) throw new HttpError(401, 'unauthenticated');
+        if (UNSAFE.has(req.method) && !S.safeEqual(req.headers['x-eg-csrf'] || '', ctx.session.csrf)) throw new HttpError(403, 'csrf');
+        if (opts.auth === 'sudo' && ctx.session.sudoUntil < S.now()) {
+          throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
+        }
+      }
+    }
+
+    if (UNSAFE.has(req.method)) {
+      ctx.raw = await S.readBody(req, opts.limit || 64 * 1024);
+      const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (type === 'application/json') {
+        try {
+          ctx.body = ctx.raw.length ? JSON.parse(ctx.raw.toString('utf8')) : {};
+        } catch {
+          throw new HttpError(400, 'bad_json');
+        }
+        if (ctx.body === null || typeof ctx.body !== 'object') throw new HttpError(400, 'bad_json');
+      } else if (type === 'application/x-www-form-urlencoded' && opts.form) {
+        ctx.body = Object.fromEntries(new URLSearchParams(ctx.raw.toString('utf8')));
+      } else if (ctx.raw.length || !opts.emptyOk) {
+        throw new HttpError(415, 'unsupported_media_type', 'Send application/json.');
+      } else ctx.body = {};
+    }
+
+    const out = await match.handler(ctx);
+    if (res.writableEnded || ctx.streaming) return;
+    if (out && (out.__status || out.__headers)) {
+      const { __status = 200, __headers, body, ...rest } = out;
+      S.sendJson(res, __status, body !== undefined ? body : rest, __headers);
+    } else S.sendJson(res, 200, out ?? { ok: true });
+  } catch (e) {
+    if (res.headersSent) return res.destroy();
+    if (e instanceof HttpError) {
+      return S.sendJson(res, e.status, { error: e.code, message: e.message !== e.code ? e.message : undefined }, e.headers);
+    }
+    console.error('[enriched-gravity] unhandled error:', e);
+    S.sendJson(res, 500, { error: 'internal_error' });
+  }
+}
+
+/* ---------- listener ---------- */
+
+const listener = (req, res) => {
+  handle(req, res).catch(() => res.destroy());
+};
+const serverOpts = { maxHeaderSize: 16 * 1024 };
+const server =
+  cfg.tlsCert && cfg.tlsKey
+    ? https.createServer({ ...serverOpts, cert: fs.readFileSync(cfg.tlsCert), key: fs.readFileSync(cfg.tlsKey), minVersion: 'TLSv1.2' }, listener)
+    : http.createServer(serverOpts, listener);
+server.headersTimeout = 15_000;
+server.requestTimeout = 30_000;
+server.keepAliveTimeout = 5_000;
+server.maxHeadersCount = 64;
+server.on('clientError', (_e, socket) => socket.destroy());
+
+server.listen(cfg.port, cfg.host, () => {
+  console.log(`[enriched-gravity] v${cfg.version} listening on ${cfg.host}:${cfg.port}, serving ${cfg.origin}`);
+  if (!cfg.secure) console.log('[enriched-gravity] loopback development mode (plain HTTP). Use HTTPS for anything reachable from a network.');
+  initSetup();
+  startTelemetry();
+});
+
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, () => {
+    server.close(() => process.exit(0));
+    server.closeAllConnections?.();
+    setTimeout(() => process.exit(0), 1500).unref();
+  });
+}

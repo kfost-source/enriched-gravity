@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Single-owner authentication: one account, mandatory TOTP, an explicit list of
+// trusted devices, server-side sessions bound to the device they started on.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { cfg } from './config.js';
+import { col, audit, auditTail } from './store.js';
+import * as S from './security.js';
+import { HttpError } from './security.js';
+
+const now = S.now;
+const PENDING_MS = 15 * 60_000;
+const tokenFile = path.join(cfg.dataDir, 'setup-token.txt');
+let setupToken = null;
+let pendingSetup = null;
+
+const owner = () => col.meta.get('owner');
+const ua = (ctx) => S.cleanText(String(ctx.req.headers['user-agent'] || ''), 200, 'unknown');
+const totpSecret = (o) => S.b32decode(S.unseal(o.totp, 'totp'));
+
+// Setup tokens are typed or pasted by a person: no look-alike characters (0/O, 1/I/L),
+// case and dashes ignored. 20 characters from 31 symbols is about 99 bits.
+const SETUP_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const newSetupToken = () => Array.from({ length: 20 }, () => SETUP_ALPHABET[crypto.randomInt(SETUP_ALPHABET.length)]).join('');
+const showSetupToken = (t) => t.match(/.{5}/g).join('-');
+const normSetupToken = (v) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 64);
+
+/** First run: the instance can only be claimed by whoever can read the server's console or data directory. */
+export function initSetup() {
+  if (owner()) {
+    fs.rmSync(tokenFile, { force: true });
+    return;
+  }
+  // Keep an unclaimed token across restarts, so the one the owner has in hand stays valid.
+  let saved = '';
+  try {
+    saved = normSetupToken(fs.readFileSync(tokenFile, 'utf8'));
+  } catch {
+    /* no token yet */
+  }
+  setupToken = saved.length === 20 && [...saved].every((c) => SETUP_ALPHABET.includes(c)) ? saved : newSetupToken();
+  fs.writeFileSync(tokenFile, showSetupToken(setupToken) + '\n', { mode: 0o600 });
+  console.log(
+    `\n  ┌─ First-run setup ──────────────────────────────────────────────\n` +
+      `  │ Open ${cfg.origin} and create the owner account.\n` +
+      `  │ Setup token: ${showSetupToken(setupToken)}\n` +
+      `  │ (also saved to ${tokenFile})\n` +
+      `  └────────────────────────────────────────────────────────────────\n`,
+  );
+}
+
+function guessDeviceName(ctx) {
+  const u = ua(ctx);
+  const browser = /Firefox/.test(u) ? 'Firefox' : /Edg\//.test(u) ? 'Edge' : /Chrome/.test(u) ? 'Chrome' : /Safari/.test(u) ? 'Safari' : 'Browser';
+  const os = /Android/.test(u) ? 'Android' : /iPhone|iPad/.test(u) ? 'iOS' : /Windows/.test(u) ? 'Windows' : /Mac OS/.test(u) ? 'macOS' : /Linux/.test(u) ? 'Linux' : 'device';
+  return `${browser} on ${os}`;
+}
+
+function approvalCode() {
+  const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const b = crypto.randomBytes(6);
+  let s = '';
+  for (let i = 0; i < 6; i++) s += A[b[i] % A.length] + (i === 2 ? '-' : '');
+  return s;
+}
+
+function deviceFromCookie(ctx) {
+  const raw = ctx.cookies[cfg.cookie.device];
+  if (!raw) return null;
+  const h = S.sha256(raw);
+  return col.devices.find((d) => d.tokenHash === h) || null;
+}
+
+/** Issue (or rotate) the long-lived device token. Only its hash is stored. */
+function bindDevice(ctx, device) {
+  const raw = S.rid(32);
+  device.tokenHash = S.sha256(raw);
+  device.lastSeen = now();
+  device.ip = ctx.ip;
+  device.ua = ua(ctx);
+  col.devices.put(device.id, device);
+  S.setCookie(ctx.res, cfg.cookie.device, raw, 400 * 86_400);
+  return device;
+}
+
+function newDevice(ctx, name, status) {
+  return bindDevice(ctx, {
+    id: S.rid(9),
+    name: S.cleanText(name, 60, guessDeviceName(ctx)),
+    status,
+    created: now(),
+    approvalCode: status === 'pending' ? approvalCode() : null,
+    expires: status === 'pending' ? now() + PENDING_MS : null,
+  });
+}
+
+function createSession(ctx, device) {
+  const raw = S.rid(32);
+  const s = {
+    id: S.rid(6),
+    hash: S.sha256(raw),
+    deviceId: device.id,
+    csrf: S.rid(24),
+    created: now(),
+    lastSeen: now(),
+    saved: now(),
+    sudoUntil: now() + cfg.sudoMs,
+    ip: ctx.ip,
+  };
+  col.sessions.put(s.hash, s);
+  S.setCookie(ctx.res, cfg.cookie.session, raw, cfg.sessionMaxMs / 1000);
+  ctx.session = s;
+  ctx.device = device;
+  return s;
+}
+
+/** Attach ctx.session / ctx.device when the request carries a live session from its own trusted device. */
+export function loadSession(ctx) {
+  const raw = ctx.cookies[cfg.cookie.session];
+  if (!raw) return;
+  const s = col.sessions.get(S.sha256(raw));
+  if (!s) return;
+  const t = now();
+  const device = col.devices.get(s.deviceId);
+  const devRaw = ctx.cookies[cfg.cookie.device];
+  const alive =
+    t - s.lastSeen < cfg.sessionIdleMs &&
+    t - s.created < cfg.sessionMaxMs &&
+    device?.status === 'trusted' &&
+    devRaw &&
+    S.sha256(devRaw) === device.tokenHash;
+  if (!alive) {
+    col.sessions.del(s.hash);
+    return;
+  }
+  s.lastSeen = t;
+  if (t - s.saved > 60_000) {
+    s.saved = t;
+    s.ip = ctx.ip;
+    col.sessions.put(s.hash, s);
+    device.lastSeen = t;
+    device.ip = ctx.ip;
+    col.devices.put(device.id, device);
+  }
+  ctx.session = s;
+  ctx.device = device;
+}
+
+function killSessions(pred) {
+  for (const s of col.sessions.all()) if (pred(s)) col.sessions.del(s.hash);
+}
+
+setInterval(() => {
+  const t = now();
+  for (const d of col.devices.all()) if (d.status === 'pending' && d.expires < t) col.devices.del(d.id);
+  killSessions((s) => t - s.lastSeen > cfg.sessionIdleMs || t - s.created > cfg.sessionMaxMs);
+  if (pendingSetup && pendingSetup.exp < t) pendingSetup = null;
+}, 60_000).unref();
+
+function verifyTotp(o, code) {
+  if (!/^\d{6}$/.test(String(code || ''))) return false;
+  const k = S.totpVerify(totpSecret(o), String(code), o.totpLast || 0);
+  if (k === null) return false;
+  o.totpLast = k;
+  col.meta.put('owner', o);
+  return true;
+}
+
+function str(v, max = 300) {
+  if (typeof v !== 'string' || v.length > max) throw new HttpError(400, 'bad_request');
+  return v;
+}
+
+export function registerAuth(route) {
+  route('GET', '/api/state', { auth: 'public' }, (ctx) => {
+    if (!owner()) return { setupRequired: true, authenticated: false };
+    if (!ctx.session) {
+      const d = deviceFromCookie(ctx);
+      return {
+        setupRequired: false,
+        authenticated: false,
+        pendingDevice: d?.status === 'pending' && d.expires > now() ? { approvalCode: d.approvalCode, name: d.name } : null,
+      };
+    }
+    return {
+      setupRequired: false,
+      authenticated: true,
+      csrf: ctx.session.csrf,
+      username: owner().username,
+      device: { id: ctx.device.id, name: ctx.device.name },
+      sudo: ctx.session.sudoUntil > now(),
+      origin: cfg.origin,
+      secure: cfg.secure,
+      version: cfg.version,
+    };
+  });
+
+  /* ----- first-run setup (closed for good once an owner exists) ----- */
+
+  const checkSetup = (ctx) => {
+    if (owner()) throw new HttpError(403, 'setup_closed', 'This instance already has an owner.');
+    if (!S.rateLimit(`setup:${ctx.ip}`, 12, 15 * 60_000)) throw new HttpError(429, 'rate_limited', 'Too many attempts. Wait 15 minutes.');
+    if (!setupToken || !S.safeEqual(normSetupToken(ctx.body.setupToken), setupToken)) {
+      throw new HttpError(403, 'bad_setup_token', 'That setup token is not correct. Copy the whole line from data/setup-token.txt on the server (capitals and dashes do not matter).');
+    }
+  };
+
+  route('POST', '/api/setup/begin', { auth: 'public' }, async (ctx) => {
+    checkSetup(ctx);
+    const username = str(ctx.body.username, 40).trim();
+    if (!/^[A-Za-z0-9._-]{3,40}$/.test(username)) throw new HttpError(400, 'bad_username', 'Username: 3–40 letters, digits, dot, dash or underscore.');
+    const problem = S.passwordProblem(ctx.body.password, username);
+    if (problem) throw new HttpError(400, 'weak_password', problem);
+    const secret = crypto.randomBytes(20);
+    pendingSetup = { username, pwHash: await S.hashPassword(ctx.body.password), secret, exp: now() + PENDING_MS };
+    const b32 = S.b32encode(secret);
+    const label = encodeURIComponent(`Enriched Gravity:${username}`);
+    return {
+      totpSecret: b32,
+      otpauth: `otpauth://totp/${label}?secret=${b32}&issuer=Enriched%20Gravity&algorithm=SHA1&digits=6&period=30`,
+    };
+  });
+
+  route('POST', '/api/setup/complete', { auth: 'public' }, (ctx) => {
+    checkSetup(ctx);
+    if (!pendingSetup || pendingSetup.exp < now()) throw new HttpError(409, 'setup_expired', 'Setup timed out. Start again.');
+    const code = String(ctx.body.code || '');
+    const k = /^\d{6}$/.test(code) ? S.totpVerify(pendingSetup.secret, code, 0) : null;
+    if (k === null) throw new HttpError(400, 'bad_code', 'That code did not match. Check the clock on your phone and try the next code.');
+    const codes = Array.from({ length: 10 }, S.recoveryCode);
+    col.meta.put('owner', {
+      username: pendingSetup.username,
+      pwHash: pendingSetup.pwHash,
+      totp: S.seal(S.b32encode(pendingSetup.secret), 'totp'),
+      totpLast: k,
+      recovery: codes.map((c) => S.sha256(S.normalizeRecovery(c))),
+      created: now(),
+    });
+    pendingSetup = null;
+    setupToken = null;
+    fs.rmSync(tokenFile, { force: true });
+    const device = newDevice(ctx, ctx.body.deviceName, 'trusted');
+    createSession(ctx, device);
+    audit('owner', 'setup_complete', `owner account created; first trusted device "${device.name}"`, ctx.ip);
+    return { recoveryCodes: codes };
+  });
+
+  /* ----- sign in ----- */
+
+  route('POST', '/api/auth/login', { auth: 'public' }, async (ctx) => {
+    const o = owner();
+    if (!o) throw new HttpError(409, 'setup_required');
+    if (!S.rateLimit(`login:${ctx.ip}`, 10, 15 * 60_000) || !S.rateLimit('login:*', 120, 3_600_000)) {
+      audit('anonymous', 'login_throttled', '', ctx.ip);
+      throw new HttpError(429, 'rate_limited', 'Too many sign-in attempts. Wait 15 minutes.');
+    }
+    const username = str(ctx.body.username, 80);
+    const password = str(ctx.body.password, 256);
+    const code = str(ctx.body.code, 40).trim();
+
+    // Always spend the scrypt work, whatever the username, so timing reveals nothing.
+    const pwOk = await S.verifyPassword(password, o.pwHash);
+    const userOk = S.safeEqual(username.trim().toLowerCase(), o.username.toLowerCase());
+    let method = null;
+    if (pwOk && userOk) {
+      if (/^\d{6}$/.test(code)) {
+        if (verifyTotp(o, code)) method = 'totp';
+      } else {
+        const h = S.sha256(S.normalizeRecovery(code));
+        const i = o.recovery.indexOf(h);
+        if (i >= 0) {
+          o.recovery.splice(i, 1);
+          col.meta.put('owner', o);
+          method = 'recovery';
+        }
+      }
+    }
+    if (!method) {
+      audit('anonymous', 'login_failed', '', ctx.ip);
+      throw new HttpError(401, 'invalid_credentials', 'Username, password or code is not correct.');
+    }
+
+    let device = deviceFromCookie(ctx);
+    if (device?.status === 'revoked') device = null;
+    if (device?.status === 'pending' && device.expires < now()) {
+      col.devices.del(device.id);
+      device = null;
+    }
+
+    if (device?.status === 'trusted') {
+      device.preauthUntil = null;
+      bindDevice(ctx, device);
+    } else if (method === 'recovery') {
+      // A single-use recovery code is the owner's break-glass: it also enrols this device.
+      if (device) {
+        device.status = 'trusted';
+        device.approvalCode = device.expires = null;
+        bindDevice(ctx, device);
+      } else device = newDevice(ctx, ctx.body.deviceName, 'trusted');
+      audit('owner', 'device_trusted', `"${device.name}" enrolled with a recovery code`, ctx.ip);
+    } else {
+      if (!device) {
+        if (col.devices.all().filter((d) => d.status === 'pending').length >= 5) {
+          throw new HttpError(429, 'too_many_pending', 'Too many devices are waiting for approval.');
+        }
+        device = newDevice(ctx, ctx.body.deviceName, 'pending');
+        audit('owner', 'device_pending', `"${device.name}" is waiting for approval`, ctx.ip);
+      }
+      // This device has now proved password + authenticator. Once the owner approves
+      // it, it may finish signing in without typing them again (see /api/auth/continue).
+      device.preauthUntil = device.expires;
+      col.devices.put(device.id, device);
+      return { status: 'device_pending', approvalCode: device.approvalCode, name: device.name };
+    }
+
+    createSession(ctx, device);
+    audit('owner', 'login', `signed in on "${device.name}" (${method})`, ctx.ip);
+    return { status: 'ok', recoveryLeft: o.recovery.length };
+  });
+
+  route('POST', '/api/auth/continue', { auth: 'public', emptyOk: true }, (ctx) => {
+    const d = deviceFromCookie(ctx);
+    if (!d || d.status !== 'trusted' || !(d.preauthUntil > now())) throw new HttpError(401, 'unauthenticated');
+    d.preauthUntil = null;
+    bindDevice(ctx, d);
+    createSession(ctx, d);
+    audit('owner', 'login', `signed in on newly approved "${d.name}"`, ctx.ip);
+    return { status: 'ok' };
+  });
+
+  route('POST', '/api/auth/logout', { auth: 'session', emptyOk: true }, (ctx) => {
+    col.sessions.del(ctx.session.hash);
+    S.clearCookie(ctx.res, cfg.cookie.session);
+    audit('owner', 'logout', `"${ctx.device.name}"`, ctx.ip);
+    return { ok: true };
+  });
+
+  route('POST', '/api/auth/stepup', { auth: 'session' }, (ctx) => {
+    if (!S.rateLimit(`stepup:${ctx.ip}`, 10, 15 * 60_000)) throw new HttpError(429, 'rate_limited', 'Too many attempts. Wait 15 minutes.');
+    if (!verifyTotp(owner(), ctx.body.code)) {
+      audit('owner', 'stepup_failed', '', ctx.ip);
+      throw new HttpError(400, 'bad_code', 'That code did not match. Each code works once, so wait for the next one.');
+    }
+    ctx.session.sudoUntil = now() + cfg.sudoMs;
+    col.sessions.put(ctx.session.hash, ctx.session);
+    return { ok: true };
+  });
+
+  route('POST', '/api/auth/password', { auth: 'sudo' }, async (ctx) => {
+    const o = owner();
+    if (!(await S.verifyPassword(str(ctx.body.current, 256), o.pwHash))) throw new HttpError(400, 'bad_password', 'Current password is not correct.');
+    const problem = S.passwordProblem(ctx.body.next, o.username);
+    if (problem) throw new HttpError(400, 'weak_password', problem);
+    o.pwHash = await S.hashPassword(ctx.body.next);
+    col.meta.put('owner', o);
+    killSessions((s) => s.hash !== ctx.session.hash);
+    audit('owner', 'password_changed', 'all other sessions signed out', ctx.ip);
+    return { ok: true };
+  });
+
+  route('POST', '/api/auth/recovery-codes', { auth: 'sudo', emptyOk: true }, (ctx) => {
+    const o = owner();
+    const codes = Array.from({ length: 10 }, S.recoveryCode);
+    o.recovery = codes.map((c) => S.sha256(S.normalizeRecovery(c)));
+    col.meta.put('owner', o);
+    audit('owner', 'recovery_codes_regenerated', '', ctx.ip);
+    return { recoveryCodes: codes };
+  });
+
+  /* ----- devices, sessions, audit ----- */
+
+  route('GET', '/api/security', { auth: 'session' }, (ctx) => ({
+    devices: col.devices
+      .all()
+      .filter((d) => d.status !== 'pending' || d.expires > now())
+      .sort((a, b) => b.lastSeen - a.lastSeen)
+      .map((d) => ({ id: d.id, name: d.name, status: d.status, created: d.created, lastSeen: d.lastSeen, ip: d.ip, ua: d.ua, current: d.id === ctx.device.id })),
+    sessions: col.sessions
+      .all()
+      .sort((a, b) => b.lastSeen - a.lastSeen)
+      .map((s) => ({ id: s.id, deviceId: s.deviceId, created: s.created, lastSeen: s.lastSeen, ip: s.ip, current: s.hash === ctx.session.hash })),
+    recoveryLeft: owner().recovery.length,
+    audit: auditTail(150),
+    posture: {
+      https: cfg.secure,
+      loopback: cfg.loopback,
+      origin: cfg.origin,
+      trustProxy: cfg.trustProxy,
+      idleMinutes: Math.round(cfg.sessionIdleMs / 60_000),
+      maxDays: Math.round(cfg.sessionMaxMs / 86_400_000),
+    },
+  }));
+
+  // The owner types the code shown on the NEW device: approving proves they are looking at it.
+  route('POST', '/api/devices/:id/approve', { auth: 'sudo' }, (ctx) => {
+    const d = col.devices.get(ctx.params.id);
+    if (!d || d.status !== 'pending' || d.expires < now()) throw new HttpError(404, 'not_found', 'That request has expired.');
+    if (!S.rateLimit(`approve:${d.id}`, 5, PENDING_MS)) {
+      col.devices.del(d.id);
+      throw new HttpError(429, 'rate_limited', 'Too many wrong codes. Sign in on the new device again.');
+    }
+    const given = String(ctx.body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!S.safeEqual(given, d.approvalCode.replace('-', ''))) throw new HttpError(400, 'bad_code', 'That is not the code shown on the new device.');
+    d.status = 'trusted';
+    d.preauthUntil = Math.min(d.expires, now() + 5 * 60_000);
+    d.approvalCode = d.expires = null;
+    col.devices.put(d.id, d);
+    audit('owner', 'device_trusted', `"${d.name}" approved from "${ctx.device.name}"`, ctx.ip);
+    return { ok: true };
+  });
+
+  route('POST', '/api/devices/:id/revoke', { auth: 'sudo', emptyOk: true }, (ctx) => {
+    const d = col.devices.get(ctx.params.id);
+    if (!d) throw new HttpError(404, 'not_found');
+    killSessions((s) => s.deviceId === d.id);
+    if (d.status === 'pending') col.devices.del(d.id);
+    else {
+      d.status = 'revoked';
+      col.devices.put(d.id, d);
+    }
+    audit('owner', 'device_revoked', `"${d.name}"`, ctx.ip);
+    return { ok: true, self: d.id === ctx.device.id };
+  });
+
+  route('DELETE', '/api/devices/:id', { auth: 'sudo', emptyOk: true }, (ctx) => {
+    const d = col.devices.get(ctx.params.id);
+    if (!d || d.status !== 'revoked') throw new HttpError(404, 'not_found');
+    col.devices.del(d.id);
+    return { ok: true };
+  });
+
+  route('PATCH', '/api/devices/:id', { auth: 'session' }, (ctx) => {
+    const d = col.devices.get(ctx.params.id);
+    if (!d) throw new HttpError(404, 'not_found');
+    d.name = S.cleanText(ctx.body.name, 60, d.name);
+    col.devices.put(d.id, d);
+    return { ok: true };
+  });
+
+  route('DELETE', '/api/sessions/:id', { auth: 'session', emptyOk: true }, (ctx) => {
+    const s = col.sessions.find((x) => x.id === ctx.params.id);
+    if (!s) throw new HttpError(404, 'not_found');
+    col.sessions.del(s.hash);
+    audit('owner', 'session_ended', '', ctx.ip);
+    return { ok: true, self: s.hash === ctx.session.hash };
+  });
+
+  route('GET', '/api/auth/device-status', { auth: 'public' }, (ctx) => {
+    const d = deviceFromCookie(ctx);
+    return { status: !d ? 'unknown' : d.status === 'pending' && d.expires < now() ? 'unknown' : d.status };
+  });
+}

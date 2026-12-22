@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// DOM helpers. The UI never uses innerHTML or inline handlers: every piece of
+// text reaches the page through textContent, so stored data cannot become markup
+// (the CSP's require-trusted-types-for enforces this in supporting browsers).
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function append(el, kids) {
+  for (const k of kids) {
+    if (k === null || k === undefined || k === false) continue;
+    if (Array.isArray(k)) append(el, k);
+    else el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  }
+  return el;
+}
+
+/** h('div.card.tight', { on: { click }, style: { width: '10px' }, title: 'x' }, ...children) */
+export function h(spec, props, ...kids) {
+  const [tag, ...classes] = spec.split('.');
+  const el = document.createElement(tag || 'div');
+  if (classes.length) el.className = classes.join(' ');
+  if (props instanceof Node || typeof props === 'string' || typeof props === 'number' || Array.isArray(props)) {
+    kids.unshift(props);
+    props = null;
+  }
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'on') for (const [ev, fn] of Object.entries(v)) el.addEventListener(ev, fn);
+    else if (k === 'style') for (const [p, val] of Object.entries(v)) el.style.setProperty(p, val);
+    else if (k === 'class') el.classList.add(...String(v).split(' ').filter(Boolean));
+    else if (k === 'text') el.textContent = v;
+    else if (k === 'value' || k === 'checked' || k === 'disabled' || k === 'selected') el[k] = v;
+    else el.setAttribute(k, v === true ? '' : String(v));
+  }
+  return append(el, kids);
+}
+
+export function s(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined && v !== false) el.setAttribute(k, String(v));
+  return append(el, kids);
+}
+
+export const clear = (el) => {
+  el.replaceChildren();
+  return el;
+};
+
+const ICONS = {
+  grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+  plus: 'M12 5v14M5 12h14',
+  shield: 'M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6zM9 12l2 2 4-4',
+  spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7z',
+  cube: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5',
+  gauge: 'M4 16a8 8 0 1 1 16 0M12 16l4-5M3 20h18',
+  list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
+  chip: 'M8 8h8v8H8zM5 5h14v14H5zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3',
+  cog: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19 12l2-1-1-3-2.2.4-1.5-1.5L16.7 4.7l-3-1-1 2h-1.4l-1-2-3 1 .4 2.2-1.5 1.5L4 8l-1 3 2 1v1.4l-2 1 1 3 2.2-.4 1.5 1.5-.4 2.2 3 1 1-2h1.4l1 2 3-1-.4-2.2 1.5-1.5 2.2.4 1-3-2-1z',
+  out: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10',
+  check: 'M5 12.5l4.5 4.5L19 7',
+  x: 'M6 6l12 12M18 6L6 18',
+  copy: 'M9 9h10v11H9zM5 15V4h10',
+  alert: 'M12 4l9 16H3zM12 10v5M12 17.5v.5',
+  lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+  device: 'M4 5h16v11H4zM2 19h20',
+  key: 'M14.5 9.5a4 4 0 1 0-3.3 3.9L13 15h2v2h2v2h3v-3l-5.8-5.8c.2-.5.3-1.1.3-1.7zM8 8h.01',
+  trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13',
+  arrow: 'M5 12h14M13 6l6 6-6 6',
+  leaf: 'M5 19c0-9 5-14 15-14 0 10-5 15-14 15M5 19l8-8',
+  bolt: 'M13 3L5 13h6l-1 8 8-10h-6z',
+  drop: 'M12 3c4 4.5 6 7.5 6 10.5a6 6 0 0 1-12 0C6 10.5 8 7.5 12 3z',
+  wrench: 'M15 4a5 5 0 0 0-4.7 6.7L4 17l3 3 6.3-6.3A5 5 0 0 0 20 9l-3 3-3-1-1-3 3-3a5 5 0 0 0-1-1z',
+  play: 'M7 5l12 7-12 7z',
+  wave: 'M3 12c2-4 4-4 6 0s4 4 6 0 4-4 6 0',
+  eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  refresh: 'M4 12a8 8 0 0 1 14-5.3L20 5v5h-5M20 12a8 8 0 0 1-14 5.3L4 19v-5h5',
+};
+export function icon(name, size = 18) {
+  return s('svg', { class: 'icon', width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+    s('path', { d: ICONS[name] || ICONS.grid }));
+}
+
+export function logo(size = 26) {
+  return s('svg', { width: size, height: size, viewBox: '0 0 32 32', 'aria-hidden': 'true' },
+    s('ellipse', { cx: 16, cy: 16, rx: 13, ry: 5.5, fill: 'none', stroke: '#36c5d6', 'stroke-width': 1.3, transform: 'rotate(-24 16 16)', opacity: 0.85 }),
+    s('path', { d: 'M16 5c5 4 7 8 7 11.5a7 7 0 0 1-14 0C9 13 11 9 16 5z', fill: '#3ddc97' }),
+    s('path', { d: 'M16 12v11.5', stroke: '#070b0a', 'stroke-width': 1.6, 'stroke-linecap': 'round' }));
+}
+
+/* ---------- toasts and modals ---------- */
+
+let toastHost;
+export function toast(message, kind = '') {
+  if (!toastHost) toastHost = document.body.appendChild(h('div.toasts', { role: 'status', 'aria-live': 'polite' }));
+  const t = h('div.toast', { class: kind }, message);
+  toastHost.append(t);
+  setTimeout(() => t.remove(), kind === 'bad' ? 7000 : 3800);
+}
+
+export function modal({ title, body, actions = [], onClose, wide }) {
+  const opener = document.activeElement;
+  let hidden = [];
+  const close = (result) => {
+    document.removeEventListener('keydown', onKey);
+    window.removeEventListener('hashchange', onLeave);
+    window.removeEventListener('eg:signed-out', onLeave);
+    overlay.remove();
+    for (const el of hidden) el.inert = false;
+    if (opener?.isConnected) opener.focus?.();
+    onClose?.(result);
+  };
+  const onKey = (e) => e.key === 'Escape' && close();
+  // A dialog never outlives the page it belongs to (back button, sign-out on another tab).
+  const onLeave = () => close();
+  const card = h('div.card.modal', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, style: wide ? { width: 'min(760px, 100%)' } : null },
+    h('h2', title), body,
+    h('div.actions', actions.map((a) => h(`button.btn${a.kind ? '.' + a.kind : ''}`, { type: 'button', on: { click: () => a.run ? a.run(close) : close() } }, a.label))));
+  const overlay = h('div.overlay', { on: { mousedown: (e) => e.target === overlay && close() } }, card);
+  document.addEventListener('keydown', onKey);
+  window.addEventListener('hashchange', onLeave);
+  window.addEventListener('eg:signed-out', onLeave);
+  // Everything behind the dialog is inert: no focus, no clicks, hidden from assistive technology.
+  hidden = [...document.body.children].filter((el) => !el.inert && !el.classList.contains('toasts'));
+  for (const el of hidden) el.inert = true;
+  document.body.append(overlay);
+  (card.querySelector('input, textarea, select') || card.querySelector('button'))?.focus();
+  return { close, card };
+}
+
+export function confirmDialog(title, text, label = 'Confirm', kind = 'danger') {
+  return new Promise((resolve) => {
+    modal({ title, body: h('p.muted', text), onClose: (r) => resolve(r === true), actions: [{ label: 'Cancel' }, { label, kind, run: (close) => close(true) }] });
+  });
+}
+
+export async function copyText(text, what = 'Copied') {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(what, 'ok');
+  } catch {
+    toast('Copy failed: select the text and copy it manually.', 'bad');
+  }
+}
+
+/* ---------- form bits ---------- */
+
+export function field(label, control, hint) {
+  return h('label.field', label, control, hint ? h('span.hint', hint) : null);
+}
+export function select(options, value, onChange) {
+  return h('select.input', { on: { change: (e) => onChange?.(e.target.value) } }, options.map(([v, label]) => h('option', { value: v, selected: v === value }, label)));
+}
+export function toggle(checked, onChange, label) {
+  const b = h('button.switch', { type: 'button', role: 'switch', 'aria-checked': String(!!checked), 'aria-label': label, on: { click: () => onChange(b.getAttribute('aria-checked') !== 'true', b) } });
+  return b;
+}
+export function segmented(options, value, onChange) {
+  const el = h('div.seg', { role: 'group' });
+  const set = (v) => [...el.children].forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+  for (const [v, label] of options) el.append(h('button', { type: 'button', 'data-v': v, on: { click: () => { set(v); onChange(v); } } }, label));
+  set(value);
+  el.set = set;
+  return el;
+}
+
+/* ---------- formatting ---------- */
+
+export function ago(ts) {
+  if (!ts) return 'never';
+  const sec = Math.max(0, (Date.now() - ts) / 1000);
+  if (sec < 10) return 'just now';
+  if (sec < 60) return `${Math.floor(sec)} s ago`;
+  if (sec < 3600) return `${Math.floor(sec / 60)} min ago`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)} h ago`;
+  return `${Math.floor(sec / 86400)} d ago`;
+}
+export const dateTime = (ts) => new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+export function fmtValue(ch, v) {
+  if (v === undefined || v === null) return '–';
+  if (ch.type === 'boolean') return v ? 'On' : 'Off';
+  return Number(v).toFixed(ch.precision ?? 1);
+}
+export const money = (n, currency = 'USD') => {
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: 0 }).format(n);
+  } catch {
+    return `${Math.round(n)} ${currency}`;
+  }
+};

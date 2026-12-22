@@ -1,0 +1,16 @@
+# Instance data: database, master key, setup token. Never commit.
+data/
+
+# Hardware node keys
+node.env
+*.env
+.env*
+
+# Optional SDK install and tooling
+node_modules/
+__pycache__/
+*.pyc
+
+# Certificates and keys
+*.pem
+*.key

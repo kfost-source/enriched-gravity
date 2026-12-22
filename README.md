@@ -1,0 +1,279 @@
+# Enriched Gravity
+
+**Open-source automation for easy-to-run, energy-efficient indoor hydroponic farms.**
+
+Enriched Gravity is a self-hosted hub for your own automated systems: anything from one valve
+metering water out of a small tank to an off-grid tiny house with hydroponics, solar, batteries
+and smart-home functions. You describe a project, an AI agent you already use (Claude) designs
+it with you, and the hub shows it as a live 2D/3D digital twin with a dashboard and controls:
+first simulated, then driven by your real hardware.
+
+- **Yours alone.** One owner per instance, signing in only from devices on an approved list.
+  Nobody else's devices or projects are hosted. Other people run their own copy.
+- **Free and open.** No paid services, no vendor cloud, no build step, **zero runtime
+  dependencies**: Node.js for the hub and the Python standard library for the hardware client.
+  The only thing you might pay for is the AI agent you choose to connect.
+- **Right to repair.** Designs favour standard parts, documented wiring and a full bill of
+  materials. Software is AGPL-3.0-or-later; see [LICENSING.md](LICENSING.md).
+- **Security first.** This connects machinery to the internet, so every feature was shaped to
+  fit the security model, not the other way round. See [SECURITY.md](SECURITY.md).
+
+![3D digital twin of a grow rack](docs/screenshots/twin.jpg)
+
+| Dashboard | Project scale | A twin designed by a connected agent |
+|---|---|---|
+| ![Dashboard](docs/screenshots/dashboard.jpg) | ![New project](docs/screenshots/new-project.jpg) | ![Agent-designed twin](docs/screenshots/agent-designed-twin.jpg) |
+
+## Quick start
+
+Requires Node.js 22.5 or newer. Nothing to install.
+
+```bash
+npm start
+```
+
+The console prints a one-time **setup token** and the address (`http://localhost:8787`). Open it,
+then:
+
+1. **Claim the instance**: paste the setup token (also saved in `data/setup-token.txt`), choose a
+   username and a password (12+ characters).
+2. **Add your authenticator**: any TOTP app works, including free and open-source ones. Scan the
+   QR code (or type the key), enter the current 6-digit code and name this device. It becomes
+   your first trusted device. The key is random and new for every setup attempt, and the QR code
+   is drawn in your browser by the hub's own encoder, so it is never sent anywhere.
+3. **Save the recovery codes.** They are shown once.
+
+Setup then closes permanently. There is no sign-up page and no second account.
+
+Run the checks any time with:
+
+```bash
+npm test
+```
+
+## What you get
+
+| | |
+|---|---|
+| **Overview** | Your projects, plus an empty **+** widget to start a new one. |
+| **New project** | A six-step scale (single control loop → countertop → rack → room → greenhouse → off-grid tiny house) with rough hardware cost, build time and complexity for each; creative sparks; site, hardware, twin and dashboard settings; open/repairable and safety principles. Everything is written live into a **brief for Claude** you can edit. |
+| **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. |
+| **Dashboard** | Gauges, levels, sparklines and controls generated from the project's channels. Commands are range-checked. |
+| **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
+| **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
+| **AI connection** | Connect Claude as an MCP connector, with per-connection permissions and one-click revoke. |
+| **Security** | Posture summary, trusted-device list, active sign-ins, credentials and the audit trail. |
+
+Every new project starts with a working simulated starter twin for its scale, so there is
+something to explore before any AI or hardware is involved.
+
+## Connecting Claude
+
+The hub is an [MCP](https://modelcontextprotocol.io) server at `/mcp`. A connected agent gets
+these tools: `get_design_guide`, `list_projects`, `get_project`, `set_channels`, `set_scene`,
+`set_build_guide`, `get_telemetry` and `send_command`.
+
+Each connection holds only the permissions you tick:
+
+| Permission | Allows |
+|---|---|
+| **Read** | See projects, briefs, designs and live readings. |
+| **Design** | Replace a project's twin, channels and build guide with validated data. |
+| **Control** | Send actuator commands, and only in projects where you also switched on *Let AI agents send commands*. Off by default. |
+
+> **How the "AI builds the model" feature stays safe.** The agent never sends code, HTML or
+> anything the browser executes. It sends a declarative description (shapes, positions, channels,
+> steps) that the hub validates field by field and draws with its own renderer. Unknown fields
+> and types are rejected.
+
+### Claude apps (claude.ai, desktop, mobile) and Claude Duet
+
+Custom connectors are reached from Anthropic's servers, so the hub needs a public HTTPS address
+first (see [Going online](#going-online)). Then, on the **AI connection** page:
+
+1. Open a 10-minute **pairing window**.
+2. In Claude: Settings → Connectors → Add custom connector, and paste `https://your-host/mcp`.
+3. Claude sends you back to the hub to sign in and choose permissions. Approve.
+
+Claude Duet uses the connectors on your Claude account, so once the connector is added there,
+Duet can use it too. Give a background agent Read (and Design if you want) and leave Control off
+unless you have a specific, supervised use for it.
+
+Sign-in uses OAuth 2.1 with PKCE. New apps can only register while a pairing window is open,
+and nothing is connected until you approve it on a trusted device.
+
+### Claude Code
+
+Create an access token on the **AI connection** page, then:
+
+```bash
+export EG_TOKEN='paste-token-here'
+```
+
+```bash
+claude mcp add --transport http enriched-gravity http://localhost:8787/mcp --header "Authorization: Bearer $EG_TOKEN"
+```
+
+This works on the same machine without going online.
+
+### Claude Desktop (local bridge)
+
+`tools/mcp-bridge.js` relays MCP over stdio to the hub with an access token (Node standard
+library only). Add to `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "enriched-gravity": {
+      "command": "node",
+      "args": ["/path/to/enriched-gravity/tools/mcp-bridge.js"],
+      "env": { "EG_URL": "http://localhost:8787", "EG_TOKEN": "paste-token-here" }
+    }
+  }
+}
+```
+
+### Then say
+
+> Use the Enriched Gravity connector. Open my project "…", read the design guide and my brief,
+> then ask me your questions before you design anything.
+
+The twin, dashboard and build guide update in the open page as the agent works.
+
+### No connector?
+
+Copy the brief from the project's **Claude** tab into any Claude conversation. The design can be
+pasted back as JSON on the same tab and goes through the same validation.
+
+## Connecting hardware
+
+Controllers never accept inbound connections. A node makes one signed HTTPS request every few
+seconds, carrying readings up and bringing commands back.
+
+1. **Hardware** tab → **Add node**. The key is shown once: save it as `node.env` on the controller.
+2. Test the link with made-up readings for your project's channels:
+
+   ```bash
+   python3 hardware/eg_node.py --env node.env --demo
+   ```
+
+3. Fill in `read_sensors()`, `apply_command()` and `fail_safe()` in
+   [hardware/eg_node.py](hardware/eg_node.py) for your wiring, then run it without `--demo`.
+4. Switch the project to **Live hardware**.
+
+The protocol is small enough to port to MicroPython or C: see [hardware/README.md](hardware/README.md).
+
+## Going online
+
+On your own machine the hub listens on `127.0.0.1` over plain HTTP. **It refuses to start on any
+other address without HTTPS.** To reach it from other devices or from Claude's connectors, give
+it a domain name and TLS. Two free ways:
+
+**A reverse proxy that handles certificates** (for example Caddy, which gets Let's Encrypt
+certificates automatically):
+
+```
+farm.example.org {
+    reverse_proxy 127.0.0.1:8787
+}
+```
+
+```bash
+EG_ORIGIN=https://farm.example.org EG_TRUST_PROXY=1 npm start
+```
+
+**Or TLS in the hub itself**, with a certificate you already have:
+
+```bash
+EG_ORIGIN=https://farm.example.org EG_HOST=0.0.0.0 EG_PORT=443 EG_TLS_CERT=/path/fullchain.pem EG_TLS_KEY=/path/privkey.pem npm start
+```
+
+If you only need your own devices (not Claude's cloud connectors), a private overlay network
+such as WireGuard keeps the hub off the public internet entirely. That is the safest option.
+
+Before exposing it, read the checklist in [SECURITY.md](SECURITY.md#before-you-go-online).
+
+## Configuration
+
+All settings are environment variables, read once at start-up.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `EG_PORT` | `8787` | Port to listen on. |
+| `EG_HOST` | `127.0.0.1` | Address to bind. |
+| `EG_ORIGIN` | `http://localhost:<port>` | The exact public address. Must be `https://` unless it is loopback. Also the only accepted `Host` and `Origin`. |
+| `EG_TLS_CERT`, `EG_TLS_KEY` | – | Serve HTTPS directly (TLS 1.2+). |
+| `EG_TRUST_PROXY` | off | Set to `1` only when a reverse proxy you control is directly in front (uses `X-Forwarded-For` for rate limits and the audit trail). |
+| `EG_DATA_DIR` | `./data` | SQLite database, master key and setup token. Created with owner-only permissions. |
+| `EG_MASTER_KEY` | generated | 64 hex characters. Encrypts the authenticator secret and node keys at rest. If unset, a key is generated in `data/master.key`. |
+| `EG_SESSION_IDLE_MIN` | `480` | Sign-ins end after this much inactivity. |
+| `EG_SESSION_MAX_DAYS` | `14` | Absolute sign-in lifetime. |
+| `EG_STEPUP_MIN` | `10` | How long a fresh authenticator code keeps sensitive actions unlocked (1–60). |
+| `EG_CLAUDE_MODEL` | `claude-opus-5-5` | Model for optional in-app brainstorming. |
+
+**Back up `data/`** (the database and `master.key` together). Without the master key the stored
+authenticator secret and node keys cannot be decrypted.
+
+## In-app brainstorming (optional)
+
+The connector above is the main way to work with Claude and needs nothing extra. If you would
+also like a chat box on the New project page, give the *server* access to the Claude API:
+
+```bash
+npm install @anthropic-ai/sdk
+```
+
+then sign the server in. Either the browser sign-in (no key to manage):
+
+```bash
+ant auth login
+```
+
+or an API key in the server's environment (`ANTHROPIC_API_KEY`). The hub never stores a key and
+never asks for one in the browser. API usage is billed by Anthropic to that account. The request
+enables Anthropic's server-side refusal fallbacks, so a declined request is retried on a fallback
+model automatically.
+
+## Changing the front end
+
+There is no build step: edit the files in `public/` and restart. Static files are read into an
+exact allow-list at start-up (which is also why no request path can reach outside `public/`).
+The page runs under a strict Content-Security-Policy with Trusted Types: no inline scripts or
+styles, no `innerHTML`, no third-party origins. Build DOM with the `h()` helper in
+`public/js/dom.js`.
+
+## Project layout
+
+```
+server/      index.js (router, request pipeline)   security.js (crypto, headers, limits)
+             auth.js (owner, devices, sessions)    oauth.js (connector sign-in, tokens)
+             mcp.js (agent tools)                  schema.js (design validation + agent guide)
+             projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
+public/      index.html, css/, js/ (dom, api, app, catalog, twin3d, twin2d, widgets, qr, views/)
+hardware/    eg_node.py (reference node client), README.md (protocol)
+tools/       mcp-bridge.js (stdio bridge for Claude Desktop)
+test/        smoke.test.js (end-to-end security and behaviour checks)
+```
+
+## Honest limits
+
+- **Tested here:** the full browser flow, simulator, node client, MCP tools through the bridge,
+  and the OAuth flow against a test client. **Not yet tested:** adding the hub as a custom
+  connector in the real Claude apps or Claude Duet (that needs a public HTTPS address), and
+  in-app brainstorming against the live API.
+- Hardware cost ranges and starter parts lists are rough guides, not quotes.
+- Control logic (schedules, PID loops, interlocks) belongs on the controller, where it keeps
+  working when the network does not. The hub monitors, visualises and sends bounded commands.
+- This software is not a safety system. Design the hardware to fail safe on its own.
+
+## Roadmap
+
+- Passkeys (WebAuthn) as a second factor
+- MicroPython port of the node client for ESP32 and Pico W
+- Rules and schedules that sync to controllers
+- Data export (CSV) and long-term history roll-ups
+
+## License
+
+Software: [AGPL-3.0-or-later](LICENSING.md). Hardware designs you publish with it: CERN-OHL-S-2.0
+is recommended. Contributions welcome.
