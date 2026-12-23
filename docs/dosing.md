@@ -30,6 +30,7 @@ There are two ways to dose, and they do not share a pump:
   "sensors": { "ph": "ph", "ec": "ec", "level": "res_level" },
   "mixer": "pump",
   "batch": "b_Kk20vjuANyQB",
+  "litres": 100,
   "acid": { "output": "ph_down", "mlPerSec": 1, "doseMl": 5, "dailyMl": 60 },
   "base": { "output": "ph_up", "mlPerSec": 1, "doseMl": 5, "dailyMl": 60 },
   "feeds": [
@@ -41,8 +42,11 @@ There are two ways to dose, and they do not share a pump:
 }
 ```
 
+- `litres` is the water in the tank at the **lowest** level at which dosing is allowed. It only guards against slips in the numbers: one dose of
+  acid or base may be at most 0.2 mL for each litre, and a day's amount 2 mL. For nutrients it is 2 and 20 mL. These caps are rough guesses,
+  and strong acid is dangerous far below them.
 - `mlPerSec` is measured by the owner: run the pump into a measuring cylinder.
-- `doseMl` is one dose, and always the same. Set it for the **lowest** water level at which dosing is allowed. The feeds' doses
+- `doseMl` is one dose, and always the same. The feeds' doses
   are also their ratio.
 - `mixSec` (120 to 7200): time after a dose before anything is measured. `steadySec` (30 to 600): how long both probes must
   stand still before they are believed.
@@ -61,8 +65,12 @@ batches follows the one named here.
 2. **Choose one thing.** EC below its range comes first, because nutrients also move the pH. Then pH. A correction starts when the
    reading is outside its range, and ends when it reaches the middle.
 3. **One dose**, by one pump. For nutrients: the first concentrate, mix, the next concentrate, mix, and so on, because
-   concentrates that meet undiluted can form solids. They are never cut short to save time.
-4. **Mix, wait, measure again.** Then start at 1.
+   concentrates that meet undiluted can form solids. The mixing time is never cut short.
+4. **Mix, wait, measure again.** Then start at 1. Only time counts in which the mixer reported that it runs, or in which new reports came
+   from both probes. One call adds at most 5 seconds, so a computer that slept has not mixed or measured anything.
+
+Between two concentrates of a round nothing is measured, so that their ratio stays right. The round still ends early if the targets are gone, the EC is above
+its range, the day's amount is used up, or the hub was away for more than a minute.
 
 EC above its range cannot be fixed by dosing. The app asks for fresh water and still looks after the pH.
 
@@ -82,12 +90,18 @@ overdue.
 | one dose, or one round of nutrients, moved it by more than 1 pH or 0.8 mS/cm, or to a value that cannot be right | the tank is nearly empty, the dose is far too big, or the probe is wrong |
 | a pH dose went past the other end of the range | it must never swing between acid and base |
 | `maxDoses` did not get there | something eats the correction |
-| the hub restarted in the middle of a dose | the whole dose is counted as given |
+| the hub restarted, or did not run for a minute, during a dose; or the controller stopped answering | nobody knows how much went in |
+| the plan was changed during a dose | the pump may not be the one it was. The hub should refuse such a change |
+| the saved state cannot be read, or the time is unknown | the day's amounts count as used up |
+
+Whenever it stops during a dose, the longest time that `maxOnSec` could allow is counted as given, not only the dose.
 
 The owner continues with an authenticator code. That does not give back any of the day's amount.
 
-An emergency stop, or switching dosing off, ends a dose at once. What has gone in is counted, and the mixing time still has to
-pass before the next one.
+An emergency stop, switching dosing off, or another dosing pump that starts, ends a dose at once. What has gone in is counted, and the mixing time still has to
+pass before the next one. A dose that was cut short is checked afterwards like a whole one.
+
+A change of the plan between doses starts over with mixing. A pump that was taken out is still told to be off for 10 minutes.
 
 ## Through the limits, not around them
 
@@ -101,13 +115,16 @@ The decision only **wishes** for a pump to run. The wish goes the same way as an
 | `restSec` of at least 60 | so that `maxOnSec` cannot start over at once |
 | `maxDailySec`, at most what `dailyMl` needs plus one dose | a second counter for the day, independent of this one |
 | an interlock on the mixer: `block: "off"` | no concentrate into still water |
-| an interlock on the level: `block: "below"` | a small rest of water would get far too strong |
+| an interlock on the level: `block: "below"`, at a tenth of the sensor's range or more | a small rest of water would get far too strong |
 
 One dose has to take at least 5 seconds, because "off" can reach a controller about 2 seconds late. Use a
-slower pump or thinner acid instead of shorter doses.
+slower pump or thinner acid instead of shorter doses. It may take at most 120 seconds.
 
-Amounts count from the time a pump **reports** that it runs, and from the command while there is no fresh report. The same counts for
-a pump that somebody runs by hand: it uses up the day's amount and needs the mixing time too.
+Amounts count while a pump **reports** that it runs, and while it was told to run and there is no report. A pump that somebody runs by hand
+counts from their command: it uses up the day's amount and needs the mixing time too, and it holds off the opposite of acid and base.
+
+Usable readings lie inside pH 3 to 10 and EC 0.05 to 9.9, because broken probes often report the ends of their scale. So a tank of pure water, with
+an EC near 0, needs its first nutrients by hand.
 
 AI connections can see the plan, the log and the state. They cannot change the plan, continue after a stop, or start a dose.
 
@@ -133,7 +150,7 @@ returns a new state and changes nothing it was given.
 
 | Input | |
 |---|---|
-| `elapsed` | ms since the last call, by a clock nobody can set |
+| `elapsed` | ms since the last call, by a clock nobody can set. Call it every few seconds |
 | `now`, `date` | calendar time in ms and the local day: only for calibration and the day's amount. A day is over once the date is later than any seen before |
 | `on`, `stop`, `resume` | dosing is switched on; emergency stop; the owner has just pressed Continue |
 | `readings` | `{ key: { v, age } }`, for the sensors and what the outputs report |
@@ -141,12 +158,12 @@ returns a new state and changes nothing it was given.
 | `blocked` | `{ output: reason }` from `limits.js`, for pumps that may not run now |
 | `targets` | `{ ph: [low, high], ec: [low, high] }` of the current stage |
 | `calibrated` | `{ ph: time, ec: time }` |
-| `byHand` | `{ output: true }` for pumps that somebody has just switched on by hand |
+| `byHand` | `{ output: true }` for pumps that somebody switched on by hand, for as long as that holds |
 | `restarted` | true on the first call after the hub has started |
 
 | Output | |
 |---|---|
-| `outputs` | 0 or 1 for every dosing pump, never more than one 1 |
+| `outputs` | 0 or 1 for every dosing pump, never more than one 1. For 10 minutes also 0 for pumps that were taken out of the plan |
 | `status` | `{ phase, text, reminders }` for the owner |
 | `events` | lines for the dose log |
 
@@ -172,9 +189,12 @@ Only these two exist in the app. Everything else, such as confirming an alarm, i
 | Request | Line to the machine | When |
 |---|---|---|
 | strength goal of a crop | `ec CROP VALUE` | the machine waits (`IDLE`), and the value is between 0.5 and the crop's own limit |
-| send this crop a batch now | `sendnow CROP` | the machine waits, and the crop is switched on, not blocked, and has no sensor kit |
+| send this crop a batch now | `sendnow CROP` | the machine waits **without any message or alarm**, and the crop is switched on, not blocked, below its daily limit, and has no sensor kit |
 
-Neither is sent if the machine's state is older than 10 seconds, while the app's emergency stop is on, or while the machine has a critical
+The machine **remembers** `sendnow`. In its simulator, with an overdue calibration, nothing happened for two hours, and the batch came as soon as the
+calibration was renewed. That is why no message may be open, and why the app tells the owner that a request it sent cannot be taken back.
+
+Neither is sent if the machine's state is older than 10 seconds (its own `age` and the time since it was read), within 10 minutes of the last request, while the app's emergency stop is on, or while the machine has a critical
 alarm or says that a recipe has changed by itself. The owner confirms each request. The machine checks it again and may refuse
 without an answer, so the app calls a request done only when the machine's own state shows it.
 
@@ -191,7 +211,8 @@ without an answer, so the app calls a request done only when the machine's own s
    its own stop button.
 2. **Requests wait for a person at the screen.** The machine's screen has a code, and it takes changes only while unlocked. The app does
    not ask for this code: unlocking from afar would also unlock the screen for whoever stands there. So a request works only in the 10
-   minutes after someone used the screen. Otherwise the app says so and forgets the request. If this is too strict, the machine's own program needs a
+   minutes after someone used the screen. Each accepted request also keeps the screen unlocked for 10 more minutes. That is why the app waits
+   longer than that between two requests: they can never keep it open by themselves. Otherwise the app says so and forgets the request. If this is too strict, the machine's own program needs a
    second, protected way in. That is a change to the machine, for its owner to decide.
 3. **Its strength is not the tank's EC.** The machine's goal is the EC **on top of** the source water. The app asks for the source water's EC and
    subtracts it: a target of 1.8 with water of 0.4 is a goal of 1.4. The pH goal of each crop is fixed in the machine's

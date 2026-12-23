@@ -13,7 +13,7 @@ const STATE = {
   age: 0.3, sim: true, locked: false, nocode: false,
 };
 const state = (more) => readMachine({ ...structuredClone(STATE), ...more });
-const ask = (wish, more, now = { age: 1000 }) => requestFor(state(more), wish, now);
+const ask = (wish, more, now = {}) => requestFor(state(more), wish, { age: 1000, sinceLast: Infinity, ...now });
 const STRONGER = { what: 'strength', crop: 1, value: 1.6 }, SEND = { what: 'send', crop: 1 };
 
 /** Takes lines as the machine does: it refuses without a word. */
@@ -42,13 +42,14 @@ test('the two requests, and done only when the machine shows it', () => {
   const machine = new Machine();
   for (const wish of [STRONGER, SEND]) {
     assert.equal(isDone(readMachine(machine.raw), wish), false);
-    machine.take(requestFor(readMachine(machine.raw), wish, { age: 0 }).line);
+    machine.take(requestFor(readMachine(machine.raw), wish, { age: 0, sinceLast: Infinity }).line);
     assert.equal(isDone(readMachine(machine.raw), wish), true);
   }
   assert.equal(ask(STRONGER).line, 'ec 1 1.60');
   assert.equal(ask(SEND).line, 'sendnow 1');
   assert.equal(strengthFor(1.8, 0.4), 1.4);
   assert.equal(isDone(null, SEND), false);
+  for (const at of ['SAFE', 'CAL', 'DUMP', 'HOLD', 'IDLE']) assert.equal(isDone(state({ state: at, zone: 0 }), SEND), false, at);
 });
 
 test('what the app refuses to pass on', () => {
@@ -56,7 +57,11 @@ test('what the app refuses to pass on', () => {
   for (const wish of [STRONGER, SEND]) {
     no(ask(wish, {}, { age: 11_000 }), /lately/);
     no(ask(wish, {}, { age: -1 }), /lately/);
-    no(ask(wish, {}, {}), /lately/);
+    no(ask(wish, {}, { age: undefined }), /lately/);
+    no(ask(wish, { age: 9.5 }), /lately/); // the cable to the machine is out, the screen computer still answers
+    no(ask(wish, { age: undefined }), /lately/);
+    no(ask(wish, {}, { sinceLast: 600_000 }), /10 minutes/);
+    no(ask(wish, {}, { sinceLast: undefined }), /10 minutes/);
     no(ask(wish, {}, { age: 0, stop: true }), /emergency stop/);
     no(ask(wish, { state: 'DELIVER' }), /busy/);
     no(ask(wish, { state: 'SAFE' }), /busy/);
@@ -64,13 +69,16 @@ test('what the app refuses to pass on', () => {
     no(ask(wish, { locked: undefined }), /locked/);
     no(ask(wish, { alarms: [alarm(3, 'Leak detected')] }), /critical/);
     no(ask(wish, { alarms: [alarm(2, 'A recipe or limit has changed by itself')] }), /recipe/);
-    no(requestFor(null, wish, { age: 0 }), /lately/);
+    no(requestFor(null, wish, { age: 0, sinceLast: Infinity }), /lately/);
   }
   for (const value of [0.4, 1.91, NaN, Infinity, '1.5', undefined]) no(ask({ ...STRONGER, value }), /strength/);
   no(ask({ ...STRONGER, value: 1 }, { zones: Array(8).fill({}) }), /strength/);
   no(ask({ ...SEND, crop: 2 }), /blocked/);
   no(ask({ ...SEND, crop: 3 }), /switched off/);
   no(ask({ ...SEND, crop: 4 }), /kit/);
+  no(ask(SEND, { alarms: [alarm(1, 'Probe calibration is due')] }), /Probe calibration/);
+  assert.ok(ask(STRONGER, { alarms: [alarm(1, 'Probe calibration is due')] }).line);
+  no(ask(SEND, { zones: Array(8).fill(zone({ today: 90 })) }), /for today/);
   for (const crop of [0, 9, 1.5, '1', undefined, '1\nack 1']) no(ask({ ...SEND, crop }), /crops 1 to 8/);
 });
 
