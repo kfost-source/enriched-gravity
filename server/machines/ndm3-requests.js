@@ -9,12 +9,14 @@ const RECIPE_ALARM = 'A recipe or limit has changed by itself';
 const CRITICAL = 3;
 const NO_KIT = 'Zone link lost'; // always there for a zone without a sensor kit, and holds nothing back
 // The machine keeps a batch back, without a word, when it would pass the zone's daily amount by more than
-// 6 L. A batch has 12 L, and the amount it reports is rounded.
+// 6 L. Its smallest batch has 12 L, and the amount it reports is rounded. It makes a larger one smaller.
 const ROOM_L = 7;
 const BATCH = ['FILL', 'SRC_CHECK', 'TITRATE', 'ACID', 'AIR', 'DOSE_A', 'MIX_A', 'DOSE_B', 'MIX_B', 'DOSE_C', 'MIX_C', 'TRIM_EC', 'VERIFY', 'DELIVER'];
 // Each request keeps the machine's screen unlocked for another 10 minutes. This much apart, requests
 // alone can never keep it open.
 const APART_MS = 610_000;
+// Some messages, such as low stock, only come up when the machine has waited for a moment.
+const QUIET_MS = 60_000;
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (v, max) => (typeof v === 'string' ? v.replace(/[^\x20-\x7e]/g, ' ').slice(0, max) : '');
@@ -44,9 +46,10 @@ export function strengthFor(targetEc, sourceEc) {
  * @param wish { what: 'strength', zone: 1 to 8, value } or { what: 'send', zone, hasRoom: true } once the owner has said that the tank has room for a batch
  * @param age ms since `machine` was read from the screen computer
  * @param sinceLast ms since the last request that was sent; Infinity: never
+ * @param idle ms for which it has been seen waiting
  * @returns {{ line: string } | { refused: string }}
  */
-export function requestFor(machine, wish, { age, sinceLast, stop = false }) {
+export function requestFor(machine, wish, { age, sinceLast, idle = 0, stop = false }) {
   const refused = (why) => ({ refused: why });
   if (stop) return refused('The emergency stop of the app is on.');
   if (!machine || !(age >= 0 && machine.ageMs >= 0 && machine.ageMs !== null && age + machine.ageMs <= MAX_AGE_MS)) return refused('The machine has not reported lately.');
@@ -66,6 +69,7 @@ export function requestFor(machine, wish, { age, sinceLast, stop = false }) {
     // The machine remembers this request. Anything that holds batches back would let it come much later, unexpected.
     const other = machine.alarms.find((a) => a.title !== NO_KIT);
     if (other) return refused(`The machine has a message: ${other.title || 'an alarm'}. Deal with it there first.`);
+    if (!(idle >= QUIET_MS)) return refused('The machine has only just begun to wait. Give it a minute.');
     if (c.todayL === null || !(c.todayL <= c.mostPerDayL - ROOM_L)) return refused('This zone has had almost all of its amount for today.');
     if (!c.on) return refused('This zone is switched off at the machine.');
     if (c.blocked) return refused('The machine has blocked this zone because of an alarm. Go and look at it.');

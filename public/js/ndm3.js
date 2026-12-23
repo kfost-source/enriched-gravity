@@ -361,7 +361,7 @@ export function ndm3Dashboard(project, { openChart, onModel, onPick, chart, chos
       bar.closest('.zone').classList.toggle('no-kit', pct === undefined);
       bar.classList.toggle('low', low);
       status.className = `chip${filling ? ' ok' : next ? ' hot' : low ? ' warn' : ''}`;
-      status.textContent = filling ? 'Filling now' : next ? 'Batch in work' : pct === undefined ? 'No sensor' : low ? 'Low' : 'In range';
+      status.textContent = filling ? 'Filling now' : next ? 'Batch in work' : pct === undefined ? requests?.hasNoKit(n) ? 'No sensor' : 'No reading' : low ? 'Low' : 'In range';
       el.classList.toggle('active', filling || next);
     });
     return el;

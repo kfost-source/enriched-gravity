@@ -9,9 +9,11 @@ const SAID = {
   refused: ['The machine refused.', 'warn'], 'not seen': ['Asked, but the machine has not shown it. Look at the machine: it may still come.', 'warn'],
 };
 
+const said = (last) => (last.status === 'done' && last.what === 'send' ? ['The machine has begun with it.', 'ok'] : SAID[last.status]);
+
 export function machineRequests(id, getProject) {
   const path = `/api/projects/${id}/machine`, zones = new Map(), status = h('div', { role: 'status' });
-  let m = null, asked = 0;
+  let m = null, asked = 0, shown = 0; // which question the answer on the page belongs to
   const nameOf = (z) => `zone ${z.zone}${z.name ? `, ${z.name}` : ''}`;
 
   function draw() {
@@ -19,7 +21,7 @@ export function machineRequests(id, getProject) {
     clear(status);
     if (m && !m.linked) status.append(h('p.small.faint', 'Requests to the machine work in Simulation only, for now.'));
     if (last) {
-      const [text, kind] = SAID[last.status];
+      const [text, kind] = said(last);
       status.append(h('p.small', h('span.chip', { class: kind }, last.what === 'send' ? `Batch for zone ${last.zone}` : `EC goal ${last.value.toFixed(2)} for zone ${last.zone}`), ' ', text));
     }
     // What holds back every request is said once, not at every zone.
@@ -35,19 +37,23 @@ export function machineRequests(id, getProject) {
         h('span.small.faint', why || (z.kit ? '' : 'No sensor in this tank.')));
     }
   }
-  async function refresh() {
-    const mine = ++asked, next = await api.get(path, { background: true }).catch(() => null);
-    if (mine !== asked || !next || JSON.stringify(next) === JSON.stringify(m)) return;
+  /** An answer that was overtaken by a newer one is not shown. */
+  function show(mine, next) {
+    if (mine < shown) return;
+    shown = mine;
+    if (JSON.stringify(next) === JSON.stringify(m)) return;
     m = next;
     draw();
   }
+  async function refresh() {
+    const mine = ++asked, next = await api.get(path, { background: true }).catch(() => null);
+    if (next) show(mine, next);
+  }
   const ask = async (wish, close) => {
-    const answer = await api.post(`${path}/request`, wish);
-    asked++;
-    m = answer;
+    const mine = ++asked, answer = await api.post(`${path}/request`, wish);
     close(true);
-    draw();
-    toast(SAID[m.last.status][0], m.last.status === 'refused' ? 'bad' : 'ok');
+    show(mine, answer);
+    toast(said(answer.last)[0], answer.last.status === 'refused' ? 'bad' : 'ok');
   };
 
   function changeGoal(z) {
@@ -67,7 +73,7 @@ export function machineRequests(id, getProject) {
     const room = h('input', { type: 'checkbox' });
     modal({
       title: `Send a batch to ${nameOf(z)}`,
-      body: h('div', h('p.muted', 'The machine cannot see how full this tank is, and it sends up to 30 litres. A request cannot be taken back.'),
+      body: h('div', h('p.muted', 'The machine cannot see how full this tank is, and it sends up to 24 litres. It also does so by itself, every 12 hours at the earliest. A request cannot be taken back.'),
         h('label.check', room, h('span', 'I looked at the tank just now, and a whole batch fits.')),
         h('p.small.faint', icon('alert', 14), ' This app cannot stop the machine. Use its red button.')),
       actions: [{ label: 'Cancel' }, { label: 'Ask the machine', kind: 'primary', run: (close) => {
@@ -77,5 +83,5 @@ export function machineRequests(id, getProject) {
     });
   }
   refresh();
-  return { status, refresh, zone: (n) => zones.get(n) || (zones.set(n, h('div.zone-ask')), zones.get(n)) };
+  return { status, refresh, hasNoKit: (n) => m?.zones?.[n - 1]?.kit === false, zone: (n) => zones.get(n) || (zones.set(n, h('div.zone-ask')), zones.get(n)) };
 }

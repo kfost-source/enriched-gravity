@@ -25,11 +25,12 @@ Only these two exist in the app. Everything else, such as confirming an alarm, i
 | send this zone a batch now | `sendnow ZONE` | the machine waits **without any message or alarm**, and the zone is switched on, not blocked, below its daily limit, and has no sensor kit |
 
 "Any message" has one exception: "Zone link lost", because zones without a sensor kit always show it. "Below its daily limit" means that at least 7 L are
-left: the machine lets a batch of 12 L pass the limit by at most 6 L, and it rounds what it reports. "No sensor kit" looks the same as a kit that does not
+left: the machine makes a batch smaller so that it passes the limit by at most 6 L, never makes one of less than 12 L, and rounds what it reports.
+A zone without a sensor kit gets 24 L: by itself every 12 hours at the earliest, after the zones that need it, and sooner when asked. "No sensor kit" looks the same as a kit that does not
 answer. So the app also asks the owner to confirm that the tank has room for a whole batch.
 
 The machine **remembers** `sendnow`. In its simulator, with an overdue calibration, nothing happened for two hours, and the batch came as soon as the
-calibration was renewed. That is why no message may be open, and why the app tells the owner that a request it sent cannot be taken back.
+calibration was renewed. That is why no message may be open, why it must have waited for a minute (some messages come late), and why the app tells the owner that a request it sent cannot be taken back.
 
 Neither is sent if the machine's state is older than 10 seconds (its own `age` and the time since it was read), within 10 minutes of the last request, while the app's emergency stop is on, or while the machine has a critical
 alarm or says that a recipe has changed by itself. The owner confirms each request. The machine checks it again and may refuse
@@ -44,14 +45,13 @@ without an answer, so the app calls a request done only when the machine's own s
 
 ## Three things to know
 
-1. **The app's emergency stop does not stop this machine.** It has no request for that. Use its red button. The app has to say so next to
-   its own stop button.
+1. **The app's emergency stop does not stop this machine.** It has no request for that. Use its red button. The app says so in the head of the
+   project, and shows its own stop button only if the project also has outputs that the app itself controls. While that stop is on, it passes on no request.
 2. **Requests wait for a person at the screen.** The machine's screen has a code, and it takes changes only while unlocked. The app does
    not ask for this code: unlocking from afar would also unlock the screen for whoever stands there. So a request works only in the 10
    minutes after someone used the screen. Each accepted request also keeps the screen unlocked for 10 more minutes. That is why the app waits
    longer than that between two requests: they can never keep it open by themselves. Otherwise the app says so and forgets the request. If this is too strict, the machine's own program needs a
    second, protected way in. That is a change to the machine, for its owner to decide.
-3. **Its strength is not the tank's EC.** The machine's goal is the EC **on top of** the source water. The app asks for the source water's EC and
-   subtracts it: a target of 1.8 with water of 0.4 is a goal of 1.4. The pH goal of each zone is fixed in the machine's
+3. **Its strength is not the tank's EC.** The machine's goal is the EC **on top of** the source water. The app says so where the owner enters the goal: a target of 1.8 with water of 0.4 is a goal of 1.4. The pH goal of each zone is fixed in the machine's
    program and is not reported, so the app cannot check it against the batch's range.
 
