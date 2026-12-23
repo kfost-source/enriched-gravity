@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // AI connection: connect Claude or ChatGPT to this hub (an MCP server), and the
 // consent screen they land on when they ask for access.
-import { h, clear, icon, skeletonCards, logo, field, toast, modal, confirmDialog, copyText, segmented, ago, dateTime, hubNow } from '../dom.js';
+import { h, clear, icon, skeletonCards, field, toast, modal, confirmDialog, copyText, segmented, ago, dateTime, hubNow } from '../dom.js';
 import { api, session } from '../api.js';
 
 const SCOPE_INFO = {
@@ -196,7 +196,7 @@ export async function consentView() {
   const q = Object.fromEntries(new URLSearchParams(location.search));
   const card = h('div.card', { style: { width: 'min(560px, 100%)' } });
   const page = h('div.overlay', { style: { position: 'static', 'min-height': '100vh', background: 'none' } }, card);
-  const head = h('div.brand', { style: { 'margin-bottom': '18px' } }, logo(), h('span', 'Enriched Gravity'));
+  const head = h('div.brand', { style: { 'margin-bottom': '18px' } }, 'Enriched Gravity');
   let info;
   try {
     info = await api.post('/api/oauth/inspect', q);

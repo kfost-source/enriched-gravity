@@ -126,17 +126,18 @@ export class Hub {
     return (await this.call('POST', '/api/projects', { name, tier, description })).project;
   }
 
-  /** Switch a project to live hardware and return a pretend controller: `await report({ ph: 6 })`. */
+  /** Switch a project to live hardware and return a pretend controller: `await report({ ph: 6 })`, which gives the hub's reply. */
   async controller(project) {
     await this.call('PATCH', `/api/projects/${project.id}`, { sim: false });
     const { node, key } = await this.call('POST', `/api/projects/${project.id}/nodes`, { name: 'Pretend controller' });
     return async (values) => {
       const body = JSON.stringify({ values }), ts = Date.now(), nonce = crypto.randomBytes(12).toString('base64url');
       const sig = crypto.createHmac('sha256', key).update(`v1:${node.id}:${ts}:${nonce}:${crypto.createHash('sha256').update(body).digest('hex')}`).digest('hex');
-      const status = await new Promise((resolve, reject) => {
-        http.request({ host: '127.0.0.1', port: this.port, method: 'POST', path: '/api/node/v1/sync', agent: false, headers: { Host: new URL(this.origin).host, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'X-EG-Node': node.id, 'X-EG-Timestamp': String(ts), 'X-EG-Nonce': nonce, 'X-EG-Signature': sig } }, (r) => { r.resume(); r.on('end', () => resolve(r.statusCode)); }).on('error', reject).end(body);
+      const { status, text } = await new Promise((resolve, reject) => {
+        http.request({ host: '127.0.0.1', port: this.port, method: 'POST', path: '/api/node/v1/sync', agent: false, headers: { Host: new URL(this.origin).host, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'X-EG-Node': node.id, 'X-EG-Timestamp': String(ts), 'X-EG-Nonce': nonce, 'X-EG-Signature': sig } }, (r) => { const parts = []; r.on('data', (c) => parts.push(c)).on('error', reject).on('end', () => resolve({ status: r.statusCode, text: Buffer.concat(parts).toString('utf8') })); }).on('error', reject).end(body);
       });
       if (status !== 200) throw new Error(`The pretend controller was refused: ${status}`);
+      return JSON.parse(text);
     };
   }
 
