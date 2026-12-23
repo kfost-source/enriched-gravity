@@ -60,6 +60,49 @@ jobs:
         if: runner.os == 'Linux'
         run: grep -E '^(#|ℹ) skipped 0$' "$RUNNER_TEMP/results.txt"
 
+  micropython:
+    name: Board client on the real MicroPython
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      # With 32-bit pointers, with decimal numbers of only seven digits, and with the memory of the
+      # encryption in MicroPython's own heap: all as on a Raspberry Pi Pico W.
+      - name: Build MicroPython for this computer (MIT licence)
+        env:
+          VERSION: 1.29.0
+          SHA256: d925a7c664e79a2bdf3dfcb285ba5e2237041cc35a0bd4ee573b6c5711efeca0
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy build-essential gcc-i686-linux-gnu
+          cd "$RUNNER_TEMP"
+          curl -sSfLo micropython.tar.xz "https://github.com/micropython/micropython/releases/download/v$VERSION/micropython-$VERSION.tar.xz"
+          echo "$SHA256  micropython.tar.xz" | sha256sum --check
+          tar -xJf micropython.tar.xz
+          cd "micropython-$VERSION"
+          make -s -j4 -C mpy-cross
+          make -s -j4 -C ports/unix CROSS_COMPILE=i686-linux-gnu- MICROPY_PY_FFI=0 \
+            CFLAGS_EXTRA='-DMICROPY_FLOAT_IMPL=MICROPY_FLOAT_IMPL_FLOAT -DMICROPY_MBEDTLS_CONFIG_BARE_METAL=1 -DMICROPY_TRACKED_ALLOC=1' LDFLAGS_EXTRA=-static
+          echo "MICROPYTHON=$PWD/ports/unix/build-standard/micropython" >> "$GITHUB_ENV"
+          echo "MPY_CROSS=$PWD/mpy-cross/build/mpy-cross" >> "$GITHUB_ENV"
+      - name: Two names for this computer, to check certificates with
+        run: echo '127.0.0.1 hub.test other.test' | sudo tee -a /etc/hosts
+      - name: Run the board client and its tests
+        shell: bash # so that a failure is not hidden by tee
+        run: node --test test/micropython/board.js | tee "$RUNNER_TEMP/results.txt"
+      - name: Put what failed, and the memory it needs, on the results page
+        if: always()
+        run: |
+          show() { head -c 4000 | sed 's/%/%25/g' | awk -v kind="$1" 'NR == 1 { printf "::%s::", kind } { printf "%s%%0A", $0 } END { if (NR) print "" }'; }
+          sed -n '/^MEMORY/,/^END OF MEMORY/p' "$RUNNER_TEMP/results.txt" | show notice
+          sed -n '/failing tests:/,$p' "$RUNNER_TEMP/results.txt" > "$RUNNER_TEMP/failed.txt"
+          { grep '^✖' "$RUNNER_TEMP/failed.txt"; cat "$RUNNER_TEMP/failed.txt"; } | show error # GitHub cuts a long text off, so the names come first
+
   mcp-clients:
     name: AI connection with independent clients
     runs-on: ubuntu-latest
@@ -86,6 +129,52 @@ jobs:
           show() { head -c 4000 | sed 's/%/%25/g' | awk -v kind="$1" 'NR == 1 { printf "::%s::", kind } { printf "%s%%0A", $0 } END { if (NR) print "" }'; }
           grep -E '^(✔|✖|ℹ (version|protocol|[A-Za-z]*Error))' "$RUNNER_TEMP/results.txt" | show notice
           sed -n '/failing tests:/,$p' "$RUNNER_TEMP/results.txt" | { grep -vE '^ +at .*(node:internal|node_modules)' || true; } | show error
+
+  speed:
+    name: Size, start-up and memory (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - name: Compare with the limits
+        run: npm run check:speed
+
+  # Installs the app as a service, for real. Only ever on these throwaway machines, which GitHub
+  # deletes afterwards: the script must refuse to run anywhere else, or without the option given here.
+  installation:
+    name: Real installation (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - name: Say so when there is nothing to test yet
+        if: hashFiles('test/real/service.js') == ''
+        shell: bash
+        run: echo "::notice::Skipped, because test/real/service.js does not exist in this version."
+      - name: Install, use and remove it (Linux)
+        if: runner.os == 'Linux' && hashFiles('test/real/service.js') != ''
+        run: sudo --preserve-env=GITHUB_ACTIONS "$(command -v node)" test/real/service.js --yes-change-this-computer
+      - name: Install, use and remove it (Windows)
+        if: runner.os == 'Windows' && hashFiles('test/real/service.js') != ''
+        run: node test/real/service.js --yes-change-this-computer
 
   private-data:
     name: No private data or secrets

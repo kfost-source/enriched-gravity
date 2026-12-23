@@ -207,7 +207,7 @@ is exactly the kind of feature that had to change. Instead:
   control off, for a redesign. Switching it back on needs an authenticator code and accepts the limits as they are
   then, so the app lists them first.
 
-## Plant tracking
+## Plant tracking (optional)
 
 - Batches and the grow log are reachable only by the signed-in owner on a trusted device
   (`/api/projects/<id>/batches` and `/log`). Changes need the same-origin and CSRF checks like
@@ -280,7 +280,7 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 
 ## Hardware nodes
 
-- **Outbound only.** Controllers call the hub; nothing listens on your farm network and no
+- **Outbound only.** Controllers call the hub; nothing listens on the network your equipment uses and no
   router ports are opened.
 - **Per-node keys**, shown once, stored encrypted on the hub. Removing a node kills its key.
 - **Signed both ways.** Each request carries an HMAC-SHA256 over the node id, timestamp, a
