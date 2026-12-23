@@ -196,7 +196,13 @@ class Mqtt(Topics):
                 break
         else:
             raise OSError("the MQTT server sent nonsense")
-        return kind, self.bytes_from(sock, length, end + min(60, length / 10_000))
+        return kind, self.bytes_from(sock, length, end + min(20, length / 10_000))
+
+    def say(self, line):
+        try:
+            self.log(line)
+        except Exception:
+            pass  # nobody is reading
 
     def run(self):
         pause, told = 1, None
@@ -210,13 +216,13 @@ class Mqtt(Topics):
                 self.ready.set()
                 for topic in self.filters[len(wanted):]:  # new ones, from just before the line above
                     self.send_subscribe(sock, topic)
-                self.log("[mqtt] connected to %s" % self.settings["host"])
+                self.say("[mqtt] connected to %s" % self.settings["host"])
                 pause, told = 1, None
                 self.listen(sock)
-            except (OSError, ValueError) as e:
+            except Exception as e:  # whatever it was: without this thread, nothing could be switched off again
                 self.problem = str(e) or type(e).__name__
                 if self.problem != told and not self.closing.is_set():
-                    self.log("[mqtt] no connection: %s" % self.problem)
+                    self.say("[mqtt] no connection: %s" % self.problem)
                 told = self.problem
             finally:
                 self.ready.clear()
@@ -244,12 +250,14 @@ class Mqtt(Topics):
             kind, body = self.receive(sock, first[0])
             heard = time.monotonic()
             if kind == 0x90 and len(body) == 3 and body[2] == 0x80:
-                self.log("[mqtt] the server does not let this user read %s" % self.asked.get(struct.unpack(">H", body[:2])[0]))
+                self.say("[mqtt] the server does not let this user read %s" % self.asked.get(struct.unpack(">H", body[:2])[0]))
             if kind & 0xF0 == 0x30 and body:
+                if len(body) < 2:
+                    raise OSError("the MQTT server sent nonsense")
                 size = struct.unpack(">H", body[:2])[0]
                 skip = 2 + size + (2 if kind & 6 else 0)
                 if len(body) < skip:
                     raise OSError("the MQTT server sent nonsense")
                 topic, payload = body[2:2 + size].decode("utf-8", "replace"), body[skip:]
-                if not (self.watch and self.watch(topic, payload)):
+                if not (self.watch and self.watch(topic, payload)) and topic in self.filters:
                     self.deliver(topic, payload, bool(kind & 1))

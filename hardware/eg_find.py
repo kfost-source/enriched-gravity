@@ -12,13 +12,17 @@ from eg_devices import clean, fits
 
 PLACES = ("homeassistant/", "tasmota/discovery/")
 TOPICS = tuple(place + "#" for place in PLACES)
-MOST = 2000  # descriptions
+MOST = 2000                 # descriptions
+LONGEST = 32 * 1024         # bytes in one
+LARGEST = 4 * 1024 * 1024   # bytes in all
+LONGEST_TEMPLATE = 300      # characters
+BRIDGE_ONLY = {"sensor": 3 * 3600, "binary_sensor": 25 * 3600}  # seconds, see entity()
 SHORT = {"stat_t": "state_topic", "cmd_t": "command_topic", "val_tpl": "value_template", "avty": "availability", "avty_t": "availability_topic",
          "avty_tpl": "availability_template", "pl_avail": "payload_available", "pl_not_avail": "payload_not_available", "pl_on": "payload_on", "pl_off": "payload_off",
          "stat_on": "state_on", "stat_off": "state_off", "unit_of_meas": "unit_of_measurement", "dev": "device", "uniq_id": "unique_id", "cmps": "components",
          "p": "platform", "exp_aft": "expire_after", "stat_cla": "state_class", "dev_cla": "device_class", "cmd_tpl": "command_template", "t": "topic"}
 # {{ value_json.a.b }} or {{ value_json['a']["b"][0] }}, perhaps followed by a harmless filter. Templates are a language of their own: this reads no more of it.
-TEMPLATE = re.compile(r"""\{\{-?\s*value_json((?:\.\w+|\[\s*(?:'[^'\]]*'|"[^"\]]*"|\d+)\s*\])+)\s*(?:\|\s*(?:float|int|is_defined|round(?:\(\s*\d*\s*\))?)\s*)*-?\}\}""")
+TEMPLATE = re.compile(r"""\{\{-?\s*value_json((?:\.\w+|\[\s*(?:'[^'\]]*'|"[^"\]]*"|\d+)\s*\])+)\s*(?:\|\s*(?:float|int|is_defined|round(?:\(\s*(?:\d+\s*)?\))?)\s*)*-?\}\}""")
 PART = re.compile(r"""\.(\w+)|\[\s*(?:'([^']*)'|"([^"]*)"|(\d+))\s*\]""")
 
 
@@ -28,7 +32,11 @@ class NotThis(Exception):
 
 def path_of(template):
     """Where a template looks in the message: "" for all of it."""
-    if template is None or re.fullmatch(r"\{\{\s*value\s*\}\}", str(template).strip()):
+    if template is None:
+        return ""
+    if len(str(template)) > LONGEST_TEMPLATE:
+        raise NotThis("its template is too long")
+    if re.fullmatch(r"\{\{\s*value\s*\}\}", str(template).strip()):
         return ""
     found = TEMPLATE.fullmatch(str(template).strip())
     if not found:
@@ -88,7 +96,11 @@ def entity(kind, d, device):
         if kind not in ("sensor", "binary_sensor", "switch"):
             raise NotThis("this program does not know this kind yet: %s" % clean(kind)[:30])
         source, rules = where(d.get("state_topic"), path_of(d.get("value_template"))), online_rules(d)
-        old = d.get("expire_after") or (0 if rules else 3600)
+        # A bridge vouches only for itself, not for the device behind it. So a silent device counts for a limited time.
+        bridge = len(rules) == 1 and rules["online"].split("=")[0].split("#")[0].endswith("/bridge/state")
+        old = d.get("expire_after") or (BRIDGE_ONLY.get(kind, 0) if bridge else 0 if rules else 3600)
+        if d.get("off_delay"):
+            raise NotThis("it never says when it is off again")
         if kind == "sensor":
             unit = d.get("unit_of_measurement")
             if not unit and not d.get("state_class"):
@@ -117,16 +129,16 @@ def entity(kind, d, device):
 
 class Finder:
     def __init__(self):
-        self.heard = {}
+        self.heard, self.size = {}, 0
 
     def feed(self, topic, payload):
         """One message. An empty one means that the device was removed. Returns whether it was a description."""
-        if not topic.startswith(PLACES):
-            return False
-        if not payload:
-            self.heard.pop(topic, None)
-        elif topic in self.heard or len(self.heard) < MOST:
+        if not topic.startswith(PLACES) or not topic.endswith(("/config", "/sensors")):
+            return False  # some devices send their readings there too
+        self.size -= len(self.heard.pop(topic, b""))
+        if payload and len(payload) <= LONGEST and len(self.heard) < MOST and self.size + len(payload) <= LARGEST:
             self.heard[topic] = payload
+            self.size += len(payload)
         return True
 
     def results(self):

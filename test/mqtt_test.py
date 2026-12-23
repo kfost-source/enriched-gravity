@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import http.server
 import io
+import io
 import json
 import os
 import socket
@@ -15,6 +16,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "hardware"))
@@ -264,6 +266,34 @@ class Connection(unittest.TestCase):
         self.assertIn("tls", client.problem)
         self.assertEqual(broker.asked, [], "it says nothing to such a server")
 
+    def test_nothing_ends_the_connection_for_good(self):
+        def broken(line):
+            raise ValueError("I/O operation on closed file")
+        broker = self.broker()
+        client = eg_mqtt.Mqtt({"host": "127.0.0.1", "port": broker.port}, ".", broken)
+        self.addCleanup(client.close)
+        client.wait(5)
+        source = client.source("a")
+        for nonsense in (b"\x30\x01\x00", b"\x30\x02\x00\x09", b"\x90\xff\xff\xff\xff"):
+            self.assertTrue(until(lambda: broker.clients and broker.clients[0][1]))
+            sock = broker.clients.pop(0)[0]
+            sock.sendall(nonsense)
+        self.assertTrue(until(lambda: broker.clients and broker.clients[0][1], 20))
+        broker.send("a", "1")
+        self.assertTrue(until(source.get))
+
+    def test_only_what_was_asked_for_is_kept(self):
+        broker = self.broker()
+        client = self.client(broker)
+        client.wait(5)
+        client.source("a")
+        self.assertTrue(until(lambda: broker.clients[0][1]))
+        broker.clients[0][1].append("#")
+        broker.send("b", "x")
+        broker.send("a", "x")
+        self.assertTrue(until(lambda: client.messages))
+        self.assertEqual((list(client.messages), list(client.counts)), (["a"], ["a"]))
+
     def test_settings_with_mistakes(self):
         for wrong in ({}, None, {"host": ""}, {"host": "a", "port": 0}, {"host": "a", "port": True}, {"host": "a", "tls": 1}, {"host": "a", "password": "x"},
                       {"host": "a", "password_file": "x"}, {"host": "a", "ca_file": "x"}, {"host": "a\n"}):
@@ -327,6 +357,30 @@ class Finding(unittest.TestCase):
         self.assertEqual([(f["name"], f["label"], f["unit"]) for f in found], [("tele/plug_1/SENSOR#ENERGY.Power", "Plug ENERGY Power", "W"), ("stat/plug_1/POWER", "Plug", "")])
         self.assertEqual((found[1]["settings"]["command"], found[1]["settings"]["online"]), ("cmnd/plug_1/POWER", "tele/plug_1/LWT=Online"))
 
+    def test_a_bridge_does_not_vouch_for_the_device(self):
+        d = {"stat_t": "x", "unit_of_meas": "W", "avty": BRIDGE[:1]}
+        self.assertEqual(self.one("homeassistant/sensor/x/config", d)["settings"]["stale_after"], 3 * 3600)
+        self.assertEqual(self.one("homeassistant/binary_sensor/x/config", d)["settings"]["stale_after"], 25 * 3600)
+        self.assertEqual(self.one("homeassistant/sensor/x/config", {**d, "avty": BRIDGE})["settings"]["stale_after"], 0)
+        self.assertIn("never says", self.one("homeassistant/binary_sensor/x/config", {**d, "off_delay": 5})["problem"])
+
+    def test_a_hostile_description_costs_little(self):
+        started = time.perf_counter()
+        for text in ("{{ value_json.a | round(" + " " * 30_000 + "x }}", "{{ value_json.a" + " | round( )" * 2500 + "x }}", "{{" + " " * 30_000 + "x"):
+            self.assertIn("too long", self.one("homeassistant/sensor/x/config", {"stat_t": "x", "unit_of_meas": "W", "val_tpl": text})["problem"])
+        for size in range(200, 300):
+            self.assertIn("problem", self.one("homeassistant/sensor/x/config", {"stat_t": "x", "unit_of_meas": "W", "val_tpl": "{{ value_json.a | round(" + " " * (size - 30) + "x }}"}))
+        self.assertLess(time.perf_counter() - started, 2)
+        finder = eg_find.Finder()
+        for i in range(3000):
+            finder.feed("homeassistant/sensor/%d/config" % i, b"x" * 30_000)
+        finder.feed("homeassistant/sensor/big/config", b"x" * 40_000)
+        self.assertLessEqual(sum(map(len, finder.heard.values())), eg_find.LARGEST)
+        for i in range(3000):
+            finder.feed("homeassistant/sensor/%d/config" % i, b"")
+        self.assertEqual((finder.heard, finder.size), ({}, 0))
+        self.assertFalse(finder.feed("homeassistant/sensor/bed/state", b"20"), "a reading, not a description")
+
     def test_what_it_does_not_understand_it_says(self):
         base = {"name": "X", "stat_t": "x", "unit_of_meas": "W", "avty_t": "x/online"}
         for more, why in (({"val_tpl": "{{ value_json.a * 2 }}"}, "calculates"), ({"val_tpl": "{{ states('sensor.y') }}"}, "calculates"), ({"stat_t": "x/#"}, "topic"), ({"unit_of_meas": None}, "words"),
@@ -336,7 +390,7 @@ class Finding(unittest.TestCase):
                 self.assertIn(why, found["problem"])
                 self.assertNotIn("settings", found)
         self.assertIn("nobody could tell", self.one("homeassistant/switch/x/config", {"stat_t": "x", "cmd_t": "y"})["problem"])
-        for nonsense in (b"{", b"[]", b"5", b"\xff", {"dev": 5, "avty": 5}, b"[" * 100_000):
+        for nonsense in (b"{", b"[]", b"5", b"\xff", {"dev": 5, "avty": 5}, b"[" * 30_000):
             with self.subTest(nonsense[:5] if isinstance(nonsense, bytes) else nonsense):
                 self.assertIn("problem", self.one("homeassistant/sensor/x/config", nonsense))
                 self.assertIn("problem", self.one("tasmota/discovery/A/config", nonsense))
@@ -408,6 +462,9 @@ class AtHome(unittest.TestCase):
         Hub.replies[:] = [(200, {}, {"node": "n_1", "key": "k-2", "url": "https://elsewhere.example"})]
         self.assertEqual(home.pair(url + "/", "ABC", "den"), "EG_URL=%s\nEG_NODE_ID=n_1\nEG_NODE_KEY=k-2\n" % url)
         self.assertEqual(Hub.asked, [("/api/node/v1/pair", {"code": "ABC", "name": "den"})])
+        with unittest.mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:9", "no_proxy": ""}):
+            Hub.replies[:] = [(200, {}, {"node": "n", "key": "k"})]
+            home.pair(url, "ABC", "den")
         for reply, why in (((307, {"Location": url + "/other"}, {}), "another address"), ((403, {}, {}), "did not accept"), ((429, {}, {}), "Wait"),
                            ((200, {}, {"node": "n_1\nEG_URL=https://x", "key": "k"}), "in order"), ((200, {}, {"node": "n"}), "in order"), ((200, {}, []), "in order")):
             Hub.replies[:] = [reply]
@@ -475,18 +532,38 @@ class AtHome(unittest.TestCase):
         it = self.made()
         out = it.outgoing()
         self.assertEqual(out, {"found": [{"name": "air#t", "label": "Air", "unit": "°C", "type": "number"}, {"name": "door", "label": "Door", "unit": "", "type": "boolean"}]})
-        it.incoming({})
+        it.incoming({}, out)
         self.assertEqual(it.outgoing(), {}, "the list goes once, and no reading before one is picked")
-        it.incoming({"picked": ["air#t", "plug", "plug/set", "nothing", 5, None, "x" * 500]})
+        it.incoming({"picked": ["air#t", "plug", "plug/set", "nothing", 5, None, "x" * 500]}, {})
         self.assertEqual(it.outgoing(), {"readings": {"air#t": 20.5}}, "never a switch or anything that was not offered")
         it.mqtt.deliver("air/online", b"offline")
         self.assertEqual(it.outgoing(), {})
-        it.incoming({"picked": ["door"], "find": True})
+        it.incoming({"picked": ["door"], "find": True}, {})
         out = it.outgoing()
-        self.assertEqual((len(out["found"]), out["readings"]), (2, {"door": True}))
+        self.assertEqual((len(out["found"]), "readings" in out), (2, False), "one of them at a time, or the message could be too long")
+        it.incoming({}, out)
+        self.assertEqual(it.outgoing(), {"readings": {"door": True}})
         for odd in ({"picked": {}}, {"picked": "door"}, {"find": 1}):
-            it.incoming(odd)
+            it.incoming(odd, {})
         self.assertEqual(it.picked, ["door"])
+
+    def test_no_message_can_break_the_link(self):
+        it = self.made()
+        it.incoming({"picked": ["air#t", "door"]}, it.outgoing())
+        for payload in (b"[" * 100_000, b'{"t": ' + b"9" * 4000 + b"}", b'{"t": 1e300}', b'{"t": NaN}', b"\xff"):
+            it.mqtt.deliver("air", payload)
+            self.assertEqual(it.outgoing(), {"readings": {"door": True}}, payload[:20])
+        node = home.eg_node.Node("http://127.0.0.1:1", "n", "k")
+        node.extra = unittest.mock.Mock(outgoing=unittest.mock.Mock(side_effect=RecursionError("x")))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(home.eg_node.NodeError, "cannot reach"):
+            node.sync({})
+
+    def test_a_lost_list_goes_again(self):
+        it = self.made()
+        self.assertIn("found", it.outgoing())  # its answer never comes
+        it.incoming({}, it.outgoing())
+        it.sent_at -= 11
+        self.assertIn("found", it.outgoing())
 
     def test_a_refused_list_does_not_keep_the_connection_down(self):
         it = self.made()
@@ -497,7 +574,7 @@ class AtHome(unittest.TestCase):
 
     def test_without_a_yes_nothing_goes_out(self):
         it = self.made(share=False)
-        it.incoming({"picked": ["door"], "find": True})
+        it.incoming({"picked": ["door"], "find": True}, {})
         self.assertEqual(it.outgoing(), {})
 
     def test_a_long_list_fits_in_a_message(self):
@@ -510,10 +587,10 @@ class AtHome(unittest.TestCase):
 
     def test_the_kind_can_change(self):
         it = self.made()
-        it.outgoing()
-        it.incoming({"picked": ["door"]})
+        it.incoming({"picked": ["door"]}, it.outgoing())
         self.assertEqual(it.outgoing()["readings"], {"door": True})
         self.say(it, "door", {"stat_t": "door", "avty_t": "door/online", "name": "Door", "pl_on": "OPEN", "pl_off": "ON"}, "binary_sensor")
+        it.incoming({}, it.outgoing())
         self.assertEqual(it.outgoing()["readings"], {"door": False})
 
     def test_addresses(self):

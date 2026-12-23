@@ -336,7 +336,7 @@ def connect(config, drivers, fake=False, server=None):
         uses = {name for item in items for name in item["declaration"]["uses"]}
         try:
             if not server and "mqtt" in uses and "mqtt" in io:
-                server = Mqtt(io["mqtt"], folder)
+                server = Mqtt(io["mqtt"], folder, eg_node.log)
             hardware = LinuxIO(**dict(io, mqtt=server)) if uses - {"mqtt"} else NetworkIO(server)
             if server:
                 server.wait(5)  # or the first look at every device would fail

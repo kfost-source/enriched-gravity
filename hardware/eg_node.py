@@ -157,6 +157,13 @@ class Node:
         """For what this program saves next to a set of limits. The hub never sees it."""
         return self._sign(f"v1:kept:{signature}:{hashlib.sha256(text.encode()).hexdigest()}")
 
+    def ask_extra(self, what, *args):
+        """Whatever goes wrong in there, the link to the hub goes on."""
+        try:
+            return getattr(self.extra, what)(*args) if self.extra else None
+        except Exception as e:
+            log(f"[node] {what}: {why(e)}")
+
     def sync(self, values, acks=(), describe=False, limits=None, refused=None, _retry=True):
         message = {"values": values, "acks": list(acks)}
         if limits is not None:
@@ -165,8 +172,8 @@ class Node:
             message["refusedLimits"] = refused
         if describe:
             message["describe"] = True  # ask the hub for the project's channel list
-        if self.extra:
-            message.update(self.extra.outgoing())
+        more = self.ask_extra("outgoing") or {}
+        message.update(more)
         body = json.dumps(message, separators=(",", ":")).encode()
         ts = str(int(time.time() * 1000) + self.clock_offset_ms)
         nonce = secrets.token_urlsafe(12)
@@ -199,8 +206,7 @@ class Node:
             raise NodeError(f"hub refused the request: HTTP {status} {data.get('error', '')}".strip())
         if not signed:
             raise NodeError("reply signature mismatch: ignoring the reply")
-        if self.extra:
-            self.extra.incoming(data)
+        self.ask_extra("incoming", data, more)
         return data
 
 

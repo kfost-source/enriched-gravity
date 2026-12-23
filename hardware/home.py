@@ -12,6 +12,7 @@ this computer. See DEVICES.md, "The program at home".
 """
 import argparse
 import getpass
+import http.client
 import json
 import os
 import re
@@ -47,7 +48,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def write_private(path, text):
     """In one step, and readable by this user only (on Windows, as private as its folder)."""
-    fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    if os.path.lexists(path + ".new"):
+        os.unlink(path + ".new")  # left by a start that was cut off
+    fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with open(fd, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
         fh.flush()
@@ -61,7 +64,8 @@ def pair(url, code, name):
     if not re.fullmatch(r"https?://[!-~]+", url):
         raise DeviceError("the hub's address must begin with https://")
     node = eg_node.Node(url, "-", "-")  # refuses plain http, except on this computer
-    opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=node.tls or eg_node.ssl.create_default_context()))
+    # Plain http is only for this computer, so it goes through no proxy.
+    opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=node.tls) if node.tls else urllib.request.ProxyHandler({}))
     request = urllib.request.Request(url + "/api/node/v1/pair", data=json.dumps({"code": code, "name": name}).encode(), method="POST",
                                      headers={"Content-Type": "application/json", "User-Agent": eg_node.AGENT})
     try:
@@ -74,8 +78,8 @@ def pair(url, code, name):
         if e.code == 429:
             raise DeviceError("too many wrong codes were tried. Wait a few minutes")
         raise DeviceError("the hub did not accept the code (HTTP %d). A code works once, for 10 minutes: make a new one on the Hardware tab" % e.code)
-    except (OSError, ValueError) as e:
-        raise DeviceError("cannot reach the hub: %s" % e)
+    except (OSError, ValueError, RecursionError, http.client.HTTPException) as e:
+        raise DeviceError("cannot reach the hub: %s" % clean(str(e) or type(e).__name__)[:200])
     values = [reply.get(k) if isinstance(reply, dict) else None for k in ("node", "key")]
     if not all(isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", v) for v in values):
         raise DeviceError("the hub's answer is not in order")
@@ -88,7 +92,7 @@ class Home:
     def __init__(self, share, log=eg_node.log):
         self.share, self.log = share, log
         self.finder, self.mqtt, self.lock = Finder(), None, threading.Lock()
-        self.offered, self.confirmed, self.sent, self.sent_at = {}, None, None, 0
+        self.offered, self.confirmed, self.sent_at = {}, None, None
         self.looked, self.picked, self.readings, self.left_out = 0, [], {}, 0
 
     def feed(self, topic, payload):
@@ -123,7 +127,12 @@ class Home:
         if name not in self.readings:
             self.readings[name] = self.mqtt.reading(s["value"], [s.get("online"), s.get("online_too")], s["stale_after"])
         reading = self.readings[name]
-        return reading.number() if f["type"] == "number" else reading.one_of(s["on"], s["off"])
+        if f["type"] == "boolean":
+            return reading.one_of(s["on"], s["off"])
+        number = float(reading.number())
+        if not abs(number) <= 1e9:
+            raise ValueError("not a possible reading")
+        return number
 
     # -- called by eg_node.Node for each message and each signed reply ------- #
 
@@ -134,27 +143,26 @@ class Home:
         if not self.looked or now - self.looked >= LOOK_SECONDS:
             self.looked = now
             self.look()
-        out, readings = {}, {}
+        readings = {}
         listed = [self.public(f) for f in self.offered.values()]
         # An unanswered list waits, so that one that the hub refuses cannot keep the connection down.
-        if listed != self.confirmed and (self.sent is None or now - self.sent_at >= AGAIN_SECONDS):
-            self.sent, self.sent_at = listed, now
-            out["found"] = listed
+        if listed != self.confirmed and (self.sent_at is None or now - self.sent_at >= AGAIN_SECONDS):
+            self.sent_at = now
+            return {"found": listed}  # without readings, or the message could be too long
         for name in self.picked:
             if name in self.offered:
                 try:
                     readings[name] = self.value(name)
-                except (OSError, ValueError):
+                except Exception:  # a device can send anything
                     pass  # left out, so the hub shows it as not reporting
-        if readings:
-            out["readings"] = readings
-        return out
+        return {"readings": readings} if readings else {}
 
-    def incoming(self, reply):
+    def incoming(self, reply, sent):
+        """`sent` is what outgoing() gave for the message that this answers."""
         if not self.share:
             return
-        if self.sent is not None:
-            self.confirmed, self.sent = self.sent, None
+        if "found" in sent:
+            self.confirmed, self.sent_at = sent["found"], None
         if reply.get("find") is True:
             self.confirmed = None
         picked = reply.get("picked")
@@ -291,6 +299,8 @@ def main():
     ap.add_argument("--folder", default=os.path.join(os.path.expanduser("~"), "enriched-gravity-home"), help="where the key and the settings are kept (default: enriched-gravity-home in your user folder)")
     ap.add_argument("--interval", type=float, default=2.0, help="seconds between messages to the hub (default 2)")
     args = ap.parse_args()
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="replace")  # a console may not know every sign in a device's name
     try:
         return start(args)
     except (DeviceError, eg_node.NodeError, OSError, ValueError) as e:
