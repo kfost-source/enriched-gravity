@@ -61,3 +61,22 @@
   .targets .chip { display: flex; width: fit-content; margin: 3px 0; }
   .log-tools .btn { padding: 0 8px; height: 36px; }
 }
+
+/* ---------- photos ---------- */
+.photos { list-style: none; margin: 14px 0 0; padding: 0 0 4px; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 14px 12px; max-height: 460px; overflow-y: auto; }
+.photos li { display: flex; flex-direction: column; min-width: 0; }
+.photos li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.photos button { padding: 0; margin-bottom: 6px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); overflow: hidden; background: var(--panel); cursor: pointer; aspect-ratio: 1; }
+.photos button:hover { border-color: var(--accent); }
+.photos img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.photo-new { display: flex; gap: 14px; align-items: flex-start; }
+.photo-new canvas { flex: none; width: 110px; height: 110px; object-fit: cover; border-radius: var(--radius-sm); }
+.modal.photo-modal { width: min(1080px, 100%); }
+.photo-stage { display: grid; place-items: center; min-height: 160px; border-radius: var(--radius-sm); background: var(--bg); overflow: hidden; }
+.photo-stage img { display: block; max-width: 100%; width: auto; height: auto; max-height: 58vh; }
+.btn[aria-disabled='true'] { opacity: 0.45; cursor: default; }
+.photo-title { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.photo-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.photo-pair > .col { min-width: 0; }
+.photo-pair .photo-stage { flex: 1; }
+@media (max-width: 560px) { .photos { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; } .photo-pair { gap: 6px; } }

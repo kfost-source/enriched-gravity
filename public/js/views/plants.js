@@ -6,6 +6,7 @@ import { api } from '../api.js';
 import { LABELS, TARGET_KEYS, unitsFor, day, dayNumber, plural } from '../plants/units.js';
 import { batchDialog, stagesDialog, logDialog, stageDialog, finishDialog, KINDS } from '../plants/forms.js';
 import { trendChart } from '../plants/trend.js';
+import { photosCard } from '../plants/photos.js';
 
 const styled = new Promise((done) => {
   document.head.append(h('link', { rel: 'stylesheet', href: '/css/plants.css', on: { load: done, error: done } }));
@@ -118,7 +119,7 @@ export async function plantsTab(body, getProject, values, times) {
       }
     };
     const remove = async () => {
-      if (!(await confirmDialog(`Delete "${b.name}"?`, 'This deletes the batch and everything logged for it. It cannot be undone. If the plants are simply done, use Finish instead.', 'Delete batch'))) return;
+      if (!(await confirmDialog(`Delete "${b.name}"?`, 'This deletes the batch, its photos and everything logged for it. It cannot be undone. If the plants are simply done, use Finish instead.', 'Delete batch'))) return;
       try {
         await api.del(url);
         if (wanted === selected) go(home);
@@ -171,6 +172,7 @@ export async function plantsTab(body, getProject, values, times) {
               h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, ['Measurement', 'Target', 'Last logged', getProject().sim ? 'Simulated now' : 'Sensor now'].map((t) => h('th', { scope: 'col', role: 'columnheader' }, t)))),
               h('tbody', { role: 'rowgroup' }, targets))) : h('p.muted.mt', 'No target ranges set for this stage.')) : null,
           charts.length ? h('section.card', h('h2', 'Readings over time'), h('div.trends.mt', charts.map((c) => c.el))) : null,
+          photosCard({ base, batch: b, photos: detail.photos, changed: again }),
           logCard(detail, url, log, again, batches)),
         h('aside.col.gap-lg',
           h('section.card.tight', h('span.eyebrow', open ? 'Stage' : 'Last stage'), open ? h('div.mt', stageLine(b)) : null, plan),

@@ -5,6 +5,7 @@ import { col, db, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { PLANTS } from './plants-catalog.js';
+import { photosOf, emptyTrash } from './photos.js';
 
 const now = S.now;
 const DAY = 86_400_000;
@@ -217,7 +218,7 @@ export function registerPlants(route) {
   route('GET', '/api/projects/:id/batches/:batch', { auth: 'session' }, (ctx) => {
     const b = batchOf(ctx);
     const trend = Object.fromEntries(MEASURED.map((c) => [c, trendOf[c].all(mine(b)).reverse().map((r) => [r.ts, r.v])]));
-    return { batch: batchView(b), trend, ...logPage(b) };
+    return { batch: batchView(b), trend, photos: photosOf(b.id), ...logPage(b) };
   });
 
   route('PATCH', '/api/projects/:id/batches/:batch', { auth: 'session' }, (ctx) => {
@@ -254,7 +255,8 @@ export function registerPlants(route) {
 
   route('DELETE', '/api/projects/:id/batches/:batch', { auth: 'session', emptyOk: true }, (ctx) => {
     const b = batchOf(ctx);
-    q.deleteBatch.run(b.id); // its log goes with it (ON DELETE CASCADE)
+    q.deleteBatch.run(b.id); // its log and photos go with it (ON DELETE CASCADE)
+    emptyTrash();
     audit('owner', 'batch_deleted', `${projectOf(ctx).name}: ${b.name}`, ctx.ip);
     return { ok: true };
   });
