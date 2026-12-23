@@ -11,6 +11,7 @@ import { cfg, masterKey, masterKeyIsFixed } from './config.js';
 import { log } from './log.js';
 import { audit } from './store.js';
 import * as S from './security.js';
+import { lived } from './lived.js';
 import { HttpError } from './security.js';
 import { passphraseProblem } from './backup-file.js';
 import { backupName, cancelRestore, idTime, mayBeReady, newId, readyRestore, removeLeftovers } from './backup.js';
@@ -32,9 +33,9 @@ const newTag = () => `hub-${crypto.randomBytes(6).toString('hex')}`;
 
 let job = null; // the one that is running, or the last one: { kind, running, id?, error? }
 let upload = null; // { file, size, timer }
-let expires = mayBeReady(cfg.dataDir) ? S.now() + RESTORE_WAITS : Infinity; // when a prepared restore is forgotten
+let expires = mayBeReady(cfg.dataDir) ? lived() + RESTORE_WAITS : Infinity; // when a prepared restore is forgotten
 setInterval(() => {
-  if (S.now() < expires || job?.running) return;
+  if (lived() < expires || job?.running) return;
   forget().catch(() => {}); // in use: try again
 }, 5000).unref();
 let forgetting = 0;
@@ -158,13 +159,13 @@ export function registerBackups(route) {
   route('POST', '/api/backups/:id/download', { auth: 'sudo' }, async (ctx) => {
     const b = known(ctx);
     await confirmPassword(ctx, ctx.body.password);
-    for (const [k, until] of mayFetch) if (until < S.now()) mayFetch.delete(k);
-    mayFetch.set(`${ctx.session.id} ${b.id}`, S.now() + 5 * 60_000);
+    for (const [k, until] of mayFetch) if (until < lived()) mayFetch.delete(k);
+    mayFetch.set(`${ctx.session.id} ${b.id}`, lived() + 5 * 60_000);
     return { backup: b };
   });
   route('GET', '/api/backups/:id/file', { auth: 'session' }, async (ctx) => {
     const b = known(ctx);
-    if (!(mayFetch.get(`${ctx.session.id} ${b.id}`) > S.now())) throw new HttpError(403, 'password_required', 'Press Download on the Security page and enter your password first.');
+    if (!(mayFetch.get(`${ctx.session.id} ${b.id}`) > lived())) throw new HttpError(403, 'password_required', 'Press Download on the Security page and enter your password first.');
     audit('owner', 'backup_downloaded', b.name, ctx.ip);
     ctx.res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': b.bytes, 'Content-Disposition': `attachment; filename="${b.name}"`, 'Cache-Control': 'no-store' });
     await pipeline(fs.createReadStream(fileOf(b.id)), ctx.res);
@@ -224,7 +225,7 @@ export function registerBackups(route) {
     if (forgetting) throw new HttpError(409, 'busy', 'The restore before this one is still being removed. Try again in a moment.'); // or it could take the new one with it
     start('restore', { file, passphrase: pass, device: ctx.device.id, masterKey: masterKeyIsFixed ? masterKey : undefined }, ctx, ({ created }) => {
       dropUpload();
-      expires = S.now() + RESTORE_WAITS;
+      expires = lived() + RESTORE_WAITS;
       audit('owner', 'restore_prepared', `backup of ${new Date(created).toISOString()}`, ctx.ip);
     });
     return { __status: 202, job };
