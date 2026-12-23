@@ -72,6 +72,10 @@ async function backup() {
   console.log('Keep a copy on another device, and keep the passphrase somewhere else. Without it nobody can open the backup.');
 }
 
+function checkStopped() {
+  if (!mustBeStopped(dataDir)) console.log('The current database is damaged, so there is no way to see here whether the hub is still running. Make sure it is stopped before you go on.');
+}
+
 async function restore() {
   if (target === '--undo') return undo();
   if (!target) throw new BackupError('Say which file: npm run restore -- FILE');
@@ -82,7 +86,7 @@ async function restore() {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const before = finishRestore(dataDir, key, { onlyInterrupted: true });
   if (before) console.log(`An earlier restore was finished first. The data from before it is in ${before}`);
-  if (!mustBeStopped(dataDir)) console.log('The current database is damaged, so there is no way to see here whether the hub is still running. Make sure it is stopped before you go on.');
+  checkStopped();
   const pass = await passphrase({ isNew: false });
   const prepared = await prepareRestore({ dataDir, file, passphrase: pass, masterKey: key });
   let kept;
@@ -118,7 +122,7 @@ function report(kept, key) {
 async function undo() {
   const last = fs.existsSync(dataDir) && keptData(dataDir).at(-1);
   if (!last) throw new BackupError(`There is no data from before a restore in ${dataDir}.`);
-  mustBeStopped(dataDir);
+  checkStopped();
   await confirm(`Go back to the data that was set aside in ${last}? The current data is kept in a folder of its own.`);
   const kept = undoRestore(dataDir, last, masterKey());
   console.log(`The data from ${last} is in use again. All sign-ins have ended, and AI agents have to be connected again.`);

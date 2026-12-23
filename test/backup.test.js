@@ -287,6 +287,8 @@ test('a backup that does not fit is refused before anything changes', async (t) 
   for (const table of ['photos', 'photo_trash']) {
     exec(from, `CREATE TABLE ${table} (id TEXT); INSERT INTO ${table} VALUES ('../../victim')`);
     await refused({ file: await own([db, master]) }, /name the app never gives/, table);
+    exec(from, `UPDATE ${table} SET id = 'ph_a.thumb'`);
+    await refused({ file: await own([db, master]) }, /name the app never gives/, table);
     exec(from, `DROP TABLE ${table}`);
   }
   exec(from, 'PRAGMA user_version = 9999');

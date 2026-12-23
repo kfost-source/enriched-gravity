@@ -108,7 +108,7 @@ function checkDatabase(db, key, { mayBeNew = false } = {}) {
 function checkPhotoNames(db) {
   for (const table of ['photos', 'photo_trash']) {
     if (!db.prepare('SELECT 1 FROM sqlite_schema WHERE name = ?').get(table)) continue; // from before there were photos
-    for (const { id } of db.prepare(`SELECT id FROM ${table}`).iterate()) if (!PHOTO.test(`photos/${id}.jpg`)) throw new BackupError('This backup holds a photo with a name the app never gives.');
+    for (const { id } of db.prepare(`SELECT id FROM ${table}`).iterate()) if (!/^ph_[A-Za-z0-9_-]{1,60}$/.test(id)) throw new BackupError('This backup holds a photo with a name the app never gives.');
   }
 }
 
@@ -325,6 +325,7 @@ export function undoRestore(dataDir, name, masterKey) {
       db.close();
     }
     fs.rmSync(path.join(dataDir, READY, 'info.json'), { force: true }); // or the next start would undo this
+    syncDir(path.join(dataDir, READY));
     return swap(dataDir, name);
   });
 }
