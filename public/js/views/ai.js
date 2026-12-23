@@ -114,8 +114,8 @@ export async function aiView(main) {
             h('div.row.wrap', h('button.btn', { type: 'button', class: mine.length ? '' : 'primary', disabled: inside || port, on: { click: pair(id) } }, icon('spark', 15), mine.length ? `Connect ${v.name} again` : `Connect ${v.name}`))]));
     };
     const reach = inside ? h('div.notice.warn', { style: { 'margin-bottom': '16px' } }, icon('alert'), h('span', onlyHere
-      ? 'This hub is only on this computer (localhost). Programs on it, such as Claude Code, can connect right now. Claude and ChatGPT on the web connect from the internet, so they need a public HTTPS address first: see “Going online” in the README.'
-      : `This hub’s address (${new URL(c.mcpUrl).host}) only works inside your own network. Claude Code can connect from there. Claude and ChatGPT on the web connect from the internet, so they need a public HTTPS address first: see “Going online” in the README.`)) : null;
+      ? 'This hub is only on this computer (localhost). Programs on it, such as Claude Code, can connect right now. Claude and ChatGPT on the web connect from the internet, so they need a public HTTPS address first. '
+      : `This hub’s address (${new URL(c.mcpUrl).host}) only works inside your own network. Claude Code can connect from there. Claude and ChatGPT on the web connect from the internet, so they need a public HTTPS address first. `, h('a', { href: '#/online' }, 'How to go online'))) : null;
 
     /* ----- everything else ----- */
     const guide = h('div.mt-lg');

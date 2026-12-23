@@ -210,6 +210,9 @@ anything else: see [hardware/README.md](hardware/README.md).
 
 ## Going online
 
+The hub's own **Going online** page (linked from *AI connection*) goes through this step by step,
+says what being public means, and checks the address afterwards. It changes nothing by itself.
+
 On your own machine the hub listens on `127.0.0.1` over plain HTTP. **It refuses to start on any
 other address without HTTPS.** To reach it from other devices or from Claude or ChatGPT, give
 it a domain name and TLS. Two free ways:
@@ -232,6 +235,10 @@ EG_ORIGIN=https://farm.example.org EG_TRUST_PROXY=1 npm start
 ```bash
 EG_ORIGIN=https://farm.example.org EG_HOST=0.0.0.0 EG_PORT=443 EG_TLS_CERT=/path/fullchain.pem EG_TLS_KEY=/path/privkey.pem npm start
 ```
+
+Once the hub has a new address, it only answers there. Your browser counts as a new device, so have a
+recovery code ready for the first sign-in. Controllers need the new address, and AI apps must be
+connected again.
 
 If you only need your own devices (not Claude or ChatGPT), a private overlay network
 such as WireGuard keeps the hub off the public internet entirely. That is the safest option.
