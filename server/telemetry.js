@@ -10,6 +10,8 @@ const STARTED = now();
 /** Like now(), but nobody can set it. Browsers get it as `clock`, to say when a button was pressed. */
 export const hubClock = () => Math.round(STARTED + performance.now() - BOOT);
 const BOOT = performance.now();
+/** What a project's readings come from and its commands go to. Commands name it too. */
+export const sourceName = (project) => (project.sim?.enabled ? 'simulation' : 'live hardware');
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 /* ---------- live state ---------- */
@@ -155,7 +157,7 @@ function pressTime(pressed, lastOff) {
 
 const lastOffs = new Map(); // projectId -> { channel: when its safe value was last commanded }
 
-export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, pressed = undefined) {
+export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source } = {}) {
   const c = project.channels.find((x) => x.key === channelKey);
   if (!c) throw new HttpError(404, 'unknown_channel', `No channel called "${channelKey}".`);
   if (c.kind !== 'actuator') throw new HttpError(400, 'not_an_actuator', `"${channelKey}" is a sensor and cannot be commanded.`);
@@ -163,10 +165,15 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new HttpError(400, 'bad_value', 'Value must be a number or true/false.');
   if (c.type === 'boolean' && value !== 0 && value !== 1) throw new HttpError(400, 'bad_value', 'This channel is on/off.');
   if (value < c.min || value > c.max) throw new HttpError(400, 'out_of_range', `${c.label} accepts ${c.min} to ${c.max} ${c.unit}.`.trim());
+  const isOff = guard.isSafe(project, c, value);
+  // Whoever still believes this is the simulation must not move real hardware. Only "off" always may.
+  if (actor !== 'automation' && !isOff && source !== sourceName(project)) {
+    if (source !== undefined) throw new HttpError(409, 'source_changed', `This project now uses ${sourceName(project)}, so nothing was changed. Check the current values, then try again.`);
+    if (!project.sim?.enabled) throw new HttpError(409, 'source_missing', 'This project uses live hardware, and the command did not say that it is meant for it (source: "live hardware"). In a browser, reload the page.');
+  }
   const blocked = guard.refuse(project, c, value);
   if (blocked) throw new HttpError(409, 'output_blocked', `${c.label} may not run now: ${blocked}.`);
   const offs = lastOffs.get(project.id) || lastOffs.set(project.id, Object.create(null)).get(project.id);
-  const isOff = guard.isSafe(project, c, value);
   const created = isOff ? hubClock() : pressTime(pressed, offs[c.key] ?? STARTED); // an "off" from before the start may be forgotten
   // Nothing may hold up a command that makes an output safe.
   if (actor !== 'automation' && !isOff && !S.rateLimit(`cmd:${project.id}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
@@ -187,7 +194,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
     q.push(cmd);
   }
   broadcast(project.id, 'command', { id: cmd.id, channel: cmd.channel, value, status: cmd.status, by: actor });
-  return { id: cmd.id, status: cmd.status };
+  return { id: cmd.id, status: cmd.status, source: sourceName(project) };
 }
 
 /** The owner may have changed the limits, switched AI control off or removed the agent since. */
@@ -355,12 +362,12 @@ export function registerTelemetry(route) {
     const p = projectOf(ctx);
     const channel = String(ctx.query.get('channel') || '');
     if (!p.channels.some((c) => c.key === channel)) throw new HttpError(404, 'unknown_channel');
-    return { channel, points: history(p, channel, Number(ctx.query.get('minutes')) || 30) };
+    return { channel, source: sourceName(p), points: history(p, channel, Number(ctx.query.get('minutes')) || 30) };
   });
 
   route('POST', '/api/projects/:id/commands', { auth: 'session' }, (ctx) => {
     const p = projectOf(ctx);
-    return queueCommand(p, String(ctx.body.channel || ''), ctx.body.value, 'owner', ctx.ip, null, ctx.body.pressed);
+    return queueCommand(p, String(ctx.body.channel || ''), ctx.body.value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source });
   });
 
   route('POST', '/api/projects/:id/nodes', { auth: 'sudo' }, (ctx) => {

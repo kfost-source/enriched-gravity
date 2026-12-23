@@ -20,7 +20,7 @@ async function setUp(t, { sim = true } = {}) {
     return owner.call('PUT', url, { base, doc: { ...doc, ...patch } });
   };
   const post = (what, body = {}) => owner.call('POST', `${url}/${what}`, body);
-  const command = (channel, value) => owner.call('POST', `/api/projects/${id}/commands`, { channel, value });
+  const command = (channel, value) => owner.call('POST', `/api/projects/${id}/commands`, { channel, value, source: sim ? 'simulation' : 'live hardware' });
   const value = async (key) => (await owner.call('GET', `/api/projects/${id}`)).data.project.values[key]?.v;
   const until = async (check, what) => {
     for (let i = 0; i < 160; i++) {
@@ -176,7 +176,7 @@ test('a preview shows limits stepping in, a silent sensor, and a redesign switch
   assert.equal((await post('preview', { set: { tank_level: 200 } })).status, 400);
 
   await on();
-  await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 100 });
+  await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 100, source: 'simulation' });
   const design = (await owner.call('GET', `/api/projects/${id}`)).data.project.channelDefs;
   await owner.call('PUT', `/api/projects/${id}/design`, { channels: design.map((c) => (c.key === 'tank_level' ? { ...c, max: 200 } : c)) });
   await until(async () => !(await get()).enabled, 'off after the redesign');

@@ -47,7 +47,7 @@ function project({ aiControl = true, sim = true } = {}) {
   const { id } = owner('POST /api/projects', {}, { name: 'Tank', tier: 1 }).project;
   owner('PUT /api/projects/:id/design', { id }, { channels: outputs });
   owner('PATCH /api/projects/:id', { id }, { aiControl, sim });
-  return { id, set: (...channels) => ai('set_channels', { project_id: id, channels }), send: (channel, value) => ai('send_command', { project_id: id, channel, value }) };
+  return { id, set: (...channels) => ai('set_channels', { project_id: id, channels }), send: (channel, value) => ai('send_command', { project_id: id, channel, value, source: sim ? 'simulation' : 'live hardware' }) };
 }
 
 test('an AI connection cannot widen a limit and then use it', () => {
@@ -93,7 +93,7 @@ test('a queued command is dropped if the owner has since ruled it out', () => {
     return reply.commands.map((c) => [c.channel, c.value]);
   };
   const design = (id, ...channels) => owner('PUT /api/projects/:id/design', { id }, { channels });
-  const byOwner = (id, value) => owner('POST /api/projects/:id/commands', { id }, { channel: 'pump', value });
+  const byOwner = (id, value) => owner('POST /api/projects/:id/commands', { id }, { channel: 'pump', value, source: 'live hardware' });
   const live = () => {
     const p = project({ sim: false });
     assert.equal(p.send('pump', 40), 'ok');

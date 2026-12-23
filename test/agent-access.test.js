@@ -33,7 +33,7 @@ test('an agent moves hardware only with the permission and the project switch, w
   await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
   const node = await NodeClient.add(hub, owner, id);
   const { token } = await owner.token(['read', 'control']);
-  const send = (value) => hub.tool(token, 'send_command', { project_id: id, channel: 'valve_open', value });
+  const send = (value) => hub.tool(token, 'send_command', { project_id: id, channel: 'valve_open', value, source: 'live hardware' });
 
   assert.match((await send(50)).text, /ai_control_disabled/, 'off by default');
   await hub.advance(11 * MINUTE);
