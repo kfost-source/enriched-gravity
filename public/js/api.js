@@ -4,6 +4,9 @@
 import { h, modal, setHubTime } from './dom.js';
 
 export const session = { state: null };
+let answered = 0;
+/** When the hub last answered this page. */
+export const answeredAt = () => answered;
 
 export class ApiError extends Error {
   constructor(status, code, message) {
@@ -16,19 +19,28 @@ export class ApiError extends Error {
 // The hub signs an unattended page out. Refreshes the page makes by itself say so, unless
 // someone has touched it since the last request, so only a person keeps the sign-in alive.
 let touched = false;
+// After the page opened itself again (the hub came back, or the app was updated), nothing counts as
+// use until someone touches it.
+let unattended = sessionStorage.getItem('eg-unattended') === '1';
+sessionStorage.removeItem('eg-unattended');
+export const setUnattended = () => (unattended = true);
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => (touched = true), { capture: true, passive: true });
 
 async function request(method, path, body, background) {
   const headers = { 'X-EG-Request': 'fetch' };
-  if (background && !touched) headers['X-EG-Background'] = '1';
+  if (touched) unattended = false;
+  const passive = (background || unattended) && !touched;
+  if (passive) headers['X-EG-Background'] = '1';
   touched = false;
   if (method !== 'GET') headers['Content-Type'] = 'application/json';
   if (session.state?.csrf) headers['X-EG-CSRF'] = session.state.csrf;
   let res;
   try {
-    res = await fetch(path, { method, headers, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}), credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+    // A connection can die without a word. Reads and commands must not wait for it for ever.
+    const signal = method === 'GET' || path.endsWith('/commands') ? AbortSignal.timeout(path === '/api/state' || method !== 'GET' ? 10_000 : 20_000) : undefined;
+    res = await fetch(path, { signal, method, headers, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}), credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
   } catch {
-    throw new ApiError(0, 'offline', 'Cannot reach the server.');
+    throw new ApiError(0, 'offline', 'Cannot reach the hub.');
   }
   setHubTime(Date.parse(res.headers.get('date')));
   let data = null;
@@ -37,7 +49,12 @@ async function request(method, path, body, background) {
   } catch {
     /* empty body */
   }
+  // Something in front of the hub answered in its place.
+  if (!data?.error && [502, 503, 504].includes(res.status)) throw new ApiError(0, 'offline', 'Cannot reach the hub.');
+  if (data !== null) answered = Date.now();
   if (!res.ok) throw new ApiError(res.status, data?.error, data?.message);
+  if (data === null) throw new ApiError(0, 'offline', 'The answer from the hub was cut short.');
+  if (!passive) window.dispatchEvent(new Event('eg:used'));
   return data;
 }
 

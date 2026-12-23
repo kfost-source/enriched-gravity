@@ -433,7 +433,7 @@ test('an output of a controller that is gone can be redesigned, and a restart in
 });
 
 test('a dial that never reports its exact lowest value can be started again', async (t) => {
-  const { hub, put, command, controller, until } = await setUp(t, { sim: false });
+  const { hub, put, command, controller, until, get } = await setUp(t, { sim: false });
   const { hw, sync } = await controller({ valve_open: 0 });
   await put({ limits: { valve_open: { minOffSec: 20 } } });
   await command('valve_open', 50);
@@ -445,8 +445,13 @@ test('a dial that never reports its exact lowest value can be started again', as
   await sync();
   await sync();
   assert.equal((await command('valve_open', 50)).status, 409);
+  await wait(1200); // automation has looked
   await hub.advance(MINUTE);
-  await sync(); // still 2
+  for (let i = 0; i < 3; i++) {
+    await sync(); // still 2
+    await wait(1100);
+  }
+  assert.ok((await get()).outputs.valve_open.todayMs < 10_000, 'it does not count as running');
   await until(async () => (await command('valve_open', 50)).status === 200, 'allowed again');
 });
 
