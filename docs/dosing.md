@@ -100,7 +100,10 @@ overdue.
 
 Whenever it stops during a dose, the longest time that `maxOnSec` could allow is counted as given, not only the dose.
 
-The owner continues with an authenticator code. That does not give back any of the amount.
+The owner continues with an authenticator code, and only answers the stop that the page showed. That does not give back any of the amount.
+
+While there is no plan, the pumps of the last one still count, so deleting a plan and making it again gives nothing back. After a restored backup the state of
+today goes on. If there is none, for example on a new computer, the amounts count as used up.
 
 **The amount for 24 hours** is counted in time that the hub measured itself. Setting the clock, another time zone, a restart or Continue changes nothing
 about it. While the hub is off, no time passes for this count, because nobody knows for certain how long that was. So a hub that is off for 8 hours every night
@@ -111,7 +114,7 @@ pass before the next one. A dose that was cut short is checked afterwards like a
 `mixSec`, the correction starts from the beginning: somebody may have changed the water. A pause of only the mixer or a probe does not do that, because with a
 mixer on a timer no round and no check would ever be finished. So change the water with dosing switched off, or it may stop and ask.
 
-A change of the plan between doses starts over with mixing. A pump that was taken out is still told to be off for 10 minutes. If a
+A change of the plan between doses starts over with mixing. A pump that was taken out is an ordinary output again, which only its limits end. The decision still wishes it to be off for 10 minutes, but the hub does not pass that on. If a
 liquid moves to another output, what it used moves with it, also if it was out of the plan for a while. After any change among the nutrient
 pumps, the most that one of them gave before it counts for all of them, because the app cannot tell which is which. It cannot see at all when bottles are
 exchanged without a change of the plan: do not do that. A run by hand that is still going on when its pump leaves the plan counts with the longest time its limits allow.

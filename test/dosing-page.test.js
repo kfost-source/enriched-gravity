@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkPlan, pumpsOf } from '../server/dosing.js';
-import { limitsFor, lowestLevel } from '../public/js/dosing/limits.js';
+import { limitsFor, lowestLevel, weakened } from '../public/js/dosing/limits.js';
 
 const sensor = (key, min, max) => ({ key, kind: 'sensor', type: 'number', min, max }), output = (key) => ({ key, kind: 'actuator', type: 'boolean', min: 0, max: 1 });
 const level = sensor('level', 0, 40), CHANNELS = [sensor('ph', 0, 14), sensor('ec', 0, 10), level, output('mixer'), output('a'), output('b'), output('c')];
@@ -28,4 +28,14 @@ test('the limits set by the page are accepted, for short and long doses and what
       }
     }
   }
+});
+
+test('the page names every limit of the owner that a plan would make weaker', () => {
+  const plan = planWith(5, 0.5, 60), before = { maxOnSec: 12, interlocks: [{ sensor: 'level', block: 'below', at: 24, clear: 38 }] };
+  const after = limitsFor(plan, plan.acid, before, level, 12);
+  assert.deepEqual(weakened(before, after, level), ['longest run 22 s instead of 12 s', 'no run below 12 instead of 24']);
+  assert.equal(after.interlocks[1].clear, 26, 'the distance to "again from" stays');
+  assert.deepEqual(weakened(after, limitsFor(plan, plan.acid, after, level, 12), level), []);
+  assert.deepEqual(weakened(after, limitsFor(plan, plan.acid, after, level, 20), level), []);
+  assert.deepEqual(weakened(undefined, after, level), []);
 });

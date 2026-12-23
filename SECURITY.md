@@ -303,12 +303,13 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
 - **It has no way of its own to an output.** It only wishes for a pump to run, and that wish is treated like one of a schedule: the emergency
   stop, limits, conditions and the owner's hand come first.
 - **Refused without limits.** Every pump needs a longest run, a longest time per day and conditions on the mixer and the level. If one of
-  them, a channel or the plan no longer fits, dosing switches itself off. No output has both a dosing plan and a schedule or rule.
+  them, or a channel that it uses, changes afterwards, dosing switches itself off until the next preview. The page sets these limits, and lists every limit that would get weaker before it saves. No output has both a dosing plan and a schedule or rule.
 - **It can only be switched on** after a preview of exactly this plan and these limits. It is off after a restored backup, a press of the emergency stop or a
   change to live hardware, and what was given in the last 24 hours still counts.
 - **The state is saved before a pump is told to run.** If that fails, there is no dose. When nobody knows how much was given, the most it could be is counted.
 - **AI connections** can read the plan, the state and the log with `get_dosing`. They cannot change the plan, switch it on, continue after a stop, or command
-  a pump of the plan, also not where the owner allows AI control.
+  a pump of the plan, also not where the owner allows AI control. They may switch one off, but never shorten an "off" of the owner.
+- **A new design is no command.** Simulated outputs keep their value when the channels change, and a dosing pump always starts off.
 
 ## Automation
 

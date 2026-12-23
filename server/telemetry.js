@@ -340,7 +340,7 @@ function simOf(project) {
   for (const c of project.channels) {
     if (st.vals[c.key] !== undefined || c.sim?.model === 'machine') continue; // only the machine knows its values
     const s = c.sim || {};
-    if (c.kind === 'actuator' && guard.stopped(project)) st.vals[c.key] = guard.safeOf(project, c);
+    if (c.kind === 'actuator' && (guard.stopped(project) || guard.forPeople(project, c.key))) st.vals[c.key] = guard.safeOf(project, c);
     else st.vals[c.key] = c.initial ?? s.initial ?? s.value ?? s.base ?? s.offset ?? (c.type === 'boolean' ? 0 : (c.min + c.max) / 2);
   }
   return st;
@@ -408,11 +408,22 @@ function trySimStep(project, dt) {
   }
 }
 
-/** @param machines keep the simulated machines as they are: another list of channels only shows them differently */
-export function resetSim(pid, { machines = false } = {}) {
-  const kept = machines && sim.get(pid)?.machines;
+function resetSim(pid) {
   sim.delete(pid);
-  if (kept) sim.set(pid, { vals: {}, t0: now(), machines: kept });
+}
+/**
+ * Another list of channels: sensors begin again. Machines and outputs stay as they are, because a new design is no
+ * command. Otherwise an agent could switch an output with `initial`, past every limit.
+ */
+export function redesignSim(project, before) {
+  const was = sim.get(project.id);
+  if (!was) return;
+  const st = { vals: {}, t0: now(), machines: was.machines };
+  for (const c of project.channels) {
+    const old = c.kind === 'actuator' && before.find((x) => x.key === c.key && x.kind === c.kind && x.type === c.type && x.min === c.min && x.max === c.max);
+    if (old && was.vals[c.key] !== undefined) st.vals[c.key] = was.vals[c.key];
+  }
+  sim.set(project.id, st);
 }
 
 /* ---------- hardware nodes ---------- */

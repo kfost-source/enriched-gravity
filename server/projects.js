@@ -7,7 +7,7 @@ import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } 
 import { designFor, TIERS } from './templates.js';
 import { checkDesign, checkSource } from './automation.js';
 import { hasDosing } from './dosing-hub.js';
-import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView, safeValues, hubClock } from './telemetry.js';
+import { latest, broadcast, deleteProjectData, forgetProject, redesignSim, switchSource, nodeView, safeValues, hubClock } from './telemetry.js';
 
 const now = S.now;
 
@@ -145,6 +145,7 @@ export function applyDesign(p, design, actor, ip = '') {
   if (!changed.length) throw new HttpError(400, 'invalid_design', 'Nothing to update: send scene, channels or guide.');
   const missing = unboundKeys(next.scene ?? p.scene, next.channels ?? p.channels);
   if (missing.length) warnings = [`The scene binds to channels that are not defined: ${missing.join(', ')}`];
+  const before = p.channels;
   next.revision = p.revision + 1;
   next.updated = now();
   if (actor !== 'owner') next.designedBy = actor;
@@ -152,7 +153,7 @@ export function applyDesign(p, design, actor, ip = '') {
     col.projects.update(p.id, next);
     audit(actor, 'design_updated', `${p.name}: ${changed.join(', ')}`, ip);
   });
-  if (next.channels) resetSim(p.id, { machines: true });
+  if (next.channels) redesignSim(p, before);
   broadcast(p.id, 'design', { revision: p.revision, by: actor });
   return { revision: p.revision, updated: changed, warnings };
 }

@@ -133,9 +133,16 @@ const isPair = (v) => Array.isArray(v) && v.length === 2 && v.every((x) => typeo
 const isValues = (v) => isObject(v) && isAmount(v.ph) && isAmount(v.ec);
 const allAmounts = (o) => isObject(o) && Object.values(o).every(isAmount);
 
+/** Has a saved plan the form of one? Whether it fits the project is for checkPlan. */
+export function isPlan(p) {
+  const isText = (v) => typeof v === 'string' && v !== '';
+  return isObject(p) && isObject(p.sensors) && ['ph', 'ec', 'level'].every((k) => isText(p.sensors[k])) && isText(p.mixer) && isText(p.batch) && Array.isArray(p.feeds)
+    && [p.litres, p.mixSec, p.steadySec, p.oppositeSec, p.maxDoses, p.calibrateDays].every(isAmount)
+    && pumpsOf(p).every((x) => isText(x.output) && x.mlPerSec > 0 && isAmount(x.doseMl) && isAmount(x.dailyMl));
+}
 function isPlanText(text) {
   try {
-    return pumpsOf(JSON.parse(text)).every((p) => typeof p.output === 'string');
+    return isPlan(JSON.parse(text));
   } catch {
     return false;
   }
@@ -194,6 +201,18 @@ export function usedOf(plan, state) {
   return Object.fromEntries(pumpsOf(plan).map((p) => [p.output, usedBy(p, used, !state?.plan || isSame ? state?.feeds : null)]));
 }
 
+const useUp = (s) => {
+  for (const role of ['acid', 'base', 'feed']) s.used.push({ output: '', role, feeds: 0, ml: LOST_ML, age: 0, span: 0 });
+  s.since = { acid: 0, base: 0 };
+};
+/** An older state: nobody knows what was given since, so the amounts for 24 hours count as used up. */
+export function outdated(state) {
+  if (!isIntact(state)) return null; // decide() then does the same
+  const s = copy(state);
+  useUp(s);
+  return s;
+}
+
 /* ---------- the decision ---------- */
 
 /** See "The decision" in docs/dosing.md. */
@@ -247,8 +266,7 @@ export function decide(plan, state, input) {
 
   // 1. Can the state be used, and does it belong to this plan?
   if (!intact) {
-    for (const role of ['acid', 'base', 'feed']) s.used.push({ output: '', role, feeds: 0, ml: LOST_ML, age: 0, span: 0 });
-    s.since = { acid: 0, base: 0 };
+    useUp(s);
     halt("What was saved about dosing cannot be read. The amounts for 24 hours count as used up.");
   }
   for (const e of s.used) {

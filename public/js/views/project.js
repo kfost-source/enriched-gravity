@@ -837,7 +837,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     on('nodes', refresh(() => ctl?.onNodes?.()));
     on('command', (c) => ctl?.onCommand?.(c));
     on('machine', () => ctl?.onMachine?.());
-    on('dosing', () => { ctl?.onDosing?.(); if (!project.dosing) load(true); });
+    on('dosing', (d) => { ctl?.onDosing?.(); if (d.has !== project.dosing) load(true); });
     on('automation', (d) => { estop.set(d.stop); ctl?.onAutomation?.(); });
     es.onerror = () => {
       if (!alive) return;

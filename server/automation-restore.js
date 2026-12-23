@@ -44,23 +44,28 @@ export function carryAutomation(current, next, file) {
   const save = next.prepare(`INSERT OR REPLACE INTO automation (project, doc, state, enabled, off_reason, stop, previewed, set_print, revision)
     VALUES (:project, :doc, :state, NULL, :off_reason, :stop, :previewed, '', :revision)`);
   next.exec('BEGIN');
-  for (const row of rows) {
-    const was = projectOf(current, row.project), will = projectOf(next, row.project);
-    if (!will) continue; // made after the backup
-    const doc = parse(row.doc), today = parse(row.state);
-    const to = load.get(row.project) || { project: row.project, doc: '{"version":1,"timeZone":"UTC","sensors":{},"limits":{},"programs":[]}', state: JSON.stringify(newState()), off_reason: null, previewed: null, revision: 0 };
-    let state = null;
-    try {
-      if (doc && today && was && parse(to.state)) state = JSON.stringify(carried(today, doc, was, will));
-    } catch {
-      /* damaged */
+  try {
+    for (const row of rows) {
+      const was = projectOf(current, row.project), will = projectOf(next, row.project);
+      if (!will) continue; // made after the backup
+      const doc = parse(row.doc), today = parse(row.state);
+      const to = load.get(row.project) || { project: row.project, doc: '{"version":1,"timeZone":"UTC","sensors":{},"limits":{},"programs":[]}', state: JSON.stringify(newState()), off_reason: null, previewed: null, revision: 0 };
+      let state = null;
+      try {
+        if (doc && today && was && parse(to.state)) state = JSON.stringify(carried(today, doc, was, will));
+      } catch {
+        /* damaged */
+      }
+      // A row that cannot be read counts as stopped, here as in the hub.
+      const { set_print: _, enabled: __, ...values } = { ...to, stop: row.stop || to.stop || !state ? 1 : 0, revision: Math.max(row.revision, to.revision) };
+      if (state) values.state = state;
+      save.run(values);
     }
-    // A row that cannot be read counts as stopped, here as in the hub.
-    const { set_print: _, enabled: __, ...values } = { ...to, stop: row.stop || to.stop || !state ? 1 : 0, revision: Math.max(row.revision, to.revision) };
-    if (state) values.state = state;
-    save.run(values);
+    next.exec('COMMIT');
+  } catch (e) {
+    next.exec('ROLLBACK');
+    throw e;
   }
-  next.exec('COMMIT');
 }
 
 function carried(today, doc, was, will) {

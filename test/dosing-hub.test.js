@@ -2,6 +2,10 @@
 // Dosing in a running hub: a pretend tank, with the limits, the emergency stop and people in between.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
 import { Hub, DAY, HOUR, MINUTE } from './support/hub.js';
 
 const sensor = (key, max, base) => ({ key, label: key, kind: 'sensor', type: 'number', unit: '', min: 0, max, sim: { model: 'constant', value: base } });
@@ -133,7 +137,9 @@ test('a restart during a dose stops dosing until the owner continues, and the mo
   await hub.advance(HOUR);
   assert.equal((await post('continue')).data.error, 'step_up_required');
   await owner.stepUp();
-  ok(await post('continue'));
+  assert.equal((await post('continue', { stopped: 'another reason' })).data.error, 'other_stop');
+  ok(await post('continue', { stopped: d.stopped }));
+  assert.equal((await post('continue', { stopped: d.stopped })).data.error, 'not_stopped');
   assert.notEqual((await get()).status.phase, 'stopped');
   assert.ok((await get()).used.acid.ml >= 12.5);
 });
@@ -193,4 +199,178 @@ test('a computer that sleeps during a dose stops dosing, and the most is counted
   assert.ok(d.used.acid.ml >= 12.5);
   ok(await post('off'));
   assert.equal((await get()).offReason, 'You switched it off.');
+});
+
+test('an AI connection cannot run a pump or the mixer with a new design, nor end the "off" of the owner', async (t) => {
+  const { hub, owner, id, P, ok, get, command, value, phase, plan } = await setUp(t);
+  const { token } = await owner.token(['read', 'design', 'control']);
+  const ai = (name, args) => hub.tool(token, name, { project_id: id, ...args });
+  const redesign = (change) => ai('set_channels', { channels: CHANNELS.map((c) => ({ ...c, ...change[c.key] })) });
+  await phase('dosing');
+  await redesign({});
+  await hub.live(3);
+  assert.equal((await get()).status.phase, 'dosing', 'the same channels change nothing');
+  await phase('mixing');
+  ok(await command('mixer', 0));
+  const before = (await get()).used.acid.ml;
+  for (let i = 0; i < 5; i++) {
+    assert.doesNotMatch(JSON.stringify(await redesign({ acid: { initial: 1 }, mixer: { initial: 1 } })), /"isError":true/);
+    await hub.live(1);
+    assert.deepEqual([await value('acid'), await value('mixer')], [0, 0]);
+  }
+  assert.equal((await get()).used.acid.ml, before);
+  assert.ok(!(await get()).log.some((e) => e.type === 'by_hand'));
+  await owner.stepUp();
+  ok(await owner.call('PATCH', P, { sim: false }));
+  ok(await owner.call('PATCH', P, { sim: true })); // the simulated outputs begin again
+  await hub.live(1);
+  assert.equal(await value('acid'), 0);
+
+  // Dosing is off now. Switch it on again, and hold a pump.
+  await owner.stepUp();
+  ok(await owner.call('POST', `${P}/dosing/preview`, {}));
+  ok(await owner.call('POST', `${P}/dosing/on`));
+  ok(await owner.call('PATCH', P, { aiControl: true }));
+  const left = async () => ok(await owner.call('GET', `${P}/automation`)).outputs.acid.manualLeftMs;
+  ok(await owner.call('POST', `${P}/automation/manual`, { channel: 'acid', value: 0, minutes: 1440 }));
+  assert.match(JSON.stringify(await ai('send_command', { channel: 'acid', value: 0, source: 'simulation' })), /acked/);
+  assert.ok((await left()) > 23 * HOUR);
+  // A sensor that means something else now is not the one that was previewed.
+  ok(await owner.call('PATCH', P, { aiControl: false }));
+  await redesign({ ph: { unit: 'mV', max: 1400 } });
+  await hub.live(1);
+  const d = await get();
+  assert.deepEqual([d.enabled, d.previewed], [false, false]);
+  assert.match(d.offReason, /preview/);
+  assert.equal(d.plan.batch, plan.batch);
+});
+
+test('deleting the plan and making it again gives nothing back', async (t) => {
+  const { hub, owner, plan, ok, get, put, post, command, until } = await setUp(t);
+  ok(await post('off'));
+  ok(await command('acid', 1));
+  await hub.live(5);
+  ok(await put(null));
+  await hub.live(60); // until its limit ends it
+  await hub.live(70);
+  ok(await command('base', 1));
+  await hub.live(20);
+  ok(await command('base', 0));
+  await hub.live(5);
+  assert.equal((await get()).status, null);
+  await owner.stepUp();
+  ok(await put(plan));
+  await hub.live(1);
+  let d = await get();
+  assert.ok(d.used.acid.ml >= 12 && d.used.base.ml >= 10, JSON.stringify(d.used));
+  ok(await post('preview'));
+  ok(await post('on'));
+  d = await until((x) => /too recently/.test(x.status?.text), 'acid waits, because base was used');
+  assert.ok(!d.log.some((e) => e.type === 'dose'));
+});
+
+test('live hardware ends a dose, and Continue is not kept for later', async (t) => {
+  const { hub, owner, P, plan, ok, get, put, post, phase } = await setUp(t);
+  await phase('dosing');
+  await owner.stepUp();
+  ok(await owner.call('PATCH', P, { sim: false }));
+  assert.equal((await post('continue', { stopped: 'x' })).data.error, 'simulation_only');
+  assert.equal((await get()).stopped, null);
+  ok(await put({ ...plan, maxDoses: 9 })); // the dose is over, so the plan can be changed
+  ok(await owner.call('PATCH', P, { sim: true }));
+  await hub.live(3);
+  const d = await get();
+  assert.equal(d.status.phase, 'stopped');
+  assert.ok(d.used.acid.ml >= 12.5);
+  assert.ok(!d.log.some((e) => e.type === 'continued'));
+
+  // A stop that nobody has seen yet: the computer slept, and Continue is the first thing it hears.
+  ok(await post('continue', { stopped: d.stopped }));
+  ok(await post('preview'));
+  ok(await post('on'));
+  await phase('dosing');
+  await hub.advance(10 * MINUTE);
+  await owner.stepUp();
+  assert.match((await post('continue', { stopped: d.stopped })).data.error, /other_stop/);
+  assert.equal((await get()).status.phase, 'stopped');
+});
+
+test('the preview knows the other channels, and says when a pump was not tried', async (t) => {
+  const { ok, automation, command, post } = await setUp(t);
+  ok(await automation({ limits: { ...LIMITS, acid: { ...LIMITS.acid, interlocks: [...LIMITS.acid.interlocks, { sensor: 'light', block: 'on' }] } } }));
+  let { preview } = ok(await post('preview'));
+  assert.ok(preview.given.acid > 0 && !preview.never.acid, JSON.stringify(preview.never));
+  ok(await command('light', 1));
+  ({ preview } = ok(await post('preview')));
+  assert.equal(preview.given.acid, 0);
+  assert.match(preview.never.acid, /light/i);
+});
+
+const inDatabase = (hub, fn) => {
+  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+  try {
+    return fn(db);
+  } finally {
+    db.close();
+  }
+};
+
+test('a damaged plan stops only dosing: limits, commands and the emergency stop go on', async (t) => {
+  const { hub, owner, id, P, ok, get, command, value } = await setUp(t);
+  ok(await owner.call('PATCH', P, { aiControl: true }));
+  const { token } = await owner.token(['read', 'control']);
+  for (const plan of ['{"feeds":[]}', '{"feeds":[{"output":"acid"}]}', '7', 'x']) {
+    await hub.restart(() => inDatabase(hub, (db) => db.prepare('UPDATE dosing SET plan = ?').run(plan)));
+    await hub.live(70);
+    const d = await get();
+    assert.deepEqual([d.broken, d.plan, d.enabled], [true, null, false], plan);
+    assert.match(JSON.stringify(await hub.tool(token, 'send_command', { project_id: id, channel: 'acid', value: 1, source: 'simulation' })), /dosing_pump/);
+    ok(await command('light', 1));
+    ok(await command('light', 0));
+    ok(await command('acid', 1));
+    await hub.live(30);
+    assert.equal(await value('acid'), 0, 'its limit ends it');
+    await hub.live(61);
+  }
+  ok(await owner.call('POST', `${P}/stop`));
+  assert.equal((await command('light', 1)).data.error, 'output_blocked');
+});
+
+test('after a restore, the amounts are those of today, or count as used up', async (t) => {
+  const { hub, owner, id, P, get, ok, phase } = await setUp(t);
+  const file = path.join(hub.dataDir, 'backups', 'test.egbackup'), passphrase = 'purple tractor seventeen lamps';
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  await createBackup({ dataDir: hub.dataDir, out: file, passphrase, app: 'test', N: 1024 });
+  const restore = async (whileStopped) => {
+    await confirmRestore(hub.dataDir, await prepareRestore({ dataDir: hub.dataDir, file, passphrase }));
+    await hub.restart(whileStopped);
+    assert.equal((await owner.signIn(await hub.code())).data.status, 'ok');
+    await owner.refresh();
+  };
+  await phase('dosing');
+  await phase('mixing');
+  await hub.live(11); // saved
+  const { ml } = (await get()).used.acid;
+  await restore();
+  let d = await get();
+  assert.ok(d.used.acid.ml >= ml && d.used.acid.ml < 60 && !d.enabled, JSON.stringify(d.used));
+
+  // The project was deleted, so nobody knows what was given since the backup.
+  await owner.stepUp();
+  ok(await owner.call('DELETE', P));
+  await restore();
+  d = await get();
+  assert.deepEqual([d.used.acid.ml, d.used.feed_a.ml, d.enabled], [60, 400, false]);
+  assert.equal(id, P.split('/').at(-1));
+});
+
+test('when the disk is full, a dose is still written down later', async (t) => {
+  const { hub, get, phase, until } = await setUp(t);
+  await phase('dosing');
+  inDatabase(hub, (db) => db.exec("CREATE TRIGGER full BEFORE INSERT ON dosing BEGIN SELECT RAISE(ABORT, 'disk full'); END"));
+  await until((d) => d.status.phase === 'mixing', 'the dose ends all the same');
+  assert.ok(!(await get()).log.some((e) => e.type === 'dose'));
+  inDatabase(hub, (db) => db.exec('DROP TRIGGER full'));
+  await hub.live(3);
+  assert.equal((await get()).log.filter((e) => e.type === 'dose').length, 1);
 });

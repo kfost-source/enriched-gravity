@@ -54,8 +54,8 @@ export function noteSent(state, key, value) {
   if (o.sent !== value) o.sentAge = 0;
   o.sent = value;
 }
-export function setManual(state, key, value, ms) {
-  state.manual[key] = { value, left: ms };
+export function setManual(state, key, value, ms, by) {
+  state.manual[key] = { value, left: ms, ...(by && { by }) };
 }
 /** End every manual run now, except of the outputs that `but` names. What it left running is switched off, because its timer is gone. */
 export function endManual(state, but = () => false) {

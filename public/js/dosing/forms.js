@@ -2,7 +2,7 @@
 // Dialogs for the dosing plan and for calibrations.
 import { h, clear, field, icon, select } from '../dom.js';
 import { formDialog, number, read } from '../plants/forms.js';
-import { limitsFor, lowestLevel } from './limits.js';
+import { levelsOf, limitsFor, lowestLevel, weakened } from './limits.js';
 
 const need = (input, label) => {
   const v = read(input, label);
@@ -32,8 +32,10 @@ export function planDialog({ plan, channels, batches, limits, save }) {
     stopAt = number({ value: at ?? (c ? Math.round((c.min + (c.max - c.min) * 0.3) * 100) / 100 : '') });
     clear(levelBox).append(field(`No dose below this level${unitOf(c)}`, stopAt, c ? `At least ${Number(lowestLevel(c).toFixed(2))}.` : null));
   }
-  const firstPump = plan && [plan.acid, plan.base, ...plan.feeds].find(Boolean);
-  drawLevel(firstPump && limits[firstPump.output]?.interlocks?.find((x) => x.sensor === plan.sensors.level && x.block === 'below')?.at);
+  // The strictest that any of its pumps has now.
+  const levels = plan ? [plan.acid, plan.base, ...plan.feeds].filter(Boolean).flatMap((p) => levelsOf(limits[p.output], plan.sensors.level).map((x) => x.at)) : [];
+  drawLevel(levels.length ? Math.max(...levels) : undefined);
+  let agreed = '';
 
   const list = h('div.col'), rows = [];
   const feeds = () => rows.filter((r) => r.role === 'feed').length;
@@ -93,7 +95,13 @@ export function planDialog({ plan, channels, batches, limits, save }) {
       if (at < lowestLevel(level) || at >= level.max) throw new Error(`No dose below this level: enter a number from ${Number(lowestLevel(level).toFixed(2))} to less than ${level.max}.`);
       const pumps = [next.acid, next.base, ...next.feeds].filter(Boolean);
       if (pumps.some((p) => !(p.mlPerSec > 0))) throw new Error('Millilitres in one second must be more than 0.');
-      return save(next, Object.fromEntries(pumps.map((p) => [p.output, limitsFor(next, p, limits[p.output], level, at)])));
+      const needed = Object.fromEntries(pumps.map((p) => [p.output, limitsFor(next, p, limits[p.output], level, at)]));
+      const weaker = Object.entries(needed).flatMap(([k, L]) => weakened(limits[k], L, level).map((text) => `${byKey(k)?.label ?? k}: ${text}`)).join('; ');
+      if (weaker && weaker !== agreed) {
+        agreed = weaker;
+        throw new Error(`This makes limits weaker that you set before. ${weaker}. Press Save again if you want that.`);
+      }
+      return save(next, needed);
     },
   });
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What a restored backup may do to dosing: the plan and the calibrations come from the backup, dosing is off,
-// and what was given in the last 24 hours still counts.
+// and what was given in the last 24 hours still counts. Where nobody knows that, the amounts count as used up.
 import path from 'node:path';
+import { outdated } from './dosing.js';
 import { migrate } from './migrations.js';
 
 const hasTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'dosing'").get();
@@ -11,6 +12,16 @@ export function pauseDosing(db) {
   if (!hasTable(db)) return;
   db.prepare('UPDATE dosing SET off_reason = ? WHERE enabled IS NOT NULL').run('Older data was restored.');
   db.exec('UPDATE dosing SET enabled = NULL');
+  const put = db.prepare('UPDATE dosing SET state = ? WHERE project = ?');
+  for (const r of db.prepare('SELECT project, state FROM dosing').all()) {
+    let state = null;
+    try {
+      state = outdated(JSON.parse(r.state));
+    } catch {
+      /* stays null, which counts as used up too */
+    }
+    put.run(JSON.stringify(state), r.project);
+  }
 }
 
 /** @param current the database in use until now @param next the one that takes its place, in the file `file` */
@@ -24,12 +35,17 @@ export function carryDosing(current, next, file) {
   const last = next.prepare('SELECT max(ts) AS ts FROM dosing_log WHERE project = ?'), add = next.prepare('INSERT INTO dosing_log (project, ts, type, data) VALUES (?, ?, ?, ?)');
   const later = current.prepare('SELECT ts, type, data FROM dosing_log WHERE project = ? AND ts > ? ORDER BY id');
   next.exec('BEGIN');
-  for (const row of rows) {
-    if (!there.get(row.project)) continue; // made after the backup
-    const to = load.get(row.project);
-    // Without a plan the state is kept all the same: a plan that is saved soon after does not get a new amount.
-    save.run(row.project, to?.plan ?? 'null', row.state, to ? 'Older data was restored.' : null);
-    for (const r of later.all(row.project, last.get(row.project).ts ?? -1)) add.run(row.project, r.ts, r.type, r.data);
+  try {
+    for (const row of rows) {
+      if (!there.get(row.project)) continue; // made after the backup
+      const to = load.get(row.project);
+      // Without a plan the state is kept all the same: a plan that is saved soon after does not get a new amount.
+      save.run(row.project, to?.plan ?? 'null', row.state, to ? 'Older data was restored.' : null);
+      for (const r of later.all(row.project, last.get(row.project).ts ?? -1)) add.run(row.project, r.ts, r.type, r.data);
+    }
+    next.exec('COMMIT');
+  } catch (e) {
+    next.exec('ROLLBACK');
+    throw e;
   }
-  next.exec('COMMIT');
 }

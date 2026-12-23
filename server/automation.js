@@ -231,7 +231,12 @@ function look(project, a) {
   a.last = t;
   const on = !!a.enabled && !whyNot(project, a);
   const readings = readingsOf(project);
-  const wishes = dosing.run(project, { elapsed, stop: a.stop, readings, usable: a.usable, outs: a.state.outs, manual: a.state.manual, doc: a.doc }) || {};
+  let wishes = {};
+  try {
+    wishes = dosing.run(project, { elapsed, stop: a.stop, readings, usable: a.usable, outs: a.state.outs, manual: a.state.manual, doc: a.doc }) || {};
+  } catch (e) {
+    log.error('dosing_failed', `Dosing of project ${project.id} failed, so nothing is dosed.`, { error: e }); // limits and the stop go on
+  }
   const r = step(a.doc, project.channels, a.state, { elapsed, at: a.clock(now()), readings, stop: a.stop, programsOn: on, targets: on ? targetsOf(project, a.doc) : {}, wishes });
   a.usable = r.usable;
   return { t, readings, r };
@@ -391,7 +396,9 @@ const guard = {
     if (count) look(project, a);
     noteSent(a.state, c.key, value);
     if (programmed(project, a, c.key)) {
-      setManual(a.state, c.key, value, manualMs);
+      const held = a.state.manual[c.key], isAgent = actor !== 'owner';
+      // An agent that says the same as the owner must not shorten what the owner asked for.
+      if (!isAgent || held?.value !== value || !(held.left >= manualMs)) setManual(a.state, c.key, value, manualMs, isAgent && (held?.value !== value || held.by) ? 'agent' : undefined);
       broadcast(project.id, 'automation', { stop: a.stop });
     } else {
       const wasEnding = a.state.outs[c.key]?.ending, live = !project.sim?.enabled, off = value === safeOf(a.doc, c);
@@ -457,6 +464,7 @@ const guard = {
         warn('could not save that it is off', e);
       }
     }
+    dosing.settle(project);
     const { real, parked, outs } = a.state;
     for (const o of Object.values(outs)) Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
     a.state = { ...newState(), real, outs: parked, parked: outs };

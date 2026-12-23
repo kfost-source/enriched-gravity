@@ -10,15 +10,28 @@ export const lowestLevel = (level) => level.min + (level.max - level.min) / 10;
  * @param level the channel of the level sensor  @param stopAt no dose below this level
  */
 export function limitsFor(plan, pump, L = {}, level, stopAt) {
-  const sec = pump.doseMl / pump.mlPerSec, daily = Math.floor((pump.dailyMl + pump.doseMl) / pump.mlPerSec), room = (level.max - level.min) / 20;
-  const isLevel = (x) => x.sensor === level.key && x.block === 'below';
-  const others = (L.interlocks || []).filter((x) => !isLevel(x) && !(x.sensor === plan.mixer && x.block === 'off'));
-  const was = (L.interlocks || []).find((x) => isLevel(x) && x.at === stopAt);
+  const sec = pump.doseMl / pump.mlPerSec, daily = Math.floor((pump.dailyMl + pump.doseMl) / pump.mlPerSec);
+  const isMixer = (x) => x.sensor === plan.mixer && x.block === 'off';
+  const levels = levelsOf(L, level.key), others = (L.interlocks || []).filter((x) => !levels.includes(x) && !isMixer(x));
+  const was = levels.sort((a, b) => b.at - a.at)[0], gap = was ? Math.max(...levels.map((x) => x.clear)) - was.at : (level.max - level.min) / 20;
   return {
     ...L, safe: 0,
     maxOnSec: L.maxOnSec >= sec + 12 && L.maxOnSec <= 2 * sec + 25 ? L.maxOnSec : Math.ceil(sec + 12),
     restSec: Math.max(60, L.restSec ?? 60),
     maxDailySec: Math.min(daily, L.maxDailySec ?? daily),
-    interlocks: [{ sensor: plan.mixer, block: 'off' }, was || { sensor: level.key, block: 'below', at: stopAt, clear: Math.min(level.max, stopAt + room) }, ...others],
+    interlocks: [{ sensor: plan.mixer, block: 'off' }, { sensor: level.key, block: 'below', at: stopAt, clear: Math.min(level.max, stopAt + gap) }, ...others],
   };
+}
+export const levelsOf = (L, key) => (L?.interlocks || []).filter((x) => x.sensor === key && x.block === 'below');
+
+/** What gets weaker for one output, in words. The owner has to agree to each. */
+export function weakened(before, after, level) {
+  if (!before) return [];
+  const list = [];
+  if (before.maxOnSec < after.maxOnSec) list.push(`longest run ${after.maxOnSec} s instead of ${before.maxOnSec} s`);
+  const top = (L, f) => Math.max(-Infinity, ...levelsOf(L, level.key).map((x) => x[f])), unit = level.unit ? ` ${level.unit}` : '';
+  if (top(before, 'at') > top(after, 'at')) list.push(`no run below ${top(after, 'at')}${unit} instead of ${top(before, 'at')}${unit}`);
+  else if (top(before, 'clear') > top(after, 'clear')) list.push(`runs again from ${top(after, 'clear')}${unit} instead of ${top(before, 'clear')}${unit}`);
+  if (before.safe) list.push('its safe value is off instead of on');
+  return list;
 }

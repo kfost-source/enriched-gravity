@@ -462,7 +462,7 @@ function carryStops(current, next) {
   try {
     carryDosing(from, to, next);
   } catch (e) {
-    log.error('doses_not_kept', `What was dosed today could not be taken over (${e.message}). Dosing is off. Wait until tomorrow before you switch it on.`);
+    log.error('doses_not_kept', `What was dosed today could not be taken over (${e.message}). Dosing is off, and the amounts for 24 hours count as used up.`);
   } finally {
     from?.close();
     to?.close();
