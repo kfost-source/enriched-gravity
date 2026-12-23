@@ -8,6 +8,8 @@ import { col, db } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { latest, broadcast, nodeView } from './telemetry.js';
+import { automationState } from './automation.js';
+import { JUST_STOPPED } from './limits.js';
 
 const now = S.now;
 const SECOND = 1000, MINUTE = 60_000, DAY = 86_400_000;
@@ -15,6 +17,7 @@ const FRESH = 20_000; // a controller or sensor heard from this recently is ther
 const SILENT = 2 * MINUTE; // ...and after this long without a word it is not
 const HOLD = MINUTE, HOLD_SWITCH = 10_000; // an on/off sensor (a leak, a door) does not hover
 const HOLD_BACK = 2 * MINUTE; // on a poor connection, one word is not yet "back"
+const LIMIT_BACK = 15 * MINUTE; // an output that keeps running into its limit is one alert
 const GRACE = 3 * MINUTE; // after a start or a sleep, time for controllers to come back
 const KEEP_DAYS = 365, KEEP_EACH = 5000;
 
@@ -23,7 +26,8 @@ const q = {
   one: db.prepare('SELECT * FROM alerts WHERE id = ?'),
   history: db.prepare('SELECT * FROM alerts WHERE cleared IS NOT NULL AND id < :before AND (:project IS NULL OR project = :project) ORDER BY id DESC LIMIT :limit'),
   snoozed: db.prepare('SELECT snoozed FROM alerts WHERE project = ? AND kind = ? AND subject = ? AND simulated = ? ORDER BY id DESC LIMIT 1'),
-  add: db.prepare('INSERT INTO alerts (project, kind, subject, simulated, label, value, bound, unit, opened, snoozed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+  add: db.prepare('INSERT INTO alerts (project, kind, subject, simulated, label, value, bound, unit, opened, snoozed, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+  detail: db.prepare('UPDATE alerts SET detail = ? WHERE id = ?'),
   update: db.prepare('UPDATE alerts SET value = ?, bound = ? WHERE id = ?'),
   clear: db.prepare('UPDATE alerts SET cleared = ?, reason = ?, value = ? WHERE id = ?'),
   ack: db.prepare('UPDATE alerts SET acked = ? WHERE id = ?'),
@@ -41,7 +45,7 @@ const q = {
  * 'bad' (a problem), 'ok' (clearly none), 'between' (too close to call) or 'unknown' (nothing recent
  * to go by). What is not in the list at all does not exist any more.
  */
-export function look(project, readings, nodes, t, lastSeenOf = () => null) {
+export function look(project, readings, nodes, t, lastSeenOf = () => null, auto = null) {
   const out = [];
   const live = !project.sim?.enabled;
   // A time in the future was written before the clock was set back, so it proves nothing about now.
@@ -77,6 +81,19 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null) {
     }
   }
   if (live) for (const n of here) if (n.lastSeen) out.push({ kind: 'offline', subject: n.id, label: n.name, unit: '', hold: 0, back: HOLD_BACK, at: n.lastSeen, value: Math.min(n.lastSeen, t), bound: null, state: n.online ? 'ok' : ahead(n.lastSeen) || t - n.lastSeen > SILENT ? 'bad' : 'between' });
+  if (auto) {
+    // What automation says about itself. Nothing is worked out a second time here.
+    const about = { unit: '', value: null, bound: null, at: t };
+    out.push({ ...about, kind: 'stop', subject: 'project', label: 'Emergency stop', hold: 0, back: 0, atOnce: true, state: auto.stop ? 'bad' : 'ok', detail: auto.unreadable ? 'The saved automation settings cannot be read, so the hub stopped everything.' : null });
+    const limited = new Map(auto.limited.map((x) => [x.key, x.reason]));
+    for (const c of project.channels) {
+      if (c.kind !== 'actuator') continue;
+      const why = limited.get(c.key);
+      out.push({ ...about, kind: 'limited', subject: c.key, label: c.label, hold: 0, back: LIMIT_BACK, state: why !== undefined && why !== JUST_STOPPED ? 'bad' : 'ok', detail: why || null });
+    }
+    // Away is an alert of its own; whether it holds the limits shows once it is back.
+    if (live) for (const n of here) out.push({ ...about, kind: 'unprotected', subject: n.id, label: n.name, hold: HOLD, back: HOLD_SWITCH, state: !auto.unprotected.includes(n.name) ? 'ok' : n.online ? 'bad' : 'unknown' });
+  }
   return out;
 }
 
@@ -113,7 +130,7 @@ function lastLiveReading(p, channel) {
   return null;
 }
 
-function watchProject(p, w, t, dt, save) {
+function watchProject(p, w, t, dt, save, auto) {
   const nodes = col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView);
   const lastSeenOf = (channel) => {
     if (!w.known.has(channel)) w.known.set(channel, lastLiveReading(p, channel));
@@ -122,7 +139,7 @@ function watchProject(p, w, t, dt, save) {
   };
   const exists = new Set();
   let changed = false;
-  for (const x of look(p, latest(p.id), nodes, t, lastSeenOf)) {
+  for (const x of look(p, latest(p.id), nodes, t, lastSeenOf, auto)) {
     const k = keyOf(p.id, x);
     let row = open.get(k);
     exists.add(k);
@@ -131,7 +148,7 @@ function watchProject(p, w, t, dt, save) {
       changed = true;
     }
     if (row && x.bound !== null && x.kind !== 'end' && row.bound !== x.bound) {
-      // Within the new limit, as far as is known: then the change ended it, not the plants.
+      // Within the new limit, as far as is known: then the change ended it, not the equipment.
       if (x.value !== undefined && !worse[x.kind](x.value, x.bound)) {
         close(row, t, 'limit');
         w.score.delete(k);
@@ -149,7 +166,7 @@ function watchProject(p, w, t, dt, save) {
     // Only the time between two readings that agree counts, never the silence after the last one. Time
     // against it is taken off again, so one stray reading does not start all over, and a few stray
     // readings do not add up. An on/off sensor may report a leak just once, so to open, the clock counts.
-    const contact = x.hold === 0; // silent, offline: any contact within two minutes is a good sign
+    const contact = x.hold === 0; // silent, offline: any contact within two minutes is a good sign. A limit or stop: one more starts over
     const pro = row ? (contact ? x.state !== 'bad' : x.state === 'ok') : x.state === 'bad';
     const con = row ? x.state === 'bad' : !pro;
     const s = w.score.get(k);
@@ -168,27 +185,33 @@ function watchProject(p, w, t, dt, save) {
       row.value = x.value;
       row.dirty = true;
     }
+    if (row && x.state === 'bad' && x.detail && x.detail !== row.detail) {
+      row.detail = x.detail;
+      q.detail.run(row.detail, row.id);
+      changed = true;
+    }
     if (row?.dirty && save) {
       q.update.run(row.value, row.bound, row.id);
       row.dirty = false;
     }
-    if (!lasted || (!row && x.hold === 0 && t < quietUntil)) continue;
+    if (!lasted || (!row && x.hold === 0 && !x.atOnce && t < quietUntil)) continue;
     if (row) close(row, t, 'over');
     else {
       // A snooze lasts as long as promised, even if the problem goes away and comes back.
       const until = q.snoozed.get(p.id, x.kind, x.subject, simulated(p))?.snoozed;
-      const { lastInsertRowid } = q.add.run(p.id, x.kind, x.subject, simulated(p), x.label, x.value, x.bound, x.unit, t, until > t ? until : null);
+      const { lastInsertRowid } = q.add.run(p.id, x.kind, x.subject, simulated(p), x.label, x.value, x.bound, x.unit, t, until > t ? until : null, x.detail ?? null);
       open.set(k, q.one.get(lastInsertRowid));
       changed = true;
     }
     w.score.delete(k);
   }
-  for (const [k, row] of open) if (row.project === p.id && !exists.has(k)) close(row, t, 'removed');
+  const kept = (row) => !auto && ['stop', 'limited', 'unprotected'].includes(row.kind); // not known now is not over
+  for (const [k, row] of open) if (row.project === p.id && !exists.has(k) && !kept(row)) close(row, t, 'removed');
   if (changed) broadcast(p.id, 'alerts', {});
 }
 
 /** Called once a second. */
-export function watch() {
+export function watch(stateOf = automationState) {
   const t = now();
   // The hub just started, or this computer slept, or its clock was changed: controllers need a moment.
   const jumped = t < last || t - last > 15_000, dt = jumped ? 0 : t - last;
@@ -206,7 +229,13 @@ export function watch() {
       if (jumped) w.score.clear();
       // The other data source has its own problems: nothing carries over.
       for (const row of open.values()) if (row.project === p.id && row.simulated !== simulated(p)) close(row, t, 'source');
-      watchProject(p, w, t, dt, save);
+      let auto = null;
+      try {
+        auto = stateOf(p);
+      } catch (e) {
+        log.error('alerts_failed', 'The state of automation could not be read for alerts.', { error: e }); // the rest is still watched
+      }
+      watchProject(p, w, t, dt, save, auto);
     } catch (e) {
       log.error('alerts_failed', 'Alerts could not be worked out for a project.', { error: e });
     }
@@ -229,7 +258,7 @@ export function prune() {
 
 export function startAlerts() {
   watch();
-  setInterval(watch, SECOND).unref();
+  setInterval(() => watch(), SECOND).unref();
   prune();
   setInterval(prune, 3_600_000).unref();
 }
@@ -238,7 +267,7 @@ export function startAlerts() {
 
 const view = (a) => ({
   id: a.id, project: a.project, projectName: col.projects.get(a.project)?.name || '', kind: a.kind, subject: a.subject, simulated: !!a.simulated,
-  label: a.label, value: a.value, bound: a.bound, unit: a.unit, opened: a.opened, cleared: a.cleared, reason: a.reason, acked: a.acked, snoozed: a.snoozed, recovering: !!a.recovering,
+  label: a.label, value: a.value, bound: a.bound, unit: a.unit, opened: a.opened, cleared: a.cleared, reason: a.reason, acked: a.acked, snoozed: a.snoozed, detail: a.detail, recovering: !!a.recovering,
 });
 
 export function registerAlerts(route) {

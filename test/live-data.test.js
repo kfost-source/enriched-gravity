@@ -19,7 +19,7 @@ const { col, db, audit, auditTail } = store;
 const S = await import('../server/security.js');
 const { cfg } = await import('../server/config.js');
 const { registerProjects } = await import('../server/projects.js');
-const { registerTelemetry } = await import('../server/telemetry.js');
+const { registerTelemetry, sourceName, queueCommand } = await import('../server/telemetry.js');
 const { registerAuth, loadSession } = await import('../server/auth.js');
 const { registerMcp } = await import('../server/mcp.js');
 const { registerOAuth } = await import('../server/oauth.js');
@@ -30,7 +30,10 @@ after(() => {
 });
 
 const routes = new Map();
-const add = (method, pattern, _opts, handler) => routes.set(`${method} ${pattern}`, handler);
+const add = (method, pattern, { before }, handler) => routes.set(`${method} ${pattern}`, (ctx) => {
+  before?.(ctx);
+  return handler(ctx);
+});
 for (const register of [registerProjects, registerTelemetry, registerAuth, registerMcp, registerOAuth]) register(add);
 const response = () => ({ getHeader: () => undefined, setHeader: () => {}, removeHeader: () => {} });
 const call = (key, params = {}, body = {}, more = {}) =>
@@ -40,24 +43,29 @@ function setup() {
   const { id } = call('POST /api/projects', {}, { name: 'Tank', tier: 1 }).project;
   const { node, key } = call('POST /api/projects/:id/nodes', { id });
   const source = (sim) => call('PATCH /api/projects/:id', { id }, { sim });
-  const command = (value) => call('POST /api/projects/:id/commands', { id }, { channel: 'valve_open', value });
+  const command = (value) => call('POST /api/projects/:id/commands', { id }, { channel: 'valve_open', value, source: sourceName(col.projects.get(id)) });
   /** One signed sync from the simulated controller. Returns the commands it was given. */
-  const sync = (values = {}) => {
-    const raw = Buffer.from(JSON.stringify({ values }));
+  const sync = (values = {}, whole = false, { acks, from = { node, key } } = {}) => {
+    const { node, key } = from;
+    const raw = Buffer.from(JSON.stringify({ values, acks }));
     const [ts, nonce] = [String(Date.now()), S.rid(12)];
     const sig = S.hmacHex(key, `v1:${node.id}:${ts}:${nonce}:${S.sha256(raw)}`);
     let reply;
     const res = { writeHead: () => {}, end: (text) => (reply = JSON.parse(text)) };
     call('POST /api/node/v1/sync', {}, JSON.parse(raw), { raw, res, req: { headers: { 'x-eg-node': node.id, 'x-eg-timestamp': ts, 'x-eg-nonce': nonce, 'x-eg-signature': sig } } });
-    return reply.commands.map((c) => c.value);
+    return whole ? reply : reply.commands.map((c) => c.value);
   };
   const values = () => call('GET /api/projects/:id', { id }).project.values;
   const history = () => call('GET /api/projects/:id/history', { id }, {}, { query: new URLSearchParams('channel=valve_open') }).points.map((p) => p[1]);
-  return { id, source, command, sync, values, history };
+  return { id, node: node.id, source, command, sync, values, history };
 }
 function agent(scopes) {
   const { id, token } = call('POST /api/ai/tokens', {}, { name: 'Agent', scopes });
-  const tool = (name, args) => JSON.parse(call('POST /mcp', {}, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, { req: { headers: { authorization: `Bearer ${token}` } } }).result.content[0].text);
+  const tool = (name, args) => {
+    const { isError, content } = call('POST /mcp', {}, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, { req: { headers: { authorization: `Bearer ${token}` } } }).result;
+    if (isError) throw new Error(content[0].text);
+    return JSON.parse(content[0].text);
+  };
   return { id, tool };
 }
 
@@ -77,7 +85,7 @@ test("removing an agent cancels its waiting commands, and nobody else's", () => 
   p.source(false);
   call('PATCH /api/projects/:id', { id: p.id }, { aiControl: true });
   const a = agent(['read', 'control']);
-  assert.equal(a.tool('send_command', { project_id: p.id, channel: 'valve_open', value: 77 }).status, 'pending');
+  assert.equal(a.tool('send_command', { project_id: p.id, channel: 'valve_open', value: 77, source: 'live hardware' }).status, 'pending');
   call('DELETE /api/ai/tokens/:id', { id: a.id });
   assert.deepEqual(p.sync(), []);
   p.command(20);
@@ -261,4 +269,355 @@ test("strangers and agents cannot push out the owner's history", () => {
   assert.ok(db.prepare('SELECT COUNT(*) AS n FROM audit').get().n < 30_000, 'and the log stays bounded');
   const tail = auditTail(150);
   assert.ok(tail.length <= 150 && tail.every((a, i) => !i || a.ts <= tail[i - 1].ts), 'newest first');
+});
+
+// The controller confirms every command that it has not confirmed yet.
+const confirmAll = (p) => p.sync({}, false, { acks: p.sync({}, true).commands.map((c) => c.id) });
+
+test('a command for the other source is refused, and only "off" works without naming one', () => {
+  const p = setup();
+  call('PATCH /api/projects/:id', { id: p.id }, { aiControl: true });
+  const a = agent(['read', 'control']);
+  const send = (value, source) => call('POST /api/projects/:id/commands', { id: p.id }, { channel: 'valve_open', value, source });
+  const code = (expected) => (e) => (e.status === 409 && e.code === expected) || e.message.startsWith(expected);
+  p.source(false);
+  for (const by of [send, (value, source) => a.tool('send_command', { project_id: p.id, channel: 'valve_open', value, source })]) {
+    confirmAll(p); // nothing is waiting any more
+    const refused = (args, expected) => assert.throws(() => by(...args), code(expected));
+    refused([40, 'simulation'], 'source_changed');
+    refused([40, ''], 'source_changed');
+    refused([40], 'source_missing');
+    assert.deepEqual(p.sync(), []);
+    assert.equal(by(40, 'live hardware').source, 'live hardware');
+    assert.deepEqual(p.sync(), [40]);
+    for (const source of ['simulation', undefined, 'nonsense']) {
+      by(0, source);
+      assert.deepEqual(p.sync(), [0]);
+    }
+  }
+  p.source(true);
+  assert.throws(() => send(40, 'live hardware'), code('source_changed'));
+  assert.equal(send(40).source, 'simulation');
+  assert.equal(call('GET /api/projects/:id/history', { id: p.id }, {}, { query: new URLSearchParams('channel=valve_open') }).source, 'simulation');
+});
+
+/* ----- a button press that arrives late ----- */
+
+const { hubClock } = await import('../server/telemetry.js');
+const tooLate = (e) => e.status === 409 && e.code === 'too_late';
+const press = (p, value, ago, more) => call('POST /api/projects/:id/commands', { id: p.id }, { channel: 'valve_open', value, source: sourceName(col.projects.get(p.id)), pressed: hubClock() - ago, ...more });
+/** A project in a hub that has been running for a while. */
+function later(t, sim = false) {
+  const real = performance.now.bind(performance);
+  let skipped = 60_000;
+  t.mock.method(performance, 'now', () => real() + skipped);
+  const p = setup();
+  p.source(sim);
+  return { ...p, skip: (ms) => (skipped += ms) };
+}
+
+test('a press from before the hub restarted is refused: an "off" since then may be forgotten', () => {
+  assert.throws(() => press(setup(), 40, 25_000), tooLate);
+});
+
+test('a press delivered late is refused, in simulation and live', (t) => {
+  const p = later(t);
+  for (const sim of [true, false]) {
+    p.source(sim);
+    assert.throws(() => press(p, 40, 31_000), tooLate);
+    assert.throws(() => press(p, 40, -1_000), tooLate, 'a time the hub never gave out');
+    for (const pressed of ['', null, '2026-01-01', NaN, {}]) assert.throws(() => press(p, 40, 0, { pressed }), (e) => e.status === 400);
+    press(p, 40, 20_000);
+  }
+  assert.deepEqual(p.sync(), [40], 'only the press that was in time');
+});
+
+test('the 30 seconds count from the press, not from its arrival', (t) => {
+  const p = later(t);
+  press(p, 40, 25_000);
+  p.skip(6_000);
+  assert.deepEqual(p.sync(), []);
+});
+
+test('a waiting command expires on time even if the clock of the hub is set back', (t) => {
+  const p = later(t);
+  p.command(40);
+  p.skip(31_000);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() - 3_600_000 });
+  assert.deepEqual(p.sync(), []);
+});
+
+test('a command does not outlive a sleep of the hub, during which its own clock stood still', (t) => {
+  const p = later(t);
+  p.command(40);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 3_600_000 });
+  assert.deepEqual(p.sync(), []);
+});
+
+test('the controller is told the true age of a press, whatever the clock of the hub did since', (t) => {
+  const p = later(t);
+  const age = () => { const { serverTime, commands } = p.sync({}, true); return serverTime - commands[0].issued; };
+  press(p, 40, 20_000);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() - 3_600_000 });
+  p.skip(5_000);
+  assert.ok(Math.abs(age() - 25_000) < 1_000);
+  press(p, 50, -200); // the estimate of a browser may be a little ahead
+  assert.ok(age() >= 0);
+});
+
+test('an older press that arrives after a newer one changes nothing', (t) => {
+  const p = later(t);
+  p.source(false);
+  press(p, 10, 1_000);
+  assert.throws(() => press(p, 100, 15_000), (e) => tooLate(e) && /newer press/.test(e.message));
+  assert.deepEqual(p.sync(), [10]);
+  press(p, 0, 20_000); // "off" always counts
+  assert.throws(() => press(p, 100, 500), (e) => tooLate(e) && /"off" reached/.test(e.message));
+  assert.deepEqual(p.sync(), [0]);
+});
+
+test('of an "off" and an "on" at the very same moment, "off" wins', (t) => {
+  const p = later(t);
+  t.mock.method(performance, 'now', () => 500_000);
+  press(p, 0, 0);
+  assert.throws(() => press(p, 70, 0), tooLate);
+});
+
+test('what an agent sends never uses up, replaces or undoes what the owner sends', () => {
+  const p = setup();
+  p.source(false);
+  call('PATCH /api/projects/:id', { id: p.id }, { aiControl: true });
+  const a = agent(['read', 'control']);
+  const byAgent = (value) => a.tool('send_command', { project_id: p.id, channel: 'valve_open', value, source: 'live hardware' });
+  p.command(0);
+  assert.throws(() => byAgent(70), /owner_command_waiting/);
+  assert.deepEqual(p.sync(), [0], 'the "off" of the owner is still there');
+  assert.throws(() => byAgent(70), /owner_command_waiting/, 'it was sent, but nobody has confirmed it yet');
+  confirmAll(p);
+  p.command(40);
+  byAgent(0);
+  assert.deepEqual(p.sync(), [0], 'an agent may always switch off');
+  confirmAll(p);
+  assert.throws(() => { for (let i = 0; i < 121; i++) byAgent(i % 2 ? 50 : 60); }, /rate_limited/);
+  p.command(30);
+  p.command(0);
+  assert.deepEqual(p.sync(), [0]);
+});
+
+test('an "off" stays until the controller confirms it', (t) => {
+  const p = later(t);
+  const offs = () => p.sync({}, true).commands;
+  p.command(0);
+  p.skip(3_600_000); // the controller was away for an hour
+  const [first] = offs();
+  assert.equal(first.value, 0);
+  assert.equal(offs()[0].id, first.id, 'sent again: that reply may have been lost');
+  assert.deepEqual(p.sync({}, false, { acks: [first.id] }), []);
+
+  p.command(0);
+  p.command(40);
+  assert.deepEqual(p.sync(), [40], 'a newer command of the owner replaces it');
+  assert.deepEqual(p.sync(), [], 'and is sent only once');
+
+  p.command(0);
+  p.sync();
+  p.skip(6 * 60_000);
+  assert.deepEqual(p.sync(), [], 'not forever, if the controller never confirms anything');
+});
+
+test("no detour lets an agent remove or undo the owner's \"off\"", (t) => {
+  const p = later(t);
+  call('PATCH /api/projects/:id', { id: p.id }, { aiControl: true });
+  const a = agent(['read', 'design', 'control']);
+  const byAgent = (value) => a.tool('send_command', { project_id: p.id, channel: 'valve_open', value, source: 'live hardware' });
+  for (const own of [0, 40]) {
+    p.command(own);
+    byAgent(0);
+    assert.throws(() => byAgent(50), /owner_command_waiting/, 'not after switching it off first either');
+    assert.deepEqual(p.sync(), [0]);
+    assert.throws(() => byAgent(50), /owner_command_waiting/);
+  }
+  call('PATCH /api/projects/:id', { id: p.id }, { aiControl: false });
+  call('DELETE /api/ai/tokens/:id', { id: a.id });
+  assert.deepEqual(p.sync(), [0], 'an "off" stays, whoever sent it');
+
+  const b = agent(['read', 'design']);
+  const channels = col.projects.get(p.id).channels.map(({ sim: _, ...c }) => c);
+  for (const change of [channels.filter((c) => c.key !== 'valve_open'), channels.map((c) => (c.key === 'valve_open' ? { ...c, min: 5 } : c))]) {
+    assert.throws(() => b.tool('set_channels', { project_id: p.id, channels: change }), /output_limits/);
+  }
+  assert.deepEqual(p.sync(), [0]);
+  p.source(true);
+  b.tool('set_channels', { project_id: p.id, channels: channels.filter((c) => c.key !== 'valve_open') });
+});
+
+test('an "off" finds its controller even if the reading of that output is missing', () => {
+  const p = setup();
+  p.source(false);
+  const other = { from: call('POST /api/projects/:id/nodes', { id: p.id }) };
+  p.command(0);
+  assert.deepEqual([p.sync(), p.sync({}, false, other)], [[0], [0]], 'nobody has reported it yet, so all of them get it');
+  p.command(40);
+  assert.deepEqual([p.sync(), p.sync({}, false, other)], [[], []], 'an "on" waits until that is known');
+
+  p.sync({ valve_open: 1, tank_level: 5 });
+  p.sync({ water_temp: 20 }, false, other);
+  p.source(true);
+  p.source(false);
+  p.sync({ tank_level: 5 }); // this time without the valve
+  p.command(0);
+  assert.deepEqual([p.sync({}, false, other), p.sync()], [[], [0]]);
+  p.sync({ valve_open: 0 }, false, other); // the owner moved it to the other controller
+  const [again] = p.sync({}, true).commands;
+  assert.equal(again.value, 0, 'the first one had it on, and has not confirmed yet that it is off');
+  assert.deepEqual([p.sync({}, false, other), p.sync({}, false, { acks: [again.id] })], [[0], []]);
+});
+
+test('an "off" for all controllers is done once each has confirmed it, and a newer "on" ends it', () => {
+  const p = setup();
+  p.source(false);
+  const other = { from: call('POST /api/projects/:id/nodes', { id: p.id }) };
+  p.command(0);
+  const [{ id }] = p.sync({}, true, other).commands;
+  assert.deepEqual(p.sync({}, false, { ...other, acks: [id] }), [], 'this one has confirmed it');
+  assert.deepEqual(p.sync(), [0], 'the other one still gets it');
+  assert.deepEqual(p.sync({}, false, { acks: [id] }), []);
+
+  p.command(0);
+  const late = p.sync({}, true).commands[0].id;
+  p.sync({}, false, other);
+  p.sync({ valve_open: 0 });
+  p.command(40);
+  assert.deepEqual(p.sync({}, false, { acks: [late] }), [40]);
+  for (let i = 0; i < 3; i++) assert.deepEqual([p.sync({}, false, other), p.sync()], [[], []], 'the old "off" never comes back');
+});
+
+test('a controller that was replaced does not get the commands of the new one', () => {
+  const p = setup();
+  p.source(false);
+  const other = { from: call('POST /api/projects/:id/nodes', { id: p.id }) };
+  p.sync({ valve_open: 1 }, false, other);
+  col.nodes.get(p.node).channels = ['valve_open']; // as saved before a restart
+  p.sync({ valve_open: 1 }, false, other);
+  p.command(0);
+  assert.deepEqual([p.sync({}, false, other), p.sync()], [[0], []]);
+});
+
+test('an "off" survives a visit to the simulation and a new range', () => {
+  const p = setup();
+  p.source(false);
+  p.command(0);
+  p.source(true);
+  p.command(60);
+  p.command(0);
+  assert.deepEqual(p.sync(), []);
+  p.source(false);
+  assert.deepEqual(p.sync(), [0]);
+  const { channels } = col.projects.get(p.id);
+  const min = (n) => call('PUT /api/projects/:id/design', { id: p.id }, { channels: channels.map((c) => (c.key === 'valve_open' ? { ...c, min: n } : c)) });
+  min(5);
+  assert.deepEqual(p.sync(), [0], 'not 5, which could mean "run" to the controller');
+  p.command(5);
+  min(0);
+  assert.deepEqual(p.sync(), [0]);
+});
+
+test('a new range never turns a waiting "off" into a value that runs something backwards', () => {
+  const range = (min, max) => ({ type: 'number', min, max });
+  const onOff = { type: 'boolean', min: 0, max: 1 };
+  for (const [name, before, after, off] of [
+    ['a minimum that becomes negative', range(0, 100), range(-100, 100), 0],
+    ['a negative minimum that becomes 0', range(-100, 100), range(0, 100), 0],
+    ['a range below 0 that becomes one above it', range(-100, -20), range(0, 100), -20],
+    ['a number that becomes on/off', range(-10, 100), onOff, 0],
+    ['an on/off that becomes a number', onOff, range(-50, 50), 0],
+  ]) {
+    const p = setup();
+    p.source(false);
+    const design = (to) => call('PUT /api/projects/:id/design', { id: p.id }, { channels: col.projects.get(p.id).channels.map((c) => (c.key === 'valve_open' ? { ...c, initial: undefined, ...to } : c)) });
+    design(before);
+    p.command(off);
+    design(after);
+    assert.deepEqual(p.sync(), [0], name);
+  }
+});
+
+test('messages without a valid signature do not use up the limit of a controller', () => {
+  const p = setup();
+  p.source(false);
+  for (let i = 0; i < 400; i++) assert.throws(() => call('POST /api/node/v1/sync', {}, {}, { raw: Buffer.from('{}'), req: { headers: { 'x-eg-node': p.node, 'x-eg-timestamp': String(Date.now()), 'x-eg-nonce': S.rid(12), 'x-eg-signature': '0'.repeat(64) } } }), (e) => e.status === 401 || e.status === 429);
+  p.command(40);
+  assert.deepEqual(p.sync(), [40]);
+});
+
+test('a late "off" is always accepted, and an "on" pressed before it cannot undo it', (t) => {
+  const p = later(t);
+  press(p, 70, 5_000);
+  press(p, 0, 40_000); // the owner wants it off, however long that took to arrive
+  assert.throws(() => press(p, 70, 1_000), tooLate, 'pressed before the "off" arrived');
+  assert.deepEqual(p.sync(), [0]);
+  assert.throws(() => press(p, 70, 1_000), tooLate, 'also once the "off" was delivered');
+  press(p, 0, 0, { pressed: null }); // no hub time known
+  assert.deepEqual(p.sync(), [0]);
+  p.skip(10);
+  press(p, 60, 0);
+  assert.deepEqual(p.sync(), [60]);
+});
+
+test('setting the clock of the hub changes nothing about which press came first', (t) => {
+  const p = later(t);
+  p.command(0);
+  for (const jump of [-1_000, -3_600_000, 3_600_000]) {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + jump });
+    assert.throws(() => press(p, 70, 100), tooLate);
+    p.skip(200);
+    press(p, 70, 100);
+    assert.deepEqual(p.sync(), [70]);
+    p.command(0);
+    t.mock.timers.reset();
+  }
+});
+
+test('a flood of commands cannot hold up an "off"', (t) => {
+  const p = later(t);
+  assert.throws(() => { for (let i = 0; i < 200; i++) p.command(50); }, (e) => e.status === 429);
+  p.command(0);
+  assert.deepEqual(p.sync(), [0]);
+});
+
+test('live views tell the hub time that a press is measured in', (t) => {
+  const p = setup();
+  p.source(false);
+  const seen = [];
+  const res = Object.assign(new EventEmitter(), { writeHead: () => {}, write: (x) => seen.push(x), end: () => {} });
+  call('GET /api/projects/:id/stream', { id: p.id }, {}, { res });
+  p.sync({ valve_open: 5 });
+  const clocks = seen.join('').split('\n\n').filter((x) => /event: (hello|telemetry)/.test(x)).map((x) => JSON.parse(x.match(/data: (.*)/)[1]).clock);
+  assert.equal(clocks.length, 2);
+  for (const c of clocks) assert.ok(Math.abs(c - hubClock()) < 5_000);
+  res.emit('close');
+});
+
+test('an "off" that automation only repeats does not refuse an "on" pressed before that', (t) => {
+  const p = later(t);
+  press(p, 0, 0);
+  p.skip(13_000);
+  queueCommand(col.projects.get(p.id), 'valve_open', 0, 'automation');
+  press(p, 60, 4_000);
+  assert.deepEqual(p.sync(), [60]);
+});
+
+test('"off" is the safe value, not the lowest one: only that is accepted late, and it does not hold up the next press', (t) => {
+  const p = later(t);
+  const { channels } = col.projects.get(p.id);
+  call('PUT /api/projects/:id/design', { id: p.id }, { channels: channels.map((c) => (c.key === 'valve_open' ? { ...c, min: -100, initial: 0 } : c)) });
+  assert.equal(call('GET /api/projects/:id', { id: p.id }).project.safe.valve_open, 0);
+  assert.throws(() => press(p, -100, 31_000), tooLate, 'full speed backwards is a command like any other');
+  press(p, 0, 60_000);
+  assert.deepEqual(p.sync(), [0]);
+  p.skip(5_000);
+  queueCommand(col.projects.get(p.id), 'valve_open', 0, 'automation');
+  p.skip(100);
+  press(p, -100, 50);
+  assert.deepEqual(p.sync(), [-100]);
 });

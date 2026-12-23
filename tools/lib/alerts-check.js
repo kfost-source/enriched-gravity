@@ -12,7 +12,7 @@ export async function alertChecks(fx, check, shots) {
   try {
     await hub.start();
     await hub.claim();
-    const live = await hub.project('Demo live rack', 3), sim = await hub.project('Demo sim rack', 3);
+    const live = await hub.project('Line 1', 3), sim = await hub.project('Line 2', 3);
     const report = await hub.controller(live);
     await report({ ph: 6 });
     const node = (await hub.call('GET', `/api/projects/${live.id}`)).project.nodeList[0];
@@ -67,8 +67,10 @@ export async function alertChecks(fx, check, shots) {
         });
       } else {
         await check('alerts, phone: fits the screen', async () => {
+          await hub.call('POST', `/api/projects/${sim.id}/stop`);
+          for (let i = 0; i < 50 && !(await hub.call('GET', '/api/alerts')).open.some((a) => a.kind === 'stop'); i++) await wait(100);
           await page.eval(`location.hash = '#/alerts'`);
-          await page.until(`document.querySelector('.alert') && document.querySelector('tbody tr')`);
+          await page.until(`document.querySelector('main').innerText.includes('The emergency stop is on') && document.querySelector('tbody tr')`);
           assert.ok(await page.eval('document.documentElement.scrollWidth <= innerWidth'), 'scrolls sideways');
           if (shots) await page.screenshot(path.join(shots, 'phone-alerts.png'));
         });

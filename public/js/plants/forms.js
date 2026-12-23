@@ -4,10 +4,10 @@ import { h, clear, icon, field, modal, segmented, select, toast } from '../dom.j
 import { api } from '../api.js';
 import { LABELS, TARGET_KEYS, toDateInput, fromDateInput, endOfDateInput, toTimeInput } from './units.js';
 
-const number = (props) => h('input.input', { type: 'number', step: 'any', inputmode: 'decimal', ...props });
+export const number = (props) => h('input.input', { type: 'number', step: 'any', inputmode: 'decimal', ...props });
 
 /** A dialog with a form: Enter saves, problems show inside it, and a slow save cannot run twice. */
-function formDialog({ title, body, label, wide, save }) {
+export function formDialog({ title, body, label, wide, save }) {
   const err = h('p.error', { role: 'alert' });
   let busy = false, closed = false;
   const run = async (close) => {
@@ -32,7 +32,7 @@ function formDialog({ title, body, label, wide, save }) {
 }
 
 /** Reads a number input. Browsers report '' for half-typed text such as "5.", so ask instead of guessing. */
-function read(input, label) {
+export function read(input, label) {
   if (input.validity.badInput) throw new Error(`${label}: that is not a number.`);
   return input.value === '' ? null : Number(input.value);
 }

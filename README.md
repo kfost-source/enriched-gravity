@@ -80,6 +80,7 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. |
 | **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, read exact values or view them as a table. Commands are range-checked. |
 | **Plants** | Follow each batch from seed to harvest: growth stages with target ranges, a log of water tests, feeding, water changes, harvests and notes, and readings compared with the targets. Add photos, step through them by day and compare two side by side. Metric or US units. **History** keeps hourly and daily averages, lows and highs of every sensor for five years, shows what share of the time a pump or fan was on, and downloads readings, summaries and the log as CSV. |
+| **Automation** | Schedules ("10 minutes every hour, 06:00 to 22:00") and rules ("fan on at 28 °C, off at 26 °C", or along a batch's target range). For each output: longest run and break, most per day, shortest run and pause, and conditions such as no pump when the tank is low. A preview against the simulator comes before anything can be switched on. Take over by hand for a while, and an **emergency stop** on every project page. Schedules and rules run in Simulation only for now; limits and the emergency stop also work with live hardware. The format is in [docs/automation.md](docs/automation.md). |
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude or ChatGPT in a few steps, with per-connection permissions and one-click revoke. |
@@ -198,11 +199,14 @@ seconds, carrying readings up and bringing commands back.
    python3 hardware/eg_node.py --env node.env --demo
    ```
 
-3. Fill in `read_sensors()`, `apply_command()` and `fail_safe()` in
+3. For common sensors and relays, use a ready driver: see [hardware/DEVICES.md](hardware/DEVICES.md).
+   For anything else, write a driver, or fill in `read_sensors()`, `apply_command()`, `fail_safe()` and `LIMITS` in
    [hardware/eg_node.py](hardware/eg_node.py) for your wiring, then run it without `--demo`.
 4. Switch the project to **Live hardware**.
 
-The protocol is small enough to port to MicroPython or C: see [hardware/README.md](hardware/README.md).
+For an ESP32 or Pico W there is a [MicroPython client](hardware/micropython/README.md). It and the
+drivers have only been tested with fake devices so far. The protocol is small enough to port to
+anything else: see [hardware/README.md](hardware/README.md).
 
 ## Going online
 
@@ -279,7 +283,8 @@ it, and it cannot be recovered**, so keep it somewhere safe, away from the hub.
 
 **In the app:** open Security, choose *Make a backup*, then *Download* it to another device. The hub keeps
 working meanwhile. To go back, choose *Restore* or *Restore from a file*. The hub checks the backup, and
-puts it in place when you stop the hub and start it again within an hour.
+puts it in place when you stop the hub and start it again within an hour. Each step asks for the current
+password of the hub you are using, not the one from the backup.
 
 **On the command line:** the hub may be running while you make a backup, but stop it before a restore.
 
@@ -306,6 +311,7 @@ Good to know:
 - Other things you removed after the backup was made come back, such as a controller, a device you removed
   from the list or a used recovery code. A device you revoked stays revoked, unless the
   database that is replaced is too damaged to read: then revoke it again. Look through the Security page after a restore.
+- Automation is off after a restore. Check your limits, run a preview and switch it on yourself. An emergency stop stays on until you release it.
 - With `EG_MASTER_KEY` set, only backups with the same key can be restored, and the key is not written to
   disk. The key is inside every backup all the same.
 - Backups are not made by themselves and are never deleted for you.
@@ -389,6 +395,7 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              agents.js (Claude or ChatGPT?)        mcp.js (agent tools)
              schema.js (design validation + agent guide)
              store.js (database)  migrations.js (database upgrades)
+             automation.js (runs schedules and rules)  automation-format.js (checks them)  limits.js (decides)
              plants.js (batches, stages, grow log)  plants-catalog.js (starting plans)
              photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
              history.js (hourly and daily summaries, CSV downloads)
@@ -396,12 +403,14 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
 public/      index.html, css/, js/ (dom, api, app, theme, catalog, chart, twin3d, twin2d, widgets, qr, views/)
 hardware/    eg_node.py (reference node client), README.md (protocol)
+             devices.py, drivers/ (open device interface, see DEVICES.md), micropython/ (ESP32, Pico W)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed-in demo on throwaway data)
              ui-check.js (tries every screen in Firefox)     measure.js (speed and size)
 test/        smoke.test.js (end-to-end security and behaviour checks)
              migrations.test.js (updating from 0.1.0 without losing anything)
              plants.test.js (batches, stages, grow log, photos)
              history.test.js (summaries and downloads)
+             automation.test.js, decisions.test.js, limits-cases.json (schedules, rules, limits, emergency stop)
              alerts.test.js (when alerts open and end)
              ai-connections.test.js (Claude and ChatGPT sign-in, limits, labels)
 ```
@@ -414,8 +423,8 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
   public HTTPS address), OpenAI's Secure MCP Tunnel, always-on agents such as OpenAI's Dots or
   Claude Duet, and in-app brainstorming against the live APIs.
 - Hardware cost ranges and starter parts lists are rough guides, not quotes.
-- Control logic (schedules, PID loops, interlocks) belongs on the controller, where it keeps
-  working when the network does not. The hub monitors, visualises and sends bounded commands.
+- Schedules, rules and limits run on the hub, so they stop when it does; the controller then puts
+  every output in its safe state. Do not let plants depend on them alone. The controller will enforce the limits by itself later.
 - Alerts show only inside the app. Nothing reaches you while it is closed, and an alert never
   switches anything off. Limits come from the channel's `warnLow` and `warnHigh`: a channel without
   them only alerts when its sensor goes silent or sits at the end of its scale. Zero and percentages
@@ -425,9 +434,9 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
 ## Roadmap
 
 - Passkeys (WebAuthn) as a second factor
-- MicroPython port of the node client for ESP32 and Pico W
-- Rules and schedules that sync to controllers
-- Data export (CSV) and long-term history roll-ups
+- Trying the device drivers and the MicroPython client on real hardware
+- Limits that the controller enforces by itself, then schedules and rules for live hardware
+- pH and nutrient dosing with its own protection
 
 ## License
 

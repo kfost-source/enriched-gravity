@@ -251,7 +251,8 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .gate-panel { display: flex; align-items: center; padding: 32px clamp(20px, 3vw, 44px); background: var(--glass); border-left: 1px solid var(--line); backdrop-filter: blur(8px); }
 .gate-panel > div { width: 100%; }
-.brand { display: flex; align-items: center; gap: 11px; font-weight: 650; letter-spacing: 0.16em; text-transform: uppercase; font-size: 12.5px; }
+.brand { display: flex; align-items: center; gap: 11px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; font-size: 11.5px; line-height: 26px; color: var(--muted); text-decoration: none; }
+.brand:hover { text-decoration: none; }
 .steps { display: flex; gap: 6px; margin: 14px 0 20px; }
 .steps i { flex: 1; height: 3px; border-radius: 3px; background: var(--line-2); }
 .steps i.on { background: var(--accent); }
@@ -461,7 +462,7 @@ details.data summary { cursor: pointer; color: var(--muted); }
 
   /* Brand and account on top, main sections in a labelled bar within thumb reach. */
   .side { position: static; height: auto; flex-direction: row; align-items: center; padding: 8px 14px; border-right: 0; border-bottom: 1px solid var(--line); backdrop-filter: none; overflow: visible; }
-  .side .brand { padding: 6px 0; font-size: 11.5px; letter-spacing: 0.12em; }
+  .side .brand { padding: 6px 0; font-size: 11px; letter-spacing: 0.12em; }
   .side .eyebrow, .nav.projects, .side-foot .who { display: none; }
   .side-foot { margin: 0 0 0 auto; padding: 0; border: 0; flex-direction: row; }
   .nav.primary { position: fixed; z-index: 40; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line-2); }

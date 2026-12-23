@@ -86,13 +86,33 @@ export const MIGRATIONS = [
   },
   {
     version: 5,
+    name: 'schedules, rules and limits',
+    up: (db) => db.exec(`
+      -- enabled and previewed hold a fingerprint of the settings they were given for.
+      CREATE TABLE automation (
+        project TEXT PRIMARY KEY, doc TEXT NOT NULL, state TEXT NOT NULL, enabled TEXT, off_reason TEXT, stop INTEGER NOT NULL,
+        previewed TEXT, set_print TEXT NOT NULL, revision INTEGER NOT NULL
+      ) WITHOUT ROWID;
+      CREATE TABLE automation_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, ts INTEGER NOT NULL,
+        output TEXT NOT NULL, value REAL NOT NULL, cause TEXT NOT NULL, reason TEXT NOT NULL
+      );
+      CREATE INDEX automation_log_idx ON automation_log (project, id);
+      CREATE TRIGGER project_deleted_automation AFTER DELETE ON docs WHEN OLD.col = 'projects' BEGIN
+        DELETE FROM automation WHERE project = OLD.id;
+        DELETE FROM automation_log WHERE project = OLD.id;
+      END;
+    `),
+  },
+  {
+    version: 6,
     name: 'alerts',
-    // value: the worst reading, or for silent and offline the time something was last heard.
+    // value: the worst reading, or for silent and offline the time something was last heard. detail: why a limit stepped in.
     up: (db) => db.exec(`
       CREATE TABLE alerts (
         id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, simulated INTEGER NOT NULL,
         label TEXT NOT NULL, value REAL, bound REAL, unit TEXT NOT NULL,
-        opened INTEGER NOT NULL, cleared INTEGER, reason TEXT, acked INTEGER, snoozed INTEGER
+        opened INTEGER NOT NULL, cleared INTEGER, reason TEXT, acked INTEGER, snoozed INTEGER, detail TEXT
       );
       CREATE UNIQUE INDEX alerts_open_idx ON alerts (project, kind, subject) WHERE cleared IS NULL;
       CREATE INDEX alerts_project_idx ON alerts (project, id);

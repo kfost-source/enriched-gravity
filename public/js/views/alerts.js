@@ -15,6 +15,9 @@ export function words(a, over = !!a.recovering) {
     end: [`${a.label} ${is} at the end of its scale`, `It ${over ? 'read' : 'reads'} ${num(a.value)}${unit(a)}, the end of what this sensor can show. Check the sensor and its wiring.`],
     silent: [`${a.label} ${over ? 'was' : 'is'} silent`, `Last reading ${dateTime(a.value)}. Check the sensor and its wiring.`],
     offline: [`Controller “${a.label}” ${is} offline`, `Last heard from ${dateTime(a.value)}. Check its power and network.`],
+    stop: [over ? 'The emergency stop was pressed' : 'The emergency stop is on', a.detail || 'Every output is told to go to its safe value and stay there until you release the stop.'],
+    limited: [over ? `A limit held back ${a.label}` : `A limit holds back ${a.label}`, a.detail ? `Reason: ${a.detail}.` : ''],
+    unprotected: [`Controller “${a.label}” ${over ? 'did' : 'does'} not confirm the limits`, 'It may not enforce them by itself, so they count there only while the hub is connected.'],
   }[a.kind] || [a.label, ''];
 }
 export const isSnoozed = (a) => a.snoozed > hubNow();
@@ -54,7 +57,7 @@ export function alertsView(main, refresh) {
       icon(a.kind === 'offline' || a.kind === 'silent' ? 'offline' : 'alert'),
       h('div.grow', h('h3', title), h('p', text),
         a.recovering ? h('p.small', 'Better now. The alert ends once this has lasted a little while.') : null,
-        h('p.small.muted', h('a', { href: `#/p/${a.project}/${a.kind === 'offline' ? 'hardware' : 'dashboard'}` }, a.projectName), ` · Since ${dateTime(a.opened)} (`, h('span', { 'data-ago': a.opened }, ago(a.opened)), ')'),
+        h('p.small.muted', h('a', { href: `#/p/${a.project}/${a.kind === 'offline' ? 'hardware' : ['stop', 'limited', 'unprotected'].includes(a.kind) ? 'automation' : 'dashboard'}` }, a.projectName), ` · Since ${dateTime(a.opened)} (`, h('span', { 'data-ago': a.opened }, ago(a.opened)), ')'),
         h('div.row.wrap', a.simulated ? h('span.chip.aqua', 'Simulation') : null, a.acked ? h('span.chip', icon('check', 13), h('span', 'Acknowledged ', h('span', { 'data-ago': a.acked }, ago(a.acked)))) : null, quiet ? h('span.chip', `Snoozed until ${dateTime(a.snoozed)}`) : null)),
       h('div.alert-acts', a.acked ? null : h('button.btn.sm.primary', { type: 'button', on: { click: act(() => api.post(`/api/alerts/${a.id}/acknowledge`), 'Acknowledged') } }, 'Acknowledge'),
         quiet ? h('button.btn.sm', { type: 'button', on: { click: snooze(0, 'Snooze ended') } }, 'End snooze') : pick));
@@ -96,7 +99,7 @@ export function alertsView(main, refresh) {
   }
   main.append(
     h('header.page-head', h('div', h('span.eyebrow', 'Alerts'), h('h1', { style: { 'margin-top': '6px' } }, 'What needs attention'),
-      h('p', 'Raised when a reading stays outside its limits or a sensor or controller goes quiet. They show only here, inside the app: nothing is sent to your phone or email, and an alert never switches anything off.'))),
+      h('p', 'Raised when a reading stays outside its limits, a sensor or controller goes quiet, a limit holds back an output, or the emergency stop is on. They show only here, inside the app: nothing is sent to your phone or email, and an alert never switches anything off.'))),
     lost, now, later, h('h2.mt-lg', 'History'), h('section.card.mt', past, more));
   loadPast(true);
   return { key: 'alerts', onAlerts: draw, destroy: () => (alive = false) };

@@ -14,7 +14,7 @@ example through the repository's private security advisory form), not in a publi
 | Threat | Main defences |
 |---|---|
 | Someone on the internet finds the hub | Nothing useful without signing in; no sign-up; setup closes after the first owner; rate limits; `noindex`. |
-| Stolen or guessed password | Authenticator code required on every sign-in; scrypt password hashing; sign-in rate limits. |
+| Stolen or guessed password | Authenticator code required on every sign-in; scrypt password hashing; sign-in rate limits, with a separate allowance for each trusted browser so that strangers cannot use up yours (behind a proxy, set `EG_TRUST_PROXY=1`, or everybody counts as one address). |
 | Stolen password **and** authenticator code | Trusted-device list: a new browser stays locked out until approved from a device already trusted. |
 | Malicious web page in another tab (CSRF, clickjacking, DNS rebinding) | `SameSite=Strict` cookies, Origin and `Sec-Fetch-Site` checks, a CSRF token header, `Host` allow-list, framing forbidden. |
 | Script injection (XSS), including through AI-written designs | Strict Content-Security-Policy with Trusted Types, no `innerHTML` anywhere, designs are data validated against an allow-list. |
@@ -98,9 +98,11 @@ this only over trusted HTTPS or on the hub's own computer.
   cannot erase a copy on it while it is out of reach of the hub.
 - **Hardware commands are never saved up by the app.** Controls are switched off, "off" included, as
   soon as the app knows the hub is out of reach. When a connection dies without a word, that can take
-  up to half a minute, or 10 seconds after a press. A press is sent once, straight away: no queue, no
-  retry, no background sending. If no answer comes, the app says it does not know whether the press
-  was applied, because a slow network can still deliver what was already on its way. **If you must
+  up to half a minute, or 10 seconds after a press. "Off" is sent straight away. Any other
+  press waits for the answer to the one before it, at most about 10 seconds, and only while the page
+  is open and connected; a newer press replaces it. Nothing is sent twice or in the background. Each press carries the time it was made, and the hub refuses one that
+  arrives more than 30 seconds later, or after a newer one, except "off". If no answer comes, the app says it does not know
+  whether the press was applied, because a slow network can still deliver it within that time. **If you must
   stop something while the hub is out of reach, do it at the equipment.**
 
 ## Browser surface
@@ -135,8 +137,13 @@ Strict-Transport-Security: max-age=63072000; includeSubDomains      (over HTTPS)
 - Static files are served from an exact allow-list built at start-up, so path traversal has
   nothing to traverse. Request bodies are size-limited and JSON only (plus form encoding on the
   OAuth token endpoint, as the standard requires), with slow-request timeouts.
-- Rate limits apply per address and per action (sign-in, step-up, approval codes, tokens,
-  commands, node sync).
+- Requests are limited per sign-in or trusted browser for the owner, and per address for everybody
+  else, with agents counted apart. So neither an agent nor a stranger can use up the allowance you need
+  to switch something off, even from the same address. Only a browser that is not trusted yet shares it.
+  Accepted requests from controllers are limited one by one. App files, the health check and refused
+  controller requests are not limited: they cost little.
+- Further rate limits apply per address and per action (sign-in, step-up, approval codes, tokens,
+  agent calls, commands, node sync).
 
 ## AI agents
 
@@ -190,10 +197,10 @@ is exactly the kind of feature that had to change. Instead:
   tool, and the design guide tells them never to ask you for one.
 - Text from an agent (labels, notes, guide steps) is displayed to you; treat it like any text
   written by a third party.
-- **An agent cannot change what an output allows while AI control is on.** It cannot add or remove
+- **An agent cannot change what an output allows while AI control is on, or while the project uses live hardware.** It cannot add or remove
   an output or change its type, min or max, so it can neither widen a limit nor take away your way
-  to switch something off. Only the owner can, directly or by switching AI control off for a
-  redesign. Switching it back on needs an authenticator code and accepts the limits as they are
+  to switch something off. Only the owner can, directly or by switching to Simulation, with AI
+  control off, for a redesign. Switching it back on needs an authenticator code and accepts the limits as they are
   then, so the app lists them first.
 
 ## Plant tracking
@@ -245,7 +252,8 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - **Everything is in it**, including the master key, so its passphrase protects as much as your sign-in
   does. The passphrase is never stored, logged or taken from the command line.
 - In the app, making, downloading, deleting and restoring each need a fresh authenticator code and are
-  written to the audit log. At most 10 passphrases are tried per minute. The command line needs no code
+  written to the audit log. Making, downloading and restoring need your password as well, so an unlocked
+  browser is not enough to take everything, or to replace it with a backup made by somebody else. At most 10 passphrases are tried per minute. The command line needs no code
   and logs only restores: whoever can run it can already read `data/`.
 - While a backup is made or checked, a copy of its content is in `data/`, with the same owner-only
   permissions. If the hub is cut off in the middle, the next start removes that copy (one from the command
@@ -257,6 +265,10 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   backup cannot return. Devices in both the backup and the data it replaces keep their current state,
   so a revoked one stays revoked (not if the replaced database is too damaged to read; the log of the hub says so then). The device used for a restore in the app stays trusted. Controllers,
   recovery codes and other devices are as they were then: check them.
+- **Automation is off** after a restore, limits are those of the backup, and an emergency stop stays on if it was on in the backup or
+  just before the restore. Today's running times stay, and real outputs that run are still put to rest where the restored project
+  uses Simulation or describes them differently. If the data being replaced is too damaged to read, the hub cannot know about
+  a stop in it and says so in its log.
 
 ### History and downloads
 
@@ -265,6 +277,41 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - In CSV files, text that a spreadsheet would run as a formula gets a leading apostrophe.
 - Hourly summaries are kept for five years, longer than "Keep history for" in the project
   settings, which covers single readings. Deleting a project deletes its summaries too.
+
+## Automation
+
+Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md) has the exact meaning of each.
+
+| Route (under `/api/projects/:id`) | Needs |
+|---|---|
+| `GET automation`, `POST automation/preview`, `POST automation/off`, `POST automation/manual`, `POST stop` | signed-in owner |
+| `PUT automation` | signed-in owner; an authenticator code if a limit gets weaker |
+| `POST automation/on`, `POST automation/reset`, `POST stop/release` | signed-in owner and an authenticator code |
+
+- **Off by default.** It can only be switched on after a preview of exactly these settings, and in Simulation only. It switches
+  itself off when the settings, a channel it uses or the data source change.
+- **Every command passes the same check**, from the owner, an AI connection or a schedule: when it is given, and again just
+  before it is delivered to a controller. Limits and the emergency stop therefore hold for all of them. Setting an output to its safe value is
+  always allowed and skips the limit on the number of commands. For the signed-in owner, that and the emergency stop also skip
+  the limit on requests per address.
+- **AI connections** have no tool to read or change automation, to switch it on or off, or to release the emergency stop. Nor can a
+  redesign get around them: an AI cannot add, remove or change outputs while the emergency stop is on or the project uses live
+  hardware, nor outputs that have limits, nor the sensors their conditions depend on. The owner cannot either while the stop is on, while a real output
+  runs, or if the limits would no longer fit. Any other redesign of a channel in use switches automation off.
+- **The emergency stop** needs no code to press, survives a restart, and starts nothing when released. If it cannot be
+  saved, for example on a full disk, it holds all the same, the page says so, and the hub keeps trying to save it.
+- **Commands to switch off** go out with every sync until the controller confirms them, for at most 5 minutes. After that, the hub begins
+  again for an output that it knows to be running, for as long as the hardware does not report the value. Every controller that ran the output has to confirm. If none is known to have it, all of the project's controllers are told. On a full disk, readings
+  and commands go on without being written down.
+- **Settings that cannot be read** stop the project: only safe values are accepted, and controllers keep the last limits they have. The damaged
+  settings are not overwritten until the owner starts over, with an authenticator code.
+- **An old or impossible reading** never keeps anything running. This cannot detect a sensor that is wrong but believable.
+- Settings are checked field by field, and unknown fields are refused. Sizes are limited: 128 KB, 40 outputs, 50 schedules and rules.
+  One preview runs at a time, in short steps, so that it does not hold up the hub.
+- The log of what automation did keeps the last 500 entries of a project. Changes of settings, switching on and off, and
+  emergency stops are in the audit log.
+- **All of this runs on the hub.** If the hub stops, a controller only has its own protection: `fail_safe()` after 5 failed
+  syncs. It is software, and does not replace a float switch, a fuse or a switch that cuts the power.
 
 ## Hardware nodes
 
@@ -275,14 +322,38 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   one-time nonce and the body hash. The hub rejects bad signatures, timestamps more than 90
   seconds off and repeated nonces. Each reply is signed over the request nonce and the reply
   body, so a node can tell a real hub from an impostor even if TLS is misconfigured.
-- **Commands** are limited to the channel's min/max, expire after 30 seconds if not delivered,
+- **Commands** are limited to the channel's min/max, expire after 30 seconds if not delivered (an "off" does not),
   are superseded by newer commands for the same channel, and are acknowledged by the node. They
   are checked again on delivery: a lowered limit, or AI control switched off, cancels them.
+  A browser can also send when a button was pressed, in hub time. The 30 seconds then count from
+  the press, and one that arrives later is refused, so a slow network cannot act on it late.
+  A setting that still waits for an earlier one is dropped when the page loses its connection.
+  Switching an output off is accepted however late it is, and nothing pressed earlier can undo it.
+  It is sent again until the controller confirms it, and for the first 5 minutes no agent can replace it before that.
+  After a restart of the hub in between, check the reading of the output: on a full disk, for example, it can get lost.
+- **Each command says whether it is meant for the simulation or for live hardware.** If the owner has
+  switched since, or a command for live hardware does not say so, it is refused. A page or an AI
+  that still believes it is playing with the simulation cannot move anything real. Switching off
+  always works.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
-  and no commands are sent. Switching cancels waiting commands and clears the current values, and
+  and nothing designed or set in Simulation reaches the hardware. Controllers keep the limits and safe values that held when
+  the project left Live hardware, and if it was never Live they get the emergency stop, with 0 as
+  the safe value of every output. The only commands sent put outputs that
+  still run back to those safe values. Going to Live hardware is refused during an emergency stop. Switching cancels waiting commands and clears the current values, and
   history shows only samples from the source in use.
 - The reference client drops stale commands and never acknowledges a failed one. It calls
   `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.
+  It ends runs that reach their longest time by itself, also without the hub.
+- **Limits on the controller.** The limits and the emergency stop are sent as one set, signed for that
+  node. The client keeps it with the signature, checks it again after a restart, and refuses a set that is older, altered,
+  for another node or project, or not fully understood. If the saved set is damaged, nothing may run until the
+  hub has sent it again. Whoever can read the node key can also forge a set.
+- **Device drivers are installed on the controller by hand**, never through the hub: there is no
+  request that sends code, settings or approvals to a controller. `devices.py run` and the
+  MicroPython client run a driver only after you approve it, and a changed file ends the approval.
+  `devices.py test` runs a driver's code on a fake device without an approval. Changes to other
+  Python modules that a driver uses are not noticed; `approve` names them. No driver is
+  confined, so read it before you test or approve it: see [hardware/DEVICES.md](hardware/DEVICES.md).
 
 ## Before you go online
 

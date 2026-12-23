@@ -13,6 +13,8 @@ process.env.EG_DATA_DIR = dir;
 const { col, db } = await import('../server/store.js');
 const { ingest, switchSource } = await import('../server/telemetry.js');
 const { watch, prune } = await import('../server/alerts.js');
+const { EMPTY } = await import('../server/automation-format.js');
+const { newState } = await import('../server/limits.js');
 after(() => { db.close(); removeDir(dir); });
 
 const real = Date.now;
@@ -341,6 +343,57 @@ test('old readings neither open nor end an alert', () => {
   r.done();
 });
 
+test('emergency stop, limits and controllers without them, as automation reports them', () => {
+  const r = rig([sensor('ph'), { key: 'pump', label: 'Pump', kind: 'actuator', type: 'boolean', min: 0, max: 1 }]);
+  const state = { stop: false, limited: [], unprotected: [] };
+  const box = col.nodes.get(r.node);
+  const run = (seconds, here = true) => { for (let i = 0; i < seconds; i++) { clock += SECOND; if (here) box.lastSeen = clock; watch((p) => (p.id === r.id ? state : null)); } };
+  const limit = (reason) => { state.limited = reason ? [{ key: 'pump', label: 'Pump', reason }] : []; };
+  clock += HOUR; // the computer slept: controllers and sensors get time, a stop does not need it
+  state.stop = true;
+  limit('Level has not sent a reading');
+  run(3);
+  assert.deepEqual(r.open(), ['stop project']);
+  state.stop = false;
+  limit(null);
+  run(1);
+  assert.deepEqual(r.open(), [], 'over as soon as it is released');
+  run(200);
+
+  limit('it has only just stopped');
+  run(60);
+  assert.deepEqual(r.open(), [], 'an ordinary pause');
+  limit('Level is too low');
+  run(1);
+  limit(null);
+  assert.deepEqual(r.open(), ['limited pump'], 'also when it stopped the output only for a moment');
+  run(10 * 60);
+  limit('its running time for today is used up');
+  run(2);
+  limit(null);
+  run(14 * 60);
+  assert.deepEqual([r.open(), r.rows().at(-1).detail], [['limited pump'], 'its running time for today is used up'], 'again within 15 minutes is the same alert');
+  run(2 * 60);
+  assert.deepEqual(r.open(), []);
+
+  state.unprotected = ['Box'];
+  run(30);
+  state.unprotected = [];
+  run(30);
+  state.unprotected = ['Box'];
+  run(50);
+  assert.deepEqual(r.open(), [], 'time to confirm new limits');
+  run(20);
+  assert.deepEqual(r.open(), [`unprotected ${r.node}`]);
+  run(10, false);
+  watch(() => { throw new Error('made-up failure'); });
+  assert.deepEqual(r.open(), [`unprotected ${r.node}`], 'not known is not over');
+  state.unprotected = [];
+  run(15);
+  assert.deepEqual(r.open(), []);
+  r.done();
+});
+
 test('switching between simulation and hardware ends the alerts of the other', () => {
   const r = rig([sensor('ph', { warnHigh: 6.5 })], true);
   r.run(100, { ph: 7 });
@@ -374,6 +427,35 @@ test('a snooze lasts as long as promised, even when the problem comes back', () 
   r.run(100, { ph: 7 });
   assert.equal(r.rows().at(-1).snoozed, null, 'and no longer');
   r.done();
+});
+
+test('a controller that never confirms the limits of its project raises an alert', () => {
+  const r = rig([sensor('ph'), { key: 'pump', label: 'Pump', kind: 'actuator', type: 'boolean', min: 0, max: 1, unit: '' }]);
+  const doc = { ...EMPTY, limits: { pump: { maxOnSec: 600 } } };
+  db.prepare("INSERT INTO automation (project, doc, state, stop, set_print, revision) VALUES (?, ?, ?, 0, '', 1)").run(r.id, JSON.stringify(doc), JSON.stringify(newState()));
+  r.run(70, { ph: 6 });
+  assert.deepEqual(r.open(), [`unprotected ${r.node}`]);
+  r.done();
+});
+
+test('the emergency stop raises an alert at once, and releasing it ends the alert', async (t) => {
+  Date.now = real;
+  const { hub, owner } = await Hub.claimed(t);
+  const p = await owner.project(), url = `/api/projects/${p.id}`;
+  const until = async (kind, there) => {
+    for (let i = 0; i < 80; i++) {
+      const a = (await owner.call('GET', '/api/alerts')).data.open.find((x) => x.kind === kind);
+      if (!!a === there) return a;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.fail(`${kind} ${there ? 'did not open' : 'did not end'}`);
+  };
+  assert.equal((await owner.call('POST', `${url}/stop`, {})).status, 200);
+  assert.equal((await until('stop', true)).simulated, true);
+  await owner.stepUp();
+  const released = await owner.call('POST', `${url}/stop/release`, {});
+  assert.equal(released.status, 200, JSON.stringify(released.data));
+  await until('stop', false);
 });
 
 test('reading, acknowledging and snoozing over the network', async (t) => {

@@ -11,7 +11,7 @@ import { col, db, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { logPages } from './plants.js';
-import { fromCurrentSource } from './telemetry.js';
+import { fromCurrentSource, sourceName } from './telemetry.js';
 import { unitsFor } from '../public/js/plants/units.js';
 
 const now = S.now;
@@ -217,7 +217,7 @@ export function registerHistory(route) {
     if (by === 'hour' && days > 31) throw new HttpError(400, 'too_long', 'Hours are shown for up to 31 days. Choose days for longer.');
     const zone = zoneOf(ctx.query.get('tz'));
     const rows = by === 'hour' ? hours(p, channel, hourOf(now()) - days * DAY) : daily(p, channel, days, zone);
-    return { channel, by, points: rows.map((r) => [r.hour, round(r.avg), r.min, r.max, r.ms]) };
+    return { channel, by, source: sourceName(p), points: rows.map((r) => [r.hour, round(r.avg), r.min, r.max, r.ms]) };
   });
 
   route('GET', '/api/projects/:id/export', { auth: 'session' }, async (ctx) => {

@@ -132,6 +132,34 @@ export async function offlineChecks(fx, check, shots) {
       assert.equal(names.length, 1, `versions kept: ${names}`);
       assert.equal(await page.eval(`document.documentElement.dataset.shell`), names[0].replace('eg-app-', ''));
     });
+    await check('offline: an update that cannot be installed does not hold up the start', async () => {
+      const f = path.join(copy, 'public/sw.js'), good = fs.readFileSync(f), shell = () => page.eval('document.documentElement.dataset.shell');
+      const before = await shell();
+      await hub.stop();
+      fs.appendFileSync(f, "\nSHELL.files['/missing.js'] = 'x';\n");
+      await hub.start();
+      const from = performance.now();
+      await page.reload();
+      await page.until(`document.querySelector('.pcard:not(.add)')`, 'the app to open');
+      const took = performance.now() - from;
+      assert.equal(await shell(), before);
+      await hub.stop();
+      fs.writeFileSync(f, good);
+      await hub.start();
+      await page.reload();
+      await page.until(`document.querySelector('.pcard:not(.add)')`, 'the app to open');
+      assert.ok(took < 7000, `the start took ${Math.round(took)} ms`);
+    });
+    await check('offline: a page without the worker opens again once for another version', async () => {
+      const other = await open();
+      const look = (v) => other.eval(`(Object.defineProperty(navigator.serviceWorker, 'controller', { configurable: true, value: null }), window.__before = 1, import('/js/offline.js').then((m) => m.updateApp('${v}')))`).catch(() => true);
+      await other.eval(`(sessionStorage.setItem('eg-updated', 'other plain'), 1)`);
+      assert.equal(await look('other'), false, 'only one try');
+      await look('newer');
+      await other.until(`!window.__before && document.querySelector('.pcard:not(.add)')`, 'the page to open again');
+      await other.until(`sessionStorage.getItem('eg-updated') === null`);
+      await other.close();
+    });
     await check('offline: another tab that is still open moves to the new version too', async () => {
       const { context } = await fx.send('browsingContext.create', { type: 'window', userContext: page.userContext });
       const other = Object.assign(Object.create(Object.getPrototypeOf(page)), { browser: fx, context, userContext: page.userContext });
@@ -175,16 +203,26 @@ async function silentLink(fx, check) {
   const front = net.createServer(), pairs = new Set();
   await new Promise((r) => front.listen(0, '127.0.0.1', r));
   const hub = await Hub.create({ origin: `http://localhost:${front.address().port}` });
-  let silent = false;
+  let silent = false, late = 0; // late: hold back what the live stream says for so long
+  let streams = 'work'; // or 'cut' (ended at once), 'hang' (never answered) or 'refuse'; other requests go through
   front.on('connection', (a) => {
     const b = net.connect(hub.port, '127.0.0.1'), pair = [a, b];
     pairs.add(pair);
     if (silent) pair.forEach((s) => s.pause());
-    a.on('data', (d) => b.write(d));
-    b.on('data', (d) => a.write(d));
+    a.on('data', (d) => {
+      if (/^GET \S+\/stream /.test(d.toString('latin1'))) {
+        pair.live = true;
+        if (streams === 'cut') return a.destroy();
+        if (streams === 'hang') return;
+        if (streams === 'refuse') return a.end('HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+      }
+      b.write(d);
+    });
+    b.on('data', (d) => (pair.live && late ? setTimeout(() => a.write(d), late) : a.write(d)));
     if (silent) pair.forEach((s) => s.pause());
     for (const s of pair) s.on('error', () => {}).on('close', () => { pair.forEach((x) => x.destroy()); pairs.delete(pair); });
   });
+  const cut = (how) => { streams = how; for (const x of pairs) if (x.live) x[0].destroy(); };
   const hush = (on) => { silent = on; for (const p of pairs) for (const s of p) on ? s.pause() : s.resume(); };
   try {
     await hub.start();
@@ -220,6 +258,96 @@ async function silentLink(fx, check) {
       hush(false);
       await page.until(`${ready} && document.querySelector('.linkbar.hidden')`, 'the page to recover', 30_000);
     });
+    await check('offline: "off" keeps working while only the live stream is down', async () => {
+      await report({ ph: 6, [pump.key]: 1 });
+      await page.until(`document.querySelector('${SWITCH}').getAttribute('aria-checked') === 'true'`);
+      await page.eval(`(() => { window.__locked = 0; new MutationObserver(() => { if (document.querySelector('${SWITCH}').disabled) __locked++; }).observe(document.querySelector('${SWITCH}'), { attributes: true }); return 1; })()`);
+      cut('cut');
+      await page.until(`document.querySelector('.linkbar:not(.hidden)')`, 'the notice');
+      await wait(7000); // several tries to reconnect
+      streams = 'hang';
+      await wait(33_000); // longer than the silence that starts a new connection
+      assert.ok(await page.eval(`!!document.querySelector('.linkbar:not(.hidden)')`), 'the stream came back');
+      assert.equal(await page.eval('__locked'), 0, 'the switch was disabled');
+      await page.click(SWITCH);
+      let commands = [];
+      for (let i = 0; i < 20 && !commands.length; i++) { await wait(100); ({ commands } = await report({ ph: 6, [pump.key]: 1 })); }
+      assert.deepEqual(commands.map((c) => [c.channel, c.value]), [[pump.key, 0]]);
+      await page.eval(`(document.querySelector('.widget[data-key="${pump.key}"] .state').textContent = '', 1)`);
+      streams = 'work';
+      cut('work');
+      await page.until(`${ready} && document.querySelector('.linkbar.hidden')`, 'the page to recover', 40_000);
+      await report({ ph: 6, [pump.key]: 0 });
+    });
+    const light = p.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'number'), CARD = `.widget[data-key="${light.key}"]`;
+    const set = (v) => page.eval(`(() => { const c = document.querySelector('${CARD}'), r = c.querySelector('input'); r.value = ${v}; r.dispatchEvent(new Event('input')); c.querySelector('button').click(); return 1; })()`);
+    const says = () => page.eval(`document.querySelector('${CARD} .state').innerText`);
+    const level = (f) => Math.round(light.min + (light.max - light.min) * f);
+    let shown = light.min; // what the pretend controller has set
+    /** The controller asks until it has been told something, and does it. */
+    const told = async (ms = 4000) => {
+      for (const end = Date.now() + ms; Date.now() < end; await wait(100)) {
+        const c = (await report({ [light.key]: shown })).commands.find((x) => x.channel === light.key);
+        if (c) return (shown = c.value);
+      }
+      return null;
+    };
+    await check('presses: a late message from the hub does not make a newer setting look older', async () => {
+      assert.equal(await page.eval(`import('/js/dom.js').then(() => document.querySelector('${CARD} button').textContent)`), 'Apply');
+      await report({ ph: 6, [light.key]: shown });
+      await wait(500);
+      late = 3000;
+      await report({ ph: 6.1 });
+      await wait(2700);
+      await set(level(0.5));
+      await wait(900); // the late message has arrived in between
+      await set(level(0.7));
+      await wait(300);
+      late = 0;
+      assert.doesNotMatch(await says(), /Not sent/);
+      assert.equal(await told(), level(0.7));
+    });
+    await check('presses: a waiting setting is dropped with the connection, also after changing tabs', async () => {
+      await page.eval(`(() => { window.__sent = []; window.__real = window.fetch; window.fetch = async (u, o) => { if (!String(u).endsWith('/commands')) return __real(u, o); __sent.push(JSON.parse(o.body).value); await new Promise((r) => setTimeout(r, 2500)); return new Response('{"status":"sent","source":"live hardware"}', { headers: { date: new Date().toUTCString() } }); }; return 1; })()`);
+      await set(level(0.4));
+      await wait(100);
+      await set(level(0.6));
+      await page.click('.tabs a[data-tab="guide"]');
+      cut('cut');
+      await page.until(`document.querySelector('.linkbar:not(.hidden)')`, 'the notice');
+      await wait(3500);
+      assert.deepEqual(await page.eval('__sent'), [level(0.4)]);
+      await page.eval('(window.fetch = __real, 1)');
+      streams = 'work';
+      await page.click('.tabs a[data-tab="dashboard"]');
+      await page.until(`${ready} && document.querySelector('.linkbar.hidden')`, 'the page to recover', 30_000);
+    });
+    await check('presses: after the computer slept, one refused setting is enough to get going again', async () => {
+      // The stream has died without a word, and the stopwatch stood still for a minute.
+      for (const x of pairs) if (x.live) for (const s of x) s.pause();
+      await page.eval(`(() => { const real = performance.now.bind(performance); performance.now = () => real() - 60_000; return 1; })()`);
+      await set(level(0.3));
+      await page.until(`document.querySelector('${CARD} .state').innerText.includes('too late')`);
+      await wait(1500);
+      await set(level(0.2));
+      assert.equal(await told(), level(0.2), await says());
+    });
+    await check('presses: settings also work when the hub refuses another live stream', async () => {
+      const before = fx.events.length;
+      streams = 'refuse';
+      await page.reload();
+      await page.until(`document.querySelector('${CARD}') && document.querySelector('.linkbar:not(.hidden)')`);
+      await wait(500);
+      await set(level(0.8));
+      assert.equal(await told(), level(0.8), await says());
+      await wait(5000); // the next try was refused as well
+      await set(level(0.9));
+      assert.equal(await told(), level(0.9), await says());
+      streams = 'work';
+      await page.until(`${ready} && document.querySelector('.linkbar.hidden')`, 'the page to recover', 30_000);
+      // The browser reports each refused stream as an error. These were asked for.
+      fx.events.push(...fx.events.splice(before).filter((e) => !/\/stream/.test(e.params.text)));
+    });
     await check('offline: coming back by itself does not keep the sign-in alive', async () => {
       await page.eval('import("/js/offline.js").then((m) => m.save())');
       await hub.stop();
@@ -237,6 +365,16 @@ async function silentLink(fx, check) {
       assert.ok(await last('m.save()'));
       await hub.stop();
       assert.equal(await last('m.removeCopy().then(m.save)'), null);
+      // An error page from something in front of the hub is not the hub.
+      assert.equal(await last(`(async () => {
+        const real = window.fetch;
+        await new Promise((r) => setTimeout(r, 20));
+        window.fetch = async () => new Response('<h1>Bad gateway</h1>', { status: 502 });
+        const code = await import('/js/api.js').then((a) => a.api.get('/api/state')).catch((e) => e.code);
+        window.fetch = real;
+        if (code !== 'offline') throw new Error(code);
+        return m.save();
+      })()`), null);
       await hub.start();
       await page.reload();
       await page.until(ready);

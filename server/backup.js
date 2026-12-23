@@ -12,6 +12,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { BackupError, readBackupFile, writeBackupFile } from './backup-file.js';
+import { carryAutomation, pauseAutomation } from './automation-restore.js';
 import { log } from './log.js';
 import { MIGRATIONS } from './migrations.js';
 
@@ -120,6 +121,7 @@ function checkPhotoNames(db) {
 /** Sign-ins and agent connections that were ended since must not come back to life with old data. */
 function endAccess(db, action, detail) {
   db.exec("PRAGMA synchronous = FULL; BEGIN; DELETE FROM docs WHERE col IN ('sessions', 'tokens')");
+  pauseAutomation(db);
   db.prepare("INSERT INTO audit (ts, actor, action, detail, ip) VALUES (?, 'system', ?, ?, '')").run(Date.now(), action, detail);
   db.exec('COMMIT');
 }
@@ -369,6 +371,7 @@ function swap(dataDir, step) {
   if (!interrupted(dataDir)) {
     mustBeStopped(dataDir);
     carryDevices(path.join(dataDir, DB), path.join(dataDir, origin, DB), origin === READY ? readyRestore(dataDir).device : null);
+    carryStops(path.join(dataDir, DB), path.join(dataDir, origin, DB));
     // Always later than the ones before, also when the clock was set back: undo takes the last one.
     const last = idTime(keptData(dataDir).at(-1)?.split('-').pop() ?? '') || 0;
     step = `restore-out-${newId(Math.max(Date.now(), last + 1000))}`;
@@ -436,6 +439,23 @@ function carryDevices(current, next, inUse) {
     to.exec('COMMIT');
   } catch (e) {
     log.warn('devices_not_kept', `The trusted devices could not be taken over (${e.message}). If your browser has to be approved, sign in with a recovery code from the time of the backup. A device you revoked since then is trusted again: open Security and revoke it once more.`);
+  } finally {
+    from?.close();
+    to?.close();
+  }
+}
+
+/** An emergency stop that is on today stays on, and hardware that runs today is not forgotten. */
+function carryStops(current, next) {
+  if (!fs.existsSync(current)) return;
+  let from, to;
+  try {
+    from = new DatabaseSync(current, { readOnly: true });
+    to = new DatabaseSync(next);
+    to.exec('PRAGMA synchronous = FULL');
+    carryAutomation(from, to, next);
+  } catch (e) {
+    log.error('stop_not_kept', `Whether an emergency stop was on could not be taken over (${e.message}). Automation is off. Check your hardware before you use it.`);
   } finally {
     from?.close();
     to?.close();
