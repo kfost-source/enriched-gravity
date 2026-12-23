@@ -83,7 +83,7 @@ export async function dosingTab(body, getProject, values) {
     if (!d.plan) {
       return h('section.card', h('h2', 'Dosing'), d.broken ? h('p.warn-text', 'The saved plan cannot be read, so nothing is dosed. Make a new one, or restore a backup.') : null,
         h('p.muted', 'Small pumps keep the pH and EC of a tank in range, one small dose at a time. You need a pH, an EC and a level sensor, a pump that mixes the tank, and one on/off pump for each liquid.'),
-        batches.some((b) => b.finished === null) ? null : h('p', 'The wanted ranges come from a batch. ', h('a', { href: `#/p/${project.id}/plants` }, 'Add one under "Plant records"'), ' first.'), caution(),
+        batches.some((b) => b.finished === null) ? null : h('p', 'The wanted ranges come from a batch. ', h('a.in-text', { href: `#/p/${project.id}/plants` }, 'Add one under "Plant records"'), ' first.'), caution(),
         h('div.mt', h('button.btn.primary', { type: 'button', on: { click: edit } }, 'Make a plan')));
     }
     const s = d.status, { stopped, stopId } = d;

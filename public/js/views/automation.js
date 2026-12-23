@@ -189,7 +189,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
       return h('li', h('span.num.muted', dateTime(x.ts)), ` ${c?.label ?? x.output}: ${c ? amount(c, x.value) : x.value}`, h('span.muted', ` (${{ program: x.reason, limit: `limit: ${x.reason}`, stop: 'emergency stop', manual: 'by hand', idle: x.reason || 'nothing asks for it' }[x.cause] ?? x.cause})`));
     })) : h('p.muted.mt', 'Every switch made by a schedule, a rule or a limit is listed here.')));
     const canDose = !getProject().dosing && channels().some((c) => c.kind === 'sensor' && /(^|_)ph($|_)/i.test(c.key)) && channels().some((c) => c.kind === 'actuator' && c.type === 'boolean');
-    if (canDose) logBox.append(h('p.small.muted.mt', 'Small pumps that keep pH and EC in range have a page of their own: ', h('a', { href: `#/p/${project.id}/dosing` }, 'Dosing'), '.'));
+    if (canDose) logBox.append(h('p.small.muted.mt', 'Small pumps that keep pH and EC in range have a page of their own: ', h('a.in-text', { href: `#/p/${project.id}/dosing` }, 'Dosing'), '.'));
     if (label && !document.querySelector('.modal')) [...host.querySelectorAll('button, a')].find((e) => (e.getAttribute('aria-label') || e.textContent) === label)?.focus({ preventScroll: true });
   }
 
