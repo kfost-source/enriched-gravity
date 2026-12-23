@@ -23,15 +23,19 @@ test('a command from before a switch to simulation never reaches the hardware', 
   assert.deepEqual(await delivered(), []);
 });
 
-test('switching AI control off, or removing the agent, cancels what it already sent', async (t) => {
-  const { hub, owner, id, patch, delivered } = await live(t);
-  await patch({ aiControl: true });
-  const agent = await owner.token(['read', 'control']);
-  await hub.tool(agent.token, 'send_command', { project_id: id, channel: 'valve_open', value: 77 });
-  await patch({ aiControl: false });
-  await owner.call('DELETE', `/api/ai/tokens/${agent.id}`, {});
-  assert.deepEqual(await delivered(), []);
-});
+for (const [name, stop] of [
+  ['switching AI control off', ({ patch }) => patch({ aiControl: false })],
+  ['removing the agent', ({ owner }, agent) => owner.call('DELETE', `/api/ai/tokens/${agent.id}`, {})],
+]) {
+  test(`${name} cancels what the agent already sent`, async (t) => {
+    const app = await live(t);
+    await app.patch({ aiControl: true });
+    const agent = await app.owner.token(['read', 'control']);
+    await app.hub.tool(agent.token, 'send_command', { project_id: app.id, channel: 'valve_open', value: 77 });
+    await stop(app, agent);
+    assert.deepEqual(await app.delivered(), []);
+  });
+}
 
 test('simulated values are not shown as readings from live hardware', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
