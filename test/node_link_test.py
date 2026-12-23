@@ -177,6 +177,7 @@ class Settings(unittest.TestCase):
                 fh.write(text)
             os.chmod(path, mode)
             eg_node.load_env(path)
+            self.assertTrue(eg_node.LOGGER.flush(10))  # the log is written by a thread of its own
             return dict(os.environ), err.getvalue()
 
     def test_settings_file(self):
@@ -202,6 +203,7 @@ class DemoReadings(unittest.TestCase):
         self.assertEqual(demo.read(), {}, "nothing before the hub has named the channels")
         with contextlib.redirect_stdout(io.StringIO()):
             demo.describe(self.CHANNELS)
+            self.assertTrue(eg_node.LOGGER.flush(10))
         for _ in range(2000):
             r = demo.read()
             self.assertTrue(0 <= r["level"] <= 100 and 5 <= r["ph"] <= 7)

@@ -261,6 +261,7 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   history shows only samples from the source in use.
 - The reference client drops stale commands and never acknowledges a failed one. It calls
   `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.
+  It ends runs that reach their longest time by itself, also without the hub.
 
 ## Before you go online
 
