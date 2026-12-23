@@ -230,6 +230,8 @@ class Board:
         self.failed_syncs = self.failed_safes = self.interventions = 0
         self.is_safe = False
         self.synced = 0
+        self.known = 0          # interventions the hub knew of when it sent its last good reply
+        self.simulation = False
         devices.between = feed  # each device gets its own time before the watchdog bites
 
     def step(self):
@@ -309,12 +311,18 @@ class Board:
                 self.make_safe("the hub is unreachable")
             return False
         self.failed_syncs, self.acks = 0, []
+        was, self.simulation = self.simulation, reply.get("mode") == "simulation"
+        if self.simulation and not was:
+            self.make_safe("the project is in Simulation mode now")
+        known, self.known = self.known, before
         for number, channel, value, age in commands:
             self.step()
             output = self.outputs.get(channel)
             try:
                 if output is None or value != output.safe:  # nothing may hold up an "off"
-                    if new or self.interventions != before or not self.is_safe:
+                    if self.simulation:
+                        raise Refused("the project is in Simulation mode")
+                    if self.interventions != known or not self.is_safe:
                         raise Refused("it was sent before the hub could know that outputs were made safe")
                     # A slow reply grows old on its way, too.
                     if age + self.clock_ms() - self.synced > COMMAND_MAX_AGE_MS:
@@ -325,6 +333,8 @@ class Board:
                 continue
             except Exception as e:
                 log("[board] command failed: %r" % e)
+                if output is not None:
+                    self.switch_off(channel, output)  # it may have come through after all
                 self.make_safe("a command failed")
                 return False
             self.acks.append(number)

@@ -138,6 +138,7 @@ class BoardRig(Rig):
         self.now, self.fed, self.restarts, self.slow = 0, 0, 0, 0
         self.controller = eg_board.Board(self, self.devices, lambda: self.now, self.feed, self.restart)
         self.quiet(lambda: self.controller.make_safe("starting"))
+        self.cycle()  # from now on the hub knows about the safe state at the start
         self.now = 60_000  # rested
 
     def feed(self):
@@ -266,6 +267,64 @@ class Loop(unittest.TestCase):
         rig.cycle()
         self.assertTrue(rig.controller.is_safe)
 
+
+    def test_an_on_from_before_a_safe_state_is_held_back(self):
+        for when in ("in the pause", "during the sync"):
+            with self.subTest(when):
+                rig = BoardRig(RELAY)
+                if when == "in the pause":
+                    rig.quiet(lambda: rig.controller.make_safe("test"))
+                else:
+                    real, rig.sync = rig.sync, lambda *a: (rig.controller.make_safe("test"), real(*a))[1]
+                rig.cycle(("pump_on", 1))
+                self.assertFalse(rig.io.levels[17])
+                self.assertIn("could know", rig.log)
+                if when == "during the sync":
+                    rig.sync = real
+                    rig.cycle(("pump_on", 1))
+                    self.assertFalse(rig.io.levels[17], "that request was the first to tell the hub")
+                rig.cycle(("pump_on", 1))
+                self.assertTrue(rig.io.levels[17], rig.log)
+
+    def test_simulation_mode_makes_safe_and_lets_nothing_run(self):
+        rig = BoardRig(RELAY)
+        rig.cycle(("pump_on", 1))
+        real = rig.sync
+        rig.sync = lambda *a: dict(real(*a), mode="simulation")
+        rig.cycle(("pump_on", 1))
+        self.assertFalse(rig.io.levels[17])
+        count = rig.controller.interventions
+        for _ in range(3):
+            rig.cycle(("pump_on", 1))
+            self.assertFalse(rig.io.levels[17])
+        self.assertEqual(rig.controller.interventions, count, "only once")
+        rig.cycle(("pump_on", 0))
+        self.assertEqual(len(rig.controller.acks), 1)
+
+    def test_an_off_that_comes_again_is_done_and_confirmed_again(self):
+        rig = BoardRig(RELAY)
+        rig.cycle(("pump_on", 1))
+        for _ in range(2):
+            with mock.patch.object(rig.devices, "apply", wraps=rig.devices.apply) as applied:
+                rig.cycle(("pump_on", 0))
+            applied.assert_called_once_with("pump_on", 0)
+            self.assertEqual(rig.controller.acks, ["c0"])
+
+    def test_a_failed_on_gets_its_own_off(self):
+        rig = BoardRig(RELAY)
+        rig.devices.safe = mock.Mock(side_effect=OSError("no"))
+        real, tried = rig.devices.apply, []
+
+        def late(channel, value):
+            tried.append(value)
+            real(channel, value)
+            if value:
+                raise OSError("no answer in time")
+
+        rig.devices.apply = late
+        rig.cycle(("pump_on", 1))
+        self.assertEqual(tried[:2], [1, 0])
+        self.assertFalse(rig.io.levels[17])
 
     def test_off_is_always_accepted(self):
         def old(rig):
