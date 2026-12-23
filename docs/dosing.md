@@ -100,7 +100,10 @@ Whenever it stops during a dose, the longest time that `maxOnSec` could allow is
 The owner continues with an authenticator code. That does not give back any of the day's amount. If the clock was once ahead,
 the amount counts for that later date and dosing waits. The status says so, and Continue then counts from today, with today's amount used up.
 
-An emergency stop, switching dosing off, or another dosing pump that starts, ends a dose at once. What has gone in is counted, and the mixing time still has to
+If more than an hour of calendar time went by unmeasured since the last count began, because the hub was off or the clock was set, the next midnight does
+not free the day's amount: what was given then counts for the new day too. The status says so. The midnight after that counts again.
+
+An emergency stop, switching dosing off, the owner's "off" for the pump, or another dosing pump that starts, ends a dose at once. What has gone in is counted, and the mixing time still has to
 pass before the next one. A dose that was cut short is checked afterwards like a whole one. After a pause longer than `mixSec`, also one
 with only the mixer or a probe off, the correction starts from the beginning: somebody may have changed the water.
 
@@ -160,7 +163,7 @@ returns a new state and changes nothing it was given.
 | `on`, `stop`, `resume` | dosing is switched on; emergency stop; the owner has just pressed Continue |
 | `readings` | `{ key: { v, age } }`, for the sensors and what the outputs report |
 | `usable` | which sensors `limits.js` finds usable |
-| `blocked` | `{ output: reason }` from `limits.js`, for pumps that may not run now |
+| `blocked` | `{ output: reason }` from `limits.js`, for pumps that may not run now, and `BY_OWNER` for one that the owner has switched off |
 | `targets` | `{ ph: [low, high], ec: [low, high] }` of the current stage |
 | `calibrated` | `{ ph: time, ec: time }` |
 | `byHand` | `{ output: true }` for pumps that somebody switched on by hand, for as long as that holds |
@@ -169,8 +172,8 @@ returns a new state and changes nothing it was given.
 | Output | |
 |---|---|
 | `outputs` | 0 or 1 for every dosing pump, never more than one 1. For 10 minutes also 0 for pumps that were taken out of the plan |
-| `status` | `{ phase, text, reminders }` for the owner |
-| `events` | lines for the dose log |
+| `status` | `{ phase, text, reminders, next }` for the owner. `next` is the one thing that the correction under way calls for: `acid`, `base`, `ec` or null |
+| `events` | lines for the dose log. `ml` of a dose is never less than what came out; with `most`, it is the longest time the limits allow |
 
 # B. The Nutrient Dosing Machine
 

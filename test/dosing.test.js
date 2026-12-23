@@ -3,7 +3,7 @@
 // Nothing here is connected to the hub or to hardware.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkPlan, decide, newDosing, PlanError } from '../server/dosing.js';
+import { BY_OWNER, checkPlan, decide, newDosing, PlanError } from '../server/dosing.js';
 import { Tank } from '../server/dosing-sim.js';
 import { newState, noteSent, step as limitStep, wallClock } from '../server/limits.js';
 
@@ -596,7 +596,7 @@ test('short bursts that nobody asked for are noticed once they pass the amount f
 
 test('a liquid that moves to another output does not get a second amount for the day', () => {
   const rig = new Rig(HARD);
-  rig.state = { ...rig.state, plan: JSON.stringify(PLAN), day: { date: '2026-06-01', ml: { acid: 58 }, liquids: {} } };
+  rig.state = { ...rig.state, plan: JSON.stringify(PLAN), day: { date: '2026-06-01', ml: { acid: 58 }, liquids: {}, unwatched: 0, kept: false } };
   const moved = { ...PLAN, acid: { ...PLAN.acid, output: 'base' }, base: { ...PLAN.base, output: 'acid' } };
   assert.equal(decide(moved, rig.state, input(rig)).state.day.ml.base, 58);
 });
@@ -784,7 +784,7 @@ test('a water change with only the mixer off starts the correction again', () =>
 test('a clock that was ahead once does not block dosing for years without a word', () => {
   const rig = new Rig(HARD);
   rig.run(5 * MIN);
-  const ready = { ...rig.state, phase: 'idle', mixLeft: 0, aim: null, day: { date: '2030-01-01', ml: { acid: 60 }, liquids: {} }, steady: null };
+  const ready = { ...rig.state, phase: 'idle', mixLeft: 0, aim: null, day: { date: '2030-01-01', ml: { acid: 60 }, liquids: {}, unwatched: 0, kept: false }, steady: null };
   let r = { state: ready };
   for (let i = 0; i < 70; i++) r = decide(PLAN, r.state, input(rig));
   assert.match(r.status.text, /2030-01-01.*Continue/);
@@ -803,4 +803,58 @@ test('a pump may run on for a moment after a run by hand', () => {
   assert.equal(s.other.base.alone, 0);
   for (let i = 0; i < 20; i++) s = decide(PLAN, s, on).state;
   assert.equal(s.phase, 'stopped');
+});
+
+test('a new day only frees the amount if the hub saw it come', () => {
+  const rig = new Rig();
+  rig.run(20 * MIN);
+  const day = { date: '2026-06-01', ml: { acid: 60 }, liquids: {}, unwatched: 0, kept: false };
+  const at = { ...rig.state, day }, inp = input(rig), next = { date: '2026-06-02' };
+  const go = (state, more) => decide(PLAN, state, { ...inp, now: at.clock + 1000, ...more }).state;
+  assert.deepEqual(go(at, next).day.ml, {}, 'midnight, watched');
+  // The clock jumps ahead by a day, or the hub was off over night.
+  for (const more of [{ now: at.clock + DAY }, { now: at.clock + 9 * HOUR, restarted: true }, { now: at.clock + 9 * HOUR, restarted: true, elapsed: 0 }]) {
+    const s = go(at, { ...more, ...next });
+    assert.deepEqual([s.day.ml.acid, s.day.kept, s.day.date], [60, true, '2026-06-02']);
+    assert.deepEqual(go(s, { now: s.clock + 1000, date: '2026-06-03' }).day.ml, {}, 'the midnight after that counts');
+  }
+  // It jumps to just before midnight, and then midnight comes the usual way.
+  const early = go(at, { now: at.clock + 10 * HOUR });
+  assert.equal(go(early, { now: early.clock + 1000, ...next }).day.ml.acid, 60);
+  // Set back, and forward again: still the same day.
+  const back = go(at, { now: at.clock - 10 * HOUR });
+  assert.equal(go(back, { now: back.clock + 10 * HOUR, ...next }).day.ml.acid, 60);
+  assert.deepEqual(go(at, { now: at.clock + 5 * MIN, restarted: true, ...next }).day.ml, {}, 'a short restart is no reason');
+  // The owner is told why.
+  const s = go({ ...at, phase: 'idle', mixLeft: 0, aim: null, steady: null }, { now: at.clock + DAY, ...next });
+  let r = { state: s };
+  for (let i = 1; i < 90; i++) r = decide(PLAN, r.state, { ...inp, elapsed: 1000, now: s.clock + i * 1000, ...next, readings: { ...inp.readings, ph: { v: 7.2, age: 0 }, ec: { v: 1.5, age: 0 } } });
+  assert.match(r.status.text, /used up. It includes the day before/);
+});
+
+test('the owner ends a dose with the switch of the pump, and it is no fault', () => {
+  const rig = new Rig({ alkalinity: 0.0009 });
+  for (let i = 0; i < 3; i++) {
+    rig.until('dosing');
+    assert.equal(rig.status.next, 'acid', 'the only one that is called for');
+    rig.run(4000);
+    const off = () => rig.tick(1000, { blocked: { acid: BY_OWNER } });
+    off();
+    assert.equal(rig.doing.acid, 0);
+    for (let k = 0; k < 10; k++) off();
+    const dose = rig.doses.at(-1);
+    assert.deepEqual([rig.state.phase, dose.how, dose.most], ['mixing', BY_OWNER, false]);
+    assert.ok(dose.ml < 5 && rig.state.day.ml.acid >= rig.tank.given.acid, `${dose.ml}`);
+  }
+});
+
+test('an emergency stop ends a dose at once, and the log has at least what went in', () => {
+  const rig = new Rig({ alkalinity: 0.0009 });
+  rig.until('dosing');
+  rig.run(4000);
+  rig.stop = true;
+  rig.tick();
+  assert.equal(rig.doing.acid, 0);
+  rig.run(10_000);
+  assert.ok(rig.doses[0].how === 'emergency stop' && rig.doses[0].ml >= rig.tank.given.acid && rig.doses[0].ml < 5);
 });
