@@ -48,7 +48,7 @@ device, physical access to controllers, and denial of service at the network lev
   code also approves the device it is used on, so a lost phone or laptop cannot lock you out.
   Devices can be renamed and revoked; revoking ends their sign-ins immediately.
 - **Sessions.** Random 256-bit identifiers stored hashed on the server, bound to the device,
-  ended after 8 hours idle or 14 days (configurable). Signing in on several devices at once is
+  ended after 8 hours idle or 14 days (configurable). Refreshes a page makes by itself do not count as activity. Signing in on several devices at once is
   supported; each sign-in is listed and can be ended individually.
 - **Step-up.** Anything that changes who or what can reach your systems (new access tokens,
   approving a connector, creating or removing node keys, pairing windows, enabling AI control,
@@ -56,6 +56,23 @@ device, physical access to controllers, and denial of service at the network lev
   10 minutes.
 - **Audit trail.** Sign-ins, failures, device changes, connections, design updates, agent tool
   calls and commands are recorded with time, actor and address, and shown on the Security page.
+
+## Test mode is a separate program
+
+`npm run test-mode` opens the app without a sign-in, for development. The server contains no
+bypass, so no setting, header or address can switch one on in the normal start. Test mode is a
+separate program (`tools/test-mode.js`) that starts the ordinary server on an empty temporary
+folder, completes the ordinary setup itself, and relays the browser to it as that made-up owner.
+
+- It listens on `127.0.0.1` only and refuses to start when any hub setting (address, HTTPS, proxy,
+  data folder, key) or `NODE_ENV=production` is present.
+- The hub behind it still checks `Host`, `Origin`, cross-site requests and CSRF tokens.
+- Live hardware, node keys and paid AI requests are refused.
+- It drops browser cookies in both directions, so a real hub's sign-in on the same computer is
+  neither read nor replaced.
+- Its data is deleted when it closes. If it is killed instead, an `eg-throwaway-…` folder of made-up
+  data stays in the system's temporary folder and can be deleted.
+- Any program running on the same computer can open it. Do not enter anything real in it.
 
 ## Browser surface
 
@@ -107,10 +124,36 @@ is exactly the kind of feature that had to change. Instead:
 - OAuth client registration is closed except during a 10-minute pairing window that you open,
   redirect addresses must be HTTPS (or loopback), PKCE (S256) is mandatory, authorization codes
   are single-use, and consent happens on a trusted device after a step-up. The consent screen
-  leaves Control unticked even if the app asked for it.
+  leaves Control unticked even if the app asked for it, and the hub never suggests it.
+- **Claude and ChatGPT get the same tools, permissions and limits.** A pairing window opened with
+  *Connect Claude* or *Connect ChatGPT* accepts only that service's published return address; the
+  general window (*Another app*) accepts any. An app that is not connected can neither register
+  nor ask for your approval outside a matching window. Every window closes after the first
+  completed connection.
+- **Names are not trusted.** A sign-in is labelled "Claude" or "ChatGPT" (consent screen, audit
+  trail, designs) only when its return address is exactly the one that service documents
+  (`server/agents.js`). Any other sign-in is recorded as "Other app: ...". The label shows which
+  *service* receives access, not whose account there: approve only what you started yourself.
+- **Grants are bound to this hub.** A `resource` parameter naming any other address is refused at
+  consent, at the token endpoint and on refresh (RFC 8707), and sign-ins stop working if the hub's
+  address changes. (Access tokens you create by hand are not tied to an address.) Every answer to an app names the hub as issuer (`iss`, RFC 9207), so an app
+  connected to several servers cannot be tricked into sending a code to the wrong one.
+- Revoking ends access at once, including an approval the app has not used yet. The app's registration (an id, a name and a return address; no
+  secret) is kept for 90 days so ChatGPT can come back without being set up again, but coming
+  back needs a new pairing window and your approval, exactly like a new app.
+- The hub does not fetch client ID metadata documents. Both services also support registration,
+  and this way an unauthenticated request can never make the hub call another server.
+- Tools carry read-only or destructive hints and the permissions they need, so the agent's own app
+  can ask you before a change. These hints are advice to the app; the hub enforces the permissions
+  itself on every call.
 - `send_command` needs the `control` scope **and** the project's *Let AI agents send commands*
   switch, which is off by default and needs a step-up to turn on. Values outside a channel's
   range are refused.
+- **In-app brainstorming** is off by default for both services and has no tools: it cannot read or
+  change projects or hardware. It runs only for the signed-in owner, 40 messages an hour. The key
+  (`EG_OPENAI_API_KEY`, or the Anthropic credentials) is read from the server's environment, and
+  is never stored, logged or sent to the browser. What you type and your draft go to the service
+  you pick, and nowhere else.
 - Agents cannot read passwords, authenticator secrets, device tokens or node keys through any
   tool, and the design guide tells them never to ask you for one.
 - Text from an agent (labels, notes, guide steps) is displayed to you; treat it like any text
@@ -251,6 +294,7 @@ Software cannot make an unsafe build safe. Whatever the hub, an agent or the net
 - Rate limits and replay caches are in memory, sized for a single-owner instance; they reset on
   restart (timestamps still bound replay to a 90-second window).
 - Live and simulated history are told apart by the time of each switch. Moving the hub's clock back
-  across a switch, or switches made before this was recorded, can still mix them.
+  across a switch, or switches made before this was recorded, can still mix them. Hourly summaries
+  keep such a mix for as long as they last, up to five years.
 - No independent security audit has been done. Read the code, run `npm test`, and report what
   you find.

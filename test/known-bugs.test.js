@@ -61,7 +61,7 @@ test('ending a sign-in also ends its live view at once', async (t) => {
   await events.until(() => events.closed);
 });
 
-test('any old renewal token ends the whole connection, not only the last one', { todo: 'only the most recent old one is recognised' }, async (t) => {
+test('any old renewal token ends the whole connection, not only the last one', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const { connect } = await import('./support/connector.js');
   const { exchange, code, refresh } = await connect(hub, owner);

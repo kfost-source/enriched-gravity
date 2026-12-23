@@ -37,30 +37,37 @@ export function ingest(project, values) {
       L.saved[c.key] = t;
     }
   }
-  if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, v: out });
+  if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, sim: !!project.sim?.enabled, v: out });
   return Object.keys(out).length;
 }
 
 /**
- * Which samples of a project came from the source it uses now (simulation or live hardware).
+ * Whether a sample of this project was simulated (true) or came from live hardware (false).
  * project.sourceLog lists the switches as [time, simulated]; before the first one, the other
- * source was in use. A sample from the very moment of a switch could be either: leave it out.
+ * source was in use. A sample from the very moment of a switch could be either: null.
  * Known limit: this goes by the clock, so setting the clock back across a switch mixes the two.
  */
-function fromCurrentSource(project) {
+function wasSimulated(project, ts) {
   const log = project.sourceLog || [];
-  const current = !!project.sim?.enabled;
-  return (ts) => {
-    if (!log.length) return true;
-    let simulated = !log[0][1];
-    for (const [at, sim] of log) {
-      if (ts === at) return false;
-      if (ts < at) break;
-      simulated = sim;
-    }
-    return simulated === current;
-  };
+  if (!log.length) return !!project.sim?.enabled;
+  let simulated = !log[0][1];
+  for (const [at, sim] of log) {
+    if (ts === at) return null;
+    if (ts < at) break;
+    simulated = sim;
+  }
+  return simulated;
 }
+/** Picks the samples of the source in use at the time of this call, even if it is switched later on. */
+export function fromCurrentSource(project) {
+  const current = !!project.sim?.enabled;
+  return (ts) => wasSimulated(project, ts) === current;
+}
+// The same rule for SQL: 1, 0 or NULL.
+db.function('was_simulated', (pid, ts) => {
+  const simulated = wasSimulated(col.projects.get(pid) || {}, ts);
+  return simulated === null ? null : Number(simulated);
+});
 
 export function history(project, channel, minutes) {
   const since = now() - clamp(minutes, 1, 60 * 24 * 30) * 60_000;

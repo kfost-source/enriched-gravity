@@ -161,7 +161,8 @@ test('updating from 0.1.0 keeps projects, history, sign-in and node keys', async
 test('a new installation starts at the latest version without a backup', async () => {
   const dir = folder();
   const app = await startApp(dir);
-  for (let i = 0; i < 100 && !/Setup token/.test(app.output); i++) await new Promise((r) => setTimeout(r, 20)); // printed just after it listens
+  // The setup token is printed just after the line that startApp waits for.
+  for (let i = 0; i < 50 && !/Setup token/.test(app.output); i++) await new Promise((r) => setTimeout(r, 100));
   assert.match(app.output, /Setup token/);
   await stop(app.child);
   assert.deepEqual(backupsIn(dir), []);

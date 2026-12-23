@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Plants tab: every batch at a glance, and one batch with its stage, targets and grow log.
 // Loaded only when the tab is opened.
-import { h, clear, icon, toast, confirmDialog, dateTime } from '../dom.js';
+import { h, clear, icon, toast, confirmDialog, dateTime, hubNow } from '../dom.js';
 import { api } from '../api.js';
 import { LABELS, TARGET_KEYS, unitsFor, day, dayNumber, plural } from '../plants/units.js';
 import { batchDialog, stagesDialog, logDialog, stageDialog, finishDialog, KINDS } from '../plants/forms.js';
@@ -39,8 +39,9 @@ export async function plantsTab(body, getProject, values, times) {
   let live = null; // redraws the live column
   let older = 0; // extra pages of the log that are open
 
-  const fresh = (c) => values[c.key] !== undefined && Date.now() - (times[c.key] || 0) < 60_000;
-  const sensors = () => Object.fromEntries(['ph', 'ec', 'water_temp'].flatMap((k) => {
+  const fresh = (c) => values[c.key] !== undefined && hubNow() - (times[c.key] || 0) < 60_000;
+  /** What can be copied into the log: simulated values must never end up there as a real water test. */
+  const sensors = () => getProject().sim ? {} : Object.fromEntries(['ph', 'ec', 'water_temp'].flatMap((k) => {
     const c = sensorFor(k, getProject().channelDefs);
     return c && fresh(c) ? [[k, values[c.key]]] : [];
   }));
@@ -272,6 +273,7 @@ export async function plantsTab(body, getProject, values, times) {
   if (!gone) await show();
   return {
     onValues: () => live?.(),
+    onSource: show, // the page names the source, and its readings came from the old one
     destroy() {
       gone = true;
       clearInterval(timer);

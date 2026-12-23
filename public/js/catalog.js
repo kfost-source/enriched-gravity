@@ -5,7 +5,7 @@ import { h, field, select } from './dom.js';
 export const TAGLINE = 'Open-source automation for easy-to-run, energy-efficient indoor hydroponic farms.';
 
 // Cost ranges are rough, hardware-only guides in USD so the owner can calibrate
-// ambition. They are deliberately wide: the budget field is what Claude designs to.
+// ambition. They are deliberately wide: the budget field is what the AI agent designs to.
 export const TIERS = [
   null,
   { name: 'Single control loop', short: 'One loop', low: 40, high: 120, time: 'A weekend', channels: '3–6', meters: [1, 1, 2, 1],
@@ -34,7 +34,7 @@ export const OPTIONS = {
   growMethod: ['Growing method', [['nft', 'NFT channels'], ['dwc', 'Deep water culture'], ['ebb_flow', 'Ebb and flow'], ['drip', 'Drip'], ['aeroponic', 'Aeroponic'], ['kratky', 'Kratky (passive)'], ['wicking', 'Wicking bed'], ['aquaponic', 'Aquaponic'], ['none', 'Not a grow system']]],
   power: ['Power', [['grid', 'Grid'], ['hybrid', 'Grid + solar'], ['solar_battery', 'Solar + battery (off-grid)'], ['battery_only', 'Battery only']]],
   water: ['Water source', [['mains', 'Mains'], ['rainwater', 'Rainwater'], ['well', 'Well'], ['hauled', 'Hauled / tank']]],
-  controller: ['Controller', [['esp32', 'ESP32'], ['raspberry_pi', 'Raspberry Pi'], ['pi_pico', 'Raspberry Pi Pico W'], ['arduino', 'Arduino'], ['undecided', 'Let Claude suggest']]],
+  controller: ['Controller', [['esp32', 'ESP32'], ['raspberry_pi', 'Raspberry Pi'], ['pi_pico', 'Raspberry Pi Pico W'], ['arduino', 'Arduino'], ['undecided', 'Let the AI suggest']]],
   connectivity: ['Connectivity', [['wifi', 'Wi-Fi'], ['ethernet', 'Ethernet'], ['lora', 'LoRa'], ['cellular', 'Cellular']]],
   skill: ['Your experience', [['beginner', 'New to this'], ['intermediate', 'Built a few things'], ['advanced', 'Experienced']]],
   units: ['Units', [['metric', 'Metric'], ['imperial', 'Imperial']]],
@@ -74,7 +74,7 @@ export const SPARKS = [
 
 const label = (key, value) => OPTIONS[key][1].find(([v]) => v === value)?.[1] || value;
 
-/** The prompt handed to Claude. Written from the owner's point of view, addressed to the agent. */
+/** The prompt handed to the AI agent. Written from the owner's point of view, addressed to the agent. */
 const lowerFirst = (x) => x.charAt(0).toLowerCase() + x.slice(1);
 
 export function composeBrief(d) {

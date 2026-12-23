@@ -39,7 +39,7 @@ export async function automationTab(body, getProject, values, onStopChange) {
     draw();
   }
   async function refresh() {
-    const next = await api.get(`${base}/automation`);
+    const next = await api.get(`${base}/automation`, { background: true });
     take(next);
   }
   /** Save a changed document. Throws, so that a dialog can show the reason. */

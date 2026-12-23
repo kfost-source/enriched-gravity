@@ -32,7 +32,7 @@ export function stopButton(id, onChange) {
   /** Ask the hub, for example when another browser pressed or released it. */
   async function refresh() {
     const mine = ++asked;
-    const a = await api.get(`/api/projects/${id}/automation`).catch(() => null);
+    const a = await api.get(`/api/projects/${id}/automation`, { background: true }).catch(() => null);
     if (!a || mine !== asked || a.stop === stopped) return;
     stopped = a.stop;
     draw();
