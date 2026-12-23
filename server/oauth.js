@@ -11,9 +11,10 @@ import { cfg } from './config.js';
 import { col, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
+import { dateOf, lived, mayClean } from './lived.js';
 import { AGENTS, agentForRedirects, appLabel, connectionLabel, isAgent, plainName } from './agents.js';
 
-const now = S.now;
+const now = S.now; // for dates to show. Whatever expires goes by lived()
 export const SCOPES = ['read', 'design', 'control'];
 const ACCESS_MS = 3_600_000;
 const REFRESH_MS = 60 * 86_400_000;
@@ -25,14 +26,14 @@ const FORGET_ENDED_MS = 90 * 86_400_000; // connected once, since revoked or exp
 
 let pairingUntil = 0;
 let pairingAgent = null; // the service the open window is for; null accepts any app
-const pairingOpen = () => pairingUntil > now();
+const pairingOpen = () => pairingUntil > lived();
 const reviewed = new Set(); // ids of unconnected apps the owner has opened the consent screen for
 const codes = new Map(); // sha256(code) -> grant, single use, 60 s
 
 /** RFC 8707: a client that names a resource must name this hub's MCP endpoint. */
 const forThisHub = (resource) => resource === undefined || resource === MCP_URL || resource === `${MCP_URL}/`;
 const agentOf = (client) => agentForRedirects(client.redirectUris);
-const connected = (clientId) => !!col.tokens.find((x) => x.clientId === clientId && x.resource === MCP_URL && x.refreshExpires > now());
+const connected = (clientId) => !!col.tokens.find((x) => x.clientId === clientId && x.resource === MCP_URL && x.refreshExpires > lived());
 
 /** Ends one connection: its tokens, and any approval its app has not used yet. */
 function endConnection(token) {
@@ -67,12 +68,12 @@ export function authenticateBearer(ctx) {
   const h = S.sha256(m[1]);
   const t = col.tokens.find((x) => x.hash === h);
   // Sign-in tokens are only good for the address they were granted for (it changes with EG_ORIGIN).
-  if (!t || (t.expires && t.expires < now()) || (t.kind === 'oauth' && t.resource !== MCP_URL)) {
+  if (!t || (t.expires && t.expires < lived()) || (t.kind === 'oauth' && t.resource !== MCP_URL)) {
     if (!S.rateLimit(`bearer-fail:${ctx.ip}`, 20, 15 * 60_000)) throw new HttpError(429, 'rate_limited');
     throw deny();
   }
   // The app has the newest tokens, so the ones before them can never be needed again.
-  if (t.retryHash || now() - (t.lastUsed || 0) > 60_000) {
+  if (t.retryHash || Math.abs(now() - (t.lastUsed || 0)) > 60_000) {
     delete t.retryHash;
     t.lastUsed = now();
     col.tokens.put(t.id, t);
@@ -134,8 +135,8 @@ function issue(token, previous = '', again = false) {
   const access = `egat_${S.rid(32)}`;
   const refresh = `egrt_${family}${S.rid(32)}`;
   const { prevRefreshHash, retryHash, renewed, ...rest } = token;
-  const next = { ...rest, familyHash: S.sha256(family), hash: S.sha256(access), refreshHash: S.sha256(refresh), expires: now() + ACCESS_MS, refreshExpires: now() + REFRESH_MS };
-  if (familyOf(previous) && !again) Object.assign(next, { retryHash: S.sha256(previous), renewed: now() });
+  const next = { ...rest, familyHash: S.sha256(family), hash: S.sha256(access), refreshHash: S.sha256(refresh), expires: lived() + ACCESS_MS, refreshExpires: lived() + REFRESH_MS };
+  if (familyOf(previous) && !again) Object.assign(next, { retryHash: S.sha256(previous), renewed: lived() });
   // Tokens from version 0.1.0 have no shared part: remember the ones still known.
   if (previous && !familyOf(previous)) next.spentRefreshHashes = [prevRefreshHash, token.refreshHash].filter(Boolean);
   col.tokens.put(token.id, next);
@@ -145,7 +146,7 @@ function issue(token, previous = '', again = false) {
 const tokenError = (error, description, status = 400) => ({ __status: status, body: { error, error_description: description } });
 
 setInterval(() => {
-  const t = now();
+  const t = lived();
   for (const [k, g] of codes) if (g.exp < t) codes.delete(k);
   for (const x of col.tokens.all()) {
     if (x.kind === 'oauth') {
@@ -153,8 +154,9 @@ setInterval(() => {
     } else if (x.expires && x.expires < t) col.tokens.del(x.id);
   }
   // Apps that never completed a sign-in are forgotten after a day, ended connections after 90.
-  for (const c of col.oauthClients.all()) {
-    const stale = c.granted ? t - (c.ended || t) > FORGET_ENDED_MS : t - c.created > FORGET_UNUSED_MS;
+  const today = now();
+  if (mayClean()) for (const c of col.oauthClients.all()) {
+    const stale = c.granted ? today - (c.ended || today) > FORGET_ENDED_MS : today - c.created > FORGET_UNUSED_MS;
     if (stale && !connected(c.id)) {
       col.oauthClients.del(c.id);
       reviewed.delete(c.id);
@@ -261,7 +263,7 @@ export function registerOAuth(route) {
     const scopes = cleanScopes(q.grant);
     if (!scopes.includes('read')) throw new HttpError(400, 'bad_scopes', 'A connection needs at least the read permission.');
     const code = S.rid(32);
-    codes.set(S.sha256(code), { clientId: client.id, resource: MCP_URL, redirectUri: q.redirect_uri, challenge: q.code_challenge, scopes, exp: now() + 60_000 });
+    codes.set(S.sha256(code), { clientId: client.id, resource: MCP_URL, redirectUri: q.redirect_uri, challenge: q.code_challenge, scopes, exp: lived() + 60_000 });
     back.searchParams.set('code', code);
     audit('owner', 'oauth_approved', `${back.host}: granted ${scopes.join(', ')} to ${appLabel(client)}`, ctx.ip);
     return { redirect: back.toString() };
@@ -276,7 +278,7 @@ export function registerOAuth(route) {
       const key = S.sha256(S.plain(b.code));
       const g = codes.get(key);
       codes.delete(key); // single use, whatever happens next
-      if (!g || g.exp < now()) return tokenError('invalid_grant', 'The authorization code is invalid or has expired.');
+      if (!g || g.exp < lived()) return tokenError('invalid_grant', 'The authorization code is invalid or has expired.');
       if (g.clientId !== b.client_id || g.redirectUri !== b.redirect_uri) return tokenError('invalid_grant', 'client_id or redirect_uri does not match.');
       const verifier = S.plain(b.code_verifier);
       if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || !S.safeEqual(crypto.createHash('sha256').update(verifier).digest('base64url'), g.challenge)) {
@@ -302,7 +304,7 @@ export function registerOAuth(route) {
       const reused = col.tokens.find((x) => x.kind === 'oauth' && x.refreshHash !== h && ((family && x.familyHash === family) || x.prevRefreshHash === h || x.spentRefreshHashes?.includes(h)));
       // The answer to the last renewal may have been lost. The same app may ask once more, shortly
       // after, while nobody has used what it was sent. That unused pair stops working.
-      if (reused && reused.retryHash === h && now() - reused.renewed >= 0 && now() - reused.renewed < RETRY_MS && b.client_id === reused.clientId && reused.resource === MCP_URL && forThisHub(b.resource)) {
+      if (reused && reused.retryHash === h && lived() - reused.renewed < RETRY_MS && b.client_id === reused.clientId && reused.resource === MCP_URL && forThisHub(b.resource)) {
         return { ...headers, ...transaction(() => {
           audit(`ai:${connectionLabel(reused)}`, 'oauth_refresh_retry', 'asked again for a renewal it had not used', ctx.ip);
           return issue(reused, sent, true);
@@ -317,7 +319,7 @@ export function registerOAuth(route) {
         return tokenError('invalid_grant', 'Refresh token reuse detected. Connect again.');
       }
       const token = col.tokens.find((x) => x.kind === 'oauth' && x.refreshHash === h);
-      if (!token || token.refreshExpires < now() || (b.client_id && b.client_id !== token.clientId)) return tokenError('invalid_grant', 'The refresh token is invalid or has expired.');
+      if (!token || token.refreshExpires < lived() || (b.client_id && b.client_id !== token.clientId)) return tokenError('invalid_grant', 'The refresh token is invalid or has expired.');
       if (!forThisHub(b.resource) || token.resource !== MCP_URL) return tokenError('invalid_target', 'The resource is not this hub.');
       return { ...headers, ...issue(token, sent) };
     }
@@ -328,21 +330,21 @@ export function registerOAuth(route) {
   route('GET', '/api/ai/connections', { auth: 'session' }, () => ({
     mcpUrl: MCP_URL,
     address: addressProblem(cfg.origin),
-    pairingUntil: pairingOpen() ? pairingUntil : 0,
+    pairingUntil: pairingOpen() ? dateOf(pairingUntil) : 0,
     pairingAgent: pairingOpen() ? pairingAgent : null,
     scopes: SCOPES,
     tokens: col.tokens
       .all()
       .sort((a, b) => b.created - a.created)
-      .map((t) => ({ id: t.id, name: t.name, label: connectionLabel(t), agent: t.agent || null, kind: t.kind, scopes: t.scopes, created: t.created, lastUsed: t.lastUsed || null, expires: t.kind === 'oauth' ? t.refreshExpires : t.expires || null })),
+      .map((t) => ({ id: t.id, name: t.name, label: connectionLabel(t), agent: t.agent || null, kind: t.kind, scopes: t.scopes, created: t.created, lastUsed: t.lastUsed || null, expires: t.kind === 'oauth' ? dateOf(t.refreshExpires) : t.expires ? dateOf(t.expires) : null })),
   }));
 
   route('POST', '/api/ai/pairing', { auth: 'sudo' }, (ctx) => {
     if (ctx.body.agent !== undefined && !isAgent(ctx.body.agent)) throw new HttpError(400, 'bad_agent', 'Unknown AI service.');
-    pairingUntil = ctx.body.open === false ? 0 : now() + 10 * 60_000;
+    pairingUntil = ctx.body.open === false ? 0 : lived() + 10 * 60_000;
     pairingAgent = pairingUntil && ctx.body.agent !== undefined ? ctx.body.agent : null;
     audit('owner', 'pairing_window', pairingUntil ? `opened for 10 minutes, for ${pairingAgent ? AGENTS[pairingAgent].name : 'any app'}` : 'closed', ctx.ip);
-    return { pairingUntil, pairingAgent };
+    return { pairingUntil: pairingUntil && dateOf(pairingUntil), pairingAgent };
   });
 
   route('POST', '/api/ai/tokens', { auth: 'sudo' }, (ctx) => {
@@ -360,7 +362,7 @@ export function registerOAuth(route) {
       hash: S.sha256(secret),
       created: now(),
       lastUsed: 0,
-      expires: Number.isFinite(days) && days > 0 ? now() + Math.min(days, 365) * 86_400_000 : null,
+      expires: Number.isFinite(days) && days > 0 ? lived() + Math.min(days, 365) * 86_400_000 : null,
     };
     transaction(() => {
       col.tokens.put(t.id, t);
