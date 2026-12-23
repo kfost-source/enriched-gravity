@@ -70,6 +70,7 @@ test('test mode opens signed in, on throwaway simulated data, and says so', asyn
     assert.equal((await send('POST', `/x/../api/projects/${id}/nodes`, { name: 'x' })).data.error, 'test_mode');
     assert.equal((await send('POST', '/api/node/v1/sync', {})).data.error, 'test_mode');
     assert.equal((await send('POST', '/api/ai/brainstorm', { messages: [] })).data.error, 'test_mode');
+    assert.equal((await send('POST', '/api/backups', {})).data.error, 'test_mode');
     assert.equal((await send('POST', '/api/auth/logout')).data.error, 'test_mode');
     // Addresses that two programs could read differently never reach the hub.
     for (const prefix of ['//y//x', '/.//x', '//x', `http://localhost:${tm.port}//x`, 'http://x', '/\\x', '/\\/x']) {

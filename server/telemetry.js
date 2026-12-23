@@ -381,7 +381,7 @@ export function registerTelemetry(route) {
 
   route('POST', '/api/projects/:id/commands', { auth: 'session' }, (ctx) => {
     const p = projectOf(ctx);
-    return queueCommand(p, String(ctx.body.channel || ''), ctx.body.value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source });
+    return queueCommand(p, S.plain(ctx.body.channel), ctx.body.value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source });
   });
 
   route('POST', '/api/projects/:id/nodes', { auth: 'sudo' }, (ctx) => {
@@ -479,9 +479,10 @@ export function registerTelemetry(route) {
         c.status = 'sent';
         c.sentAt ??= hubClock();
         c.nodes.add(node.id);
-        // The minimum may have changed since an "off" was given. The lower one is off for the controller as well.
+        // The minimum may have changed since an "off" was given. Of the values from the old one to the new
+        // one, send the one closest to 0: a higher one, or a negative one, could mean "run" to the controller.
         const def = project.channels.find((x) => x.key === c.channel);
-        const value = c.off ? Math.min(c.value, def.min) : c.value;
+        const value = c.off ? clamp(0, Math.min(c.value, def.min), Math.max(c.value, def.min)) : c.value;
         commandsOut.push({ id: c.id, channel: c.channel, value, issued: t - (hubClock() - c.created) });
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }

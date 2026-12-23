@@ -272,7 +272,8 @@ it, and it cannot be recovered**, so keep it somewhere safe, away from the hub.
 
 **In the app:** open Security, choose *Make a backup*, then *Download* it to another device. The hub keeps
 working meanwhile. To go back, choose *Restore* or *Restore from a file*. The hub checks the backup, and
-puts it in place when you stop the hub and start it again within an hour.
+puts it in place when you stop the hub and start it again within an hour. Each step asks for the current
+password of the hub you are using, not the one from the backup.
 
 **On the command line:** the hub may be running while you make a backup, but stop it before a restore.
 

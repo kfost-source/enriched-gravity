@@ -168,7 +168,7 @@ export function registerProjects(route) {
     const b = ctx.body;
     const name = S.cleanText(b.name, 80);
     if (!name) throw new HttpError(400, 'bad_name', 'Give the project a name.');
-    const tier = Number(b.tier);
+    const tier = Number(S.plain(b.tier));
     if (!Number.isInteger(tier) || tier < 1 || tier > 6) throw new HttpError(400, 'bad_tier');
     const starter = starterFor(tier);
     const p = {

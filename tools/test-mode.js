@@ -54,6 +54,7 @@ function refusal(method, pathname, body) {
     if (sim !== undefined && sim !== true) return 'Test mode is simulation only: live hardware cannot be switched on.';
   }
   if (pathname === '/api/ai/brainstorm') return 'Brainstorming is off in test mode because it can cost money.';
+  if (method === 'POST' && /^\/api\/backups(\/|$)/.test(pathname)) return 'Backups are off in test mode: they need the password, and its made-up owner has none you could know.';
   // Its one made-up sign-in could not be replaced: nobody knows the password.
   if (pathname === '/api/auth/logout' || (method === 'DELETE' && /^\/api\/(sessions|devices)\//.test(pathname)) || /^\/api\/devices\/[^/]+\/revoke$/.test(pathname)) return 'Test mode is always signed in. Close it with Ctrl+C in its window.';
   return null;
