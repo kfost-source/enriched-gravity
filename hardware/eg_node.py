@@ -122,11 +122,16 @@ def fail_safe():
 # Protocol (see hardware/README.md). You should not need to edit below here.
 # --------------------------------------------------------------------------- #
 
+AGENT = "enriched-gravity-node/1"  # some web hosts turn away Python's own name
+
+
 class NodeError(Exception):
     pass
 
 
 class Node:
+    extra = None  # home.py: something that adds to each message, and sees each signed reply
+
     def __init__(self, url, node_id, key, timeout=10):
         parsed = urlparse(url)
         local = parsed.hostname in ("localhost", "127.0.0.1", "::1")
@@ -160,11 +165,14 @@ class Node:
             message["refusedLimits"] = refused
         if describe:
             message["describe"] = True  # ask the hub for the project's channel list
+        if self.extra:
+            message.update(self.extra.outgoing())
         body = json.dumps(message, separators=(",", ":")).encode()
         ts = str(int(time.time() * 1000) + self.clock_offset_ms)
         nonce = secrets.token_urlsafe(12)
         request = urllib.request.Request(self.endpoint, data=body, method="POST", headers={
             "Content-Type": "application/json",
+            "User-Agent": AGENT,
             "X-EG-Node": self.node_id,
             "X-EG-Timestamp": ts,
             "X-EG-Nonce": nonce,
@@ -191,12 +199,14 @@ class Node:
             raise NodeError(f"hub refused the request: HTTP {status} {data.get('error', '')}".strip())
         if not signed:
             raise NodeError("reply signature mismatch: ignoring the reply")
+        if self.extra:
+            self.extra.incoming(data)
         return data
 
 
 def load_env(path):
     mode = os.stat(path).st_mode
-    if mode & (stat.S_IRGRP | stat.S_IROTH):
+    if os.name == "posix" and mode & (stat.S_IRGRP | stat.S_IROTH):
         log(f"[warning] {path} is readable by other users. Run: chmod 600 {path}")
     with open(path, encoding="utf-8") as fh:
         for line in fh:

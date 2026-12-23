@@ -184,6 +184,20 @@ def longest_run(answer):
     return int(answer)
 
 
+def server_from(answer):
+    """The MQTT settings for an address that was typed."""
+    host, colon, port = answer.rpartition(":")
+    if not colon or ":" in host.strip("[]") and host[:1] != "[":
+        host, port = answer, ""
+    if port and not port.isdigit():
+        raise ValueError("An address such as 192.168.1.10 or 192.168.1.10:1883.")
+    server = {"host": host.strip("[]")}
+    if port:
+        server["port"] = int(port)
+    check_settings(server)
+    return server
+
+
 def key_for(label, taken):
     """A channel key or an id from a label: "Kitchen Temperature" is kitchen_temperature."""
     key = "_".join("".join(c if c in "abcdefghijklmnopqrstuvwxyz0123456789" else " " for c in label.lower()).split())[:34].strip("_")
@@ -197,12 +211,10 @@ def key_for(label, taken):
 def command_find(args):
     if os.path.lexists(args.out):
         raise DeviceError("%s is already there. Choose another name with --out" % args.out)
-    host, colon, port = args.server.rpartition(":")
-    if not colon or "]" in port or ":" in host.strip("[]") and host[:1] != "[":
-        host, port = args.server, ""
-    server = {"host": host.strip("[]")}
-    if port:
-        server["port"] = int(port) if port.isdigit() else -1
+    try:
+        server = server_from(args.server)
+    except ValueError as e:
+        raise DeviceError(str(e))
     for key, value in (("tls", args.tls), ("username", args.user), ("password_file", args.password_file)):
         if value:
             server[key] = value
@@ -303,16 +315,16 @@ def command_approve(args):
     return 0
 
 
-def command_run(args):
-    approved_raw = read_file(approval_path(args.config))
-    items, io = load(read_file(args.config), approved_raw,
-                     lambda name, file: read_files(folder_of(args.drivers, name), file)[0], local_modules(args.drivers))
-    if args.fake:
+def connect(config, drivers, fake=False, server=None):
+    """The approved devices in this file, ready to use. `server` is a connection to its MQTT server, if there is one already."""
+    approved_raw, folder = read_file(approval_path(config)), os.path.dirname(os.path.abspath(config))
+    items, io = load(read_file(config), approved_raw, lambda name, file: read_files(folder_of(drivers, name), file)[0], local_modules(drivers))
+    if fake:
         hardware, sources = FakeIO(real_time=True), {}
         fakes = parse(approved_raw, "approved.json").get("fakes")
         for item in items:  # all of them are checked before any of them runs
             name = item["declaration"]["name"]
-            sources[name] = read_files(folder_of(args.drivers, name), "fake.py")[0]
+            sources[name] = read_files(folder_of(drivers, name), "fake.py")[0]
             if not isinstance(fakes, dict) or fakes.get(name) != fingerprint(sources[name]):
                 raise DeviceError("%s/fake.py is not approved, or has changed since: approve again" % name)
         for item in items:
@@ -323,14 +335,15 @@ def command_run(args):
         check_server(io)
         uses = {name for item in items for name in item["declaration"]["uses"]}
         try:
-            server = Mqtt(io["mqtt"], os.path.dirname(os.path.abspath(args.config))) if "mqtt" in uses and "mqtt" in io else None
+            if not server and "mqtt" in uses and "mqtt" in io:
+                server = Mqtt(io["mqtt"], folder)
             hardware = LinuxIO(**dict(io, mqtt=server)) if uses - {"mqtt"} else NetworkIO(server)
             if server:
                 server.wait(5)  # or the first look at every device would fail
         except (OSError, ValueError) as e:
             raise DeviceError(str(e))
     devices = ThreadedDevices(items, hardware, eg_node.CommandRefused, io)
-    if not args.fake and "mqtt" in uses:
+    if not fake and "mqtt" in uses:
         for device in devices.devices:  # so that what the server has kept is here before the first look
             if not device.outputs:
                 try:
@@ -338,6 +351,11 @@ def command_run(args):
                 except (OSError, ValueError, DeviceError):
                     pass  # reading it will say why
         time.sleep(0.5)
+    return devices
+
+
+def command_run(args):
+    devices = connect(args.config, args.drivers, args.fake)
     # The controller program does the rest: the signed link, run times, faults and a safe stop.
     eg_node.read_sensors, eg_node.apply_command, eg_node.fail_safe = devices.read, devices.apply, devices.safe
     eg_node.LIMITS.clear()

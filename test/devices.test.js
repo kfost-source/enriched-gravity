@@ -26,19 +26,22 @@ test('MQTT: the connection, and finding devices (simulated)', { skip }, (t) => {
 });
 
 test('devices found over MQTT report to the hub and obey it (pretend MQTT server)', { skip }, async (t) => {
-  const home = spawn(python, [path.join(import.meta.dirname, 'support', 'mqtt_home.py')], { windowsHide: true });
-  t.after(() => home.kill());
-  let said = '';
-  home.stdout.on('data', (c) => (said += c));
-  for (let i = 0; i < 200 && !said.includes('\n'); i++) await new Promise((r) => setTimeout(r, 50));
-  const find = (config, env) => {
-    const found = spawnSync(python, [program, 'find', `127.0.0.1:${parseInt(said, 10)}`, '--seconds', '1', '--out', config], { input: 'all\nnone\n', encoding: 'utf8', env, timeout: 30_000 });
-    assert.equal(found.status, 0, found.stderr);
-    assert.match(found.stdout, /Water temp \(°C\)[^]*SWITCH {2}Refill/);
-  };
-  const log = await obeys(t, (config) => [program, 'run', config, '--interval', '0.5'], /connected to 127/, true, find);
+  const { port, said } = await pretendHome(t);
+  const log = await obeys(t, (config) => [program, 'run', config, '--interval', '0.5'], /connected to 127/, true, findAll(port));
   assert.doesNotMatch(log, /sensor fault/);
-  assert.match(said, /refill\/set OFF[^]*refill\/set ON[^]*refill\/set OFF/);
+  assert.match(said(), /refill\/set OFF[^]*refill\/set ON[^]*refill\/set OFF/);
+});
+
+test('the program at home reports to the hub and obeys it (pretend MQTT server)', { skip }, async (t) => {
+  const { port, said } = await pretendHome(t);
+  const setUp = (config, env) => {
+    findAll(port)(config, env);
+    const folder = path.dirname(config);
+    fs.writeFileSync(path.join(folder, 'node.env'), `EG_URL=${env.EG_URL}\nEG_NODE_ID=${env.EG_NODE_ID}\nEG_NODE_KEY=${env.EG_NODE_KEY}\n`, { mode: 0o600 });
+    fs.writeFileSync(path.join(folder, 'home.json'), JSON.stringify({ mqtt: { host: '127.0.0.1', port }, share: true }));
+  };
+  await obeys(t, (config) => [path.join(path.dirname(program), 'home.py'), '--folder', path.dirname(config), '--interval', '0.5'], /Running/, true, setUp);
+  assert.match(said(), /refill\/set OFF[^]*refill\/set ON[^]*refill\/set OFF/);
 });
 
 test('MicroPython client: signed link, limits and safe state (ordinary Python, pretend board)', { skip }, (t) => {
@@ -51,6 +54,21 @@ test('approved drivers report to the hub and obey it (simulated)', { skip }, (t)
 
 test('the MicroPython client talks to a real hub (ordinary Python, pretend parts)', { skip }, (t) =>
   obeys(t, () => [path.join(import.meta.dirname, 'support', 'board_run.py')], /signed link/));
+
+async function pretendHome(t) {
+  const home = spawn(python, [path.join(import.meta.dirname, 'support', 'mqtt_home.py')], { windowsHide: true });
+  t.after(() => home.kill());
+  let said = '';
+  home.stdout.on('data', (c) => (said += c));
+  for (let i = 0; i < 200 && !said.includes('\n'); i++) await new Promise((r) => setTimeout(r, 50));
+  return { port: parseInt(said, 10), said: () => said };
+}
+
+const findAll = (port) => (config, env) => {
+  const found = spawnSync(python, [program, 'find', `127.0.0.1:${port}`, '--seconds', '1', '--out', config], { input: 'all\nnone\n', encoding: 'utf8', env, timeout: 30_000 });
+  assert.equal(found.status, 0, found.stderr);
+  assert.match(found.stdout, /Water temp \(°C\)[^]*SWITCH {2}Refill/);
+};
 
 async function obeys(t, command, words, keepsLimits = false, find = null) {
   const { hub, owner } = await Hub.claimed(t);

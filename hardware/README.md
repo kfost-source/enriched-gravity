@@ -5,7 +5,7 @@ one project. It reads sensors, drives actuators, and talks to the hub with a sin
 repeated every few seconds. This folder holds the reference client and the protocol, which is
 small on purpose so it can be ported to any microcontroller.
 
-For common sensors and relays you need no code of your own: see [DEVICES.md](DEVICES.md). For an ESP32
+For common sensors and relays, and for devices on your network, you need no code of your own: see [DEVICES.md](DEVICES.md). For an ESP32
 or Pico W, see [micropython/README.md](micropython/README.md).
 
 ## Using the reference client
@@ -116,7 +116,7 @@ the hub with `"describe": true`, below).
 
 ## The protocol (v1)
 
-One endpoint, always called by the node:
+One endpoint, always called by the node (and one more for [pairing](#pairing-and-found-sensors)):
 
 ```
 POST {hub}/api/node/v1/sync
@@ -189,6 +189,20 @@ hex( HMAC-SHA256( node_key, "v1:reply:" + request_nonce + ":" + hex(SHA-256(repl
 
 Because it covers your nonce, an old reply cannot be replayed to you, and a server without your
 key cannot command your hardware.
+
+### Pairing and found sensors
+
+`home.py` uses two additions. A node that doesn't need them leaves them out.
+
+**Pairing**, once: `POST {hub}/api/node/v1/pair` with `{"code": "…", "name": "Living room"}` over HTTPS. The code is from the Hardware tab. The reply is
+`{"node": "n_…", "key": "…", "url": "…"}`. Keep using the address that the owner typed; `url` is only for display. Don't follow a redirect.
+
+**Found sensors**, in the signed sync:
+
+- `found` in the request: `[{"name": "kitchen/temperature", "label": "Kitchen temperature", "unit": "°C", "type": "number"}]`, sensors only, `type` is `number` or
+  `boolean`, at most 200, names up to 120 characters. Send it when the list has changed, or after a reply with `"find": true`.
+- `picked` in the reply: the names that the owner has added in the app. Ignore a name that you did not offer.
+- `readings` in the request: `{"kitchen/temperature": 21.5}`, for picked names only. Leave out a reading that is too old or whose device is gone.
 
 **Errors**
 

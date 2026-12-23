@@ -69,6 +69,37 @@ class Source:
         return as_text(self.get()[0])
 
 
+class Reading:
+    """A value that counts only while the device says that it is there, or while it is recent.
+    `online` is up to two rules, `stale_after` a number of seconds or 0."""
+
+    def __init__(self, topics, where, online, stale_after):
+        online = [rule for rule in online if rule]
+        if not online and not stale_after:
+            raise ValueError("fill in \"online\" or \"stale_after\", or an old reading could pass for a new one")
+        self.source, self.stale_after = Source(topics, where), stale_after
+        self.checks = [topics.online(rule) for rule in online]
+
+    def get(self):
+        for check in self.checks:
+            check()
+        value, age, kept = self.source.get()
+        if kept and not self.checks:
+            raise OSError("only an old message so far, and nobody knows how old")
+        if self.stale_after and age > self.stale_after:
+            raise OSError("no new message for %d seconds" % age)
+        return value
+
+    def number(self):
+        return as_number(self.get())
+
+    def one_of(self, on, off):
+        word = as_text(self.get())
+        if word not in (on, off):
+            raise ValueError("the message says neither on nor off")
+        return word == on
+
+
 class Topics:
     """What drivers see. `claim` makes sure that no two devices share a command topic."""
 
@@ -88,6 +119,9 @@ class Topics:
     def source(self, where):
         return Source(self, where)
 
+    def reading(self, where, online, stale_after):
+        return Reading(self, where, online, stale_after)
+
     def online(self, rule):
         """A check from TOPIC#PATH=VALUE. It raises an error unless the topic says that the device is there."""
         where, equals, wanted = rule.rpartition("=")
@@ -105,7 +139,8 @@ class Claimed:
     """The topics for one device."""
 
     def __init__(self, topics, claim):
-        self.source, self.online, self._topics, self._claim = topics.source, topics.online, topics, claim
+        self.source, self.reading, self.online = topics.source, topics.reading, topics.online
+        self._topics, self._claim = topics, claim
 
     def publish(self, topic, payload):
         self._claim(topic_ok(topic))

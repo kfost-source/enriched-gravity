@@ -10,7 +10,8 @@ import re
 
 from eg_devices import clean, fits
 
-TOPICS = ("homeassistant/#", "tasmota/discovery/#")
+PLACES = ("homeassistant/", "tasmota/discovery/")
+TOPICS = tuple(place + "#" for place in PLACES)
 MOST = 2000  # descriptions
 SHORT = {"stat_t": "state_topic", "cmd_t": "command_topic", "val_tpl": "value_template", "avty": "availability", "avty_t": "availability_topic",
          "avty_tpl": "availability_template", "pl_avail": "payload_available", "pl_not_avail": "payload_not_available", "pl_on": "payload_on", "pl_off": "payload_off",
@@ -119,11 +120,14 @@ class Finder:
         self.heard = {}
 
     def feed(self, topic, payload):
-        """One message. An empty one means that the device was removed."""
+        """One message. An empty one means that the device was removed. Returns whether it was a description."""
+        if not topic.startswith(PLACES):
+            return False
         if not payload:
             self.heard.pop(topic, None)
         elif topic in self.heard or len(self.heard) < MOST:
             self.heard[topic] = payload
+        return True
 
     def results(self):
         """Everything found: what can be used first, each name once."""

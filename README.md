@@ -208,13 +208,14 @@ seconds, carrying readings up and bringing commands back.
    python3 hardware/eg_node.py --env node.env --simulate
    ```
 
-3. For common sensors and relays, use a ready driver: see [hardware/DEVICES.md](hardware/DEVICES.md).
+3. For common sensors and relays, use a ready driver: see [hardware/DEVICES.md](hardware/DEVICES.md). For Zigbee2MQTT, ESPHome, Tasmota
+   and other devices with MQTT, `python3 hardware/devices.py find ADDRESS` [finds them](hardware/DEVICES.md#devices-on-your-network).
    For anything else, write a driver, or fill in `read_sensors()`, `apply_command()`, `fail_safe()` and `LIMITS` in
    [hardware/eg_node.py](hardware/eg_node.py) for your wiring, then run it without `--simulate`.
 4. Switch the project to **Live hardware**.
 
 For an ESP32 or Pico W there is a [MicroPython client](hardware/micropython/README.md). It and the
-drivers have only been tested with fake devices so far. The protocol is small enough to port to
+drivers, also those for MQTT, have only been tested with fake devices so far. The protocol is small enough to port to
 anything else: see [hardware/README.md](hardware/README.md).
 
 ## Going online

@@ -65,7 +65,8 @@ def packet(kind, body):
 
 
 class Mqtt(Topics):
-    """One connection for all devices, looked after by a thread of its own."""
+    """One connection for all devices, looked after by a thread of its own. `watch(topic, payload)` sees every
+    message first, and returns True for those that nobody else needs."""
 
     def __init__(self, settings, folder=".", log=print, watch=None):
         super().__init__(lambda: int(time.monotonic() * 1000))
@@ -250,7 +251,5 @@ class Mqtt(Topics):
                 if len(body) < skip:
                     raise OSError("the MQTT server sent nonsense")
                 topic, payload = body[2:2 + size].decode("utf-8", "replace"), body[skip:]
-                if self.watch:
-                    self.watch(topic, payload)
-                else:
+                if not (self.watch and self.watch(topic, payload)):
                     self.deliver(topic, payload, bool(kind & 1))

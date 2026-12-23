@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The program at home: it connects your devices to a hub that runs somewhere else.
+
+    python3 hardware/home.py https://YOUR-HUB CODE     # the first time; the code is on the Hardware tab
+    python3 hardware/home.py                           # from then on
+
+It only connects outward, so nothing has to be opened in your router. It finds sensors through your
+MQTT server and, if you agree, tells the hub their names. You then add the ones you want in the app, and
+only their readings are sent. The hub cannot add an output: switches need devices.json and your approval on
+this computer. See DEVICES.md, "The program at home".
+"""
+import argparse
+import getpass
+import json
+import os
+import re
+import socket
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import devices as approved  # noqa: E402
+import eg_node  # noqa: E402
+from eg_devices import DeviceError, clean  # noqa: E402
+from eg_find import TOPICS, Finder  # noqa: E402
+from eg_mqtt import Mqtt, check_settings  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MOST_FOUND = 200           # sensors offered to the hub
+FOUND_BYTES = 20 * 1024    # a whole message may have 32 KiB
+AGAIN_SECONDS = 10         # before an unanswered list is sent again
+LOOK_SECONDS = 5           # between looks at what devices say about themselves
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The code goes to the address that was typed and nowhere else."""
+
+    def redirect_request(self, *args):
+        return None
+
+
+def write_private(path, text):
+    """In one step, and readable by this user only (on Windows, as private as its folder)."""
+    fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with open(fd, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(path + ".new", path)
+
+
+def pair(url, code, name):
+    """Swap the one-time code for this program's own key. Returns the text of node.env."""
+    url = url.rstrip("/")
+    if not re.fullmatch(r"https?://[!-~]+", url):
+        raise DeviceError("the hub's address must begin with https://")
+    node = eg_node.Node(url, "-", "-")  # refuses plain http, except on this computer
+    opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=node.tls or eg_node.ssl.create_default_context()))
+    request = urllib.request.Request(url + "/api/node/v1/pair", data=json.dumps({"code": code, "name": name}).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "User-Agent": eg_node.AGENT})
+    try:
+        with opener.open(request, timeout=20) as response:
+            reply = json.loads(response.read(65536))
+    except urllib.error.HTTPError as e:
+        e.close()
+        if e.code in (301, 302, 303, 307, 308):
+            raise DeviceError("the hub is at another address. Copy the line from the Hardware tab again")
+        if e.code == 429:
+            raise DeviceError("too many wrong codes were tried. Wait a few minutes")
+        raise DeviceError("the hub did not accept the code (HTTP %d). A code works once, for 10 minutes: make a new one on the Hardware tab" % e.code)
+    except (OSError, ValueError) as e:
+        raise DeviceError("cannot reach the hub: %s" % e)
+    values = [reply.get(k) if isinstance(reply, dict) else None for k in ("node", "key")]
+    if not all(isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", v) for v in values):
+        raise DeviceError("the hub's answer is not in order")
+    return "EG_URL=%s\nEG_NODE_ID=%s\nEG_NODE_KEY=%s\n" % (url, *values)
+
+
+class Home:
+    """Offers the sensors that were found, and reads the ones that the owner has added in the app."""
+
+    def __init__(self, share, log=eg_node.log):
+        self.share, self.log = share, log
+        self.finder, self.mqtt, self.lock = Finder(), None, threading.Lock()
+        self.offered, self.confirmed, self.sent, self.sent_at = {}, None, None, 0
+        self.looked, self.picked, self.readings, self.left_out = 0, [], {}, 0
+
+    def feed(self, topic, payload):
+        with self.lock:
+            return self.finder.feed(topic, payload)
+
+    def look(self):
+        """What can be offered now, by name."""
+        with self.lock:
+            found = self.finder.results()
+        good = [f for f in found if "problem" not in f and not f["output"] and len(f["name"]) <= 120]
+        offered, size = {}, 0
+        for f in good:
+            size += len(json.dumps(self.public(f))) + 2
+            if len(offered) == MOST_FOUND or size > FOUND_BYTES:
+                break
+            offered[f["name"]] = f
+        if len(good) - len(offered) > self.left_out:
+            self.left_out = len(good) - len(offered)
+            self.log("[home] %d more sensors were found than fit in the list for the hub. The others can be used through devices.json" % self.left_out)
+        # A reading is made anew if the device now describes it in another way.
+        self.readings = {name: r for name, r in self.readings.items() if offered.get(name) == self.offered.get(name) and name in offered}
+        self.offered = offered
+
+    @staticmethod
+    def public(f):
+        return {k: f[k] for k in ("name", "label", "unit", "type")}
+
+    def value(self, name):
+        f = self.offered[name]
+        s = f["settings"]
+        if name not in self.readings:
+            self.readings[name] = self.mqtt.reading(s["value"], [s.get("online"), s.get("online_too")], s["stale_after"])
+        reading = self.readings[name]
+        return reading.number() if f["type"] == "number" else reading.one_of(s["on"], s["off"])
+
+    # -- called by eg_node.Node for each message and each signed reply ------- #
+
+    def outgoing(self):
+        if not self.share or not self.mqtt:
+            return {}
+        now = time.monotonic()
+        if not self.looked or now - self.looked >= LOOK_SECONDS:
+            self.looked = now
+            self.look()
+        out, readings = {}, {}
+        listed = [self.public(f) for f in self.offered.values()]
+        # An unanswered list waits, so that one that the hub refuses cannot keep the connection down.
+        if listed != self.confirmed and (self.sent is None or now - self.sent_at >= AGAIN_SECONDS):
+            self.sent, self.sent_at = listed, now
+            out["found"] = listed
+        for name in self.picked:
+            if name in self.offered:
+                try:
+                    readings[name] = self.value(name)
+                except (OSError, ValueError):
+                    pass  # left out, so the hub shows it as not reporting
+        if readings:
+            out["readings"] = readings
+        return out
+
+    def incoming(self, reply):
+        if not self.share:
+            return
+        if self.sent is not None:
+            self.confirmed, self.sent = self.sent, None
+        if reply.get("find") is True:
+            self.confirmed = None
+        picked = reply.get("picked")
+        if isinstance(picked, list):
+            picked = [name for name in picked[:MOST_FOUND] if isinstance(name, str) and len(name) <= 120]
+            new = [name for name in picked if name not in self.picked]
+            self.picked = picked
+            if new:
+                self.log("[home] now sending: %s" % ", ".join(clean(name) for name in new))
+
+
+def ask(question, check=lambda answer: answer):
+    return approved.ask(question, check)
+
+
+def yes_or_no(answer):
+    if answer.lower() not in ("yes", "y", "no", "n"):
+        raise ValueError("Please type yes or no.")
+    return answer.lower() in ("yes", "y")
+
+
+def reach(server, folder, log):
+    client = Mqtt(server, folder, log)
+    good, problem = client.wait(8), client.problem
+    client.close()
+    return good, problem
+
+
+def set_up_mqtt(folder):
+    """Ask for the MQTT server until it answers. None if there is none."""
+    while True:
+        answer = ask("\nAddress of your MQTT server, such as 192.168.1.10 (empty if you have none): ")
+        if not answer:
+            return None
+        try:
+            server = approved.server_from(answer)
+            good, problem = reach(server, folder, lambda line: None)
+            if not good and ("password" in problem or "not allowed" in problem):
+                server["username"] = ask("User name for the MQTT server: ")
+                write_private(os.path.join(folder, "mqtt-password.txt"), getpass.getpass("Password (it is not shown): ") + "\n")
+                server["password_file"] = "mqtt-password.txt"
+                good, problem = reach(server, folder, lambda line: None)
+        except (OSError, ValueError) as e:
+            good, problem = False, str(e)
+        if good:
+            return server
+        print("  That did not work: %s" % problem)
+
+
+def set_up(folder):
+    """The questions of the first start. Returns what is kept in home.json."""
+    server, share = set_up_mqtt(folder), False
+    if server:
+        finder = Finder()
+        client = Mqtt(server, folder, print, finder.feed)
+        for topic in TOPICS:
+            client.subscribe(topic)
+        print("Looking for devices ...", flush=True)
+        client.wait(8)
+        time.sleep(6)
+        client.close()
+        found = finder.results()
+        sensors = [f for f in found if "problem" not in f and not f["output"]]
+        switches = [f for f in found if "problem" not in f and f["output"]]
+        for f in sensors:
+            print("  %s%s" % (f["label"], " (%s)" % f["unit"] if f["unit"] else ""))
+        for f in found:
+            if "problem" in f:
+                print("  not usable: %s: %s" % (f["label"], f["problem"]))
+        if not sensors:
+            print("No sensors found yet. They are added when they appear.")
+        print("\nThe hub needs these names, so that you can choose in the app. No reading is sent before you add it there.")
+        share = ask("Send the names of the sensors found, now and later, to your hub? (yes or no): ", yes_or_no)
+        if switches:
+            print("\n%d switches were found too. For safety, those are approved on this computer: see DEVICES.md, \"The program at home\"." % len(switches))
+    return {"mqtt": server, "share": share}
+
+
+def read_settings(path):
+    with open(path, encoding="utf-8") as fh:
+        settings = json.load(fh)
+    if not isinstance(settings, dict) or not isinstance(settings.get("share"), bool):
+        raise ValueError("home.json is not in order. Delete it to answer the questions again")
+    if settings.get("mqtt") is not None:
+        check_settings(settings["mqtt"])
+    return settings
+
+
+def start(args):
+    folder = os.path.abspath(args.folder)
+    env, kept, listed = (os.path.join(folder, name) for name in ("node.env", "home.json", "devices.json"))
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    if args.hub:
+        if not args.code:
+            raise DeviceError("the code is missing. Copy the whole line from the Hardware tab")
+        if os.path.lexists(env):
+            raise DeviceError("this computer is connected already (%s). Start it without the address and the code, or choose another --folder" % env)
+        write_private(env, pair(args.hub, args.code, args.name[:60]))
+        print("Connected to your hub. The key is in %s" % env)
+    if not os.path.exists(env):
+        raise DeviceError("not connected to a hub yet. Copy the line from the Hardware tab of your project")
+    if not os.path.exists(kept):
+        write_private(kept, json.dumps(set_up(folder), indent=2) + "\n")
+    settings = read_settings(kept)
+
+    home = Home(settings["share"])
+    if settings.get("mqtt"):
+        home.mqtt = Mqtt(settings["mqtt"], folder, eg_node.log, home.feed)
+        if home.share:
+            for topic in TOPICS:
+                home.mqtt.subscribe(topic)
+    eg_node.LIMITS.clear()
+    if os.path.exists(listed):
+        found = approved.connect(listed, os.path.join(HERE, "drivers"))
+        eg_node.read_sensors, eg_node.apply_command, eg_node.fail_safe = found.read, found.apply, found.safe
+        eg_node.LIMITS.update(found.limits())
+    else:
+        eg_node.read_sensors, eg_node.apply_command, eg_node.fail_safe = dict, no_output, lambda: None
+    eg_node.Node.extra = home
+    print("Running. Leave this window open; Ctrl+C stops it.", flush=True)
+    sys.argv = [sys.argv[0], "--env", env, "--interval", str(args.interval)]
+    return eg_node.main()
+
+
+def no_output(channel, value):
+    raise eg_node.CommandRefused("this computer has no outputs")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Connects the devices at home to your hub")
+    ap.add_argument("hub", nargs="?", help="the hub's address, the first time only")
+    ap.add_argument("code", nargs="?", help="the one-time code from the Hardware tab, the first time only")
+    ap.add_argument("--name", default=clean(socket.gethostname()) or "Home", help="how the hub calls this computer (default: its own name)")
+    ap.add_argument("--folder", default=os.path.join(os.path.expanduser("~"), "enriched-gravity-home"), help="where the key and the settings are kept (default: enriched-gravity-home in your user folder)")
+    ap.add_argument("--interval", type=float, default=2.0, help="seconds between messages to the hub (default 2)")
+    args = ap.parse_args()
+    try:
+        return start(args)
+    except (DeviceError, eg_node.NodeError, OSError, ValueError) as e:
+        sys.exit("Cannot start: %s" % e)
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

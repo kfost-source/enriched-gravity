@@ -25,6 +25,7 @@ a device nor an AI agent can add a driver: only somebody who can edit files on t
 ## Use a device
 
 ```bash
+python3 hardware/devices.py find 192.168.1.10          # devices on your network, see below
 python3 hardware/devices.py list                       # the drivers in hardware/drivers
 python3 hardware/devices.py test relay                 # the compatibility test, on a fake device
 python3 hardware/devices.py approve devices.json       # shows everything, then asks you
@@ -55,7 +56,7 @@ python3 hardware/devices.py run devices.json --env node.env          # real hub,
 | `settings` | Values for the settings its declaration lists. |
 | `channels` | Which project channel each point feeds: `"point": "channel_key"`. Points you leave out are not connected. |
 | `limits` | For each connected output, `maxOnSec`: the longest it may stay away from its safe state. It is required, so that you decide; `null` means no limit. `restSec` (normally 60) is how long it must then be safe, without a break, before that time starts over. `minOffSec` is the shortest pause after any stop. A restart counts as a stop with the time used up. A number output also takes a narrower `min` and `max`. |
-| `io` (top level, optional) | `gpiochip` and `i2c_bus` on Linux; `scl`, `sda` and `onewire_pin` on a microcontroller. |
+| `io` (top level, optional) | `mqtt` on a computer (see [below](#devices-on-your-network)); `gpiochip` and `i2c_bus` on Linux; `scl`, `sda` and `onewire_pin` on a microcontroller. |
 
 ### Approval
 
@@ -70,6 +71,70 @@ not need, which catches mistakes and makes surprises visible, but it cannot stop
 written to hide. Read `driver.py` before you approve it. Run the controller as a user with no other rights,
 and approve as that same user: nobody else can read `approved.json`.
 `test` runs `driver.py` and `fake.py` without asking for an approval, so read both before you test a driver from somebody else.
+
+## The program at home
+
+For a hub that runs somewhere else, such as on a web server. It needs a computer at home that is always on (a Raspberry Pi will do),
+with Python 3.8 or newer and this project's folder.
+
+```bash
+python3 hardware/home.py https://YOUR-HUB CODE     # Windows: py hardware\home.py https://YOUR-HUB CODE
+python3 hardware/home.py                           # from then on
+```
+
+The hub shows the first line with its own address and a one-time code. The program then:
+
+1. swaps the code for a key of its own, and keeps it in `enriched-gravity-home` in your user folder;
+2. asks for your MQTT server and looks for devices there;
+3. asks whether the hub may know the names of the sensors. After a yes, the names go to the hub, also those found later;
+4. sends the readings of the sensors that you add in the app, and of no others.
+
+It only connects outward, so your router needs no open port. To answer the questions again, delete `home.json` in that folder.
+
+**Switches** need your approval on this computer. The hub can't add one. Write `devices.json` into the same folder, approve it, and start
+the program again:
+
+```bash
+python3 hardware/devices.py find 192.168.1.10 --out ~/enriched-gravity-home/devices.json
+python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json
+```
+
+If your MQTT server needs a password, add `--user NAME --password-file mqtt-password.txt`. The file is in the same folder.
+
+## Devices on your network
+
+Many devices can talk to an MQTT server, such as [Mosquitto](https://mosquitto.org/). `devices.py find` listens there for a few seconds, lists
+what it found, and writes `devices.json` for what you choose. It is a list to check, not an approval.
+
+| What you have | What it needs |
+|---|---|
+| Zigbee2MQTT | Its Home Assistant integration switched on (`homeassistant: enabled: true`), and better also `availability` |
+| ESPHome | The `mqtt:` part in the device's file |
+| Tasmota | MQTT set up on the device. Its own way of describing itself is on by default |
+| Anything else that describes itself for Home Assistant | Nothing more, if it uses simple descriptions |
+| Any other device that uses MQTT | Fill in the drivers `mqtt_sensor`, `mqtt_contact` and `mqtt_switch` by hand. This works for Shelly, for example |
+
+What `find` can't use, it lists with the reason. It knows sensors, on/off sensors and switches, not yet lights, heating or covers.
+All of this was tested with a pretend MQTT server and pretend devices only.
+
+The connection is part of `devices.json`:
+
+```json
+"io": { "mqtt": { "host": "192.168.1.10", "username": "hub", "password_file": "mqtt-password.txt" } }
+```
+
+`port` is normally 1883, or 8883 with `"tls": true`. `ca_file` names a certificate of your own. Without TLS, the program connects only to
+addresses on your own network. On Linux and Mac, the password file must be readable by you only (`chmod 600`).
+
+**When a reading counts.** An MQTT server repeats old messages, so a value alone doesn't show that a device is still there. Each sensor needs
+`online` (a topic and the word that means "here") or `stale_after` (the longest age in seconds). Otherwise it is refused.
+A switch always needs `online`, and counts as switched only when the device itself reports it.
+
+**Switches on a network can't be switched off without the network.** If the MQTT server, the Wi-Fi or this program fails, the limits here can't
+reach the device. So set a longest running time in the device itself, such as Shelly's auto off or Tasmota's `PulseTime`. Don't use such a
+switch for anything that is dangerous when it stays on.
+
+Whoever can write to your MQTT server can send false readings and switch the devices, with or without this program. Give it a password.
 
 ## Write a driver
 
@@ -103,7 +168,7 @@ Copy `hardware/drivers/template`, rename the folder, and edit its three files. T
 | `interface` | The version of this document: `1`. A controller refuses a version it does not know. |
 | `name`, `version`, `title`, `license` | `name` is the folder name. `version` is the driver's own. |
 | `summary` | Optional: what it is for and what it needs, in a sentence or two. |
-| `uses` | The hardware access it needs: `gpio`, `pulses`, `i2c`, `onewire`. It gets nothing else. |
+| `uses` | The hardware access it needs: `gpio`, `pulses`, `i2c`, `onewire`, `mqtt`. It gets nothing else. |
 | `shares_address` | Optional: `true` if several devices with this driver may use one I2C address, such as the inputs of one converter. Otherwise that is refused. |
 | `imports` | Optional: Python modules it needs besides `math`, `struct`, `binascii` and `json`. The owner is warned about each one, because it means the driver can do more than talk to its device, and changes to that module are not noticed. Files from the `hardware` folder or the drivers' folder are refused: put everything in `driver.py`. A module that loads others by name, such as `importlib`, can still reach them, so be wary of one. |
 | `points` | What it reads (`"kind": "sensor"`) and controls (`"kind": "actuator"`). `type` is `number` (then `min` and `max` are required) or `boolean`. `label` and `unit` are optional. |
@@ -137,6 +202,7 @@ microcontroller:
 | `io.pulses(pin, pull)` | A pulse counter: `.count()` is the total since it was opened |
 | `io.i2c(address)` | A device on the I2C bus: `.write(data)`, `.read(length)` |
 | `io.onewire(serial)` | A 1-Wire thermometer: `.celsius()` |
+| `io.mqtt()` | MQTT messages, on a computer only: `.reading(where, online, stale_after)`, `.source(where)`, `.online(rule)`, `.publish(topic, text)`. A topic for commands belongs to one device |
 | `io.sleep(seconds)` | Waits. Do not use another clock or timer |
 | `io.clock_ms()` | Milliseconds since some moment; it only goes forward |
 

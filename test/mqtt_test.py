@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """MQTT: the connection, against a small pretend server on this computer, and the finder."""
 import contextlib
+import hashlib
+import hmac
+import http.server
 import io
 import json
 import os
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -20,6 +24,7 @@ import eg_devices  # noqa: E402
 import eg_find  # noqa: E402
 import eg_mqtt  # noqa: E402
 import eg_topics  # noqa: E402
+import home  # noqa: E402
 
 
 class Broker:
@@ -346,6 +351,175 @@ class Finding(unittest.TestCase):
                 declared = json.load(fh)
             eg_devices.fill_settings(declared, found["settings"], "test")
             self.assertIn(found["point"], declared["points"])
+
+
+class Hub(http.server.BaseHTTPRequestHandler):
+    """Only the reply to a pairing code."""
+    replies, asked = [], []
+
+    def do_POST(self):
+        self.asked.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        status, headers, body = self.replies.pop(0)
+        self.send_response(status)
+        for item in headers.items():
+            self.send_header(*item)
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+
+    def log_message(self, *args):
+        pass
+
+
+class SigningHub(http.server.BaseHTTPRequestHandler):
+    """The hub's side of the link, from the description in hardware/README.md. The owner adds "air" at once."""
+    syncs = []
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        headers = {}
+        if self.path.endswith("/pair"):
+            reply = {"node": "n_test", "key": "a-key", "url": "x"}
+        else:
+            nonce, digest = self.headers["X-EG-Nonce"], hashlib.sha256(body).hexdigest()
+            expected = hmac.new(b"a-key", ("v1:n_test:%s:%s:%s" % (self.headers["X-EG-Timestamp"], nonce, digest)).encode(), "sha256").hexdigest()
+            assert hmac.compare_digest(expected, self.headers["X-EG-Signature"])
+            self.syncs.append(json.loads(body))
+            reply = {"commands": [], "mode": "live", "picked": ["air"]}
+            raw = json.dumps(reply).encode()
+            headers["X-EG-Signature"] = hmac.new(b"a-key", ("v1:reply:%s:%s" % (nonce, hashlib.sha256(raw).hexdigest())).encode(), "sha256").hexdigest()
+        self.send_response(200)
+        for item in headers.items():
+            self.send_header(*item)
+        self.end_headers()
+        self.wfile.write(json.dumps(reply).encode())
+
+    def log_message(self, *args):
+        pass
+
+
+class AtHome(unittest.TestCase):
+    def test_pairing(self):
+        server = http.server.HTTPServer(("127.0.0.1", 0), Hub)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = "http://127.0.0.1:%d" % server.server_port
+        Hub.asked.clear()
+        Hub.replies[:] = [(200, {}, {"node": "n_1", "key": "k-2", "url": "https://elsewhere.example"})]
+        self.assertEqual(home.pair(url + "/", "ABC", "den"), "EG_URL=%s\nEG_NODE_ID=n_1\nEG_NODE_KEY=k-2\n" % url)
+        self.assertEqual(Hub.asked, [("/api/node/v1/pair", {"code": "ABC", "name": "den"})])
+        for reply, why in (((307, {"Location": url + "/other"}, {}), "another address"), ((403, {}, {}), "did not accept"), ((429, {}, {}), "Wait"),
+                           ((200, {}, {"node": "n_1\nEG_URL=https://x", "key": "k"}), "in order"), ((200, {}, {"node": "n"}), "in order"), ((200, {}, []), "in order")):
+            Hub.replies[:] = [reply]
+            with self.assertRaisesRegex(home.DeviceError, why):
+                home.pair(url, "ABC", "den")
+        self.assertEqual({path for path, _ in Hub.asked}, {"/api/node/v1/pair"}, "the code follows no redirect")
+        with self.assertRaisesRegex(home.eg_node.NodeError, "https"):
+            home.pair("http://hub.example", "ABC", "den")
+        with self.assertRaisesRegex(home.DeviceError, "https"):
+            home.pair("https://hub.example\nEG_NODE_KEY=x", "ABC", "den")
+
+    def test_from_the_code_to_the_picked_readings(self):
+        """home.py as a program: pairing, its questions, the list, and readings only of what was picked."""
+        server = http.server.HTTPServer(("127.0.0.1", 0), SigningHub)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        broker = Broker()
+        self.addCleanup(broker.close)
+        broker.send("homeassistant/sensor/a/config", {"name": "Air", "stat_t": "air", "unit_of_meas": "°C", "avty_t": "air/online"}, True)
+        broker.send("homeassistant/binary_sensor/d/config", {"name": "Door", "stat_t": "door", "avty_t": "air/online"}, True)
+        for topic, text in (("air/online", "online"), ("air", "20.5"), ("door", "ON")):
+            broker.send(topic, text, True)
+        with tempfile.TemporaryDirectory() as folder:
+            command = [sys.executable, os.path.join(HERE, "..", "hardware", "home.py"), "--folder", os.path.join(folder, "home"), "--interval", "0.2"]
+            env = {k: v for k, v in os.environ.items() if not k.startswith("EG_")}
+            env.update(PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+            SigningHub.syncs.clear()
+            for arguments, answers in ((["http://127.0.0.1:%d" % server.server_port, "ABCD-1234"], "127.0.0.1:%d\nyes\n" % broker.port), ([], "")):
+                program = subprocess.Popen(command + arguments, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+                try:
+                    program.stdin.write(answers.encode())
+                    program.stdin.close()
+                    before = len(SigningHub.syncs)
+                    self.assertTrue(until(lambda: any("readings" in s for s in SigningHub.syncs[before:]), 25), SigningHub.syncs[-3:])
+                finally:
+                    program.kill()
+                    said = program.stdout.read().decode()
+                    program.stdout.close()
+                    program.wait()
+                self.assertNotIn("sync failed", said)
+                self.assertNotIn("a-key", said)
+            self.assertRegex(subprocess.run(command + ["http://127.0.0.1:%d" % server.server_port, "x"], env=env, capture_output=True).stderr.decode(), "connected already")
+        first = next(s for s in SigningHub.syncs if "found" in s)
+        self.assertEqual([f["name"] for f in first["found"]], ["air", "door"])
+        self.assertNotIn("readings", first)
+        self.assertEqual([s["readings"] for s in SigningHub.syncs if "readings" in s][0], {"air": 20.5})
+        self.assertFalse(any("door" in s.get("readings", {}) for s in SigningHub.syncs))
+
+    def made(self, share=True):
+        it = home.Home(share, lambda line: None)
+        it.mqtt = eg_topics.Topics(lambda: int(time.monotonic() * 1000))
+        self.say(it, "temp", {"stat_t": "air#t".split("#")[0], "val_tpl": "{{ value_json.t }}", "unit_of_meas": "°C", "avty_t": "air/online", "name": "Air"})
+        self.say(it, "door", {"stat_t": "door", "avty_t": "door/online", "name": "Door"}, "binary_sensor")
+        self.say(it, "plug", {"stat_t": "plug", "cmd_t": "plug/set", "avty_t": "plug/online", "name": "Plug"}, "switch")
+        for topic, payload in (("air", b'{"t": 20.5}'), ("air/online", b"online"), ("door", b"ON"), ("door/online", b"online"), ("plug", b"ON"), ("plug/online", b"online")):
+            it.mqtt.deliver(topic, payload)
+        return it
+
+    def say(self, it, name, d, kind="sensor"):
+        it.feed("homeassistant/%s/%s/config" % (kind, name), json.dumps(d).encode())
+        it.looked = 0
+
+    def test_only_what_was_picked_is_read(self):
+        it = self.made()
+        out = it.outgoing()
+        self.assertEqual(out, {"found": [{"name": "air#t", "label": "Air", "unit": "°C", "type": "number"}, {"name": "door", "label": "Door", "unit": "", "type": "boolean"}]})
+        it.incoming({})
+        self.assertEqual(it.outgoing(), {}, "the list goes once, and no reading before one is picked")
+        it.incoming({"picked": ["air#t", "plug", "plug/set", "nothing", 5, None, "x" * 500]})
+        self.assertEqual(it.outgoing(), {"readings": {"air#t": 20.5}}, "never a switch or anything that was not offered")
+        it.mqtt.deliver("air/online", b"offline")
+        self.assertEqual(it.outgoing(), {})
+        it.incoming({"picked": ["door"], "find": True})
+        out = it.outgoing()
+        self.assertEqual((len(out["found"]), out["readings"]), (2, {"door": True}))
+        for odd in ({"picked": {}}, {"picked": "door"}, {"find": 1}):
+            it.incoming(odd)
+        self.assertEqual(it.picked, ["door"])
+
+    def test_a_refused_list_does_not_keep_the_connection_down(self):
+        it = self.made()
+        self.assertIn("found", it.outgoing())
+        self.assertNotIn("found", it.outgoing(), "no answer came, so the next message goes without it")
+        it.sent_at -= 11
+        self.assertIn("found", it.outgoing())
+
+    def test_without_a_yes_nothing_goes_out(self):
+        it = self.made(share=False)
+        it.incoming({"picked": ["door"], "find": True})
+        self.assertEqual(it.outgoing(), {})
+
+    def test_a_long_list_fits_in_a_message(self):
+        it = self.made()
+        for i in range(500):
+            self.say(it, "s%d" % i, {"stat_t": "%s/%d" % ("a" * 100, i), "unit_of_meas": "W", "name": "é" * 60 + str(i)})
+        out = it.outgoing()
+        self.assertGreater(len(out["found"]), 20)
+        self.assertLess(len(json.dumps(out)), 21 * 1024)
+
+    def test_the_kind_can_change(self):
+        it = self.made()
+        it.outgoing()
+        it.incoming({"picked": ["door"]})
+        self.assertEqual(it.outgoing()["readings"], {"door": True})
+        self.say(it, "door", {"stat_t": "door", "avty_t": "door/online", "name": "Door", "pl_on": "OPEN", "pl_off": "ON"}, "binary_sensor")
+        self.assertEqual(it.outgoing()["readings"], {"door": False})
+
+    def test_addresses(self):
+        self.assertEqual([home.approved.server_from(a) for a in ("10.0.0.1", "nas:1884", "[::1]:1883", "fe80::1")], [{"host": "10.0.0.1"}, {"host": "nas", "port": 1884}, {"host": "::1", "port": 1883}, {"host": "fe80::1"}])
+        for wrong in ("nas:x", "nas:0", "nas:99999", ":1883"):
+            self.assertRaises(ValueError, home.approved.server_from, wrong)
 
 
 if __name__ == "__main__":
