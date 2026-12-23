@@ -78,10 +78,22 @@ export async function axeCheck(page, source) {
   tidy(wrong.filter((x) => !KEPT.some((k) => k.test(x))));
 }
 
-export async function accessChecks({ fx, hub, screens, check, axe }) {
+/** `furnished` gives a hub with projects in it, and the screens to look at. One hub answers a limited number of requests
+ *  a minute to one sign-in, and these checks open every screen many times, so they share several hubs. */
+export async function accessChecks({ fx, furnished, check, axe }) {
+  const places = await Promise.allSettled(Array.from({ length: 4 }, furnished));
+  try {
+    for (const p of places) if (p.status === 'rejected') throw p.reason;
+    await checksOn(places.map((p) => p.value), { fx, check, axe });
+  } finally {
+    await Promise.all(places.map((p) => p.value?.hub.destroy()));
+  }
+}
+
+async function checksOn([desktop, small, resized, checked], { fx, check, axe }) {
   const source = axe ? fs.readFileSync(axe, 'utf8') : null;
   /** A window with the app in it. Without `screen` it is the sign-in page. */
-  const start = async ({ browser = fx, theme = 'dark', menu = 'full', width = 1280, height = 800 }, screen) => {
+  const start = async ({ place: { hub }, browser = fx, theme = 'dark', menu = 'full', width = 1280, height = 800 }, screen) => {
     const page = await browser.page({ width, height, cookies: screen ? hub.cookies : {}, preload: `() => { try { localStorage.setItem('eg-theme', '${theme}'); localStorage.setItem('eg-menu', '${menu}'); } catch {} }` });
     await page.goto(`${hub.origin}/${screen?.[1] ?? ''}`);
     await page.until(screen ? `document.querySelector('.side')` : `document.querySelector('.gate-panel input')`);
@@ -124,21 +136,21 @@ export async function accessChecks({ fx, hub, screens, check, axe }) {
     await page.close();
   });
   const phone = { width: 390, height: 844 };
-  for (const [size, options] of [['desktop', {}], ['phone', phone]]) {
-    for (const screen of screens) await keyboard(`${size}: ${screen[0]}`, options, screen);
+  for (const [size, options] of [['desktop', { place: desktop }], ['phone', { ...phone, place: small }]]) {
+    for (const screen of options.place.screens) await keyboard(`${size}: ${screen[0]}`, options, screen);
     await keyboard(`${size}: sign-in`, options);
   }
-  const dashboard = screens.find(([name]) => name === 'dashboard');
-  await keyboard('icons only', { menu: 'icons' }, dashboard);
-  await keyboard('tabs on top', { menu: 'tabs' }, dashboard);
-  await keyboard('a dialog keeps the keyboard', {}, dashboard, async (page) => {
+  const place = desktop, dashboard = place.screens.find(([name]) => name === 'dashboard');
+  await keyboard('icons only', { place, menu: 'icons' }, dashboard);
+  await keyboard('tabs on top', { place, menu: 'tabs' }, dashboard);
+  await keyboard('a dialog keeps the keyboard', { place }, dashboard, async (page) => {
     await page.click('.spark-btn');
     await page.until(`document.querySelector('.modal .chart .line')?.getAttribute('d')`);
   });
 
   for (const menu of ['full', 'icons', 'tabs']) {
     await check(`keyboard, the first Tab offers to skip the menu (${menu})`, async () => {
-      const page = await start({ menu }, dashboard);
+      const page = await start({ place, menu }, dashboard);
       await fx.send('browsingContext.activate', { context: page.context });
       const at = () => page.eval(`(() => { const e = document.activeElement, r = e.getBoundingClientRect(); return [e.textContent, !!e.closest('main'), e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))]; })()`);
       assert.equal(await page.eval(`document.querySelector('.skip').checkVisibility() && getComputedStyle(document.querySelector('.skip')).clipPath`), 'inset(50%)', 'visible without the keyboard');
@@ -154,7 +166,7 @@ export async function accessChecks({ fx, hub, screens, check, axe }) {
   /** The other checks use one window for all screens, as a person does. */
   const visit = async (what, options, look) => {
     let page = null;
-    for (const screen of [...screens, null]) {
+    for (const screen of [...options.place.screens, null]) {
       await check(`${what}: ${screen?.[0] ?? 'sign-in'}`, async () => {
         if (!screen && page) {
           const old = page;
@@ -198,23 +210,23 @@ export async function accessChecks({ fx, hub, screens, check, axe }) {
 
   /** With "reduce motion" nothing on a page moves, and every page has a name of its own. */
   const calm = async () => {
-    const browser = await Firefox.launch({ 'ui.prefersReducedMotion': 1 }), titles = [];
+    const browser = await Firefox.launch({ 'ui.prefersReducedMotion': 1 }, { watch: true }), titles = [];
     try {
-      await visit('little motion', { browser }, async (page, screen) => {
+      await visit('little motion', { place: resized, browser }, async (page, screen) => {
         assert.ok(await page.eval(`matchMedia('(prefers-reduced-motion: reduce)').matches`));
         tidy(await page.eval(`document.getAnimations().map((a) => 'moves: ' + __keys.say(a.effect.target))`));
         if (screen) titles.push(await page.eval('document.title'));
       });
-      await check('every page names the window', () => assert.equal(new Set(titles).size, screens.length, titles.join('\n')));
+      await check('every page names the window', () => assert.equal(new Set(titles).size, resized.screens.length, titles.join('\n')));
     } finally {
       await browser.close();
     }
   };
 
-  const checker = (size, theme, options) => visit(`axe, ${size}, ${theme}`, { ...options, theme }, (page) => axeCheck(page, source));
+  const checker = (size, theme, options) => visit(`axe, ${size}, ${theme}`, { ...options, place: checked, theme }, (page) => axeCheck(page, source));
 
   const runs = await Promise.allSettled([ // so that none is left behind when another one stops
-    large(200, { width: 640, height: 400 }), large(400, { width: 320, height: 256 }), calm(),
+    large(200, { place: resized, width: 640, height: 400 }), large(400, { place: resized, width: 320, height: 256 }), calm(),
     ...(source ? [['desktop', {}], ['phone', phone]].flatMap(([size, options]) => ['dark', 'light'].map((theme) => checker(size, theme, options))) : []),
   ]);
   for (const r of runs) if (r.status === 'rejected') throw r.reason;
