@@ -197,11 +197,19 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
 - **Commands** are limited to the channel's min/max, expire after 30 seconds if not delivered,
   are superseded by newer commands for the same channel, and are acknowledged by the node. They
   are checked again on delivery: a lowered limit, or AI control switched off, cancels them.
+  A browser can also send when a button was pressed, in hub time. The 30 seconds then count from
+  the press, and one that arrives later is refused, so a slow network cannot act on it late.
+  Switching an output off is accepted however late it is, and nothing pressed earlier can undo it.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
   and no commands are sent. Switching cancels waiting commands and clears the current values, and
   history shows only samples from the source in use.
 - The reference client drops stale commands and never acknowledges a failed one. It calls
   `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.
+  It ends runs that reach their longest time by itself, also without the hub.
+- **Limits on the controller.** The limits and the emergency stop are sent as one set, signed for that
+  node. The client keeps it with the signature, checks it again after a restart, and refuses a set that is older, altered,
+  for another node or project, or not fully understood. If the saved set is damaged, nothing may run until the
+  hub has sent it again. Whoever can read the node key can also forge a set.
 
 ## Before you go online
 

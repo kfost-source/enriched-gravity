@@ -79,6 +79,7 @@ export function deleteProjectData(pid) {
 export function forgetProject(pid) {
   live.delete(pid);
   sim.delete(pid);
+  lastOffs.delete(pid);
   for (const res of streams.get(pid) || []) closeStream(res);
 }
 
@@ -121,13 +122,30 @@ export function closeEndedStreams() {
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 /** automation.js checks every command here, and once more just before it is delivered. */
-let guard = { isSafe: () => false, refuse: () => null, sent: () => {} };
+let guard = { isSafe: (_project, c, value) => value === (c.type === 'boolean' ? 0 : c.min), refuse: () => null, sent: () => {}, limitsFor: () => null };
 export const setOutputGuard = (g) => (guard = g);
 
 const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must never fire later
 const commands = new Map(); // projectId -> [cmd]
 
-export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null) {
+/**
+ * When a button was pressed, in hub time. The browser works it out from the last time the hub
+ * told it (`t` in "hello" and "telemetry") plus what its own stopwatch measured since, so a wrong
+ * clock on the phone does not matter. Any delay in between makes a press look older, never newer.
+ * The safe value is accepted however late it is, and nothing pressed before it arrived can undo it.
+ */
+function pressTime(pressed, lastOff) {
+  if (pressed === undefined) return now();
+  if (!Number.isFinite(pressed)) throw new HttpError(400, 'bad_value', 'The time of the press must be a number.');
+  const age = now() - pressed;
+  if (age > COMMAND_TTL || age < -2_000 || (pressed <= lastOff && lastOff <= now())) throw new HttpError(409, 'too_late', 'This press reached the hub too late, so nothing was changed. Try again.');
+  return Math.min(pressed, now());
+}
+
+const STARTED = now(); // presses from before are refused: an "off" since then may be forgotten
+const lastOffs = new Map(); // projectId -> { channel: when its safe value was last commanded }
+
+export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, pressed = undefined) {
   const c = project.channels.find((x) => x.key === channelKey);
   if (!c) throw new HttpError(404, 'unknown_channel', `No channel called "${channelKey}".`);
   if (c.kind !== 'actuator') throw new HttpError(400, 'not_an_actuator', `"${channelKey}" is a sensor and cannot be commanded.`);
@@ -137,11 +155,15 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (value < c.min || value > c.max) throw new HttpError(400, 'out_of_range', `${c.label} accepts ${c.min} to ${c.max} ${c.unit}.`.trim());
   const blocked = guard.refuse(project, c, value);
   if (blocked) throw new HttpError(409, 'output_blocked', `${c.label} may not run now: ${blocked}.`);
+  const offs = lastOffs.get(project.id) || lastOffs.set(project.id, Object.create(null)).get(project.id);
+  const isOff = guard.isSafe(project, c, value);
+  const created = isOff ? now() : pressTime(pressed, offs[c.key] ?? STARTED);
   // Nothing may hold up a command that makes an output safe.
-  if (actor !== 'automation' && !guard.isSafe(project, c, value) && !S.rateLimit(`cmd:${project.id}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
+  if (actor !== 'automation' && !isOff && !S.rateLimit(`cmd:${project.id}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
 
-  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created: now(), status: 'pending' };
+  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, status: 'pending' };
   if (actor !== 'automation') audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip); // automation keeps its own log
+  if (isOff) offs[c.key] = created;
   guard.sent(project, c, value, actor);
 
   if (project.sim?.enabled) {
@@ -309,7 +331,7 @@ export function registerTelemetry(route) {
     const { res } = ctx;
     ctx.streaming = true;
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ sim: !!p.sim?.enabled, values: latest(p.id) })}\n\n`);
+    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ t: now(), sim: !!p.sim?.enabled, values: latest(p.id) })}\n\n`);
     const set = streams.get(p.id) || streams.set(p.id, new Set()).get(p.id);
     set.add(res);
     const beat = setInterval(() => send(res, ': keep-alive\n\n'), 20_000);
@@ -328,7 +350,7 @@ export function registerTelemetry(route) {
 
   route('POST', '/api/projects/:id/commands', { auth: 'session' }, (ctx) => {
     const p = projectOf(ctx);
-    return queueCommand(p, String(ctx.body.channel || ''), ctx.body.value, 'owner', ctx.ip);
+    return queueCommand(p, String(ctx.body.channel || ''), ctx.body.value, 'owner', ctx.ip, null, ctx.body.pressed);
   });
 
   route('POST', '/api/projects/:id/nodes', { auth: 'sudo' }, (ctx) => {
@@ -422,6 +444,16 @@ export function registerTelemetry(route) {
     const reply = { ok: true, serverTime: t, mode: project.sim?.enabled ? 'simulation' : 'live', accepted, commands: commandsOut };
     // On request, tell the node which channels its project defines (used by the client's --demo link test).
     if (body.describe === true) reply.channels = project.channels.map((c) => ({ key: c.key, kind: c.kind, type: c.type, min: c.min, max: c.max, initial: c.initial, warnLow: c.warnLow, warnHigh: c.warnHigh }));
+    // A controller that keeps the limits itself says which revision it has. The set has a signature of
+    // its own, over the exact text, so that the controller can still check it after a restart.
+    if (Number.isSafeInteger(body.limits) && body.limits >= 0) {
+      const { set, day } = guard.limitsFor(project, body.limits) || {};
+      if (day) reply.day = day;
+      if (set) {
+        const text = JSON.stringify(set);
+        reply.limits = { set: text, signature: S.hmacHex(key, `v1:limits:${node.id}:${S.sha256(text)}`) };
+      }
+    }
     const payload = JSON.stringify(reply);
     ctx.res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',

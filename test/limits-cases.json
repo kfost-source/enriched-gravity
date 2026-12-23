@@ -23,6 +23,9 @@
       { "at": 200, "expect": { "pump": 0 } }, { "at": 5000, "expect": { "pump": 0 }, "refused": { "pump": true } } ] },
     { "name": "without a report, the command counts", "follow": false, "limits": { "pump": { "maxOnSec": 60 } }, "steps": [
       { "at": 0, "send": { "pump": 1 } }, { "at": 1 }, { "at": 50, "expect": { "pump": null } }, { "at": 62, "expect": { "pump": 0 } } ] },
+    { "name": "a reading from before the command does not contradict it", "limits": { "pump": { "maxOnSec": 55 } }, "steps": [
+      { "at": 0, "set": { "pump": 0 } }, { "at": 1, "set": { "pump": null } }, { "at": 2, "send": { "pump": 1 } }, { "at": 3 }, { "at": 40, "expect": { "pump": null } },
+      { "at": 45, "expect": { "pump": null } }, { "at": 60, "expect": { "pump": 0 } } ] },
     { "name": "daily limit lasts until local midnight", "start": "2026-03-10T22:00:00Z", "timeZone": "Europe/Berlin", "limits": { "pump": { "maxDailySec": 600 } }, "steps": [
       { "at": 0, "send": { "pump": 1 } }, { "at": 1 }, { "at": 599, "expect": { "pump": null } }, { "at": 602, "expect": { "pump": 0 } },
       { "at": 3590, "refused": { "pump": true } }, { "at": 3601, "refused": { "pump": false } } ] },

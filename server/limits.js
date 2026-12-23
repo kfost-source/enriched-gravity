@@ -135,7 +135,7 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     const r = readings[key], fresh = r && r.age >= 0 && r.age <= (doc.sensors[key]?.maxAgeSec ?? 60) * 1000;
     o.sentAge += dt;
     const sentOn = o.sent !== null && o.sent !== safe, saidOn = !!r && !same(c, r.v, safe);
-    const running = saidOn || (sentOn && (!fresh || o.sentAge < TRUST_SENT_MS));
+    const running = saidOn || (sentOn && (!fresh || r.age >= o.sentAge || o.sentAge < TRUST_SENT_MS));
     if (at.date > o.date) Object.assign(o, { date: at.date, daily: 0 });
     // The time since the last look belongs to what the output was doing then.
     if (o.running) {
