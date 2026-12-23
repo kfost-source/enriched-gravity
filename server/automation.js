@@ -652,14 +652,13 @@ const guard = {
 };
 setOutputGuard(guard);
 
-/** Did the owner set limits for this output? */
-export const hasLimits = (project, key) => !!of(project).doc.limits[key];
-
 /** Written down by the hub, not by the owner: nothing but the safe value that a design had to keep. */
 const isKept = (a, key) => {
   const L = a.doc.limits[key], k = a.state.kept[key];
   return !!L && !!k && k.safe === L.safe && Object.keys(L).length === 1;
 };
+/** Did the owner set limits for this output? */
+export const hasLimits = (project, key) => !!of(project).doc.limits[key] && !isKept(of(project), key);
 const MAX_UNKNOWN = 300;
 /** Can hardware know this output? One that only ever was in Simulation, it cannot. */
 const isKnown = (project, a, kept, key) =>
