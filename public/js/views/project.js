@@ -6,11 +6,13 @@ import { Twin3D } from '../twin3d.js';
 import { Twin2D } from '../twin2d.js';
 import { createWidget } from '../widgets.js';
 import { settingsForm } from '../catalog.js';
+import { stopButton } from '../automation/stop.js';
 
 const TABS = [
   ['twin', 'cube', 'Twin'],
   ['dashboard', 'gauge', 'Dashboard'],
   ['plants', 'leaf', 'Plants'],
+  ['automation', 'bolt', 'Automation'],
   ['guide', 'list', 'Build guide'],
   ['hardware', 'chip', 'Hardware'],
   ['claude', 'spark', 'Claude'],
@@ -44,6 +46,7 @@ export async function projectView(main, id, tab) {
     drawHead();
   };
   const liveChip = h('span.chip');
+  const estop = stopButton(id, () => ctl?.onAutomation?.());
   function drawLive() {
     const fresh = Date.now() - lastData < 15000;
     clear(liveChip).append(h('span.dot', { class: fresh ? 'pulse' : '' }), fresh ? 'Receiving data' : lastData ? `Last data ${ago(lastData)}` : 'No data yet');
@@ -56,7 +59,7 @@ export async function projectView(main, id, tab) {
         project.description ? h('p', project.description) : null),
       h('div.row.wrap', h('span.chip', `Scale ${project.tier} · ${project.tierName}`),
         project.sim ? h('span.chip.aqua', h('span.dot'), 'Simulation') : h('span.chip.ok', h('span.dot'), `Live hardware · ${project.nodesOnline}/${project.nodes} online`),
-        h('span.chip', by), liveChip));
+        h('span.chip', by), liveChip, estop.el));
     clear(tabsEl).append(...TABS.map(([t, ic, label]) => h('a', { href: `#/p/${id}/${t}`, class: t === tab ? 'active' : '' }, icon(ic, 16), label)));
     drawLive();
   }
@@ -222,6 +225,15 @@ export async function projectView(main, id, tab) {
       .then((c) => { inner = c; if (gone) c?.destroy?.(); })
       .catch((e) => toast(e.message, 'bad'));
     return { onValues: () => inner?.onValues?.(), destroy() { gone = true; inner?.destroy?.(); } };
+  }
+
+  /* ================= Automation (loaded when first opened) ================= */
+  function automationTab() {
+    let inner = null, gone = false;
+    import('./automation.js').then((m) => (gone ? null : m.automationTab(body, () => project, values, estop.refresh)))
+      .then((c) => { inner = c; if (gone) c?.destroy?.(); })
+      .catch((e) => toast(e.message, 'bad'));
+    return { onAutomation: () => inner?.refresh(), onDesign: () => inner?.refresh(), destroy() { gone = true; inner?.destroy(); } };
   }
 
   /* ================= Build guide ================= */
@@ -432,7 +444,7 @@ export async function projectView(main, id, tab) {
     return {};
   }
 
-  const VIEWS = { twin: twinTab, dashboard: dashboardTab, plants: plantsTab, guide: guideTab, hardware: hardwareTab, claude: claudeTab, settings: settingsTab };
+  const VIEWS = { twin: twinTab, dashboard: dashboardTab, plants: plantsTab, automation: automationTab, guide: guideTab, hardware: hardwareTab, claude: claudeTab, settings: settingsTab };
   drawHead();
   drawTab();
 
@@ -440,6 +452,7 @@ export async function projectView(main, id, tab) {
   const es = new EventSource(`/api/projects/${id}/stream`);
   const on = (ev, fn) => es.addEventListener(ev, (e) => { try { fn(JSON.parse(e.data)); } catch (err) { console.error(err); } });
   on('hello', (d) => {
+    estop.refresh(); // it may have been pressed while this page was disconnected
     if (d.sim !== project.sim) return reload(); // switched while this page was disconnected
     merge(d.values); lastData = Math.max(lastData, ...Object.values(times));
     drawLive();
@@ -452,6 +465,7 @@ export async function projectView(main, id, tab) {
   on('design', async () => { const before = project.revision; await reload(); ctl?.onDesign?.(project.revision !== before); });
   on('nodes', async () => { await reload(); ctl?.onNodes?.(); });
   on('command', (c) => ctl?.onCommand?.(c));
+  on('automation', () => { estop.refresh(); ctl?.onAutomation?.(); });
   const liveTimer = setInterval(drawLive, 4000);
 
   return {

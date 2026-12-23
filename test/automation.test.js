@@ -198,3 +198,30 @@ test('only the signed-in owner reaches it, and a deleted project leaves nothing 
   assert.deepEqual(['automation', 'automation_log'].map((x) => db.prepare(`SELECT COUNT(*) AS n FROM ${x}`).get().n), [0, 0]);
   db.close();
 });
+
+test('the set for the controller: complete, and its revision only goes up', async (t) => {
+  const { hub, id, put, owner } = await setUp(t);
+  await put({ limits: { refill: { maxOnSec: 60, interlocks: [{ sensor: 'tank_level', block: 'below', at: 10, clear: 20 }] } } });
+  const url = (f) => new URL(`../server/${f}`, import.meta.url).href;
+  // Nothing sends the set yet, so ask the module, in a process of its own on the stopped hub's data.
+  const ask = async () => {
+    await hub.stop();
+    const { execFileSync } = await import('node:child_process');
+    const { cleanEnv } = await import('./support/hub.js');
+    const code = `const { col } = await import(${JSON.stringify(url('store.js'))}); const { limitSet } = await import(${JSON.stringify(url('automation.js'))});
+      const p = col.projects.get(${JSON.stringify(id)}); const a = limitSet(p), b = limitSet(p); p.name = 'x'; process.stdout.write(JSON.stringify([a, b, limitSet(p)])); process.exit()`;
+    const out = JSON.parse(execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', code], { env: cleanEnv({ EG_DATA_DIR: hub.dataDir, EG_PORT: String(hub.port) }), encoding: 'utf8' }));
+    await hub.boot();
+    await owner.refresh();
+    return out;
+  };
+  const [a, b, c] = await ask();
+  assert.deepEqual(b, a);
+  assert.deepEqual(c, a, 'a new name does not matter to the controller');
+  assert.deepEqual(a.channels.map((x) => x.key).sort(), ['refill', 'tank_level', 'valve_open']);
+  assert.deepEqual([a.stop, a.limits.refill.maxOnSec, a.sensors.tank_level.maxAgeSec], [false, 60, 60]);
+  await owner.call('POST', `/api/projects/${id}/stop`, {});
+  const [d] = await ask();
+  assert.equal(d.stop, true);
+  assert.ok(d.revision > a.revision);
+});

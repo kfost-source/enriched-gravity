@@ -68,6 +68,7 @@ npm run check:private
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. |
 | **Dashboard** | Gauges, levels, sparklines and controls generated from the project's channels. Commands are range-checked. |
 | **Plants** | Follow each batch from seed to harvest: growth stages with target ranges, a log of water tests, feeding, water changes, harvests and notes, and readings compared with the targets. Add photos, step through them by day and compare two side by side. Metric or US units. **History** keeps hourly and daily averages, lows and highs of every sensor for five years, shows what share of the time a pump or fan was on, and downloads readings, summaries and the log as CSV. |
+| **Automation** | Schedules ("10 minutes every hour, 06:00 to 22:00") and rules ("fan on at 28 °C, off at 26 °C", or along a batch's target range). For each output: longest run and break, most per day, shortest run and pause, and conditions such as no pump when the tank is low. A preview against the simulator comes before anything can be switched on. Take over by hand for a while, and an **emergency stop** on every project page. Schedules and rules run in Simulation only for now; limits and the emergency stop also work with live hardware. The format is in [docs/automation.md](docs/automation.md). |
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude as an MCP connector, with per-connection permissions and one-click revoke. |
@@ -280,6 +281,7 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              auth.js (owner, devices, sessions)    oauth.js (connector sign-in, tokens)
              mcp.js (agent tools)                  schema.js (design validation + agent guide)
              store.js (database)  migrations.js (database upgrades)
+             automation.js (runs schedules and rules)  automation-format.js (checks them)  limits.js (decides)
              plants.js (batches, stages, grow log)  plants-catalog.js (starting plans)
              photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
              history.js (hourly and daily summaries, CSV downloads)
@@ -291,6 +293,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
              migrations.test.js (updating from 0.1.0 without losing anything)
              plants.test.js (batches, stages, grow log, photos)
              history.test.js (summaries and downloads)
+             automation.test.js, decisions.test.js, limits-cases.json (schedules, rules, limits, emergency stop)
 ```
 
 ## Honest limits
@@ -300,16 +303,16 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
   connector in the real Claude apps or Claude Duet (that needs a public HTTPS address), and
   in-app brainstorming against the live API.
 - Hardware cost ranges and starter parts lists are rough guides, not quotes.
-- Control logic (schedules, PID loops, interlocks) belongs on the controller, where it keeps
-  working when the network does not. The hub monitors, visualises and sends bounded commands.
+- Schedules, rules and limits run on the hub, so they stop when it does; the controller then puts
+  every output in its safe state. Do not let plants depend on them alone. The controller will enforce the limits by itself later.
 - This software is not a safety system. Design the hardware to fail safe on its own.
 
 ## Roadmap
 
 - Passkeys (WebAuthn) as a second factor
 - MicroPython port of the node client for ESP32 and Pico W
-- Rules and schedules that sync to controllers
-- Data export (CSV) and long-term history roll-ups
+- Limits that the controller enforces by itself, then schedules and rules for live hardware
+- pH and nutrient dosing with its own protection
 
 ## License
 

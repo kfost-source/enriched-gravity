@@ -129,6 +129,7 @@ export function validateAutomation(input, channels) {
       const t = fields(p.target, name, ['batch', 'measure', 'band']);
       if (typeof t.batch !== 'string' || !/^b_[\w-]{1,40}$/.test(t.batch)) bad(`${name}: choose a batch.`);
       if (!TARGET_MEASURES.includes(t.measure)) bad(`${name}: a rule can follow the air temperature, humidity or water temperature of a batch.`);
+      if (s.unit !== (t.measure === 'humidity' ? '%' : '°C')) bad(`${name}: target ranges are in ${t.measure === 'humidity' ? '%' : '°C'}, but ${s.label} is measured in ${s.unit || 'something else'}.`);
       const band = number(t.band, `${name}: the dead band`, 0, s.max - s.min);
       if (band === 0) bad(`${name}: the dead band must be more than 0.`);
       return { ...r, target: { batch: t.batch, measure: t.measure, band } };

@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The emergency stop button at the top of every project page.
+import { h, clear, icon, toast } from '../dom.js';
+import { api } from '../api.js';
+
+document.head.append(h('link', { rel: 'stylesheet', href: '/css/automation.css' }));
+
+export function stopButton(id, onChange) {
+  const el = h('span.estop');
+  let stopped = null, asked = 0;
+  function draw() {
+    clear(el).append(stopped
+      ? h('a.btn.sm.danger', { href: `#/p/${id}/automation` }, icon('alert', 14), 'Stopped: release')
+      : h('button.btn.sm.danger', { type: 'button', title: 'Switches every output of this project to its safe value now', on: { click: stop } }, icon('alert', 14), 'Emergency stop'));
+  }
+  async function stop(e) {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      stopped = (await api.post(`/api/projects/${id}/stop`)).stop;
+      toast('Emergency stop: every output was told to go to its safe value.', 'bad');
+      draw();
+      onChange?.();
+    } catch (err) {
+      b.disabled = false;
+      toast(`The stop did not get through: ${err.message} Switch the power off by hand.`, 'bad');
+    }
+  }
+  /** Ask the hub, for example when another browser pressed or released it. */
+  async function refresh() {
+    const mine = ++asked;
+    const a = await api.get(`/api/projects/${id}/automation`).catch(() => null);
+    if (!a || mine !== asked || a.stop === stopped) return;
+    stopped = a.stop;
+    draw();
+  }
+  draw(); // usable at once, whatever the hub answers later
+  refresh();
+  return { el, refresh };
+}

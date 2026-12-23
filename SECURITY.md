@@ -159,6 +159,32 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - Hourly summaries are kept for five years, longer than "Keep history for" in the project
   settings, which covers single readings. Deleting a project deletes its summaries too.
 
+## Automation
+
+Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md) has the exact meaning of each.
+
+| Route (under `/api/projects/:id`) | Needs |
+|---|---|
+| `GET automation`, `POST automation/preview`, `POST automation/off`, `POST automation/manual`, `POST stop` | signed-in owner |
+| `PUT automation` | signed-in owner; an authenticator code if a limit gets weaker |
+| `POST automation/on`, `POST stop/release` | signed-in owner and an authenticator code |
+
+- **Off by default.** It can only be switched on after a preview of exactly these settings, and in Simulation only. It switches
+  itself off when the settings, a channel it uses or the data source change.
+- **Every command passes the same check**, from the owner, an AI connection or a schedule: when it is given, and again just
+  before it is delivered to a controller. Limits and the emergency stop therefore hold for all of them. Setting an output to its safe value is
+  always allowed and skips the limit on the number of commands.
+- **AI connections** have no tool to read or change automation, to switch it on or off, or to release the emergency stop. A redesign
+  by an AI that changes a channel in use switches automation off. A sensor that a limit needs and that was removed blocks the output.
+- **The emergency stop** needs no code to press, survives a restart, and starts nothing when released.
+- **An old or impossible reading** never keeps anything running. This cannot detect a sensor that is wrong but believable.
+- Settings are checked field by field, and unknown fields are refused. Sizes are limited: 128 KB, 40 outputs, 50 schedules and rules.
+  One preview runs at a time, in short steps, so that it does not hold up the hub.
+- The log of what automation did keeps the last 500 entries of a project. Changes of settings, switching on and off, and
+  emergency stops are in the audit log.
+- **All of this runs on the hub.** If the hub stops, a controller only has its own protection: `fail_safe()` after 5 failed
+  syncs. It is software, and does not replace a float switch, a fuse or a switch that cuts the power.
+
 ## Hardware nodes
 
 - **Outbound only.** Controllers call the hub; nothing listens on your farm network and no
