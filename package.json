@@ -1,6 +1,6 @@
 {
   "name": "enriched-gravity",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Self-hosted, single-owner hub for your own automated systems: live dashboards, digital twins and a connection for Claude or ChatGPT.",
   "license": "AGPL-3.0-or-later",
   "private": true,
