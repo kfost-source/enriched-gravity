@@ -376,11 +376,11 @@ test('emergency stop, limits and controllers without them, as automation reports
   run(2 * 60);
   assert.deepEqual(r.open(), []);
 
-  state.unprotected = ['Box'];
+  state.unprotected = [{ id: r.node, name: 'Box' }];
   run(30);
   state.unprotected = [];
   run(30);
-  state.unprotected = ['Box'];
+  state.unprotected = [{ id: r.node, name: 'Box' }];
   run(50);
   assert.deepEqual(r.open(), [], 'time to confirm new limits');
   run(20);
@@ -435,6 +435,13 @@ test('a controller that never confirms the limits of its project raises an alert
   db.prepare("INSERT INTO automation (project, doc, state, stop, set_print, revision) VALUES (?, ?, ?, 0, '', 1)").run(r.id, JSON.stringify(doc), JSON.stringify(newState()));
   r.run(70, { ph: 6 });
   assert.deepEqual(r.open(), [`unprotected ${r.node}`]);
+  // Another one of the same name, which has confirmed them.
+  const { revision } = db.prepare('SELECT revision FROM automation WHERE project = ?').get(r.id), twin = `${r.node}b`;
+  col.nodes.put(twin, { id: twin, projectId: r.id, name: 'Box', limits: revision, lastSeen: clock, channels: [] });
+  for (let i = 0; i < 90; i++) { clock += SECOND; col.nodes.get(twin).lastSeen = clock; col.nodes.get(r.node).lastSeen = clock; watch(); }
+  assert.ok(!r.open().includes(`unprotected ${twin}`), 'told apart by more than the name');
+  assert.ok(r.open().includes(`unprotected ${r.node}`));
+  col.nodes.del(twin);
   r.done();
 });
 

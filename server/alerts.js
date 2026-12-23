@@ -92,7 +92,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
       out.push({ ...about, kind: 'limited', subject: c.key, label: c.label, hold: 0, back: LIMIT_BACK, state: why !== undefined && why !== JUST_STOPPED ? 'bad' : 'ok', detail: why || null });
     }
     // Away is an alert of its own; whether it holds the limits shows once it is back.
-    if (live) for (const n of here) out.push({ ...about, kind: 'unprotected', subject: n.id, label: n.name, hold: HOLD, back: HOLD_SWITCH, state: !auto.unprotected.includes(n.name) ? 'ok' : n.online ? 'bad' : 'unknown' });
+    if (live) for (const n of here) out.push({ ...about, kind: 'unprotected', subject: n.id, label: n.name, hold: HOLD, back: HOLD_SWITCH, state: !auto.unprotected.some((x) => x.id === n.id) ? 'ok' : n.online ? 'bad' : 'unknown' });
   }
   return out;
 }

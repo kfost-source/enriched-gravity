@@ -200,12 +200,12 @@ function readingsOf(project) {
 function unprotected(project, a) {
   if (a.broken) return [];
   limitSet(project);
-  return col.nodes.all().filter((n) => n.projectId === project.id && n.limits !== a.revision).map((n) => n.name);
+  return col.nodes.all().filter((n) => n.projectId === project.id && n.limits !== a.revision).map(({ id, name }) => ({ id, name }));
 }
 
 /**
  * How a project stands now, for alerts and health checks. It switches nothing.
- * limited: outputs a limit holds back or has just stopped. unprotected: controllers that do not confirm the limits, by name.
+ * limited: outputs a limit holds back or has just stopped. unprotected: controllers that do not confirm the limits, as { id, name }.
  */
 export function automationState(project) {
   const a = of(project), sim = !!project.sim?.enabled;
@@ -688,7 +688,7 @@ export function registerAutomation(route) {
     });
     return {
       doc: a.doc, base: docPrint(a.doc), enabled: !!a.enabled, offReason: a.enabled ? null : a.offReason, stop: a.stop, unsaved: a.unsaved, broken: a.broken, previewed: a.previewed === print(project, a.doc),
-      simulation: !!project.sim?.enabled, unprotected: project.sim?.enabled ? [] : unprotected(project, a), outputs: Object.fromEntries(outs), faults: a.enabled ? a.faults : {}, log: q.recent.all(project.id),
+      simulation: !!project.sim?.enabled, unprotected: project.sim?.enabled ? [] : unprotected(project, a).map((n) => n.name), outputs: Object.fromEntries(outs), faults: a.enabled ? a.faults : {}, log: q.recent.all(project.id),
     };
   };
 
@@ -750,7 +750,7 @@ export function registerAutomation(route) {
   route('POST', '/api/projects/:id/automation/on', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const project = get(ctx), a = of(project);
     if (a.stop) throw new HttpError(409, 'stopped', 'Release the emergency stop first.');
-    const open = project.sim?.enabled ? [] : unprotected(project, a); // stays when Live is opened up one day
+    const open = project.sim?.enabled ? [] : unprotected(project, a).map((n) => n.name); // stays when Live is opened up one day
     if (open.length) throw new HttpError(409, 'limits_not_enforced', `These controllers do not confirm that they enforce the hub's limits by themselves: ${open.join(', ')}.`);
     if (!project.sim?.enabled) throw new HttpError(409, 'simulation_only', 'Schedules and rules only run in Simulation for now. Live hardware follows once the controller enforces the limits itself.');
     if (!a.doc.programs.some((p) => p.on)) throw new HttpError(409, 'nothing_to_run', 'Switch on at least one schedule or rule first.');
