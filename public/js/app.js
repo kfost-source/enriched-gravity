@@ -54,6 +54,7 @@ function drawProjectNav() {
     clear(projectNavEl).append(...projects.map((p) => h('a', { href: `#/p/${p.id}`, 'data-tip': `Open ${p.name}. ${p.sim ? 'It runs in simulation.' : p.nodesOnline ? 'Its hardware is online.' : 'Its hardware is offline.'}` },
       icon('cube', 18), h('span.dot', { style: { color: p.sim ? 'var(--muted)' : p.nodesOnline ? 'var(--good)' : 'var(--faint)' } }), h('span.name', p.name))));
   }
+  document.documentElement.style.setProperty('--tabs', NAV.length + projects.length); // for tabs of equal width
   for (const a of projectNavEl.children) mark(a, here === a.hash || here.startsWith(`${a.hash}/`));
   for (const a of navEl.children) mark(a, a.getAttribute('href') === (here === '#/online' ? '#/ai' : here)); // opened from there
   // With tabs on top, many projects do not fit: keep the open one in sight.

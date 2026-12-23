@@ -31,7 +31,7 @@ The machine has not been built yet, so the model shows the design. The numbers o
 
 ## Size
 
-The model is about 4.5 MB. It is loaded only when the 3D view of a project that uses it opens, so it
+The model is about 4.7 MB. It is loaded only when the 3D view of a project that uses it opens, so it
 is not part of the first screen. It is also not part of the copy that opens without the hub.
 
 ## The file format, EGM2

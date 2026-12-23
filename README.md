@@ -22,7 +22,8 @@ real hardware.
 ![The Nutrient Dosing Machine as a live 3D twin, with its valves, pumps and readings](docs/screenshots/twin.jpg)
 
 *The [Nutrient Dosing Machine V3](https://github.com/kfost-source/nutrient-dosing-machine), an open
-hardware design, as it runs in the app. Shown with simulated readings.*
+hardware design, as it runs in the app. It is a design: the machine has not been built yet, and all
+readings are simulated.*
 
 | The machine's control screen | The touchscreen on the 3D model | Light colors, with the narrow menu |
 |---|---|---|

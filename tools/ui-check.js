@@ -245,6 +245,10 @@ try {
     assert.deepEqual(await shape(), [68, false, true]);
     await choose('tabs');
     assert.deepEqual((await shape()).slice(1), [true, true]);
+    const tabs = await page.eval(`(() => { const middle = (el) => { const r = document.createRange(); r.selectNodeContents(el); const b = r.getBoundingClientRect(); return b.top + b.height / 2; };
+      const shown = [...document.querySelector('.brand').children].find((x) => x.getBoundingClientRect().width > 2);
+      return [...document.querySelectorAll('.side .nav a')].map((a) => [Math.round(a.getBoundingClientRect().width), Math.abs(middle(a.querySelector('.lbl, .name')) - middle(shown)) <= 1]); })()`);
+    assert.ok(tabs.length > 5 && tabs.every(([w, level]) => w === tabs[0][0] && level), `tabs of unequal width, or not level with the logo: ${JSON.stringify(tabs)}`);
     await page.reload();
     await page.until(`document.querySelector('${LINE}')`);
     assert.deepEqual((await shape()).slice(1), [true, true], 'forgotten after a reload');
