@@ -158,6 +158,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const by = p.designedBy?.startsWith('ai:') ? `Designed with ${p.designedBy.slice(3)}` : null; // a project's own design needs no label
     estop?.el.classList.toggle('hidden', !!p.channelDefs && !p.channelDefs.some((c) => c.kind === 'actuator')); // nothing here that it could stop
     if (!saved) head.append(estop.el);
+    if (p.scene?.objects.some((o) => o.props?.model === 'ndm-v3')) head.append(h('span.small.faint.at-machine', { 'data-tip': 'The machine decides and doses by itself. The app shows it and can only pass on requests.' }, icon('alert', 14), 'This app cannot stop the machine. Use its red button.'));
     const source = p.sim ? [h('span.dot'), 'Simulation'] : [h('span.dot'), saved ? 'Live hardware' : `Live hardware · ${p.nodesOnline} of ${p.nodes} online`];
     const about = { class: p.sim ? 'sim' : saved ? '' : 'ok', 'data-tip': p.sim ? 'The hub calculates the readings itself. No hardware is connected.' : 'Readings and commands go to and from your own controllers.' };
     marks.append(...[h('span.mark.plain', { 'data-tip': `The size of this project.${by ? ` ${by}.` : ''}` }, p.tierName), saved ? h('span.mark', about, source) : h('a.mark', { href: `#/p/${id}/hardware`, ...about }, source), project && !saved ? liveChip : null].filter(Boolean));
@@ -353,7 +354,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /* ================= Dashboard ================= */
   /** This machine has a control screen of its own, with its real devices and flow. */
-  function machineTab({ ndm3Dashboard, onScreen }) {
+  function machineTab({ ndm3Dashboard, machineRequests, onScreen }) {
     let trend = null;
     const holder = h('div.trend-chart'), draw = (key) => {
       trend?.destroy();
@@ -361,7 +362,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
       clear(holder).append(trend.el);
     };
     const CHARTS = [['outlet_ec', 'Outlet EC'], ['outlet_ph', 'Outlet pH'], ['tank_m_level', 'Mixing tank'], ['tank_w_level', 'Water tank']].filter(([k]) => project.channelDefs.some((c) => c.key === k));
+    const requests = saved || !machineRequests ? null : machineRequests(id, () => project);
     const screen = ndm3Dashboard(project, {
+      requests,
       openChart: saved ? null : openChart, chosen: picked,
       chart: saved ? null : h('div', h('div.row.between.wrap', h('h2', 'Readings over time'), segmented(CHARTS, CHARTS[0][0], draw)), holder),
       onModel: (part) => { picked = part; location.hash = `#/p/${id}/twin`; },
@@ -379,8 +382,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
     return {
       onDesign: () => { if (JSON.stringify([project.channelDefs, project.scene]) !== design) drawTab(); else age(); },
       onNodes: age, onSource: drawTab, onLock: more.onLock, onBack: more.onBack, onCommand: more.onCommand,
-      onTick(now) { age(); more.onTick(now); },
-      onSync() { show(); more.onSync(); },
+      onMachine: () => requests?.refresh(), onAutomation: () => requests?.refresh(),
+      onTick(now) { age(); more.onTick(now); requests?.refresh(); },
+      onSync() { show(); more.onSync(); requests?.refresh(); },
       onValues(v, t) { show(); more.onValues(v, t); for (const c of CHARTS) if (v[c[0]] !== undefined) trend?.key === c[0] && trend.add(t, v[c[0]]); },
       destroy() { trend?.destroy(); more.destroy(); },
     };
@@ -392,7 +396,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       if (!machineScreen) {
         const mine = {};
         body.append(loadingNote('Loading the control screen'), h('div.widgets', skeletonCards(6, 'widget')));
-        import('../ndm3.js').then((m) => { machineScreen = m; if (ctl === mine) drawTab(); }).catch((e) => { machineScreen = { isNdm3: () => false }; if (ctl === mine) { toast(e.message, 'bad'); drawTab(); } });
+        Promise.all([import('../ndm3.js'), import('../machine-requests.js')]).then(([m, r]) => { machineScreen = { ...m, ...r }; if (ctl === mine) drawTab(); }).catch((e) => { machineScreen = { isNdm3: () => false }; if (ctl === mine) { toast(e.message, 'bad'); drawTab(); } });
         return mine;
       }
     }
@@ -829,6 +833,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     on('design', refresh((changed) => ctl?.onDesign?.(changed)));
     on('nodes', refresh(() => ctl?.onNodes?.()));
     on('command', (c) => ctl?.onCommand?.(c));
+    on('machine', () => ctl?.onMachine?.());
     on('automation', (d) => { estop.set(d.stop); ctl?.onAutomation?.(); });
     es.onerror = () => {
       if (!alive) return;

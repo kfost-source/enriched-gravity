@@ -86,10 +86,27 @@ test('a zone without a sensor kit gets 24 L every 12 hours at the earliest, and 
     assert.ok(Object.values(m.state()).every((v) => typeof v !== 'number' || Number.isFinite(v)), `a broken number after ${minute} minutes`);
     if (zones[3].today > last) got.push([minute / 60, zones[3].today - last]);
     last = zones[3].today;
-    assert.ok(zones[1].today <= 20);
+    assert.ok(zones[1].today <= 26, 'more than 6 L over its daily amount');
   }
   assert.ok(got.length >= 3, 'it was forgotten');
   assert.ok(got.every(([at, litres], i) => litres === 24 && at - (i ? got[i - 1][0] : 0) >= 12), JSON.stringify(got));
+});
+
+test('a zone without a sensor kit: 24 L, never less than 12 and never far more than its daily amount', () => {
+  const m = createNdm3({ unlinked: [4] });
+  let sent = 0, before = 0;
+  for (let i = 0; i < 3 * 1440; i++) {
+    m.step(60);
+    const s = m.state(), z = s.zones[3];
+    if (s.state === 'IDLE') m.request('sendnow 4');
+    assert.ok([s.ec, s.ph1, s.outec, s.outph, z.today].every(Number.isFinite), JSON.stringify([i, s.ec, s.ph1]));
+    if (z.today > before) {
+      sent++;
+      assert.ok(z.today - before >= 11 && z.today - before <= 25 && z.today <= z.cap + 6, `${before} and then ${z.today} L`);
+    }
+    before = z.today;
+  }
+  assert.ok(sent > 6, `${sent} batches`);
 });
 
 test('every reading of the project comes from the machine\'s state', () => {

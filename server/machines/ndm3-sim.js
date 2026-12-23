@@ -61,9 +61,10 @@ export function createNdm3({ seconds = 0, unlinked = [], locked = false, random 
       if (!z.on) continue;
       const full = z.litres / z.tank, litres = Math.min(57, z.cap - z.today, Math.max(0, 0.9 - full) * z.tank);
       // Without a sensor kit it can't see the tank: 24 L, at the owner's request or else every 12 hours at the earliest, after the others.
+      // At least 12 L, and at most 6 L more than the zone may have in a day.
       if (!z.link) {
-        const some = Math.min(24, z.cap - z.today);
-        if (some >= 12 && (asked === i || (!best && t - z.fed >= 12 * 3600))) best = { i, full: asked === i ? -1 : 1, litres: some };
+        if (z.today + 12 > z.cap + 6) continue;
+        if (asked === i || (!best && t - z.fed >= 12 * 3600)) best = { i, full: asked === i ? -1 : 1, litres: Math.min(24, z.cap - z.today + 6) };
         if (asked === i) break;
         continue;
       }

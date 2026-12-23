@@ -603,7 +603,7 @@ async function preview(project, doc, { set = {}, silent = null } = {}) {
     const trace = i >= nextTrace;
     if (trace) nextTrace += traceEvery;
     const readings = {};
-    for (const c of channels) readings[c.key] = { v: vals[c.key], age: c.key === silent && i >= silentFrom ? (i - silentFrom) * 1000 : 0 };
+    for (const c of channels) if (vals[c.key] !== undefined) readings[c.key] = { v: vals[c.key], age: c.key === silent && i >= silentFrom ? (i - silentFrom) * 1000 : 0 };
     const r = step(doc, channels, state, { elapsed: (i - passed) * 1000, at: clock(t), readings, programsOn: true, targets });
     passed = i;
     for (const [id, why] of Object.entries(r.faults)) faults[id] ||= { t, why };
@@ -620,7 +620,7 @@ async function preview(project, doc, { set = {}, silent = null } = {}) {
     for (const c of channels) {
       const out = outputs[c.key];
       if (!out) {
-        if (trace) traces[c.key]?.push([t, Math.round(vals[c.key] * 1e3) / 1e3]);
+        if (trace && vals[c.key] !== undefined) traces[c.key]?.push([t, Math.round(vals[c.key] * 1e3) / 1e3]);
         continue;
       }
       const o = r.outputs[c.key];

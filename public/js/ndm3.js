@@ -296,8 +296,9 @@ export const isNdm3 = (project) => project.scene.objects.some((o) => o.type === 
  * @param openChart opens the full chart of one reading, or null for a saved copy
  * @param onModel   shows a part on the 3D model
  * @param onPick    is told which part was chosen
+ * @param requests  the part with the owner's two requests (machine-requests.js), or null for a saved copy
  */
-export function ndm3Dashboard(project, { openChart, onModel, onPick, chart, chosen }) {
+export function ndm3Dashboard(project, { openChart, onModel, onPick, chart, chosen, requests }) {
   const channels = project.channelDefs, known = new Map(channels.map((c) => [c.key, c])), channel = (k) => known.get(k);
   const parts = new Map(project.scene.objects.map((o) => [o.props?.part, o]));
   let v = {}, picked = null;
@@ -348,21 +349,22 @@ export function ndm3Dashboard(project, { openChart, onModel, onPick, chart, chos
         h('button.btn.sm', { type: 'button', on: { click: () => onModel(d.part) } }, icon('cube', 14), 'Show on the model'), h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Close', on: { click: () => pick(null) } }, icon('x', 14)))].filter(Boolean));
   }
   updates.push(() => { picture.update(v); for (const dd of detail.querySelectorAll('[data-k]')) dd.textContent = withUnit(channel(dd.dataset.k), v[dd.dataset.k]); });
-  const flow = h('section.card.flow', h('div.row.between.wrap', h('h2', 'Process flow'), h('span.small.faint', 'The machine\'s own controller and stop button are in charge. This screen only shows.')), stages, h('div.mimic-wrap', { tabindex: 0, 'aria-label': 'Process flow, scrolls sideways' }, picture.el), detail);
+  const flow = h('section.card.flow', h('div.row.between.wrap', h('h2', 'Process flow'), h('span.small.faint', 'The machine\'s own controller is in charge. Only the red button on the machine stops it: this app cannot.')), stages, h('div.mimic-wrap', { tabindex: 0, 'aria-label': 'Process flow, scrolls sideways' }, picture.el), detail);
 
   /* zones */
-  const zones = h('section.card', h('h2', 'Zones'), h('div.zones', ZONES.map((name, i) => {
+  const zones = h('section.card', h('h2', 'Zones'), requests?.status, h('div.zones', ZONES.map((name, i) => {
     const n = i + 1, key = (x) => `zone_${n}_${x}`;
     if (!name) return h('div.zone.spare', h('div.row.between', h('b', `${n}  Spare`), h('span.chip', 'Outlet capped')));
     const bar = h('i'), status = h('span.chip'), el = h('div.zone', h('div.row.between', h('b', `${n}  ${name}`), status),
       h('div.row.between.ends', h('div', h('span.label', 'EC now'), h('div.value', live(key('ec')))), h('div', h('span.label', 'Goal above source'), h('div.value', live(key('goal')))), h('div', h('span.label', 'Sent today'), h('div.value', live(key('today')), h('small', 'L')))),
-      h('div.bar', { role: 'img' }, bar), h('span.small.faint', 'Tank ', live(key('tank')), ' %'));
+      h('div.bar', { role: 'img' }, bar), h('span.small.faint.level', live(key('tank')), ' % of the tank'), requests?.zone(n));
     updates.push(() => {
       const pct = v[key('tank')], filling = v[`zv_${n}`] > 0, next = v.batch_zone === n && !filling, low = pct < (channel(key('tank'))?.warnLow ?? 0);
       bar.style.setProperty('width', `${pct ?? 0}%`);
+      bar.closest('.zone').classList.toggle('no-kit', pct === undefined);
       bar.classList.toggle('low', low);
       status.className = `chip${filling ? ' ok' : next ? ' hot' : low ? ' warn' : ''}`;
-      status.textContent = filling ? 'Filling now' : next ? 'Batch in work' : pct === undefined ? 'No reading' : low ? 'Low' : 'In range';
+      status.textContent = filling ? 'Filling now' : next ? 'Batch in work' : pct === undefined ? requests?.hasNoKit(n) ? 'No sensor' : 'No reading' : low ? 'Low' : 'In range';
       el.classList.toggle('active', filling || next);
     });
     return el;

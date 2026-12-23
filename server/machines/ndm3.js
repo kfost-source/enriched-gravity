@@ -84,7 +84,7 @@ const S = {
   ...Object.fromEntries(ZONES.map((name, i) => [`zv_${i + 1}`, [`ZV-${i + 1} ${name}`, null, 0, 1, 'Valves', (d) => d.out && yes(d.out.zones[i])]])),
   zv_9: ['ZV-9 drain', null, 0, 1, 'Valves', (d) => d.out && yes(d.out.drain)],
 
-  alarm: ['Alarm', '', 0, ALARMS.length - 1, 'Machine', (d) => d.alarms.reduce((a, b) => (b.level > a.level ? b : a), { level: 0, id: 0 }).id, { labels: ALARMS }],
+  alarm: ['Alarm', '', 0, ALARMS.length - 1, 'Machine', (d) => d.alarms.reduce((a, b) => (b.level > a.level || (b.level === a.level && a.title === 'Zone link lost') ? b : a), { level: 0, id: 0 }).id, { labels: ALARMS }],
   alarm_level: ['Alarm level', '', 0, 3, 'Machine', (d) => Math.max(0, ...d.alarms.map((a) => a.level)), { labels: ['None', 'Notice', 'Alarm', 'Critical alarm'] }],
   supply_volts: ['Supply', 'V', 0, 30, 'Machine', (d) => d.volts, { warnLow: 22 }],
   box_temp: ['TT-P control box', '°C', 0, 80, 'Machine', (d) => d.panel, { precision: 0, warnHigh: 50 }],
@@ -95,6 +95,8 @@ const S = {
 export function readNdm3(state) {
   const out = {};
   for (const [key, [, , , , , read]] of Object.entries(S)) {
+    const [, n] = /^zone_(\d)_(?:ec|tank)$/.exec(key) || [];
+    if (n && state.zones[n - 1].link === 0) continue; // without a sensor kit there is nothing to read in that tank
     const v = read(state);
     if (typeof v === 'number' && Number.isFinite(v)) out[key] = v;
   }
@@ -104,9 +106,11 @@ export const NDM3_SIGNALS = Object.keys(S);
 
 /** A new project's machine has been running for this long, in seconds, and is just sending a batch. */
 export const NDM3_START = 35_820;
+/** One zone has no sensor kit. The machine sends it a batch every 12 hours at the earliest, and sooner when its owner asks. */
+export const NDM3_UNLINKED = [4];
 export function simulateNdm3() {
-  const machine = createNdm3({ seconds: NDM3_START });
-  return { step: (dt) => machine.step(dt), read: () => readNdm3(machine.state()) };
+  const machine = createNdm3({ seconds: NDM3_START, unlinked: NDM3_UNLINKED });
+  return { step: (dt) => machine.step(dt), read: () => readNdm3(machine.state()), state: machine.state, request: machine.request };
 }
 
 function channels() {
