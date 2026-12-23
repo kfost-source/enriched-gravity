@@ -47,8 +47,8 @@ try {
   }
 
   await hub.claim();
-  const rack = await hub.project('Demo grow rack', 3, 'Made-up example: a rack of leafy greens.');
-  await hub.project('Demo greenhouse', 5, 'Made-up example: a small greenhouse.');
+  const rack = await hub.project('Pump station', { description: 'Two basins, a pump and its sensors.' });
+  await hub.project('Nutrient Dosing Machine', { start: 'ndm-v3' });
   hub.fillHistory(rack, { minutes: 24 * 60, everySec: 60 });
   const P = `#/p/${rack.id}`;
   const SCREENS = [
@@ -58,10 +58,10 @@ try {
   ];
 
   // Live hardware, played by a pretend controller that reports only when told to.
-  const live = await hub.project('Demo live rack', 3, 'Made-up example on live hardware.');
+  const live = await hub.project('Workshop air', { description: 'On live hardware.' });
   const report = await hub.controller(live);
   const L = `#/p/${live.id}`;
-  const written = await hub.project('Demo written rack', 3, 'Made-up example for trying the forms.');
+  const written = await hub.project('Water tank', { description: 'For trying the forms.' });
   await hub.call('PATCH', `/api/projects/${written.id}`, { sim: false });
   const sensor = live.channelDefs.find((c) => c.kind === 'sensor' && c.type === 'number'), pump = live.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean');
   const near = (f) => Math.round(sensor.min + (sensor.max - sensor.min) * f);

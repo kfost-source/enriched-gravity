@@ -110,9 +110,9 @@ async function prepared(delay) {
   if (front) links.push(await slowLink(front, hub.port, delay));
   await hub.start();
   await hub.claim();
-  const project = await hub.project('Demo grow rack', 3, 'Made-up project used for measuring.');
+  const project = await hub.project('Pump station');
   await hub.stop();
-  hub.fillHistory(project); // 30 minutes of made-up readings, so charts have something to draw
+  hub.fillHistory(project); // 30 minutes of simulated readings, so charts have something to draw
   return { hub, project };
 }
 

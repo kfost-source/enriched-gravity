@@ -19,8 +19,8 @@ export async function offlineChecks(fx, check, shots) {
   try {
     await hub.start();
     await hub.claim();
-    await hub.project('Demo sim rack', 3, 'SECRET-DESCRIPTION');
-    const live = await hub.project('Demo live rack', 3, 'SECRET-DESCRIPTION');
+    await hub.project('Pump station', { description: 'SECRET-DESCRIPTION' });
+    const live = await hub.project('Workshop air', { description: 'SECRET-DESCRIPTION' });
     await hub.call('PATCH', `/api/projects/${live.id}`, { brief: 'SECRET-BRIEF' });
     const report = await hub.controller(live);
     const sensor = live.channelDefs.find((c) => c.kind === 'sensor' && c.type === 'number'), pump = live.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean');
@@ -227,7 +227,7 @@ async function silentLink(fx, check) {
   try {
     await hub.start();
     await hub.claim();
-    const p = await hub.project('Demo live rack', 3), report = await hub.controller(p);
+    const p = await hub.project('Workshop air'), report = await hub.controller(p);
     const pump = p.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean'), sensor = p.channelDefs.find((c) => c.key === 'ph');
     await report({ ph: 6, [pump.key]: 0 });
     const page = await fx.page({ cookies: hub.cookies }), SWITCH = `.widget[data-key="${pump.key}"] .switch`;

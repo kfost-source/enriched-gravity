@@ -9,6 +9,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { STATION } from './designs.js';
 
 export const ROOT = path.resolve(import.meta.dirname, '../..');
 
@@ -105,18 +106,20 @@ export class Hub {
     return Object.entries(this.cookies).map(([k, v]) => `${k}=${v}`).join('; ');
   }
 
-  /** Create the made-up owner and return the signed-in state. */
+  /** Create the owner and return the signed-in state. */
   async claim() {
     const setupToken = fs.readFileSync(path.join(this.dataDir, 'setup-token.txt'), 'utf8').trim();
-    const r = await this.call('POST', '/api/setup/begin', { setupToken, username: 'demo-grower', password: crypto.randomBytes(18).toString('base64url') });
+    const r = await this.call('POST', '/api/setup/begin', { setupToken, username: 'operator', password: crypto.randomBytes(18).toString('base64url') });
     this.secret = r.totpSecret;
-    await this.call('POST', '/api/setup/complete', { setupToken, code: totp(this.secret), deviceName: 'Demo device' });
+    await this.call('POST', '/api/setup/complete', { setupToken, code: totp(this.secret), deviceName: 'This computer' });
     this.confirmed = Date.now();
     this.csrf = (await this.call('GET', '/api/state')).csrf;
   }
 
-  async project(name, tier, description = '') {
-    return (await this.call('POST', '/api/projects', { name, tier, description })).project;
+  /** A new project: with a small design for the checks, or, with `start`, one that ships with the app. */
+  async project(name, { tier = 2, description = '', design = STATION, start } = {}) {
+    const { project } = await this.call('POST', '/api/projects', { name, tier, description, start });
+    return start ? project : (await this.call('PUT', `/api/projects/${project.id}/design`, design)).project;
   }
 
   /** Switch a project to live hardware and return a pretend controller: `await report({ ph: 6 })`, which gives the hub's reply. */
