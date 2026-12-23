@@ -128,7 +128,7 @@ try {
         const sent = [], from = performance.now(); let pressed = 1;
         const make = (ch) => { const w = createWidget({ key: 'x', label: 'x', kind: 'actuator', unit: '', min: 0, max: 100, step: 1, ...ch }, { press: () => ({ source: 'live hardware', pressed }), command: (key, value) => { sent.push([value, performance.now() - from < 300]); return new Promise((r) => setTimeout(() => r({ status: 'sent' }), 600)); } }); document.body.append(w.el); return w.el; };
         const el = make({ type: 'number' }), range = el.querySelector('input'), set = (v) => { range.value = v; range.dispatchEvent(new Event('input')); el.querySelector('button').click(); };
-        set(100); set(0);
+        set(100); await new Promise((r) => setTimeout(r, 100)); set(0);
         pressed = undefined;
         const sw = make({ type: 'boolean', max: 1 }).querySelector('.switch');
         sw.click(); // on: refused, and put back
