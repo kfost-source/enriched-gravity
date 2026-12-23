@@ -19,7 +19,7 @@ const { col, db, audit, auditTail } = store;
 const S = await import('../server/security.js');
 const { cfg } = await import('../server/config.js');
 const { registerProjects } = await import('../server/projects.js');
-const { registerTelemetry } = await import('../server/telemetry.js');
+const { registerTelemetry, sourceName } = await import('../server/telemetry.js');
 const { registerAuth, loadSession } = await import('../server/auth.js');
 const { registerMcp } = await import('../server/mcp.js');
 const { registerOAuth } = await import('../server/oauth.js');
@@ -40,7 +40,7 @@ function setup() {
   const { id } = call('POST /api/projects', {}, { name: 'Tank', tier: 1 }).project;
   const { node, key } = call('POST /api/projects/:id/nodes', { id });
   const source = (sim) => call('PATCH /api/projects/:id', { id }, { sim });
-  const command = (value) => call('POST /api/projects/:id/commands', { id }, { channel: 'valve_open', value });
+  const command = (value) => call('POST /api/projects/:id/commands', { id }, { channel: 'valve_open', value, source: sourceName(col.projects.get(id)) });
   /** One signed sync from the simulated controller. Returns the commands it was given. */
   const sync = (values = {}) => {
     const raw = Buffer.from(JSON.stringify({ values }));
@@ -57,7 +57,11 @@ function setup() {
 }
 function agent(scopes) {
   const { id, token } = call('POST /api/ai/tokens', {}, { name: 'Agent', scopes });
-  const tool = (name, args) => JSON.parse(call('POST /mcp', {}, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, { req: { headers: { authorization: `Bearer ${token}` } } }).result.content[0].text);
+  const tool = (name, args) => {
+    const { isError, content } = call('POST /mcp', {}, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, { req: { headers: { authorization: `Bearer ${token}` } } }).result;
+    if (isError) throw new Error(content[0].text);
+    return JSON.parse(content[0].text);
+  };
   return { id, tool };
 }
 
@@ -77,7 +81,7 @@ test("removing an agent cancels its waiting commands, and nobody else's", () => 
   p.source(false);
   call('PATCH /api/projects/:id', { id: p.id }, { aiControl: true });
   const a = agent(['read', 'control']);
-  assert.equal(a.tool('send_command', { project_id: p.id, channel: 'valve_open', value: 77 }).status, 'pending');
+  assert.equal(a.tool('send_command', { project_id: p.id, channel: 'valve_open', value: 77, source: 'live hardware' }).status, 'pending');
   call('DELETE /api/ai/tokens/:id', { id: a.id });
   assert.deepEqual(p.sync(), []);
   p.command(20);
@@ -263,11 +267,37 @@ test("strangers and agents cannot push out the owner's history", () => {
   assert.ok(tail.length <= 150 && tail.every((a, i) => !i || a.ts <= tail[i - 1].ts), 'newest first');
 });
 
+test('a command for the other source is refused, and only "off" works without naming one', () => {
+  const p = setup();
+  call('PATCH /api/projects/:id', { id: p.id }, { aiControl: true });
+  const a = agent(['read', 'control']);
+  const send = (value, source) => call('POST /api/projects/:id/commands', { id: p.id }, { channel: 'valve_open', value, source });
+  const code = (expected) => (e) => (e.status === 409 && e.code === expected) || e.message.startsWith(expected);
+  p.source(false);
+  for (const by of [send, (value, source) => a.tool('send_command', { project_id: p.id, channel: 'valve_open', value, source })]) {
+    const refused = (args, expected) => assert.throws(() => by(...args), code(expected));
+    refused([40, 'simulation'], 'source_changed');
+    refused([40, ''], 'source_changed');
+    refused([40], 'source_missing');
+    assert.deepEqual(p.sync(), []);
+    assert.equal(by(40, 'live hardware').source, 'live hardware');
+    assert.deepEqual(p.sync(), [40]);
+    for (const source of ['simulation', undefined, 'nonsense']) {
+      by(0, source);
+      assert.deepEqual(p.sync(), [0]);
+    }
+  }
+  p.source(true);
+  assert.throws(() => send(40, 'live hardware'), code('source_changed'));
+  assert.equal(send(40).source, 'simulation');
+  assert.equal(call('GET /api/projects/:id/history', { id: p.id }, {}, { query: new URLSearchParams('channel=valve_open') }).source, 'simulation');
+});
+
 /* ----- a button press that arrives late ----- */
 
 const { hubClock } = await import('../server/telemetry.js');
 const tooLate = (e) => e.status === 409 && e.code === 'too_late';
-const press = (p, value, ago, more) => call('POST /api/projects/:id/commands', { id: p.id }, { channel: 'valve_open', value, pressed: hubClock() - ago, ...more });
+const press = (p, value, ago, more) => call('POST /api/projects/:id/commands', { id: p.id }, { channel: 'valve_open', value, source: sourceName(col.projects.get(p.id)), pressed: hubClock() - ago, ...more });
 /** A project in a hub that has been running for a while. */
 function later(t, sim = false) {
   const real = performance.now.bind(performance);

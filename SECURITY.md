@@ -217,6 +217,10 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   A browser can also send when a button was pressed, in hub time. The 30 seconds then count from
   the press, and one that arrives later is refused, so a slow network cannot act on it late.
   Switching an output off is accepted however late it is, and nothing pressed earlier can undo it.
+- **Each command says whether it is meant for the simulation or for live hardware.** If the owner has
+  switched since, or a command for live hardware does not say so, it is refused. A page or an AI
+  that still believes it is playing with the simulation cannot move anything real. Switching off
+  always works.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
   and no commands are sent. Switching cancels waiting commands and clears the current values, and
   history shows only samples from the source in use.
