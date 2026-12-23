@@ -5,27 +5,38 @@
 //
 //   npm run check:ui                      checks only
 //   npm run check:ui -- --shots <folder>  also saves a picture of each screen
+//   npm run check:ui -- --failed <folder> saves a picture of the screen when a check fails
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { Hub } from './lib/hub.js';
-import { Firefox } from './lib/firefox.js';
+import { Firefox, lastUsed } from './lib/firefox.js';
 import { offlineChecks } from './lib/offline-check.js';
 import { alertChecks } from './lib/alerts-check.js';
 import { fullChartChecks } from './lib/chart-check.js';
 
-const { values: opt } = parseArgs({ options: { shots: { type: 'string' } } });
+const { values: opt } = parseArgs({ options: { shots: { type: 'string' }, failed: { type: 'string' } } });
 if (opt.shots) fs.mkdirSync(opt.shots, { recursive: true });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
+const says = (e) => String(e?.message ?? e);
+/** Waits only so long, because a browser that hangs would not answer this either. */
+const picture = (name, context) => opt.failed && fx && Promise.race([fx.pictures(opt.failed, name, context), wait(10_000).then(() => { throw new Error('no answer'); })])
+  .catch((e) => console.log(`      No picture: ${e.message}`));
+const LIMIT_MS = 150_000; // the slowest check waits up to two minutes for the app to recover
 async function check(name, fn) {
+  const used = new Set();
+  let timer;
   try {
-    await fn();
+    await Promise.race([lastUsed.run(used, fn), new Promise((_, no) => { timer = setTimeout(() => no(new Error('No end after 150 seconds.')), LIMIT_MS); })]);
     console.log(`ok    ${name}`);
   } catch (e) {
     failed++;
-    console.log(`FAIL  ${name}\n      ${e.message.split('\n').slice(0, 6).join('\n      ')}`);
+    console.log(`FAIL  ${name}\n      ${says(e).split('\n').slice(0, 6).join('\n      ')}`);
+    if (used.size) await picture(name, [...used].at(-1));
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -34,7 +45,8 @@ let fx;
 try {
   await hub.start();
   const gateOrigin = hub.origin;
-  [fx] = await Promise.all([Firefox.launch()]);
+  fx = await Firefox.launch();
+  console.log(fx.version);
 
   // Signed out first: the setup screen.
   for (const [size, width, height] of [['desktop', 1280, 800], ['phone', 390, 844]]) {
@@ -189,7 +201,7 @@ try {
       const now = Date.now(); api.get = async (p) => { const m = Number(/minutes=(\\d+)/.exec(p)[1]); return { points: (${points})(now).filter((q) => q[0] > now - m * 60000) }; };
       document.querySelector('#t')?.remove(); const box = document.createElement('div'); box.id = 't'; box.style.width = '600px'; document.body.prepend(box);
       const c = createChart('p', { key: 'k', label: 'K', unit: 'pH', type: 'number', min: 0, max: 14, precision: 1 }); box.append(c.el);
-      const settle = () => new Promise((r) => setTimeout(r, 250)); await settle(); ${more}
+      const settle = async () => { for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 250)); if (!box.querySelector('.skel:not(.hidden)')) return; } }; await settle(); ${more}
       const out = { line: box.querySelector('.line').getAttribute('d') || '', text: box.innerText, icon: box.querySelector('.blank svg')?.getBoundingClientRect().width || 0 }; c.destroy(); box.remove(); return out; })()`);
     await check('charts cope with one reading, slow readings and none', async () => {
       const one = await draw('(n) => [[n - 60000, 6]]');
@@ -372,6 +384,10 @@ try {
     await page.until(`document.querySelector('.marks .mark.ok')`);
   });
   await page.close();
+} catch (e) {
+  console.log(`FAIL  stopped early\n      ${says(e)}`);
+  await picture('stopped');
+  throw e;
 } finally {
   await fx?.close();
   await hub.destroy();
