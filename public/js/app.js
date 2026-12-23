@@ -15,6 +15,7 @@ const later = {
   security: () => import('./views/security.js'),
   ai: () => import('./views/ai.js'),
   settings: () => import('./views/settings.js'),
+  online: () => import('./views/online.js'),
   twin3d: () => import('./twin3d.js'),
 };
 
@@ -54,7 +55,7 @@ function drawProjectNav() {
       icon('cube', 18), h('span.dot', { style: { color: p.sim ? 'var(--muted)' : p.nodesOnline ? 'var(--good)' : 'var(--faint)' } }), h('span.name', p.name))));
   }
   for (const a of projectNavEl.children) mark(a, here === a.hash || here.startsWith(`${a.hash}/`));
-  for (const a of navEl.children) mark(a, a.getAttribute('href') === here);
+  for (const a of navEl.children) mark(a, a.getAttribute('href') === (here === '#/online' ? '#/ai' : here)); // opened from there
   // With tabs on top, many projects do not fit: keep the open one in sight.
   const open = projectNavEl.querySelector('.active');
   if (open && projectNavEl.scrollWidth > projectNavEl.clientWidth && open !== shownTab) projectNavEl.scrollLeft = open.offsetLeft - projectNavEl.offsetLeft - 40;
@@ -119,6 +120,7 @@ async function route() {
     else if (a === 'p' && b) next = projectView(page, b, c || 'twin', projects.find((p) => p.id === b));
     else if (a === 'new') next = await open(later.newproject, 'newProjectView');
     else if (a === 'ai') next = await open(later.ai, 'aiView');
+    else if (a === 'online') next = await open(later.online, 'onlineView');
     else if (a === 'security') next = await open(later.security, 'securityView');
     else if (a === 'settings') next = await open(later.settings, 'settingsView');
     else location.hash = '#/';

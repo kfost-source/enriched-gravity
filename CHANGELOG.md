@@ -11,7 +11,8 @@ Tested with simulated hardware only.
 - **Long-term history:** hourly and daily summaries that stay after single readings are deleted, and CSV downloads.
 - **Backup and restore** in the app and on the command line, encrypted with a passphrase you choose.
 - **Claude and ChatGPT** can each connect with a sign-in that you approve, and you see which is which. So far
-  this is tested only with a local test client.
+  this is tested only with local test clients, some of them made by others.
+- **A guide for going online**, with a check of the hub's address that says what is wrong and how to fix it.
 - **Device drivers** for common sensors and relays, and a MicroPython client for ESP32 and Pico W. Tested with
   fake devices only, never on real hardware.
 - **Plant tracking, if you grow something:** batches with growth stages, a grow log, target ranges and photos. The place where
