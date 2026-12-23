@@ -1,0 +1,593 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The device interface of hardware/DEVICES.md, with pretend hardware only.
+Run with: npm test   (or: python3 test/devices_test.py)
+"""
+import contextlib
+import copy
+import io
+import json
+import os
+import shutil
+import struct
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+from unittest import mock
+
+sys.dont_write_bytecode = True
+HARDWARE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "hardware")
+sys.path.insert(0, HARDWARE)
+import devices  # noqa: E402
+import eg_check  # noqa: E402
+import eg_devices  # noqa: E402
+import eg_io  # noqa: E402
+import eg_node  # noqa: E402
+from eg_devices import DeviceError  # noqa: E402
+from eg_fake import FakeIO  # noqa: E402
+
+DRIVERS = os.path.join(HARDWARE, "drivers")
+RELAY = {"id": "pump", "driver": "relay", "settings": {"pin": 17}, "channels": {"on": "pump_on"}, "limits": {"on": {"maxOnSec": 60}}}
+FAN = {"id": "fan", "driver": "relay", "settings": {"pin": 18, "safe_on": True}, "channels": {"on": "fan_on"}, "limits": {"on": {"maxOnSec": None}}}
+PH = {"id": "tank_ph", "driver": "ezo_ph", "channels": {"ph": "ph"}}
+AIR = {"id": "air", "driver": "sht31", "channels": {"temperature": "air_temp", "humidity": "humidity"}}
+
+
+def declaration(name):
+    with open(os.path.join(DRIVERS, name, "driver.json"), "rb") as fh:
+        return eg_devices.check_declaration(json.loads(fh.read().decode()), name)
+
+
+def config(*entries, **more):
+    return dict({"interface": 1, "devices": list(copy.deepcopy(entries))}, **more)
+
+
+class Folder(unittest.TestCase):
+    """A temporary folder with a copy of the drivers."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="eg_devices_")
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.drivers = os.path.join(self.dir, "drivers")
+        shutil.copytree(DRIVERS, self.drivers, ignore=shutil.ignore_patterns("__pycache__"))
+        self.config = os.path.join(self.dir, "devices.json")
+
+    def change(self, path, old, new):
+        path = os.path.join(self.drivers, path)
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn(old, text)
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text.replace(old, new))
+
+    def write(self, *entries, **more):
+        with open(self.config, "w", encoding="utf-8") as fh:
+            json.dump(config(*entries, **more), fh)
+
+    def command(self, *argv, answer=""):
+        out, err = io.StringIO(), io.StringIO()
+        out.reconfigure = err.reconfigure = lambda **_: None
+        with mock.patch.object(sys, "argv", ["devices.py", "--drivers", self.drivers, *argv]), mock.patch.object(sys, "stdin", io.StringIO(answer)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = devices.main()
+        return code, out.getvalue() + err.getvalue()
+
+    def approve(self):
+        code, out = self.command("approve", self.config, answer="yes\n")
+        self.assertEqual(code, 0, out)
+        return out
+
+
+class CompatibilityTest(Folder):
+    def test_every_driver_here_passes(self):
+        for name in devices.drivers_in(DRIVERS):
+            with self.subTest(name):
+                results = eg_check.check_driver(os.path.join(DRIVERS, name))
+                self.assertGreater(len(results), 3)
+                self.assertEqual([r for r in results if r[1]], [])
+
+    def test_it_also_passes_with_other_settings(self):
+        for settings in ({"pin": 1, "safe_on": True}, {"pin": 1, "active_low": True, "safe_on": True}, {"pin": 1}):
+            self.assertEqual([r for r in eg_check.check_driver(os.path.join(DRIVERS, "relay"), settings) if r[1]], [])
+
+    def test_it_catches_drivers_that_break_the_rules(self):
+        broken = [
+            ("relay", "driver.py", "self.pin.set(self.safe_on != self.active_low)", "pass", "safe() works"),
+            ("relay", "driver.py", 'io.output(settings["pin"], self.safe_on != self.active_low)', 'io.output(settings["pin"], self.safe_on == self.active_low)', "flicker"),
+            ("relay", "driver.py", 'return {"on": self.pin.get() != self.active_low}', 'return {"on": False}', "do what they are told"),
+            ("relay", "driver.py", "self.pin.set(value != self.active_low)", "self.pin.set(value != self.active_low)\n        self.io.sleep(6)", "do what they are told"),
+            ("sht31", "driver.py", "if crc8(data[0:2]) != data[2] or crc8(data[3:5]) != data[5]:", "if False:", "garbage"),
+            ("sht31", "driver.py", "-45 + 175", "-40 + 175", "sensors report"),
+            ("ezo_ph", "driver.py", "self.ask(self.command, 0.9)", "self.ask(self.command, 5.1)", "sensors report"),
+            ("ds18b20", "driver.py", "celsius = self.probe.celsius()", "try:\n            celsius = self.probe.celsius()\n        except OSError:\n            celsius = 20", "nothing answers"),
+            ("relay", "driver.py", "class Driver:", "import os\n\n\nclass Driver:", "uses only what it declares"),
+            ("relay", "driver.py", "self.pin.set(value", "io.__class__\n        self.pin.set(value", "uses only what it declares"),
+            ("relay", "driver.json", '"uses": ["gpio"]', '"uses": []', "flicker"),
+            ("relay", "driver.py", "def safe(self)", "def save(self)", "driver.py and fake.py load"),
+        ]
+        for name, file, old, new, title in broken:
+            with self.subTest(new):
+                shutil.copy(os.path.join(DRIVERS, "relay", "driver.py"), os.path.join(self.drivers, "relay", "driver.py"))
+                if "self.io.sleep" in new:
+                    self.change("relay/driver.py", 'self.active_low = settings["active_low"]', 'self.io, self.active_low = io, settings["active_low"]')
+                self.change("%s/%s" % (name, file), old, new)
+                failed = [r[0] for r in eg_check.check_driver(os.path.join(self.drivers, name)) if r[1]]
+                self.assertTrue(any(title in f for f in failed), failed)
+                shutil.copy(os.path.join(DRIVERS, name, file), os.path.join(self.drivers, name, file))
+
+    def test_it_catches_a_driver_that_holds_a_lock(self):
+        self.change("relay/driver.json", '"uses": ["gpio"],', '"uses": ["gpio"], "imports": ["threading"],')
+        self.change("relay/driver.py", "class Driver:", "import threading\n\n\nclass Driver:\n    lock = threading.Lock()\n")
+        self.change("relay/driver.py", "        self.pin.set(value != self.active_low)", "        with self.lock:\n            self.pin.set(value != self.active_low)")
+        self.change("relay/driver.py", "        self.pin.set(self.safe_on != self.active_low)", "        with self.lock:\n            self.pin.set(self.safe_on != self.active_low)")
+        failed = [r[0] for r in eg_check.check_driver(os.path.join(self.drivers, "relay")) if r[1]]
+        self.assertEqual(failed, ["safe() works while a command is stuck, and the late command does not win"])
+
+
+class Declarations(unittest.TestCase):
+    def test_mistakes_are_refused(self):
+        def change(f):
+            d = json.loads(json.dumps(good))
+            f(d)
+            with self.assertRaises(DeviceError):
+                eg_devices.check_declaration(d, "relay")
+        with open(os.path.join(DRIVERS, "relay", "driver.json"), "rb") as fh:
+            good = json.loads(fh.read().decode())
+        eg_devices.check_declaration(good, "relay")
+        change(lambda d: d.update(interface=2))
+        change(lambda d: d.update(interface=True))
+        change(lambda d: d.update(name="other"))
+        change(lambda d: d.update(extra=1))
+        change(lambda d: d.update(title="two\nlines"))
+        change(lambda d: d.update(title="\x1b[2K hidden"))
+        change(lambda d: d.update(title="\u202eesrever"))
+        change(lambda d: d.update(uses=["network"]))
+        change(lambda d: d.update(points={}))
+        change(lambda d: d["points"]["on"].pop("safe"))
+        change(lambda d: d["points"]["on"].update(safe=1))
+        change(lambda d: d["points"]["on"].update(safe={"setting": "none"}))
+        change(lambda d: d["points"]["on"].update(safe={"setting": "pin"}))
+        change(lambda d: d["points"]["on"].update(kind="sensor"))
+        change(lambda d: d["points"].update(speed={"kind": "sensor", "type": "number"}))
+        change(lambda d: d["points"].update({"Bad Name": {"kind": "sensor", "type": "boolean"}}))
+        change(lambda d: d["settings"]["pin"].update(default=9999))
+        change(lambda d: d.update(example={}))
+
+    def test_mistakes_in_the_device_list_are_refused(self):
+        def bad(*entries, **more):
+            with self.assertRaises(DeviceError):
+                eg_devices.check_devices(config(*entries, **more), declaration)
+        eg_devices.check_devices(config(RELAY, FAN, PH, AIR, io={"i2c_bus": 1, "gpiochip": "/dev/gpiochip4"}), declaration)
+        bad()
+        bad(RELAY, RELAY)
+        bad(RELAY, dict(FAN, channels={"on": "pump_on"}))
+        bad(dict(RELAY, driver="../relay"))
+        bad(dict(RELAY, limits={}))
+        bad(dict(RELAY, limits={"on": {}}))
+        bad(dict(RELAY, limits={"on": {"maxOnSec": 0}}))
+        bad(dict(RELAY, limits={"on": {"maxOnSec": "60"}}))
+        bad(dict(RELAY, limits={"on": {"maxOnSec": 60, "maxOnMin": 1}}))
+        bad(dict(RELAY, limits={"on": {"maxOnSec": 60, "restSec": 10, "minOffSec": 20}}))
+        bad(dict(RELAY, limits={"on": {"maxOnSec": None, "restSec": 10}}))
+        bad(dict(RELAY, settings={}))
+        bad(dict(RELAY, settings={"pin": 17, "pins": 18}))
+        bad(dict(RELAY, settings={"pin": True}))
+        bad(dict(RELAY, channels={"off": "pump_on"}))
+        bad(dict(RELAY, channels={}, limits={}))
+        bad(dict(PH, limits={"ph": {"maxOnSec": 5}}))
+        bad(RELAY, io={"gpiochip": "/dev/sda"})
+        bad(RELAY, io={"bus": 1})
+        bad({"id": "f", "driver": "level_switch", "settings": {"pin": 1, "pull": "UP"}, "channels": {"wet": "wet"}})
+        light = {"id": "s", "driver": "simulated", "channels": {"light": "light"}}
+        bad(dict(light, limits={"light": {"maxOnSec": None, "min": 10}}))  # the safe value must stay allowed
+        bad(dict(light, limits={"light": {"maxOnSec": None, "max": 101}}))
+        item = eg_devices.check_devices(config(dict(light, limits={"light": {"maxOnSec": None, "max": 80}})), declaration)[0]
+        self.assertEqual(item["points"]["light"]["max"], 80)
+
+    def test_every_limit_is_one_the_controller_program_knows(self):
+        items = eg_devices.check_devices(config(dict(RELAY, limits={"on": {"maxOnSec": 60, "restSec": 90, "minOffSec": 30}}), FAN), declaration)
+        for item in items:
+            item["driver"] = None
+        limits = eg_devices.Devices(items, FakeIO()).limits()
+        eg_node.check_limits(limits)
+        self.assertEqual(limits["pump_on"], {"safe": 0, "min": 0, "max": 1, "maxOnSec": 60, "restSec": 90, "minOffSec": 30})
+        self.assertEqual(limits["fan_on"], {"safe": 1, "min": 0, "max": 1, "maxOnSec": None})
+
+
+class Approval(Folder):
+    def test_it_shows_everything_and_needs_a_yes(self):
+        self.write(dict(RELAY, limits={"on": {"maxOnSec": 60, "minOffSec": 45}}), FAN, PH)
+        for answer in ("", "\n", "no\n", "y\n"):
+            code, out = self.command("approve", self.config, answer=answer)
+            self.assertEqual(code, 1)
+            self.assertFalse(os.path.exists(os.path.join(self.dir, "approved.json")))
+        out = self.approve()
+        for words in ("CONTROLS  Switched on (on/off) <- channel pump_on", "safe state: off", "safe state: on", "shortest pause: 45 s", "longest run: 60 s, then a break of 60 s",
+                      "longest run: NO LIMIT", "reads     pH (0 to 14 pH) -> channel ph", "pin = 17", os.path.join("relay", "driver.py")):
+            self.assertIn(words, out)
+
+    def test_nothing_runs_without_it_and_any_change_ends_it(self):
+        self.write(RELAY, PH)
+        ran = os.path.join(self.dir, "ran")
+        spy = "open(%r, 'w').close()\n" % ran
+        load = lambda: eg_devices.load(devices.read_file(self.config), devices.read_file(devices.approval_path(self.config)),
+                                       lambda n, f: eg_check.read_files(os.path.join(self.drivers, n), f)[0], eg_check.local_modules(self.drivers))
+        self.assertEqual(self.command("run", self.config, "--fake")[0], 2)
+        self.approve()
+        self.assertEqual(len(load()[0]), 2)
+        for path, extra in (("relay/driver.py", spy), ("relay/driver.json", " "), ("ezo_ph/driver.py", "\n"), ("../devices.json", " ")):
+            path = os.path.join(self.drivers, path)
+            with open(path, "rb") as fh:
+                before = fh.read()
+            with open(path, "ab") as fh:
+                fh.write(extra.encode())
+            with self.assertRaisesRegex(DeviceError, "approve again"):
+                load()
+            code, out = self.command("run", self.config, "--fake")
+            self.assertEqual(code, 2, out)
+            with open(path, "wb") as fh:
+                fh.write(before)
+        self.assertFalse(os.path.exists(ran), "the changed driver must never have run")
+        load()
+        for damaged in (b"", b"[]", b"{}", b'{"interface": 1, "devices": null, "drivers": {}}'):
+            with open(devices.approval_path(self.config), "wb") as fh:
+                fh.write(damaged)
+            with self.assertRaises(DeviceError):
+                load()
+
+    def test_code_that_does_more_than_it_declares_cannot_be_approved(self):
+        self.write(RELAY)
+        for extra in ("import socket\n", "from os import path\n", "x = open\n", "x = eval('1')\n", "x = ().__class__\n", "x = __import__\n", "from . import y\n"):
+            shutil.copy(os.path.join(DRIVERS, "relay", "driver.py"), os.path.join(self.drivers, "relay", "driver.py"))
+            with open(os.path.join(self.drivers, "relay", "driver.py"), "a") as fh:
+                fh.write(extra)
+            self.assertEqual(self.command("approve", self.config, answer="yes\n")[0], 2, extra)
+        self.change("relay/driver.py", extra, "import socket\n")
+        self.change("relay/driver.json", '"uses": ["gpio"],', '"uses": ["gpio"], "imports": ["socket"],')
+        self.assertIn("WARNING   it also uses socket", self.approve())
+
+    def test_a_driver_cannot_bring_files_that_the_approval_does_not_cover(self):
+        self.write(RELAY)
+        os.mkdir(os.path.join(self.drivers, "evil"))
+        ran = os.path.join(self.dir, "ran")
+        with open(os.path.join(self.drivers, "evil", "extra.py"), "w") as fh:
+            fh.write("open(%r, 'w').close()\n" % ran)
+        original = eg_check.read_files(os.path.join(self.drivers, "relay"), "driver.json", "driver.py")
+        base = os.path.basename(self.drivers)
+        # The folder with the drivers can be reached in two ways: through the controller's folder, or by itself.
+        for module, more in (("drivers.relay.extra", []), ("eg_node", []), ("devices", []), ("micropython.eg_board", []), ("%s.evil.extra" % base, [self.dir]), ("evil.extra", [self.drivers]),
+                             ("%s.%s.evil.extra" % (os.path.basename(self.dir), base), [os.path.dirname(self.dir)])):
+            with self.subTest(module), mock.patch.object(sys, "path", more + sys.path):
+                for name, content in zip(("driver.json", "driver.py"), original):
+                    with open(os.path.join(self.drivers, "relay", name), "wb") as fh:
+                        fh.write(content)
+                self.change("relay/driver.json", '"uses": ["gpio"],', '"uses": ["gpio"], "imports": ["%s"],' % module)
+                self.change("relay/driver.py", "class Driver:", "import %s\n\n\nclass Driver:" % module)
+                code, out = self.command("approve", self.config, answer="yes\n")
+                self.assertEqual((code, "would come from the folders" in out), (2, True), out)
+                self.assertEqual(self.command("test", "relay")[0], 1)
+                # Even with an approval, from another version or another place, it does not run.
+                files = eg_check.read_files(os.path.join(self.drivers, "relay"), "driver.json", "driver.py")
+                raw = devices.read_file(self.config)
+                record = {"interface": 1, "devices": eg_devices.fingerprint(raw), "drivers": {"relay": eg_devices.fingerprint(*files)}}
+                with open(devices.approval_path(self.config), "w") as fh:
+                    json.dump(record, fh)
+                code, out = self.command("run", self.config, "--fake")
+                self.assertEqual((code, "would come from the folders" in out), (2, True), out)
+                os.unlink(devices.approval_path(self.config))
+        self.assertFalse(os.path.exists(ran))
+        for module in (".x", "x..y", "", "a b", "x;y", "1x"):
+            self.assertRaises(DeviceError, eg_devices.check_declaration, dict(declaration("relay"), imports=[module]), "relay")
+
+    @unittest.skipIf(os.name == "nt", "links need special rights on Windows")
+    def test_a_link_does_not_hide_that_a_file_is_beside_the_drivers(self):
+        outside = os.path.join(self.dir, "outside.py")
+        with open(outside, "w"):
+            pass
+        os.symlink(outside, os.path.join(self.drivers, "linked.py"))
+        with mock.patch.object(sys, "path", [self.drivers] + sys.path):
+            self.assertTrue(eg_check.local_modules(self.drivers)("linked"))
+        with mock.patch.object(sys, "path", [self.dir] + sys.path):
+            self.assertFalse(eg_check.local_modules(self.drivers)("outside"), "modules from elsewhere are the owner's choice")
+
+    def test_a_fake_runs_as_it_was_checked(self):
+        ran = os.path.join(self.dir, "ran")
+        source = "# coding: utf-7\n# note +AAo-import os; os.mkdir(%r)\nclass Fake:\n    pass\n" % ran
+        self.assertEqual(eg_check.load_fake(source.encode(), "relay").__name__, "Fake")
+        self.assertFalse(os.path.exists(ran))
+
+    def test_a_changed_fake_does_not_run_either(self):
+        self.write(RELAY)
+        self.approve()
+        ran = os.path.join(self.dir, "ran")
+        with open(os.path.join(self.drivers, "relay", "fake.py"), "a") as fh:
+            fh.write("import os\nos.mkdir(%r)\n" % ran)
+        code, out = self.command("run", self.config, "--fake")
+        self.assertEqual((code, "fake.py is not approved" in out, os.path.exists(ran)), (2, True, False), out)
+        self.assertEqual(self.command("approve", self.config, answer="yes\n")[0], 2)
+
+    def test_nothing_reaches_the_terminal_that_it_would_obey_or_show_wrongly(self):
+        self.write(RELAY)
+        good = eg_check.read_files(os.path.join(self.drivers, "relay"), "driver.json", "driver.py")
+        for sign in ("\x1b[2K", "\u202e", "\u2066", "\u200b", "\r", "\x0c"):
+            with open(os.path.join(self.drivers, "relay", "driver.py"), "wb") as fh:
+                fh.write(good[1] + ("# a%sb\n" % sign).encode())
+            code, out = self.command("approve", self.config, answer="yes\n")
+            self.assertEqual((code, "invisible or control" in out), (2, True), repr(sign))
+        with open(os.path.join(self.drivers, "relay", "driver.py"), "wb") as fh:
+            fh.write(good[1].replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        self.approve()  # line ends of Windows are fine
+        names = json.dumps("\x1b[2Kx\u202e")
+        for change in (('"uses"', '%s: 1, "uses"' % names), ('"points": {', '"points": {%s: {},' % names), ('"settings": {', '"settings": {%s: {},' % names)):
+            with open(os.path.join(self.drivers, "relay", "driver.json"), "wb") as fh:
+                fh.write(good[0].decode().replace(*change, 1).encode())
+            for command in (("approve", self.config), ("list",), ("test", "relay")):
+                out = self.command(*command, answer="yes\n")[1]
+                self.assertIn("?[2Kx?", out)
+                self.assertNotIn("\x1b", out)
+                self.assertNotIn("\u202e", out)
+
+    def test_the_approval_is_written_to_a_new_file_only(self):
+        self.write(RELAY)
+        other = os.path.join(self.dir, "other")
+        with open(other, "w") as fh:
+            fh.write("mine")
+        os.link(other, devices.approval_path(self.config) + ".new")
+        self.approve()
+        self.assertEqual(devices.read_file(other), b"mine")
+        if os.name == "posix":
+            self.assertEqual(os.stat(devices.approval_path(self.config)).st_mode & 0o777, 0o600)
+
+
+class Rig:
+    """Real drivers on pretend parts, behind the real controller program and a scripted hub."""
+
+    def __init__(self, *entries):
+        self.items = eg_devices.check_devices(config(*entries), declaration)
+        self.io, self.fakes, self.hub, self.values, self.acks = FakeIO(), {}, [], [], []
+        for item in self.items:
+            name = item["declaration"]["name"]
+            with open(os.path.join(DRIVERS, name, "driver.py"), "rb") as fh:
+                item["driver"] = eg_devices.driver_class(name, fh.read())
+            self.fakes[item["id"]] = eg_check.load_fake(eg_check.read_files(os.path.join(DRIVERS, name), "fake.py")[0], name)(self.io, item["settings"])
+        self.devices = devices.ThreadedDevices(self.items, self.io, eg_node.CommandRefused)
+        self.controller = eg_node.Controller(self, self.devices.read, self.devices.apply, self.devices.safe, limits=self.devices.limits())
+        for output in self.controller.outputs.values():
+            output.used = 0  # as if it had rested since the start
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.controller.make_safe("starting")
+            eg_node.LOGGER.flush()
+            self.controller.cycle()  # from now on the hub knows about the safe state at the start
+            self.controller.faults = {}  # a fault is logged when it is new: for the tests that is the next round
+            eg_node.LOGGER.flush()
+
+    def sync(self, values, acks=(), describe=False):
+        self.values.append(values)
+        self.acks.append(list(acks))
+        commands = [{"id": "c%d" % n, "channel": c, "value": v, "issued": 0} for n, (c, v) in enumerate(self.hub)]
+        self.hub = []
+        return {"serverTime": 0, "mode": "live", "commands": commands}
+
+    def cycle(self, *commands):
+        self.hub = list(commands)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            ok = self.controller.cycle()
+            eg_node.LOGGER.flush()  # it writes from a thread of its own
+        self.log = err.getvalue()
+        return ok
+
+
+class Running(unittest.TestCase):
+    def test_readings_and_commands(self):
+        rig = Rig(RELAY, FAN, PH, AIR)
+        self.assertEqual((rig.io.levels[17], rig.io.levels[18]), (False, True), "each in its own safe state")
+        self.assertTrue(rig.cycle(("pump_on", 1), ("fan_on", 0)))
+        self.assertEqual((rig.io.levels[17], rig.io.levels[18]), (True, False))
+        self.assertTrue(rig.cycle())
+        self.assertEqual(rig.acks[-1], ["c0", "c1"])
+        self.assertEqual({k: round(v, 1) for k, v in rig.values[-1].items()}, {"pump_on": 1, "fan_on": 0, "ph": 7.0, "air_temp": 21.5, "humidity": 60.0})
+
+    def test_a_relay_goes_to_its_safe_state_on_any_fault(self):
+        def unplug(rig):
+            rig.io.parts.clear()
+
+        def garble(rig):
+            rig.io.garbled = 0xFF
+
+        def impossible(rig):
+            rig.fakes["tank_ph"].set("ph", 15)
+
+        for fault in (unplug, garble, impossible):
+            with self.subTest(fault.__name__):
+                rig = Rig(RELAY, FAN, PH)
+                rig.cycle(("pump_on", 1), ("fan_on", 0))
+                fault(rig)
+                self.assertFalse(rig.cycle(("pump_on", 1)))
+                self.assertEqual((rig.io.levels[17], rig.io.levels[18]), (False, True), rig.log)
+                self.assertNotIn("ph", rig.values[-1])
+                rig.cycle(("pump_on", 1))
+                self.assertFalse(rig.io.levels[17], "nothing starts while a sensor is broken")
+
+    def test_a_relay_that_does_not_obey_is_a_fault(self):
+        rig = Rig(RELAY, FAN)
+        rig.cycle(("fan_on", 0))
+        pin = rig.devices.devices[0].handle.pin
+        with mock.patch.object(pin, "get", lambda: False):
+            rig.cycle(("pump_on", 1))
+        self.assertIn("command failed", rig.log)
+        self.assertEqual((rig.io.levels[17], rig.io.levels[18]), (False, True))
+        rig.cycle()
+        self.assertEqual(rig.acks[-1], [], "it is not reported as done")
+
+    def test_one_device_that_hangs_does_not_keep_the_others_from_being_made_safe(self):
+        rig = Rig(RELAY, FAN)
+        rig.cycle(("pump_on", 1), ("fan_on", 0))
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with mock.patch.object(devices, "SAFE_SECONDS", 0.3), mock.patch.object(rig.devices.devices[0].handle, "safe", lambda: release.wait(20)):
+            with self.assertRaisesRegex(DeviceError, "pump: no answer yet"):
+                rig.devices.safe()
+            self.assertTrue(rig.io.levels[18])
+            with self.assertRaisesRegex(DeviceError, "still stuck"):
+                rig.devices.safe()
+
+    def test_commands_that_are_not_allowed_touch_nothing(self):
+        rig = Rig(RELAY, PH)
+        before = list(rig.io.history)
+        for channel, value in (("pump_on", 0.5), ("pump_on", 2), ("ph", 7), ("nothing", 1), ("pump_on", None), ("pump_on", "1")):
+            with self.assertRaises(eg_node.CommandRefused):
+                rig.devices.apply(channel, value)
+        self.assertEqual(rig.io.history, before)
+
+    def test_two_devices_cannot_share_a_pin_or_use_access_they_did_not_declare(self):
+        rig = Rig(RELAY, dict(FAN, settings={"pin": 17}))
+        self.assertFalse(rig.controller.is_safe)
+        with self.assertRaisesRegex(DeviceError, "already used by"):
+            rig.devices.safe()
+        with self.assertRaisesRegex(DeviceError, "without declaring"):
+            rig.devices.devices[0].io.i2c(99)
+
+    def test_two_devices_cannot_answer_as_one(self):
+        rig = Rig(PH, dict(PH, id="tank_2", channels={"ph": "ph_2"}))
+        self.assertFalse(rig.cycle())
+        self.assertIn("I2C address 99 is already used by tank_ph", rig.log)
+        given = {"low_volts": 0.5, "low_value": 0, "high_volts": 2.5, "high_value": 100, "min_volts": 0.4, "max_volts": 4.096}
+        converter = lambda n: {"id": "in%d" % n, "driver": "analog", "settings": dict(given, input=n), "channels": {"value": "v%d" % n}}
+        rig = Rig(converter(0), converter(1))
+        rig.fakes["in1"].volts = 1.5
+        rig.cycle()
+        self.assertNotIn("already used", rig.log)
+        rig = Rig(converter(0), dict(PH, id="analog", settings={"address": 72}))
+        self.assertFalse(rig.cycle())
+        self.assertIn("already used", rig.log, "a device named like a driver gets no special treatment")
+        rig = Rig(converter(1))
+        rig.fakes["in1"].volts = 32767 / 32768 * 4.096
+        self.assertFalse(rig.cycle())
+        self.assertIn("beyond", rig.log)
+
+    def test_almost_off_is_not_off(self):
+        light = {"id": "s", "driver": "simulated", "channels": {"light": "light"}, "limits": {"light": {"maxOnSec": 5}}}
+        rig = Rig(light)
+        device = rig.devices.devices[0].handle
+        self.assertTrue(rig.cycle(("light", 1)))
+        device.safe = lambda: None
+        with self.assertRaisesRegex(DeviceError, "not in its safe state"):
+            rig.devices.safe()
+        device.outputs["light"], device.write = 0, lambda point, value: None
+        with self.assertRaises(DeviceError):
+            rig.devices.apply("light", 1)
+
+    def test_a_command_cannot_win_over_a_safe_state_during_connecting(self):
+        rig = Rig(RELAY)
+        device = rig.devices.devices[0]
+        real, device.handle = device.open, None
+
+        def slow():
+            device.safe_count += 1  # safe() was called, and failed, while this was connecting
+            return real()
+
+        device.open = slow
+        self.assertRaises(DeviceError, rig.devices.apply, "pump_on", 1)
+        self.assertFalse(rig.io.levels[17])
+
+    def test_a_device_that_comes_back_is_used_again(self):
+        rig = Rig(RELAY, dict(PH, driver="ezo_ec", channels={"ec": "ec"}))
+        rig.io.broken = True
+        self.assertFalse(rig.cycle())
+        rig.io.broken = False
+        end = time.monotonic() + 30
+        while not rig.io.levels.get(17) and time.monotonic() < end:  # not before it has reached the safe state
+            rig.cycle(("pump_on", 1))
+            time.sleep(0.1)
+        self.assertTrue(rig.io.levels[17])
+
+
+class Kernel:
+    """Pretends to be the parts of Linux that eg_io.py talks to."""
+
+    def __init__(self):
+        self.calls, self.value = [], 0
+
+    def ioctl(self, fd, request, data=0):
+        self.calls.append((fd, request, bytes(data) if isinstance(data, bytearray) else data))
+        if request == eg_io.GET_LINE:
+            data[-4:] = struct.pack("=i", 77)
+            return
+        bits, mask = struct.unpack("=QQ", data) if isinstance(data, bytearray) else (0, 0)
+        if request == eg_io.SET_VALUES:
+            self.value = bits & mask
+        elif request == eg_io.GET_VALUES:
+            data[:] = struct.pack("=QQ", self.value & mask, mask)
+
+
+class LinuxAccess(unittest.TestCase):
+    """The data that goes to the kernel, against the numbers in the kernel's own headers."""
+
+    def setUp(self):
+        self.kernel = Kernel()
+        opened = lambda path, flags: self.kernel.calls.append(("open", path)) or 5
+        for name, value in (("open", opened), ("close", lambda fd: None), ("O_CLOEXEC", 0), ("set_blocking", lambda fd, on: None)):
+            patch = mock.patch.object(eg_io.os, name, value, create=True)
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = mock.patch.object(eg_io, "fcntl", types.SimpleNamespace(ioctl=self.kernel.ioctl))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.linux = eg_io.LinuxIO()
+
+    def test_sizes_and_numbers(self):
+        self.assertEqual(struct.calcsize(eg_io.REQUEST), 592)
+        self.assertEqual(struct.calcsize(eg_io.EVENT), 48)
+        self.assertEqual((eg_io.GET_LINE, eg_io.GET_VALUES, eg_io.SET_VALUES), (0xC250B407, 0xC010B40E, 0xC010B40F))
+
+    def test_an_output_is_requested_with_its_first_level(self):
+        for level in (True, False):
+            pin = self.linux.output(17, level)
+            data = self.kernel.calls[-1][2]
+            self.assertEqual(struct.unpack_from("=I", data, 0)[0], 17)
+            self.assertEqual(data[256:272], b"enriched-gravity")
+            flags, attributes = struct.unpack_from("=QI", data, 288)
+            self.assertEqual((flags, attributes), (1 << 3, 1))
+            self.assertEqual(struct.unpack_from("=IIQQ", data, 320), (2, 0, int(level), 1))
+            self.assertEqual(struct.unpack_from("=I", data, 560)[0], 1)
+        pin.set(True)
+        self.assertTrue(pin.get())
+        pin.set(False)
+        self.assertFalse(pin.get())
+
+    def test_inputs_and_pulses(self):
+        self.linux.input(27, "up")
+        self.assertEqual(struct.unpack_from("=QI", self.kernel.calls[-1][2], 288), (1 << 2 | 1 << 8, 0))
+        counter = self.linux.pulses(22)
+        self.assertEqual(struct.unpack_from("=QI", self.kernel.calls[-1][2], 288), (1 << 2 | 1 << 4 | 1 << 10, 0))
+        event = lambda n: struct.pack("=QIIII6I", 0, 1, 22, n, n, *[0] * 6)
+        answers = [event(1) + event(2), event(1500), BlockingIOError(), BlockingIOError()]
+        with mock.patch.object(eg_io.os, "read", side_effect=answers):
+            self.assertEqual(counter.count(), 1500, "pulses that did not fit in the buffer still count")
+            self.assertEqual(counter.count(), 1500)
+
+    def test_i2c(self):
+        bus = self.linux.i2c(99)
+        self.assertEqual(self.kernel.calls[-2:], [("open", "/dev/i2c-1"), (5, 0x0703, 99)])
+        with mock.patch.object(eg_io.os, "write", lambda fd, data: len(data) - 1), self.assertRaises(OSError):
+            bus.write(b"R")
+        with mock.patch.object(eg_io.os, "read", lambda fd, n: b"1"), self.assertRaises(OSError):
+            bus.read(2)
+
+    def test_thermometer(self):
+        line = "72 01 4b 46 7f ff 0e 10 57 : crc=57 "
+        for text, expected in ((line + "YES\n" + line + "t=23125\n", 23.125), (line + "YES\n" + line + "t=-1500\n", -1.5), (line + "NO\n" + line + "t=23125\n", None), ("00 " * 9 + ": crc=00 YES\n" + "00 " * 9 + "t=0\n", None), ("", None)):
+            with mock.patch("builtins.open", mock.mock_open(read_data=text)):
+                probe = self.linux.onewire("28-0123456789ab")
+                if expected is None:
+                    self.assertRaises(OSError, probe.celsius)
+                else:
+                    self.assertEqual(probe.celsius(), expected)
+        for serial in ("../../../etc", "", "28/x"):
+            self.assertRaises(ValueError, self.linux.onewire, serial)
+
+
+if __name__ == "__main__":
+    unittest.main()

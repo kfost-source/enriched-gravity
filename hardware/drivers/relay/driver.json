@@ -1,0 +1,18 @@
+{
+  "interface": 1,
+  "name": "relay",
+  "version": "1.0.0",
+  "title": "Relay or transistor switch",
+  "license": "AGPL-3.0-or-later",
+  "summary": "One on/off load on one pin: a pump, valve, fan or light behind a relay or MOSFET board. Fit a resistor that keeps the board off while the pin floats.",
+  "uses": ["gpio"],
+  "points": {
+    "on": {"kind": "actuator", "type": "boolean", "label": "Switched on", "safe": {"setting": "safe_on"}}
+  },
+  "settings": {
+    "pin": {"type": "integer", "min": 0, "max": 511, "help": "GPIO number"},
+    "active_low": {"type": "boolean", "default": false, "help": "The board switches on when the pin is low"},
+    "safe_on": {"type": "boolean", "default": false, "help": "The safe state is on, as for an air pump"}
+  },
+  "example": {"pin": 17, "active_low": true}
+}

@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Pretend pins and buses, for testing drivers without hardware. A driver's fake.py puts
+pretend devices on them. The tests can break them, garble them, or let one call get stuck."""
+import threading
+import time
+
+
+class FakeIO:
+    def __init__(self, real_time=False):
+        self.levels = {}     # pin -> level; the fake world reads outputs and sets inputs here
+        self.history = []    # (pin, level) for every change of an output
+        self.counts = {}     # pin -> pulses so far
+        self.parts = {}      # I2C address -> object with write(data) and read(length)
+        self.celsius = {}    # 1-Wire serial -> degrees, or None for a failed checksum
+        self.broken = False  # nothing answers
+        self.garbled = None  # or a byte: I2C answers hold nothing else, as from a floating or shorted bus
+        self.real_time, self.waited = real_time, 0
+        self.stuck, self.release = threading.Event(), threading.Event()
+        self.stick_next = False
+
+    def touch(self):
+        """Every access to the pretend hardware passes here."""
+        if self.stick_next:
+            self.stick_next = False
+            self.stuck.set()
+            self.release.wait(30)
+        if self.broken:
+            raise OSError("pretend fault: no answer")
+
+    def sleep(self, seconds):
+        if self.real_time:
+            time.sleep(seconds)
+        else:
+            self.waited += int(seconds * 1000)
+
+    def clock_ms(self):
+        return self.waited + (int(time.monotonic() * 1000) if self.real_time else 0)
+
+    def output(self, pin, level):
+        return FakePin(self, pin, level)
+
+    def input(self, pin, pull=None):
+        assert pull in ("up", "down", None), "pull is \"up\", \"down\" or None"
+        self.touch()
+        self.levels.setdefault(pin, pull == "up")
+        return FakePin(self, pin)
+
+    def pulses(self, pin, pull=None):
+        assert pull in ("up", "down", None), "pull is \"up\", \"down\" or None"
+        self.touch()
+        self.counts.setdefault(pin, 0)
+        return FakePulses(self, pin)
+
+    def i2c(self, address):
+        return FakeI2C(self, address)
+
+    def onewire(self, serial):
+        return FakeThermometer(self, serial)
+
+
+class FakePin:
+    def __init__(self, io, pin, level=None):
+        self.io, self.pin, self.is_output = io, pin, level is not None
+        if self.is_output:
+            self.set(level)
+
+    def set(self, level):
+        assert self.is_output, "this pin is an input"
+        self.io.touch()
+        self.io.levels[self.pin] = bool(level)
+        self.io.history.append((self.pin, bool(level)))
+
+    def get(self):
+        self.io.touch()
+        return self.io.levels[self.pin]
+
+
+class FakePulses:
+    def __init__(self, io, pin):
+        self.io, self.pin, self.start = io, pin, io.counts[pin]
+
+    def count(self):
+        self.io.touch()
+        return self.io.counts[self.pin] - self.start
+
+
+class FakeI2C:
+    def __init__(self, io, address):
+        self.io, self.address = io, address
+
+    def part(self):
+        self.io.touch()
+        if self.address not in self.io.parts:
+            raise OSError("pretend bus: nothing at address %d" % self.address)
+        return self.io.parts[self.address]
+
+    def write(self, data):
+        self.part().write(bytes(data))
+
+    def read(self, length):
+        data = self.part().read(length)
+        assert len(data) == length, "the fake device must send exactly what is asked"
+        return data if self.io.garbled is None else bytes([self.io.garbled]) * length
+
+
+class FakeThermometer:
+    def __init__(self, io, serial):
+        self.io, self.serial = io, serial
+
+    def celsius(self):
+        self.io.touch()
+        value = self.io.celsius.get(self.serial)
+        if value is None or self.io.garbled is not None:
+            raise OSError("pretend bus: no proper reading")
+        return value
