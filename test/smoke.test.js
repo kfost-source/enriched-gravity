@@ -11,7 +11,7 @@ import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 
-const PORT = 20000 + (process.pid % 20000);
+const PORT = 20000 + (process.pid % 10000); // below the ports systems hand out themselves, which other tests may be using
 const ORIGIN = `http://localhost:${PORT}`;
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-test-'));
 const root = path.resolve(import.meta.dirname, '..');
