@@ -277,6 +277,59 @@ All settings are environment variables, read once at start-up.
 
 ## Running it as a service
 
+The hub can start with the computer, on Windows and on Linux with systemd. See first what would happen; this changes nothing:
+
+```bash
+npm run service -- install --dry-run
+```
+
+Then install it: on Linux with `sudo`, on Windows in a terminal opened with "Run as administrator".
+
+```bash
+npm run service -- install
+```
+
+> **Where this was really tried:** on GitHub's test machines with Ubuntu and Windows Server. Each version of the app installs, backs up and
+> restores, crashes, updates, takes back a broken update, goes back and is removed there. It was not tried on a home computer, with other kinds of Linux, or
+> through a restart of the whole computer. Make a backup before you install, and see that the hub comes back after a restart.
+
+If you have used the hub before, stop it and add `--data data` to take a copy of your data along, or `--new` to begin with nothing.
+
+| Command after `npm run service --` | |
+|---|---|
+| `update` | Installs the version in this folder. If it does not work, the version before runs again, with your data as it was. The hub is off for a short time, up to 10 minutes if the new version hangs |
+| `back` | Goes back to the version before the last update, once |
+| `status`, `start`, `stop`, `restart` | Use `restart` after changing the settings, and to put a chosen backup in place |
+| `remove` | Removes the program and keeps your data. With `--delete-data` everything in the data folder goes too, also the backups |
+
+| | Linux | Windows |
+|---|---|---|
+| Program | `/opt/enriched-gravity` | `C:\Program Files\Enriched Gravity` |
+| Data | `/var/lib/enriched-gravity` | `C:\ProgramData\Enriched Gravity\data` |
+| Settings | `/etc/enriched-gravity/hub.env` | `C:\ProgramData\Enriched Gravity\hub.env` |
+| Log | `journalctl -u enriched-gravity` | `C:\ProgramData\Enriched Gravity\logs` |
+| Runs as | a user of its own, only while it runs | LOCAL SERVICE, through a scheduled task |
+
+- **It downloads nothing and opens nothing.** It installs the files next to it, and only this computer can reach the hub until you change the settings.
+- **It leaves what belongs to others alone.** If one of these folders, or a service with this name, was there before, or if others than the
+  administrator could change a folder with the program or the settings, it stops and names it. "remove" leaves a settings folder that is not its own as it is, and says so.
+  It never deletes a folder that it did not make.
+- **On Windows, edit the settings with an editor that you started with "Run as administrator".** If you open the folder in the Explorer and let it give you
+  access, your own account may change the settings from then on. The installer then stops and shows the command that takes this back.
+- **Going back** after an update that changed the database puts the copy from before the update in place. What you recorded since then is no longer
+  shown. It is kept in a folder `database-set-aside-…` inside the data folder. Delete such folders yourself when you no longer need them.
+  Your password and authenticator are the ones from before the update. Browsers that you trust now stay trusted, and AI agents have to be connected again.
+  An emergency stop stays on, and schedules and rules are off until you switch them on again. If the newer database is too damaged to tell, the emergency
+  stop is on in every project with outputs. A version from before schedules and limits has no emergency stop at all, so there it cannot stay on: "back" says so.
+- **If an update does not work**, everything goes on as before it. But an emergency stop that you pressed while it was tried stays on, and schedules and rules
+  that were off by then stay off. If that cannot be read any more, the emergency stop is on in every project with outputs. The installer, its `status` and the log say so.
+- **Room on the disk.** An update and going back need twice the size of the database, and 100 MB more. They do not begin without it.
+- **If an update is interrupted**, for example by a power cut, the computer finishes or undoes it when the hub starts again. `status` tells you which version runs.
+- For backups and restores on the command line, name the data folder: `EG_DATA_DIR=/var/lib/enriched-gravity`, with administrator rights.
+- With your own certificate files, the service must be able to read them. It cannot see home folders on Linux. A reverse proxy avoids this.
+
+For your own service manager, or to watch the hub:
+
 - **Is it working?** `GET /api/health` answers `{"status":"ok"}` with code 200 when the hub can use its
   database, and code 503 when it cannot. It needs no sign-in and says nothing else. Like
   every request, it has to be sent to the address in `EG_ORIGIN`; for example, for the default address:
@@ -334,7 +387,9 @@ Good to know:
 
 ## Updating
 
-Stop the app, replace its files with the new version (keep your `data/` folder), and start it again:
+Installed as a service: get the new version into the folder you installed from, and run `npm run service -- update` with administrator rights.
+
+Otherwise, stop the app, replace its files with the new version (keep your `data/` folder), and start it again:
 
 ```bash
 git pull
@@ -453,6 +508,7 @@ public/      index.html, sw.js, css/, js/ (dom, api, app, offline, theme, catalo
 hardware/    eg_node.py (reference node client), README.md (protocol)
              devices.py, drivers/ (open device interface, see DEVICES.md), micropython/ (ESP32, Pico W)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed in, on temporary data)
+             service.js, service/ (install as a service on Linux and Windows, update, go back)
              ui-check.js (tries every screen in Firefox)     measure.js (speed and size)
              check-speed.js (limits for start-up and memory, shows size)
 test/        smoke.test.js (end-to-end security and behaviour checks)

@@ -205,7 +205,7 @@ jobs:
         run: echo "::notice::Skipped, because test/real/service.js does not exist in this version."
       - name: Install, use and remove it (Linux)
         if: runner.os == 'Linux' && hashFiles('test/real/service.js') != ''
-        run: sudo --preserve-env=GITHUB_ACTIONS "$(command -v node)" test/real/service.js --yes-change-this-computer
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT "$(command -v node)" test/real/service.js --yes-change-this-computer
       - name: Install, use and remove it (Windows)
         if: runner.os == 'Windows' && hashFiles('test/real/service.js') != ''
         run: node test/real/service.js --yes-change-this-computer
