@@ -99,8 +99,9 @@ this only over trusted HTTPS or on the hub's own computer.
 - **Hardware commands are never saved up by the app.** Controls are switched off, "off" included, as
   soon as the app knows the hub is out of reach. When a connection dies without a word, that can take
   up to half a minute, or 10 seconds after a press. A press is sent once, straight away: no queue, no
-  retry, no background sending. If no answer comes, the app says it does not know whether the press
-  was applied, because a slow network can still deliver what was already on its way. **If you must
+  retry, no background sending. Each press carries the time it was made, and the hub refuses one that
+  arrives more than 30 seconds later, except "off". If no answer comes, the app says it does not know
+  whether the press was applied, because a slow network can still deliver it within that time. **If you must
   stop something while the hub is out of reach, do it at the equipment.**
 
 ## Browser surface

@@ -366,7 +366,7 @@ export function registerTelemetry(route) {
     const set = streams.get(p.id) || streams.set(p.id, new Set()).get(p.id);
     set.add(res);
     // An event, not a comment, so that the page notices when a connection has silently died.
-    const beat = setInterval(() => send(res, 'event: beat\ndata: {}\n\n'), 10_000);
+    const beat = setInterval(() => send(res, `event: beat\ndata: {"clock":${hubClock()}}\n\n`), 10_000);
     beat.unref();
     viewers.set(res, { hash: ctx.session.hash, pid: p.id, beat });
     res.on('close', () => closeStream(res));

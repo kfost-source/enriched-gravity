@@ -80,9 +80,47 @@ try {
       assert.equal(await page.eval(`document.querySelector('.widget[data-key="${pump.key}"] .switch').getAttribute('aria-checked')`), 'true');
     });
     await check('a command that is not delivered puts the switch back', async () => {
+      await report({ [sensor.key]: near(0.6), [pump.key]: 0 });
+      await page.until(`document.querySelector('.widget[data-key="${pump.key}"] .switch').getAttribute('aria-checked') === 'false'`);
       await page.click(`.widget[data-key="${pump.key}"] .switch`);
-      await page.until(`document.querySelector('.widget[data-key="${pump.key}"] .state').innerText.startsWith('Not delivered')`, 'the hub to give up', 45_000);
-      assert.equal(await page.eval(`document.querySelector('.widget[data-key="${pump.key}"] .switch').getAttribute('aria-checked')`), 'true');
+      await page.until(`document.querySelector('.widget[data-key="${pump.key}"] .state').innerText.startsWith('Not confirmed')`, 'the hub to give up', 45_000);
+      assert.equal(await page.eval(`document.querySelector('.widget[data-key="${pump.key}"] .switch').getAttribute('aria-checked')`), 'false');
+    });
+    await check('a press carries its own time and source, and presses keep their order', async () => {
+      const W = `.widget[data-key="${pump.key}"]`, press = () => page.eval(`document.querySelector('${W} .switch').click()`);
+      // Answers are made up and slow, and what is sent is written down.
+      await page.eval(`(() => { const real = window.fetch; window.__sent = []; window.__answer = { status: 200, body: { status: 'sent', source: 'live hardware' } };
+        window.fetch = async (u, o) => { if (!String(u).endsWith('/commands')) return real(u, o); __sent.push({ ...JSON.parse(o.body), at: performance.now() }); await new Promise((r) => setTimeout(r, 600)); return new Response(JSON.stringify(__answer.body), { status: __answer.status, headers: { date: new Date().toUTCString() } }); }; return 1; })()`);
+      await press(); // on: sent
+      await press(); // off: sent at once, without waiting for the first
+      await press(); // on: waits
+      await press(); // off: at once, and the waiting "on" is dropped
+      await wait(200);
+      assert.deepEqual((await page.eval('__sent')).map((x) => x.value), [1, 0, 0]);
+      await wait(1500);
+      const sent = await page.eval('__sent');
+      assert.equal(sent.length, 3, 'a dropped press was sent after all');
+      assert.ok(sent.every((x) => x.source === 'live hardware'));
+      // The hub started moments ago, so its clock and this computer's agree.
+      assert.ok(Math.abs(sent[0].pressed - Date.now()) < 5000, `pressed ${sent[0].pressed}`);
+      await press(); // on
+      await wait(100);
+      await press(); // off
+      await press(); // on: waits, and keeps the time of its own press
+      await wait(1500);
+      const last = (await page.eval('__sent')).slice(3);
+      assert.deepEqual(last.map((x) => x.value), [1, 0, 1]);
+      assert.ok(last[2].at - last[0].at > 500, 'it did not wait');
+      assert.ok(last[2].pressed - last[0].pressed < 450, 'the time of sending was used, not of the press');
+      const says = (text) => page.until(`document.querySelector('${W} .state').innerText.includes(${JSON.stringify(text)})`, text);
+      await page.eval(`(__answer = { status: 200, body: { status: 'acked', source: 'simulation' } }, 1)`);
+      await press();
+      await says('went to the simulation');
+      await page.eval(`(__answer = { status: 409, body: { error: 'too_late', message: 'This press reached the hub too late.' } }, 1)`);
+      await press();
+      await says('Not sent: This press reached the hub too late.');
+      await wait(1500);
+      assert.equal((await page.eval('__sent')).length, 8, 'a refused press was sent again');
     });
     await page.close();
   }

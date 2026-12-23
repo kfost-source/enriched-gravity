@@ -6,6 +6,8 @@ import { sparkline } from './chart.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const STALE_MS = 20_000;
+/** The value that switches an output off. The hub accepts it always, however late and for either source. */
+export const safeValue = (ch) => (ch.type === 'boolean' ? 0 : ch.min);
 
 function gauge(ch) {
   // 240° arc, r = 40, centred at (50, 50).
@@ -32,16 +34,17 @@ function limitText(ch) {
 
 /**
  * @param ch       channel definition
- * @param command  (key, value) => Promise<{status}>  sends a command (actuators only)
+ * @param to       { press, command }: press() is taken at the moment of the click, and
+ *                 command(key, value, press) => Promise<{status, elsewhere}> sends it (actuators only)
  * @param onOpen   opens the full chart (number sensors only)
  * @param saved    the value is a saved copy, so it is old however recent it looks
  */
-export function createWidget(ch, command, onOpen, saved = false) {
+export function createWidget(ch, to, onOpen, saved = false) {
   const valueEl = h('span', '–'), unit = h('small', ch.type === 'boolean' ? '' : ch.unit);
   const state = h('div.state');
   const dot = h('span.dot', { role: 'img', 'aria-label': 'No reading yet', style: { color: 'var(--faint)' } });
   const card = h('div.card.flat.widget.stale', { 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label), dot));
-  let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, target = null, unsure = false, pendingUntil = 0;
+  let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, target = null, unsure = false, losses = 0, pendingUntil = 0;
 
   if (ch.kind === 'sensor') {
     if (ch.widget === 'gauge' && ch.type === 'number') {
@@ -57,14 +60,35 @@ export function createWidget(ch, command, onOpen, saved = false) {
       card.append(spark.el);
     }
   } else {
+    // One at a time, so that presses arrive in the order they were made. While one is on its way only
+    // the newest press waits, with its own time. "Off" never waits.
+    let newest = 0, onItsWay = Promise.resolve();
     const send = async (value) => {
+      const press = to.press(), turn = ++newest, before = losses;
+      if (!press) {
+        state.textContent = 'Not sent: still connecting to the hub. Try again in a moment.';
+        return putBack();
+      }
+      if (value !== safeValue(ch)) {
+        state.textContent = 'Sending…';
+        pendingUntil = Date.now() + 12_000;
+        await onItsWay;
+        if (turn !== newest || losses !== before) return; // a newer press replaced it, or the connection was lost
+      }
+      const sent = deliver(value, press, turn);
+      onItsWay = Promise.all([onItsWay, sent]);
+      return sent;
+    };
+    const deliver = async (value, press, turn) => {
       unsure = false;
       state.textContent = 'Sending…';
       pendingUntil = Date.now() + 4000;
       try {
-        const r = await command(ch.key, value);
-        state.textContent = r.status === 'acked' ? 'Applied' : 'Sent, waiting for the controller…';
+        const r = await to.command(ch.key, value, press);
+        if (turn !== newest) return;
+        state.textContent = r.elsewhere ? `This went to the ${r.elsewhere}, because the project was switched. Check the current values.` : r.status === 'acked' ? 'Applied' : 'Sent, waiting for the controller…';
       } catch (e) {
+        if (turn !== newest) return;
         // Without an answer nobody can tell, so do not claim either.
         state.textContent = e.code === 'offline' ? 'No answer from the hub. This may or may not have been applied.' : `Not sent: ${e.message}`;
         unsure = e.code === 'offline';
@@ -141,6 +165,7 @@ export function createWidget(ch, command, onOpen, saved = false) {
     lock(on) {
       if (!control || control.disabled === on) return;
       control.disabled = on;
+      if (on) losses++;
       if (on && apply) {
         apply.disabled = true;
         target.textContent = '';
