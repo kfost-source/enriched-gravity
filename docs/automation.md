@@ -19,10 +19,10 @@ A project has one automation document:
     }
   },
   "programs": [
-    { "id": "s1", "name": "Water the trays", "on": true, "output": "pump", "value": 1,
+    { "id": "s1", "name": "Run the circulation pump", "on": true, "output": "pump", "value": 1,
       "type": "schedule", "days": [1, 2, 3, 4, 5, 6, 7], "from": "06:00", "to": "22:00",
       "everySec": 3600, "forSec": 600 },
-    { "id": "r1", "name": "Cool the rack", "on": true, "output": "fan", "value": 1,
+    { "id": "r1", "name": "Cool the workshop", "on": true, "output": "fan", "value": 1,
       "type": "rule", "sensor": "air_temp", "when": "above", "start": 28, "stop": 26 }
   ]
 }
@@ -100,7 +100,8 @@ interlock that depends on it blocks.
 - Commands from people and agents count from the moment they are given, so pulses shorter than a second add up as well.
 - `maxOnSec`, `restSec`, `minOnSec`, `minOffSec` and the age of readings use a clock that nobody can set.
   Only `maxDailySec` and schedules use the date and time. A day is over once the date is later than any seen
-  before, so setting the clock back does not free anything.
+  before, so setting the clock back does not free anything. If the clock was more than two days ahead for a while, the time used
+  still counts, and the next midnight ends the day as usual.
 - Counters survive a restart. The time in between does not count, neither as running nor as a break.
 
 An **interlock** is one of:
@@ -261,8 +262,8 @@ lowest value. For a motor from -100 to 100 that was full speed backwards, and it
 safe, set it as the safe value under **Limits**, and check that your controller's `LIMITS` and `fail_safe()` say the same.
 
 **Controllers that cannot do this:** a controller says which revision of the limits it keeps, each time it reports. One that names none, or an older one,
-does not count as protected. That is so for older versions of `eg_node.py` and for the client for small boards, which only enforces the limits in its own
-devices file. For these the hub applies the limits as long as it is connected, the Automation page names them, and programs may never be
+does not count as protected. That is so for older versions of `eg_node.py`, and for a small board whose memory is too small for the limits: it then lets
+nothing be switched on, and the Hardware page says why. For these the hub applies the limits as long as it is connected, the Automation page names them, and programs may never be
 switched on in Live hardware.
 
 **A possible later step:** programs the owner marks `"offline": true`, such as short watering pulses, could go on without the hub.
@@ -295,17 +296,21 @@ The hub sends one complete set:
 - The controller keeps the set together with the hub's signature. It refuses a set that is older, altered, for
   another project, in an unknown version, or has unknown fields, and goes on with the one it has.
 - `stop` is the emergency stop. The controller remembers it across its own restart. Only a newer signed set releases it.
-  While it is on, the controller keeps the safe values from before, whatever a new set says. The new ones count once it is released.
+  The set that begins the stop says which values are safe. Until the stop is released, a later set cannot change them.
 - When `safe` changes, an output that is not at the new value counts as running from then on, so a limit can move it there soon after.
 - Limits written into the controller's own program hold as well. The stricter one wins. A `safe` outside the controller's own range is
-  not used.
+  not used. Nor is one other than off, or the value closest to 0, for an output with a `maxOnSec` but no `safe` in the controller's `LIMITS`:
+  an output may stay at its safe value for ever, so that would switch the longest run off.
+- If a new set takes away the only limit on how long an output may run, the controller switches it off when it runs.
+- If the controller fails to enforce a set, because of an error in its own program, outputs go to their safe state and nothing may run
+  until it has worked for 30 seconds without an error.
 - On the controller, `maxOnSec` also holds if the output always reports that it is off: the time since the command to run counts.
 - The controller saves the time used today when a run ends, when it stops, and once a minute during a run. A crash can forget the rest.
 - An interlock needs a sensor of the same controller. For one that another controller reads, the output stays at its safe value.
 - A controller that reports a revision more than a year ahead of the hub's clock is not followed.
 - The date for `maxDailySec` comes from the hub's signed time.
-- An output whose entry in `limits` has nothing but `safe` accepts only its safe value while any sensor of that controller is broken. Any other
-  output follows its interlocks. Until the controller supports interlocks, every output follows the stricter rule.
+- An output without interlocks accepts only its safe value while any sensor of that controller is broken. One with interlocks
+  depends only on the sensors they name. Until the controller supports interlocks, every output follows the stricter rule.
 
 The decision is one function without side effects, in `server/limits.js`. The cases in `test/limits-cases.json` describe it as data
 (settings, a series of readings and commands, expected values), so that the Python version is checked against the very same cases.

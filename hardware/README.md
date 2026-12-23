@@ -19,12 +19,12 @@ or Pico W, see [micropython/README.md](micropython/README.md).
    chmod 600 node.env
    ```
 
-2. Prove the link before wiring anything. `--demo` asks the hub which channels the project
-   defines and sends plausible made-up readings for them; commands from the dashboard are
+2. Prove the link before wiring anything. `--simulate` asks the hub which channels the project
+   defines and sends plausible simulated readings for them; commands from the dashboard are
    printed and reflected back:
 
    ```bash
-   python3 eg_node.py --env node.env --demo
+   python3 eg_node.py --env node.env --simulate
    ```
 
    Switch the project to **Live hardware** to see the readings arrive.
@@ -57,7 +57,8 @@ or Pico W, see [micropython/README.md](micropython/README.md).
 
    Limits you set in the hub are kept here as well, with its signature, in `NODE_ID.limits.json` next to
    the `--env` file (or `--limits-file PATH`). They hold without the hub and over a restart. Where both have a limit, the
-   stricter one wins, and a safe value from the hub outside your `min` and `max` is not used. An output with
+   stricter one wins, and a safe value from the hub outside your `min` and `max` is not used. For an output with a
+   `maxOnSec` in `LIMITS`, state `safe` there as well if it is not off: without it, one from the hub is not used. An output with
    a `maxOnSec` in the hub does not need an entry in `LIMITS`.
 
    If you set no safe value in the hub, it uses off, or the value in the range closest to 0: 0 for -100 to 100, 20 for 20 to 100.
@@ -68,7 +69,7 @@ or Pico W, see [micropython/README.md](micropython/README.md).
    python3 eg_node.py --env node.env
    ```
 
-Options: `--interval SECONDS` (default 2), `--once` (sync once, put outputs in their safe state
+Options: `--interval SECONDS` (default 2), `--once` (sync once, ignore commands given before the start except to the safe value, put outputs in their safe state
 and exit; exit code 1 on failure).
 
 ### What the client does when something goes wrong
@@ -76,7 +77,7 @@ and exit; exit code 1 on failure).
 | Event | Response |
 |---|---|
 | Start (even with broken settings), and stop (Ctrl+C, `SIGTERM` from a service manager, closed terminal) | `fail_safe()` runs. A second Ctrl+C cannot interrupt it. |
-| A sensor raises an error, returns something that is not a number, or does not answer within 10 seconds | Logged and left out; the other readings are still sent. `fail_safe()` runs once, when the fault appears. While any sensor is broken, outputs only accept their safe value, except those that have more than a safe value under limits in the hub: there the conditions you set decide. |
+| A sensor raises an error, returns something that is not a number, or does not answer within 10 seconds | Logged and left out; the other readings are still sent. `fail_safe()` runs once, when the fault appears. While any sensor is broken, outputs only accept their safe value, except those with conditions in the hub: these name the sensors they depend on. |
 | An output reaches `maxOnSec`, whether or not the hub can be reached | It is switched to its safe value. If that fails or takes over 3 seconds, `fail_safe()` runs. Sending "on" again, a short break or a restart does not give it more time. |
 | An emergency stop in the hub | Every output goes to its safe value and stays there, also after a restart, until the hub sends a newer set of limits without it. |
 | The saved limits were altered or damaged | Outputs only accept their safe value until the hub has sent the limits again. |
@@ -125,6 +126,8 @@ X-EG-Signature: <64 hex characters>
 - `acks`: ids of commands this node has applied since its last sync.
 - `describe` (optional): when `true`, the reply also lists the project's channels.
 - `limits` (optional): the revision of the limits this node has, or 0. Send it only if the node enforces them.
+- `refusedLimits` (optional): why the node cannot keep the limits it was sent, `"too_large"` or `"not_understood"`. The hub shows it to the
+  owner. Until it is solved, leave `limits` out and let nothing be switched on.
 
 **Request signature:**
 
@@ -151,6 +154,8 @@ The key is the `EG_NODE_KEY` string, used as UTF-8 bytes. The timestamp is the e
 - `commands`: apply each one, then include its `id` in `acks` on the next sync. Drop any command
   where `serverTime - issued` is more than 30 000 ms, except one that sets an output to its safe value: always apply that.
   An "off" is repeated until you confirm it. If you send `limits`, its `issued` stays the time it was first given. Otherwise it is always new.
+  After an output was put in its safe state, also at the start, only a command issued later may set it to anything else. Work that out from
+  `serverTime - issued` and a clock of your own that nobody can set.
 - With `limits`, `day`: `{ "date": "2026-03-10", "left": 3600 }`, the date in the project's time zone and the
   seconds until midnight there. If the node's revision is not the current one, also
   `limits`: `{ "set": "…", "signature": "…" }`. Act on it before any command in the same reply. `set` is JSON text, described in

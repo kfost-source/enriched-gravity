@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Can a service on the internet reach the address this hub was given? This only looks at the
-// address itself. It contacts nothing, so "no problem found" is not a promise.
+// Can a service on the internet reach the address this hub was given? addressProblem() only looks
+// at the address itself. It contacts nothing, so "no problem found" is not a promise.
 import net from 'node:net';
 
 const here = new net.BlockList();
@@ -26,4 +26,26 @@ export function addressProblem(origin) {
   if (kind ? here.check(host, `ipv${kind}`) : /(^|\.)localhost$/.test(host)) return 'this-computer';
   if (kind ? inside.check(host, `ipv${kind}`) : !host.includes('.') || LOCAL_NAME.test(host)) return 'private';
   return url.port ? 'port' : null; // the standard port is never written out in a parsed address
+}
+
+const CERTIFICATE = {
+  CERT_HAS_EXPIRED: 'expired',
+  CERT_NOT_YET_VALID: 'not_yet',
+  ERR_TLS_CERT_ALTNAME_INVALID: 'wrong_name',
+  DEPTH_ZERO_SELF_SIGNED_CERT: 'self_signed',
+  SELF_SIGNED_CERT_IN_CHAIN: 'self_signed',
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: 'incomplete',
+  UNABLE_TO_GET_ISSUER_CERT: 'incomplete',
+  UNABLE_TO_GET_ISSUER_CERT_LOCALLY: 'incomplete',
+};
+const CONNECTION = { ECONNREFUSED: 'refused', ETIMEDOUT: 'timeout', EHOSTUNREACH: 'unreachable', ENETUNREACH: 'unreachable', ECONNRESET: 'cut_off', EPROTO: 'not_https' };
+
+/** Turns what went wrong while connecting into { id, code }. */
+export function explain(error) {
+  const code = error.code;
+  if (CERTIFICATE[code]) return { id: 'certificate', code: CERTIFICATE[code] };
+  // It speaks HTTPS but has nothing to show for this name, as while a certificate is being fetched.
+  if (/^ERR_SSL_.*(ALERT|UNRECOGNIZED_NAME)/.test(code || '') || /SSL alert number/.test(error.message)) return { id: 'certificate', code: 'none' };
+  if (/^ERR_SSL_/.test(code || '')) return { id: 'reach', code: 'not_https' };
+  return { id: 'reach', code: CONNECTION[code] || 'failed' };
 }

@@ -394,6 +394,22 @@ test('emergency stop, limits and controllers without them, as automation reports
   r.done();
 });
 
+test('automation settings that cannot be read end no alert about limits: nobody knows', () => {
+  const r = rig([sensor('ph'), { key: 'pump', label: 'Pump', kind: 'actuator', type: 'boolean', min: 0, max: 1 }]);
+  let state = { stop: false, limited: [{ key: 'pump', label: 'Pump', reason: 'Level is too low' }], unprotected: [{ id: r.node, name: 'Box' }] };
+  const run = (seconds) => { for (let i = 0; i < seconds; i++) { clock += SECOND; col.nodes.get(r.node).lastSeen = clock; watch((p) => (p.id === r.id ? state : null)); } };
+  run(300);
+  const both = ['limited pump', `unprotected ${r.node}`];
+  assert.deepEqual(r.open().sort(), both);
+  state = { stop: true, unreadable: true, limited: [], unprotected: [] };
+  run(30 * 60);
+  assert.deepEqual(r.open().sort(), [...both, 'stop project'].sort());
+  state = { stop: false, limited: [], unprotected: [] };
+  run(20 * 60);
+  assert.deepEqual(r.open(), []);
+  r.done();
+});
+
 test('switching between simulation and hardware ends the alerts of the other', () => {
   const r = rig([sensor('ph', { warnHigh: 6.5 })], true);
   r.run(100, { ph: 7 });

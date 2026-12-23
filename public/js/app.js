@@ -6,6 +6,7 @@ import { updateApp, savedCopy, eraseCopy, keepCopy } from './offline.js';
 import { homeView } from './views/home.js';
 import { alertsView, needsAttention, words } from './views/alerts.js';
 import { projectView } from './views/project.js';
+import { brand, menuButton } from './popup.js';
 
 // Screens that are not needed for the first view are loaded when opened, or once the app is idle.
 const later = {
@@ -14,6 +15,8 @@ const later = {
   newproject: () => import('./views/newproject.js'),
   security: () => import('./views/security.js'),
   ai: () => import('./views/ai.js'),
+  settings: () => import('./views/settings.js'),
+  online: () => import('./views/online.js'),
   twin3d: () => import('./twin3d.js'),
 };
 
@@ -36,7 +39,9 @@ async function refreshProjects(background = false) {
 /* ---------- alerts: the mark on every page, and a notice when a new one arrives ---------- */
 
 let alerts = null, told = new Set();
-const flagText = h('span'), flagEl = h('a.alert-flag.hidden', { href: '#/alerts' }, icon('alert', 15), flagText);
+// Always in the menu, also on a phone. While something needs attention it says how much, and stands out.
+const flagText = h('span.lbl', 'Alerts'), flagCount = h('span.count', { 'aria-hidden': 'true' });
+const flagEl = h('a.alert-flag', { href: '#/alerts', 'data-tip': 'What needs attention now, and what did before.' }, icon('alarm', 20), flagText, flagCount);
 async function refreshAlerts(background = false) {
   const mine = run;
   let open;
@@ -48,8 +53,9 @@ async function refreshAlerts(background = false) {
   }
   if (mine !== run) return;
   const waiting = open.filter(needsAttention);
-  flagText.textContent = `${waiting.length} alert${waiting.length === 1 ? '' : 's'}`;
-  flagEl.classList.toggle('hidden', !waiting.length);
+  flagText.textContent = waiting.length ? `${waiting.length} alert${waiting.length === 1 ? '' : 's'}` : 'Alerts';
+  flagCount.textContent = waiting.length || '';
+  flagEl.classList.toggle('on', !!waiting.length);
   // Those that were already there when the app opened are in the mark; only new ones speak up.
   if (alerts) for (const a of waiting) if (!told.has(a.id) && current?.key !== 'alerts') toast(`${a.projectName}: ${words(a)[0]}`, 'bad');
   told = new Set(open.map((a) => a.id));
@@ -58,13 +64,13 @@ async function refreshAlerts(background = false) {
 }
 
 const NAV = [
-  ['#/', 'grid', 'Overview'],
-  ['#/alerts', 'alert', 'Alerts'],
-  ['#/new', 'plus', 'New project'],
-  ['#/ai', 'spark', ['AI', h('span.wide', ' connection')]], // short on a phone
-  ['#/security', 'shield', 'Security'],
+  ['#/', 'home', 'Overview', 'All your projects and how they are doing.'],
+  ['#/new', 'add', 'New project', 'Describe a new system and set it up.'],
+  ['#/ai', 'agent', 'AI connection', 'Connect Claude or ChatGPT, and choose what each may do.'],
+  ['#/security', 'guard', 'Security', 'Trusted devices, sign-ins, backups and the log of changes.'],
+  ['#/settings', 'gear', 'Settings', 'Dark or light colors, and where this menu is.'],
 ];
-let navEl, projectNavEl, mainEl;
+let navEl, projectNavEl, mainEl, shownTab = null;
 
 function drawProjectNav() {
   if (!projectNavEl) return;
@@ -73,29 +79,22 @@ function drawProjectNav() {
   const sig = JSON.stringify(projects.map((p) => [p.id, p.name, p.sim, !!p.nodesOnline]));
   if (projectNavEl.dataset.sig !== sig) {
     projectNavEl.dataset.sig = sig;
-    clear(projectNavEl).append(...projects.map((p) => h('a', { href: `#/p/${p.id}` },
-      h('span.dot', { style: { color: p.sim ? 'var(--aqua)' : p.nodesOnline ? 'var(--accent)' : 'var(--faint)' } }), h('span.name', p.name))));
+    clear(projectNavEl).append(...projects.map((p) => h('a', { href: `#/p/${p.id}`, 'data-tip': `Open ${p.name}. ${p.sim ? 'It runs in simulation.' : p.nodesOnline ? 'Its hardware is online.' : 'Its hardware is offline.'}` },
+      icon('cube', 18), h('span.dot', { style: { color: p.sim ? 'var(--muted)' : p.nodesOnline ? 'var(--good)' : 'var(--faint)' } }), h('span.name', p.name))));
   }
+  document.documentElement.style.setProperty('--tabs', NAV.length + projects.length); // for tabs of equal width
   for (const a of projectNavEl.children) mark(a, here === a.hash || here.startsWith(`${a.hash}/`));
-  for (const a of navEl.children) mark(a, a.getAttribute('href') === here);
-}
-
-const THEMES = { auto: ['auto', 'Colours: same as this device'], light: ['sun', 'Colours: light'], dark: ['moon', 'Colours: dark'] };
-function themeButton() {
-  const b = h('button.btn.sm.ghost', { type: 'button', on: { click: () => { const k = Object.keys(THEMES); window.egTheme.set(k[(k.indexOf(window.egTheme.get()) + 1) % k.length]); draw(); } } });
-  const draw = () => {
-    const [ic, label] = THEMES[window.egTheme.get()] || THEMES.auto;
-    clear(b).append(icon(ic, 16));
-    b.setAttribute('aria-label', `${label}. Press to change.`);
-    b.title = label;
-  };
-  draw();
-  return b;
+  mark(flagEl, here === '#/alerts');
+  for (const a of navEl.children) mark(a, a.getAttribute('href') === (here === '#/online' ? '#/ai' : here)); // opened from there
+  // With tabs on top, many projects do not fit: keep the open one in sight.
+  const open = projectNavEl.querySelector('.active');
+  if (open && projectNavEl.scrollWidth > projectNavEl.clientWidth && open !== shownTab) projectNavEl.scrollLeft = open.offsetLeft - projectNavEl.offsetLeft - Math.min(40, (projectNavEl.clientWidth - open.offsetWidth) / 2);
+  shownTab = open;
 }
 
 function shell() {
   const st = session.state;
-  navEl = h('nav.nav.primary', { 'aria-label': 'Main' }, NAV.map(([href, ic, label]) => h('a', { href }, icon(ic), h('span.lbl', label))));
+  navEl = h('nav.nav.primary', { 'aria-label': 'Main' }, NAV.map(([href, ic, label, tip]) => h('a', { href, 'data-tip': tip, 'data-name': label }, icon(ic, 20), h('span.lbl', label))));
   projectNavEl = h('nav.nav.projects', { 'aria-label': 'Projects' });
   mainEl = h('main.main');
   const signOut = busy(async () => {
@@ -111,16 +110,16 @@ function shell() {
   });
   return h('div.shell',
     h('aside.side',
-      h('a.brand', { href: '#/' }, 'Enriched Gravity'),
-      flagEl,
+      brand(),
       navEl,
+      h('nav.nav.alerts', { 'aria-label': 'Alerts' }, flagEl),
       h('div.eyebrow', 'Projects'),
       projectNavEl,
       h('div.side-foot',
         h('div.who.col', { style: { gap: '4px' } },
-          h('span.chip', { class: st.secure ? 'ok' : 'warn', title: st.secure ? 'Encrypted connection' : 'Only reachable from this computer. Not encrypted.' }, icon('lock', 13), st.secure ? 'Encrypted (HTTPS)' : 'This computer only (HTTP)'),
-          h('span.muted', `${st.username} · ${st.device.name}`)),
-        h('div.row', themeButton(), h('button.btn.sm.ghost', { type: 'button', on: { click: signOut } }, icon('out', 15), 'Sign out')))),
+          h('span.chip', { class: st.secure ? 'ok' : '', 'data-tip': `${st.secure ? 'The connection to the hub is encrypted.' : 'The hub can only be reached from this computer. The connection is not encrypted.'} Signed in as ${st.username} on ${st.device.name}.` }, icon('lock', 13), h('span.lbl', st.secure ? 'Encrypted (HTTPS)' : 'This computer only (HTTP)')),
+          h('span.muted.lbl', `${st.username} · ${st.device.name}`)),
+        h('div.row', menuButton(), h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Sign out', 'data-tip': 'Sign out on this device.', on: { click: signOut } }, icon('out', 15), h('span.lbl', 'Sign out'))))),
     mainEl);
 }
 
@@ -153,7 +152,9 @@ async function route() {
     else if (a === 'alerts') { next = alertsView(page, refreshAlerts); next.onAlerts(alerts); refreshAlerts().catch(() => {}); }
     else if (a === 'new') next = await open(later.newproject, 'newProjectView');
     else if (a === 'ai') next = await open(later.ai, 'aiView');
+    else if (a === 'online') next = await open(later.online, 'onlineView');
     else if (a === 'security') next = await open(later.security, 'securityView');
+    else if (a === 'settings') next = await open(later.settings, 'settingsView');
     else location.hash = '#/';
     if (mine !== visit) return next?.destroy?.();
     current = next;
@@ -205,7 +206,8 @@ export async function start(background = false) {
   forgetAll();
   projects = [];
   alerts = null;
-  flagEl.classList.add('hidden');
+  flagEl.classList.remove('on');
+  flagText.textContent = 'Alerts';
   try {
     if (!st.authenticated) {
       const { gateView } = await later.auth();
@@ -243,12 +245,13 @@ export async function start(background = false) {
   const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
   idle(() => {
     if (mine === run) listed.then(() => keepCopy(st)).catch(() => {});
-    for (const k of ['twin3d', 'newproject', 'ai', 'security']) later[k]().catch(() => {});
+    for (const k of ['twin3d', 'newproject', 'ai', 'security', 'settings']) later[k]().catch(() => {});
   });
 }
 
 window.addEventListener('hashchange', route);
 window.addEventListener('eg:projects-changed', () => refreshProjects().catch(() => {}));
+window.addEventListener('eg:menu', () => { shownTab = null; if (projectNavEl?.isConnected) drawProjectNav(); });
 window.addEventListener('eg:alerts', () => refreshAlerts(true).catch(() => {}));
 window.addEventListener('eg:signed-out', async () => {
   toast('You were signed out.', 'bad');

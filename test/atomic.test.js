@@ -4,6 +4,7 @@
 // Runs in this process, with its own temporary database.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { TANK } from '../tools/lib/designs.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,6 +34,7 @@ registerTelemetry(add);
 const call = (key, params, body, session = { sudoUntil: Infinity }) => routes.get(key)({ params, body, session, ip: '' });
 
 const { id } = call('POST /api/projects', {}, { name: 'Tank', tier: 1, brief: 'first' }).project;
+call('PUT /api/projects/:id/design', { id }, TANK);
 const stored = (c, key) => JSON.parse(db.prepare('SELECT data FROM docs WHERE col = ? AND id = ?').get(c, key).data);
 const snapshot = (c, key) => structuredClone(col[c].get(key));
 
@@ -125,6 +127,7 @@ test('a revocation that cannot be saved is reported and not half done', () => {
 
 test('deleting a project is all or none', () => {
   const other = call('POST /api/projects', {}, { name: 'Other', tier: 1 }).project.id;
+  call('PUT /api/projects/:id/design', { id: other }, TANK);
   col.nodes.put('n_1', { id: 'n_1', projectId: other });
   const remove = () => call('DELETE /api/projects/:id', { id: other }, {});
   whileFailing('DELETE', 'docs', () => changesNothing(remove, disk, 'projects', other), "OLD.col = 'projects'");

@@ -828,7 +828,7 @@ test('a controller that keeps the limits is told the real age of an "off", since
   const age = async (limits) => {
     const { commands, serverTime } = (await node.sync({ values: {}, ...(limits !== undefined && { limits }) })).data;
     assert.deepEqual(told(commands), [['refill', 0]]);
-    return Math.round((serverTime - commands[0].issued) / SECOND);
+    return Math.max(0, Math.round((serverTime - commands[0].issued) / SECOND)); // a clock can be a millisecond behind
   };
   assert.deepEqual([await age(0), await age()], [40, 0]);
   await sync({ obey: false }); // still on when the project goes to Simulation
@@ -940,4 +940,47 @@ test('an output that confirmed the old safe value is still told the new one in S
   await owner.call('PATCH', base, { sim: true });
   for (let i = 0; i < 4 && hw.valve_open !== 100; i++) await sync();
   assert.equal(hw.valve_open, 100);
+});
+
+test('an output that ends up somewhere else after every "off" is not told again and again', async (t) => {
+  const { command, controller } = await setUp(t, { sim: false });
+  const { hw, sync } = await controller({ valve_open: 50 });
+  await command('valve_open', 0);
+  let offs = 0;
+  for (let i = 0; i < 24; i++) {
+    offs += (await sync()).length;
+    hw.valve_open = offs % 2 ? 2 : 4;
+  }
+  assert.ok(offs >= 2 && offs <= 4, `told ${offs} times`);
+});
+
+test('where an output ended up once says nothing about the next time it is switched off', async (t) => {
+  for (const between of ['off', 'running']) {
+    const { put, command, controller, redesign } = await setUp(t, { sim: false });
+    assert.equal((await redesign({ valve_open: { min: -100, max: 100, initial: 0 } })).status, 200);
+    const { hw, sync } = await controller({ valve_open: 50 });
+    await put({ limits: { valve_open: { maxOnSec: 1 } } });
+    const switchedOff = async (what) => {
+      for (let i = 0; i < 30 && hw.valve_open; i++) {
+        await wait(500);
+        await sync();
+      }
+      assert.equal(hw.valve_open, 0, `${between}: ${what}`);
+    };
+    await command('valve_open', 0);
+    await sync(); // told, and confirmed with the next one
+    await sync();
+    hw.valve_open = 10; // moved at the device
+    await sync(); // so it is told a second time
+    assert.equal(hw.valve_open, 0);
+    if (between === 'off') for (let i = 0; i < 2; i++) await sync();
+    else await sync({ report: [] }); // confirmed, but its value is not seen before it runs
+    hw.valve_open = 80;
+    await sync();
+    await switchedOff('the limit');
+    await sync({ report: [] });
+    hw.valve_open = 10; // the same as the first time
+    await sync();
+    await switchedOff('moved again');
+  }
 });

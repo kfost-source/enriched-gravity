@@ -73,16 +73,32 @@ const ICONS = {
   drop: 'M12 3c4 4.5 6 7.5 6 10.5a6 6 0 0 1-12 0C6 10.5 8 7.5 12 3z',
   wrench: 'M15 4a5 5 0 0 0-4.7 6.7L4 17l3 3 6.3-6.3A5 5 0 0 0 20 9l-3 3-3-1-1-3 3-3a5 5 0 0 0-1-1z',
   play: 'M7 5l12 7-12 7z',
+  scale: 'M4 20h16M6 20l2-9h8l2 9M12 11V8M7 4h10v4H7z',
+  door: 'M6 3h12v18H6zM14.5 12h.01',
   wave: 'M3 12c2-4 4-4 6 0s4 4 6 0 4-4 6 0',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8',
   moon: 'M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z',
   auto: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18M12 7h5.5M12 11h8.5M12 15h7.5',
   chart: 'M4 4v16h16M8 15l4-5 3 3 5-7',
+  down: 'M6 9.5l6 6 6-6',
+  menuFull: 'M3 5h18v14H3zM10 5v14M5.500 9h2M5.500 12h2M5.500 15h2',
+  menuIcons: 'M3 5h18v14H3zM7 5v14M5 9h.01M5 12h.01M5 15h.01',
+  menuTabs: 'M3 5h18v14H3zM3 10h18M9 5v5M15 5v5',
   offline: 'M3 3l18 18M5 12.5a10 10 0 0 1 4-2.6M8.5 16a5 5 0 0 1 6-.8M2 9a15 15 0 0 1 4.5-3M11 5a15 15 0 0 1 11 4M15 10.3a10 10 0 0 1 4 2.2M12 20h.01',
   refresh: 'M4 12a8 8 0 0 1 14-5.3L20 5v5h-5M20 12a8 8 0 0 1-14 5.3L4 19v-5h5',
 };
+// Filled pictures for the main navigation.
+const SOLID = {
+  home: 'M12 2.8L2.8 10.4V21h6.7v-6.2h5V21h6.7V10.4z',
+  alarm: 'M12 2.6L22.600 21.400H1.400zM11 9.500v6h2v-6zM11 17v2h2v-2z',
+  add: 'M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zM11 7h2v4h4v2h-4v4h-2v-4H7v-2h4z',
+  agent: 'M11 2.5l2.2 6.3 6.3 2.2-6.3 2.2L11 19.5l-2.2-6.3L2.5 11l6.3-2.2zM19 15.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z',
+  gear: 'M10.200 2h3.600l.6 2.700 1.900.8 2.300-1.500 2.500 2.500-1.500 2.300.8 1.900 2.700.6v3.600l-2.700.6-.8 1.900 1.500 2.300-2.500 2.500-2.300-1.500-1.900.8-.6 2.700h-3.600l-.6-2.700-1.900-.8-2.300 1.500-2.500-2.500 1.500-2.300-.8-1.900-2.700-.6v-3.600l2.700-.6.8-1.900-1.500-2.300 2.500-2.500 2.300 1.500 1.900-.8zM12 8.600a3.400 3.400 0 1 0 0 6.800 3.400 3.400 0 0 0 0-6.800z',
+  guard: 'M12 2.3l8.600 3.3v6.2c0 4.900-3.400 8.900-8.600 9.900-5.2-1-8.600-5-8.600-9.900V5.600zM11 15.2l5.3-5.3-1.5-1.5-3.800 3.800-1.800-1.800-1.5 1.5z',
+};
 export function icon(name, size = 18) {
+  if (SOLID[name]) return s('svg', { class: 'icon', width: size, height: size, viewBox: '0 0 24 24', fill: 'currentColor', 'fill-rule': 'evenodd', 'aria-hidden': 'true' }, s('path', { d: SOLID[name] }));
   return s('svg', { class: 'icon', width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
     s('path', { d: ICONS[name] || ICONS.grid }));
 }
@@ -150,7 +166,7 @@ export const skeletonCards = (n, cls = '') => Array.from({ length: n }, () => h(
 export const loadingNote = (text) => h('p.sr-only', { role: 'status' }, text);
 
 /** What to show instead of content: nothing here yet, or something went wrong. */
-export function blank({ ic = 'leaf', title, text, action, role }) {
+export function blank({ ic = 'cube', title, text, action, role }) {
   return h('div.blank', { role }, icon(ic, 26), h('h2', title), text ? h('p', text) : null, action);
 }
 export function errorState(e, retry) {
@@ -219,11 +235,12 @@ export function ago(ts) {
 export const dateTime = (ts) => new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 export function fmtValue(ch, v) {
   if (v === undefined || v === null) return '–';
+  if (ch.labels) return ch.labels[Math.round(v)] ?? String(v);
   if (ch.type === 'boolean') return v ? 'On' : 'Off';
   return Number(v).toFixed(ch.precision ?? 1);
 }
 /** A reading with its unit, ready for a sentence: "5.9 pH", "On", "No reading". */
-export const withUnit = (ch, v) => (v === undefined || v === null ? 'No reading' : `${fmtValue(ch, v)}${ch.type !== 'boolean' && ch.unit ? ` ${ch.unit}` : ''}`);
+export const withUnit = (ch, v) => (v === undefined || v === null ? 'No reading' : `${fmtValue(ch, v)}${ch.type !== 'boolean' && !ch.labels && ch.unit ? ` ${ch.unit}` : ''}`);
 export const clock = (ts) => new Date(ts).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
 export const money = (n, currency = 'USD') => {
   try {

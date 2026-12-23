@@ -89,10 +89,11 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
     for (const c of project.channels) {
       if (c.kind !== 'actuator') continue;
       const why = limited.get(c.key);
-      out.push({ ...about, kind: 'limited', subject: c.key, label: c.label, hold: 0, back: LIMIT_BACK, state: why !== undefined && why !== JUST_STOPPED ? 'bad' : 'ok', detail: why || null });
+      out.push({ ...about, kind: 'limited', subject: c.key, label: c.label, hold: 0, back: LIMIT_BACK, state: why !== undefined && why !== JUST_STOPPED ? 'bad' : auto.unreadable ? 'unknown' : 'ok', detail: why || null });
     }
-    // Away is an alert of its own; whether it holds the limits shows once it is back.
-    if (live) for (const n of here) out.push({ ...about, kind: 'unprotected', subject: n.id, label: n.name, hold: HOLD, back: HOLD_SWITCH, state: !auto.unprotected.some((x) => x.id === n.id) ? 'ok' : n.online ? 'bad' : 'unknown' });
+    // Away is an alert of its own; whether it holds the limits shows once it is back. And when the limits
+    // cannot be read, nobody knows what it should confirm.
+    if (live) for (const n of here) out.push({ ...about, kind: 'unprotected', subject: n.id, label: n.name, hold: HOLD, back: HOLD_SWITCH, state: auto.unreadable ? 'unknown' : !auto.unprotected.some((x) => x.id === n.id) ? 'ok' : n.online ? 'bad' : 'unknown' });
   }
   return out;
 }

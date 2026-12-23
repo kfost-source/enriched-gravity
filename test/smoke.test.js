@@ -3,6 +3,7 @@
 // Run with: npm test
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { TANK } from '../tools/lib/designs.js';
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -186,11 +187,13 @@ test('a new device must be approved with the code it displays', async () => {
   assert.equal((await again.call('POST', '/api/auth/login', { username: 'kurt', password: PASSWORD, code: recovery[0] })).status, 401);
 });
 
-test('projects start with a validated, simulated starter twin', async () => {
+test('a new project starts empty, and a design is simulated at once', async () => {
   const res = await owner.call('POST', '/api/projects', { name: 'Balcony tank', tier: 1, settings: { viz: '3d' }, brief: 'test' });
   assert.equal(res.status, 200);
   projectId = res.data.project.id;
-  assert.ok(res.data.project.scene.objects.length > 3);
+  assert.deepEqual([res.data.project.scene.objects, res.data.project.channelDefs], [[], []]);
+  assert.equal((await owner.call('POST', '/api/projects', { name: 'x', tier: 1, start: 'constructor' })).status, 400);
+  assert.equal((await owner.call('PUT', `/api/projects/${projectId}/design`, TANK)).status, 200);
   await new Promise((r) => setTimeout(r, 2300));
   const p = (await owner.call('GET', `/api/projects/${projectId}`)).data.project;
   assert.equal(typeof p.values.tank_level.v, 'number');
@@ -316,7 +319,10 @@ test('hardware nodes: signed, replay-proof sync with signed command delivery', a
   const run = await python([path.join(root, 'hardware/eg_node.py'), '--env', envFile, '--demo', '--once']);
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /simulating \d+ channels/);
-  assert.match(run.stdout, /valve_open -> 60/);
+  assert.match(run.stdout + run.stderr, /ignored command for valve_open: it is from before/, 'given before this program started');
+  const off = (await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 0 })).data;
+  assert.match((await python([path.join(root, 'hardware/eg_node.py'), '--env', envFile, '--demo', '--once'])).stdout, /valve_open -> 0/, '"off" always counts');
+  await sync({ values: {}, acks: [off.id] }); // with --once, the client itself never gets to confirm it
   const bad = await python([path.join(root, 'hardware/eg_node.py'), '--demo', '--once'], { env: { ...process.env, EG_URL: ORIGIN, EG_NODE_ID: id, EG_NODE_KEY: 'not-the-key' } });
   assert.equal(bad.status, 1, 'a wrong key is refused');
 
@@ -338,7 +344,7 @@ sys.exit(eg_node.main())
   const sensor = await faulty('sensor');
   assert.match(sensor.stderr, /sensor fault: water_temp: OSError: simulated fault/);
   assert.equal((await owner.call('GET', `/api/projects/${projectId}`)).data.project.values.tank_level.v, 33, 'the working sensor still arrives');
-  await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 50, source: 'live hardware' });
+  await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 0 });
   const valve = await faulty('valve');
   assert.match(valve.stderr, /command failed: OSError: simulated fault/);
   assert.deepEqual([sensor, valve].map((r) => [r.status, r.stdout.match(/^safe/gm).length]), [[1, 3], [1, 3]], 'safe on start, on the fault and on stop');

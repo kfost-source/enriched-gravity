@@ -436,16 +436,20 @@ const guard = {
       const safe = safeOf(a.doc, c), x = a.acked[c.key];
       if (x?.safe && x.settled === undefined && x.value === safe && c.type !== 'boolean') {
         const range = c.max - c.min, before = a.near[c.key];
-        if (same(c, v, safe) || (before !== undefined && Math.abs(v - before) <= range / 100)) x.settled = v;
+        if (same(c, v, safe)) {
+          x.settled = v;
+          delete a.near[c.key];
+        } else if (before !== undefined && Math.abs(v - before) <= range / 100) x.settled = v;
         else if (Math.abs(v - safe) <= range / 20) {
           // Did it stop there, or did somebody start it again? A second "off" tells them apart.
           a.near[c.key] = v;
-          try {
+          if (before !== undefined) x.settled = x.value; // asked twice already: it counts as running
+          else try {
             queueCommand(project, c.key, safe, 'automation');
           } catch (e) {
             warn(c.key, e);
           }
-        }
+        } else delete a.near[c.key]; // it runs, so what it did before says nothing about the next time
       }
       if (same(c, v, safe) || settledAt(a, c, v)) stopped(a, nameOf(c.key, node));
       else runs(a, c.key, node);
@@ -598,7 +602,7 @@ async function preview(project, doc, { set = {}, silent = null } = {}) {
   const quick = new Set([...pulses.map((p) => p.output), ...Object.entries(doc.limits).filter(([, L]) => short(L.maxOnSec) || short(L.minOnSec) || short(L.minOffSec) || short(L.maxDailySec)).map(([k]) => k)]);
   const total = days * 86_400, from = now();
   const current = latest(project.id);
-  const vals = {}, silentFrom = total / 2;
+  const vals = {}, machines = {}, silentFrom = total / 2;
   for (const c of channels) vals[c.key] = set[c.key] ?? current[c.key]?.v ?? c.initial ?? (c.type === 'boolean' ? 0 : (c.min + c.max) / 2);
   const targets = targetsOf(project, doc), clock = wallClock(doc.timeZone), random = dice(1), state = newState();
   const outputs = {}, traces = {}, faults = {};
@@ -612,11 +616,11 @@ async function preview(project, doc, { set = {}, silent = null } = {}) {
   let pause = performance.now();
   for (let i = 0; i < total; i += dt) {
     const t = from + i * 1000;
-    simulate(channels, vals, { t: i, dt, random }); // the time since the last look
+    simulate(channels, vals, { t: i, dt, random, machines }); // the time since the last look
     const trace = i >= nextTrace;
     if (trace) nextTrace += traceEvery;
     const readings = {};
-    for (const c of channels) readings[c.key] = { v: vals[c.key], age: c.key === silent && i >= silentFrom ? (i - silentFrom) * 1000 : 0 };
+    for (const c of channels) if (vals[c.key] !== undefined) readings[c.key] = { v: vals[c.key], age: c.key === silent && i >= silentFrom ? (i - silentFrom) * 1000 : 0 };
     const r = step(doc, channels, state, { elapsed: (i - passed) * 1000, at: clock(t), readings, programsOn: true, targets });
     passed = i;
     for (const [id, why] of Object.entries(r.faults)) faults[id] ||= { t, why };
@@ -633,7 +637,7 @@ async function preview(project, doc, { set = {}, silent = null } = {}) {
     for (const c of channels) {
       const out = outputs[c.key];
       if (!out) {
-        if (trace) traces[c.key]?.push([t, Math.round(vals[c.key] * 1e3) / 1e3]);
+        if (trace && vals[c.key] !== undefined) traces[c.key]?.push([t, Math.round(vals[c.key] * 1e3) / 1e3]);
         continue;
       }
       const o = r.outputs[c.key];

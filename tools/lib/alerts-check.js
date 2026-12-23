@@ -31,13 +31,29 @@ export async function alertChecks(fx, check, shots) {
       const text = (sel) => page.eval(`document.querySelector('${sel}')?.innerText ?? ''`);
       await page.goto(`${hub.origin}/`);
       if (size === 'desktop') {
-        await check('alerts: the mark counts what needs attention, without simulations', () => page.until(`document.querySelector('.alert-flag:not(.hidden)')?.innerText === '2 alerts'`));
+        await check('alerts: the mark counts what needs attention, without simulations', () => page.until(`document.querySelector('.alert-flag.on')?.querySelector('.lbl').textContent === '2 alerts'`));
         await page.eval(`location.hash = '#/alerts'`);
         await page.until(`document.querySelectorAll('.alert').length === 3 && document.querySelectorAll('tbody tr').length === 50`);
         if (shots) await page.screenshot(path.join(shots, 'desktop-alerts.png'));
+        for (const [mode, wide] of [['full', 1280], ['icons', 1280], ['tabs', 1280], ['tabs', 900], ['full', 1280]]) {
+          await check(`alerts: the mark has its place in the menu (${mode}, ${wide} wide)`, async () => {
+            await fx.send('browsingContext.setViewport', { context: page.context, viewport: { width: wide, height: 800 } });
+            await page.eval(`(window.egMenu.set('${mode}'), location.hash = '#/p/${live.id}/automation', 1)`);
+            await page.until(`document.querySelector('.estop button') && document.querySelector('main section.card')`);
+            await wait(300);
+            const seen = () => page.eval(`(() => { const on = (el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }; const f = document.querySelector('.alert-flag.on'); return [on(f), on(document.querySelector('.estop button')), document.documentElement.scrollWidth <= innerWidth, f.querySelector('.count').getBoundingClientRect().width > 0 || f.querySelector('.lbl').getBoundingClientRect().width > 30, [...document.querySelectorAll('.nav.primary a')].every(on)]; })()`);
+            assert.deepEqual(await seen(), [true, true, true, true, true]);
+            if (shots) await page.screenshot(path.join(shots, `desktop-alert-mark-${mode}-${wide}.png`));
+            await page.eval('(scrollTo(0, document.body.scrollHeight), 1)');
+            await wait(200);
+            assert.deepEqual(await seen(), [true, true, true, true, true], 'at the end of the page');
+          });
+        }
+        await page.eval(`location.hash = '#/alerts'`);
+        await page.until(`document.querySelectorAll('.alert').length === 3 && document.querySelectorAll('tbody tr').length === 50`);
         await check('alerts: acknowledging keeps the alert but stops counting it', async () => {
           await page.click('.alert.new .btn.primary');
-          await page.until(`document.querySelector('.alert-flag:not(.hidden)')?.innerText === '1 alert'`);
+          await page.until(`document.querySelector('.alert-flag.on')?.querySelector('.lbl').textContent === '1 alert'`);
           assert.equal(await page.eval(`document.querySelectorAll('.alert').length`), 3);
           assert.match(await text('main'), /Acknowledged just now/);
         });
@@ -51,11 +67,11 @@ export async function alertChecks(fx, check, shots) {
         await check('alerts: a snooze moves the alert aside, and can be ended', async () => {
           await page.click('.alert.new .snooze summary');
           await page.click('.alert.new .snooze button');
-          await page.until(`!document.querySelector('.alert-flag:not(.hidden)')`);
+          await page.until(`!document.querySelector('.alert-flag.on')`);
           assert.match(await text('main'), /Snoozed until/);
           if (shots) await page.screenshot(path.join(shots, 'desktop-alerts-snoozed.png'));
           await page.eval(`[...document.querySelectorAll('.alert button')].find((b) => b.innerText === 'End snooze').click()`);
-          await page.until(`document.querySelector('.alert-flag:not(.hidden)')?.innerText === '1 alert'`);
+          await page.until(`document.querySelector('.alert-flag.on')?.querySelector('.lbl').textContent === '1 alert'`);
         });
         await check('alerts: an alert that ends moves to the history, and older ones can be shown', async () => {
           await hub.call('DELETE', `/api/nodes/${node.id}`);
@@ -77,8 +93,12 @@ export async function alertChecks(fx, check, shots) {
             await wait(700);
             await page.eval('scrollTo(0, document.documentElement.scrollHeight)');
             await wait(100);
-            const [seen, text] = await page.eval(`(() => { const f = document.querySelector('.alert-flag'), r = f.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return [f.contains(top) && r.right <= innerWidth, f.innerText]; })()`);
+            const [seen, text] = await page.eval(`(() => { const f = document.querySelector('.alert-flag'), r = f.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return [f.contains(top) && r.right <= innerWidth, f.querySelector('.lbl').textContent]; })()`);
             assert.ok(seen && text === '1 alert', `${name}: the mark is not in sight at the end of the page (${text})`);
+            if (name === 'project') {
+              const clear = await page.eval(`(() => { const a = document.querySelector('.estop > *').getBoundingClientRect(), b = document.querySelector('.alert-flag').getBoundingClientRect(); const top = document.elementFromPoint(a.x + a.width / 2, a.y + a.height / 2); return !!top?.closest('.estop') && (a.top >= b.bottom || a.left >= b.right || a.bottom <= b.top || a.right <= b.left); })()`);
+              assert.ok(clear, 'the emergency stop and the mark cover each other');
+            }
             if (shots && name === 'project') await page.screenshot(path.join(shots, 'phone-alert-mark.png'));
           }
           assert.ok(await page.eval('document.documentElement.scrollWidth <= innerWidth'), 'scrolls sideways');

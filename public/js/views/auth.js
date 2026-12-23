@@ -19,18 +19,8 @@ function qrFigure(text) {
   }
 }
 
-function orbit() {
-  const ring = (rx, ry, rot, color, cls) => s('g', { class: cls }, s('ellipse', { cx: 280, cy: 280, rx, ry, fill: 'none', stroke: color, 'stroke-width': 1, transform: `rotate(${rot} 280 280)` }),
-    s('circle', { cx: 280 + rx, cy: 280, r: 4, fill: color, transform: `rotate(${rot} 280 280)` }));
-  return s('svg', { class: 'orbit', viewBox: '0 0 560 560', 'aria-hidden': 'true' },
-    ring(250, 96, -24, '#36c5d6', 'spin'), ring(190, 70, 18, '#3ddc97', 'spin rev'), ring(120, 44, -8, '#f2b84b', 'spin'),
-    s('path', { d: 'M280 214c34 28 48 54 48 76a48 48 0 0 1-96 0c0-22 14-48 48-76z', fill: '#3ddc97', opacity: 0.9 }),
-    s('path', { d: 'M280 262v76', stroke: '#070b0a', 'stroke-width': 5, 'stroke-linecap': 'round' }));
-}
-
 function hero() {
   return h('section.gate-hero',
-    orbit(),
     h('div.brand', 'Enriched Gravity'),
     h('div',
       h('h1', 'Your systems.', h('br'), h('span', 'Your own hub.')),

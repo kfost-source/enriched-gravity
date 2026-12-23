@@ -19,11 +19,15 @@ real hardware.
 - **Security first.** This connects machinery to the internet, so every feature was shaped to
   fit the security model, not the other way round. See [SECURITY.md](SECURITY.md).
 
-![3D digital twin of a grow rack](docs/screenshots/twin.jpg)
+![The Nutrient Dosing Machine as a live 3D twin, with its valves, pumps and readings](docs/screenshots/twin.jpg)
 
-| Dashboard | Project scale | A twin designed by a connected agent |
+*The [Nutrient Dosing Machine V3](https://github.com/kfost-source/nutrient-dosing-machine), an open
+hardware design, as it runs in the app. It is a design: the machine has not been built yet, and all
+readings are simulated.*
+
+| The machine's control screen | The touchscreen on the 3D model | Light colors, with the narrow menu |
 |---|---|---|
-| ![Dashboard](docs/screenshots/dashboard.jpg) | ![New project](docs/screenshots/new-project.jpg) | ![Agent-designed twin](docs/screenshots/agent-designed-twin.jpg) |
+| ![Dashboard with the flow through the machine, its tanks, valves and readings](docs/screenshots/dashboard.jpg) | ![Touchscreen on the 3D model](docs/screenshots/touchscreen.jpg) | ![The control screen in light colors](docs/screenshots/light.jpg) |
 
 ## Quick start
 
@@ -66,8 +70,8 @@ npm run check:private
 npm run test-mode
 ```
 
-Open `http://localhost:8790`. The app is already signed in as a made-up owner with three simulated
-projects, and an amber bar marks every screen as test mode. It is for trying and developing the
+Open `http://localhost:8790`. The app is already signed in and runs the Nutrient Dosing Machine with
+simulated readings; a bar at the top says so. It is for trying and developing the
 app only: it answers on this computer alone, cannot use live hardware, never reads or changes
 `data/`, and deletes everything when you press Ctrl+C. The normal start always asks for the full sign-in.
 
@@ -78,17 +82,17 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | **Overview** | Your projects, plus an empty **+** widget to start a new one. |
 | **Alerts** | What needs attention: a reading outside its limits for a minute (10 seconds for an on/off sensor such as a leak detector), a sensor or controller not heard from for two minutes, a sensor stuck at the end of its scale, an output held back by a limit, the emergency stop, and a controller that does not confirm its limits. A mark on every page leads to the list. Acknowledge, snooze for an hour to a week, and look back over a year. |
 | **New project** | A six-step scale (single control loop → benchtop system → complete machine → room or workshop → building → off-grid home) with rough hardware cost, build time and complexity for each; creative sparks; site, hardware, twin and dashboard settings; open/repairable and safety principles. Everything is written live into a **brief for your AI** you can edit. |
-| **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. |
-| **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, zoom and move with mouse, touch or keyboard, compare with target ranges, see log entries on the time line, read exact values or view them as a table. Commands are range-checked. |
+| **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. A machine can also have a detailed model made from its CAD files, with a working picture of its touchscreen. See [docs/models.md](docs/models.md). |
+| **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, zoom and move with mouse, touch or keyboard, compare with target ranges, see log entries on the time line, read exact values or view them as a table. Commands are range-checked. The Nutrient Dosing Machine has a control screen of its own, in the style of an industrial panel: the flow through the machine, the current step, and every tank, pump and valve. |
 | **History** | Hourly and daily averages, lows and highs of every sensor for five years, and what share of the time a pump or fan was on. Zoom from a year down to single hours, and download readings, summaries and the log as CSV. |
-| **Plants** (optional) | For projects that grow something. Follow each batch from start to harvest: growth stages with target ranges, a log of water tests, feeding, water changes, harvests and notes, and readings compared with the targets. Add photos, step through them by day and compare two side by side. Metric or US units. |
 | **Automation** | Schedules ("10 minutes every hour, 06:00 to 22:00") and rules ("fan on at 28 °C, off at 26 °C", or along a batch's target range). For each output: longest run and break, most per day, shortest run and pause, and conditions such as no pump when the tank is low. A preview against the simulator comes before anything can be switched on. Take over by hand for a while, and an **emergency stop** on every project page. Schedules and rules run in Simulation only for now; limits and the emergency stop also work with live hardware. The format is in [docs/automation.md](docs/automation.md). |
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude or ChatGPT in a few steps, with per-connection permissions and one-click revoke. |
 | **Security** | Posture summary, trusted-device list, active sign-ins, credentials and the audit trail. |
+| **Settings** | Dark or light colors, and the menu: open on the left, icons only, or tabs along the top like in a web browser. |
 
-It works on a phone as well as a desktop, and has a dark and a light look (the button next to Sign out).
+It works on a phone as well as a desktop. Point at anything in the menus, or hold it with a finger, to read what it is for.
 
 **Install it and open it anywhere.** Use your browser's "Install app" or "Add to Home Screen" to give it
 its own icon. If the hub cannot be reached, the app still opens and shows the last known readings,
@@ -96,8 +100,9 @@ marked with their age. Controls stay off until the hub is back, and the app neve
 send later. This needs a trusted HTTPS address (or the hub's own computer), and you can turn off
 the saved readings on the Security page. [What is kept, and when it is erased](SECURITY.md#opening-without-the-hub).
 
-Every new project starts with a working simulated starter twin for its scale, so there is
-something to explore before any AI or hardware is involved.
+A new project starts empty, ready for a design from your AI agent. The Nutrient Dosing Machine is
+ready to open from the Overview: a complete machine with its twin, control screen, simulator and build
+guide, before any AI or hardware is involved.
 
 ## Connecting your AI
 
@@ -197,15 +202,15 @@ Controllers never accept inbound connections. A node makes one signed HTTPS requ
 seconds, carrying readings up and bringing commands back.
 
 1. **Hardware** tab → **Add node**. The key is shown once: save it as `node.env` on the controller.
-2. Test the link with made-up readings for your project's channels:
+2. Test the link with simulated readings for your project's channels:
 
    ```bash
-   python3 hardware/eg_node.py --env node.env --demo
+   python3 hardware/eg_node.py --env node.env --simulate
    ```
 
 3. For common sensors and relays, use a ready driver: see [hardware/DEVICES.md](hardware/DEVICES.md).
    For anything else, write a driver, or fill in `read_sensors()`, `apply_command()`, `fail_safe()` and `LIMITS` in
-   [hardware/eg_node.py](hardware/eg_node.py) for your wiring, then run it without `--demo`.
+   [hardware/eg_node.py](hardware/eg_node.py) for your wiring, then run it without `--simulate`.
 4. Switch the project to **Live hardware**.
 
 For an ESP32 or Pico W there is a [MicroPython client](hardware/micropython/README.md). It and the
@@ -213,6 +218,9 @@ drivers have only been tested with fake devices so far. The protocol is small en
 anything else: see [hardware/README.md](hardware/README.md).
 
 ## Going online
+
+The hub's own **Going online** page (linked from *AI connection*) goes through this step by step,
+says what being public means, and checks the address afterwards. It changes nothing by itself.
 
 On your own machine the hub listens on `127.0.0.1` over plain HTTP. **It refuses to start on any
 other address without HTTPS.** To reach it from other devices or from Claude or ChatGPT, give
@@ -236,6 +244,10 @@ EG_ORIGIN=https://hub.example.org EG_TRUST_PROXY=1 npm start
 ```bash
 EG_ORIGIN=https://hub.example.org EG_HOST=0.0.0.0 EG_PORT=443 EG_TLS_CERT=/path/fullchain.pem EG_TLS_KEY=/path/privkey.pem npm start
 ```
+
+Once the hub has a new address, it only answers there. Your browser counts as a new device, so have a
+recovery code ready for the first sign-in. Controllers need the new address, and AI apps must be
+connected again.
 
 If you only need your own devices (not Claude or ChatGPT), a private overlay network
 such as WireGuard keeps the hub off the public internet entirely. That is the safest option.
@@ -382,7 +394,7 @@ The page runs under a strict Content-Security-Policy with Trusted Types: no inli
 styles, no `innerHTML`, no third-party origins. Build DOM with the `h()` helper in
 `public/js/dom.js`.
 
-Two tools help, both using an installed copy of Firefox (open source) and throwaway made-up data:
+Two tools help, both using an installed copy of Firefox (open source) and temporary simulated data:
 
 ```bash
 npm run check:ui    # opens every screen at desktop and phone size, dark and light, and tries the main actions
@@ -400,6 +412,7 @@ The goals and the latest numbers are in [docs/performance.md](docs/performance.m
 server/      index.js (router, request pipeline)   security.js (crypto, headers, limits)
              auth.js (owner, devices, sessions)    oauth.js (connector sign-in, tokens)
              agents.js (Claude or ChatGPT?)        mcp.js (agent tools)
+             address.js  online.js (going online: checks the hub's own address)
              schema.js (design validation + agent guide)
              store.js (database)  migrations.js (database upgrades)
              automation.js (runs schedules and rules)  automation-format.js (checks them)  limits.js (decides)
@@ -407,11 +420,12 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
              history.js (hourly and daily summaries, CSV downloads)
              alerts.js (what is wrong now, and what was)
-             projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
-public/      index.html, sw.js, css/, js/ (dom, api, app, offline, theme, catalog, chart, zoom, twin3d, twin2d, widgets, qr, views/)
+             projects.js  telemetry.js (live data, simulator, node sync)  templates.js (what a new project starts with)  ai.js
+             machines/ (the Nutrient Dosing Machine: parts, signals, simulator)
+public/      index.html, sw.js, css/, js/ (dom, api, app, offline, theme, catalog, chart, zoom, twin3d, twin2d, ndm3, widgets, qr, popup, views/), fonts/, models/
 hardware/    eg_node.py (reference node client), README.md (protocol)
              devices.py, drivers/ (open device interface, see DEVICES.md), micropython/ (ESP32, Pico W)
-tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed-in demo on throwaway data)
+tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed in, on temporary data)
              ui-check.js (tries every screen in Firefox)     measure.js (speed and size)
              check-speed.js (limits for start-up and memory, shows size)
 test/        smoke.test.js (end-to-end security and behaviour checks)
@@ -420,6 +434,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
              history.test.js (summaries and downloads)
              automation.test.js, decisions.test.js, limits-cases.json (schedules, rules, limits, emergency stop)
              alerts.test.js (when alerts open and end)
+             machine.test.js (the Nutrient Dosing Machine: model, control screen and simulator agree)
              ai-connections.test.js (Claude and ChatGPT sign-in, limits, labels)
 ```
 
@@ -431,9 +446,9 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
   (`test/mcp-client`). **Not yet tested:** a connection from the real Claude or ChatGPT (that needs a
   public HTTPS address), OpenAI's Secure MCP Tunnel, Claude Code itself, always-on agents such as OpenAI's Dots or
   Claude Duet, and in-app brainstorming against the live APIs.
-- Hardware cost ranges and starter parts lists are rough guides, not quotes.
-- Schedules, rules and limits run on the hub, so they stop when it does; the controller then puts
-  every output in its safe state. Do not let plants depend on them alone. The controller will enforce the limits by itself later.
+- Hardware cost ranges and parts lists are rough guides, not quotes.
+- Schedules and rules run on the hub, so they stop when it does; the controller then puts every output in its
+  safe state. Do not let anything important depend on them alone. `eg_node.py` keeps the limits also without the hub.
 - Alerts show only inside the app. Nothing reaches you while it is closed, and an alert never
   switches anything off. Limits come from the channel's `warnLow` and `warnHigh`: a channel without
   them only alerts when its sensor goes silent or sits at the end of its scale. Zero and percentages
