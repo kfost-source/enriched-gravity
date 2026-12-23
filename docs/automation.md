@@ -102,7 +102,8 @@ interlock that depends on it blocks.
   sleeps, that time counts too, as if the output went on doing what it did; of a night asleep, only the part since midnight counts for the new day.
   Only `maxDailySec` and schedules use the date and time. A day is over once the date is later than any seen
   before, so setting the clock back does not free anything. If the clock was more than two days ahead for a while, the time used
-  still counts, and the next midnight ends the day as usual.
+  still counts, and the next midnight ends the day as usual. The same holds if the clock is more than two days behind for a while, as on a
+  small computer without a battery for its clock, and is then set right. If midnight passes while the date is wrong, a new day begins then, and again when the date is set right.
 - Counters survive a restart. The time in between does not count, neither as running nor as a break.
   They are saved, and on the disk, when an output starts or stops, every 10 seconds, and when the hub is stopped. After a crash or a power cut,
   10 seconds are added for an output that was running, the most that can be missing. The time while the hub is off is not known,

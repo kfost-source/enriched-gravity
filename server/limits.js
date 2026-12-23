@@ -164,11 +164,13 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     o.sentAge += dt;
     const sentOn = o.sent !== null && o.sent !== safe, saidOn = !!r && !same(c, r.v, safe);
     const running = saidOn || (sentOn && (!fresh || r.age >= o.sentAge || o.sentAge < TRUST_SENT_MS));
-    const later = at.date > o.date, newDay = later && at.date !== o.back;
-    if (later) Object.assign(o, { date: at.date, daily: newDay ? 0 : o.daily, back: undefined });
-    // The date was wrong for a while, and the next midnight must count again. Or it is wrong now, as after a power cut on a
-    // computer without a battery for its clock: once it is right again, that is still the same day.
-    else if (Date.parse(o.date) - Date.parse(at.date) > 2 * DAY_SEC * 1000) Object.assign(o, { back: o.date, date: at.date });
+    // `back`: the day that this output's time was counted for, before the date went back by more than two days. Either that day
+    // was wrong, or the date is wrong now, as after a power cut on a computer without a battery for its clock. So until the
+    // date is there again, only a midnight that has gone by, or the very next day, begins a new one, however the date is corrected.
+    const later = at.date > o.date, isNext = () => dt >= today || Date.parse(at.date) - Date.parse(o.date) === DAY_SEC * 1000;
+    const newDay = later && at.date !== o.back && (!o.back || at.date > o.back || isNext());
+    if (later) Object.assign(o, { date: at.date, daily: newDay ? 0 : o.daily, back: newDay || at.date === o.back ? undefined : o.back });
+    else if (Date.parse(o.date) - Date.parse(at.date) > 2 * DAY_SEC * 1000) Object.assign(o, { back: o.back > o.date ? o.back : o.date, date: at.date });
     // The time since the last look belongs to what the output was doing then.
     if (o.running) {
       o.on += dt; // this run

@@ -183,6 +183,43 @@ test('what is refused, and what counts as weaker', () => {
   ]) assert.equal(loosened(a, b, channels).length, weak, JSON.stringify(b));
 });
 
+test('a date that goes back and is set right again frees no daily time, and the next day does', () => {
+  const RIGHT = '2026-03-10T12:0', used = () => {
+    const rig = new Rig({ limits: { pump: { maxDailySec: 60 } } });
+    rig.at(0, { set: { pump: 0 } });
+    rig.at(1, { send: { pump: 1 } });
+    rig.at(70);
+    assert.equal(rig.refused('pump'), true);
+    return rig;
+  };
+  const ways = {
+    'at once': ['2024-06-01T00:00:01Z'],
+    'in steps': ['1970-01-01T00:00:01Z', '2024-06-01T08:00:00Z', '2025-12-31T23:59:59Z', '2026-03-09T12:00:00Z'],
+    'back twice': ['2026-01-01T12:00:00Z', '2024-01-01T12:00:00Z', '2026-02-01T12:00:00Z'],
+    'too little to matter': ['2026-03-09T12:00:00Z'],
+  };
+  for (const [how, dates] of Object.entries(ways)) {
+    for (const restarted of [false, true]) {
+      const rig = used();
+      let sec = 80;
+      for (const clock of [...dates, `${RIGHT}2:00Z`, `${RIGHT}2:01Z`]) {
+        rig.at(sec++, { clock });
+        assert.equal(rig.refused('pump'), true, `${how}, at ${clock}`);
+        if (restarted) rig.state = JSON.parse(JSON.stringify(rig.state));
+      }
+      rig.at(sec + 1, { clock: '2026-03-10T23:59:59Z' });
+      assert.equal(rig.refused('pump'), true);
+      rig.at(sec + 3, { clock: '2026-03-11T00:00:01Z' });
+      assert.equal(rig.refused('pump'), false, `${how}: the next midnight`);
+    }
+    // The date is set right only on the next day.
+    const rig = used();
+    for (const [i, clock] of dates.entries()) rig.at(80 + i, { clock });
+    rig.at(90, { clock: '2026-03-11T09:00:00Z' });
+    assert.equal(rig.refused('pump'), false, `${how}, right on the next day`);
+  }
+});
+
 test('a date that was wrong for a while does not use up the daily time for ever', () => {
   for (const wrong of ['2090-01-01T12:00:00Z', '2026-03-14T12:00:00Z']) {
     const rig = new Rig({ limits: { pump: { maxDailySec: 60 } } });

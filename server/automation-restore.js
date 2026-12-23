@@ -141,6 +141,9 @@ const CANNOT_TELL = 'The newer or tried database cannot be read properly, so nob
 export const DAMAGED = 'Part of the database is damaged, so an emergency stop may be lost. Look at your hardware, and press the emergency stop again where you need it. Then restore a backup.';
 export const isDamage = (e) => [11, 26].includes(e.errcode & 0xff); // SQLITE_CORRUPT, SQLITE_NOTADB
 const versionOf = (db) => db.prepare('PRAGMA user_version').get().user_version;
+const isDay = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v);
+/** The day that the running time of an output was counted for. See `back` in limits.js. */
+const dayOf = ({ date, back }) => (isDay(back) && back > date ? back : isDay(date) ? date : '');
 const isMap = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** The outputs of real hardware, or those of the simulator: one of them is parked. */
 const outsOf = (state, project, live) => (live === !project.sim?.enabled ? state.outs : state.parked);
@@ -164,10 +167,10 @@ function keepTimes(was, now, project, tried) {
       const missing = runs && outs === state.parked && then.closed !== true ? SAVE_MS : 0;
       const larger = (a, b) => Math.max(isTime(a) ? a : 0, b + missing);
       if (isTime(x.run)) o.run = larger(o.run, x.run);
-      if (isTime(x.daily) && /^\d{4}-\d\d-\d\d$/.test(x.date)) {
-        const before = typeof o.date === 'string' ? o.date : '';
-        if (x.date > before) Object.assign(o, { date: x.date, daily: x.daily + missing });
-        else if (x.date === before) o.daily = larger(o.daily, x.daily);
+      if (isTime(x.daily) && isDay(x.date)) {
+        const before = dayOf(o), day = dayOf(x);
+        if (day > before) Object.assign(o, { date: day, daily: x.daily + missing, back: undefined });
+        else if (day === before) o.daily = larger(o.daily, x.daily);
       }
       // The break since then, or the hub would take the run for over and done.
       if (isTime(x.off)) o.off = Math.min(isTime(o.off) ? o.off : Infinity, x.off);
