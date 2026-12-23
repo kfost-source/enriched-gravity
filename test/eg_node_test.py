@@ -46,6 +46,7 @@ class Rig:
         self._apply, self._safe = apply, safe
         self.sleeps = 0
         self.limits, self.hang = limits, hang
+        self.simulated = ()    # the syncs, counted from 1, that find the project in Simulation
         self.skipped = 0       # seconds slept through at once
         self.pump_log = []     # (time, value) of every change that reached the pump
 
@@ -84,7 +85,8 @@ class Rig:
         step = self.hub[len(self.values) - 1] if len(self.values) <= len(self.hub) else []
         if isinstance(step, BaseException):
             raise step
-        return {"serverTime": T0, "mode": "live", "commands": step}
+        mode = "simulation" if len(self.values) in self.simulated else "live"
+        return {"serverTime": T0, "mode": mode, "commands": step}
 
     def sleep(self, seconds):
         real_sleep(0.0005 if seconds < 0.1 else 0)  # the helper threads must get their turn
@@ -954,6 +956,14 @@ class WhenSwitchingOffGoesWrong(unittest.TestCase):
         finally:
             child.kill()
             child.stderr.close()
+
+    def test_outputs_go_off_when_the_project_is_switched_to_simulation(self):
+        """The hub cannot switch them off any more."""
+        rig = Rig(hub=[[command("c1")], [], [], [], [command("c2")], []])
+        rig.simulated = (3, 4)
+        rig.run()
+        self.assertEqual([v["pump"] for v in rig.values], [0, 1, 1, 0, 0, 1])
+        self.assertEqual(rig.safe_calls, 3, "at the start, once at the switch, at the end")
 
     def test_a_stop_signal_at_any_moment_leaves_outputs_safe(self):
         """The signal only sets a flag: it must never leave a lock behind or raise an error by itself."""

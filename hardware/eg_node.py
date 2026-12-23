@@ -450,6 +450,7 @@ class Controller:
         self.acks = []          # commands applied since the last successful sync
         self.faults = {}        # sensor -> error, for faults that are still present
         self.failed_syncs = 0
+        self.simulation = False  # the hub shows a simulation: nobody is watching these outputs
         self.is_safe = True     # False while fail_safe() is owed and has not succeeded yet
         self.stopping = False
         self.finishing = False  # on the way out: a stop signal has nothing left to interrupt
@@ -749,8 +750,10 @@ class Controller:
         self.failed_syncs = 0
         if want_channels and "channels" in reply:
             self.demo.describe(reply["channels"])
-        if reply.get("mode") == "simulation":
+        was, self.simulation = self.simulation, reply.get("mode") == "simulation"
+        if self.simulation and not was:
             log("[node] the project is in Simulation mode: readings are ignored until you switch it to Live hardware")
+            self.make_safe("the project was switched to Simulation")
         # These commands may be from before anything that happened since the last sync.
         known, self.known = self.known, interventions
         return self.apply_all(reply, known) and not faults
