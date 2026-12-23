@@ -17,13 +17,19 @@ export const ROOT = path.resolve(import.meta.dirname, '../..');
 /** The name the owner of a test hub signs in with. */
 export const OWNER = 'operator';
 
-export const freePort = () =>
-  new Promise((resolve, reject) => {
-    const srv = net.createServer().on('error', reject).listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
+/** Free now, and below the ports that the system hands out by itself: another program could get one of those
+ *  before the hub starts. */
+export async function freePort() {
+  for (let i = 0; i < 100; i++) {
+    const port = crypto.randomInt(11_000, 32_000); // not 10080, which fetch and browsers refuse
+    const free = await new Promise((resolve) => {
+      const s = net.createServer().on('error', () => resolve(false));
+      s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
     });
-  });
+    if (free) return port;
+  }
+  throw new Error('No free port found.');
+}
 
 function totp(secret) {
   let bits = '';
