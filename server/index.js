@@ -23,6 +23,7 @@ import { registerAutomation, saveRunningTimes, startAutomation } from './automat
 import { registerAlerts, startAlerts } from './alerts.js';
 import { registerMachine } from './machine.js';
 import { registerHealth } from './health.js';
+import { lived, registerClock, saveClock } from './lived.js';
 import { registerBackups, startBackups, stopBackups } from './backup-api.js';
 import { registerMcp } from './mcp.js';
 import { registerOAuth } from './oauth.js';
@@ -56,6 +57,7 @@ registerTelemetry(route);
 registerPlants(route);
 registerPhotos(route);
 registerAutomation(route);
+registerClock(route);
 registerMachine(route);
 registerHistory(route);
 registerAlerts(route);
@@ -122,12 +124,15 @@ const SPA_PATHS = new Set(['/', '/oauth/authorize']);
 /** Only the compressed form is kept, and it is always sent that way: every browser understands it. */
 async function serveModel(req, res, m) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return plain(res, 405, 'Method not allowed');
-  m.body ??= fs.promises.readFile(m.file).then((file) => promisify(zlib.gzip)(file)); // once, away from the main thread
+  // Whoever opens one version may want the other next, so both are made ready, away from the main thread.
+  for (const any of new Set([m, ...models.values()])) {
+    any.body ??= fs.promises.readFile(any.file).then((file) => promisify(zlib.gzip)(file));
+    any.body.catch(() => (any.body = null)); // the next request tries again
+  }
   let body;
   try {
     body = await m.body;
   } catch (e) {
-    m.body = null; // the next request tries again
     log.error('model_unreadable', 'A 3D model could not be read.', { error: e });
     return plain(res, 500, 'The 3D model could not be read');
   }
@@ -221,7 +226,7 @@ async function handle(req, res) {
       if (opts.auth === 'session' || opts.auth === 'sudo') {
         if (!ctx.session) throw crowded ? tooMany() : new HttpError(401, 'unauthenticated');
         if (UNSAFE.has(req.method) && !S.safeEqual(req.headers['x-eg-csrf'] || '', ctx.session.csrf)) throw new HttpError(403, 'csrf');
-        if (opts.auth === 'sudo' && ctx.session.sudoUntil < S.now()) {
+        if (opts.auth === 'sudo' && ctx.session.sudoUntil < lived()) {
           throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
         }
       }
@@ -293,4 +298,4 @@ server.on('error', (e) => {
   log.error('port_in_use', `Port ${cfg.port} is already in use, perhaps by a hub that is still running.`);
   process.exit(1);
 });
-stopOnSignal({ server, live, finish: [stopBackups, saveRunningTimes, () => db.close()] });
+stopOnSignal({ server, live, finish: [stopBackups, saveRunningTimes, saveClock, () => db.close()] });
