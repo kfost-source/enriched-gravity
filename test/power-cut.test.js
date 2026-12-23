@@ -32,7 +32,7 @@ async function setUp(t) {
   return { hub, owner, id, base: `/api/projects/${id}`, read, during, holds };
 }
 const PROGRAM = { id: 'fill', name: 'Fill', on: true, output: 'refill', value: 1, type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00' };
-const isDispensable = ({ sql, values }) => /^INSERT INTO samples /.test(sql) || (/^INSERT INTO audit /.test(sql) && /^mcp:/.test(values[2])) || /INTO alerts |^UPDATE alerts SET (value|detail|cleared)/.test(sql) || /INTO hourly /.test(sql) || (/^INSERT INTO docs /.test(sql) && values[0] === 'nodes');
+const isDispensable = ({ sql, values }) => /^INSERT INTO samples /.test(sql) || (/^INSERT INTO audit /.test(sql) && /^mcp:/.test(values[2])) || /INTO alerts |^UPDATE alerts SET (value|detail|cleared)/.test(sql) || /INTO hourly /.test(sql) || (/^INSERT INTO docs /.test(sql) && (values[0] === 'nodes' || values[0] === 'sessions' || values[0] === 'devices'));
 
 test('what is confirmed about outputs waits for the disk', async (t) => {
   const { hub, owner, id, base, read, holds } = await setUp(t);
@@ -98,11 +98,12 @@ test('the emergency stop and "off" reach the outputs before anything is saved', 
   const post = (what, body = {}) => owner.call('POST', `${base}/${what}`, body);
   for (const how of ['stop', 'off']) {
     await post('commands', { channel: 'refill', value: 1, source: 'simulation' });
-    await hub.live(1);
+    for (let i = 0; i < 13; i++) await hub.live(5); // with the press, the hub also notes that this sign-in was used
     const list = await during(() => (how === 'stop' ? post('stop') : post('commands', { channel: 'refill', value: 0, source: 'simulation' })));
     // In Simulation an output takes a command at once, and its new reading is the first thing written.
-    const off = list.findIndex((c) => /INTO samples .*"refill",\d+,0\]/s.test(c.text)), saved = list.findIndex((c) => !/INTO samples /.test(c.text));
+    const off = list.findIndex((c) => /INTO samples .*"refill",\d+,0\]/s.test(c.text)), saved = list.findIndex((c) => c.waits);
     assert.ok(off >= 0 && saved > off, `${how}: ${JSON.stringify(list)}`);
+    assert.ok(list.some((c) => /"sessions"/.test(c.text)), 'the sign-in was noted');
     if (how === 'stop') {
       await owner.stepUp();
       assert.equal((await post('stop/release')).status, 200);
