@@ -162,6 +162,18 @@ test('the packed 3D model is whole and matches the scene', () => {
   assert.equal(indices.length, head.indices);
   assert.equal(vertices.byteLength, head.vertices * 20);
   for (const p of Object.values(head.parts)) for (const [, from, count] of p.ranges) assert.ok(count % 3 === 0 && from + count <= head.indices);
+  // Parts that are covered in the middle, such as the tube under the grip of a handle, are there from end to end.
+  const v16 = new Uint16Array(vertices), at = (i) => [0, 1, 2].map((k) => head.lo[k] + (v16[i * 10 + k] / 16383) * (head.hi[k] - head.lo[k]));
+  const seen = { '-0.425': new Set(), 0.471: new Set() }; // centimetres of tube that have a surface
+  for (const p of Object.values(head.parts)) for (const [base, from, count] of p.ranges) for (let i = from; i < from + count; i += 3) {
+    const t = [0, 1, 2].map((k) => at(base + indices[i + k]));
+    for (const x of Object.keys(seen)) {
+      if (!t.every((c) => Math.hypot(c[0] - x, c[1] - 1.064) < 0.0135)) continue;
+      const z = t.map((c) => c[2] * 100);
+      for (let cm = Math.floor(Math.min(...z)); cm < Math.max(...z); cm++) seen[x].add(cm);
+    }
+  }
+  for (const [x, cm] of Object.entries(seen)) for (let z = -18; z < 18; z++) assert.ok(cm.has(z), `the handle at ${x} m has a gap at ${z} cm`);
   assert.match(head.notice, /Kurt Foster.*CERN-OHL-P-2\.0/);
   assert.throws(() => unpackModel(new ArrayBuffer(64)), /not a 3D model/);
 });
