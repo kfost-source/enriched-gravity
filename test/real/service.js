@@ -86,7 +86,7 @@ try {
 
   // Who runs it, and what may it write?
   if (windows) {
-    const owner = execFileSync('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object CommandLine -like '*Enriched Gravity*' | ForEach-Object { (Invoke-CimMethod $_ GetOwnerSid).Sid }"], { encoding: 'utf8' });
+    const owner = execFileSync('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object CommandLine -like '*Enriched Gravity*' | ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid }"], { encoding: 'utf8' });
     assert.deepEqual([...new Set(owner.trim().split(/\s+/))], ['S-1-5-19'], 'LOCAL SERVICE');
     const rights = execFileSync('icacls', [layout.data], { encoding: 'utf8' });
     console.log(rights, execFileSync('icacls', [layout.settings], { encoding: 'utf8' }));
