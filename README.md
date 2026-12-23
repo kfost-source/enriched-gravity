@@ -538,7 +538,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
   switches anything off. Limits come from the channel's `warnLow` and `warnHigh`: a channel without
   them only alerts when its sensor goes silent or sits at the end of its scale. Zero and percentages
   do not count as the end of a scale, because dark nights and full tanks are ordinary.
-- Old history is deleted by date. If the hub's date is suddenly more than a day later than expected, deleting pauses: for three days, or
+- Old history is deleted by date. If the hub's date is suddenly more than a day later than expected, or than the last reading when you update from 0.1.0, deleting pauses: for three days, or
   from two weeks on until you confirm the date under **Alerts**. Readings taken with a wrong date keep it. While the
   hub's date or time is wrong, codes from your authenticator app do not fit. Set the clock right first, or sign in with a recovery code.
 - This software is not a safety system. Design the hardware to fail safe on its own.
