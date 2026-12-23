@@ -2,7 +2,7 @@
 // Opening without the hub: starts the worker that keeps the app's files (sw.js), and keeps the
 // last known readings on this device. What may be saved is listed in `pick`; nothing else is.
 // The copy belongs to one sign-in and is erased with it.
-import { api, session, remembered } from './api.js';
+import { api, session, remembered, answeredAt } from './api.js';
 import { hubNow, setHubTime } from './dom.js';
 
 /* ---------- the worker ---------- */
@@ -45,6 +45,7 @@ navigator.serviceWorker?.addEventListener('controllerchange', async () => {
 /** True if the hub has another version of the app and this page is about to reload into it. */
 export async function updateApp(version) {
   const sw = navigator.serviceWorker;
+  if (version === mine) sessionStorage.removeItem('eg-updated');
   if (!version || !mine || version === mine || !sw?.controller || sessionStorage.getItem('eg-updated') === version) return false;
   sessionStorage.setItem('eg-updated', version); // try once, so a failed update cannot reload for ever
   const changed = new Promise((r) => sw.addEventListener('controllerchange', () => r(true), { once: true }));
@@ -61,6 +62,7 @@ export async function updateApp(version) {
   };
   const done = await Promise.race([swap().catch(() => false), new Promise((r) => { setTimeout(() => { late = true; r(false); }, 10_000); })]);
   if (done) reopen();
+  else sessionStorage.removeItem('eg-updated'); // nothing was reloaded, so the next start may try again
   return done;
 }
 
@@ -127,9 +129,10 @@ export async function save() {
   }).filter(Boolean);
   const until = Math.min(lastUse + idleMs, endsAt);
   if (id !== signIn || until <= now) return;
-  await inStore((store, get) => get('ended', (ended = []) => {
-    if (!ended.includes(id)) store.put({ signIn: id, saved: now, until, gap: hubNow() - now, projects }, 'last');
-  })).catch(() => {});
+  await inStore((store, get) => get('ended', (ended = []) => get('removed', (removed = 0) => {
+    // Another tab may have ended this sign-in, or removed the copy since this one last heard from the hub.
+    if (!ended.includes(id) && answeredAt() > removed) store.put({ signIn: id, saved: now, until, gap: hubNow() - now, projects }, 'last');
+  }))).catch(() => {});
 }
 
 /** The saved copy, or null. One that has outlived its sign-in is erased, not shown. */
@@ -145,7 +148,7 @@ export async function savedCopy() {
 }
 
 /** Remove the copy at the owner's wish. It is made again once the hub is back, unless keeping is off. */
-export const removeCopy = () => inStore((store) => store.delete('last')).catch(() => {});
+export const removeCopy = () => inStore((store) => { store.delete('last'); store.put(Date.now(), 'removed'); }).catch(() => {});
 
 const markEnded = (store, get, ...ids) => get('ended', (ended = []) => store.put([...new Set([...ended, ...ids.filter(Boolean)])].slice(-20), 'ended'));
 /** Erase the copy, and stop any other tab from writing it back for a sign-in that has ended. */
