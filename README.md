@@ -266,8 +266,8 @@ If you have used the hub before, stop it and add `--data data` to take a copy of
 
 | Command after `npm run service --` | |
 |---|---|
-| `update` | Installs the version in this folder. If it does not start, the version before runs again, with your data as it was |
-| `back` | Goes back to the version before the last update |
+| `update` | Installs the version in this folder. If it does not work, the version before runs again, with your data as it was. The hub is off for a short time, up to 10 minutes if the new version hangs |
+| `back` | Goes back to the version before the last update, once |
 | `status`, `start`, `stop`, `restart` | Use `restart` after changing the settings, and to put a chosen backup in place |
 | `remove` | Removes the program and keeps your data. With `--delete-data` the data and the backups in it go too |
 
@@ -282,7 +282,10 @@ If you have used the hub before, stop it and add `--data data` to take a copy of
 - **It downloads nothing and opens nothing.** It installs the files next to it, and only this computer can reach the hub until you change the settings.
 - **Going back** after an update that changed the database puts the copy from before the update in place. What you recorded since then is no longer
   shown. It is kept in a folder `database-set-aside-…` inside the data folder. Delete such folders yourself when you no longer need them.
-- For backups on the command line, name the data folder: `EG_DATA_DIR=/var/lib/enriched-gravity`, with administrator rights.
+  Your password and authenticator are the ones from before the update. Browsers that you trust now stay trusted, and AI agents have to be connected again.
+- **Room on the disk.** An update and going back need twice the size of the database, and 100 MB more. They do not begin without it.
+- **If an update is interrupted**, for example by a power cut, the computer finishes or undoes it when the hub starts again. `status` tells you which version runs.
+- For backups and restores on the command line, name the data folder: `EG_DATA_DIR=/var/lib/enriched-gravity`, with administrator rights.
 - With your own certificate files, the service must be able to read them. It cannot see home folders on Linux. A reverse proxy avoids this.
 
 For your own service manager, or to watch the hub:

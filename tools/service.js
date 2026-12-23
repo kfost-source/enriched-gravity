@@ -16,10 +16,11 @@
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
-import { readJson, readSettings } from './service/supervisor.js';
+import { move, readJson, readSettings, works } from './service/supervisor.js';
 
 export class ServiceError extends Error {}
 const fail = (message) => {
@@ -62,10 +63,10 @@ export function makeActions({ dry, say }) {
       } finally {
         fs.closeSync(fd);
       }
-      fs.renameSync(temporary, file);
+      move(temporary, file);
     }),
     copy: (from, to, what) => doing(`copy ${what || from} to ${to}`, () => copyTree(from, to)),
-    rename: (from, to) => doing(`rename ${from} to ${to}`, () => fs.renameSync(from, to)),
+    rename: (from, to) => doing(`rename ${from} to ${to}`, () => move(from, to)),
     remove: (target) => (fs.existsSync(target) || fs.lstatSync(target, { throwIfNoEntry: false })) && doing(`delete ${target}`, () => fs.rmSync(target, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })),
     run: (command, args, { mayFail = false, quiet = false } = {}) => {
       const shown = [command, ...args].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ');
@@ -82,22 +83,33 @@ export function makeActions({ dry, say }) {
   };
 }
 
-/** Files and folders below `from`. Links are left out: they could point anywhere. */
-function* walk(from, below = '') {
+/** Files and folders below `from`. Links are left out, because they could point anywhere, or refused. */
+function* walk(from, { strict = false } = {}, below = '') {
   for (const entry of fs.readdirSync(path.join(from, below), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const name = path.join(below, entry.name);
     if (entry.isDirectory()) {
       yield { name, folder: true };
-      yield* walk(from, name);
+      yield* walk(from, { strict }, name);
     } else if (entry.isFile()) yield { name, folder: false };
+    else if (strict) fail(`${path.join(from, name)} is a link, not a file or folder. Put the real one there, and try again. Nothing was changed.`);
+  }
+}
+/** Really on the disk when this returns: a name that exists after a power cut has its content. */
+function copyFile(from, to) {
+  fs.copyFileSync(from, to);
+  const fd = fs.openSync(to, 'r+');
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
   }
 }
 function copyTree(from, to) {
-  if (!fs.statSync(from).isDirectory()) return fs.copyFileSync(from, to);
+  if (!fs.statSync(from).isDirectory()) return copyFile(from, to);
   fs.mkdirSync(to, { recursive: true });
   for (const { name, folder } of walk(from)) {
     if (folder) fs.mkdirSync(path.join(to, name), { recursive: true });
-    else fs.copyFileSync(path.join(from, name), path.join(to, name));
+    else copyFile(path.join(from, name), path.join(to, name));
   }
   return undefined;
 }
@@ -150,7 +162,6 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     }
   };
   const settings = () => readSettings(fs.existsSync(layout.settings) ? fs.readFileSync(layout.settings, 'utf8') : '');
-  const options = (program) => ({ node: program, port: Number(settings().EG_PORT) || 8787 });
   const address = () => settings().EG_ORIGIN || `http://localhost:${Number(settings().EG_PORT) || 8787}`;
 
   /** The state as it really is: a change that has been decided since is taken over. */
@@ -165,11 +176,42 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     return { ...rest, current: change.to, previous: change.from && !change.back ? { version: change.from, change: change.id } : null };
   }
 
-  async function halt(state) {
+  /** Neither an update nor going back may begin while something else is unfinished. */
+  function readSettled() {
+    const state = readState();
+    if (state.change) fail(`Version ${state.change.to} is still being tried. That can take 10 minutes. Look at "status" and at the log: ${sys.logHint}`);
+    const waiting = fs.existsSync(layout.data) && fs.readdirSync(layout.data).find((n) => /^restore-(ready$|(in|out)-)/.test(n));
+    if (waiting) fail('A backup is waiting to be put in place. Finish that first with "restart".');
+    return state;
+  }
+  /** An update may need one copy of the database, and must leave room to work. */
+  function checkSpace() {
+    if (!fs.existsSync(path.join(layout.data, DB))) return;
+    const { bavail, bsize } = fs.statfsSync(layout.data);
+    const needed = 2 * fs.statSync(path.join(layout.data, DB)).size + 100e6;
+    if (bavail * bsize < needed) fail(`There is too little space on the disk: ${Math.ceil(needed / 1e6)} MB must be free. Nothing was changed.`);
+  }
+  const hookUp = (service) => ({ node: service.node, supervisor: at('versions', service.version, 'tools', 'service', 'supervisor.js'), port: Number(settings().EG_PORT) || 8787 });
+
+  /** @param stay whether it stays off, also after a restart of the computer. Otherwise, the hub goes on by itself after a while if this program is cut off. */
+  async function halt(state, { stay = false } = {}) {
     const id = crypto.randomUUID();
-    saveState({ ...state, stop: id });
+    saveState({ ...state, stop: stay ? { id } : { id, until: Date.now() + 3 * 60_000 } });
     say('Stopping the hub …');
     await sys.stop(act, { hasStopped: () => report().stopped === id, wait });
+  }
+  /** Start with this state. False if there is no sign of life. */
+  async function launch({ stop: _, ...state }) {
+    const run = crypto.randomUUID();
+    saveState({ ...state, run });
+    return sys.start(act, { hasStarted: () => report().seen === run, wait });
+  }
+  /** Is the hub itself there? */
+  async function isUp(ms = 60_000) {
+    for (const end = Date.now() + ms; ; await sleep(500)) {
+      if (act.dry || (await works(settings()))) return true;
+      if (Date.now() > end) return false;
+    }
   }
 
   /** A version that lies here for the first time is copied under another name first, so it is there completely or not at all. */
@@ -181,7 +223,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     else {
       for (const name of files) {
         fs.mkdirSync(path.dirname(path.join(partial, name)), { recursive: true });
-        fs.copyFileSync(path.join(source, name), path.join(partial, name));
+        copyFile(path.join(source, name), path.join(partial, name));
       }
     }
     act.rename(partial, target);
@@ -200,39 +242,50 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     return target;
   }
 
-  function addSupervisor() {
-    act.mkdir(at('service'), 0o755);
-    for (const name of ['supervisor.js', 'preload.js']) act.write(at('service', name), fs.readFileSync(path.join(source, 'tools', 'service', name), 'utf8'), 0o644);
-    act.write(at('service', 'package.json'), '{ "type": "module" }\n', 0o644);
-  }
-
-  /** Let the service try a version, and wait for its answer. */
-  async function change(state, wanted) {
+  /**
+   * Let the service try a version, and wait for its verdict. Whatever happens to this program meanwhile:
+   * the next start of the service goes on with it and undoes it if it has to.
+   * @param service what runs the hub from now on: { version, node }
+   */
+  async function change(state, wanted, service = state.service) {
     const id = crypto.randomUUID();
-    const { stop: _, ...rest } = state;
-    saveState({ ...rest, change: { id, from: state.current, ...wanted } });
-    say(`Starting version ${wanted.to} …`);
-    sys.start(act);
-    if (act.dry) {
-      say('  would wait until it works, and put the version before back if it does not');
-      return;
+    const next = { ...state, change: { id, from: state.current, ...wanted }, service };
+    if (state.current) await halt(next);
+    else saveState(next);
+    let alive;
+    try {
+      sys.register(act, hookUp(service));
+      say(`Starting version ${wanted.to} …`);
+      alive = await launch(next);
+    } catch (e) {
+      await takeBack(state, e.message);
     }
-    if (!(await wait(() => report().done?.id === id, patience))) fail(`The service gave no answer. It goes on trying. Look at its log: ${sys.logHint}`);
+    if (!alive) await takeBack(state, `The service did not start. Its log may say why: ${sys.logHint}`);
+    if (act.dry) return say('  would wait until it works, and put the version before back if it does not');
+    if (!(await wait(() => report().done?.id === id, patience))) fail(`There is no verdict yet. The service goes on trying. Look at its log: ${sys.logHint}`);
     const { done } = report();
+    if (done.result !== 'ok') await takeBack(state, [done.reason].flat().map(plain).join('\n  '));
     const now = readState();
     saveState(now);
-    if (done.result !== 'ok') {
-      const reason = [done.reason].flat().map(plain).join('\n  ');
-      if (!now.current) {
-        await sys.stop(act, { hasStopped: () => true, wait });
-        sys.unregister(act);
-      }
-      fail(`Version ${wanted.to} does not work here:\n  ${reason}\n${now.current ? `Version ${now.current} runs again, with your data as it was before.` : `Nothing runs now. Correct the problem and install it again. Settings: ${layout.settings}`}`);
-    }
-    // Keep only what is needed to go back.
-    const keep = new Set([now.current, now.previous?.version]);
+    // Keep only what is needed to run, and to go back.
+    const keep = new Set([now.current, now.previous?.version, now.service.version]);
     for (const name of fs.readdirSync(at('versions'))) if (!keep.has(name)) act.remove(at('versions', name));
-    say(`Version ${now.current} is running at ${address()}`);
+    return say(`Version ${now.current} is running at ${address()}`);
+  }
+
+  /** The new version did not work. Its database is undone by then, or will be at the start. Always throws. */
+  async function takeBack(state, reason) {
+    let after = `Nothing runs now, and nothing is installed. Correct the problem and install it again. Settings: ${layout.settings}`;
+    await halt(state);
+    if (state.current) {
+      // Also what runs the hub, and its Node.js, as they were before.
+      sys.register(act, hookUp(state.service));
+      after = (await launch(state)) && (await isUp()) ? `Version ${state.current} runs again, with your data as it was before.` : `Version ${state.current} was started again, but does not answer yet. Look at its log: ${sys.logHint}`;
+    } else {
+      sys.unregister(act);
+      saveState({ current: null, previous: null });
+    }
+    fail(`This did not work:\n  ${reason}\n${after}`);
   }
 
   function checkSource() {
@@ -243,18 +296,49 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     return found;
   }
 
-  return {
+  /** Only one at a time. */
+  const alone = (fn) => async (...args) => {
+    const lock = at('installer.lock');
+    if (act.dry || !fs.existsSync(layout.app)) return fn(...args);
+    let running = false;
+    try {
+      const age = Date.now() - fs.statSync(lock).mtimeMs;
+      process.kill(Number(fs.readFileSync(lock, 'utf8')), 0); // throws if there is no such program
+      running = age < Math.min(os.uptime() * 1000, 60 * 60_000); // the number may belong to another one by now
+    } catch {
+      /* there is no lock, or whoever made it was cut off */
+    }
+    if (running) fail('The installer is already running.');
+    fs.rmSync(lock, { force: true });
+    fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+    try {
+      return await fn(...args);
+    } finally {
+      fs.rmSync(lock, { force: true });
+    }
+  };
+
+  async function started(state) {
+    if (!(await launch(state))) fail(`The service did not start. Its log may say why: ${sys.logHint}`);
+    if (!(await isUp())) fail(`The hub does not answer yet. Look at its log: ${sys.logHint}`);
+    say(`The hub is running at ${address()}`);
+  }
+
+  const steps = {
     async install({ data, isNew, settingsFile }) {
       const old = readState({ mustExist: false });
-      if (old && !old.removed && old.current) fail('The hub is already installed. Use "update" instead.');
+      if (old && !old.removed && (old.current || old.change)) fail('The hub is already installed. Use "update" instead.');
       const found = checkSource();
-      const hasData = fs.existsSync(path.join(layout.data, DB));
-      const here = path.join(source, 'data');
-      if (!old && (hasData || (process.platform === 'win32' && fs.existsSync(path.dirname(layout.data))))) fail(`There already is a folder ${path.dirname(layout.data)} that this installer did not make. Look at it, and move it away.`);
-      if (hasData && data) fail(`There already is data from an earlier installation in ${layout.data}. Install without --data to go on with it.`);
-      if (!hasData && !data && !isNew && fs.existsSync(path.join(here, DB))) fail(`This folder has data of a hub. Add "--data data" to take a copy of it along, or "--new" to begin with nothing.`);
+      const marker = path.join(layout.data, 'copy-unfinished');
+      const cutOff = fs.existsSync(marker); // an installation that was copying data along
+      const hasData = !cutOff && fs.existsSync(path.join(layout.data, DB));
+      if (!old && (hasData || cutOff || (process.platform === 'win32' && fs.existsSync(path.dirname(layout.data))))) fail(`There already is a folder ${path.dirname(layout.data)} that this installer did not make, or did not finish. Look at it, and move it away.`);
+      if (cutOff && !data) fail('The last installation was cut off while it copied your data. Install again with --data and the same folder.');
+      if (hasData && data) fail(`There already is data from an earlier installation in ${layout.data}. Install without --data to go on with it. If it is worth nothing, first use "remove --delete-data".`);
+      if (!hasData && !data && !isNew && fs.existsSync(path.join(source, 'data', DB))) fail('This folder has data of a hub. Add "--data data" to take a copy of it along, or "--new" to begin with nothing.');
       if (data) {
         if (!fs.existsSync(path.join(data, DB))) fail(`There is no hub data in ${data}.`);
+        for (const _ of walk(data, { strict: true })); // refuses links
         const { mustBeStopped } = await import(pathToFileURL(path.join(source, 'server', 'backup.js')).href);
         if (!act.dry && !mustBeStopped(data)) fail(`The database in ${data} is damaged.`);
       }
@@ -262,15 +346,21 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
       readSettings(text); // throws if there is a mistake in it
 
       say(`Installing version ${found.version}`);
+      act.mkdir(layout.app, 0o755);
+      const state = { current: null, previous: null };
+      saveState(state); // first, so that a second try knows whose folders these are
       sys.prepare(act);
       act.mkdir(at('versions'), 0o755);
       if (settingsFile || !fs.existsSync(layout.settings)) act.write(layout.settings, text, sys.settingsMode);
-      if (data) act.copy(data, layout.data);
+      if (data) {
+        if (cutOff) for (const name of fs.readdirSync(layout.data)) if (name !== 'copy-unfinished') act.remove(path.join(layout.data, name));
+        act.write(marker, 'The installer was copying data into this folder.\n', 0o600);
+        act.copy(data, layout.data);
+        act.remove(path.join(layout.data, 'service.json'));
+        act.remove(marker);
+      }
       addVersion(found);
-      addSupervisor();
-      saveState({ current: null, previous: null });
-      sys.register(act, options(addNode()));
-      await change({ current: null, previous: null }, { to: found.version });
+      await change(state, { to: found.version }, { version: found.version, node: addNode() });
       if (act.dry) return;
       if (data) say(`Your data was copied. The old folder ${data} is not used any more: do not start the hub from there again.`);
       say(`Settings: ${layout.settings}\nLog: ${sys.logHint}`);
@@ -279,51 +369,41 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     },
 
     async update() {
-      const state = readState();
+      const state = readSettled();
       const found = checkSource();
       if (found.version === state.current) return say(`Version ${state.current} is already installed.`);
+      settings(); // throws if there is a mistake in it
+      checkSpace();
       say(`Updating from ${state.current} to ${found.version}`);
       addVersion(found); // while the old one still runs
-      const program = addNode();
-      await halt(state);
-      addSupervisor();
-      sys.register(act, options(program));
-      await change(state, { to: found.version });
-      return undefined;
+      return change(state, { to: found.version }, { version: found.version, node: addNode() });
     },
 
     async back() {
-      const state = readState();
+      const state = readSettled();
       const { previous } = state;
       if (!previous || !fs.existsSync(at('versions', previous.version))) fail('There is no earlier version to go back to.');
       const copy = report().copies?.[previous.change];
       if (copy && !fs.existsSync(path.join(layout.data, 'backups', path.basename(String(copy.file))))) fail('The database copy from before the update is gone, so the earlier version could not read your data. Restore a backup instead.');
+      settings();
+      checkSpace();
       say(`Going back to ${previous.version}`);
-      if (copy) say('That version cannot read the newer database, so the copy from before the update is put in place. What was recorded since then is kept in a folder "database-set-aside-…" but is no longer shown.');
-      await halt(state);
-      await change(state, { to: previous.version, back: true, ...(copy ? { restore: previous.change } : {}) });
+      if (copy) say('That version cannot read the newer database, so the copy from before the update is put in place. What was recorded since then is kept in a folder "database-set-aside-…" but is no longer shown. Your password and authenticator are the ones from before the update, and AI agents have to be connected again.');
+      return change(state, { to: previous.version, back: true, ...(copy ? { restore: previous.change } : {}) });
     },
 
     async restart() {
       const state = readState();
       settings(); // throws if there is a mistake in it
       await halt(state);
-      sys.register(act, options(addNode())); // the port may have changed
-      const { stop: _, ...rest } = state;
-      saveState(rest);
-      sys.start(act);
-      say(`Started. ${address()}`);
+      sys.register(act, hookUp(state.service)); // the port may have changed
+      await started(state);
     },
     async stop() {
-      await halt(readState());
+      await halt(readState(), { stay: true });
       say('It stays off, also after a restart of the computer, until you use "start".');
     },
-    async start() {
-      const { stop: _, ...rest } = readState();
-      saveState(rest);
-      sys.start(act);
-      say(`Started. ${address()}`);
-    },
+    start: () => started(readState()),
 
     status() {
       const state = readState();
@@ -335,7 +415,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     async remove({ deleteData }) {
       const state = readState({ mustExist: !deleteData });
       if (state && !state.removed) {
-        await halt(state);
+        await halt(state, { stay: true });
         sys.unregister(act);
       }
       if (deleteData) {
@@ -348,6 +428,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
       return say(`The hub is removed. Your data is still in ${layout.data}, and your settings in ${layout.settings}`);
     },
   };
+  return Object.fromEntries(Object.entries(steps).map(([name, fn]) => [name, name === 'status' ? fn : alone(fn)]));
 }
 
 /* ---------- the command line ---------- */

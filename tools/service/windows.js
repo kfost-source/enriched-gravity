@@ -3,7 +3,6 @@
 // LOCAL SERVICE, a built-in account with few rights. A real Windows service would need a program of
 // somebody else around it. Only tools that come with Windows are used: icacls and schtasks.
 import { execFileSync } from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
 
 const programs = process.env.ProgramFiles || 'C:\\Program Files';
@@ -35,18 +34,20 @@ export const isProtected = (file) => file.toLowerCase().startsWith(`${programs.t
 
 const xml = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-export function definition({ node }) {
-  const args = `--disable-warning=ExperimentalWarning "${path.win32.join(layout.app, 'service', 'supervisor.js')}" --data "${layout.data}" --settings "${layout.settings}" --log "${layout.log}"`;
+export function definition({ node, supervisor }) {
+  const args = `--disable-warning=ExperimentalWarning "${supervisor}" --app "${layout.app}" --data "${layout.data}" --settings "${layout.settings}" --log "${layout.log}"`;
   return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Description>Runs the Enriched Gravity hub. Written by tools/service.js.</Description>
   </RegistrationInfo>
   <Triggers>
-    <!-- With the computer. The repetition only matters if it has ended: it never runs twice. -->
-    <BootTrigger>
+    <!-- With the computer, and every 5 minutes in case it has ended. It never runs twice. -->
+    <BootTrigger />
+    <TimeTrigger>
       <Repetition><Interval>PT5M</Interval></Repetition>
-    </BootTrigger>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+    </TimeTrigger>
   </Triggers>
   <Principals>
     <!-- S-1-5-19 is LOCAL SERVICE -->
@@ -72,8 +73,7 @@ export function definition({ node }) {
 /** The folders of a first installation, closed to other users before anything is put in. */
 export function prepare(act) {
   act.mkdir(layout.app);
-  if (fs.existsSync(common)) return; // from an installation that was removed; service.js has checked that
-  act.mkdir(common);
+  act.mkdir(common); // all of this may be repeated
   act.run(system('icacls.exe'), [common, '/inheritance:r', '/grant:r', `${SYSTEM}:(OI)(CI)F`, `${ADMINS}:(OI)(CI)F`, `${SERVICE}:(RX)`]);
   for (const folder of [layout.data, layout.log]) {
     act.mkdir(folder);
@@ -90,16 +90,23 @@ export function register(act, options) {
   act.run(system('schtasks.exe'), ['/Create', '/TN', NAME, '/XML', file, '/F']);
 }
 export const unregister = (act) => act.run(system('schtasks.exe'), ['/Delete', '/TN', NAME, '/F'], { mayFail: true });
-export const start = (act) => act.run(system('schtasks.exe'), ['/Run', '/TN', NAME]);
+/** A start is ignored while the task before is still ending, so it is repeated until there is a sign of life. */
+export async function start(act, { hasStarted, wait }) {
+  for (let i = 0; i < 12; i++) {
+    act.run(system('schtasks.exe'), ['/Run', '/TN', NAME], { quiet: i > 0 });
+    if (await wait(hasStarted, 5000)) return true;
+  }
+  return false;
+}
 
 /**
- * Windows can only cut a task off. So supervisor.js is asked through state.json, and answers in
- * service.json. If it does not run, starting it makes it answer at once.
+ * Windows can only cut a task off. So supervisor.js is asked through state.json to end the hub, and
+ * answers in service.json. If it does not run, starting it makes it answer at once. Then it is idle, and is cut off.
  */
 export async function stop(act, { hasStopped, wait }) {
   for (let i = 0; i < 8; i++) {
     act.run(system('schtasks.exe'), ['/Run', '/TN', NAME], { mayFail: true, quiet: i > 0 });
-    if (await wait(hasStopped, 5000)) return;
+    if (await wait(hasStopped, 5000)) break;
   }
   act.run(system('schtasks.exe'), ['/End', '/TN', NAME], { mayFail: true });
 }

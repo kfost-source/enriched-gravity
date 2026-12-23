@@ -34,7 +34,7 @@ export function isProtected(file) {
   }
 }
 
-export function definition({ node, port }) {
+export function definition({ node, supervisor, port }) {
   const low = port < 1024 ? 'CAP_NET_BIND_SERVICE' : '';
   return `# Written by tools/service.js. Changes here are lost with the next update.
 [Unit]
@@ -42,7 +42,7 @@ Description=Enriched Gravity hub
 After=network.target
 
 [Service]
-ExecStart=${node} --disable-warning=ExperimentalWarning ${layout.app}/service/supervisor.js --data ${layout.data} --settings \${CREDENTIALS_DIRECTORY}/hub.env
+ExecStart=${node} --disable-warning=ExperimentalWarning ${supervisor} --app ${layout.app} --data ${layout.data} --settings \${CREDENTIALS_DIRECTORY}/hub.env
 # Only root can read the settings. systemd hands the service a copy.
 LoadCredential=hub.env:${layout.settings}
 Restart=on-failure
@@ -75,7 +75,9 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
-SystemCallFilter=@system-service
+# @pkey: newer versions of Node.js may use it to protect their own memory.
+SystemCallFilter=@system-service @pkey
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target
@@ -100,7 +102,13 @@ export function unregister(act) {
   act.remove(layout.unit);
   act.run('systemctl', ['daemon-reload']);
 }
-export const start = (act) => act.run('systemctl', ['restart', NAME]);
+export async function start(act, { hasStarted, wait }) {
+  // Only if this folder belongs to somebody else does systemd give everything in it to the service. That
+  // way, files that an administrator restored or copied in belong to the service as well.
+  if (fs.existsSync(layout.data)) act.run('chown', ['0:0', fs.realpathSync(layout.data)]);
+  act.run('systemctl', ['restart', NAME]);
+  return wait(hasStarted, 60_000);
+}
 /** Waits until it has ended. */
 export const stop = async (act) => act.run('systemctl', ['stop', NAME], { mayFail: true });
 

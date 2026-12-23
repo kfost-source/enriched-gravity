@@ -8,17 +8,18 @@
 //
 // Two files, so that nobody has to trust the other side with more than it needs:
 //   <app>/state.json     what the owner wants. Written by tools/service.js with administrator rights:
-//                        { current, previous, change: { id, from, to, restore }, stop }
+//                        { current, previous, change: { id, from, to, restore }, stop: { id, until }, run, service }
 //   <data>/service.json  what happened. Written here, with the few rights of the service:
-//                        { trial, done, copies, swap, stopped }
+//                        { trial, done, copies, swap, stopped, seen }
 //
-//   node supervisor.js --data FOLDER --settings FILE [--log FOLDER]
+//   node supervisor.js --app FOLDER --data FOLDER --settings FILE [--log FOLDER]
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 
 const DB = 'enriched-gravity.db';
@@ -33,14 +34,21 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /* ---------- small files, written so that a power cut leaves the old or the new one ---------- */
 
 export function readJson(file, otherwise) {
-  let text;
+  let fd;
   try {
-    text = fs.readFileSync(file, 'utf8');
+    // What the service wrote is read with administrator rights, too: no links, no pipes, nothing huge.
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
   } catch (e) {
     if (e.code === 'ENOENT') return otherwise;
     throw e;
   }
-  return JSON.parse(text);
+  try {
+    const { size } = fs.fstatSync(fd);
+    if (!fs.fstatSync(fd).isFile() || size > 1_000_000) throw new Error(`${file} is not what it should be.`);
+    return JSON.parse(fs.readFileSync(fd, 'utf8'));
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 export function writeJson(file, value, mode = 0o644) {
   const fd = fs.openSync(`${file}.new`, 'w', mode);
@@ -53,7 +61,7 @@ export function writeJson(file, value, mode = 0o644) {
   move(`${file}.new`, file);
 }
 /** On Windows a virus scanner or the search index may hold a file for a moment. */
-function move(from, to) {
+export function move(from, to) {
   for (let tries = 0; ; tries++) {
     try {
       return fs.renameSync(from, to);
@@ -107,52 +115,103 @@ function keyOf(data, own) {
 }
 
 /**
+ * A database copy from before an update also has the sign-ins and connections from then. They end, so
+ * that nothing the owner has ended since comes back to life. Which browsers are trusted stays as it is now.
+ */
+function endOldAccess(current, copy) {
+  const to = new DatabaseSync(copy);
+  try {
+    if (!to.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'docs'").get()) return;
+    const from = new DatabaseSync(current, { readOnly: true });
+    try {
+      const devices = from.prepare("SELECT id, data FROM docs WHERE col = 'devices'").all();
+      const put = to.prepare("INSERT INTO docs (col, id, data) VALUES ('devices', ?, ?)");
+      to.exec("BEGIN; DELETE FROM docs WHERE col IN ('sessions', 'tokens', 'devices')");
+      for (const d of devices) put.run(d.id, d.data);
+      to.exec('COMMIT');
+    } finally {
+      from.close();
+    }
+  } finally {
+    to.close();
+  }
+}
+
+/** The database is between two states. No version may run on it, and no verdict may be given. */
+class Unfinished extends Error {}
+
+/**
  * Put other database files in the place of the current ones, which are set aside and kept. A power
  * cut may come at any point: service.json says how far it was, and calling this again finishes it.
- * @param from a database file, or a folder with the files of one that was set aside
- * @param mark the entry of `mine.trial` that then names the folder with the files set aside
+ *
+ * mark 'aside':  going back, to a copy of the database file `from`. If it cannot be done, everything stays as it was.
+ * mark 'undone': undoing a trial. `from`, a file or a folder with the files of a database, is moved, not
+ *                copied. So it needs no space, and only a file that somebody holds open can stop it.
  */
 function swapDatabase(data, mine, save, from, mark) {
   const incoming = path.join(data, 'database-incoming');
   const at = (dir) => (name) => path.join(dir, name);
   if (!mine.swap) {
-    mine.swap = { from, mark, aside: `database-set-aside-${new Date().toISOString().replace(/[-:.]/g, '')}`, step: 'copy' };
+    mine.swap = { from, mark, aside: `database-set-aside-${new Date().toISOString().replace(/[-:.]/g, '')}`, step: 'collect' };
     save();
   }
-  const { swap } = mine;
-  if (swap.step === 'copy') {
-    try {
-      fs.rmSync(incoming, { recursive: true, force: true });
-      fs.mkdirSync(incoming, { mode: 0o700 });
+  const { swap } = mine, aside = path.join(data, swap.aside), copying = swap.mark === 'aside';
+  const step = (name) => {
+    swap.step = name;
+    save();
+  };
+  /** Everything back to how it was before the swap. The copy that `incoming` came from is still there. */
+  const giveUp = () => {
+    if (swap.step !== 'giveUp') step('giveUp');
+    for (const name of [...DB_FILES].reverse()) {
+      if (!fs.existsSync(at(aside)(name))) continue;
+      fs.rmSync(at(data)(name), { force: true });
+      move(at(aside)(name), at(data)(name));
+    }
+    fs.rmSync(aside, { recursive: true, force: true });
+    fs.rmSync(incoming, { recursive: true, force: true });
+    delete mine.swap;
+    save();
+  };
+
+  try {
+    if (swap.step === 'giveUp') throw new Error('it was interrupted');
+    if (swap.step === 'collect') {
       const source = path.join(data, swap.from);
-      const files = fs.statSync(source).isDirectory() ? DB_FILES.map((n) => [at(source)(n), n]) : [[source, DB]];
-      for (const [file, name] of files) {
-        if (!fs.existsSync(file)) continue;
-        fs.copyFileSync(file, at(incoming)(name));
-        const fd = fs.openSync(at(incoming)(name), 'r+');
+      if (copying) {
+        fs.rmSync(incoming, { recursive: true, force: true });
+        fs.mkdirSync(incoming, { mode: 0o700 });
+        fs.copyFileSync(source, at(incoming)(DB));
+        endOldAccess(path.join(data, DB), at(incoming)(DB));
+        const fd = fs.openSync(at(incoming)(DB), 'r+');
         fs.fsyncSync(fd);
         fs.closeSync(fd);
+      } else {
+        fs.mkdirSync(incoming, { recursive: true, mode: 0o700 });
+        const files = fs.existsSync(source) ? (fs.statSync(source).isDirectory() ? DB_FILES.map((n) => [at(source)(n), n]) : [[source, DB]]) : [];
+        for (const [file, name] of files) if (fs.existsSync(file)) move(file, at(incoming)(name));
+        if (!fs.existsSync(at(incoming)(DB))) throw new Error(`There is no database in ${swap.from}.`);
       }
-      if (!fs.existsSync(at(incoming)(DB))) throw new Error(`There is no database in ${swap.from}.`);
-    } catch (e) { // a full disk, say. Nothing has been touched yet
-      fs.rmSync(incoming, { recursive: true, force: true });
-      delete mine.swap;
-      save();
-      throw new Error(`The database copy could not be put in place. ${e.message}`);
+      step('clear');
     }
-    swap.step = 'clear';
-    save();
+    if (swap.step === 'clear') {
+      fs.mkdirSync(aside, { recursive: true, mode: 0o700 });
+      for (const name of DB_FILES) if (fs.existsSync(at(data)(name))) move(at(data)(name), at(aside)(name));
+      step('place');
+    }
+    // The database itself comes last: until then the hub would find none, and this is not finished.
+    for (const name of [...DB_FILES].reverse()) if (fs.existsSync(at(incoming)(name))) move(at(incoming)(name), at(data)(name));
+  } catch (e) {
+    if (!copying) throw new Unfinished(`The database from before could not be put back yet: ${e.message}`);
+    try {
+      giveUp();
+    } catch (again) {
+      throw new Unfinished(`The database files could not be moved: ${again.message}`);
+    }
+    throw new Error(`The database copy could not be put in place: ${e.message}`);
   }
-  if (swap.step === 'clear') {
-    const aside = path.join(data, swap.aside);
-    fs.mkdirSync(aside, { recursive: true, mode: 0o700 });
-    for (const name of DB_FILES) if (fs.existsSync(at(data)(name))) move(at(data)(name), at(aside)(name));
-    swap.step = 'place';
-    save();
-  }
-  // The database itself comes last: until then the hub would find none, and this is not finished.
-  for (const name of [...DB_FILES].reverse()) if (fs.existsSync(at(incoming)(name))) move(at(incoming)(name), at(data)(name));
   fs.rmSync(incoming, { recursive: true, force: true });
+  if (!copying) fs.rmSync(path.join(data, swap.from), { recursive: true, force: true }); // empty by now
   delete mine.swap;
   if (mine.trial) mine.trial[swap.mark] = swap.aside; // saved together, so that neither is ever known without the other
   save();
@@ -160,12 +219,14 @@ function swapDatabase(data, mine, save, from, mark) {
 
 /* ---------- one run of the hub ---------- */
 
+const originOf = (own) => own.EG_ORIGIN || `http://localhost:${Number(own.EG_PORT) || 8787}`;
+
 /** The code that this hub answers with, or null. It is asked on this computer, at its own address. */
 function ask(own, origin, where) {
   const host = { undefined: '127.0.0.1', '0.0.0.0': '127.0.0.1', '::': '::1' }[own.EG_HOST] ?? own.EG_HOST;
   return new Promise((resolve) => {
     // The certificate is for the public name, so it cannot match here. Nothing secret is sent.
-    const req = (own.EG_TLS_CERT ? https : http).get(
+    const req = (own.EG_TLS_CERT && own.EG_TLS_KEY ? https : http).get(
       { host, port: Number(own.EG_PORT) || 8787, path: where, agent: false, rejectUnauthorized: false, timeout: 5000, headers: { Host: new URL(origin).host } },
       (res) => {
         res.resume();
@@ -177,7 +238,7 @@ function ask(own, origin, where) {
   });
 }
 /** Does it serve pages, and can it use its database? Versions before the health check answer 404 to it. */
-const works = async (own, origin) => (await ask(own, origin, '/')) === 200 && [200, 404].includes(await ask(own, origin, '/api/health'));
+export const works = async (own, origin = originOf(own)) => (await ask(own, origin, '/')) === 200 && [200, 404].includes(await ask(own, origin, '/api/health'));
 
 /** A hub that lost its supervisor may need a few seconds to end. Anything else in the way is named. */
 async function free(own) {
@@ -217,12 +278,11 @@ class Hub {
 
   /** Null when it works, otherwise why not. */
   async trial({ patience, steady }) {
-    const origin = this.own.EG_ORIGIN || `http://localhost:${Number(this.own.EG_PORT) || 8787}`;
     const end = Date.now() + patience;
     while (!this.ended && Date.now() < end) {
-      if (await works(this.own, origin)) {
+      if (await works(this.own)) {
         await Promise.race([this.gone, sleep(steady)]);
-        if (!this.ended && (await works(this.own, origin))) return null;
+        if (!this.ended && (await works(this.own))) return null;
       }
       await Promise.race([this.gone, sleep(250)]);
     }
@@ -239,7 +299,10 @@ class Hub {
 
 /* ---------- the service ---------- */
 
-/** Resolves when it was asked to stop, or when there is nothing to run. Rejects if it cannot go on. */
+/**
+ * Resolves with 'again' when state.json is to be read anew, otherwise when it was asked to stop, or when
+ * there is nothing to run. Rejects if it cannot go on.
+ */
 export async function supervise({ app, data, settings, write, timing, stopped }) {
   const say = (text) => write(`[service] ${text}\n`);
   const file = path.join(data, 'service.json');
@@ -248,6 +311,7 @@ export async function supervise({ app, data, settings, write, timing, stopped })
     if (!state) throw new Error(`There is no state.json in ${app}. Install the hub again.`);
     return state;
   };
+  const readOwn = () => readSettings(fs.existsSync(settings) ? fs.readFileSync(settings, 'utf8') : '');
   const state = readState();
   let mine;
   try {
@@ -259,60 +323,78 @@ export async function supervise({ app, data, settings, write, timing, stopped })
 
   let hub = null;
   let ending = false;
-  const end = () => {
-    ending = true;
-    return hub?.stop();
-  };
   let enough; // resolves together with `ending`
   const over = new Promise((resolve) => (enough = resolve));
-  stopped.then(() => (enough(), end()));
-  // Windows cannot ask a task to end, only cut it off. So tools/service.js asks through state.json.
-  let asked = null;
-  const listen = () => {
+  const end = () => {
+    ending = true;
+    enough();
+    return hub?.stop();
+  };
+  let leave = false;
+  stopped.then(() => {
+    leave = true;
+    end();
+  });
+  // Windows cannot ask a task to end, only cut it off. So tools/service.js asks through state.json. A
+  // request with a time in it is part of a change: if tools/service.js is cut off, the hub goes on then.
+  const holds = (stop) => Boolean(stop) && (!stop.until || (Date.now() < stop.until && stop.until - Date.now() < 15 * 60_000));
+  const request = () => {
     try {
       const { stop } = readState();
-      if (!stop || ending) return;
-      asked = stop;
-      enough();
-      end();
+      return holds(stop) ? stop : null;
     } catch {
-      /* it is being written */
+      return undefined; // it is being written
     }
   };
-  listen();
-  const timer = setInterval(listen, timing.second);
+  const timer = setInterval(() => !ending && request() && end(), timing.second);
 
   const start = (version) => {
-    const own = readSettings(fs.existsSync(settings) ? fs.readFileSync(settings, 'utf8') : '');
-    hub = new Hub({ app, version, own, data, write });
+    hub = new Hub({ app, version, own: readOwn(), data, write });
     if (ending) hub.stop();
-    return own;
   };
+  const stopHub = async () => {
+    await hub?.stop();
+    hub = null;
+  };
+
+  /** Copies made by a trial, also if a power cut interrupted its first attempt. The first one is the oldest. */
+  const madeBy = (trial) => databaseCopies(data).filter((n) => !trial.before.includes(n)).sort()[0] || null;
+  /** The data as it was before the trial. Throws if that is not possible now: then it is tried again. */
+  function undo(trial) {
+    const made = madeBy(trial);
+    const back = trial.aside || (made && path.join('backups', made));
+    if (!back || trial.undone) return;
+    swapDatabase(data, mine, save, back, 'undone');
+    say(`the database from before is back. The other one is kept in ${trial.undone}`);
+  }
 
   /** Try the version that the owner asked for, and undo it if it does not work. */
   async function tryOut(change) {
-    if (mine.trial?.id !== change.id) {
+    if (!mine.trial) {
       mine.trial = { id: change.id, before: databaseCopies(data) };
       save();
     }
     const { trial } = mine;
-    let key = null;
     if (!trial.problem) {
       let problem;
       try {
-        const own = readSettings(fs.existsSync(settings) ? fs.readFileSync(settings, 'utf8') : '');
-        key = keyOf(data, own);
         if (change.restore && !trial.aside) {
           const copy = mine.copies?.[change.restore];
           if (!copy || !COPY.test(copy.file)) throw new Error('the database copy for that version is not known');
-          if (copy.key !== key) throw new Error('a backup was restored since then, and the database copy for that version belongs to other data');
+          if (copy.key !== keyOf(data, readOwn())) throw new Error('a backup was restored since then, and the database copy for that version belongs to other data');
           swapDatabase(data, mine, save, path.join('backups', copy.file), 'aside');
         }
-        await free(own);
-        say(`trying version ${change.to}`);
-        start(change.to);
-        problem = await hub.trial(timing);
+        await free(readOwn());
+        for (let tries = 1; !ending; tries++) {
+          say(`trying version ${change.to}`);
+          start(change.to);
+          problem = await hub.trial(timing);
+          // Right after the computer started, an address or a disk may not be ready yet.
+          if (!problem || !hub.ended || tries === 3) break;
+          await Promise.race([over, sleep(3 * timing.second)]);
+        }
       } catch (e) {
+        if (e instanceof Unfinished) throw e;
         problem = e.message;
       }
       if (ending) return; // not a verdict: it is tried again at the next start
@@ -320,22 +402,17 @@ export async function supervise({ app, data, settings, write, timing, stopped })
         say(`version ${change.to} does not work: ${problem}`);
         trial.problem = [problem, ...(hub?.last || [])];
         save(); // from here on it is only undone, whatever happens in between
-        await hub?.stop();
-        hub = null;
+        await stopHub();
       }
     }
-    // Copies made by this trial, also if a power cut interrupted the first attempt. The first one is the oldest.
-    const made = databaseCopies(data).filter((n) => !trial.before.includes(n)).sort()[0] || null;
     if (trial.problem) {
-      const back = trial.aside || (made && path.join('backups', made));
-      if (back && !trial.undone) {
-        swapDatabase(data, mine, save, back, 'undone');
-        say(`the database from before is back. The other one is kept in ${trial.undone}`);
-      }
+      undo(trial);
       mine.done = { id: change.id, result: 'failed', reason: trial.problem };
     } else {
       say(`version ${change.to} works`);
-      if (made) mine.copies = { ...mine.copies, [change.id]: { file: made, key } };
+      const made = madeBy(trial);
+      // The key is looked up now: a restore of a backup may have been finished in this start.
+      if (made) mine.copies = { ...mine.copies, [change.id]: { file: made, key: keyOf(data, readOwn()) } };
       mine.done = { id: change.id, result: 'ok', copy: made };
     }
     delete mine.trial;
@@ -343,9 +420,34 @@ export async function supervise({ app, data, settings, write, timing, stopped })
   }
 
   try {
-    if (mine.swap && !ending) swapDatabase(data, mine, save); // a power cut came in between
+    if (state.run && mine.seen !== state.run) {
+      mine.seen = state.run; // tools/service.js waits for this sign of life
+      save();
+    }
+    const stop = request();
+    if (stop) {
+      mine.stopped = stop.id;
+      save();
+      if (!stop.until) return undefined;
+      while (!leave && request() !== null) await Promise.race([over, sleep(timing.second / 4)]);
+      return leave ? undefined : 'again';
+    }
+    if (mine.swap) {
+      try {
+        swapDatabase(data, mine, save); // a power cut came in between
+      } catch (e) {
+        if (e instanceof Unfinished) throw e;
+        say(e.message); // everything is as it was before
+      }
+    }
     const { change } = state;
-    if (change && mine.done?.id !== change.id && !ending) await tryOut(change);
+    if (mine.trial && mine.trial.id !== change?.id) {
+      say('an earlier change was given up before it was decided');
+      undo(mine.trial);
+      delete mine.trial;
+      save();
+    }
+    if (change && mine.done?.id !== change.id) await tryOut(change);
 
     const version = wanted(state, mine);
     if (!version && !ending) say('the installation did not succeed, so there is nothing to run');
@@ -366,14 +468,10 @@ export async function supervise({ app, data, settings, write, timing, stopped })
       say(`the hub stopped (${code}). Starting it again in ${wait} s`);
       await Promise.race([over, sleep(wait * timing.second)]);
     }
-    if (ending) await hub?.stop();
-    if (asked) {
-      mine.stopped = asked;
-      save();
-    }
+    return ending && !leave ? 'again' : undefined; // it then answers the request to stop
   } finally {
     clearInterval(timer);
-    await hub?.stop(); // never leave it behind without anyone watching it
+    await stopHub(); // never leave it behind without anyone watching it
   }
 }
 
@@ -403,11 +501,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process
     process.on('disconnect', resolve); // in the tests
   });
   const ms = (name, otherwise) => Number(process.env[name]) || otherwise; // only the tests set these
-  supervise({
-    app: path.resolve(import.meta.dirname, '..'), data: option('data'), settings: option('settings'), write, stopped,
+  const options = {
+    app: option('app'), data: option('data'), settings: option('settings'), write, stopped,
     // Patience is long, because a large database can take a while to upgrade.
     timing: { patience: ms('EG_SERVICE_PATIENCE_MS', DAY / 144), steady: ms('EG_SERVICE_STEADY_MS', 5000), second: ms('EG_SERVICE_SECOND_MS', 1000) },
-  }).then(
+  };
+  (async () => {
+    while ((await supervise(options)) === 'again');
+  })().then(
     () => process.exit(0),
     (e) => {
       write(`[service] ${e.message}\n`);

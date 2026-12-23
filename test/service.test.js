@@ -80,7 +80,7 @@ async function setUp(t) {
   };
   /** Start the service, wait until its log says something or `wanted` returns true, and stop it again. */
   const runUntil = async (wanted, { crashAt } = {}) => {
-    const proc = spawn(process.execPath, [...(crashAt ? ['--import', pathToFileURL(at('crash.js')).href] : []), at('app/service/supervisor.js'), '--data', at('data'), '--settings', at('hub.env')], {
+    const proc = spawn(process.execPath, [...(crashAt ? ['--import', pathToFileURL(at('crash.js')).href] : []), at('app/service/supervisor.js'), '--app', at('app'), '--data', at('data'), '--settings', at('hub.env')], {
       env: cleanEnv({ EG_SERVICE_STEADY_MS: '300', EG_SERVICE_PATIENCE_MS: '15000', EG_SERVICE_SECOND_MS: '50', CRASH_AT: String(crashAt || '') }), stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     });
     let log = '', poll;
@@ -208,23 +208,30 @@ test('going back is refused when the data has another key by now', async (t) => 
 async function computer(t) {
   const dir = tempDir(), at = (...p) => path.join(dir, ...p), said = [], commands = [];
   const env = cleanEnv({ EG_SERVICE_STEADY_MS: '300', EG_SERVICE_PATIENCE_MS: '15000', EG_SERVICE_SECOND_MS: '100' });
-  let proc = null, registered = false;
+  let proc = null, registered = null;
   const layout = { app: at('app'), data: at('own/data'), settings: at('own/hub.env'), log: null };
   const sys = {
     layout, logHint: 'the log', isProtected: () => true, settingsMode: 0o600,
     prepare: (act) => [layout.app, at('own'), layout.data].forEach((d) => act.mkdir(d, 0o700)),
-    register: () => (registered = true), unregister: () => (registered = false),
-    start: (act) => {
-      if (act.dry) return;
-      assert.ok(registered);
-      const mine = (proc = spawn(process.execPath, [path.join(layout.app, 'service/supervisor.js'), '--data', layout.data, '--settings', layout.settings], { env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] }));
-      mine.over = once(mine, 'exit');
+    register: (act, options) => {
+      if (broken.register-- > 0) throw new Error('no rights');
+      if (!act.dry) registered = options;
+    },
+    unregister: () => (registered = null),
+    start: async (act, { hasStarted, wait }) => {
+      if (act.dry) return true;
+      if (broken.start === registered.supervisor) return false;
+      await proc?.over;
+      const mine = (proc = spawn(process.execPath, [registered.supervisor, '--app', layout.app, '--data', layout.data, '--settings', layout.settings], { env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] }));
+      mine.over = once(mine, 'exit').then(() => (proc = proc === mine ? null : proc));
+      if (broken.cutOff-- > 0) throw new Error('cut off');
+      return wait(hasStarted, 20_000);
     },
     stop: async (act, { hasStopped, wait }) => {
       if (act.dry || !proc) return;
       assert.ok(await wait(hasStopped, 20_000), 'it answers');
-      await proc.over;
-      proc = null;
+      proc?.kill(); // it is idle now, as on Windows
+      await proc?.over;
     },
     removeData: (act) => act.remove(at('own')),
   };
@@ -233,6 +240,7 @@ async function computer(t) {
     await proc?.over;
     removeDir(dir);
   });
+  const broken = {};
   const port = await freePort();
   fs.writeFileSync(at('settings.env'), `EG_PORT=${port}\n`);
   /** A folder with a version of the app. */
@@ -257,7 +265,7 @@ async function computer(t) {
     }
   };
   const answers = () => fetch(`http://127.0.0.1:${port}/`).then((r) => r.ok, () => false);
-  return { at, said, commands, layout, release, using, state, db, answers, settingsFile: at('settings.env'), isRegistered: () => registered };
+  return { at, said, commands, layout, release, using, state, db, answers, settingsFile: at('settings.env'), isRegistered: () => Boolean(registered), registered: () => registered, broken, boot: () => sys.start({}, { hasStarted: () => true, wait: (fn) => fn() }), kill: () => proc?.kill(), port };
 }
 const count = (d) => d.prepare('SELECT count(*) AS n FROM notes').get().n;
 
@@ -370,12 +378,143 @@ test('what the service writes is not trusted, and mistakes in the settings are n
   for (const [text, reason] of [['nonsense', /line 1/], ['EG_PORT=1\nPATH=/x', /line 2: PATH/], ['NODE_OPTIONS=--x', /NODE_OPTIONS/], ['EG_DATA_DIR=/x', /EG_DATA_DIR/]]) assert.throws(() => readSettings(text), reason);
 });
 
+const seconds = (n) => new Promise((r) => setTimeout(r, n * 1000));
+async function eventually(fn) {
+  for (let i = 0; i < 150; i++) {
+    if (await fn()) return;
+    await seconds(0.1);
+  }
+  assert.fail('it did not happen');
+}
+
+test('an installer that is cut off or cannot go on leaves a hub that runs', async (t) => {
+  for (const how of ['register', 'start', 'cutOff']) {
+    await t.test(how, async (t) => {
+      const c = await computer(t);
+      await c.using(c.release('1.0.0', { schema: 1 })).install({ isNew: true, settingsFile: c.settingsFile });
+      c.db((d) => d.prepare("INSERT INTO notes VALUES ('mine')").run());
+      const before = c.state(), old = c.registered();
+      const two = c.release('1.1.0', { schema: 2 });
+      c.broken[how] = how === 'start' ? path.join(c.layout.app, 'versions', readSource(two).version, 'tools/service/supervisor.js') : 1; // once
+      await assert.rejects(c.using(two).update(), /1\.0\.0-\w+ runs again/);
+      await eventually(c.answers);
+      assert.equal(c.state().current, before.current);
+      if (how === 'start') assert.deepEqual(c.registered(), old, 'also what runs it');
+      assert.equal(c.db(count), 1);
+    });
+  }
+  await t.test('killed between stopping and starting', async (t) => {
+    const c = await computer(t);
+    await c.using(c.release('1.0.0', { schema: 1 })).install({ isNew: true, settingsFile: c.settingsFile });
+    // What an update leaves behind at that moment: a change, and a request to stop that runs out.
+    const state = c.state(), two = readSource(c.release('1.1.0', { schema: 2 }));
+    fs.cpSync(c.at('releases/1.1.0'), c.at('app/versions', two.version), { recursive: true });
+    fs.writeFileSync(c.at('app/state.json'), JSON.stringify({ ...state, change: { id: 'x', from: state.current, to: two.version }, stop: { id: 's', until: Date.now() + 3000 } }));
+    await eventually(async () => !(await c.answers()));
+    await eventually(c.answers);
+    await eventually(() => JSON.parse(fs.readFileSync(path.join(c.layout.data, 'service.json'), 'utf8')).done?.id === 'x');
+    c.using(two).status();
+    assert.ok(c.said.some((x) => x.includes(two.version)));
+  });
+});
+
+test('a change that was given up undecided is undone before the next one', async (t) => {
+  const s = await setUp(t);
+  await install(s);
+  s.add('hangs', { schema: 2, after: "setInterval(() => {}, 1000); await new Promise(() => {});" });
+  s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'hangs' } });
+  await s.runUntil(() => fs.existsSync(s.at('data/backups')) && fs.readdirSync(s.at('data/backups')).some((f) => f.endsWith('.db')) && s.report().trial);
+  s.add('bad', { schema: 3, after: 'process.exit(1);' });
+  s.state({ current: 'one', change: { id: 'c3', from: 'one', to: 'bad' } });
+  await s.runUntil(() => s.report().done?.id === 'c3');
+  assert.deepEqual([s.report().done.result, s.notes()], ['failed', { schema: 1, notes: ['from before'] }]);
+});
+
+test('a database that another program holds open: going back is given up completely, or finished later', { skip: process.platform !== 'win32' && 'only Windows keeps a file that is open from being moved' }, async (t) => {
+  const s = await setUp(t);
+  await install(s);
+  s.add('two', { schema: 2 });
+  s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'two' } });
+  await s.runUntil(/version two works/);
+  s.write('newer');
+  const holder = spawn(process.execPath, ['-e', `const { DatabaseSync } = require('node:sqlite'); new DatabaseSync(${JSON.stringify(s.at('data', DB))}).exec('SELECT 1 FROM notes'); console.log('open'); setInterval(() => {}, 1000)`], { stdio: ['ignore', 'pipe', 'ignore'] });
+  await once(holder.stdout, 'data');
+  s.state({ current: 'two', change: { id: 'c3', from: 'two', to: 'one', restore: 'c2' } });
+  await s.runUntil(() => s.report().done?.id === 'c3');
+  holder.kill();
+  await once(holder, 'exit');
+  assert.deepEqual([s.report().done.result, s.report().swap], ['failed', undefined]);
+  await s.runUntil(/./).catch(() => {}); // an ordinary restart later on
+  assert.deepEqual(s.notes(), { schema: 2, notes: ['from before', 'newer'] });
+});
+
+test('going back ends the sign-ins and connections from before, and keeps the browsers trusted now', async (t) => {
+  const s = await setUp(t);
+  const docs = "CREATE TABLE IF NOT EXISTS docs (col TEXT, id TEXT, data TEXT)";
+  s.add('one', { schema: 1, after: `db.exec("${docs}");` });
+  s.state({ current: null, change: { id: 'c1', from: null, to: 'one' } });
+  await s.runUntil(/version one works/);
+  const sql = (q) => {
+    const d = new DatabaseSync(s.at('data', DB));
+    try {
+      return q.startsWith('SELECT') ? d.prepare(q).all().map((r) => Object.values(r).join()) : d.exec(q);
+    } finally {
+      d.close();
+    }
+  };
+  sql("INSERT INTO docs VALUES ('sessions','s','old'), ('tokens','t','old'), ('devices','lost','trusted'), ('projects','p','kept')");
+  s.add('two', { schema: 2 });
+  s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'two' } });
+  await s.runUntil(/version two works/);
+  sql("UPDATE docs SET data = 'revoked' WHERE id = 'lost'; INSERT INTO docs VALUES ('devices','new','trusted')");
+  s.state({ current: 'two', change: { id: 'c3', from: 'two', to: 'one', restore: 'c2' } });
+  await s.runUntil(/version one works/);
+  assert.deepEqual(sql('SELECT col, id, data FROM docs ORDER BY col, id'), ['devices,lost,revoked', 'devices,new,trusted', 'projects,p,kept']);
+});
+
+test('taking data along that was cut off starts over, and links are refused', async (t) => {
+  const c = await computer(t);
+  const one = c.release('1.0.0', { schema: 1 }), old = path.join(one, 'data');
+  const db = new DatabaseSync(path.join(old, DB));
+  db.exec('CREATE TABLE notes (text TEXT); PRAGMA user_version = 1');
+  db.close();
+  fs.mkdirSync(path.join(old, 'photos'));
+  fs.writeFileSync(path.join(old, 'photos/1.jpg'), 'x');
+  fs.mkdirSync(c.at('elsewhere'));
+  fs.symlinkSync(c.at('elsewhere'), path.join(old, 'more'), 'junction');
+  await assert.rejects(c.using(one).install({ data: old, settingsFile: c.settingsFile }), /is a link/);
+  assert.equal(fs.existsSync(c.layout.app), false);
+  fs.rmSync(path.join(old, 'more'));
+
+  fs.mkdirSync(c.layout.app, { recursive: true });
+  fs.writeFileSync(c.at('app/state.json'), '{"current":null}');
+  fs.mkdirSync(c.layout.data, { recursive: true });
+  for (const f of ['copy-unfinished', DB]) fs.writeFileSync(path.join(c.layout.data, f), '');
+  await assert.rejects(c.using(one).install({ isNew: true }), /cut off/);
+  await c.using(one).install({ data: old, settingsFile: c.settingsFile });
+  assert.ok(fs.existsSync(path.join(c.layout.data, 'photos/1.jpg')) && !fs.existsSync(path.join(c.layout.data, 'copy-unfinished')));
+});
+
+test('an update waits for a backup that is being restored, and for another installer', async (t) => {
+  const c = await computer(t);
+  await c.using(c.release('1.0.0', { schema: 1 })).install({ isNew: true, settingsFile: c.settingsFile });
+  const two = c.using(c.release('1.1.0', { schema: 1 }));
+  fs.mkdirSync(path.join(c.layout.data, 'restore-ready'));
+  await assert.rejects(two.update(), /backup is waiting/);
+  fs.rmdirSync(path.join(c.layout.data, 'restore-ready'));
+  fs.writeFileSync(c.at('app/installer.lock'), String(process.pid));
+  await assert.rejects(two.update(), /already running/);
+  fs.writeFileSync(c.at('app/installer.lock'), '999999999');
+  await two.update();
+  assert.match(c.state().current, /^1\.1\.0/);
+});
+
 test('what would be registered with the operating system', () => {
-  const unit = linux.definition({ node: '/usr/bin/node', port: 8787 });
-  assert.match(unit, /^ExecStart=\/usr\/bin\/node .*supervisor\.js --data \/var\/lib\/enriched-gravity --settings \$\{CREDENTIALS_DIRECTORY\}\/hub\.env$/m);
+  const unit = linux.definition({ node: '/usr/bin/node', supervisor: '/opt/enriched-gravity/versions/1/tools/service/supervisor.js', port: 8787 });
+  assert.match(unit, /^ExecStart=\/usr\/bin\/node .*supervisor\.js --app \/opt\/enriched-gravity --data \/var\/lib\/enriched-gravity --settings \$\{CREDENTIALS_DIRECTORY\}\/hub\.env$/m);
   for (const line of ['DynamicUser=yes', 'NoNewPrivileges=yes', 'ProtectSystem=strict', 'CapabilityBoundingSet=']) assert.ok(unit.split('\n').includes(line), line);
-  assert.match(linux.definition({ node: '/usr/bin/node', port: 443 }), /^CapabilityBoundingSet=CAP_NET_BIND_SERVICE$/m);
-  const task = windows.definition({ node: 'C:\\R&D\\node.exe' });
+  assert.match(linux.definition({ node: '/usr/bin/node', supervisor: '/s.js', port: 443 }), /^CapabilityBoundingSet=CAP_NET_BIND_SERVICE$/m);
+  const task = windows.definition({ node: 'C:\\R&D\\node.exe', supervisor: 'C:\\s.js' });
   assert.match(task, /<Command>C:\\R&amp;D\\node\.exe<\/Command>/);
   assert.match(task, /<UserId>S-1-5-19<\/UserId><RunLevel>LeastPrivilege</);
   assert.equal(windows.isProtected('C:\\Users\\x\\node.exe'), false);

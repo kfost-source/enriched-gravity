@@ -10,6 +10,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Hub } from '../support/hub.js';
 
 if (!process.argv.includes('--yes-change-this-computer') || process.env.GITHUB_ACTIONS !== 'true') {
   console.error('This installs and deletes a hub on this computer, so it only runs on GitHub\'s throwaway machines.');
@@ -36,8 +37,8 @@ function release(name, version, change = (code) => code) {
   fs.writeFileSync(index, change(fs.readFileSync(index, 'utf8')));
   return to;
 }
-async function healthy(wanted = true) {
-  for (let i = 0; i < 60; i++) {
+async function healthy(wanted = true, seconds = 30) {
+  for (let i = 0; i < 2 * seconds; i++) {
     const is = await fetch('http://localhost:8787/api/health').then(async (r) => r.status === 200 && (await r.json()).status === 'ok', () => false);
     if (is === wanted) return;
     await new Promise((r) => setTimeout(r, 500));
@@ -55,7 +56,11 @@ try {
   ok(service(one, 'install'));
   await healthy();
   const key = fs.readFileSync(path.join(layout.data, 'master.key'), 'utf8');
-  const token = fs.readFileSync(path.join(layout.data, 'setup-token.txt'), 'utf8');
+  // Set it up as its owner would. The hub of the tests, but this one was not started by the test.
+  const hub = Object.create(Hub.prototype, Object.getOwnPropertyDescriptors({ dataDir: layout.data, port: 8787, origin: 'http://localhost:8787', offset: 0 }));
+  const owner = await hub.claim();
+  const signedIn = async () => (await owner.call('GET', '/api/projects')).status === 200;
+  assert.ok(await signedIn());
 
   // Who runs it, and what may it write?
   if (windows) {
@@ -73,6 +78,36 @@ try {
     console.log(execFileSync('ss', ['-ltnp'], { encoding: 'utf8' }));
     assert.doesNotMatch(execFileSync('ss', ['-ltn'], { encoding: 'utf8' }), /(0\.0\.0\.0|\*|\[::\]):8787/);
   }
+
+  // Back up while it runs and restore while it is stopped, with administrator rights. Then it starts without the installer.
+  const backup = (...args) => {
+    const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(one, 'tools/backup.js'), ...args], {
+      encoding: 'utf8', env: { ...process.env, EG_DATA_DIR: layout.data, EG_BACKUP_PASSPHRASE: 'only for this throwaway machine' },
+    });
+    console.log(r.stdout + r.stderr);
+    assert.equal(r.status, 0);
+  };
+  backup('backup');
+  const [file] = fs.readdirSync(path.join(layout.data, 'backups')).filter((f) => f.endsWith('.egbackup'));
+  if (windows) ok(service(one, 'stop'));
+  else execFileSync('systemctl', ['stop', 'enriched-gravity']);
+  await healthy(false);
+  backup('restore', path.join(layout.data, 'backups', file));
+  if (windows) ok(service(one, 'start'));
+  else execFileSync('systemctl', ['start', 'enriched-gravity']);
+  await healthy();
+  if (!windows) {
+    const own = fs.statSync(fs.realpathSync(layout.data)).uid;
+    assert.notEqual(own, 0);
+    for (const f of fs.readdirSync(layout.data, { recursive: true })) assert.equal(fs.lstatSync(path.join(layout.data, f)).uid, own, `${f} belongs to the hub`);
+  }
+  assert.ok(!(await signedIn()), 'a restore ends all sign-ins');
+
+  // It comes back by itself after a crash of everything.
+  if (windows) execFileSync('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object CommandLine -like '*supervisor.js*' | ForEach-Object { Stop-Process -Force $_.ProcessId }"]);
+  else execFileSync('systemctl', ['kill', '-s', 'KILL', 'enriched-gravity']);
+  await healthy(false);
+  await healthy(true, windows ? 330 : 30);
 
   ok(service(two, 'update'));
   await healthy();
@@ -100,7 +135,6 @@ try {
   ok(service(two, 'install'));
   await healthy();
   assert.equal(fs.readFileSync(path.join(layout.data, 'master.key'), 'utf8'), key, 'the same data');
-  assert.equal(fs.readFileSync(path.join(layout.data, 'setup-token.txt'), 'utf8'), token);
 
   ok(service(two, 'remove', '--delete-data', '--yes'));
   await healthy(false);
