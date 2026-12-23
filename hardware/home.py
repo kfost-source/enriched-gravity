@@ -155,7 +155,7 @@ class Home:
                     readings[name] = self.value(name)
                 except Exception:  # a device can send anything
                     pass  # left out, so the hub shows it as not reporting
-        return {"readings": readings} if readings else {}
+        return {"readings": readings}  # also when it is empty: the hub then answers with what was picked
 
     def incoming(self, reply, sent):
         """`sent` is what outgoing() gave for the message that this answers."""

@@ -499,7 +499,7 @@ class AtHome(unittest.TestCase):
                     program.stdin.write(answers.encode())
                     program.stdin.close()
                     before = len(SigningHub.syncs)
-                    self.assertTrue(until(lambda: any("readings" in s for s in SigningHub.syncs[before:]), 25), SigningHub.syncs[-3:])
+                    self.assertTrue(until(lambda: any(s.get("readings") for s in SigningHub.syncs[before:]), 25), SigningHub.syncs[-3:])
                 finally:
                     program.kill()
                     said = program.stdout.read().decode()
@@ -511,7 +511,7 @@ class AtHome(unittest.TestCase):
         first = next(s for s in SigningHub.syncs if "found" in s)
         self.assertEqual([f["name"] for f in first["found"]], ["air", "door"])
         self.assertNotIn("readings", first)
-        self.assertEqual([s["readings"] for s in SigningHub.syncs if "readings" in s][0], {"air": 20.5})
+        self.assertEqual([s["readings"] for s in SigningHub.syncs if s.get("readings")][0], {"air": 20.5})
         self.assertFalse(any("door" in s.get("readings", {}) for s in SigningHub.syncs))
 
     def made(self, share=True):
@@ -533,11 +533,11 @@ class AtHome(unittest.TestCase):
         out = it.outgoing()
         self.assertEqual(out, {"found": [{"name": "air#t", "label": "Air", "unit": "°C", "type": "number"}, {"name": "door", "label": "Door", "unit": "", "type": "boolean"}]})
         it.incoming({}, out)
-        self.assertEqual(it.outgoing(), {}, "the list goes once, and no reading before one is picked")
+        self.assertEqual(it.outgoing(), {"readings": {}}, "the list goes once, and no reading before one is picked")
         it.incoming({"picked": ["air#t", "plug", "plug/set", "nothing", 5, None, "x" * 500]}, {})
         self.assertEqual(it.outgoing(), {"readings": {"air#t": 20.5}}, "never a switch or anything that was not offered")
         it.mqtt.deliver("air/online", b"offline")
-        self.assertEqual(it.outgoing(), {})
+        self.assertEqual(it.outgoing(), {"readings": {}})
         it.incoming({"picked": ["door"], "find": True}, {})
         out = it.outgoing()
         self.assertEqual((len(out["found"]), "readings" in out), (2, False), "one of them at a time, or the message could be too long")
