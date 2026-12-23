@@ -255,8 +255,8 @@ hub is away, a sensor fails or the emergency stop is pressed, and no limit switc
 *not* being at its safe value. Protect that pump in hardware, for example with a float switch in its power line.
 
 **Controllers that cannot do this:** a controller says which revision of the limits it keeps, each time it reports. One that names none, or an older one,
-does not count as protected. That is so for older versions of `eg_node.py` and for the client for small boards, which only enforces the limits in its own
-devices file. For these the hub applies the limits as long as it is connected, the Automation page names them, and programs may never be
+does not count as protected. That is so for older versions of `eg_node.py`, and for a small board whose memory is too small for the limits: it then lets
+nothing be switched on, and the Hardware page says why. For these the hub applies the limits as long as it is connected, the Automation page names them, and programs may never be
 switched on in Live hardware.
 
 **A possible later step:** programs the owner marks `"offline": true`, such as short watering pulses, could go on without the hub.

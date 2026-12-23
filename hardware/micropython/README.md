@@ -1,11 +1,27 @@
 # ESP32 and Raspberry Pi Pico W
 
 A controller for boards that run [MicroPython](https://micropython.org) (MIT licence). It uses the same
-signed link, drivers and approvals as the Python client, and keeps the limits in your `devices.json`.
+signed link, drivers and approvals as the Python client. It keeps the limits in your `devices.json` and those you
+set in the hub, and remembers the hub's emergency stop.
 
 > **Never run on a real board.** This was written from MicroPython's documentation and tested on a
 > computer: ordinary Python, pretend pins and a real hub. Expect to fix something the first time. Until you
 > have seen it work on your board, connect lamps or meters, not pumps or heaters.
+
+## What it cannot promise
+
+- **A part that never answers stays as it is.** If a relay sticks or a pump controller hangs, no program can switch it off. The
+  board tries again about every second and restarts after 15 seconds, again and again, and that may not help. Where running on would
+  do harm, use hardware that stops by itself: a relay that falls back to off without a signal, a timer, or a
+  float switch in the pump's power line.
+- **It can be up to about 8 seconds late.** The board does one thing at a time, and it also waits for the
+  network and for its parts. An output can therefore run a little longer than its limit.
+- **It only keeps limits that fit into its memory.** On a Pico W that should be a project of up to 15 outputs, each with limits
+  and a condition. That is calculated, not measured on a real board. All outputs of the project count, also those on other controllers. If the limits are too large, or from a newer
+  version of the hub, nothing may be switched on, and the hub shows the reason on the project's Hardware page. What runs
+  already goes on under the limits the board has.
+- **If it cannot save, outputs with a daily limit stay off.** If the board cannot save how long an output ran today,
+  an output with a daily limit may not be switched on.
 
 ## Set it up
 
@@ -33,31 +49,47 @@ signed link, drivers and approvals as the Python client, and keeps the limits in
 
 5. Approve it on your computer: `python3 hardware/devices.py approve devices.json`. That writes
    `approved.json`. The board checks the same fingerprints, so approve again after every change.
-6. Copy the files to the board: `main.py` and `eg_board.py` from this folder, `eg_devices.py` from
+6. Copy the files to the board: `main.py`, `eg_board.py` and `eg_limits.py` from this folder, `eg_devices.py` from
    the folder above, your `devices.json`, `approved.json`, `node.env` and `ca.der`, and for each driver you use
    `drivers/NAME/driver.json` and `drivers/NAME/driver.py`. Then restart the board.
 
 `mpremote` shows what the board prints.
+
+**If the board says `MemoryError` while it starts**, compile the three larger files on your computer. The board then does not
+have to do that, which takes about 50 KB more memory than loading compiled files. It makes no difference once the
+program runs, so it does not make room for a larger project:
+
+```bash
+mpy-cross eg_board.py
+mpy-cross eg_limits.py
+mpy-cross eg_devices.py
+```
+
+Copy the three `.mpy` files **instead of** the `.py` files of the same name, and delete those from the board: MicroPython prefers
+a `.py` file, so an old one would go on running. Compile again after every update. `mpy-cross` must fit the board's version of MicroPython, otherwise
+the board says `incompatible .mpy file` and nothing starts. Do not compile `main.py` or the drivers: the board
+compares each driver with what you approved.
 
 To change files later, first delete `approved.json` from the board and restart it. Without it nothing starts, neither
 your devices nor the watchdog, so there is time to copy. Copy `approved.json` back last.
 
 ## What is different from the Python client
 
-- **It does not enforce the limits you set in the hub**, nor their conditions (such as "off while the tank is low").
-  The hub applies them while it runs and is connected. The board itself knows only the `limits` in `devices.json`,
-  so write everything there that must hold without the hub.
-- **It does not remember the hub's emergency stop.** If the hub cannot be reached, the board puts every output in its safe
-  state after five failed tries, but it does not know that you pressed stop. In an emergency, cut the power.
+- **If it cannot keep the hub's limits**, see above, it prints the reason, tells the hub that it does not have them, and tries
+  again every minute.
+- **A condition needs its sensor on the same board.** An output with a condition on a sensor that this board does not read
+  stays off, and the board prints which one is missing. The Python client does the same.
 - **One thread and a watchdog.** If anything hangs for more than 8 seconds, the watchdog restarts the board, and starting puts
   every output in its safe state. The watchdog cannot be stopped, so the board also restarts 8 seconds after you
   press Ctrl+C. During a restart, pins float for a moment: fit a resistor that keeps the load off.
-- **Run times can overrun.** `maxOnSec` is checked between steps, so an output can run some seconds
-  longer, at most about as long as the watchdog waits. If switching off fails, the board tries again about every second (after up
-  to 5 seconds if it is waiting for the network) and restarts after 15 seconds. It keeps restarting for as long as that lasts. **If the part never answers, the output stays on**:
-  no program can change that, so a pump that must not run for long needs a timer or float switch of its own.
+- **Run times can overrun**, see above. `maxOnSec` and the limits from the hub are checked between steps. If switching off
+  fails while the board waits for the network, the next try can take up to 5 seconds.
 - **A press may have to be repeated.** A command given before the board started, before it finished making outputs safe, or within a few seconds after, is
   ignored, so that it cannot undo the safe state. Only a command to the safe value is always obeyed.
+- **The limits are saved in two files**, `limits.a` and `limits.b`, written in turn, so a power cut during a write leaves the
+  other one whole. If both are damaged, nothing may be switched on until the hub sends the limits again, and
+  the time that outputs ran today is counted from 0. While an output with a
+  daily limit runs, the board saves once a minute, and after a power cut it counts up to a minute too much.
 - **A hanging part stops everything on that board**, also switching off another output, until the watchdog restarts it.
 - **Messages appear a little later**, because the board prints only when nothing waits to be switched off. If there
   are very many, the oldest are left out.

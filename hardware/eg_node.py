@@ -508,6 +508,7 @@ class HubLimits:
 
     SETTLE = 30      # seconds a sensor must be good for after a fault
     TRUST_SENT = 30  # how long a command counts as running although the hardware says otherwise
+    REPORT = 60      # how long an output's own report counts
 
     def __init__(self, data, before=None, after_restart=False, own_safe=None):
         self.data, self.limits, self.stop = data, data["limits"], data["stop"]
@@ -566,6 +567,10 @@ class HubLimits:
                 self.locks[name] = True
                 reason = reason or f"{sensor} {trouble[sensor]}"
                 continue
+            if (self.channels[sensor]["type"] == "boolean") != (block in ("on", "off")):
+                self.locks[name] = True
+                reason = reason or f"{sensor} was changed, so its condition no longer fits"
+                continue
             value = readings[sensor][0]
             if block in ("on", "off"):
                 locked = bool(value) == (block == "on")
@@ -588,7 +593,7 @@ class HubLimits:
         trouble, result = self.look_at_sensors(readings, elapsed), {}
         for key, o in self.state.items():
             rules, safe, reading = self.limits.get(key, {}), self.safe[key], readings.get(key)
-            fresh = reading is not None and 0 <= reading[1] <= self.max_age(key)
+            fresh = reading is not None and 0 <= reading[1] <= self.REPORT
             o["sent_age"] += elapsed
             sent_on = o["sent"] is not None and o["sent"] != safe
             said_on = reading is not None and not self.same(key, reading[0], safe)
@@ -653,7 +658,11 @@ class HubLimits:
             return None
         if not c["min"] <= value <= c["max"] or (c["type"] == "boolean" and value not in (0, 1)):
             return f"{value} is outside its range in the hub"
-        return self.state[key]["blocked"]
+        o = self.state[key]
+        # Switched off a moment ago, and the hardware has not even reported it yet.
+        if not self.stop and self.limits.get(key, {}).get("minOffSec") and o["running"] and o["sent"] == self.safe[key] and o["sent_age"] < self.TRUST_SENT:
+            return "it has only just stopped"
+        return o["blocked"]
 
     @property
     def watching(self):
