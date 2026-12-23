@@ -436,8 +436,11 @@ function authenticateNode(ctx) {
 }
 
 export function nodeView(n) {
-  return { id: n.id, name: n.name, created: n.created, lastSeen: n.lastSeen || null, online: !!n.lastSeen && now() - n.lastSeen < 20_000, channels: n.channels || [] };
+  return { id: n.id, name: n.name, created: n.created, lastSeen: n.lastSeen || null, online: !!n.lastSeen && now() - n.lastSeen < 20_000, channels: n.channels || [], refusedLimits: n.refusedLimits ?? null };
 }
+
+/** What a controller may name as the reason why it cannot keep the limits. */
+const REFUSED_LIMITS = new Set(['too_large', 'not_understood']);
 
 /* ---------- routes ---------- */
 
@@ -530,6 +533,12 @@ export function registerTelemetry(route) {
     node.lastSeen = t;
 
     node.limits = Number.isSafeInteger(body.limits) && body.limits >= 0 ? body.limits : null; // the revision it keeps, if it can
+    // Why it cannot keep them. The owner must hear of it: until that is solved, it lets nothing be switched on.
+    const refused = REFUSED_LIMITS.has(body.refusedLimits) ? body.refusedLimits : null;
+    if (refused !== (node.refusedLimits ?? null)) {
+      node.refusedLimits = refused;
+      broadcast(project.id, 'nodes', {});
+    }
     let accepted = 0;
     let commandsOut = [];
     const taken = {}; // the readings that were accepted
@@ -607,7 +616,9 @@ export function registerTelemetry(route) {
         const sent = closest ? clamp(0, Math.min(c.value, value), Math.max(c.value, value)) : value;
         // Older programs drop whatever is over 30 seconds old, so an "off" always looks new to them. One that keeps the limits
         // takes its safe value at any age. It gets the real one: by its own limits, an air pump may be safe when it is on.
-        commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: c.off && node.limits === null ? t : t - (hubClock() - c.created) });
+        // hubClock() can stand still while the computer sleeps. The controller must not take an old command for a new one.
+        const age = Math.max(hubClock() - c.created, t - c.wall);
+        commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: c.off && node.limits === null ? t : t - age });
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
     }

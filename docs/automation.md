@@ -262,8 +262,8 @@ lowest value. For a motor from -100 to 100 that was full speed backwards, and it
 safe, set it as the safe value under **Limits**, and check that your controller's `LIMITS` and `fail_safe()` say the same.
 
 **Controllers that cannot do this:** a controller says which revision of the limits it keeps, each time it reports. One that names none, or an older one,
-does not count as protected. That is so for older versions of `eg_node.py` and for the client for small boards, which only enforces the limits in its own
-devices file. For these the hub applies the limits as long as it is connected, the Automation page names them, and programs may never be
+does not count as protected. That is so for older versions of `eg_node.py`, and for a small board whose memory is too small for the limits: it then lets
+nothing be switched on, and the Hardware page says why. For these the hub applies the limits as long as it is connected, the Automation page names them, and programs may never be
 switched on in Live hardware.
 
 **A possible later step:** programs the owner marks `"offline": true`, such as short watering pulses, could go on without the hub.

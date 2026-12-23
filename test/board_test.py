@@ -26,7 +26,7 @@ import eg_node  # noqa: E402
 from devices_test import FAN, PH, RELAY, Rig  # noqa: E402
 from node_link_test import KEY, OK, Hub, reply  # noqa: E402
 
-DEVICES = ("eg_devices.py", "micropython/eg_board.py", "micropython/main.py")
+DEVICES = ("eg_devices.py", "micropython/eg_board.py", "micropython/eg_limits.py", "micropython/main.py")
 
 
 class PlainSocket:
@@ -63,8 +63,10 @@ class LinkTest(unittest.TestCase):
     def test_a_good_exchange(self):
         with Hub(OK) as hub:
             self.assertEqual(self.link(hub).sync({"ph": 7.1, "on": True}, ["c1"])["commands"], [])
+            self.link(hub).sync({}, [], 7)
         request = hub.requests[0]
         self.assertEqual(request["body"], {"values": {"ph": 7.1, "on": True}, "acks": ["c1"]})
+        self.assertEqual(hub.requests[1]["body"], {"values": {}, "acks": [], "limits": 7})
         self.assertNotIn(KEY, str(request["headers"]) + request["raw"].decode())
 
     def test_answers_that_are_not_from_the_hub_are_ignored(self):
@@ -155,7 +157,7 @@ class BoardRig(Rig):
         self.log = out.getvalue()
         return result
 
-    def sync(self, values, acks=(), describe=False):
+    def sync(self, values, acks=(), limits=None, refused=None):
         self.now += self.slow
         self.controller.step()
         return super().sync(values, acks)
@@ -253,7 +255,7 @@ class Loop(unittest.TestCase):
             rig.cycle((channel, value))
             self.assertFalse(rig.io.levels[17])
             self.assertIn("refused", rig.log)
-        rig.sync = lambda values, acks: {"serverTime": 30_001, "commands": [{"id": "c", "channel": "pump_on", "value": 1, "issued": 0}]}
+        rig.sync = lambda values, acks, limits=None, refused=None: {"serverTime": 30_001, "commands": [{"id": "c", "channel": "pump_on", "value": 1, "issued": 0}]}
         rig.cycle()
         self.assertFalse(rig.io.levels[17])
 
@@ -286,7 +288,7 @@ class Loop(unittest.TestCase):
     def test_a_repeated_command_cannot_undo_a_safe_state(self):
         rig = BoardRig(RELAY, FAN, PH)
         issued = [rig.now]
-        rig.sync = lambda values, acks=(): {"serverTime": rig.now, "commands": [{"id": "x", "channel": "fan_on", "value": 0, "issued": issued[0]}]}
+        rig.sync = lambda values, acks=(), limits=None, refused=None: {"serverTime": rig.now, "commands": [{"id": "x", "channel": "fan_on", "value": 0, "issued": issued[0]}]}
         rig.cycle()
         self.assertFalse(rig.io.levels[18], "the fan is switched off")
         parts = dict(rig.io.parts)
@@ -304,10 +306,33 @@ class Loop(unittest.TestCase):
         rig.cycle()
         self.assertFalse(rig.io.levels[18], "a new one counts")
 
+    def test_a_slow_request_after_a_safe_state_costs_one_press_at_most(self):
+        rig = BoardRig(RELAY, FAN)  # the pump is safe when it is off, the fan when it is on
+        rig.cycle(("fan_on", 0))
+        rig.quiet(lambda: rig.controller.make_safe("test"))
+        rig.cycle()  # now the hub knows
+        rig.controller.safe_at = rig.now - 100
+        given = [{"id": "p", "channel": "pump_on", "value": 1}, {"id": "f", "channel": "fan_on", "value": 1}]
+
+        def sync(values, acks=(), limits=None, refused=None, slow=3_000):
+            rig.now += slow  # given on the way, so really after the safe state, but nobody can be sure
+            rig.acks.append(list(acks))
+            return {"serverTime": rig.now, "commands": [dict(c, issued=rig.now - 1_000) for c in given]}
+
+        rig.sync = sync
+        rig.cycle()
+        self.assertFalse(rig.io.levels[17])
+        self.assertIn("given before", rig.log)
+        self.assertEqual(rig.controller.acks, ["f"], "the safe value always counts, and the hub hears only of what was done")
+        rig.now += 2_000
+        rig.sync = lambda *a: sync(*a, slow=0)
+        rig.cycle()
+        self.assertTrue(rig.io.levels[17], "the next press counts")
+
     def test_commands_from_before_the_start_are_refused(self):
         rig = BoardRig(RELAY)
         rig.quiet(lambda: rig.controller.make_safe("starting"))
-        rig.sync = lambda values, acks=(): {"serverTime": rig.now, "commands": [{"id": "x", "channel": "pump_on", "value": 1, "issued": 59_999}]}
+        rig.sync = lambda values, acks=(), limits=None, refused=None: {"serverTime": rig.now, "commands": [{"id": "x", "channel": "pump_on", "value": 1, "issued": 59_999}]}
         for _ in range(3):
             rig.cycle()
             self.assertFalse(rig.io.levels[17])
@@ -323,7 +348,7 @@ class Loop(unittest.TestCase):
         rig.controller.outputs["pump_on"].used = 0  # not the run time, but the age is tested
         rig.now += 1_000
         old = [{"id": c, "channel": c, "value": v, "issued": rig.now - 5_000} for c, v in (("pump_on", 1), ("fan_on", 0))]
-        rig.sync = lambda values, acks=(): {"serverTime": rig.now, "commands": old}
+        rig.sync = lambda values, acks=(), limits=None, refused=None: {"serverTime": rig.now, "commands": old}
         rig.cycle()
         self.assertEqual((rig.io.levels[17], rig.io.levels[18]), (False, False))
 
@@ -387,7 +412,7 @@ class Loop(unittest.TestCase):
 
     def test_off_is_always_accepted(self):
         def old(rig):
-            rig.sync = lambda values, acks: {"serverTime": 90_000, "commands": [{"id": "c", "channel": "pump_on", "value": 0, "issued": 0}]}
+            rig.sync = lambda values, acks, limits=None, refused=None: {"serverTime": 90_000, "commands": [{"id": "c", "channel": "pump_on", "value": 0, "issued": 0}]}
 
         def broken_sensor(rig):
             rig.io.parts.clear()
@@ -410,7 +435,7 @@ class Loop(unittest.TestCase):
     def test_a_slow_answer_makes_a_command_older(self):
         rig = BoardRig(RELAY)
         for slow, runs in ((25_000, False), (5_000, True)):
-            def sync(values, acks, slow=slow):
+            def sync(values, acks, limits=None, refused=None, slow=slow):
                 rig.now += slow
                 return {"serverTime": 10_000, "commands": [{"id": "c", "channel": "pump_on", "value": 1, "issued": 0}]}
             rig.sync = sync
@@ -603,7 +628,7 @@ class OnTheBoard(unittest.TestCase):
         out = io.StringIO()
         seen = []
 
-        def synced(link, values, acks, retry=True):
+        def synced(link, values, acks, limits=None, refused=None, retry=True):
             seen.append((link, values))
             return (sync or (lambda: {"serverTime": 0, "commands": []}))()
 
@@ -689,7 +714,7 @@ class Portable(unittest.TestCase):
     """The board has only a part of Python. This catches the likeliest slips, not all of them."""
 
     def test_board_files_use_only_modules_and_syntax_that_micropython_has(self):
-        known = {"binascii", "hashlib", "json", "os", "socket", "ssl", "time", "machine", "network", "ntptime", "onewire", "ds18x20", "eg_board", "eg_devices"}
+        known = {"binascii", "gc", "hashlib", "json", "os", "socket", "ssl", "time", "machine", "network", "ntptime", "onewire", "ds18x20", "eg_board", "eg_devices", "eg_limits"}
         drivers = [os.path.join("drivers", n, "driver.py") for n in os.listdir(os.path.join(HARDWARE, "drivers"))]
         for name in [*DEVICES, *drivers]:
             with open(os.path.join(HARDWARE, name), encoding="utf-8") as fh:
