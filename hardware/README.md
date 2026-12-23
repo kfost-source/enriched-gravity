@@ -126,6 +126,8 @@ X-EG-Signature: <64 hex characters>
 - `acks`: ids of commands this node has applied since its last sync.
 - `describe` (optional): when `true`, the reply also lists the project's channels.
 - `limits` (optional): the revision of the limits this node has, or 0. Send it only if the node enforces them.
+- `refusedLimits` (optional): why the node cannot keep the limits it was sent, `"too_large"` or `"not_understood"`. The hub shows it to the
+  owner. Until it is solved, leave `limits` out and let nothing be switched on.
 
 **Request signature:**
 

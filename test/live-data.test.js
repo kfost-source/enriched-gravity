@@ -564,6 +564,25 @@ test('a new range never turns a waiting "off" into a value that runs something b
   }
 });
 
+test('the owner hears of a press that the controller did not carry out, and the next one counts', (t) => {
+  const p = later(t);
+  const seen = [];
+  const res = Object.assign(new EventEmitter(), { writeHead: () => {}, write: (x) => seen.push(x), end: () => {} });
+  call('GET /api/projects/:id/stream', { id: p.id }, {}, { res });
+  const states = () => seen.join('').split('\n\n').filter((x) => /event: command\n/.test(x)).map((x) => JSON.parse(x.match(/data: (.*)/)[1]).status);
+  p.command(40);
+  assert.deepEqual(p.sync(), [40]);
+  p.skip(29_000);
+  p.sync(); // it never confirms it
+  assert.equal(states().includes('expired'), false);
+  p.skip(2_000);
+  p.sync();
+  assert.equal(states().at(-1), 'expired');
+  p.command(40);
+  assert.deepEqual(p.sync(), [40]);
+  res.emit('close');
+});
+
 test('messages without a valid signature do not use up the limit of a controller', () => {
   const p = setup();
   p.source(false);

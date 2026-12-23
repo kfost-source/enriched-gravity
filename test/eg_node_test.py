@@ -359,6 +359,13 @@ class SafeStateIsOn(unittest.TestCase):
         rig.run()  # the safe state was 2 s before that request, and the command 3 s before it
         self.assertEqual(rig.applied, [], rig.log)
 
+    def test_a_slow_request_after_a_safe_state_costs_one_press_at_most(self):
+        nothing = lambda now: (0, [])
+        press = lambda now: (5, [("pump", 0, 3), ("pump", 1, 3)])  # given on the way, so really after the safe state
+        rig = self.script(self.rig(pressed=None, cycles=8, broken=(3,)), nothing, nothing, nothing, press, nothing, lambda now: (0, [("pump", 0, 0)]))
+        rig.run()
+        self.assertEqual(rig.applied, [("pump", 1), ("pump", 0)], "the safe value always counts, and so does the next press: " + rig.log)
+
     def test_a_limit_on_one_output_does_not_hold_up_another(self):
         nothing = lambda now: (0, [])
         rig = self.script(self.rig(pressed=None, cycles=8), nothing, lambda now: (0, [("pump", 0, 0)]), nothing, nothing, nothing,

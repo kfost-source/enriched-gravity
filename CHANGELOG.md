@@ -16,7 +16,7 @@ Tested with simulated hardware only.
 
 - **Automation:** schedules and rules for outputs, with a preview before you can switch them on. They run in Simulation only for now.
 - **Limits for each output:** longest run and break, most per day, and conditions such as no pump while the tank is
-  low. `eg_node.py` also keeps them without the hub.
+  low. `eg_node.py` and the client for small boards also keep them without the hub.
 - **Emergency stop** on every project page. Releasing it needs a code from your authenticator app.
 - **Long-term history:** hourly and daily summaries that stay after single readings are deleted, and CSV downloads.
 - **Backup and restore** in the app and on the command line, encrypted with a passphrase you choose.

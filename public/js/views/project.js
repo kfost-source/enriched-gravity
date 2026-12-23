@@ -24,6 +24,12 @@ const KIND_LABEL = { plan: 'Plan', safety: 'Safety', parts: 'Parts', build: 'Bui
 
 const FRESH_MS = 15_000, SILENT_MS = 25_000, DOUBT_MS = 2500;
 let has3d = 'WebGLRenderingContext' in window; // set to false if the 3D view then fails to start
+
+/** Why a controller lets nothing be switched on, in words the owner can act on. */
+const refusedLimits = (n) => n.refusedLimits && h('p.small.warn-text', n.refusedLimits === 'too_large'
+  ? 'Lets nothing be switched on: the limits of this project do not fit into its memory. Remove outputs or conditions, split the project, or use a Raspberry Pi for this controller.'
+  : 'Lets nothing be switched on: it does not understand the limits of this hub. Update the program on this controller.');
+
 /** Starting the 3D view takes a moment, so let the browser show the rest of the page first. */
 const afterPaint = () => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))); });
 
@@ -547,7 +553,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         project.nodeList.length
           ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th'))),
             h('tbody', project.nodeList.map((n) => h('tr', h('td', n.name, h('div.small.faint.mono', n.id)),
-              h('td', n.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), 'Offline')),
+              h('td', n.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), 'Offline'), refusedLimits(n)),
               h('td', ago(n.lastSeen)), h('td.small', n.channels.length ? n.channels.join(', ') : '–'),
               h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => removeNode(n) } }, icon('trash', 14), 'Remove')))))))
           : h('p.muted.mt', 'No nodes yet. Add one when your controller is ready; until then the simulation keeps the twin alive.')));
@@ -660,7 +666,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   const VIEWS = { twin: twinTab, dashboard: dashboardTab, history: historyTab, plants: plantsTab, automation: automationTab, guide: guideTab, hardware: hardwareTab, ai: aiTab, settings: settingsTab };
 
   /* ----- first load, and every refresh ----- */
-  const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online]) });
+  const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online, n.refusedLimits]) });
   let es = null, retry = 0, doubt = 0, heard = 0; // heard: when the live stream last said anything
   /** The hub is out of reach: say so, switch the controls off, and start over with a new connection. */
   function lost() {
