@@ -280,7 +280,13 @@ The hub sends one complete set:
 - The controller keeps the set together with the hub's signature. It refuses a set that is older, altered, for
   another project, in an unknown version, or has unknown fields, and goes on with the one it has.
 - `stop` is the emergency stop. The controller remembers it across its own restart. Only a newer signed set releases it.
-- Limits written into the controller's own program hold as well. The stricter one wins.
+  While it is on, the controller keeps the safe values from before, whatever a new set says. The new ones count once it is released.
+- When `safe` changes, an output that is not at the new value counts as running from then on, so a limit can move it there soon after.
+- Limits written into the controller's own program hold as well. The stricter one wins. A `safe` outside the controller's own range is
+  not used.
+- On the controller, `maxOnSec` also holds if the output always reports that it is off: the time since the command to run counts.
+- The controller saves the time used today when a run ends, when it stops, and once a minute during a run. A crash can forget the rest.
+- An interlock needs a sensor of the same controller. For one that another controller reads, the output stays at its safe value.
 - A controller that reports a revision more than a year ahead of the hub's clock is not followed.
 - The date for `maxDailySec` comes from the hub's signed time.
 - An output without an entry in `limits` accepts only its safe value while any sensor of that controller is broken. An output with
