@@ -7,7 +7,7 @@ import { log } from './log.js';
 import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
-import { hubClock, STARTED } from './clock.js';
+import { hubClock, STARTED, uptime } from './clock.js';
 
 const now = S.now;
 /** What a project's readings come from and its commands go to. Commands name it too. */
@@ -473,8 +473,14 @@ function authenticateNode(ctx) {
   return { node, key, nonce };
 }
 
+const heard = new Map(); // node id -> uptime() of its last sync. By the date, one that is gone could seem to be back
+/** Until its first sync after a start of the hub, the saved date has to do. */
+function online(n) {
+  const age = heard.has(n.id) ? uptime() - heard.get(n.id) : now() - (n.lastSeen || -Infinity);
+  return age >= 0 && age < 20_000;
+}
 export function nodeView(n) {
-  return { id: n.id, name: n.name, created: n.created, lastSeen: n.lastSeen || null, online: !!n.lastSeen && now() - n.lastSeen < 20_000, channels: n.channels || [], refusedLimits: n.refusedLimits ?? null };
+  return { id: n.id, name: n.name, created: n.created, lastSeen: n.lastSeen || null, online: online(n), channels: n.channels || [], refusedLimits: n.refusedLimits ?? null };
 }
 
 /** What a controller may name as the reason why it cannot keep the limits. */
@@ -567,8 +573,9 @@ export function registerTelemetry(route) {
     if (!project) throw new HttpError(404, 'not_found');
     const body = S.parseJson(ctx.raw);
     const t = now();
-    const firstContact = !node.lastSeen || t - node.lastSeen > 20_000;
+    const firstContact = !online(node);
     node.lastSeen = t;
+    heard.set(node.id, uptime());
 
     node.limits = Number.isSafeInteger(body.limits) && body.limits >= 0 ? body.limits : null; // the revision it keeps, if it can
     // Why it cannot keep them. The owner must hear of it: until that is solved, it lets nothing be switched on.
