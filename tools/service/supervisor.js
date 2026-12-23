@@ -597,6 +597,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process
   const stopped = new Promise((resolve) => {
     for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, resolve);
     process.on('disconnect', resolve); // in the tests
+    if (process.connected === false) resolve(); // before this line. Older versions of Node.js do not say so again
   });
   const ms = (name, otherwise) => Number(process.env[name]) || otherwise; // only the tests set these
   const options = {

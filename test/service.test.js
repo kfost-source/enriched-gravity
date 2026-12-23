@@ -108,8 +108,15 @@ async function setUp(t) {
     const gone = once(proc, 'exit');
     await Promise.race([seen, gone, new Promise((resolve) => setTimeout(resolve, 20_000).unref())]);
     if (proc.connected) proc.disconnect();
+    // It has to end by itself. A test that waits for ever would not say what went wrong.
+    const stuck = setTimeout(() => {
+      log += '\n[test] it does not end';
+      proc.kill('SIGKILL');
+    }, 20_000);
     await gone;
+    clearTimeout(stuck);
     clearInterval(poll);
+    assert.doesNotMatch(log, /it does not end$/, `${crashAt ? `power cut ${crashAt}` : failAt ? `failure ${failAt}` : 'no failure'}, service.json: ${JSON.stringify(report())}`);
     if (crashAt) return !log.includes('POWER CUT');
     if (failAt) return log;
     if (wanted.test) assert.match(log, wanted);
@@ -172,6 +179,12 @@ test('a version that never answers is undone too, and the next start does not tr
   const start = Date.now();
   assert.doesNotMatch(await s.runUntil(() => Date.now() > start + 2000), /trying/);
   assert.deepEqual(s.notes(), { schema: 1, notes: ['from before'] });
+});
+
+test('a service that is asked to end while it is only starting does end', async (t) => {
+  const s = await setUp(t);
+  await install(s);
+  for (let i = 0; i < 5; i++) await s.runUntil(() => true); // fails if it runs on
 });
 
 test('a power cut at any moment of an update or of going back loses nothing', async (t) => {
@@ -639,6 +652,19 @@ test('an update whose own supervisor does not run is undone, also if the one bef
   assert.deepEqual([c.state().change, c.state().service], [undefined, service]);
 });
 
+/** A new, empty folder of this name. After a program was stopped, Windows may hold it for a moment. */
+async function emptied(dir) {
+  for (let tries = 0; ; tries++) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      return fs.mkdirSync(dir);
+    } catch (e) {
+      if (tries >= 50) throw e;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
+
 test('the three moments at which only an unfinished settings folder is left', async (t) => {
   for (const left of [[], ['installer-id.txt.new']]) {
     for (const next of ['install', 'remove']) {
@@ -646,8 +672,7 @@ test('the three moments at which only an unfinished settings folder is left', as
       await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
       const { id, madeBy } = c.state();
       await c.kill();
-      fs.rmSync(c.at('own'), { recursive: true });
-      fs.mkdirSync(c.at('own'));
+      await emptied(c.at('own'));
       for (const n of left) fs.writeFileSync(c.at('own', n), id);
       if (next === 'install') {
         fs.writeFileSync(c.at('app/state.json'), JSON.stringify({ current: null, previous: null, id, madeBy }));
@@ -682,8 +707,7 @@ test('a settings folder that is exchanged while the question is open is not foll
     await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
     await c.using(one).remove({});
     if (!wasOurs) {
-      fs.rmSync(c.at('own'), { recursive: true });
-      fs.mkdirSync(c.at('own'));
+      await emptied(c.at('own'));
     }
     await c.using(one).remove({ deleteData: true, confirm: async () => {
       fs.rmSync(c.at('own'), { recursive: true });
