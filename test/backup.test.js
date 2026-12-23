@@ -10,10 +10,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { Hub, NodeClient, PASSWORD, ROOT, cleanEnv, tempDir, removeDir, MINUTE } from './support/hub.js';
+import { Hub, NodeClient, PASSWORD, ROOT, cleanEnv, freePort, tempDir, removeDir, MINUTE } from './support/hub.js';
 import { createV010 } from './fixtures/v0.1.0.js';
 import { COST, readBackupFile, readHeader, writeBackupFile } from '../server/backup-file.js';
-import { cancelRestore, confirmRestore, createBackup, finishRestore, prepareRestore, readyRestore, removalsEnded, removeLeftovers, restoreNow, undoRestore } from '../server/backup.js';
+import { cancelRestore, confirmRestore, createBackup, finishRestore, prepareRestore, readyRestore, removalsEnded, removeLeftovers, restoreNow, undoRestore, withoutRestore } from '../server/backup.js';
 
 const PASS = 'purple tractor seventeen lamps';
 const N = 1024; // quick to compute; the hub uses a slow one
@@ -695,6 +695,48 @@ test('restoring from the command line takes the place of a restore that is waiti
   fs.mkdirSync(other);
   assert.throws(() => restoreNow(dir, prepared), /was not restored.*interrupted/);
   assert.ok(fs.existsSync(path.join(prepared.folder, DB)) && fs.existsSync(other));
+});
+
+test('a hub does not run on data that a restore put in place while it was starting', async (t) => {
+  // As soon as the hub has read its key, a restore puts other data there. It has another key.
+  const other = folder(t);
+  createV010(other);
+  fs.writeFileSync(path.join(other, 'master.key'), `${'cd'.repeat(32)}\n`);
+  const port = String(await freePort());
+  const boot = (dir, env = {}) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', `data:text/javascript,${encodeURIComponent(`import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+    const { readFileSync } = fs, dir = ${JSON.stringify(dir)}, from = ${JSON.stringify(other)};
+    fs.readFileSync = (file, ...more) => { const out = readFileSync(file, ...more); if (String(file).endsWith('master.key')) { fs.readFileSync = readFileSync; for (const f of ['enriched-gravity.db', 'enriched-gravity.db-wal', 'enriched-gravity.db-shm', 'master.key']) { fs.rmSync(dir + '/' + f, { force: true }); if (fs.existsSync(from + '/' + f)) fs.copyFileSync(from + '/' + f, dir + '/' + f); } } return out; };
+    syncBuiltinESMExports();`)}`, path.join(ROOT, 'server/index.js')], { env: cleanEnv({ EG_DATA_DIR: dir, EG_PORT: port, ...env }), encoding: 'utf8', timeout: 30_000 });
+
+  const { hub } = await Hub.claimed(t);
+  await hub.stop();
+  const run = boot(hub.dataDir);
+  assert.equal(run.status, 1, run.stderr);
+  assert.match(run.stdout + run.stderr, /Other data was put in place while the hub was starting/);
+  assert.doesNotMatch(run.stdout + run.stderr, /listening/);
+  assert.deepEqual(snapshot(hub.dataDir), snapshot(other), 'it did not write anything');
+  await hub.boot(); // starting it once more is all it takes
+  assert.equal((await hub.request('GET', '/api/state')).status, 200);
+  // The same key, written by hand in another way.
+  await hub.restart(() => fs.writeFileSync(path.join(hub.dataDir, 'master.key'), `${'CD'.repeat(32)} my key\r\n`));
+  await hub.stop();
+
+  // Interrupted in the middle: the hub must not begin an empty database there.
+  const half = folder(t);
+  assert.equal(withoutRestore(half, null, () => 'done'), 'done');
+  fs.writeFileSync(path.join(half, LOCK), 'not a lock '.repeat(100)); // no reason not to start
+  assert.equal(withoutRestore(half, null, () => 'done'), 'done');
+  fs.rmSync(path.join(half, LOCK));
+  fs.mkdirSync(path.join(half, 'restore-out-20260101T000000Z'));
+  assert.throws(() => withoutRestore(half, null, () => assert.fail('not reached')), /Other data was put in place/);
+});
+
+test('a hub with a key of its own from outside starts as before', async (t) => {
+  const hub = await Hub.start(t, { EG_MASTER_KEY: 'ab'.repeat(32) });
+  await hub.restart();
+  assert.equal(fs.existsSync(path.join(hub.dataDir, 'master.key')), false);
+  fs.writeFileSync(path.join(hub.dataDir, 'master.key'), `${'cd'.repeat(32)}\n`); // an old one that was left there
+  await hub.restart();
 });
 
 test('the command line changes nothing without a yes, whatever happens at the question', async (t) => {
