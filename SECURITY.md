@@ -103,9 +103,10 @@ Strict-Transport-Security: max-age=63072000; includeSubDomains      (over HTTPS)
 - Static files are served from an exact allow-list built at start-up, so path traversal has
   nothing to traverse. Request bodies are size-limited and JSON only (plus form encoding on the
   OAuth token endpoint, as the standard requires), with slow-request timeouts.
-- Requests are limited per sign-in for the owner, and per address for everybody else, with agents
-  counted apart. So neither an agent nor a stranger can use up what you need to switch something off,
-  even from the same address. Controllers are limited one by one, after their signature is checked.
+- Requests are limited per sign-in or trusted browser for the owner, and per address for everybody
+  else, with agents counted apart. So neither an agent nor a stranger can use up the allowance you need
+  to switch something off, even from the same address. Only a browser that is not trusted yet shares it.
+  Controllers are limited one by one, after their signature is checked. The health check is not limited.
 - Further rate limits apply per address and per action (sign-in, step-up, approval codes, tokens,
   agent calls, commands, node sync).
 

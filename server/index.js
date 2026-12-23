@@ -177,12 +177,7 @@ async function handle(req, res) {
       ctx.raw = await S.readBody(req, opts.limit || 64 * 1024);
       const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
       if (type === 'application/json') {
-        try {
-          ctx.body = ctx.raw.length ? JSON.parse(ctx.raw.toString('utf8')) : {};
-        } catch {
-          throw new HttpError(400, 'bad_json');
-        }
-        if (ctx.body === null || typeof ctx.body !== 'object') throw new HttpError(400, 'bad_json');
+        if (!opts.unparsed) ctx.body = S.parseJson(ctx.raw);
       } else if (type === 'application/x-www-form-urlencoded' && opts.form) {
         ctx.body = Object.fromEntries(new URLSearchParams(ctx.raw.toString('utf8')));
       } else if (ctx.raw.length || !opts.emptyOk) {

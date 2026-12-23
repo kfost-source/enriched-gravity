@@ -107,6 +107,17 @@ test('a stranger is refused before anything large is taken in', async (t) => {
   req.on('error', () => {}).destroy();
 });
 
+test('what somebody sends as a controller is not taken in, or understood, before it is known to be one', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const node = await NodeClient.add(hub, owner, (await owner.project()).id);
+  const headers = { 'X-EG-Node': 'n_invented', 'X-EG-Timestamp': String(hub.now()), 'X-EG-Nonce': 'x'.repeat(16), 'X-EG-Signature': '0'.repeat(64) };
+  const { req, status } = begin(hub, '/api/node/v1/sync', headers, 'x'.repeat(30_000), 1000);
+  assert.equal(await status, 401, 'answered while most of the request is still missing');
+  req.on('error', () => {}).destroy();
+  assert.equal((await node.sync({}, { sent: 'not JSON' })).status, 401, 'the signature comes first');
+  assert.equal((await node.sync(5)).status, 400, 'and a controller has to make sense too');
+});
+
 test('an agent that asks for a lot does not hold up the hub', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const { id, channelDefs: [{ key: channel }] } = await owner.project();
