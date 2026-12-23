@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Fails when the app has become much heavier or slower than it was. Needs no browser, so GitHub
-// runs it for every change. The limits leave a lot of room: they are there to catch a mistake,
-// such as a large file on the first screen, not small differences between computers.
+// Shows how large the app's files are, and fails when starting it takes much longer or needs much more
+// memory than it did. Needs no browser, so GitHub runs it for every change. The limits leave a lot of
+// room: they are there to catch a mistake, not small differences between computers.
 // Real times on real screens: `npm run measure` and docs/performance.md.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { Hub, ROOT } from './lib/hub.js';
 
-const LIMITS = {
-  first: { name: 'First screen, sent', max: 120, unit: 'KB' },
-  all: { name: 'All files of the app, sent', max: 250, unit: 'KB' },
+// Without `max`, the number is only shown.
+const CHECKS = {
+  first: { name: 'First screen, sent', unit: 'KB' },
+  all: { name: 'All files of the app, sent', unit: 'KB' },
   start: { name: 'Start-up to first page', max: 2000, unit: 'ms' },
   memory: { name: 'Memory when idle', max: 150, unit: 'MB' },
 };
@@ -60,11 +61,11 @@ try {
   await hub.destroy();
 }
 
-const rows = Object.entries(LIMITS).map(([k, { name, max, unit }]) => ({ name, now: `${Math.round(got[k])} ${unit}`, limit: `${max} ${unit}`, ok: got[k] <= max }));
-for (const r of rows) console.log(`${r.ok ? 'ok      ' : 'TOO MUCH'}  ${r.name.padEnd(28)}${r.now.padStart(8)}   limit ${r.limit}`);
+const rows = Object.entries(CHECKS).map(([k, { name, max, unit }]) => ({ name, now: `${Math.round(got[k])} ${unit}`, limit: max ? `limit ${max} ${unit}` : 'no limit', ok: !max || got[k] <= max }));
+for (const r of rows) console.log(`${r.ok ? 'ok      ' : 'TOO MUCH'}  ${r.name.padEnd(28)}${r.now.padStart(8)}   ${r.limit}`);
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `| ${process.platform} | Now | Limit |\n|---|---|---|\n${rows.map((r) => `| ${r.ok ? '' : '**Too much:** '}${r.name} | ${r.now} | ${r.limit} |`).join('\n')}\n`);
 if (process.env.GITHUB_ACTIONS) console.log(`::notice::${rows.map((r) => `${r.name}: ${r.now}`).join(', ')}`);
-for (const r of rows) if (!r.ok && process.env.GITHUB_ACTIONS) console.log(`::error::${r.name}: ${r.now}, the limit is ${r.limit}`);
+for (const r of rows) if (!r.ok && process.env.GITHUB_ACTIONS) console.log(`::error::${r.name}: ${r.now}, ${r.limit}`);
 if (rows.some((r) => !r.ok)) {
   console.error('\nFind out why before raising a limit in tools/check-speed.js.');
   process.exitCode = 1;

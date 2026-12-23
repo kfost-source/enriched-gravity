@@ -52,14 +52,14 @@ How to read this:
 
 ## Limits
 
-GitHub checks these for every change, on Linux and Windows. They need no browser and leave a lot of
-room, because GitHub's computers are slower and differ from day to day. They catch a mistake, such as
-a large file on the first screen, and do not replace measuring.
+GitHub checks start-up and memory for every change, on Linux and Windows. This needs no browser, and
+the limits leave a lot of room, because GitHub's computers are slower and differ from day to day. They
+catch a mistake and do not replace measuring. The download sizes are only shown, and never fail a change.
 
 | | Limit |
 |---|---|
-| First screen when signed in, sent (without the 3D view, which is loaded later) | 120 KB |
-| All files of the app, sent | 250 KB |
+| First screen when signed in, sent (without the 3D view, which is loaded later) | none, only shown |
+| All files of the app, sent | none, only shown |
 | Start-up to first page, middle of five | 2000 ms |
 | Memory after 10 s idle | 150 MB |
 

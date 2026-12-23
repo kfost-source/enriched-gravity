@@ -20,7 +20,7 @@ address it prints, and start it again after a change. [docs/architecture.md](doc
 - **Security first.** New routes use `auth: 'session'` unless there is a reason. Anything that comes from
   outside is checked before it is used. Update [SECURITY.md](SECURITY.md) when a rule in it changes.
 - **Fail safe.** When something goes wrong, an output goes off, not on.
-- Write for people who grow plants: short, plain sentences, and what to do next.
+- Write for people who build their own systems, whatever those do: short, plain sentences, and what to do next.
 - A released database upgrade is never edited. Add a new one.
 - Each JavaScript, CSS and Python file has the line `SPDX-License-Identifier: AGPL-3.0-or-later` at its top.
 
@@ -42,8 +42,8 @@ the newest supported versions.
 npm run check:speed
 ```
 
-This compares download size, start-up and memory with limits that leave a lot of room. If one is
-passed, find out why before you raise it.
+This compares start-up and memory with limits that leave a lot of room. If one is passed, find out why
+before you raise it. It also shows the download size, which has no limit.
 
 When you change a screen, and have Firefox installed, this opens every screen on a computer and phone size:
 

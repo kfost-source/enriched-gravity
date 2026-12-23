@@ -8,14 +8,14 @@ Tested with simulated hardware only.
 
 ### New
 
-- **Plant tracking:** batches with growth stages, a grow log, target ranges and photos. The place where
-  a photo was taken and other hidden details are removed.
 - **Long-term history:** hourly and daily summaries that stay after single readings are deleted, and CSV downloads.
 - **Backup and restore** in the app and on the command line, encrypted with a passphrase you choose.
 - **Claude and ChatGPT** can each connect with a sign-in that you approve, and you see which is which. So far
   this is tested only with a local test client.
 - **Device drivers** for common sensors and relays, and a MicroPython client for ESP32 and Pico W. Tested with
   fake devices only, never on real hardware.
+- **Plant tracking, if you grow something:** batches with growth stages, a grow log, target ranges and photos. The place where
+  a photo was taken and other hidden details are removed.
 - **Test mode** (`npm run test-mode`) to try the app without setting it up.
 - **A log** without secrets, a health check, and a clean stop that finishes what is running.
 - **Install it as an app.** It opens without the hub and shows the last known readings with their age. This
@@ -44,8 +44,8 @@ Tested with simulated hardware only.
 
 ### For developers
 
-- Automatic tests on Linux and Windows for every change, a check for private data, and limits for size,
-  start-up and memory.
+- Automatic tests on Linux and Windows for every change, a check for private data, limits for start-up
+  and memory, and a report of the download size.
 - [How the app is put together](docs/architecture.md) and [how to work on it](CONTRIBUTING.md).
 
 ## 0.1.0
