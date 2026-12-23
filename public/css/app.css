@@ -510,6 +510,7 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .widget .state { font-size: 12px; color: var(--faint); min-height: 18px; }
 .widget.warn .state { color: var(--amber); font-weight: 600; }
 .widget .body { display: flex; align-items: center; gap: 14px; }
+.widget .num:empty { display: none; }
 .levelbar { width: 26px; height: 74px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--well); position: relative; overflow: hidden; flex: none; }
 .levelbar i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--hmi-water); transition: height 0.6s; }
 .widget.warn .levelbar i { background: var(--amber); }

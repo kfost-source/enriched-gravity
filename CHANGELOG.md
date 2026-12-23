@@ -21,6 +21,9 @@ Tested with simulated hardware only.
 - **Limits for each output:** longest run and break, most per day, and conditions such as no pump while the tank is
   low. `eg_node.py` and the client for small boards also keep them without the hub.
 - **Emergency stop** on every project page, always in sight. Releasing it needs a code from your authenticator app.
+- **An "Off" button** next to every slider. It sends exactly the safe value of that output, which the steps of a slider can miss.
+- **Outputs keep their names:** while AI control is on, or the project uses live hardware, an AI connection cannot change the name, unit, step or number of
+  decimals of an output either.
 - **Long-term history:** hourly and daily summaries that stay after single readings are deleted, and CSV downloads.
 - **Backup and restore** in the app and on the command line, encrypted with a passphrase you choose.
 - **Claude and ChatGPT** can each connect with a sign-in that you approve, and you see which is which. So far

@@ -202,8 +202,8 @@ is exactly the kind of feature that had to change. Instead:
 - Text from an agent (labels, notes, guide steps) is displayed to you; treat it like any text
   written by a third party.
 - **An agent cannot change what an output allows while AI control is on, or while the project uses live hardware.** It cannot add or remove
-  an output or change its type, min or max, so it can neither widen a limit nor take away your way
-  to switch something off. Only the owner can, directly or by switching to Simulation, with AI
+  an output or change its name, type, unit, min, max, step or number of decimals, so it can neither widen a limit nor take away your way
+  to switch something off, and your controls keep the names you know. It can still name sensors and groups. Only the owner can, directly or by switching to Simulation, with AI
   control off, for a redesign. Switching it back on needs an authenticator code and accepts the limits as they are
   then, so the app lists them first.
 

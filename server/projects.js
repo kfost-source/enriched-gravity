@@ -6,6 +6,7 @@ import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
 import { designFor, TIERS } from './templates.js';
 import { checkDesign, checkSource } from './automation.js';
+import { outputFacts } from './automation-format.js';
 import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView, safeValues, hubClock } from './telemetry.js';
 
 const now = S.now;
@@ -98,10 +99,10 @@ export function view(p) {
   };
 }
 
-/** Outputs that are added, removed or given other limits by a new channel list. */
+/** Outputs that are added, removed or changed by a new channel list. */
 function changedOutputs(before, after) {
-  const limits = (list) => new Map(list.filter((c) => c.kind === 'actuator').map((c) => [c.key, `${c.type} ${c.min} ${c.max}`]));
-  const [a, b] = [limits(before), limits(after)];
+  const facts = (list) => new Map(list.filter((c) => c.kind === 'actuator').map((c) => [c.key, outputFacts(c)]));
+  const [a, b] = [facts(before), facts(after)];
   return [...new Set([...a.keys(), ...b.keys()])].filter((key) => a.get(key) !== b.get(key));
 }
 
@@ -133,12 +134,13 @@ export function applyDesign(p, design, actor, ip = '') {
   // With AI control on, the owner has allowed agents to drive these outputs within these limits.
   // An agent must not extend that permission. Nor may it narrow a limit or remove an output:
   // it could switch a pump on and then leave the owner no valid value to switch it off with.
+  // Another name, unit, step or number of decimals would make the owner's own controls mislead.
   // The same goes for live hardware without AI control: what may be running needs its "off".
   if (next.channels && (p.aiControl || !p.sim?.enabled) && actor !== 'owner') {
     const keys = changedOutputs(p.channels, next.channels);
     if (keys.length) {
       audit(actor, 'output_limits_refused', `${p.name}: ${keys.join(', ')}`, ip);
-      throw new HttpError(403, 'output_limits', `While AI control is on, or the project uses live hardware, a connection cannot add or remove outputs or change their type, min or max: ${keys.join(', ')}. Ask the owner to make this change, or to switch the project to Simulation, with AI control off, while you redesign.`);
+      throw new HttpError(403, 'output_limits', `While AI control is on, or the project uses live hardware, a connection cannot add or remove outputs or change their name, type, unit, min, max, step or precision: ${keys.join(', ')}. Ask the owner to make this change, or to switch the project to Simulation, with AI control off, while you redesign.`);
     }
   }
   if (next.channels) checkDesign(p, next.channels, actor);

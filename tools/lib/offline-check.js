@@ -280,7 +280,7 @@ async function silentLink(fx, check) {
       await report({ ph: 6, [pump.key]: 0 });
     });
     const light = p.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'number'), CARD = `.widget[data-key="${light.key}"]`;
-    const setting = (v) => `(() => { const c = document.querySelector('${CARD}'), r = c.querySelector('input'); r.value = ${v}; r.dispatchEvent(new Event('input')); c.querySelector('button').click(); return 1; })()`;
+    const setting = (v) => `(() => { const c = document.querySelector('${CARD}'), r = c.querySelector('input'); r.value = ${v}; r.dispatchEvent(new Event('input')); c.querySelector('.primary').click(); return 1; })()`;
     const set = (v) => page.eval(setting(v));
     const says = () => page.eval(`document.querySelector('${CARD} .state').innerText`);
     const level = (f) => Math.round(light.min + (light.max - light.min) * f);
@@ -294,7 +294,7 @@ async function silentLink(fx, check) {
       return null;
     };
     await check('presses: a late message from the hub does not make a newer setting look older', async () => {
-      assert.equal(await page.eval(`import('/js/dom.js').then(() => document.querySelector('${CARD} button').textContent)`), 'Apply');
+      assert.equal(await page.eval(`import('/js/dom.js').then(() => document.querySelector('${CARD} .primary').textContent)`), 'Apply');
       await report({ ph: 6, [light.key]: shown });
       await wait(500);
       late = 3000;
