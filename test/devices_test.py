@@ -4,6 +4,7 @@ Run with: npm test   (or: python3 test/devices_test.py)
 """
 import contextlib
 import copy
+import importlib
 import io
 import json
 import os
@@ -310,6 +311,7 @@ class Approval(Folder):
             link(os.path.join(packages, "outer%d" % n), os.path.join(deep, "round"))  # and one that goes round in circles
             if target:
                 link(os.path.abspath(target), os.path.join(other, "second"))
+            importlib.invalidate_caches()  # Python may not notice a folder made in the same moment as the last one
             with self.subTest(target), mock.patch.object(sys, "path", [packages] + sys.path):
                 self.assertIs(eg_check.local_modules(self.drivers)("outer%d" % n), target is not None)
 
@@ -356,6 +358,9 @@ class Approval(Folder):
             code, out = self.command("approve", self.config, answer="yes\n")
         self.assertEqual(code, 2)
         self.assertIn("approved.json.new: No space left", out)
+        os.mkdir(devices.approval_path(self.config))
+        code, out = self.command("approve", self.config, answer="yes\n")
+        self.assertEqual((code, "approved.json: " in out), (2, True), out)
 
     def test_the_approval_is_written_to_a_new_file_only(self):
         self.write(RELAY)
