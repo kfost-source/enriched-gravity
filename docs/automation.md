@@ -93,8 +93,8 @@ interlock that depends on it blocks.
   limit instead of hiding from it. It also counts for the first 30 seconds after a command to run, and for as
   long as that command stands without a fresh report.
 - A number output that **reports** a value within 1 % of its range from the safe value counts as being there, because hardware rarely
-  reports a dial back exactly. If it confirmed "off" and then settles a little higher, such as a valve
-  at 2 %, that counts as being there too, up to 5 % of its range and no more than 1 % above where it settled. This does not hold during an
+  reports a dial back exactly. If it confirms "off" and then settles a little higher, such as a valve
+  at 2 %, the hub sends "off" once more. If it comes back to the same value, that counts as being there too, up to 5 % of its range and no more than 1 % above where it settled. This does not hold during an
   emergency stop. A **command** has to be exactly the safe value.
 - The break and `minOffSec` begin when the output has really stopped.
 - Commands from people and agents count from the moment they are given, so pulses shorter than a second add up as well.
@@ -249,10 +249,16 @@ The controller gets limits, **never programs**. A controller with a schedule of 
 while nobody can see or stop it. So when the hub goes away, nothing new starts, and what is running stays under its limits
 until the first of these stops it: a limit, or 5 failed syncs in a row, after which every output goes to its safe value.
 
-**What this costs:** scheduled watering stops while the hub is down. If plants depend on an output that must keep
-going, such as the circulation pump of a system whose roots dry out quickly, give it the safe value 1. It then keeps running when the
+**What this costs:** every schedule stops while the hub is down. If your system depends on an output that must keep
+going, such as a circulation pump, give it the safe value 1. It then keeps running when the
 hub is away, a sensor fails or the emergency stop is pressed, and no limit switches it off, because for such an output "running" means
 *not* being at its safe value. Protect that pump in hardware, for example with a float switch in its power line.
+In `eg_node.py`, your own `fail_safe()` has to agree: it must leave an output with the safe value 1 *on*. If it switches that output off,
+the pump stops in exactly the cases in which it should go on.
+
+**Ranges on both sides of 0:** without a safe value of your own, "off" is the value of the range closest to 0. Before this version it was the
+lowest value. For a motor from -100 to 100 that was full speed backwards, and it is 0 now. If your equipment needs the lowest value to be
+safe, set it as the safe value under **Limits**, and check that your controller's `LIMITS` and `fail_safe()` say the same.
 
 **Controllers that cannot do this:** a controller says which revision of the limits it keeps, each time it reports. One that names none, or an older one,
 does not count as protected. That is so for older versions of `eg_node.py`, and for a small board whose memory is too small for the limits: it then lets
@@ -289,17 +295,21 @@ The hub sends one complete set:
 - The controller keeps the set together with the hub's signature. It refuses a set that is older, altered, for
   another project, in an unknown version, or has unknown fields, and goes on with the one it has.
 - `stop` is the emergency stop. The controller remembers it across its own restart. Only a newer signed set releases it.
-  While it is on, the controller keeps the safe values from before, whatever a new set says. The new ones count once it is released.
+  The set that begins the stop says which values are safe. Until the stop is released, a later set cannot change them.
 - When `safe` changes, an output that is not at the new value counts as running from then on, so a limit can move it there soon after.
 - Limits written into the controller's own program hold as well. The stricter one wins. A `safe` outside the controller's own range is
-  not used.
+  not used. Nor is one other than off, or the value closest to 0, for an output with a `maxOnSec` but no `safe` in the controller's `LIMITS`:
+  an output may stay at its safe value for ever, so that would switch the longest run off.
+- If a new set takes away the only limit on how long an output may run, the controller switches it off when it runs.
+- If the controller fails to enforce a set, because of an error in its own program, outputs go to their safe state and nothing may run
+  until it has worked for 30 seconds without an error.
 - On the controller, `maxOnSec` also holds if the output always reports that it is off: the time since the command to run counts.
 - The controller saves the time used today when a run ends, when it stops, and once a minute during a run. A crash can forget the rest.
 - An interlock needs a sensor of the same controller. For one that another controller reads, the output stays at its safe value.
 - A controller that reports a revision more than a year ahead of the hub's clock is not followed.
 - The date for `maxDailySec` comes from the hub's signed time.
-- An output whose entry in `limits` has nothing but `safe` accepts only its safe value while any sensor of that controller is broken. Any other
-  output follows its interlocks. Until the controller supports interlocks, every output follows the stricter rule.
+- An output without interlocks accepts only its safe value while any sensor of that controller is broken. One with interlocks
+  depends only on the sensors they name. Until the controller supports interlocks, every output follows the stricter rule.
 
 The decision is one function without side effects, in `server/limits.js`. The cases in `test/limits-cases.json` describe it as data
 (settings, a series of readings and commands, expected values), so that the Python version is checked against the very same cases.

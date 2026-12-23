@@ -45,5 +45,6 @@ while True:
         print("refill is", "on" if level else "off", flush=True)
         if not level and broken[0] == "no":
             broken[0] = "now"
-    eg_board.show(-1)
+    eg_board.show(40)
+    sys.stdout.flush()
     time.sleep(0.3)

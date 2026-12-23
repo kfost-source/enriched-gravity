@@ -1,7 +1,7 @@
 {
   "name": "enriched-gravity",
   "version": "0.1.0",
-  "description": "Self-hosted, single-owner hub for automated, energy-efficient hydroponic and off-grid systems: live dashboards, digital twins and a connection for Claude or ChatGPT.",
+  "description": "Self-hosted, single-owner hub for your own automated systems: live dashboards, digital twins and a connection for Claude or ChatGPT.",
   "license": "AGPL-3.0-or-later",
   "private": true,
   "type": "module",
@@ -13,6 +13,7 @@
     "test-mode": "node --disable-warning=ExperimentalWarning tools/test-mode.js",
     "check:ui": "node --disable-warning=ExperimentalWarning tools/ui-check.js",
     "measure": "node --disable-warning=ExperimentalWarning tools/measure.js",
+    "check:speed": "node --disable-warning=ExperimentalWarning tools/check-speed.js",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\"",
     "backup": "node --disable-warning=ExperimentalWarning tools/backup.js backup",
     "restore": "node --disable-warning=ExperimentalWarning tools/backup.js restore",

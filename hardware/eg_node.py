@@ -45,6 +45,7 @@ FAIL_SAFE_AFTER = 5           # consecutive failed syncs before fail_safe() runs
 HANG_SECONDS = 10             # a hardware function that takes longer counts as hung
 SWITCH_OFF_SECONDS = 3        # the same, when an output's time is up: then fail_safe() takes over
 RESEND_SECONDS = 10           # how often an output that does not follow is told again
+CALM_SECONDS = 30             # how long nothing may run after an error in enforcing the hub's limits
 SAVE_SECONDS = 60             # how often the running time of the day is saved
 RETRY_SECONDS = 1             # wait before fail_safe() is tried again, a little longer each time
 GRACE_SECONDS = 1             # how long an urgent call waits for the hardware call before it
@@ -501,6 +502,10 @@ def rest_value(channel):
     return 0 if channel.get("type") == "boolean" else min(channel.get("max", 100), max(channel.get("min", 0), 0))
 
 
+def day_after(date):
+    return (datetime.datetime.strptime(date, "%Y-%m-%d") + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+
+
 class HubLimits:
     """The limits set in the hub, enforced here. Specification: docs/automation.md. This decides
     like server/limits.js (without its programs): both must pass test/limits-cases.json. It is
@@ -600,6 +605,8 @@ class HubLimits:
             running = said_on or (sent_on and (not fresh or reading[1] >= o["sent_age"] or o["sent_age"] < self.TRUST_SENT))
             if date > o["date"]:
                 o.update(date=date, daily=0)
+            elif date and o["date"] > day_after(day_after(date)):
+                o["date"] = date  # the hub's clock was wrong for a while. The next midnight must count again
             # The time since the last look belongs to what the output was doing then.
             if o["running"]:
                 o["run"] += elapsed
@@ -678,14 +685,15 @@ class Calendar:
 
     def set(self, day):
         date, left = day["date"], day["left"]
-        datetime.datetime.strptime(date, "%Y-%m-%d")
-        if not usable(left):
-            raise ValueError("the time until midnight is not a number")
+        if not 2000 <= datetime.datetime.strptime(date, "%Y-%m-%d").year < 3000:
+            raise ValueError("the year cannot be right")
+        if isinstance(left, bool) or not usable(left) or not 0 <= left <= 25 * 3600:  # a day can have 25 hours
+            raise ValueError("the time until midnight cannot be right")
         self.date, self.midnight = date, time.monotonic() + left
 
     def today(self):
         while time.monotonic() >= self.midnight:
-            self.date = (datetime.datetime.strptime(self.date, "%Y-%m-%d") + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+            self.date = day_after(self.date)
             self.midnight += 86_400
         return self.date
 
@@ -720,6 +728,7 @@ class Controller:
         now = time.monotonic()  # a clock that nobody can set
         self.outputs = {channel: Output(rules, now) for channel, rules in (limits or {}).items()}
         self.interventions = 0  # how often outputs were switched by this program itself
+        self.switched = {}      # channel -> the number of the last one. None: the last one for all outputs
         self.known = 0          # the same, when the hub was last asked for commands
         self.all_safe = now     # when all outputs were last put in their safe state
         self.overruled = {}     # channel -> when it alone was
@@ -740,9 +749,10 @@ class Controller:
         self.others = set()     # outputs of the project that apply_command() does not know
         self.hub, self.hub_text, self.hub_signature = None, "", ""  # the limits set in the hub
         self.distrust = False   # the saved limits were altered or damaged
+        self.broken = -math.inf  # until when nothing may run, because the code that enforces them raised an error
         self.calendar = Calendar()
         self.looked, self.asked, self.saved = now, {}, now
-        self.limits_file, self.unsaved = limits_file, False
+        self.limits_file, self.unsaved, self.save_failed = limits_file, False, False
         self.load_limits()
 
     def check_stop(self):
@@ -770,9 +780,9 @@ class Controller:
             raise ValueError("they are for another project")
         if self.hub and data["revision"] <= self.hub.data["revision"]:
             raise ValueError("they are older than the ones in use")
-        old = self.hub
-        # During a stop, nothing may change which value is safe. After it, the new ones count.
-        held = (old.safe if old else held_safe) if data["stop"] else None
+        old, was_safe = self.hub, {channel: self.safe_value(channel) for channel in self.last}
+        # The set that begins a stop says what is safe. Until the stop is over, nothing may change that.
+        held = (old.safe if old and old.stop else held_safe) if data["stop"] else None
         self.hub = HubLimits(data, old, after_restart or old is None, held)
         for channel in old.outputs if old else ():
             if channel not in self.hub.outputs and old.state[channel]["sent"] not in (None, old.safe[channel]):
@@ -780,6 +790,12 @@ class Controller:
         self.hub_text, self.hub_signature, self.distrust = text, signature, False
         for channel, output in self.outputs.items():
             safe = self.hub.safe.get(channel, output.safe) if output.own_safe is None else output.own_safe
+            if output.own_safe is None and output.max_on < math.inf and channel in self.hub.outputs:
+                off = rest_value(self.hub.outputs[channel])
+                if safe != off:
+                    # At its safe value an output may stay for ever, so this would switch off its longest run.
+                    log(f"[limits] {channel}: the safe value from the hub, {safe}, is not used but {off}, because it has a maxOnSec in LIMITS and no safe value there")
+                    safe = off
             if not output.min <= safe <= output.max:
                 log(f"[limits] {channel}: the safe value from the hub, {safe}, is outside this controller's own limits, so 0 is used")
                 safe = 0
@@ -792,9 +808,15 @@ class Controller:
                     output.stop(time.monotonic(), True)
                 else:
                     output.start(time.monotonic())
-        for channel in self.hub.outputs:
+        for channel, safe in self.hub.safe.items():
             if channel in self.last:
                 self.hub.sent(channel, self.last[channel])
+                stated = "maxOnSec" in self.hub.limits.get(channel, {}) or (channel in self.outputs and self.outputs[channel].stated)
+                # A run that lost its limit. A new safe value alone is no reason to switch something on.
+                lost = safe == rest_value(self.hub.outputs[channel]) or (
+                    old and "maxOnSec" in old.limits.get(channel, {}) and self.last[channel] != was_safe[channel])
+                if self.last[channel] != safe and lost and not stated and not self.demo and channel not in self.offs:
+                    self.switch_off(channel, safe, "nothing says any more how long it may run")
 
     def load_limits(self):
         if not self.limits_file:
@@ -833,20 +855,32 @@ class Controller:
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(new, self.limits_file)  # all or nothing, even if the power fails
+            self.save_failed = False
         except OSError as e:
-            log(f"[limits] could not save the limits: {why(e)}")
+            if not self.save_failed:
+                log(f"[limits] could not save the limits, will try again: {why(e)}")
+            self.save_failed = True
 
     def take_limits(self, reply):
         """What the hub's signed reply says about limits. Comes before any command in it."""
         try:
             if "day" in reply:
                 self.calendar.set(reply["day"])
+        except Exception as e:
+            log(f"[limits] ignored the date from the hub: {why(e)}")
+        old, safe = self.hub, {channel: output.safe for channel, output in self.outputs.items()}
+        try:
             sent = reply.get("limits")
             if not sent:
                 return
             self.accept_limits(sent["set"], sent["signature"])
         except Exception as e:
             log(f"[limits] ignored limits from the hub: {why(e)}")
+            if self.hub is not old:  # it went wrong half way
+                self.hub, self.distrust = old, True
+                for channel, output in self.outputs.items():
+                    output.safe = safe[channel]
+                self.make_safe("the hub's limits could not be used")
             return
         log(f"[limits] the hub's limits are in force ({len(self.hub.outputs)} outputs)")
         self.unsaved = True
@@ -855,6 +889,28 @@ class Controller:
             self.make_safe("emergency stop")
 
     def enforce_hub_limits(self):
+        """Whatever goes wrong in here, everything else must go on, and outputs must end up safe."""
+        try:
+            self.look_at_hub_limits()
+        except Exception as e:
+            self.limits_failed(e)
+
+    def limits_failed(self, error):
+        now = time.monotonic()
+        first, self.broken = now >= self.broken, now + CALM_SECONDS
+        if first:  # not at every error, or fail_safe() would never come to an end
+            log(f"[limits] the hub's limits cannot be enforced, so nothing may run: {why(error)}")
+            self.want_safe("an error in the limits")
+
+    def tell_limits(self, channel, value):
+        """The hub's limits need to know what an output was set to. That must not hold up switching it."""
+        try:
+            if self.hub:
+                self.hub.sent(channel, value)
+        except Exception as e:
+            self.limits_failed(e)
+
+    def look_at_hub_limits(self):
         now = time.monotonic()
         elapsed, self.looked = now - self.looked, now
         if not self.hub:
@@ -875,7 +931,7 @@ class Controller:
         counted = any("maxDailySec" in rules for rules in self.hub.limits.values())
         if counted and (stopped or (ran and now - self.saved >= SAVE_SECONDS)):
             self.unsaved = True
-        if self.unsaved:
+        if self.unsaved or (self.save_failed and now - self.saved >= SAVE_SECONDS):
             self.save_limits()
 
     # -- waiting, and what must go on meanwhile ------------------------------ #
@@ -925,6 +981,7 @@ class Controller:
     def switch_off(self, channel, value, reason):
         self.interventions += 1
         self.overruled[channel] = time.monotonic()
+        self.switched[channel] = self.interventions
         if channel not in self.others:
             log(f"[limits] switching {channel} to its safe value: {reason}")
         self.note(channel, value, sure=False)  # before it happens: it may not go on even if switching it off fails
@@ -936,8 +993,7 @@ class Controller:
         if channel in self.outputs:
             self.outputs[channel].unsure = True
         self.last[channel] = value
-        if self.hub:
-            self.hub.sent(channel, value)
+        self.tell_limits(channel, value)
         self.want_safe(reason)
 
     def note(self, channel, value, sure=True):
@@ -951,8 +1007,7 @@ class Controller:
             self.asked.pop(channel, None)
         if sure:  # until then, it goes on counting as running
             self.last[channel] = value
-            if self.hub:
-                self.hub.sent(channel, value)
+            self.tell_limits(channel, value)
 
     def watch_offs(self):
         for channel, off in list(self.offs.items()):
@@ -982,6 +1037,7 @@ class Controller:
         """Have fail_safe() run as soon as possible, and again until it works."""
         log(f"[fail-safe] {reason}")
         self.interventions += 1
+        self.switched = {None: self.interventions}
         self.acks = []  # the safe state overrides these commands, so do not report them as done
         now = self.all_safe = time.monotonic()
         if self.safe_job:
@@ -1197,8 +1253,10 @@ class Controller:
             raise CommandRefused("it is still being switched off")
         if self.distrust:
             raise CommandRefused("the saved limits were damaged and the hub has not sent them again")
+        if time.monotonic() < self.broken:
+            raise CommandRefused("the hub's limits cannot be enforced")
         rules = self.hub.limits.get(channel, {}) if self.hub else {}
-        if self.faults and not rules.keys() - {"safe"}:  # with limits in the hub, its interlocks say what it depends on
+        if self.faults and not rules.get("interlocks"):  # these say which sensors it depends on
             raise CommandRefused(f"no output may run while a sensor is broken ({', '.join(self.faults)})")
         if output and output.stated:
             reason = output.refuse_to_run(time.monotonic())
@@ -1247,8 +1305,8 @@ class Controller:
                 cid, channel, value = cmd["id"], cmd["channel"], cmd["value"]
                 if usable(value) and value == self.safe_value(channel):
                     pass  # nothing may hold up an "off"
-                elif self.interventions != known or not self.is_safe:
-                    log(f"[node] ignored command for {channel}: outputs were just put in their safe state")
+                elif max(self.switched.get(None, 0), self.switched.get(channel, 0)) > known or not self.is_safe:
+                    log(f"[node] ignored command for {channel}: it was just put in its safe state")
                     continue
                 # The hub sends a command again until it is confirmed. One from before a safe state (also the one at the
                 # start) must not undo it: "off" can be the dangerous value, for example for an air pump. Time spent on
@@ -1328,18 +1386,28 @@ class Controller:
         # A command that is still going on could switch something on: outlast it, then undo it.
         while not done() and (time.monotonic() < end or any(job.done.is_set() for job in self.commands)):
             before = len(self.commands)
-            self.breathe(end, tick, done)
+            try:
+                self.breathe(end, tick, done)
+            except Exception as e:  # a fault in this program: the last thing it can do is what matters most
+                log(f"[node] error while stopping: {why(e)}")
+                last = Job(self.safe)
+                Helper().submit(last)
+                self.is_safe = last.done.wait(HANG_SECONDS) and last.error is None
+                break
             if len(self.commands) < before:
                 end = time.monotonic() + patience
         safe = self.is_safe and not self.unfinished()
         if not safe:
             log("[fail-safe] OUTPUTS MAY STILL BE ON. Check the hardware now.")
         self.enforce_hub_limits()  # count up to this moment
-        if self.disk.busy:
-            self.disk.last.done.wait(2)
-        if self.unsaved or (self.hub and any(o["daily"] for o in self.hub.state.values())):
-            self.save_limits()
-            self.disk.last and self.disk.last.done.wait(2)
+        try:
+            if self.disk.busy:
+                self.disk.last.done.wait(2)
+            if self.unsaved or self.save_failed or (self.hub and any(o["daily"] for o in self.hub.state.values())):
+                self.save_limits()
+                self.disk.last and self.disk.last.done.wait(2)
+        except Exception as e:
+            log(f"[limits] could not save the limits: {why(e)}")
         LOGGER.flush()
         return safe
 
