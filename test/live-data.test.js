@@ -365,6 +365,17 @@ test('the controller is told the true age of a press, whatever the clock of the 
   assert.ok(age() >= 0);
 });
 
+test('an older press that arrives after a newer one changes nothing', (t) => {
+  const p = later(t);
+  p.source(false);
+  press(p, 10, 1_000);
+  assert.throws(() => press(p, 100, 15_000), (e) => tooLate(e) && /newer press/.test(e.message));
+  assert.deepEqual(p.sync(), [10]);
+  press(p, 0, 20_000); // "off" always counts
+  assert.throws(() => press(p, 100, 500), (e) => tooLate(e) && /"off" reached/.test(e.message));
+  assert.deepEqual(p.sync(), [0]);
+});
+
 test('of an "off" and an "on" at the very same moment, "off" wins', (t) => {
   const p = later(t);
   t.mock.method(performance, 'now', () => 500_000);
@@ -594,4 +605,19 @@ test('an "off" that automation only repeats does not refuse an "on" pressed befo
   queueCommand(col.projects.get(p.id), 'valve_open', 0, 'automation');
   press(p, 60, 4_000);
   assert.deepEqual(p.sync(), [60]);
+});
+
+test('"off" is the safe value, not the lowest one: only that is accepted late, and it does not hold up the next press', (t) => {
+  const p = later(t);
+  const { channels } = col.projects.get(p.id);
+  call('PUT /api/projects/:id/design', { id: p.id }, { channels: channels.map((c) => (c.key === 'valve_open' ? { ...c, min: -100, initial: 0 } : c)) });
+  assert.equal(call('GET /api/projects/:id', { id: p.id }).project.safe.valve_open, 0);
+  assert.throws(() => press(p, -100, 31_000), tooLate, 'full speed backwards is a command like any other');
+  press(p, 0, 60_000);
+  assert.deepEqual(p.sync(), [0]);
+  p.skip(5_000);
+  queueCommand(col.projects.get(p.id), 'valve_open', 0, 'automation');
+  p.skip(100);
+  press(p, -100, 50);
+  assert.deepEqual(p.sync(), [-100]);
 });

@@ -94,6 +94,7 @@ export function forgetProject(pid) {
   live.delete(pid);
   sim.delete(pid);
   lastOffs.delete(pid);
+  lastPresses.delete(pid);
   for (const res of streams.get(pid) || []) closeStream(res);
 }
 
@@ -150,6 +151,8 @@ function tryWrite(fn) {
 /** automation.js checks every command here, and once more just before it is delivered. */
 let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, safeOf: (_project, c) => restValue(c), stopped: () => false };
 export const setOutputGuard = (g) => (guard = g);
+/** What "off" means for each output: { channel: value }. */
+export const safeValues = (project) => Object.fromEntries(project.channels.filter((c) => c.kind === 'actuator').map((c) => [c.key, guard.safeOf(project, c)]));
 
 const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must never fire later
 // Except for an "off": it waits for the controller however long that takes, and is then sent with
@@ -162,16 +165,23 @@ const commands = new Map(); // projectId -> [cmd]
  * told it (`clock` in "hello" and "telemetry") plus what its own stopwatch measured since, so a wrong
  * clock on the phone does not matter. Any delay in between makes a press look older, never newer.
  * The safe value is accepted however late it is, and nothing pressed before it arrived can undo it.
+ * Any other press only counts if the owner has not made a newer one that was accepted already.
  */
-function pressTime(pressed, lastOff) {
+function pressTime(pressed, lastOff, lastPress) {
   if (pressed === undefined) return hubClock();
   if (!Number.isFinite(pressed)) throw new HttpError(400, 'bad_value', 'The time of the press must be a number.');
   const age = hubClock() - pressed;
-  if (age > COMMAND_TTL || age < -250 || pressed <= lastOff) throw new HttpError(409, 'too_late', 'This press reached the hub too late, so nothing was changed. Try again.');
+  const refuse = (why) => { throw new HttpError(409, 'too_late', why); };
+  // Nor from before the start: an "off" since then may be forgotten.
+  if (age > COMMAND_TTL || age < -250 || pressed <= STARTED) refuse('This press reached the hub too late, so nothing was changed. Try again.');
+  if (pressed <= lastOff) refuse('An "off" reached the hub after this was pressed, so it stays off. Press again to change it.');
+  if (pressed < lastPress) refuse('A newer press reached the hub before this one, so this one changed nothing.');
   return Math.min(pressed, hubClock());
 }
 
 const lastOffs = new Map(); // projectId -> { channel: when its safe value was last commanded }
+const lastPresses = new Map(); // projectId -> { channel: when the owner made the newest press that was accepted }
+const timesOf = (map, pid) => map.get(pid) || map.set(pid, Object.create(null)).get(pid);
 const waiting = (x) => x.status === 'pending' || x.status === 'sent';
 
 export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source } = {}) {
@@ -190,8 +200,8 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   }
   const blocked = guard.refuse(project, c, value);
   if (blocked) throw new HttpError(409, 'output_blocked', `${c.label} may not run now: ${blocked}.`);
-  const offs = lastOffs.get(project.id) || lastOffs.set(project.id, Object.create(null)).get(project.id);
-  const created = isOff ? hubClock() : pressTime(pressed, offs[c.key] ?? STARTED); // an "off" from before the start may be forgotten
+  const offs = timesOf(lastOffs, project.id), presses = timesOf(lastPresses, project.id);
+  const created = isOff ? hubClock() : pressTime(pressed, offs[c.key], presses[c.key]);
   const byAgent = actor.startsWith('ai:');
   sweepCommands();
   const ofOwner = project.sim?.enabled ? null : commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.forOwner);
@@ -210,6 +220,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   // An "off" that waits is sent with every sync already. Automation only has to begin one.
   const same = actor === 'automation' && isOff && !project.sim?.enabled && commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.off);
   if (isOff && !same) offs[c.key] = created;
+  else if (!isOff && actor === 'owner') presses[c.key] = created;
   if (same) return { id: same.id, status: same.status, source: sourceName(project) };
   if (ofOwner && isOff && actor !== 'owner') {
     if (ofOwner.off) return { id: ofOwner.id, status: ofOwner.status, source: sourceName(project) }; // that "off" is on its way already
@@ -408,7 +419,7 @@ export function registerTelemetry(route) {
     const set = streams.get(p.id) || streams.set(p.id, new Set()).get(p.id);
     set.add(res);
     // An event, not a comment, so that the page notices when a connection has silently died.
-    const beat = setInterval(() => send(res, 'event: beat\ndata: {}\n\n'), 10_000);
+    const beat = setInterval(() => send(res, `event: beat\ndata: {"clock":${hubClock()}}\n\n`), 10_000);
     beat.unref();
     viewers.set(res, { hash: ctx.session.hash, pid: p.id, beat });
     res.on('close', () => closeStream(res));

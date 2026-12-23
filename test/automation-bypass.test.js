@@ -889,3 +889,11 @@ test('an output that is back in the design keeps what the owner sets before its 
   await sync();
   assert.equal(hw.valve_open, 50);
 });
+
+test('a page is told what "off" is for each output, also when the owner chose it', async (t) => {
+  const { owner, put, project } = await setUp(t);
+  assert.deepEqual((await project()).safe, { valve_open: 0, refill: 0 });
+  await owner.stepUp();
+  assert.equal((await put({ limits: { valve_open: { safe: 100 } } })).status, 200);
+  assert.deepEqual((await project()).safe, { valve_open: 100, refill: 0 });
+});

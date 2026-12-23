@@ -6,7 +6,7 @@ import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
 import { starterFor, TIERS } from './templates.js';
 import { checkDesign, checkSource } from './automation.js';
-import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView } from './telemetry.js';
+import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView, safeValues } from './telemetry.js';
 
 const now = S.now;
 
@@ -89,6 +89,7 @@ export function view(p) {
     revision: p.revision,
     scene: p.scene,
     channelDefs: p.channels,
+    safe: safeValues(p),
     guide: p.guide,
     nodeList: col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView),
     values: latest(p.id),

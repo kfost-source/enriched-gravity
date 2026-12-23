@@ -3,7 +3,7 @@
 import { h, clear, icon, field, toast, modal, confirmDialog, copyText, segmented, toggle, ago, clock, withUnit, money, blank, errorState, skeletonCards, loadingNote, busy, hubNow } from '../dom.js';
 import { api, session, remembered } from '../api.js';
 import { Twin2D } from '../twin2d.js';
-import { createWidget } from '../widgets.js';
+import { createWidget, safeValue } from '../widgets.js';
 import { createChart } from '../chart.js';
 import { settingsForm } from '../catalog.js';
 import { stopButton } from '../automation/stop.js';
@@ -51,20 +51,30 @@ export function projectView(main, id, firstTab, known, saved = null) {
   // Nothing is ever kept to be sent later: a press either reaches the hub now or is refused.
   let locked = !!saved;
   const setLocked = (on) => { locked = on || !!saved; ctl?.onLock?.(); };
-  const widget = (c) => { const w = createWidget(c, command, saved ? null : openChart, !!saved); w.lock(locked); return w; };
-  // It says which source this page shows, so that a page left on Simulation can never move real hardware.
-  const command = async (key, value) => {
+  const widget = (c) => { const w = createWidget(c, { press, command, off: () => offValue(c) }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
+  const offValue = (c) => project.safe?.[c.key] ?? safeValue(c); // a safe value the owner set comes from the hub
+  let clockAhead = null; // the hub's own clock minus this page's stopwatch; null until the hub has said
+  const hearClock = (d) => { if (Number.isFinite(d?.clock)) clockAhead = d.clock - performance.now(); };
+  /**
+   * What goes with a press: when it was made, in the hub's time, and which source the page showed.
+   * Take it in the click itself, before waiting for anything. The hub refuses a press that comes too
+   * late or was meant for the other source. Until the hub has told its time, `pressed` is left out: only
+   * "off" may then be sent.
+   */
+  const press = () => ({ source: project.sim ? 'simulation' : 'live hardware', ...(clockAhead === null ? {} : { pressed: Math.round(clockAhead + performance.now()) }) });
+  const command = async (key, value, pressed) => {
     try {
-      return await api.post(`${path}/commands`, { channel: key, value, source: project.sim ? 'simulation' : 'live hardware' });
+      const r = await api.post(`${path}/commands`, { channel: key, value, ...pressed });
+      // Only "off" is accepted for the other source. Say where it really went.
+      if (r.source === pressed.source) return r;
+      load(true);
+      return { ...r, elsewhere: r.source };
     } catch (e) {
       if (e.code === 'offline') lost();
+      if (e.code === 'source_changed' || e.code === 'source_missing') load(true);
       throw e;
     }
   };
-  let clockAhead = null; // the hub's own clock minus this page's stopwatch; null until the hub has said
-  const hearClock = (d) => { if (Number.isFinite(d?.clock)) clockAhead = d.clock - performance.now(); };
-  /** What goes with a press on a control: which source this page shows, and when it was, in the hub's time. */
-  const press = () => ({ source: project.sim ? 'simulation' : 'live hardware', ...(clockAhead === null ? {} : { pressed: Math.round(clockAhead + performance.now()) }) });
   /** Pass on readings that came with an answer instead of the live stream, each with its own time. */
   const sync = () => {
     if (chart && values[chart.key] !== undefined) chart.add(times[chart.key], values[chart.key]);
@@ -363,7 +373,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
         for (const [k, val] of Object.entries(v)) widgets.get(k)?.update(val, t);
       },
       onCommand(c) {
-        const text = { sent: 'Delivered to the controller…', acked: 'Applied', expired: 'Not delivered: cancelled, or the controller did not check in within 30 s', superseded: '' }[c.status];
+        const def = project.channelDefs.find((x) => x.key === c.channel), off = !!def && c.value === offValue(def);
+        const text = { sent: 'Delivered to the controller…', acked: 'Applied', superseded: '',
+          expired: off ? 'The controller never confirmed this. Check at the equipment that it is off.' : 'Not confirmed: cancelled, or the controller did not answer within 30 s' }[c.status];
         if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired');
       },
       destroy: () => (open = false),
@@ -613,6 +625,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     if (!alive) return;
     es?.close();
     es = null;
+    clockAhead = null;
     setLink(true);
     setLocked(true);
     tryAgainSoon();
@@ -655,8 +668,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
     if (es || !alive) return;
     es = new EventSource(`${path}/stream`);
     heard = performance.now();
-    es.addEventListener('beat', () => (heard = performance.now()));
     const on = (ev, fn) => es.addEventListener(ev, (e) => { if (!alive) return; heard = performance.now(); try { fn(JSON.parse(e.data)); } catch (err) { console.error(err); } });
+    on('beat', hearClock);
     on('hello', (d) => {
       hearClock(d);
       estop.refresh(); // it may have been pressed while this page was disconnected
@@ -669,8 +682,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
       // Catch up on anything that changed while the connection was down.
       if (missed) load(true);
     });
-    on('telemetry', ({ t, sim, v, clock: at }) => {
-      hearClock({ clock: at });
+    on('telemetry', ({ t, clock: hubSays, sim, v }) => {
+      hearClock({ clock: hubSays });
       if (sim !== project.sim) {
         // The first readings of a new source arrive before this page knows about the switch.
         // Until it does, a press would go to a source the page does not show.
@@ -689,6 +702,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     on('command', (c) => ctl?.onCommand?.(c));
     on('automation', (d) => { estop.set(d.stop); ctl?.onAutomation?.(); });
     es.onerror = () => {
+      clockAhead = null;
       setLink(true);
       // The browser reconnects by itself unless the hub refused the stream. A hub that refuses is
       // still there, so then the controls stay in use unless the next request fails too.

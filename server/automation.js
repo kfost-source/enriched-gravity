@@ -682,6 +682,7 @@ export function registerAutomation(route) {
     if (weaker.length && ctx.session.sudoUntil < now()) throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
     const same_ = docPrint(doc) === docPrint(a.doc);
     if (same_) return view(project);
+    const newSafe = otherSafe(a.doc, doc, project.channels).length > 0;
     const next = { doc, clock: wallClock(doc.timeZone) };
     if (a.enabled && !whyNot(project, a) && onlyLess(a.doc, doc)) next.enabled = next.previewed = print(project, doc);
     else if (a.enabled) Object.assign(next, { enabled: null, offReason: 'It was changed. Preview it again, then switch it on.' });
@@ -694,6 +695,7 @@ export function registerAutomation(route) {
     for (const id of Object.keys(a.state.rules)) if (!doc.programs.some((p) => p.id === id)) delete a.state.rules[id];
     tick(project);
     broadcast(project.id, 'automation', { stop: of(project).stop });
+    if (newSafe) broadcast(project.id, 'design', { revision: project.revision, by: 'owner' }); // open pages have to know what "off" is now
     return view(project);
   });
 
