@@ -50,7 +50,7 @@ small on purpose so it can be ported to any microcontroller.
    | `restSec` | break after which the run time starts over | 60, or `minOffSec` if that is longer |
    | `minOffSec` | shortest time off after any stop | 0 |
    | `safe` | the safe value, always accepted; any other value counts as running | 0 |
-   | `min`, `max` | range of accepted values | only the hub's range applies |
+   | `min`, `max` | range of accepted values. Do not set `min` above the channel's minimum in the hub, or its "off" is refused | only the hub's range applies |
 
 4. Run it for real, ideally as a service that restarts on boot:
 

@@ -265,7 +265,8 @@ class Logger:
                 message.set()
                 continue
             try:
-                print(message, file=getattr(sys, stream), flush=True)
+                # In one piece with its line end, or a print() in another thread can land in the same line.
+                print(f"{message}\n", end="", file=getattr(sys, stream), flush=True)
             except Exception:
                 pass
 
