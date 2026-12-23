@@ -434,7 +434,10 @@ export async function projectView(main, id, tab) {
     merge(d.values); lastData = Math.max(lastData, ...Object.values(times));
     drawLive();
   });
-  on('telemetry', ({ t, v }) => {
+  let switching = null;
+  on('telemetry', ({ t, sim, v }) => {
+    // The first readings of a new source arrive before this page knows about the switch.
+    if (sim !== project.sim) return (switching ??= reload().catch(() => {}).finally(() => (switching = null)));
     for (const k of Object.keys(v)) { values[k] = v[k]; times[k] = t; }
     lastData = t;
     ctl?.onValues?.(v, t);
