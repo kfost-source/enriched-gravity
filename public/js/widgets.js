@@ -46,7 +46,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
   const state = h('div.state');
   const dot = h('span.dot', { role: 'img', 'aria-label': 'No reading yet', style: { color: 'var(--faint)' } });
   const card = h('div.card.flat.widget.stale', { class: ch.labels ? 'words' : '', 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label), dot));
-  let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, target = null, pendingUntil = 0;
+  let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, off = null, target = null, pendingUntil = 0;
   let refused = false; // the text says what became of the last press, and stays until the next one
 
   if (ch.kind === 'sensor') {
@@ -69,7 +69,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
     const say = (text) => { refused = true; state.textContent = text; };
     const send = async (value) => {
       const press = to.press(), turn = ++newest, before = to.losses();
-      if (value !== (to.off?.() ?? safeValue(ch))) {
+      if (value !== offNow()) {
         if (press.pressed === undefined) {
           say('Not sent: still connecting to the hub. Try again in a moment.');
           return putBack();
@@ -107,15 +107,32 @@ export function createWidget(ch, to, onOpen, saved = false) {
       card.append(h('div.body', control, h('div.val', valueEl)));
     } else {
       const range = h('input.range.plain', { type: 'range', min: ch.min, max: ch.max, step: ch.step, 'aria-label': ch.label });
-      apply = h('button.btn.sm.primary', { type: 'button', disabled: true, on: { click: () => { apply.disabled = true; target.textContent = ''; send(Number(range.value)); } } }, 'Apply');
+      apply = h('button.btn.sm.primary', { type: 'button', disabled: true, on: { click: () => { choose(); send(Number(range.value)); } } }, 'Apply');
       target = h('span.num.small.muted');
       range.addEventListener('input', () => { target.textContent = `Set to ${withUnit(ch, Number(range.value))}`; apply.disabled = false; pendingUntil = Date.now() + 15000; });
+      // The slider moves in steps, which may miss the safe value, so this sends exactly that.
+      off = h('button.btn.sm', { type: 'button', 'data-off': true, on: { click: () => { const v = offNow(); choose(); range.value = v; send(v); } } });
       control = range;
-      card.append(h('div.val', valueEl, unit), range, h('div.row.between.wrap', target, apply));
+      card.append(h('div.val', valueEl, unit), range, h('div.row.between.wrap', off, h('div.row', target, apply)));
+      nameOff();
     }
     card.append(state);
   }
 
+  function offNow() { return to.off?.() ?? safeValue(ch); }
+  /** Drop a setting that was being chosen but not applied. */
+  function choose() {
+    apply.disabled = true;
+    target.textContent = '';
+  }
+  /** Say what the button does. The owner can set another safe value while the page is open. */
+  function nameOff() {
+    const v = offNow(), text = v === 0 ? 'Off' : `Set to ${v}${ch.unit ? ` ${ch.unit}` : ''}`;
+    if (off.textContent === text) return;
+    off.textContent = text;
+    off.setAttribute('aria-label', `${ch.label}: ${text}`);
+    off.setAttribute('data-tip', v === 0 ? 'Switches this output off now.' : 'Sets this output to its safe value now, the same as an emergency stop does.');
+  }
   /** A command that never took effect must not leave the control looking as if it had. */
   function putBack() {
     if (ch.type !== 'boolean' && !apply.disabled) return; // a new setting is already being chosen
@@ -138,6 +155,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
   }
   /** Values that have stopped arriving are greyed out, and say how old they are. */
   function freshness(now) {
+    if (off) nameOff();
     const old = saved || !lastT || now - lastT > STALE_MS;
     if (old && (saved || ch.kind === 'sensor')) state.textContent = lastT ? `Last reading ${ago(lastT)}` : 'No reading yet';
     if (old === stale) return;
@@ -174,10 +192,8 @@ export function createWidget(ch, to, onOpen, saved = false) {
     lock(on) {
       if (!control || control.disabled === on) return;
       control.disabled = on;
-      if (on && apply) {
-        apply.disabled = true;
-        target.textContent = '';
-      }
+      if (off) off.disabled = on;
+      if (on && apply) choose();
       if (on) putBack();
       if (!saved && !refused) state.textContent = on ? 'Not connected to the hub' : '';
     },

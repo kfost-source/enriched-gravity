@@ -208,6 +208,9 @@ export function channelPrint(doc, channels) {
   }));
 }
 
+/** All that an AI connection must leave as it is for an output in use: what it allows, and what the owner knows it by. */
+export const outputFacts = (c) => JSON.stringify([c.kind, c.type, c.min, c.max, c.label, c.unit, c.step, c.precision]);
+
 /**
  * Why the channels may not be changed like this, or null. Limits and the emergency stop work through
  * the channels, so a redesign must not be a way around them.
@@ -216,7 +219,8 @@ export function channelPrint(doc, channels) {
 export function designConflict(doc, before, after, { agent, stop, live }) {
   const next = new Map(after.map((c) => [c.key, c]));
   const shape = (c) => c && [c.kind, c.type, c.min, c.max].join(' ');
-  const outputs = [...before, ...after].filter((c) => c.kind === 'actuator' && shape(before.find((x) => x.key === c.key)) !== shape(next.get(c.key)));
+  const facts = (c) => c && (agent ? outputFacts(c) : shape(c));
+  const outputs = [...before, ...after].filter((c) => c.kind === 'actuator' && facts(before.find((x) => x.key === c.key)) !== facts(next.get(c.key)));
   const names = [...new Set(outputs.map((c) => c.label))].join(', ');
   if (outputs.length && stop) return `The emergency stop is on, so outputs cannot be added, removed or changed now: ${names}. The owner has to release it first.`;
   if (outputs.length && agent && live) return `This project controls live hardware, so a connection cannot add, remove or change its outputs: ${names}. Ask the owner to make this change, or to switch to Simulation while you redesign.`;
