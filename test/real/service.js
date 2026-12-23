@@ -103,6 +103,8 @@ try {
   assert.equal(first.code, 1);
   assert.match(first.text, /broken on purpose[^]*Nothing runs now/);
   refused(/nothing to run/, 'restart');
+  ok(service(one, 'remove', '--delete-data', '--yes')); // the broken version has made a database that is too new for the next one
+  assert.ok(!fs.existsSync(layout.app) && !fs.existsSync(base));
   ok(service(one, 'install'));
   await healthy();
   const again = service(one, 'start');
