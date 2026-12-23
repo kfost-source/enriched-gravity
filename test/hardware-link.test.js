@@ -154,7 +154,8 @@ test('history: sampled every ten seconds, and kept only as long as the project s
   await node.sync({ values: { tank_level: 3 } });
   assert.deepEqual(await points(30), [...before, 1, 3]);
   await hub.advance(25 * 60 * MINUTE);
-  await hub.restart(); // old samples are cleared at start-up and then hourly
+  await hub.stopCleanly();
+  await hub.boot(); // old samples are cleared at start-up and then hourly
   await owner.signIn(await hub.code());
   await owner.refresh();
   assert.deepEqual(await points(60 * 24 * 7), []);
