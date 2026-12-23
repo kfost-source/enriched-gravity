@@ -251,74 +251,96 @@ test("strangers and agents cannot push out the owner's history", () => {
   assert.ok(tail.length <= 150 && tail.every((a, i) => !i || a.ts <= tail[i - 1].ts), 'newest first');
 });
 
-/* ----- a button press that arrives late (last: these move the clock) ----- */
+/* ----- a button press that arrives late ----- */
 
-const wellAfterStart = (t) => t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 60_000 });
+const { hubClock } = await import('../server/telemetry.js');
+const tooLate = (e) => e.status === 409 && e.code === 'too_late';
+const press = (p, value, ago, more) => call('POST /api/projects/:id/commands', { id: p.id }, { channel: 'valve_open', value, pressed: hubClock() - ago, ...more });
+/** A project in a hub that has been running for a while. */
+function later(t, sim = false) {
+  const real = performance.now.bind(performance);
+  let skipped = 60_000;
+  t.mock.method(performance, 'now', () => real() + skipped);
+  const p = setup();
+  p.source(sim);
+  return { ...p, skip: (ms) => (skipped += ms) };
+}
 
 test('a press from before the hub restarted is refused: an "off" since then may be forgotten', () => {
-  const { id } = setup();
-  assert.throws(() => call('POST /api/projects/:id/commands', { id }, { channel: 'valve_open', value: 40, pressed: Date.now() - 20_000 }), (e) => e.code === 'too_late');
+  assert.throws(() => press(setup(), 40, 25_000), tooLate);
 });
 
 test('a press delivered late is refused, in simulation and live', (t) => {
-  wellAfterStart(t);
-  const p = setup();
-  const press = (age, value = 40) => call('POST /api/projects/:id/commands', { id: p.id }, { channel: 'valve_open', value, pressed: Date.now() - age });
+  const p = later(t);
   for (const sim of [true, false]) {
     p.source(sim);
-    assert.throws(() => press(31_000), (e) => e.status === 409 && e.code === 'too_late');
-    assert.throws(() => press(-60_000), (e) => e.code === 'too_late', 'a time the hub never gave out');
-    for (const pressed of ['', null, '2026-01-01', NaN, {}]) {
-      assert.throws(() => call('POST /api/projects/:id/commands', { id: p.id }, { channel: 'valve_open', value: 40, pressed }), (e) => e.status === 400);
-    }
-    press(20_000);
+    assert.throws(() => press(p, 40, 31_000), tooLate);
+    assert.throws(() => press(p, 40, -1_000), tooLate, 'a time the hub never gave out');
+    for (const pressed of ['', null, '2026-01-01', NaN, {}]) assert.throws(() => press(p, 40, 0, { pressed }), (e) => e.status === 400);
+    press(p, 40, 20_000);
   }
   assert.deepEqual(p.sync(), [40], 'only the press that was in time');
 });
 
 test('the 30 seconds count from the press, not from its arrival', (t) => {
-  wellAfterStart(t);
-  const p = setup();
-  p.source(false);
-  call('POST /api/projects/:id/commands', { id: p.id }, { channel: 'valve_open', value: 40, pressed: Date.now() - 25_000 });
-  t.mock.timers.tick(6_000);
+  const p = later(t);
+  press(p, 40, 25_000);
+  p.skip(6_000);
+  assert.deepEqual(p.sync(), []);
+});
+
+test('a waiting command expires on time even if the clock of the hub is set back', (t) => {
+  const p = later(t);
+  p.command(40);
+  p.skip(31_000);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() - 3_600_000 });
   assert.deepEqual(p.sync(), []);
 });
 
 test('a late "off" is always accepted, and an "on" pressed before it cannot undo it', (t) => {
-  wellAfterStart(t);
-  const p = setup();
-  p.source(false);
-  const press = (value, ago) => call('POST /api/projects/:id/commands', { id: p.id }, { channel: 'valve_open', value, pressed: Date.now() - ago });
-  const refused = (e) => e.code === 'too_late';
-  press(70, 5_000);
-  press(0, 40_000); // the owner wants it off, however long that took to arrive
-  assert.throws(() => press(70, 1_000), refused, 'pressed before the "off" arrived');
+  const p = later(t);
+  press(p, 70, 5_000);
+  press(p, 0, 40_000); // the owner wants it off, however long that took to arrive
+  assert.throws(() => press(p, 70, 1_000), tooLate, 'pressed before the "off" arrived');
   assert.deepEqual(p.sync(), [0]);
-  assert.throws(() => press(70, 1_000), refused, 'also once the "off" was delivered');
-  call('POST /api/projects/:id/commands', { id: p.id }, { channel: 'valve_open', value: 0, pressed: null }); // no hub time known
+  assert.throws(() => press(p, 70, 1_000), tooLate, 'also once the "off" was delivered');
+  press(p, 0, 0, { pressed: null }); // no hub time known
   assert.deepEqual(p.sync(), [0]);
-  p.command(60); // pressed now
+  p.skip(10);
+  press(p, 60, 0);
   assert.deepEqual(p.sync(), [60]);
 });
 
-test('a live view opens with the hub time, for measuring the age of a press', () => {
-  const { id } = setup();
-  let first;
-  const res = Object.assign(new EventEmitter(), { writeHead: () => {}, write: (x) => (first ??= x), end: () => {} });
-  call('GET /api/projects/:id/stream', { id }, {}, { res });
-  const hello = JSON.parse(first.match(/data: (.*)/)[1]);
-  assert.ok(Math.abs(hello.t - Date.now()) < 5_000);
-  res.emit('close');
+test('setting the clock of the hub changes nothing about which press came first', (t) => {
+  const p = later(t);
+  p.command(0);
+  for (const jump of [-1_000, -3_600_000, 3_600_000]) {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + jump });
+    assert.throws(() => press(p, 70, 100), tooLate);
+    p.skip(200);
+    press(p, 70, 100);
+    assert.deepEqual(p.sync(), [70]);
+    p.command(0);
+    t.mock.timers.reset();
+  }
 });
 
-test('a hub clock that was set back does not block presses', (t) => {
+test('a flood of commands cannot hold up an "off"', (t) => {
+  const p = later(t);
+  assert.throws(() => { for (let i = 0; i < 200; i++) p.command(50); }, (e) => e.status === 429);
+  p.command(0);
+  assert.deepEqual(p.sync(), [0]);
+});
+
+test('live views tell the hub time that a press is measured in', (t) => {
   const p = setup();
   p.source(false);
-  wellAfterStart(t);
-  p.command(0);
-  t.mock.timers.reset();
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 30_000 });
-  call('POST /api/projects/:id/commands', { id: p.id }, { channel: 'valve_open', value: 40, pressed: Date.now() });
-  assert.deepEqual(p.sync(), [40]);
+  const seen = [];
+  const res = Object.assign(new EventEmitter(), { writeHead: () => {}, write: (x) => seen.push(x), end: () => {} });
+  call('GET /api/projects/:id/stream', { id: p.id }, {}, { res });
+  p.sync({ valve_open: 5 });
+  const clocks = seen.join('').split('\n\n').filter((x) => /event: (hello|telemetry)/.test(x)).map((x) => JSON.parse(x.match(/data: (.*)/)[1]).clock);
+  assert.equal(clocks.length, 2);
+  for (const c of clocks) assert.ok(Math.abs(c - hubClock()) < 5_000);
+  res.emit('close');
 });
