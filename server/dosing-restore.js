@@ -50,13 +50,19 @@ export function keepDosed(current, next, { undone }) {
       const again = next.prepare('UPDATE dosing SET enabled = ?, off_reason = ?, previewed = ? WHERE project = ?');
       for (const r of undone ? was : []) {
         const now = from?.rows.find((x) => x.project === r.project);
-        // With another plan in between, nobody has said that this one should go on.
-        if (kept.has(r.project) && (from.isOlder || (now.enabled !== null && now.plan === r.plan))) again.run(r.enabled, r.off_reason, r.previewed, r.project);
+        // After another plan, or an older version, where dosing was off anyway, nobody has said that this should go on.
+        if (kept.has(r.project) && !from.isOlder && now.enabled !== null && now.plan === r.plan) again.run(r.enabled, r.off_reason, r.previewed, r.project);
       }
       markUsedUp(next, kept);
     });
   } catch (e) {
-    if (!isLasting(e)) throw e; // the hub does not dose with what it cannot read, so this must not keep it from starting
+    if (!isLasting(e)) throw e;
+    // Trying again would not help, and this must not keep the hub from starting. So at least nothing goes on with old amounts.
+    try {
+      next.exec("UPDATE dosing SET enabled = NULL, previewed = NULL, state = 'null', off_reason = 'Older data was restored.'");
+    } catch {
+      /* then the hub cannot read it either */
+    }
   }
 }
 

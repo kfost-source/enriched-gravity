@@ -476,6 +476,15 @@ test('which amounts hold after a restore, with two databases', () => {
   }
   assert.ok(swap(other("UPDATE dosing_log SET data = 'x' WHERE type = 'dose'"), make(running, [first]), true)[1] > 1000, 'a line that cannot be read');
   assert.equal(swap(other("UPDATE dosing SET plan = '{}'"), make({}, [first]), true)[0], null, 'another plan does not go on by itself');
+  const version = given().prepare('PRAGMA user_version').get().user_version;
+  assert.deepEqual(swap(other(`PRAGMA user_version = ${version - 1}`), make({}, [first]), true), [null, 7], 'nor after an older version that could dose');
+  for (const undone of [true, false]) {
+    const next = make({}, [first]);
+    next.exec("UPDATE dosing SET enabled = 'x', previewed = 'x'; CREATE TRIGGER no_lines BEFORE INSERT ON dosing_log BEGIN SELECT RAISE(ABORT, 'no'); END");
+    keepDosed(given, next, { undone });
+    const r = next.prepare('SELECT enabled, state FROM dosing').get();
+    assert.deepEqual([r.enabled, r.state], [null, 'null'], 'the log takes no lines: off, and nobody can tell');
+  }
   // Again, as after a power cut.
   const back = make({}, [first]), tried = given(), close = tried.close.bind(tried);
   tried.close = () => {};
