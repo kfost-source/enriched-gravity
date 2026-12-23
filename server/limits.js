@@ -27,7 +27,7 @@ export function wallClock(timeZone) {
 }
 
 export const newState = () => ({ sensors: {}, outs: {}, locks: {}, rules: {}, manual: {}, parked: {}, real: {}, held: {} }); // the last three belong to automation.js
-const outOf = (state, key) => (state.outs[key] ||= { sent: null, sentAge: 0, running: false, on: 0, run: 0, off: null, date: '', daily: 0, by: null, ending: false });
+export const outOf = (state, key) => (state.outs[key] ||= { sent: null, sentAge: 0, running: false, on: 0, run: 0, off: null, date: '', daily: 0, by: null, ending: false });
 
 export const shape = ({ key, kind, type, min, max }) => ({ key, kind, type, min, max });
 /** What a controller has to know about a project. A sensor that only a rule used may be gone: naming it would make the whole set invalid. */

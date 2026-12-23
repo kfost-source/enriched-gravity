@@ -284,7 +284,7 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   But a password or authenticator you changed since is the old one again, so change it once more.
 - Going back also keeps an emergency stop on, and leaves schedules and rules off. After an update that did not work, a stop that was pressed while it was
   tried stays on, too. If the newer database cannot be read, every project with outputs is stopped. A version from before schedules and limits (database
-  version 4 or lower) has no emergency stop, so it cannot keep one. The installer says so.
+  version 4 or lower) has no emergency stop, so it cannot keep one. The installer says so. The time that outputs ran meanwhile counts toward their limits.
 - What the service reports back is not trusted: the installer takes only a version, a file name and a reason from it.
 - An update never opens a port or changes who can reach the hub. The settings can hold secrets, so only administrators and the hub can read them.
 - The first setup token is in the log, as with a normal start. It stops working once the owner account exists.
