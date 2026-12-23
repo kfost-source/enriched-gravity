@@ -6,6 +6,10 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 
 const now = S.now;
+const STARTED = now();
+/** Like now(), but nobody can set it. Browsers get it as `clock`, to say when a button was pressed. */
+export const hubClock = () => Math.round(STARTED + performance.now() - BOOT);
+const BOOT = performance.now();
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 /* ---------- live state ---------- */
@@ -36,7 +40,7 @@ export function ingest(project, values) {
       L.saved[c.key] = t;
     }
   }
-  if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, v: out });
+  if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, clock: hubClock(), v: out });
   return Object.keys(out).length;
 }
 
@@ -124,20 +128,19 @@ const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must 
 const commands = new Map(); // projectId -> [cmd]
 
 /**
- * When a button was pressed, in hub time. The browser works it out from the last time the hub
- * told it (`t` in "hello" and "telemetry") plus what its own stopwatch measured since, so a wrong
+ * When a button was pressed, in hubClock() time. The browser works it out from the last time the hub
+ * told it (`clock` in "hello" and "telemetry") plus what its own stopwatch measured since, so a wrong
  * clock on the phone does not matter. Any delay in between makes a press look older, never newer.
  * The safe value is accepted however late it is, and nothing pressed before it arrived can undo it.
  */
 function pressTime(pressed, lastOff) {
-  if (pressed === undefined) return now();
+  if (pressed === undefined) return hubClock();
   if (!Number.isFinite(pressed)) throw new HttpError(400, 'bad_value', 'The time of the press must be a number.');
-  const age = now() - pressed;
-  if (age > COMMAND_TTL || age < -2_000 || (pressed <= lastOff && lastOff <= now())) throw new HttpError(409, 'too_late', 'This press reached the hub too late, so nothing was changed. Try again.');
-  return Math.min(pressed, now());
+  const age = hubClock() - pressed;
+  if (age > COMMAND_TTL || age < -250 || pressed <= lastOff) throw new HttpError(409, 'too_late', 'This press reached the hub too late, so nothing was changed. Try again.');
+  return Math.min(pressed, hubClock());
 }
 
-const STARTED = now(); // presses from before are refused: an "off" since then may be forgotten
 const lastOffs = new Map(); // projectId -> { channel: when its safe value was last commanded }
 const safeValue = (c) => (c.type === 'boolean' ? 0 : c.min);
 
@@ -151,8 +154,8 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (value < c.min || value > c.max) throw new HttpError(400, 'out_of_range', `${c.label} accepts ${c.min} to ${c.max} ${c.unit}.`.trim());
   const offs = lastOffs.get(project.id) || lastOffs.set(project.id, Object.create(null)).get(project.id);
   const isOff = value === safeValue(c);
-  const created = isOff ? now() : pressTime(pressed, offs[c.key] ?? STARTED);
-  if (!S.rateLimit(`cmd:${project.id}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
+  const created = isOff ? hubClock() : pressTime(pressed, offs[c.key] ?? STARTED); // an "off" from before the start may be forgotten
+  if (!isOff && !S.rateLimit(`cmd:${project.id}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
 
   const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, status: 'pending' };
   audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
@@ -197,7 +200,7 @@ export function switchSource(project) {
 }
 
 function sweepCommands() {
-  const t = now();
+  const t = hubClock();
   for (const [pid, q] of commands) {
     for (const c of q) {
       if ((c.status === 'pending' || c.status === 'sent') && t - c.created > COMMAND_TTL) expire(pid, c);
@@ -318,7 +321,7 @@ export function registerTelemetry(route) {
     const { res } = ctx;
     ctx.streaming = true;
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ t: now(), sim: !!p.sim?.enabled, values: latest(p.id) })}\n\n`);
+    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ clock: hubClock(), sim: !!p.sim?.enabled, values: latest(p.id) })}\n\n`);
     const set = streams.get(p.id) || streams.set(p.id, new Set()).get(p.id);
     set.add(res);
     const beat = setInterval(() => send(res, ': keep-alive\n\n'), 20_000);
@@ -418,7 +421,7 @@ export function registerTelemetry(route) {
         }
         c.status = 'sent';
         c.node = node.id;
-        commandsOut.push({ id: c.id, channel: c.channel, value: c.value, issued: c.created });
+        commandsOut.push({ id: c.id, channel: c.channel, value: c.value, issued: t - (hubClock() - c.created) });
         broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
     }
