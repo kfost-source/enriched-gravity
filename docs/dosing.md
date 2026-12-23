@@ -67,7 +67,8 @@ batches follows the one named here.
    reading is outside its range, and ends when it reaches the middle.
 3. **One dose**, by one pump. For nutrients: the first concentrate, mix, the next concentrate, mix, and so on, because
    concentrates that meet undiluted can form solids. The mixing time is never cut short. A round begins with the concentrate that got the fewest
-   doses in the last 24 hours, so that rounds which end early do not always leave out the same one.
+   doses in the last 24 hours, so that rounds which end early do not always leave out the same one. Nutrients pumped into a cup by hand count as given
+   too, so the others may then go first for a while.
 4. **Mix, wait, measure again.** Then start at 1. Only time counts in which the mixer reported that it runs, or in which new reports came
    from both probes. One call adds at most 5 seconds, so a computer that slept has not mixed or measured anything.
 
@@ -112,7 +113,8 @@ mixer on a timer no round and no check would ever be finished. So change the wat
 
 A change of the plan between doses starts over with mixing. A pump that was taken out is still told to be off for 10 minutes. If a
 liquid moves to another output, what it used moves with it, also if it was out of the plan for a while. After any change among the nutrient
-pumps, the most that one of them gave before it counts for all of them, because the app cannot tell which is which.
+pumps, the most that one of them gave before it counts for all of them, because the app cannot tell which is which. It cannot see at all when bottles are
+exchanged without a change of the plan: do not do that. A run by hand that is still going on when its pump leaves the plan counts with the longest time its limits allow.
 
 ## Through the limits, not around them
 

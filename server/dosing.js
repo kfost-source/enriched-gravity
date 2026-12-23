@@ -118,8 +118,9 @@ export const newDosing = () => ({
   steady: null, // { ph: [lowest, highest], ec: [...], ages: [of the last reports], wait, ms }
   since: { acid: null, base: null }, // ms since the last one ended; null: never
   // What was given in the last 24 hours in which the hub ran. No calendar and no clock can change it. `age`: ms since the
-  // end of this piece, `span`: ms since its beginning, `feeds`: the nutrient pumps that the plan had then.
+  // end of this piece, `span`: ms since its beginning, `feeds`: which list of nutrient pumps the plan had then.
   used: [], // { output, role, feeds, ml, age, span }
+  feeds: 1, // goes up with every change of that list, also back to an earlier one: the bottles may have changed places
   // Pumps that run without an order from here. `alone`: ms that nobody asked for. `grace`: ms that a pump
   // may still run after somebody ran it by hand. `quiet`: ms since then. `silent`: ms without a report. `seen`: a report said that it ran.
   other: {}, // { ms, alone, grace, quiet, silent, seen }
@@ -160,7 +161,7 @@ function isIntact(s) {
     (a === null || (isObject(a) && fits(a, s.plan) && isPair(a.range) && Number.isInteger(a.doses) && isAmount(a.cuts) && isAmount(a.flat) && isAmount(a.flatFrom) && typeof a.check === 'boolean' && (a.before === null ? !a.check : isValues(a.before)))) &&
     (w === null || (isObject(w) && isPair(w.ph) && isPair(w.ec) && isPair(w.ages) && isAmount(w.wait) && isAmount(w.ms))) &&
     isObject(s.since) && ['acid', 'base'].every((k) => s.since[k] === null || isAmount(s.since[k])) &&
-    Array.isArray(s.used) && s.used.every((e) => isObject(e) && typeof e.output === 'string' && ['acid', 'base', 'feed'].includes(e.role) && typeof e.feeds === 'string' && [e.ml, e.age, e.span].every(isAmount)) &&
+    Array.isArray(s.used) && s.used.every((e) => isObject(e) && typeof e.output === 'string' && ['acid', 'base', 'feed'].includes(e.role) && isAmount(e.feeds) && [e.ml, e.age, e.span].every(isAmount)) && isAmount(s.feeds) &&
     isObject(s.other) && Object.values(s.other).every((o) => isObject(o) && [o.ms, o.alone, o.grace, o.quiet, o.silent].every(isAmount) && typeof o.seen === 'boolean') &&
     isAmount(s.away) &&
     allAmounts(s.leaving)
@@ -177,7 +178,7 @@ const feedsOf = (plan) => JSON.stringify(plan.feeds.map((f) => f.output));
  */
 function usedBy(p, used, feeds) {
   let ml = 0;
-  const before = {}; // feeds -> output -> mL
+  const before = {}; // list -> output -> mL
   for (const e of used) {
     if (p.role === 'feed' && e.role === 'feed' && e.feeds !== feeds) {
       const was = (before[e.feeds] ||= {});
@@ -188,7 +189,10 @@ function usedBy(p, used, feeds) {
   return ml;
 }
 /** { output: mL of the last 24 hours in which the hub ran } for the pumps of a plan. */
-export const usedOf = (plan, state) => Object.fromEntries(pumpsOf(plan).map((p) => [p.output, usedBy(p, Array.isArray(state?.used) ? state.used : [], feedsOf(plan))]));
+export function usedOf(plan, state) {
+  const used = Array.isArray(state?.used) ? state.used : [], isSame = isPlanText(state?.plan) && feedsOf(JSON.parse(state.plan)) === feedsOf(plan);
+  return Object.fromEntries(pumpsOf(plan).map((p) => [p.output, usedBy(p, used, !state?.plan || isSame ? state?.feeds : null)]));
+}
 
 /* ---------- the decision ---------- */
 
@@ -201,13 +205,12 @@ export function decide(plan, state, input) {
   const report = (key) => (Number.isFinite(readings[key]?.v) && readings[key].age >= 0 && readings[key].age <= REPORT_MS ? readings[key] : null);
   const values = () => ({ ph: readings[plan.sensors.ph]?.v ?? null, ec: readings[plan.sensors.ec]?.v ?? null });
   const isOpen = () => s.phase === 'dosing' || s.phase === 'ending';
-  const usedNow = (p) => usedBy(p, s.used, feedsOf(plan));
-  let feeds = s.plan === null ? feedsOf(plan) : feedsOf(JSON.parse(s.plan));
+  const usedNow = (p) => usedBy(p, s.used, s.feeds);
   const count = ({ output, role }, ml) => {
     if (!(ml > 0)) return;
-    const last = s.used.findLast((e) => e.output === output && e.role === role && e.feeds === feeds);
+    const last = s.used.findLast((e) => e.output === output && e.role === role && e.feeds === s.feeds);
     if (last && last.span < PIECE_MS) Object.assign(last, { ml: last.ml + ml, age: 0 });
-    else s.used.push({ output, role, feeds, ml, age: 0, span: 0 });
+    else s.used.push({ output, role, feeds: s.feeds, ml, age: 0, span: 0 });
   };
   const mix = () => Object.assign(s, { phase: 'mixing', mixLeft: plan.mixSec * 1000, steady: null });
 
@@ -227,6 +230,15 @@ export function decide(plan, state, input) {
     Object.assign(s, { phase: 'stopped', why, aim: null });
     events.push({ type: 'stopped', why, ...values() });
   };
+  /** Nobody can say how long a run by hand goes on from here: count the longest time that the limits allow. */
+  const countRest = (p) => {
+    const o = s.other[p.output];
+    if (!o?.ms) return false;
+    count(p, Math.max(0, worstMs(p) - o.ms) / 1000 * p.mlPerSec);
+    if (p.role !== 'feed') s.since[p.role] = 0;
+    delete s.other[p.output];
+    return true;
+  };
   /** What was under way is no longer worth finishing. What the last dose did is still checked. */
   const dropRound = () => {
     s.steady = null;
@@ -235,7 +247,7 @@ export function decide(plan, state, input) {
 
   // 1. Can the state be used, and does it belong to this plan?
   if (!intact) {
-    for (const role of ['acid', 'base', 'feed']) s.used.push({ output: '', role, feeds: '', ml: LOST_ML, age: 0, span: 0 });
+    for (const role of ['acid', 'base', 'feed']) s.used.push({ output: '', role, feeds: 0, ml: LOST_ML, age: 0, span: 0 });
     s.since = { acid: 0, base: 0 };
     halt("What was saved about dosing cannot be read. The amounts for 24 hours count as used up.");
   }
@@ -248,13 +260,17 @@ export function decide(plan, state, input) {
   const planText = JSON.stringify(plan);
   if (s.plan !== planText) {
     if (s.plan !== null) {
-      for (const old of pumpsOf(JSON.parse(s.plan))) if (!pumps.some((p) => p.output === old.output)) s.leaving[old.output] = 0;
+      for (const old of pumpsOf(JSON.parse(s.plan))) {
+        if (!pumps.some((p) => p.output === old.output)) s.leaving[old.output] = 0;
+        // A pump that somebody runs by hand is not looked after any more, or not as the same one.
+        if (!pumps.some((p) => p.output === old.output && p.role === old.role && p.mlPerSec === old.mlPerSec)) countRest(old);
+      }
       if (s.dose) halt('The plan was changed during a dose. Look at the pump before you continue.');
       else if (s.phase !== 'stopped') mix();
       s.aim = null;
     }
+    if (s.plan !== null && feedsOf(JSON.parse(s.plan)) !== feedsOf(plan)) s.feeds += 1;
     s.plan = planText;
-    feeds = feedsOf(plan);
   }
   for (const key of Object.keys(s.leaving)) {
     s.leaving[key] += dt;
@@ -267,11 +283,7 @@ export function decide(plan, state, input) {
     dropRound();
     // A pump that somebody ran by hand may have gone on until its limits ended it.
     for (const p of pumps) {
-      const o = s.other[p.output];
-      if (!o?.ms) continue;
-      count(p, Math.max(0, worstMs(p) - o.ms) / 1000 * p.mlPerSec);
-      if (p.role !== 'feed') s.since[p.role] = 0;
-      delete s.other[p.output];
+      if (!countRest(p)) continue;
       if (s.phase === 'idle' || s.phase === 'mixing') {
         s.aim = null;
         mix();
@@ -461,22 +473,23 @@ export function decide(plan, state, input) {
     if (aim.doses >= plan.maxDoses) return stopNow(`${aim.doses} doses of ${NAMES[aim.what]} were not enough. Look at the tank before you continue.`);
     const other = { acid: 'base', base: 'acid' }[aim.what];
     if (other && s.since[other] !== null && s.since[other] < plan.oppositeSec * 1000) return `Waiting: ${NAMES[other]} was used too recently.`;
+    const full = needed.filter((p) => usedNow(p) + p.doseMl > p.dailyMl);
+    if (full.length) return `Waiting: the amount of ${NAMES[aim.what]} for 24 hours is used up. ${freeAgain(full)}`;
     for (const p of needed) {
-      if (usedNow(p) + p.doseMl > p.dailyMl) return `Waiting: the amount of ${NAMES[aim.what]} for 24 hours is used up. ${freeAgain(p)}`;
       if (input.blocked?.[p.output]) return `Waiting: ${input.blocked[p.output]}.`;
     }
     aim.doses += 1;
     aim.before = now;
     // Rounds that end early would always leave out the last ones. So the concentrate that got the fewest doses goes first.
-    const had = needed.map((p) => s.used.reduce((ml, e) => (e.output === p.output && e.feeds === feeds ? ml + e.ml : ml), 0) / p.doseMl);
+    const had = needed.map((p) => s.used.reduce((ml, e) => (e.output === p.output && e.feeds === s.feeds ? ml + e.ml : ml), 0) / p.doseMl);
     aim.first = had.findIndex((n) => n < Math.min(...had) + 0.5);
     begin(needed[aim.first]);
     return null;
   }
-  /** When there is room for a dose again. */
-  function freeAgain(p) {
+  /** When there is room for a dose of all of these again. */
+  function freeAgain(list) {
     const ages = [...new Set(s.used.map((e) => e.age))].sort((a, b) => b - a); // these go one after the other
-    const isFree = (age) => usedBy(p, s.used.filter((e) => e.age < age), feedsOf(plan)) + p.doseMl <= p.dailyMl;
+    const isFree = (age) => list.every((p) => usedBy(p, s.used.filter((e) => e.age < age), s.feeds) + p.doseMl <= p.dailyMl);
     let low = 0, high = ages.length - 1;
     while (low < high) {
       const mid = (low + high) >> 1;

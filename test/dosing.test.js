@@ -24,7 +24,7 @@ const HARD = { alkalinity: 0.002, carbonate: 0.0022 }; // pH 7.3
 const TARGETS = { ph: [5.5, 6.5], ec: [1.2, 1.8] };
 
 /** What was given up to now, in one piece each. */
-const gave = (ml, { age = 0, plan = PLAN } = {}) => Object.entries(ml).map(([output, n]) => ({ output, role: output.startsWith('feed') ? 'feed' : output, feeds: JSON.stringify(plan.feeds.map((f) => f.output)), ml: n, age, span: age }));
+const gave = (ml, { age = 0, feeds = 1 } = {}) => Object.entries(ml).map(([output, n]) => ({ output, role: output.startsWith('feed') ? 'feed' : output, feeds, ml: n, age, span: age }));
 
 /** What `decide` would be told next, with fresh reports. */
 const input = (rig, { age = 0 } = {}) => ({
@@ -897,10 +897,30 @@ test('a nutrient that changes its place and its output does not get a second amo
   s = go([b, c], go([b], s));
   assert.ok(used([b, c], s).feed_c >= 400 && used([b, c], s).feed_b >= 400);
   s = go([a, b], s);
-  assert.deepEqual([used([a, b], s).feed_a, used([a, b], s).feed_b], [400, 100], 'as it was');
+  assert.deepEqual([used([a, b], s).feed_a, used([a, b], s).feed_b], [400, 400], 'the bottles may have changed places');
   // Some of each before and after a change adds up.
-  s = go([b, c], { ...rig.state, used: [...gave({ feed_a: 100 }), ...gave({ feed_b: 30 }, { plan: { feeds: [b, c] } })] });
+  s = go([b, c], { ...rig.state, feeds: 2, plan: JSON.stringify({ ...PLAN, feeds: [b, c] }), used: [...gave({ feed_a: 100 }), ...gave({ feed_b: 30 }, { feeds: 2 })] });
   assert.deepEqual([used([b, c], s).feed_b, used([b, c], s).feed_c], [130, 100]);
+});
+
+test('a run by hand is still counted when its pump leaves the plan', () => {
+  const rig = new Rig();
+  rig.run(20 * MIN);
+  const hand = { ...input(rig), byHand: { acid: true } }, moved = { ...PLAN, acid: { ...PLAN.acid, output: 'acid2' } };
+  let s = rig.state;
+  for (let i = 0; i < 3; i++) s = decide(PLAN, s, hand).state;
+  s = decide(moved, s, hand).state;
+  assert.ok(usedOf(moved, s).acid2 >= 12.5, String(usedOf(moved, s).acid2)); // 25 s of maxOnSec
+  assert.ok(s.since.acid <= 1000);
+});
+
+test('with two nutrients used up, the status names the later time', () => {
+  const rig = new Rig({ ec: 1 });
+  rig.run(59_000);
+  const at = { ...rig.state, used: [...gave({ feed_a: 400 }, { age: 22 * HOUR }), ...gave({ feed_b: 400 }, { age: 14 * HOUR })] };
+  let r = { state: at };
+  for (let i = 0; i < 70; i++) r = decide(PLAN, r.state, input(rig));
+  assert.match(r.status.text, /in about 10 hours/);
 });
 
 test('rounds that end after their first dose do not leave out the second nutrient', () => {
