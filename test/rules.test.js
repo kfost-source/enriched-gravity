@@ -10,6 +10,7 @@ for (const k of Object.keys(process.env)) if (k.startsWith('EG_')) delete proces
 Object.assign(process.env, { EG_DATA_DIR: dataDir, EG_SCRYPT_N: '16384' });
 after(() => removeDir(dataDir));
 const S = await import('../server/security.js');
+const { validateSettings } = await import('../server/projects.js');
 const { validateScene, validateChannels, validateGuide, unboundKeys, Invalid } = await import('../server/schema.js');
 const { starterFor, TIERS } = await import('../server/templates.js');
 
@@ -106,4 +107,13 @@ test('channels: limits must make sense and references must exist', () => {
   refused(() => validateChannels([{ key: 'a', kind: 'sensor' }, { key: 'a', kind: 'sensor' }]), /used twice/);
   const [onOff] = validateChannels([{ key: 'a', kind: 'actuator', type: 'boolean', min: -5, max: 500 }]);
   assert.deepEqual([onOff.min, onOff.max], [0, 1], 'on/off stays on/off');
+});
+
+test('growing something is optional: new projects start without it, and saved choices stay', () => {
+  assert.equal(validateSettings({}).growMethod, 'none');
+  const saved = validateSettings({ growMethod: 'nft', crops: 'Basil' });
+  assert.deepEqual([saved.growMethod, saved.crops], ['nft', 'Basil']);
+  const later = validateSettings({ budget: 50 }, saved);
+  assert.deepEqual([later.growMethod, later.crops], ['nft', 'Basil'], 'another change leaves them alone');
+  assert.equal(validateSettings({ growMethod: 'soil' }).growMethod, 'soil');
 });

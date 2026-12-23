@@ -36,7 +36,7 @@ export function homeView(main, projects) {
   const grid = h('section.grid.mt');
   const addTitle = h('h3');
   const add = h('a.card.pcard.add', { href: '#/new' },
-    h('span.plus', icon('plus', 26)), h('div', addTitle, h('p.small', { style: { 'margin-top': '4px' } }, 'From one valve on a tank to an off-grid tiny house.')));
+    h('span.plus', icon('plus', 26)), h('div', addTitle, h('p.small', { style: { 'margin-top': '4px' } }, 'From one valve on a tank to an off-grid home.')));
   const cards = new Map(); // id -> { sig, el }
 
   /** Only cards whose content changed are replaced; the rest stay as they are. */

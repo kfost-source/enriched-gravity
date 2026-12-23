@@ -5,11 +5,11 @@
 export const TIERS = [
   null,
   'Single control loop',
-  'Countertop system',
-  'Grow rack',
-  'Grow room',
-  'Greenhouse / hybrid power',
-  'Off-grid tiny house',
+  'Benchtop system',
+  'Complete machine',
+  'Room or workshop',
+  'Building / hybrid power',
+  'Off-grid home',
 ];
 
 const O = (id, type, label, position, size, extra = {}) => ({ id, type, label, position, size, ...extra });
