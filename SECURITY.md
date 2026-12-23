@@ -48,7 +48,7 @@ device, physical access to controllers, and denial of service at the network lev
   code also approves the device it is used on, so a lost phone or laptop cannot lock you out.
   Devices can be renamed and revoked; revoking ends their sign-ins immediately.
 - **Sessions.** Random 256-bit identifiers stored hashed on the server, bound to the device,
-  ended after 8 hours idle or 14 days (configurable). Signing in on several devices at once is
+  ended after 8 hours idle or 14 days (configurable). Refreshes a page makes by itself do not count as activity. Signing in on several devices at once is
   supported; each sign-in is listed and can be ended individually.
 - **Step-up.** Anything that changes who or what can reach your systems (new access tokens,
   approving a connector, creating or removing node keys, pairing windows, enabling AI control,
@@ -56,6 +56,23 @@ device, physical access to controllers, and denial of service at the network lev
   10 minutes.
 - **Audit trail.** Sign-ins, failures, device changes, connections, design updates, agent tool
   calls and commands are recorded with time, actor and address, and shown on the Security page.
+
+## Test mode is a separate program
+
+`npm run test-mode` opens the app without a sign-in, for development. The server contains no
+bypass, so no setting, header or address can switch one on in the normal start. Test mode is a
+separate program (`tools/test-mode.js`) that starts the ordinary server on an empty temporary
+folder, completes the ordinary setup itself, and relays the browser to it as that made-up owner.
+
+- It listens on `127.0.0.1` only and refuses to start when any hub setting (address, HTTPS, proxy,
+  data folder, key) or `NODE_ENV=production` is present.
+- The hub behind it still checks `Host`, `Origin`, cross-site requests and CSRF tokens.
+- Live hardware, node keys and paid AI requests are refused.
+- It drops browser cookies in both directions, so a real hub's sign-in on the same computer is
+  neither read nor replaced.
+- Its data is deleted when it closes. If it is killed instead, an `eg-throwaway-…` folder of made-up
+  data stays in the system's temporary folder and can be deleted.
+- Any program running on the same computer can open it. Do not enter anything real in it.
 
 ## Browser surface
 
@@ -141,6 +158,49 @@ is exactly the kind of feature that had to change. Instead:
   tool, and the design guide tells them never to ask you for one.
 - Text from an agent (labels, notes, guide steps) is displayed to you; treat it like any text
   written by a third party.
+- **An agent cannot change what an output allows while AI control is on.** It cannot add or remove
+  an output or change its type, min or max, so it can neither widen a limit nor take away your way
+  to switch something off. Only the owner can, directly or by switching AI control off for a
+  redesign. Switching it back on needs an authenticator code and accepts the limits as they are
+  then, so the app lists them first.
+
+## Plant tracking
+
+- Batches and the grow log are reachable only by the signed-in owner on a trusted device
+  (`/api/projects/<id>/batches` and `/log`). Changes need the same-origin and CSRF checks like
+  every other write. AI connections have no tool that reads or changes them.
+- Every field is checked on the server: known kinds only, numeric ranges, length and count
+  limits (200 batches and 50,000 log entries per project). Text is shown as text, never as markup.
+- Deleting a project deletes its batches and log, in the same step.
+
+### Photos
+
+An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as untrusted:
+
+- **Same checks as any write**: signed-in owner, same origin, CSRF token, JSON body. This route
+  accepts up to 6 MB; the limits of other routes are unchanged. At most 60 uploads a minute.
+- **Rebuilt, not trusted.** The browser redraws the photo before sending it. The hub then accepts
+  only JPEG and writes a new file from the parts needed to draw it. Every metadata section
+  (location, camera details, comments, embedded previews) and anything after the end of the
+  picture is left out, also when something other than the app sends it. The hub never decodes
+  the picture, so there is no image library to attack.
+- **Limits**: 4 MB and 4,096 pixels a side, 1,000 photos per project, and no upload when less than
+  500 MB of disk space is left.
+- **Stored** in `data/photos` under random names chosen by the hub; no name or path from the
+  sender is used. Files are not encrypted, so protect `data/` like the database.
+- **Shown** only to the signed-in owner, always as `image/jpeg` with `nosniff`. A browser may keep
+  a copy, but has to ask the hub, signed in, before using it again after a reload.
+- Deleting a photo or a batch removes the files at once, deleting a project within a minute, or
+  as soon as no other program has them open. Files the database does not know are left alone, for
+  example after restoring an older backup: remove those from `data/photos` by hand.
+
+### History and downloads
+
+- `/api/projects/<id>/summary` and `/export` only read, and only for the signed-in owner from the
+  app's own pages. Each download is written to the audit log; at most 10 start per minute.
+- In CSV files, text that a spreadsheet would run as a formula gets a leading apostrophe.
+- Hourly summaries are kept for five years, longer than "Keep history for" in the project
+  settings, which covers single readings. Deleting a project deletes its summaries too.
 
 ## Hardware nodes
 
@@ -152,11 +212,12 @@ is exactly the kind of feature that had to change. Instead:
   seconds off and repeated nonces. Each reply is signed over the request nonce and the reply
   body, so a node can tell a real hub from an impostor even if TLS is misconfigured.
 - **Commands** are limited to the channel's min/max, expire after 30 seconds if not delivered,
-  are superseded by newer commands for the same channel, and are acknowledged by the node.
+  are superseded by newer commands for the same channel, and are acknowledged by the node. They
+  are checked again on delivery: a lowered limit, or AI control switched off, cancels them.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
   and no commands are sent.
-- The reference client checks ranges again, drops stale commands, and calls `fail_safe()` after
-  repeated failed syncs.
+- The reference client drops stale commands and never acknowledges a failed one. It calls
+  `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.
 
 ## Before you go online
 
@@ -164,6 +225,8 @@ is exactly the kind of feature that had to change. Instead:
 - [ ] Prefer a private network (WireGuard or similar) if you do not need cloud connectors.
 - [ ] Run the hub as an unprivileged user; keep `data/` readable by that user only.
 - [ ] Back up `data/` (database **and** `master.key`), and keep recovery codes offline.
+      Database upgrades leave copies in `data/backups/`. They hold the same hashed and encrypted
+      secrets as the database, with the same owner-only permissions, so protect them equally.
 - [ ] Set `EG_TRUST_PROXY=1` only behind your own reverse proxy, and make that proxy overwrite
       `X-Forwarded-For`.
 - [ ] Keep Node.js and the operating system patched.
@@ -187,8 +250,5 @@ Software cannot make an unsafe build safe. Whatever the hub, an agent or the net
 - Passkeys (WebAuthn) are not implemented yet.
 - Rate limits and replay caches are in memory, sized for a single-owner instance; they reset on
   restart (timestamps still bound replay to a 90-second window).
-- An agent with **both** Design and Control can change a channel's min/max and then send a command
-  within the new range. Do not give one connection both, or watch it closely, and keep hard limits
-  in the controller.
 - No independent security audit has been done. Read the code, run `npm test`, and report what
   you find.

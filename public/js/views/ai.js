@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // AI connection: connect Claude or ChatGPT to this hub (an MCP server), and the
 // consent screen they land on when they ask for access.
-import { h, clear, icon, logo, field, toast, modal, confirmDialog, copyText, segmented, ago, dateTime } from '../dom.js';
+import { h, clear, icon, skeletonCards, logo, field, toast, modal, confirmDialog, copyText, segmented, ago, dateTime } from '../dom.js';
 import { api, session } from '../api.js';
 
 const SCOPE_INFO = {
@@ -33,7 +33,7 @@ const SERVICES = {
 const cancelled = (e) => { if (e.code !== 'cancelled') toast(e.message, 'bad'); };
 
 export async function aiView(main) {
-  const wrap = h('div');
+  const wrap = h('div', h('div.col.gap-lg', skeletonCards(3)));
   main.append(
     h('header.page-head', h('div', h('span.eyebrow', 'AI connection'), h('h1', { style: { 'margin-top': '6px' } }, 'Connect your AI'),
       h('p', 'Use the Claude or ChatGPT account you already have. It can read your briefs, model your systems as live digital twins and write your build guides. Both get the same tools and the same limits.'))),
@@ -78,7 +78,7 @@ export async function aiView(main) {
       timer = setInterval(async () => {
         tick();
         if (++n % 3 || document.querySelector('.overlay')) return;
-        const next = await api.get('/api/ai/connections').catch(() => null);
+        const next = await api.get('/api/ai/connections', { background: true }).catch(() => null);
         if (gone || !next) return;
         const added = next.tokens.find((t) => !known.has(t.id));
         if (added) toast(`${added.label} is connected`, 'ok');

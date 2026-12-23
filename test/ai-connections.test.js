@@ -13,7 +13,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { agentForRedirects, connectionLabel } from '../server/agents.js';
 
-const PORT = 40000 + (process.pid % 20000);
+const PORT = 10000 + (process.pid % 3000) * 3; // three in a row, below the ports systems hand out themselves
 const ORIGIN = `http://localhost:${PORT}`;
 const MCP = `${ORIGIN}/mcp`;
 const root = path.resolve(import.meta.dirname, '..');

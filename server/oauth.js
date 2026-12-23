@@ -7,7 +7,7 @@
 //    consent, and every grant is bound to this hub's own MCP address (RFC 8707).
 import crypto from 'node:crypto';
 import { cfg } from './config.js';
-import { col, audit } from './store.js';
+import { col, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { AGENTS, agentForRedirects, appLabel, connectionLabel, isAgent, plainName } from './agents.js';
@@ -38,8 +38,7 @@ function endConnection(token) {
   for (const [k, g] of codes) if (g.clientId === token.clientId) codes.delete(k);
   const client = col.oauthClients.get(token.clientId);
   if (client && !connected(client.id)) {
-    client.ended = now();
-    col.oauthClients.put(client.id, client);
+    col.oauthClients.update(client.id, { ended: now() });
   }
 }
 
@@ -118,15 +117,11 @@ function issue(token, previous = '') {
   const family = familyOf(previous) || S.rid(16);
   const access = `egat_${S.rid(32)}`;
   const refresh = `egrt_${family}${S.rid(32)}`;
+  const { prevRefreshHash, ...rest } = token;
+  const next = { ...rest, familyHash: S.sha256(family), hash: S.sha256(access), refreshHash: S.sha256(refresh), expires: now() + ACCESS_MS, refreshExpires: now() + REFRESH_MS };
   // Tokens from version 0.1.0 have no shared part: remember the ones still known.
-  if (previous && !familyOf(previous)) token.spentRefreshHashes = [token.prevRefreshHash, token.refreshHash].filter(Boolean);
-  delete token.prevRefreshHash;
-  token.familyHash = S.sha256(family);
-  token.hash = S.sha256(access);
-  token.refreshHash = S.sha256(refresh);
-  token.expires = now() + ACCESS_MS;
-  token.refreshExpires = now() + REFRESH_MS;
-  col.tokens.put(token.id, token);
+  if (previous && !familyOf(previous)) next.spentRefreshHashes = [prevRefreshHash, token.refreshHash].filter(Boolean);
+  col.tokens.put(token.id, next);
   return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_MS / 1000, refresh_token: refresh, scope: token.scopes.join(' ') };
 }
 
@@ -274,13 +269,14 @@ export function registerOAuth(route) {
       const client = col.oauthClients.get(g.clientId);
       if (!client) return tokenError('invalid_client', 'Unknown client.', 401);
       const token = { id: `t_${S.rid(9)}`, kind: 'oauth', name: connectionName(client), agent: agentOf(client), clientId: client.id, resource: g.resource, scopes: g.scopes, created: now(), lastUsed: 0 };
-      client.granted = now();
-      delete client.ended;
+      const pair = transaction(() => {
+        col.oauthClients.update(client.id, { granted: now(), ended: undefined });
+        audit(`ai:${connectionLabel(token)}`, 'oauth_connected', `granted: ${token.scopes.join(', ')}`, ctx.ip);
+        return issue(token);
+      });
       reviewed.delete(client.id);
-      col.oauthClients.put(client.id, client);
       pairingUntil = 0; // paired: no other app can register or ask for approval through this window
-      audit(`ai:${connectionLabel(token)}`, 'oauth_connected', `granted: ${token.scopes.join(', ')}`, ctx.ip);
-      return { ...headers, ...issue(token) };
+      return { ...headers, ...pair };
     }
     if (b.grant_type === 'refresh_token') {
       const sent = String(b.refresh_token || '');
@@ -289,8 +285,10 @@ export function registerOAuth(route) {
       const reused = col.tokens.find((x) => x.kind === 'oauth' && x.refreshHash !== h && ((family && x.familyHash === family) || x.prevRefreshHash === h || x.spentRefreshHashes?.includes(h)));
       if (reused) {
         // A rotated refresh token came back: assume it leaked and end the whole grant.
-        endConnection(reused);
-        audit('system', 'oauth_refresh_reuse', `"${connectionLabel(reused)}" revoked`, ctx.ip);
+        transaction(() => {
+          endConnection(reused);
+          audit('system', 'oauth_refresh_reuse', `"${connectionLabel(reused)}" revoked`, ctx.ip);
+        });
         return tokenError('invalid_grant', 'Refresh token reuse detected. Connect again.');
       }
       const token = col.tokens.find((x) => x.kind === 'oauth' && x.refreshHash === h);
@@ -339,16 +337,20 @@ export function registerOAuth(route) {
       lastUsed: 0,
       expires: Number.isFinite(days) && days > 0 ? now() + Math.min(days, 365) * 86_400_000 : null,
     };
-    col.tokens.put(t.id, t);
-    audit('owner', 'token_created', `"${connectionLabel(t)}": ${scopes.join(', ')}`, ctx.ip);
+    transaction(() => {
+      col.tokens.put(t.id, t);
+      audit('owner', 'token_created', `"${connectionLabel(t)}": ${scopes.join(', ')}`, ctx.ip);
+    });
     return { id: t.id, token: secret }; // shown once; only its hash is kept
   });
 
   route('DELETE', '/api/ai/tokens/:id', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const t = col.tokens.get(ctx.params.id);
     if (!t) throw new HttpError(404, 'not_found');
-    endConnection(t);
-    audit('owner', 'token_revoked', `"${connectionLabel(t)}"`, ctx.ip);
+    transaction(() => {
+      endConnection(t);
+      audit('owner', 'token_revoked', `"${connectionLabel(t)}"`, ctx.ip);
+    });
     return { ok: true };
   });
 }

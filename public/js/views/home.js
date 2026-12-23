@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Overview: every project at a glance, the "+" widget, and the AI connection card.
-import { h, icon, ago } from '../dom.js';
-import { api, session } from '../api.js';
+import { h, clear, icon, ago } from '../dom.js';
+import { api, session, remembered } from '../api.js';
 import { TAGLINE } from '../catalog.js';
+
+const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 function tierBar(tier) {
   return h('span.tierbar', { title: `Scale ${tier} of 6` }, [1, 2, 3, 4, 5, 6].map((i) => h('i', { class: i <= tier ? 'on' : '' })));
@@ -12,45 +14,77 @@ function projectCard(p) {
   const source = p.sim
     ? h('span.chip.aqua', h('span.dot'), 'Simulation')
     : p.nodesOnline
-      ? h('span.chip.ok', h('span.dot.pulse'), `Live · ${p.nodesOnline}/${p.nodes} online`)
+      ? h('span.chip.ok', h('span.dot.pulse'), `Live · ${p.nodesOnline} of ${p.nodes} controllers online`)
       : h('span.chip.warn', h('span.dot'), p.nodes ? 'Hardware offline' : 'No hardware yet');
   const pct = p.guideSteps ? Math.round((p.guideDone / p.guideSteps) * 100) : 0;
   return h('a.card.pcard', { href: `#/p/${p.id}` },
     h('div.row.between', h('span.eyebrow', p.tierName), tierBar(p.tier)),
-    h('div', h('h2', p.name), p.description ? h('p.desc.mt', { style: { 'margin-top': '6px' } }, p.description) : null),
-    h('div.row.wrap', source, h('span.chip', `${p.channels} channels`), h('span.chip', `${p.objects} parts in twin`)),
+    h('div', h('h2', p.name), p.description ? h('p.desc', { style: { 'margin-top': '6px' } }, p.description) : null),
+    h('div.row.wrap', source, h('span.chip', count(p.channels, 'channel')), h('span.chip', `${count(p.objects, 'part')} in twin`)),
     h('div', { style: { 'margin-top': 'auto' } },
-      h('div.row.between.small.muted', h('span', `Build guide ${p.guideDone}/${p.guideSteps}`), h('span', `Updated ${ago(p.updated)}`)),
-      h('div.progress.mt', { style: { 'margin-top': '7px' } }, h('i', { style: { width: `${pct}%` } }))));
+      h('div.row.between.small.muted', h('span', p.guideSteps ? `Build guide: ${p.guideDone} of ${p.guideSteps} steps` : 'No build guide yet'), h('span', `Updated ${ago(p.updated)}`)),
+      h('div.progress', { style: { 'margin-top': '7px' } }, h('i', { style: { width: `${pct}%` } }))));
 }
 
-export async function homeView(main, projects) {
-  const conn = await api.get('/api/ai/connections');
-  const online = projects.reduce((n, p) => n + p.nodesOnline, 0);
-  const nodes = projects.reduce((n, p) => n + p.nodes, 0);
-  const stat = (label, value, unit) => h('div.card.flat.stat', h('span.eyebrow', label), h('div.value', String(value), unit ? h('small', unit) : null));
+export function homeView(main, projects) {
+  let alive = true;
+  const stat = (label) => {
+    const value = h('span', '–'), unit = h('small');
+    return { el: h('div.card.flat.stat', h('span.eyebrow', label), h('div.value', value, unit)), set(v, u = '') { value.textContent = String(v); unit.textContent = u; } };
+  };
+  const st = { projects: stat('Projects'), nodes: stat('Controllers online'), sim: stat('In simulation'), ai: stat('AI connections') };
+  const grid = h('section.grid.mt');
+  const addTitle = h('h3');
+  const add = h('a.card.pcard.add', { href: '#/new' },
+    h('span.plus', icon('plus', 26)), h('div', addTitle, h('p.small', { style: { 'margin-top': '4px' } }, 'From one valve on a tank to an off-grid tiny house.')));
+  const cards = new Map(); // id -> { sig, el }
+
+  /** Only cards whose content changed are replaced; the rest stay as they are. */
+  function draw(list) {
+    const nodes = list.reduce((n, p) => n + p.nodes, 0);
+    st.projects.set(list.length);
+    st.nodes.set(list.reduce((n, p) => n + p.nodesOnline, 0), nodes ? `of ${nodes}` : '');
+    st.sim.set(list.filter((p) => p.sim).length);
+    addTitle.textContent = list.length ? 'New project' : 'Create your first project';
+    const order = list.map((p) => {
+      const sig = JSON.stringify([p, ago(p.updated)]), old = cards.get(p.id);
+      if (old?.sig === sig) return old.el;
+      const el = projectCard(p);
+      if (old) {
+        const had = document.activeElement === old.el;
+        old.el.replaceWith(el);
+        if (had) el.focus();
+      }
+      cards.set(p.id, { sig, el });
+      return el;
+    });
+    for (const id of [...cards.keys()]) if (!list.some((p) => p.id === id)) { cards.get(id).el.remove(); cards.delete(id); }
+    order.push(add);
+    order.forEach((el, i) => { if (grid.children[i] !== el) grid.insertBefore(el, grid.children[i] || null); });
+  }
+
+  const aiText = h('p.muted', { style: { 'margin-top': '6px', 'max-width': '62em' } });
+  const aiLink = h('a.btn', { href: '#/ai' });
+  function drawAi(conn) {
+    const n = conn?.tokens.length;
+    st.ai.set(conn ? n : '–');
+    aiText.textContent = n
+      ? `${count(n, 'connection')} can reach your projects. Your AI reads the brief, models the digital twin and writes the build guide. Everything it sends is checked data, never code.`
+      : 'Connect the AI you already use to brainstorm, model your system as a live digital twin and get a step-by-step hardware guide. You choose exactly what it may read, design or control.';
+    clear(aiLink).append(icon('spark', 16), n ? 'Manage connections' : 'Connect your AI');
+  }
 
   main.append(
     h('header.page-head', h('div', h('span.eyebrow', `Welcome back, ${session.state.username}`), h('h1', { style: { 'margin-top': '6px' } }, 'Overview'), h('p', TAGLINE)),
       h('a.btn.primary', { href: '#/new' }, icon('plus', 16), 'New project')),
-    h('section.stats',
-      stat('Projects', projects.length),
-      stat('Hardware nodes online', online, nodes ? `of ${nodes}` : ''),
-      stat('Running in simulation', projects.filter((p) => p.sim).length),
-      stat('AI connections', conn.tokens.length)),
+    h('section.stats', Object.values(st).map((x) => x.el)),
     h('h2.mt-lg', 'Projects'),
-    h('section.grid.mt',
-      projects.map(projectCard),
-      h('a.card.pcard.add', { href: '#/new', 'aria-label': 'Create a new project' },
-        h('span.plus', icon('plus', 26)),
-        h('div', h('h3', projects.length ? 'New project' : 'Create your first project'), h('p.small.mt', { style: { 'margin-top': '4px' } }, 'From one valve on a tank to an off-grid tiny house.')))),
+    grid,
     h('section.card.mt-lg',
       h('div.row.between.wrap.top',
-        h('div.grow', h('span.eyebrow', 'AI connection'), h('h2', { style: { 'margin-top': '6px' } }, 'Work with Claude or ChatGPT'),
-          h('p.muted.mt', { style: { 'margin-top': '6px', 'max-width': '62em' } },
-            conn.tokens.length
-              ? `${conn.tokens.length} connection${conn.tokens.length === 1 ? '' : 's'} can reach your projects. Your AI reads the brief, models the digital twin and writes the build guide. Everything it sends is validated data, never code.`
-              : 'Connect the AI you already use to brainstorm, model your system as a live digital twin and get a step-by-step hardware guide. You choose exactly what it may read, design or control.')),
-        h('a.btn', { href: '#/ai' }, icon('spark', 16), conn.tokens.length ? 'Manage connections' : 'Connect your AI'))));
-  return {};
+        h('div.grow', h('span.eyebrow', 'AI connection'), h('h2', { style: { 'margin-top': '6px' } }, 'Work with Claude or ChatGPT'), aiText), aiLink)));
+  draw(projects);
+  drawAi(remembered('/api/ai/connections'));
+  api.get('/api/ai/connections').then((c) => alive && drawAi(c)).catch(() => {});
+  return { key: 'home', onProjects: draw, destroy: () => (alive = false) };
 }

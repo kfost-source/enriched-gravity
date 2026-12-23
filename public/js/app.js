@@ -1,26 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Application shell and router.
-import { h, clear, icon, logo, toast } from './dom.js';
-import { api, session } from './api.js';
-import { gateView } from './views/auth.js';
+import { h, clear, icon, logo, toast, errorState, busy } from './dom.js';
+import { api, session, forgetAll } from './api.js';
 import { homeView } from './views/home.js';
-import { newProjectView } from './views/newproject.js';
 import { projectView } from './views/project.js';
-import { securityView } from './views/security.js';
-import { aiView, consentView } from './views/ai.js';
+
+// Screens that are not needed for the first view are loaded when opened, or once the app is idle.
+const later = {
+  auth: () => import('./views/auth.js'),
+  newproject: () => import('./views/newproject.js'),
+  security: () => import('./views/security.js'),
+  ai: () => import('./views/ai.js'),
+  twin3d: () => import('./twin3d.js'),
+};
 
 const root = document.getElementById('app');
-let current = null; // { destroy? }
+let current = null; // { key, destroy?, setTab?, onProjects? }
+let visit = 0; // counts navigations, so a slow screen cannot appear over a newer one
+let run = 0; // counts (re)starts, for the same reason
 let projects = [];
 
-async function loadState() {
-  session.state = await api.get('/api/state');
-  return session.state;
-}
-
-async function refreshProjects() {
-  projects = (await api.get('/api/projects')).projects;
+async function refreshProjects(background = false) {
+  const mine = run;
+  const list = (await api.get('/api/projects', { background })).projects;
+  if (mine !== run) return projects;
+  projects = list;
   drawProjectNav();
+  current?.onProjects?.(projects);
   return projects;
 }
 
@@ -34,27 +40,46 @@ let navEl, projectNavEl, mainEl;
 
 function drawProjectNav() {
   if (!projectNavEl) return;
-  const here = location.hash;
-  clear(projectNavEl).append(...projects.map((p) =>
-    h('a', { href: `#/p/${p.id}`, class: here.startsWith(`#/p/${p.id}`) ? 'active' : '' },
+  const here = location.hash.split('?')[0] || '#/';
+  const mark = (a, on) => { a.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); };
+  const sig = JSON.stringify(projects.map((p) => [p.id, p.name, p.sim, !!p.nodesOnline]));
+  if (projectNavEl.dataset.sig !== sig) {
+    projectNavEl.dataset.sig = sig;
+    clear(projectNavEl).append(...projects.map((p) => h('a', { href: `#/p/${p.id}` },
       h('span.dot', { style: { color: p.sim ? 'var(--aqua)' : p.nodesOnline ? 'var(--accent)' : 'var(--faint)' } }), h('span.name', p.name))));
-  for (const a of navEl.children) a.classList.toggle('active', a.getAttribute('href') === (here.split('?')[0] || '#/'));
+  }
+  for (const a of projectNavEl.children) mark(a, here === a.hash || here.startsWith(`${a.hash}/`));
+  for (const a of navEl.children) mark(a, a.getAttribute('href') === here);
+}
+
+const THEMES = { auto: ['auto', 'Colours: same as this device'], light: ['sun', 'Colours: light'], dark: ['moon', 'Colours: dark'] };
+function themeButton() {
+  const b = h('button.btn.sm.ghost', { type: 'button', on: { click: () => { const k = Object.keys(THEMES); window.egTheme.set(k[(k.indexOf(window.egTheme.get()) + 1) % k.length]); draw(); } } });
+  const draw = () => {
+    const [ic, label] = THEMES[window.egTheme.get()] || THEMES.auto;
+    clear(b).append(icon(ic, 16));
+    b.setAttribute('aria-label', `${label}. Press to change.`);
+    b.title = label;
+  };
+  draw();
+  return b;
 }
 
 function shell() {
   const st = session.state;
-  navEl = h('nav.nav', { 'aria-label': 'Main' }, NAV.map(([href, ic, label]) => h('a', { href }, icon(ic), h('span.lbl', label))));
+  navEl = h('nav.nav.primary', { 'aria-label': 'Main' }, NAV.map(([href, ic, label]) => h('a', { href }, icon(ic), h('span.lbl', label))));
   projectNavEl = h('nav.nav.projects', { 'aria-label': 'Projects' });
   mainEl = h('main.main');
-  const signOut = async () => {
+  const signOut = busy(async () => {
     try {
       await api.post('/api/auth/logout');
-    } catch {
-      /* already signed out */
+    } catch (e) {
+      // Saying "signed out" while the hub still holds the sign-in would be wrong.
+      if (e.code !== 'unauthenticated') return toast(e.code === 'offline' ? 'Still signed in: the hub cannot be reached.' : e.message, 'bad');
     }
-    location.hash = '#/';
+    history.replaceState(null, '', '#/');
     await start();
-  };
+  });
   return h('div.shell',
     h('aside.side',
       h('a.brand', { href: '#/', style: { color: 'inherit', 'text-decoration': 'none' } }, logo(), h('span', 'Enriched Gravity')),
@@ -63,56 +88,98 @@ function shell() {
       projectNavEl,
       h('div.side-foot',
         h('div.who.col', { style: { gap: '4px' } },
-          h('span.chip', { class: st.secure ? 'ok' : 'warn', title: st.secure ? 'Encrypted connection' : 'Loopback development mode: not encrypted' }, icon('lock', 13), st.secure ? 'HTTPS' : 'Local dev (HTTP)'),
+          h('span.chip', { class: st.secure ? 'ok' : 'warn', title: st.secure ? 'Encrypted connection' : 'Only reachable from this computer. Not encrypted.' }, icon('lock', 13), st.secure ? 'Encrypted (HTTPS)' : 'This computer only (HTTP)'),
           h('span.muted', `${st.username} · ${st.device.name}`)),
-        h('button.btn.sm.ghost', { type: 'button', on: { click: signOut } }, icon('out', 15), 'Sign out'))),
+        h('div.row', themeButton(), h('button.btn.sm.ghost', { type: 'button', on: { click: signOut } }, icon('out', 15), 'Sign out')))),
     mainEl);
 }
 
-async function route() {
-  if (!session.state?.authenticated) return;
+function leave() {
   current?.destroy?.();
   current = null;
+}
+
+async function route() {
+  if (!session.state?.authenticated || !mainEl?.isConnected) return;
   const [, a, b, c] = (location.hash || '#/').replace(/\?.*$/, '').split('/');
   drawProjectNav();
-  clear(mainEl);
+  // Another tab of the open project: swap the tab, keep the live connection.
+  if (a === 'p' && b && current?.key === `p/${b}`) return current.setTab(c || 'twin');
+
+  const mine = ++visit;
+  leave();
+  const page = h('div');
+  clear(mainEl).append(page);
   window.scrollTo(0, 0);
+  const open = async (load, name) => {
+    const view = await load();
+    return mine === visit ? view[name](page) : null;
+  };
   try {
-    if (!a) current = await homeView(mainEl, projects);
-    else if (a === 'new') current = await newProjectView(mainEl);
-    else if (a === 'p' && b) current = await projectView(mainEl, b, c || 'twin');
-    else if (a === 'ai') current = await aiView(mainEl);
-    else if (a === 'security') current = await securityView(mainEl);
+    let next = null;
+    if (!a) next = homeView(page, projects);
+    else if (a === 'p' && b) next = projectView(page, b, c || 'twin', projects.find((p) => p.id === b));
+    else if (a === 'new') next = await open(later.newproject, 'newProjectView');
+    else if (a === 'ai') next = await open(later.ai, 'aiView');
+    else if (a === 'security') next = await open(later.security, 'securityView');
     else location.hash = '#/';
+    if (mine !== visit) return next?.destroy?.();
+    current = next;
   } catch (e) {
-    if (e.code === 'unauthenticated') return;
-    clear(mainEl).append(h('div.card', h('h2', 'Something went wrong'), h('p.muted.mt', e.status === 404 ? 'That page does not exist (it may have been deleted).' : e.message), h('a.btn.mt', { href: '#/' }, 'Back to overview')));
+    if (mine !== visit || e.code === 'unauthenticated') return;
+    clear(page).append(h('div.card', errorState(e, route)));
   }
 }
 
 export async function start() {
-  current?.destroy?.();
-  current = null;
-  let st;
+  const mine = ++run;
+  visit++;
+  leave();
   try {
-    st = await loadState();
+    session.state = await api.get('/api/state');
   } catch (e) {
-    clear(root).append(h('p.boot', e.message));
+    if (mine === run) clear(root).append(h('div.boot-error', errorState(e, start)));
     return;
   }
-  clear(root);
-  if (!st.authenticated) {
-    root.append(gateView(st, start));
+  if (mine !== run) return;
+  const st = session.state;
+  forgetAll();
+  projects = [];
+  try {
+    if (!st.authenticated) {
+      const { gateView } = await later.auth();
+      if (mine === run) clear(root).append(gateView(st, start));
+      return;
+    }
+    // Claude or ChatGPT sends the owner here to approve access.
+    if (location.pathname === '/oauth/authorize') {
+      const { consentView } = await later.ai();
+      const view = await consentView();
+      if (mine === run) clear(root).append(view);
+      return;
+    }
+  } catch (e) {
+    if (mine === run) clear(root).append(h('div.boot-error', errorState(e, start)));
     return;
   }
-  // Claude or ChatGPT sends the owner here to approve access.
-  if (location.pathname === '/oauth/authorize') {
-    root.append(await consentView());
-    return;
+  clear(root).append(shell());
+  // The project list and the open screen load side by side.
+  const listed = refreshProjects();
+  if (/^#\/p\//.test(location.hash)) {
+    route();
+    listed.catch(() => {});
+  } else {
+    clear(mainEl).append(h('div.boot', { role: 'status' }, 'Loading'));
+    try {
+      await listed;
+    } catch (e) {
+      if (mine === run && e.code !== 'unauthenticated') clear(mainEl).append(h('div.card', errorState(e, start)));
+      return;
+    }
+    if (mine === run) route();
   }
-  root.append(shell());
-  await refreshProjects();
-  await route();
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
+  idle(() => { for (const k of ['twin3d', 'newproject', 'ai', 'security']) later[k]().catch(() => {}); });
 }
 
 window.addEventListener('hashchange', route);
@@ -121,4 +188,6 @@ window.addEventListener('eg:signed-out', () => {
   toast('You were signed out.', 'bad');
   start();
 });
+// Keep project status (online, offline, updated) current without a reload.
+setInterval(() => { if (session.state?.authenticated && !document.hidden && projectNavEl?.isConnected) refreshProjects(true).catch(() => {}); }, 15_000);
 start();
