@@ -19,10 +19,10 @@ A project has one automation document:
     }
   },
   "programs": [
-    { "id": "s1", "name": "Water the trays", "on": true, "output": "pump", "value": 1,
+    { "id": "s1", "name": "Run the circulation pump", "on": true, "output": "pump", "value": 1,
       "type": "schedule", "days": [1, 2, 3, 4, 5, 6, 7], "from": "06:00", "to": "22:00",
       "everySec": 3600, "forSec": 600 },
-    { "id": "r1", "name": "Cool the rack", "on": true, "output": "fan", "value": 1,
+    { "id": "r1", "name": "Cool the workshop", "on": true, "output": "fan", "value": 1,
       "type": "rule", "sensor": "air_temp", "when": "above", "start": 28, "stop": 26 }
   ]
 }

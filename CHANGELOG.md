@@ -20,7 +20,10 @@ Tested with simulated hardware only.
 - **A log** without secrets, a health check, and a clean stop that finishes what is running.
 - **Install it as an app.** It opens without the hub and shows the last known readings with their age. This
   needs trusted HTTPS or the hub's own computer.
-- Light and dark looks, a better layout for phones, and live charts.
+- **The Nutrient Dosing Machine** is ready to open: a detailed 3D model made from its CAD files, a control screen on
+  the dashboard and on the model's touchscreen, and a simulator that follows the machine's own steps. It is a design; it has
+  not been built or connected yet.
+- **A new look:** neutral dark by default, or light, a better layout for phones, and live charts.
 
 ### Better
 

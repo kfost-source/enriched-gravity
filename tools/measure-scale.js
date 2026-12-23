@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Measures the app with a lot in it: many projects and a year of history, all made up.
+// Measures the app with a lot in it: many projects and a year of history, all simulated.
 // Goals (docs/performance.md): a click responds within 100 ms, a screen opens within 1 second,
 // and scrolling and panning stay smooth.
 //
@@ -77,7 +77,7 @@ try {
   const projects = [];
   for (let i = 1; i <= COUNT; i++) projects.push(await hub.project(`Station ${i}`, { description: 'Used for measuring.' }));
   await hub.stop();
-  console.error('writing made-up history');
+  console.error('writing simulated history');
   const hours = yearOfHours(hub, projects);
   for (const [i, p] of projects.entries()) hub.fillHistory(p, { minutes: i ? 1440 : 30 * 1440 });
   note('Start-up to first page', [await hub.start()], 2000);

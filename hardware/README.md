@@ -20,7 +20,7 @@ or Pico W, see [micropython/README.md](micropython/README.md).
    ```
 
 2. Prove the link before wiring anything. `--demo` asks the hub which channels the project
-   defines and sends plausible made-up readings for them; commands from the dashboard are
+   defines and sends plausible simulated readings for them; commands from the dashboard are
    printed and reflected back:
 
    ```bash

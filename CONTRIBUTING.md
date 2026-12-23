@@ -9,7 +9,7 @@ or newer is needed for the tests of the controller client.
 npm run test-mode
 ```
 
-This starts the app, already signed in, on made-up data that is deleted when you stop it. Open the
+This starts the app, already signed in, on simulated data that is deleted when you stop it. Open the
 address it prints, and start it again after a change. [docs/architecture.md](docs/architecture.md) explains how the parts fit together.
 
 ## Rules that keep the app what it is

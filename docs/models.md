@@ -1,0 +1,59 @@
+# Detailed 3D models
+
+Most projects are drawn from simple shapes that an AI agent or you describe (`server/schema.js`). A
+machine can also have a detailed model that ships with the app. The first is the
+[Nutrient Dosing Machine V3](https://github.com/kfost-source/nutrient-dosing-machine).
+
+| File | What it holds |
+|---|---|
+| `public/models/ndm-v3.bin` | The shape, materials and shading of every part. Plain data, no program code. |
+| `public/js/models.js` | The list of models, and the code that unpacks one. |
+| `server/machines/ndm3-parts.js` | Where each part is, in metres. |
+| `server/machines/ndm3.js` | The project: the parts, the machine's signals, the pipes and the build guide. |
+| `server/machines/ndm3-sim.js` | The simulator: the machine's own steps, with volumes, flows, pH and EC that agree with each other. |
+| `public/js/ndm3.js` | The control screen, drawn once for the dashboard and once for the touchscreen on the model. |
+
+`test/machine.test.js` checks that the model, the project, the control screen and the simulator name
+the same devices, and that the simulator follows the same steps as a recording of the machine's own
+controller program.
+
+## Where the shape comes from
+
+It is made from the machine's CAD assembly, version 3.11.0, not drawn by hand:
+
+1. Every CAD part is turned into triangles and put in its place in the assembly.
+2. Triangles that can't be seen from outside are left out, and the rest are reduced to the fewest
+   that keep the outline. Parts that repeat, such as the eight zone valves, are stored once.
+3. Each corner gets a fixed shade for how much light reaches it.
+4. The colours and materials are the ones of the CAD assembly.
+
+The machine has not been built yet, so the model shows the design. The numbers on the screens are simulated.
+
+## Size
+
+The model is about 4.5 MB. It is loaded only when the 3D view of a project that uses it opens, so it
+is not part of the first screen. It is also not part of the copy that opens without the hub.
+
+## The file format, EGM2
+
+All numbers are little-endian.
+
+| Bytes | Content |
+|---|---|
+| 4 | `EGM2` |
+| 4 | Length of the header |
+| ... | Header: JSON, filled up with spaces to a multiple of 4 |
+| `vertices` x 8 | Corners: x, y, z (16 bits each), shade (8 bits), material number (8 bits) |
+| `indices` x 2 | Triangles: three corner numbers each (16 bits), counted from the start of their range |
+
+- The header has `lo` and `hi` (the box around the model, in metres; positions run from 0 to 16383
+  between them), `materials` (red, green, blue, roughness, metal, opacity, glow) and `parts`.
+- A part has its `box`, and `ranges` of `[first corner, first index, number of indices, see-through]`.
+  `like` names the part whose shape it repeats. `fill` gives the lowest and highest liquid level and the
+  material of the wall, for tanks.
+- Corners are stored one column after another, each value as the difference to the one before it. For 16-bit
+  columns the low bytes come first, then the high bytes. A triangle's corner is stored as its distance
+  back from the next corner not used yet. This makes the file compress well.
+- Directions of the surfaces are not stored. They are worked out from the triangles when the file is unpacked.
+
+Y points up, the front faces +Z, and the origin is on the floor under the middle of the machine.
