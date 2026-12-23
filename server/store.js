@@ -32,6 +32,33 @@ const putStmt = db.prepare('INSERT INTO docs (col, id, data) VALUES (?, ?, ?) ON
 const delStmt = db.prepare('DELETE FROM docs WHERE col = ? AND id = ?');
 const loadStmt = db.prepare('SELECT id, data FROM docs WHERE col = ?');
 
+let undo = null; // inside a transaction: how to put memory back
+
+/**
+ * Run several changes (documents, audit entries, samples) all or none, on disk and in
+ * memory. fn must be synchronous. Do anything that cannot be undone after it returns.
+ */
+export function transaction(fn) {
+  if (undo) return fn(); // already part of a larger one
+  undo = [];
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const out = fn();
+    db.exec('COMMIT');
+    return out;
+  } catch (e) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* it never began, or SQLite has already rolled back */
+    }
+    for (const restore of undo.reverse()) restore();
+    throw e;
+  } finally {
+    undo = null;
+  }
+}
+
 class Collection {
   constructor(name) {
     this.name = name;
@@ -48,14 +75,34 @@ class Collection {
     for (const v of this.map.values()) if (fn(v)) return v;
     return undefined;
   }
+  // Saved first, then visible in memory: a failed save leaves the old document in force.
   put(id, doc) {
-    this.map.set(id, doc);
     putStmt.run(this.name, id, JSON.stringify(doc));
+    const old = this.map.get(id);
+    undo?.push(() => (old ? this.map.set(id, old) : this.map.delete(id)));
+    this.map.set(id, doc);
     return doc;
   }
+  /**
+   * Change fields of a stored document, all or none. Use this instead of editing the
+   * document and calling put(), which would keep the edit in memory if the save failed.
+   */
+  update(id, changes) {
+    const doc = this.map.get(id);
+    if (!doc) throw new Error(`No ${this.name} document "${id}"`);
+    putStmt.run(this.name, id, JSON.stringify({ ...doc, ...changes }));
+    const old = { ...doc };
+    undo?.push(() => {
+      for (const k of Object.keys(doc)) delete doc[k];
+      Object.assign(doc, old);
+    });
+    return Object.assign(doc, changes);
+  }
   del(id) {
-    this.map.delete(id);
     delStmt.run(this.name, id);
+    const old = this.map.get(id);
+    if (old) undo?.push(() => this.map.set(id, old));
+    this.map.delete(id);
   }
 }
 
@@ -73,9 +120,25 @@ const auditStmt = db.prepare('INSERT INTO audit (ts, actor, action, detail, ip) 
 export function audit(actor, action, detail = '', ip = '') {
   auditStmt.run(Date.now(), String(actor).slice(0, 80), String(action).slice(0, 80), String(detail).slice(0, 400), String(ip).slice(0, 64));
 }
-export const auditTail = (n = 200) => db.prepare('SELECT ts, actor, action, detail, ip FROM audit ORDER BY id DESC LIMIT ?').all(n);
 
-// Keep the audit trail bounded (roughly the last 20k events).
-setInterval(() => {
-  db.exec('DELETE FROM audit WHERE id < (SELECT MAX(id) FROM audit) - 20000');
-}, 3_600_000).unref();
+// Strangers (failed sign-ins) and agents can cause entries at will. Each group therefore has
+// its own share of the log and of the recent list, so that it cannot push out the owner's.
+const AUDIT_GROUPS = [
+  ["actor IN ('owner', 'system')", 20_000],
+  ["actor NOT IN ('owner', 'system', 'anonymous') AND action NOT LIKE 'mcp:%'", 20_000], // what agents did
+  ["actor NOT IN ('owner', 'system', 'anonymous') AND action LIKE 'mcp:%'", 5_000], // what they only read
+  ["actor = 'anonymous'", 5_000],
+];
+export function auditTail(n = 200) {
+  const share = Math.floor(n / AUDIT_GROUPS.length);
+  const newest = (where, limit) => db.prepare(`SELECT id, ts, actor, action, detail, ip FROM audit WHERE ${where} ORDER BY id DESC LIMIT ?`).all(limit);
+  const picked = new Map(AUDIT_GROUPS.flatMap(([where]) => newest(where, share)).map((r) => [r.id, r]));
+  for (const r of newest('1', n)) if (picked.size < n) picked.set(r.id, r); // fill up with whatever is most recent
+  return [...picked.values()].sort((x, y) => y.id - x.id).map(({ id: _, ...r }) => r);
+}
+export function pruneAudit() {
+  for (const [where, keep] of AUDIT_GROUPS) {
+    db.prepare(`DELETE FROM audit WHERE ${where} AND id <= (SELECT id FROM audit WHERE ${where} ORDER BY id DESC LIMIT 1 OFFSET ?)`).run(keep);
+  }
+}
+setInterval(pruneAudit, 3_600_000).unref();

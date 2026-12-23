@@ -6,7 +6,7 @@
 //    short pairing window, and every grant needs the owner's explicit consent.
 import crypto from 'node:crypto';
 import { cfg } from './config.js';
-import { col, audit } from './store.js';
+import { col, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 
@@ -71,12 +71,14 @@ function checkRequest(q) {
 function issue(token) {
   const access = `egat_${S.rid(32)}`;
   const refresh = `egrt_${S.rid(32)}`;
-  token.prevRefreshHash = token.refreshHash || null;
-  token.hash = S.sha256(access);
-  token.refreshHash = S.sha256(refresh);
-  token.expires = now() + ACCESS_MS;
-  token.refreshExpires = now() + REFRESH_MS;
-  col.tokens.put(token.id, token);
+  col.tokens.put(token.id, {
+    ...token,
+    prevRefreshHash: token.refreshHash || null,
+    hash: S.sha256(access),
+    refreshHash: S.sha256(refresh),
+    expires: now() + ACCESS_MS,
+    refreshExpires: now() + REFRESH_MS,
+  });
   return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_MS / 1000, refresh_token: refresh, scope: token.scopes.join(' ') };
 }
 
@@ -237,17 +239,21 @@ export function registerOAuth(route) {
       lastUsed: 0,
       expires: Number.isFinite(days) && days > 0 ? now() + Math.min(days, 365) * 86_400_000 : null,
     };
-    col.tokens.put(t.id, t);
-    audit('owner', 'token_created', `"${t.name}": ${scopes.join(', ')}`, ctx.ip);
+    transaction(() => {
+      col.tokens.put(t.id, t);
+      audit('owner', 'token_created', `"${t.name}": ${scopes.join(', ')}`, ctx.ip);
+    });
     return { id: t.id, token: secret }; // shown once; only its hash is kept
   });
 
   route('DELETE', '/api/ai/tokens/:id', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const t = col.tokens.get(ctx.params.id);
     if (!t) throw new HttpError(404, 'not_found');
-    col.tokens.del(t.id);
-    if (t.clientId && !col.tokens.find((x) => x.clientId === t.clientId)) col.oauthClients.del(t.clientId);
-    audit('owner', 'token_revoked', `"${t.name}"`, ctx.ip);
+    transaction(() => {
+      col.tokens.del(t.id);
+      if (t.clientId && !col.tokens.find((x) => x.clientId === t.clientId)) col.oauthClients.del(t.clientId);
+      audit('owner', 'token_revoked', `"${t.name}"`, ctx.ip);
+    });
     return { ok: true };
   });
 }

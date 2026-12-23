@@ -31,7 +31,18 @@ export async function projectView(main, id, tab) {
   main.append(head, tabsEl, body);
 
   const command = (key, value) => api.post(`/api/projects/${id}/commands`, { channel: key, value });
-  const reload = async () => { project = (await api.get(`/api/projects/${id}`)).project; drawHead(); };
+  const reload = async () => {
+    const before = project.sim;
+    project = (await api.get(`/api/projects/${id}`)).project;
+    if (project.sim !== before) {
+      // Simulated values must not stay on screen as live readings, or the other way round.
+      for (const k of Object.keys(values)) { delete values[k]; delete times[k]; }
+      merge(project.values);
+      lastData = Math.max(0, ...Object.values(times));
+      drawTab();
+    }
+    drawHead();
+  };
   const liveChip = h('span.chip');
   function drawLive() {
     const fresh = Date.now() - lastData < 15000;
@@ -194,7 +205,7 @@ export async function projectView(main, id, tab) {
         for (const [k, val] of Object.entries(v)) widgets.get(k)?.update(val, t);
       },
       onCommand(c) {
-        const text = { sent: 'Delivered to the controller…', acked: 'Applied', expired: 'Not delivered: the controller did not check in within 30 s', superseded: '' }[c.status];
+        const text = { sent: 'Delivered to the controller…', acked: 'Applied', expired: 'Not delivered: cancelled, or the controller did not check in within 30 s', superseded: '' }[c.status];
         if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' ? `Applied by ${c.by.replace(/^ai:/, '')}` : text);
       },
       destroy() {
@@ -383,7 +394,16 @@ export async function projectView(main, id, tab) {
     };
     const aiSwitch = toggle(project.aiControl, async (on, btn) => {
       try {
-        await api.patch(`/api/projects/${id}`, { aiControl: on });
+        let revision;
+        if (on) {
+          // Switching this on accepts the current limits, and an agent may have designed them: show them first.
+          const { project: fresh } = await api.get(`/api/projects/${id}`);
+          revision = fresh.revision;
+          const limits = fresh.channelDefs.filter((c) => c.kind === 'actuator').map((c) => `${c.label} (${c.key}): ${c.type === 'boolean' ? 'on/off' : `${c.min} to ${c.max} ${c.unit}`.trim()}`);
+          const text = `Agents with the control permission will be able to set: ${limits.join('; ') || 'no outputs yet'}. They cannot change these limits, or add or remove outputs, while AI control is on.`;
+          if (!(await confirmDialog('Let AI agents send commands?', text, 'Turn on'))) return;
+        }
+        await api.patch(`/api/projects/${id}`, { aiControl: on, revision });
         btn.setAttribute('aria-checked', String(on));
         toast(on ? 'AI control enabled for this project' : 'AI control disabled', on ? 'bad' : 'ok');
       } catch (e) {
@@ -419,7 +439,11 @@ export async function projectView(main, id, tab) {
   /* ----- live stream ----- */
   const es = new EventSource(`/api/projects/${id}/stream`);
   const on = (ev, fn) => es.addEventListener(ev, (e) => { try { fn(JSON.parse(e.data)); } catch (err) { console.error(err); } });
-  on('hello', (d) => { merge(d.values); lastData = Math.max(lastData, ...Object.values(times)); drawLive(); });
+  on('hello', (d) => {
+    if (d.sim !== project.sim) return reload(); // switched while this page was disconnected
+    merge(d.values); lastData = Math.max(lastData, ...Object.values(times));
+    drawLive();
+  });
   on('telemetry', ({ t, v }) => {
     for (const k of Object.keys(v)) { values[k] = v[k]; times[k] = t; }
     lastData = t;

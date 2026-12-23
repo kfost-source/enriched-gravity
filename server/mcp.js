@@ -41,7 +41,7 @@ const TOOLS = [
   {
     name: 'set_channels',
     scope: 'design',
-    description: 'Replace the project\'s channel list (sensors and actuators, with optional simulation models). Send the complete list. See get_design_guide.',
+    description: 'Replace the project\'s channel list (sensors and actuators, with optional simulation models). Send the complete list. While the owner has AI control on, actuators cannot be added or removed, and their type, min and max cannot change. See get_design_guide.',
     inputSchema: { type: 'object', properties: { project_id: pid, channels: { type: 'array', items: { type: 'object' } } }, required: ['project_id', 'channels'], additionalProperties: false },
     run: (a, who, ip) => applyDesign(project(a), { channels: a.channels }, who, ip),
   },
@@ -74,7 +74,7 @@ const TOOLS = [
       const out = { source: p.sim?.enabled ? 'simulation' : 'live hardware', latest: latest(p.id) };
       if (a.channel) {
         if (!p.channels.some((c) => c.key === a.channel)) throw new HttpError(404, 'unknown_channel', `No channel called "${a.channel}".`);
-        out.history = history(p.id, a.channel, Number(a.minutes) || 60);
+        out.history = history(p, a.channel, Number(a.minutes) || 60);
       }
       return out;
     },
@@ -89,10 +89,10 @@ const TOOLS = [
       required: ['project_id', 'channel', 'value'],
       additionalProperties: false,
     },
-    run: (a, who, ip) => {
+    run: (a, who, ip, tokenId) => {
       const p = project(a);
       if (!p.aiControl) throw new HttpError(403, 'ai_control_disabled', 'The owner has not enabled AI control for this project (project Settings tab).');
-      return queueCommand(p, String(a.channel), a.value, who, ip);
+      return queueCommand(p, String(a.channel), a.value, who, ip, tokenId);
     },
   },
 ];
@@ -134,7 +134,7 @@ function dispatch(msg, token, ip) {
       }
       const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
       try {
-        const result = tool.run(args, who, ip);
+        const result = tool.run(args, who, ip, token.id);
         if (tool.scope === 'read') audit(who, `mcp:${tool.name}`, String(args.project_id || ''), ip);
         return text(result);
       } catch (e) {

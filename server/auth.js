@@ -5,9 +5,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cfg } from './config.js';
-import { col, audit, auditTail } from './store.js';
+import { col, audit, auditTail, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
+import { closeEndedStreams } from './telemetry.js';
 
 const now = S.now;
 const PENDING_MS = 15 * 60_000;
@@ -75,13 +76,13 @@ function deviceFromCookie(ctx) {
 /** Issue (or rotate) the long-lived device token. Only its hash is stored. */
 function bindDevice(ctx, device) {
   const raw = S.rid(32);
-  device.tokenHash = S.sha256(raw);
-  device.lastSeen = now();
-  device.ip = ctx.ip;
-  device.ua = ua(ctx);
-  col.devices.put(device.id, device);
+  const bound = { ...device, tokenHash: S.sha256(raw), lastSeen: now(), ip: ctx.ip, ua: ua(ctx) };
+  transaction(() => {
+    col.devices.put(bound.id, bound);
+    killSessions((s) => s.deviceId === bound.id); // they hold the old token and are of no more use
+  });
   S.setCookie(ctx.res, cfg.cookie.device, raw, 400 * 86_400);
-  return device;
+  return bound;
 }
 
 function newDevice(ctx, name, status) {
@@ -93,6 +94,16 @@ function newDevice(ctx, name, status) {
     approvalCode: status === 'pending' ? approvalCode() : null,
     expires: status === 'pending' ? now() + PENDING_MS : null,
   });
+}
+
+/** All or none, including cookies: a browser must not be handed a token that was never saved. */
+function allOrNone(ctx, fn) {
+  try {
+    return transaction(fn);
+  } catch (e) {
+    ctx.res.removeHeader('Set-Cookie');
+    throw e;
+  }
 }
 
 function createSession(ctx, device) {
@@ -131,7 +142,7 @@ export function loadSession(ctx) {
     devRaw &&
     S.sha256(devRaw) === device.tokenHash;
   if (!alive) {
-    col.sessions.del(s.hash);
+    killSessions((x) => x === s);
     return;
   }
   s.lastSeen = t;
@@ -147,8 +158,10 @@ export function loadSession(ctx) {
   ctx.device = device;
 }
 
+/** The only way sessions end, so that their live views always end with them. */
 function killSessions(pred) {
   for (const s of col.sessions.all()) if (pred(s)) col.sessions.del(s.hash);
+  closeEndedStreams();
 }
 
 setInterval(() => {
@@ -162,8 +175,7 @@ function verifyTotp(o, code) {
   if (!/^\d{6}$/.test(String(code || ''))) return false;
   const k = S.totpVerify(totpSecret(o), String(code), o.totpLast || 0);
   if (k === null) return false;
-  o.totpLast = k;
-  col.meta.put('owner', o);
+  col.meta.update('owner', { totpLast: k });
   return true;
 }
 
@@ -229,20 +241,26 @@ export function registerAuth(route) {
     const k = /^\d{6}$/.test(code) ? S.totpVerify(pendingSetup.secret, code, 0) : null;
     if (k === null) throw new HttpError(400, 'bad_code', 'That code did not match. Check the clock on your phone and try the next code.');
     const codes = Array.from({ length: 10 }, S.recoveryCode);
-    col.meta.put('owner', {
-      username: pendingSetup.username,
-      pwHash: pendingSetup.pwHash,
-      totp: S.seal(S.b32encode(pendingSetup.secret), 'totp'),
-      totpLast: k,
-      recovery: codes.map((c) => S.sha256(S.normalizeRecovery(c))),
-      created: now(),
+    allOrNone(ctx, () => {
+      col.meta.put('owner', {
+        username: pendingSetup.username,
+        pwHash: pendingSetup.pwHash,
+        totp: S.seal(S.b32encode(pendingSetup.secret), 'totp'),
+        totpLast: k,
+        recovery: codes.map((c) => S.sha256(S.normalizeRecovery(c))),
+        created: now(),
+      });
+      const device = newDevice(ctx, ctx.body.deviceName, 'trusted');
+      createSession(ctx, device);
+      audit('owner', 'setup_complete', `owner account created; first trusted device "${device.name}"`, ctx.ip);
     });
     pendingSetup = null;
     setupToken = null;
-    fs.rmSync(tokenFile, { force: true });
-    const device = newDevice(ctx, ctx.body.deviceName, 'trusted');
-    createSession(ctx, device);
-    audit('owner', 'setup_complete', `owner account created; first trusted device "${device.name}"`, ctx.ip);
+    try {
+      fs.rmSync(tokenFile, { force: true });
+    } catch {
+      /* the token is already useless, and the file is removed at the next start */
+    }
     return { recoveryCodes: codes };
   });
 
@@ -252,7 +270,10 @@ export function registerAuth(route) {
     const o = owner();
     if (!o) throw new HttpError(409, 'setup_required');
     if (!S.rateLimit(`login:${ctx.ip}`, 10, 15 * 60_000) || !S.rateLimit('login:*', 120, 3_600_000)) {
-      audit('anonymous', 'login_throttled', '', ctx.ip);
+      // One entry per address, and a few per hour in all, say what is going on. A flood adds no more.
+      if (S.rateLimit(`login-note:${ctx.ip}`, 1, 15 * 60_000) && S.rateLimit('login-note:*', 20, 3_600_000)) {
+        audit('anonymous', 'login_throttled', 'further attempts are not listed one by one', ctx.ip);
+      }
       throw new HttpError(429, 'rate_limited', 'Too many sign-in attempts. Wait 15 minutes.');
     }
     const username = str(ctx.body.username, 80);
@@ -270,8 +291,7 @@ export function registerAuth(route) {
         const h = S.sha256(S.normalizeRecovery(code));
         const i = o.recovery.indexOf(h);
         if (i >= 0) {
-          o.recovery.splice(i, 1);
-          col.meta.put('owner', o);
+          col.meta.update('owner', { recovery: o.recovery.toSpliced(i, 1) });
           method = 'recovery';
         }
       }
@@ -289,14 +309,11 @@ export function registerAuth(route) {
     }
 
     if (device?.status === 'trusted') {
-      device.preauthUntil = null;
-      bindDevice(ctx, device);
+      device = bindDevice(ctx, { ...device, preauthUntil: null });
     } else if (method === 'recovery') {
       // A single-use recovery code is the owner's break-glass: it also enrols this device.
       if (device) {
-        device.status = 'trusted';
-        device.approvalCode = device.expires = null;
-        bindDevice(ctx, device);
+        device = bindDevice(ctx, { ...device, status: 'trusted', approvalCode: null, expires: null });
       } else device = newDevice(ctx, ctx.body.deviceName, 'trusted');
       audit('owner', 'device_trusted', `"${device.name}" enrolled with a recovery code`, ctx.ip);
     } else {
@@ -309,8 +326,7 @@ export function registerAuth(route) {
       }
       // This device has now proved password + authenticator. Once the owner approves
       // it, it may finish signing in without typing them again (see /api/auth/continue).
-      device.preauthUntil = device.expires;
-      col.devices.put(device.id, device);
+      col.devices.update(device.id, { preauthUntil: device.expires });
       return { status: 'device_pending', approvalCode: device.approvalCode, name: device.name };
     }
 
@@ -320,30 +336,32 @@ export function registerAuth(route) {
   });
 
   route('POST', '/api/auth/continue', { auth: 'public', emptyOk: true }, (ctx) => {
-    const d = deviceFromCookie(ctx);
+    let d = deviceFromCookie(ctx);
     if (!d || d.status !== 'trusted' || !(d.preauthUntil > now())) throw new HttpError(401, 'unauthenticated');
-    d.preauthUntil = null;
-    bindDevice(ctx, d);
-    createSession(ctx, d);
-    audit('owner', 'login', `signed in on newly approved "${d.name}"`, ctx.ip);
+    allOrNone(ctx, () => {
+      d = bindDevice(ctx, { ...d, preauthUntil: null });
+      createSession(ctx, d);
+      audit('owner', 'login', `signed in on newly approved "${d.name}"`, ctx.ip);
+    });
     return { status: 'ok' };
   });
 
   route('POST', '/api/auth/logout', { auth: 'session', emptyOk: true }, (ctx) => {
-    col.sessions.del(ctx.session.hash);
+    killSessions((s) => s.hash === ctx.session.hash);
     S.clearCookie(ctx.res, cfg.cookie.session);
     audit('owner', 'logout', `"${ctx.device.name}"`, ctx.ip);
     return { ok: true };
   });
 
   route('POST', '/api/auth/stepup', { auth: 'session' }, (ctx) => {
+    // The session was checked before the body arrived; it may have been ended since.
+    if (!col.sessions.get(ctx.session.hash)) throw new HttpError(401, 'unauthenticated');
     if (!S.rateLimit(`stepup:${ctx.ip}`, 10, 15 * 60_000)) throw new HttpError(429, 'rate_limited', 'Too many attempts. Wait 15 minutes.');
     if (!verifyTotp(owner(), ctx.body.code)) {
       audit('owner', 'stepup_failed', '', ctx.ip);
       throw new HttpError(400, 'bad_code', 'That code did not match. Each code works once, so wait for the next one.');
     }
-    ctx.session.sudoUntil = now() + cfg.sudoMs;
-    col.sessions.put(ctx.session.hash, ctx.session);
+    col.sessions.update(ctx.session.hash, { sudoUntil: now() + cfg.sudoMs });
     return { ok: true };
   });
 
@@ -352,19 +370,21 @@ export function registerAuth(route) {
     if (!(await S.verifyPassword(str(ctx.body.current, 256), o.pwHash))) throw new HttpError(400, 'bad_password', 'Current password is not correct.');
     const problem = S.passwordProblem(ctx.body.next, o.username);
     if (problem) throw new HttpError(400, 'weak_password', problem);
-    o.pwHash = await S.hashPassword(ctx.body.next);
-    col.meta.put('owner', o);
-    killSessions((s) => s.hash !== ctx.session.hash);
-    audit('owner', 'password_changed', 'all other sessions signed out', ctx.ip);
+    const pwHash = await S.hashPassword(ctx.body.next);
+    transaction(() => {
+      col.meta.update('owner', { pwHash });
+      killSessions((s) => s.hash !== ctx.session.hash);
+      audit('owner', 'password_changed', 'all other sessions signed out', ctx.ip);
+    });
     return { ok: true };
   });
 
   route('POST', '/api/auth/recovery-codes', { auth: 'sudo', emptyOk: true }, (ctx) => {
-    const o = owner();
     const codes = Array.from({ length: 10 }, S.recoveryCode);
-    o.recovery = codes.map((c) => S.sha256(S.normalizeRecovery(c)));
-    col.meta.put('owner', o);
-    audit('owner', 'recovery_codes_regenerated', '', ctx.ip);
+    transaction(() => {
+      col.meta.update('owner', { recovery: codes.map((c) => S.sha256(S.normalizeRecovery(c))) });
+      audit('owner', 'recovery_codes_regenerated', '', ctx.ip);
+    });
     return { recoveryCodes: codes };
   });
 
@@ -402,24 +422,22 @@ export function registerAuth(route) {
     }
     const given = String(ctx.body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!S.safeEqual(given, d.approvalCode.replace('-', ''))) throw new HttpError(400, 'bad_code', 'That is not the code shown on the new device.');
-    d.status = 'trusted';
-    d.preauthUntil = Math.min(d.expires, now() + 5 * 60_000);
-    d.approvalCode = d.expires = null;
-    col.devices.put(d.id, d);
-    audit('owner', 'device_trusted', `"${d.name}" approved from "${ctx.device.name}"`, ctx.ip);
+    transaction(() => {
+      col.devices.update(d.id, { status: 'trusted', preauthUntil: Math.min(d.expires, now() + 5 * 60_000), approvalCode: null, expires: null });
+      audit('owner', 'device_trusted', `"${d.name}" approved from "${ctx.device.name}"`, ctx.ip);
+    });
     return { ok: true };
   });
 
   route('POST', '/api/devices/:id/revoke', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const d = col.devices.get(ctx.params.id);
     if (!d) throw new HttpError(404, 'not_found');
-    killSessions((s) => s.deviceId === d.id);
-    if (d.status === 'pending') col.devices.del(d.id);
-    else {
-      d.status = 'revoked';
-      col.devices.put(d.id, d);
-    }
-    audit('owner', 'device_revoked', `"${d.name}"`, ctx.ip);
+    transaction(() => {
+      killSessions((s) => s.deviceId === d.id);
+      if (d.status === 'pending') col.devices.del(d.id);
+      else col.devices.update(d.id, { status: 'revoked' });
+      audit('owner', 'device_revoked', `"${d.name}"`, ctx.ip);
+    });
     return { ok: true, self: d.id === ctx.device.id };
   });
 
@@ -433,15 +451,14 @@ export function registerAuth(route) {
   route('PATCH', '/api/devices/:id', { auth: 'session' }, (ctx) => {
     const d = col.devices.get(ctx.params.id);
     if (!d) throw new HttpError(404, 'not_found');
-    d.name = S.cleanText(ctx.body.name, 60, d.name);
-    col.devices.put(d.id, d);
+    col.devices.update(d.id, { name: S.cleanText(ctx.body.name, 60, d.name) });
     return { ok: true };
   });
 
   route('DELETE', '/api/sessions/:id', { auth: 'session', emptyOk: true }, (ctx) => {
     const s = col.sessions.find((x) => x.id === ctx.params.id);
     if (!s) throw new HttpError(404, 'not_found');
-    col.sessions.del(s.hash);
+    killSessions((x) => x === s);
     audit('owner', 'session_ended', '', ctx.ip);
     return { ok: true, self: s.hash === ctx.session.hash };
   });
