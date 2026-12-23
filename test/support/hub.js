@@ -96,12 +96,19 @@ export class Hub {
     }
   }
 
-  async stop() {
+  async stop(signal) {
     if (this.proc?.exitCode === null && this.proc.signalCode === null) {
       const gone = once(this.proc, 'exit');
-      this.proc.kill();
+      this.proc.kill(signal);
       await gone;
     }
+  }
+
+  /** End the hub at once, as a power cut does, and start it again. Its stopwatch starts at zero. */
+  async cutOff() {
+    await this.stop('SIGKILL');
+    this.offset = 0;
+    await this.boot();
   }
 
   /** Ask the hub to stop, as a service manager does. Resolves to its exit code. */
@@ -125,6 +132,22 @@ export class Hub {
     this.offset += ms;
     const done = once(this.proc, 'message');
     this.proc.send({ advance: ms });
+    await done;
+  }
+
+  /** The hub's computer sleeps, on a system whose stopwatch stands still meanwhile. */
+  async sleep(ms) {
+    this.offset += ms;
+    const done = once(this.proc, 'message');
+    this.proc.send({ sleep: ms });
+    await done;
+  }
+
+  /** Somebody changes the date and time of the hub's computer. */
+  async setClock(ms) {
+    this.offset += ms;
+    const done = once(this.proc, 'message');
+    this.proc.send({ setClock: ms });
     await done;
   }
 

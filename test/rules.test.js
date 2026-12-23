@@ -54,11 +54,12 @@ test('passwords: stored as a salted slow hash, weak ones refused', async () => {
 });
 
 test('limits count per name and start again after their window', (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  let at = 0;
+  t.mock.method(performance, 'now', () => at);
   const hits = (key, n) => Array.from({ length: n }, () => S.rateLimit(key, 3, 1000));
   assert.deepEqual(hits('a', 4), [true, true, true, false]);
   assert.deepEqual(hits('b', 1), [true]);
-  t.mock.timers.tick(1000);
+  at += 1000;
   assert.deepEqual(hits('a', 1), [true]);
 });
 
