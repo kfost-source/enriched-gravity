@@ -84,6 +84,23 @@ export const MIGRATIONS = [
       END;
     `),
   },
+  {
+    version: 5,
+    name: 'alerts',
+    // value: the worst reading, or for silent and offline the time something was last heard.
+    up: (db) => db.exec(`
+      CREATE TABLE alerts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, simulated INTEGER NOT NULL,
+        label TEXT NOT NULL, value REAL, bound REAL, unit TEXT NOT NULL,
+        opened INTEGER NOT NULL, cleared INTEGER, reason TEXT, acked INTEGER, snoozed INTEGER
+      );
+      CREATE UNIQUE INDEX alerts_open_idx ON alerts (project, kind, subject) WHERE cleared IS NULL;
+      CREATE INDEX alerts_project_idx ON alerts (project, id);
+      CREATE TRIGGER project_deleted_alerts AFTER DELETE ON docs WHEN OLD.col = 'projects' BEGIN
+        DELETE FROM alerts WHERE project = OLD.id;
+      END;
+    `),
+  },
 ];
 
 const KEEP_BACKUPS = 3;

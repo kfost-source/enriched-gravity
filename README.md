@@ -75,6 +75,7 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | | |
 |---|---|
 | **Overview** | Your projects, plus an empty **+** widget to start a new one. |
+| **Alerts** | What needs attention: a reading outside its limits for a minute, a sensor that went silent, a controller that is offline, a sensor stuck at the end of its scale. Acknowledge, snooze for an hour to a week, and look back over a year. |
 | **New project** | A six-step scale (single control loop → countertop → rack → room → greenhouse → off-grid tiny house) with rough hardware cost, build time and complexity for each; creative sparks; site, hardware, twin and dashboard settings; open/repairable and safety principles. Everything is written live into a **brief for your AI** you can edit. |
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. |
 | **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, read exact values or view them as a table. Commands are range-checked. |
@@ -338,6 +339,7 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              plants.js (batches, stages, grow log)  plants-catalog.js (starting plans)
              photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
              history.js (hourly and daily summaries, CSV downloads)
+             alerts.js (what is wrong now, and what was)
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
 public/      index.html, css/, js/ (dom, api, app, theme, catalog, chart, twin3d, twin2d, widgets, qr, views/)
 hardware/    eg_node.py (reference node client), README.md (protocol)
@@ -347,6 +349,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
              migrations.test.js (updating from 0.1.0 without losing anything)
              plants.test.js (batches, stages, grow log, photos)
              history.test.js (summaries and downloads)
+             alerts.test.js (when alerts open and end)
              ai-connections.test.js (Claude and ChatGPT sign-in, limits, labels)
 ```
 
@@ -360,6 +363,9 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
 - Hardware cost ranges and starter parts lists are rough guides, not quotes.
 - Control logic (schedules, PID loops, interlocks) belongs on the controller, where it keeps
   working when the network does not. The hub monitors, visualises and sends bounded commands.
+- Alerts show only inside the app. Nothing reaches you while it is closed, and an alert never
+  switches anything off. Limits come from the channel's `warnLow` and `warnHigh`: a channel without
+  them only alerts when its sensor goes silent or sits at the end of its scale.
 - This software is not a safety system. Design the hardware to fail safe on its own.
 
 ## Roadmap

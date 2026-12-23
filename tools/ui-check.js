@@ -12,6 +12,7 @@ import { parseArgs } from 'node:util';
 import { Hub } from './lib/hub.js';
 import { Firefox } from './lib/firefox.js';
 import { offlineChecks } from './lib/offline-check.js';
+import { alertChecks } from './lib/alerts-check.js';
 
 const { values: opt } = parseArgs({ options: { shots: { type: 'string' } } });
 if (opt.shots) fs.mkdirSync(opt.shots, { recursive: true });
@@ -54,7 +55,7 @@ try {
   const SCREENS = [
     ['overview', '#/', '.pcard:not(.add)'], ['twin', P, '.twin-label.placed'], ['dashboard', `${P}/dashboard`, '.widget:not(.stale) .sparkline .line[d]'],
     ['guide', `${P}/guide`, '.step'], ['hardware', `${P}/hardware`, '.split'], ['project-ai', `${P}/ai`, 'textarea'], ['settings', `${P}/settings`, '.form-grid'],
-    ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['security', '#/security', '.table'],
+    ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['security', '#/security', '.table'], ['alerts', '#/alerts', '.alert, .blank'],
   ];
 
   // Live hardware, played by a pretend controller that reports only when told to.
@@ -166,6 +167,7 @@ try {
   }))]);
 
   await offlineChecks(fx, check, opt.shots);
+  await alertChecks(fx, check, opt.shots);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);

@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Alerts: when they open and end, what never raises one, and acknowledge, snooze and history.
+// The watcher runs inside this test with a clock the test moves; the routes use a real hub.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { Hub, tempDir, removeDir, MINUTE, HOUR, SECOND } from './support/hub.js';
+
+const dir = tempDir();
+for (const k of Object.keys(process.env)) if (k.startsWith('EG_')) delete process.env[k];
+process.env.EG_DATA_DIR = dir;
+const { col, db } = await import('../server/store.js');
+const { ingest, switchSource } = await import('../server/telemetry.js');
+const { watch } = await import('../server/alerts.js');
+after(() => { db.close(); removeDir(dir); });
+
+const real = Date.now;
+let clock = real();
+Date.now = () => clock;
+after(() => { Date.now = real; });
+
+let n = 0;
+const sensor = (key, more = {}) => ({ key, label: key, kind: 'sensor', type: 'number', unit: 'pH', min: 0, max: 14, ...more });
+/** A project with its own controller. `run(seconds, values, talks)` lets time pass, a second at a time. */
+function rig(channels, sim = false) {
+  const id = `p${++n}`, node = `n${n}`;
+  const project = col.projects.put(id, { id, name: id, channels, sim: { enabled: sim } });
+  if (!sim) col.nodes.put(node, { id: node, projectId: id, name: 'Box', lastSeen: clock, channels: channels.map((c) => c.key) });
+  return {
+    id, node, project,
+    run(seconds, values = {}, talks = true) {
+      for (let i = 0; i < seconds; i++) {
+        clock += SECOND;
+        if (talks) {
+          if (!sim) { const box = col.nodes.get(node); box.lastSeen = clock; box.channels = Object.keys(values); }
+          ingest(project, values);
+        }
+        watch();
+      }
+    },
+    rows: () => db.prepare('SELECT * FROM alerts WHERE project = ? ORDER BY id').all(id),
+    open: () => db.prepare('SELECT kind, subject FROM alerts WHERE project = ? AND cleared IS NULL ORDER BY id').all(id).map((a) => `${a.kind} ${a.subject}`),
+    done() { col.nodes.del(node); col.projects.del(id); watch(); },
+  };
+}
+
+test('a reading out of range must last a minute, and must be clearly back before it ends', () => {
+  const r = rig([sensor('ph', { warnLow: 5.5, warnHigh: 6.5 })]);
+  r.run(200, { ph: 6 });
+  r.run(50, { ph: 7 });
+  r.run(1, { ph: 6 });
+  r.run(50, { ph: 7 });
+  assert.deepEqual(r.open(), [], 'two short peaks are not one long one');
+  r.run(12, { ph: 7.5 });
+  assert.deepEqual(r.open(), ['high ph']);
+  r.run(5, { ph: 7.2 });
+  r.run(300, { ph: 6.45 });
+  assert.deepEqual(r.open(), ['high ph'], 'just inside the limit is not over yet');
+  r.run(30, { ph: 6 });
+  assert.deepEqual(r.open(), ['high ph']);
+  r.run(35, { ph: 6 });
+  assert.deepEqual(r.open(), []);
+  assert.equal(r.rows().length, 1);
+  assert.deepEqual([r.rows()[0].value, r.rows()[0].bound, r.rows()[0].reason], [7.5, 6.5, 'over'], 'the worst reading is kept');
+  r.run(70, { ph: 5 });
+  assert.deepEqual(r.open(), ['low ph']);
+  r.done();
+  assert.equal(r.rows().length, 0, 'alerts go with their project');
+});
+
+test('a value that hovers around its limit raises one alert, not many', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 })]);
+  r.run(100, { ph: 6.6 });
+  for (let i = 0; i < 30; i++) { r.run(20, { ph: 6.49 }); r.run(20, { ph: 6.51 }); }
+  assert.equal(r.rows().length, 1);
+  r.done();
+});
+
+test('an on/off sensor alerts after ten seconds', () => {
+  const r = rig([sensor('leak', { type: 'boolean', min: 0, max: 1, unit: '', warnHigh: 0.5 })]);
+  r.run(5, { leak: 1 });
+  assert.deepEqual(r.open(), []);
+  r.run(7, { leak: 1 });
+  assert.deepEqual(r.open(), ['high leak']);
+  r.run(12, { leak: 0 });
+  assert.deepEqual(r.open(), []);
+  r.done();
+});
+
+test('the end of the scale is reported, but not zero, percentages or what a limit already covers', () => {
+  const r = rig([sensor('temp', { min: -40, max: 85, unit: '°C' }), sensor('lux', { max: 1000, unit: 'lx' }), sensor('level', { max: 100, unit: '%' }), sensor('ph', { warnHigh: 6.5 })]);
+  r.run(70, { temp: -40, lux: 0, level: 100, ph: 14 });
+  assert.deepEqual(r.open().sort(), ['end temp', 'high ph']);
+  r.done();
+});
+
+test('a silent sensor and an offline controller are told apart', () => {
+  const r = rig([sensor('ph'), sensor('ec')]);
+  r.run(200, { ph: 6, ec: 1 });
+  r.run(115, { ph: 6 });
+  assert.deepEqual(r.open(), []);
+  r.run(10, { ph: 6 });
+  assert.deepEqual(r.open(), ['silent ec']);
+  r.run(2, { ph: 6, ec: 1 });
+  assert.deepEqual(r.open(), []);
+  r.run(130, {}, false);
+  assert.deepEqual(r.open(), ['offline ' + r.node], 'one alert for the controller, none for each sensor');
+  r.run(3, { ph: 6, ec: 1 });
+  assert.deepEqual(r.open(), []);
+  r.done();
+});
+
+test('a sensor that never reported raises nothing', () => {
+  const r = rig([sensor('ph'), sensor('ec')]);
+  r.run(400, { ph: 6 });
+  assert.deepEqual(r.open(), []);
+  r.done();
+});
+
+test('after a start, a sleep or a clock change, controllers get time to come back', () => {
+  const r = rig([sensor('ph')]);
+  r.run(200, { ph: 6 });
+  clock += 2 * HOUR;
+  r.run(100, {}, false);
+  assert.deepEqual(r.open(), []);
+  r.run(100, {}, false);
+  assert.deepEqual(r.open(), ['offline ' + r.node], 'it did not come back');
+  clock -= 3 * HOUR;
+  assert.doesNotThrow(() => r.run(5, { ph: 6 }));
+  assert.deepEqual(r.open(), []);
+  r.done();
+});
+
+test('old readings neither open nor end an alert', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 })]);
+  r.run(100, { ph: 7 });
+  r.run(100, {}, false);
+  assert.ok(r.open().includes('high ph'), 'still the last thing known');
+  r.done();
+});
+
+test('switching between simulation and hardware ends the alerts of the other', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 })], true);
+  r.run(100, { ph: 7 });
+  assert.deepEqual([r.open(), r.rows()[0].simulated], [['high ph'], 1]);
+  col.projects.update(r.id, { sim: { enabled: false } });
+  switchSource(r.project);
+  r.run(2, {}, false);
+  assert.deepEqual([r.open(), r.rows()[0].reason], [[], 'source']);
+  r.done();
+});
+
+test('a removed channel ends its alerts', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 })]);
+  r.run(100, { ph: 7 });
+  col.projects.update(r.id, { channels: [sensor('ec')] });
+  r.run(1, { ec: 1 });
+  assert.deepEqual([r.open(), r.rows()[0].reason], [[], 'removed']);
+  r.done();
+});
+
+test('a snooze lasts as long as promised, even when the problem comes back', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 })]);
+  r.run(100, { ph: 7 });
+  const until = clock + 10 * MINUTE;
+  db.prepare('UPDATE alerts SET snoozed = ? WHERE project = ?').run(until, r.id);
+  r.run(100, { ph: 6 });
+  r.run(100, { ph: 7 });
+  assert.equal(r.rows().at(-1).snoozed, until);
+  assert.ok(clock < until);
+  r.run(500, { ph: 6 });
+  r.run(100, { ph: 7 });
+  assert.equal(r.rows().at(-1).snoozed, null, 'and no longer');
+  r.done();
+});
+
+test('reading, acknowledging and snoozing over the network', async (t) => {
+  Date.now = real; // the hub runs on real time
+  const { hub, owner } = await Hub.claimed(t);
+  const p = await owner.project();
+  await owner.call('PATCH', `/api/projects/${p.id}`, { sim: false });
+  const c = p.channelDefs.find((x) => x.kind === 'sensor' && (x.warnHigh ?? x.warnLow) !== undefined);
+  await hub.restart(() => {
+    const d = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+    const add = d.prepare("INSERT INTO alerts (project, kind, subject, simulated, label, value, bound, unit, opened, cleared, reason) VALUES (?, ?, ?, 0, 'Made-up', 9, 8, 'pH', ?, ?, ?)");
+    for (let i = 0; i < 60; i++) add.run(p.id, 'high', c.key, hub.now() - HOUR + i, hub.now() - HOUR + i + 1, 'over');
+    // The restarted hub has no reading of it, so it can neither end nor repeat.
+    add.run(p.id, c.warnHigh !== undefined ? 'high' : 'low', c.key, hub.now() - 1000, null, null);
+    d.close();
+  });
+  const list = async () => (await owner.call('GET', '/api/alerts')).data.open;
+  const [a, ...rest] = await list();
+  assert.deepEqual([rest.length, a.projectName, a.acked, a.snoozed], [0, p.name, null, null]);
+
+  const first = (await owner.call('POST', `/api/alerts/${a.id}/acknowledge`)).data.alert.acked;
+  assert.ok(first > 0);
+  assert.equal((await owner.call('POST', `/api/alerts/${a.id}/acknowledge`)).data.alert.acked, first, 'the first time counts');
+  const { snoozed } = (await owner.call('POST', `/api/alerts/${a.id}/snooze`, { minutes: 60 })).data.alert;
+  assert.ok(Math.abs(snoozed - hub.now() - HOUR) < 5000);
+  assert.equal((await list())[0].snoozed, snoozed);
+  assert.equal((await owner.call('POST', `/api/alerts/${a.id}/snooze`, { minutes: 0 })).data.alert.snoozed, null);
+  for (const minutes of [-1, 1.5, 1e9, '60', null]) assert.equal((await owner.call('POST', `/api/alerts/${a.id}/snooze`, { minutes })).status, 400, String(minutes));
+  assert.equal((await owner.call('POST', '/api/alerts/1/acknowledge')).status, 404, 'one that is over');
+
+  const page1 = (await owner.call('GET', '/api/alerts/history')).data;
+  const page2 = (await owner.call('GET', `/api/alerts/history?before=${page1.alerts.at(-1).id}&project=${p.id}`)).data;
+  assert.deepEqual([page1.alerts.length, page1.more, page2.alerts.length, page2.more], [50, true, 10, false]);
+  assert.equal((await owner.call('GET', '/api/alerts/history?project=other')).data.alerts.length, 0);
+
+  // Signed out, or without the anti-forgery header: nothing.
+  for (const [m, url] of [['GET', '/api/alerts'], ['GET', '/api/alerts/history'], ['POST', `/api/alerts/${a.id}/acknowledge`], ['POST', `/api/alerts/${a.id}/snooze`]]) {
+    assert.equal((await owner.call(m, url, m === 'POST' ? { minutes: 5 } : undefined, { Cookie: undefined })).status, 401, url);
+    if (m === 'POST') assert.equal((await owner.call(m, url, { minutes: 5 }, { 'X-EG-CSRF': 'wrong' })).status, 403, url);
+  }
+  assert.equal((await owner.call('DELETE', `/api/projects/${p.id}`)).status, 200);
+  assert.equal((await owner.call('GET', '/api/alerts/history')).data.alerts.length, 0);
+});

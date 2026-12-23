@@ -4,6 +4,7 @@ import { h, clear, icon, logo, toast, errorState, busy } from './dom.js';
 import { api, session, forgetAll } from './api.js';
 import { updateApp, savedCopy, eraseCopy, keepCopy } from './offline.js';
 import { homeView } from './views/home.js';
+import { alertsView, needsAttention, words } from './views/alerts.js';
 import { projectView } from './views/project.js';
 
 // Screens that are not needed for the first view are loaded when opened, or once the app is idle.
@@ -32,10 +33,28 @@ async function refreshProjects(background = false) {
   return projects;
 }
 
+/* ---------- alerts: the number on the menu, and a notice when a new one arrives ---------- */
+
+let alerts = null, countEl = h('span.count'), told = new Set();
+async function refreshAlerts(background = false) {
+  const mine = run;
+  const { open } = await api.get('/api/alerts', { background });
+  if (mine !== run) return;
+  const waiting = open.filter(needsAttention);
+  countEl.textContent = waiting.length ? String(waiting.length) : '';
+  countEl.setAttribute('aria-label', `${waiting.length} need${waiting.length === 1 ? 's' : ''} attention`);
+  // Those that were already there when the app opened are on the menu; only new ones speak up.
+  if (alerts) for (const a of waiting) if (!told.has(a.id) && current?.key !== 'alerts') toast(`${a.projectName}: ${words(a)[0]}`, 'bad');
+  told = new Set(open.map((a) => a.id));
+  alerts = open;
+  current?.onAlerts?.(open);
+}
+
 const NAV = [
   ['#/', 'grid', 'Overview'],
+  ['#/alerts', 'alert', 'Alerts'],
   ['#/new', 'plus', 'New project'],
-  ['#/ai', 'spark', 'AI connection'],
+  ['#/ai', 'spark', ['AI', h('span.wide', ' connection')]], // short on a phone
   ['#/security', 'shield', 'Security'],
 ];
 let navEl, projectNavEl, mainEl;
@@ -69,7 +88,7 @@ function themeButton() {
 
 function shell() {
   const st = session.state;
-  navEl = h('nav.nav.primary', { 'aria-label': 'Main' }, NAV.map(([href, ic, label]) => h('a', { href }, icon(ic), h('span.lbl', label))));
+  navEl = h('nav.nav.primary', { 'aria-label': 'Main' }, NAV.map(([href, ic, label]) => h('a', { href }, icon(ic), h('span.lbl', label), href === '#/alerts' ? h('span.tail', countEl) : null)));
   projectNavEl = h('nav.nav.projects', { 'aria-label': 'Projects' });
   mainEl = h('main.main');
   const signOut = busy(async () => {
@@ -122,6 +141,7 @@ async function route() {
     let next = null;
     if (!a) next = homeView(page, projects);
     else if (a === 'p' && b) next = projectView(page, b, c || 'twin', projects.find((p) => p.id === b));
+    else if (a === 'alerts') { next = alertsView(page, refreshAlerts); next.onAlerts(alerts); refreshAlerts().catch(() => {}); }
     else if (a === 'new') next = await open(later.newproject, 'newProjectView');
     else if (a === 'ai') next = await open(later.ai, 'aiView');
     else if (a === 'security') next = await open(later.security, 'securityView');
@@ -174,6 +194,8 @@ export async function start(background = false) {
   if (mine !== run) return;
   forgetAll();
   projects = [];
+  alerts = null;
+  countEl.textContent = '';
   try {
     if (!st.authenticated) {
       const { gateView } = await later.auth();
@@ -194,6 +216,7 @@ export async function start(background = false) {
   clear(root).append(shell());
   // The project list and the open screen load side by side.
   const listed = refreshProjects();
+  refreshAlerts(true).catch(() => {});
   if (/^#\/p\//.test(location.hash)) {
     route();
     listed.catch(() => {});
@@ -216,11 +239,12 @@ export async function start(background = false) {
 
 window.addEventListener('hashchange', route);
 window.addEventListener('eg:projects-changed', () => refreshProjects().catch(() => {}));
+window.addEventListener('eg:alerts', () => refreshAlerts(true).catch(() => {}));
 window.addEventListener('eg:signed-out', async () => {
   toast('You were signed out.', 'bad');
   await eraseCopy();
   start();
 });
 // Keep project status (online, offline, updated) current without a reload.
-setInterval(() => { if (session.state?.authenticated && !document.hidden && projectNavEl?.isConnected) refreshProjects(true).catch(() => {}); }, 15_000);
+setInterval(() => { if (session.state?.authenticated && !document.hidden && projectNavEl?.isConnected) { refreshProjects(true).catch(() => {}); refreshAlerts(true).catch(() => {}); } }, 15_000);
 start();
