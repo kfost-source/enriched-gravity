@@ -4,86 +4,107 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 
 ## Not released yet
 
-Tested with simulated hardware only.
+- **Clearer where people got stuck:** restoring a backup, a new password, an empty project, a design that cannot be imported, and an output that is held back
+  now say what is going on and what to do next.
+- **Add a sensor or an output by hand** on the dashboard, without an AI connection and without JSON.
+
+## 1.0.0
+
+The app grew from a simulated twin into a hub that can look after real systems: it has limits, an emergency stop,
+schedules, long-term history and backups. Updating keeps everything from 0.1.0: projects, history, sign-in, trusted
+devices, controllers and AI connections.
 
 ### Check when you update
 
-- **"Off" for outputs with a range on both sides of 0** is now 0, not the lowest value. For a motor from -100 to 100 the lowest
-  value was full speed backwards. If yours needs another value to be safe, set it on the Automation tab under **Limits**.
-- Update `eg_node.py` on your controllers too. Older ones do not keep the hub's limits. Once you have set a limit in the hub, the Automation tab of a project on live
+- **Update `eg_node.py` on your controllers too.** Older ones do not keep the hub's limits. Follow [the steps](README.md#updating):
+  your own functions have to be moved over, `fail_safe()` has to be checked because it now runs at every start, stop and fault,
+  and an output can only be switched off until you say how long it may run. Once you have set a limit in the hub, the Automation tab of a project on live
   hardware names controllers that do not keep it.
-  Follow [the steps](README.md#updating): your own functions have to be moved over and `fail_safe()` checked, because it now runs more often.
+- **Run controllers only on a board or computer that never sleeps.** While it sleeps, nothing can switch an output off: not the hub, and not the
+  controller's own limits. So wire outputs so that they [go off by themselves](hardware/README.md#wiring-principles).
+- **"Off" for outputs with a range on both sides of 0** is now 0, not the lowest value. For a motor from -100 to 100 the
+  lowest value was full speed backwards. If yours needs another value to be safe, set it on the Automation tab under **Limits**.
+- **The safe value of an output is set only on the Automation tab**, under **Limits**, once a controller has ever connected to the project, also one from before
+  the update. Neither an import nor an AI connection can move it with a new design, and you cannot either. The hub keeps the old value, and refuses a design whose
+  range does not contain it, with a hint about what to do.
 - **If `git pull` stops at `package.json`,** run `git checkout -- package.json` and pull again.
+- Reload pages of the app that were open during the update.
+- **Look at the date of the hub's computer before you update.** Single readings older than a project's retention time (30 days unless
+  you changed it) are deleted by that date, after they are summed up by the hour.
 
 ### New
 
-- **Automation:** schedules and rules for outputs, with a preview before you can switch them on. They run in Simulation only for now.
-- **Limits for each output:** longest run and break, most per day, and conditions such as no pump while the tank is
-  low. `eg_node.py` and the client for small boards also keep them without the hub.
+- **Limits for each output:** longest run and break, most per day, and conditions such as no pump while the tank is low.
+  `eg_node.py` and the client for small boards also keep them without the hub.
 - **Emergency stop** on the pages of every project with outputs, always in sight. Releasing it needs a code from your authenticator app.
-- **A hub on a computer that sleeps** counts the time asleep: a press from before it is refused, and run times and breaks go on.
-- **An "Off" button** next to every slider. It sends exactly the safe value of that output, which the steps of a slider can miss.
-- **Outputs keep their names:** while AI control is on, or the project uses live hardware, an AI connection cannot change the name, unit, step or number of
-  decimals of an output either.
-- **A design keeps what "off" means:** once a controller has been connected, an imported design or an AI connection cannot move the safe value of an
-  output. You change it on the Automation tab.
-- **"Off" holds:** when you switch an output off, or press the emergency stop, controllers are told until they confirm it, also after a restart of
-  the hub, and an AI connection cannot switch it on again before that. Update `eg_node.py` for the rest: it accepts nothing but the safe value in
-  Simulation, and switches nothing on under limits it does not understand.
-- **Long-term history:** hourly and daily summaries that stay after single readings are deleted, and CSV downloads.
+- **An "Off" button** next to every slider. It sends exactly the safe value of that output.
+- **Alerts in the app** for readings out of range, silent sensors, offline controllers, limits that stepped in and the emergency stop.
+- **Automation:** schedules and rules for outputs, with a preview first. They run in Simulation only for now.
+- **History for years:** hourly and daily summaries that stay after single readings are deleted, charts, and CSV downloads.
 - **Backup and restore** in the app and on the command line, encrypted with a passphrase you choose.
-- **Claude and ChatGPT** can each connect with a sign-in that you approve, and you see which is which. So far
-  this is tested only with local test clients, some of them made by others.
-- **A guide for going online**, with a check of the hub's address that says what is wrong and how to fix it.
-- **Device drivers** for common sensors and relays, and a MicroPython client for ESP32 and Pico W. Tested with
-  fake devices only, never on real hardware.
-- **Plant tracking, if you grow something:** batches with growth stages, a grow log, target ranges and photos. The place where
-  a photo was taken and other hidden details are removed.
+- **Claude and ChatGPT** can each connect with a sign-in that you approve.
+- **Going online:** a guide, and a check of the hub's address that says what is wrong and how to fix it.
+- **Device drivers** for common sensors and relays, and a client for ESP32 and Pico W boards.
+- **Start with the computer:** an installer for Windows and for Linux with systemd. It also updates the hub, puts the version
+  before back if the new one does not start, and can undo the last update. Try it with `--dry-run` first.
+- **Install it as an app.** It then opens without the hub and shows the last known readings with their age. This needs
+  trusted HTTPS or the hub's own computer.
+- **Plant tracking, if you grow something:** batches, a log, target ranges and photos without hidden details such as the place.
 - **Test mode** (`npm run test-mode`) to try the app without setting it up.
-- **A log** without secrets, a health check, and a clean stop that finishes what is running.
-- **Install it as an app.** It opens without the hub and shows the last known readings with their age. This
-  needs trusted HTTPS or the hub's own computer.
-- **The Nutrient Dosing Machine** is ready to open: a detailed 3D model made from its CAD files, a control screen on
-  the dashboard and on the model's touchscreen, and a simulator that follows the machine's own steps. It is a design; it has
-  not been built or connected yet.
-- **A new look:** neutral dark by default, or light, a better layout for phones, and live charts.
-
-### Better
-
-- The first screen is a much smaller download, and screens open faster on a slow connection.
-- The database is upgraded in one step when a new version starts, after a copy of it has been saved.
-- Easier to use without a mouse, with large text or with a screen reader. What you have selected is no longer
-  hidden under a menu, and every page names its window.
+- **The Nutrient Dosing Machine** is ready to open as a project: a detailed 3D model, a control screen and a simulator. It is a
+  design; it has not been built or connected yet.
+- **A new look:** neutral dark by default, or light, three kinds of menu, and a better layout for phones.
+- **Easier to use** without a mouse, with large text or with a screen reader.
+- **The 3D view** draws more smoothly, rests when nothing moves or nobody sees it, has a lighter model for slow devices, and starts again by itself when
+  the browser stops it.
+- A much smaller first download, a log without secrets, and a health check.
 
 ### Safer
 
-- Controllers stay connected when the hub's clock is corrected.
-- Restarting the hub no longer forgets the last few seconds of running time. After a crash or a power cut it adds 10 seconds for
-  an output that was running.
+- The controller client puts outputs in their safe state at start and stop, and when a sensor or a command fails. After
+  a power cut it cannot, so the wiring has to be safe by itself.
+- Your "off", also from an emergency stop, is sent again until the controller confirms it, even after a restart of the hub.
+  An agent cannot switch the output on before that; you always can. The controller
+  always accepts the safe value of an output. It ignores any other command from before its last safe state, so a repeated
+  "off" cannot stop an output whose safe value is "on".
+- Except for "off", which always gets through, a press that arrives too late, after a newer one, or was meant for the
+  simulation never reaches live hardware.
 - What the hub confirms, such as an emergency stop, an "off", new limits or a changed password, is on the disk before it answers.
-  A power cut can only take back the last readings and a few minor notes. This relies on a disk that keeps what it reports as written.
-- Sign-ins, codes and connections end after the time they were given, also when the hub's clock is set back.
-- Old history is not deleted while the date of the hub is in doubt. After two weeks or more, the hub asks you under **Alerts**.
-- The controller client now also runs your safe-state step when a sensor or a command fails, and at start and
-  stop. After a power cut it cannot, so the wiring has to be safe by itself.
-- An "off" is sent again until the controller confirms it, for up to 5 minutes, and an agent cannot replace it.
-- `eg_node.py` ignores a command that is older than the last time it put the output in its safe state, so a repeated "off"
-  cannot switch an output whose safe value is "on".
-- The controller client limits how long and how often an output runs. List each output in its `LIMITS`: one that
-  is not listed can only be switched off.
-- A command meant for the simulation is refused when the project uses live hardware.
-  A press that reaches the hub too late, or after a newer one, is refused.
-- Agents can no longer change the limits of an output while AI control is on.
-- Simulated and live readings are kept apart everywhere.
+  A power cut can only take back the last readings and a few minor notes, if the disk keeps what it reports as written.
+- The hub finishes what is running when you stop it, and restarting it no longer loses running time. After a crash it adds 10 seconds for
+  an output that was running. Time that the hub's computer was asleep counts too.
+- If the hub's date suddenly jumps ahead, old history is not deleted at first. After a jump of two weeks or more, the hub asks you
+  under **Alerts**. When you update, it compares the date with your last reading. After weeks with the hub off it may ask you once, although the date is right.
+- In the hub, a daily limit does not start again because the hub's date was wrong for a while and is then set right. Sign-ins, codes and connections end in time even if the clock is set back.
 - A project page also shows a controller, a design or a safe value that arrived just while the page was opening.
-- Live views end together with the sign-in they belong to.
-- Making, downloading or restoring a backup in the app needs your password as well as a fresh code.
-- Your sign-in and trusted browsers have allowances of their own, and each AI connection has a limit on calls.
+- Simulated and live readings are kept apart everywhere.
+- While AI control is on, or the project uses live hardware, agents cannot change the limits, name, unit or step of an output. Each
+  connection has a limit on calls.
+- Once a controller has connected, a new design keeps what "off" means for every output, also for one that is removed and comes back.
+- Backups in the app need your password as well as a fresh code. A restore that you cancel is removed, and never the next one with it. Live views end with the sign-in they belong to.
+- The database is upgraded in one step, after a copy of it has been saved.
+
+### Never tested
+
+The hub and the controller client are tested automatically on Linux and Windows, with simulated hardware. The installer was
+tried on GitHub's test machines only. The screens were checked with a script, in Firefox only. A computer that really slept, for an hour, was tried once, with simulated controllers. Nobody has tried it with:
+
+- real sensors, relays, pumps, valves or heaters
+- a real ESP32 or Pico W (the client was run with the real MicroPython on a computer)
+- a real phone or tablet (only small windows on a computer), or browsers other than Firefox
+- a sign-in from the real Claude, Claude Code or ChatGPT (only other programs that connect in the same way)
+- the chat box on the New project page with the real services
+- a real screen reader (only automatic checks of the pages)
+- a real power cut (only the setting that makes the hub wait for the disk)
+- the installer on a home computer, or through a restart of the whole computer
+- a Mac
+
+So test each output with nothing dangerous connected first, and stay with it: [before you connect a
+pump](hardware/DEVICES.md#before-you-connect-a-pump).
 
 ### For developers
 
-- Automatic tests on Linux and Windows for every change, a check for private data, limits for start-up
-  and memory, and a report of the download size.
+- Automatic tests, a check for private data, and limits for start-up and memory run for every change.
 - [How the app is put together](docs/architecture.md) and [how to work on it](CONTRIBUTING.md).
 
 ## 0.1.0
