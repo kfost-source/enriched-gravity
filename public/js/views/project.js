@@ -753,6 +753,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     clocks = [];
     lastPress = 0;
     missed = true;
+    doubt ||= setTimeout(() => { setLink(true); setLocked(true); }, DOUBT_MS); // a hub that says nothing now is out of reach
     load(true); // connects as well
   }
   /**
