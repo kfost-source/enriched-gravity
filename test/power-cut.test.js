@@ -11,9 +11,9 @@ import { Browser, Hub, MINUTE, NodeClient, PASSWORD, tempDir, removeDir } from '
 
 async function setUp(t) {
   const dir = tempDir(), file = path.join(dir, 'commits');
-  t.after(() => removeDir(dir));
   fs.writeFileSync(file, '');
   const { hub, owner } = await Hub.claimed(t, { TEST_COMMITS: file });
+  t.after(() => removeDir(dir)); // after the hub is stopped: until then it writes here, and what is set up first is cleared first
   const { id } = await owner.project();
   const read = () => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   /** What `act` changed, one entry for each commit: { waits, text }. */
