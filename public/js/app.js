@@ -4,6 +4,7 @@ import { h, clear, icon, toast, errorState, busy } from './dom.js';
 import { api, session, forgetAll, setUnattended } from './api.js';
 import { updateApp, savedCopy, eraseCopy, keepCopy } from './offline.js';
 import { homeView } from './views/home.js';
+import { alertsView, needsAttention, words } from './views/alerts.js';
 import { projectView } from './views/project.js';
 import { brand, menuButton } from './popup.js';
 
@@ -35,6 +36,33 @@ async function refreshProjects(background = false) {
   return projects;
 }
 
+/* ---------- alerts: the mark on every page, and a notice when a new one arrives ---------- */
+
+let alerts = null, told = new Set();
+// Always in the menu, also on a phone. While something needs attention it says how much, and stands out.
+const flagText = h('span.lbl', 'Alerts'), flagCount = h('span.count', { 'aria-hidden': 'true' });
+const flagEl = h('a.alert-flag', { href: '#/alerts', 'data-tip': 'What needs attention now, and what did before.' }, icon('alarm', 20), flagText, flagCount);
+async function refreshAlerts(background = false) {
+  const mine = run;
+  let open;
+  try {
+    open = (await api.get('/api/alerts', { background })).open;
+  } catch (e) {
+    if (mine === run) current?.onAlerts?.(alerts, e.code === 'offline');
+    throw e;
+  }
+  if (mine !== run) return;
+  const waiting = open.filter(needsAttention);
+  flagText.textContent = waiting.length ? `${waiting.length} alert${waiting.length === 1 ? '' : 's'}` : 'Alerts';
+  flagCount.textContent = waiting.length || '';
+  flagEl.classList.toggle('on', !!waiting.length);
+  // Those that were already there when the app opened are in the mark; only new ones speak up.
+  if (alerts) for (const a of waiting) if (!told.has(a.id) && current?.key !== 'alerts') toast(`${a.projectName}: ${words(a)[0]}`, 'bad');
+  told = new Set(open.map((a) => a.id));
+  alerts = open;
+  current?.onAlerts?.(open);
+}
+
 const NAV = [
   ['#/', 'home', 'Overview', 'All your projects and how they are doing.'],
   ['#/new', 'add', 'New project', 'Describe a new system and set it up.'],
@@ -56,10 +84,11 @@ function drawProjectNav() {
   }
   document.documentElement.style.setProperty('--tabs', NAV.length + projects.length); // for tabs of equal width
   for (const a of projectNavEl.children) mark(a, here === a.hash || here.startsWith(`${a.hash}/`));
+  mark(flagEl, here === '#/alerts');
   for (const a of navEl.children) mark(a, a.getAttribute('href') === (here === '#/online' ? '#/ai' : here)); // opened from there
   // With tabs on top, many projects do not fit: keep the open one in sight.
   const open = projectNavEl.querySelector('.active');
-  if (open && projectNavEl.scrollWidth > projectNavEl.clientWidth && open !== shownTab) projectNavEl.scrollLeft = open.offsetLeft - projectNavEl.offsetLeft - 40;
+  if (open && projectNavEl.scrollWidth > projectNavEl.clientWidth && open !== shownTab) projectNavEl.scrollLeft = open.offsetLeft - projectNavEl.offsetLeft - Math.min(40, (projectNavEl.clientWidth - open.offsetWidth) / 2);
   shownTab = open;
 }
 
@@ -83,6 +112,7 @@ function shell() {
     h('aside.side',
       brand(),
       navEl,
+      h('nav.nav.alerts', { 'aria-label': 'Alerts' }, flagEl),
       h('div.eyebrow', 'Projects'),
       projectNavEl,
       h('div.side-foot',
@@ -119,6 +149,7 @@ async function route() {
     let next = null;
     if (!a) next = homeView(page, projects);
     else if (a === 'p' && b) next = projectView(page, b, c || 'twin', projects.find((p) => p.id === b));
+    else if (a === 'alerts') { next = alertsView(page, refreshAlerts); next.onAlerts(alerts); refreshAlerts().catch(() => {}); }
     else if (a === 'new') next = await open(later.newproject, 'newProjectView');
     else if (a === 'ai') next = await open(later.ai, 'aiView');
     else if (a === 'online') next = await open(later.online, 'onlineView');
@@ -174,6 +205,9 @@ export async function start(background = false) {
   if (mine !== run) return;
   forgetAll();
   projects = [];
+  alerts = null;
+  flagEl.classList.remove('on');
+  flagText.textContent = 'Alerts';
   try {
     if (!st.authenticated) {
       const { gateView } = await later.auth();
@@ -194,6 +228,7 @@ export async function start(background = false) {
   clear(root).append(shell());
   // The project list and the open screen load side by side.
   const listed = refreshProjects();
+  refreshAlerts(true).catch(() => {});
   if (/^#\/p\//.test(location.hash)) {
     route();
     listed.catch(() => {});
@@ -216,11 +251,13 @@ export async function start(background = false) {
 
 window.addEventListener('hashchange', route);
 window.addEventListener('eg:projects-changed', () => refreshProjects().catch(() => {}));
+window.addEventListener('eg:menu', () => { shownTab = null; if (projectNavEl?.isConnected) drawProjectNav(); });
+window.addEventListener('eg:alerts', () => refreshAlerts(true).catch(() => {}));
 window.addEventListener('eg:signed-out', async () => {
   toast('You were signed out.', 'bad');
   await eraseCopy();
   start();
 });
 // Keep project status (online, offline, updated) current without a reload.
-setInterval(() => { if (session.state?.authenticated && !document.hidden && projectNavEl?.isConnected) refreshProjects(true).catch(() => {}); }, 15_000);
+setInterval(() => { if (session.state?.authenticated && !document.hidden && projectNavEl?.isConnected) { refreshProjects(true).catch(() => {}); refreshAlerts(true).catch(() => {}); } }, 15_000);
 start();
