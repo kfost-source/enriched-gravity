@@ -14,6 +14,7 @@
     "check:ui": "node --disable-warning=ExperimentalWarning tools/ui-check.js",
     "measure": "node --disable-warning=ExperimentalWarning tools/measure.js",
     "measure:scale": "node --disable-warning=ExperimentalWarning tools/measure-scale.js",
+    "check:speed": "node --disable-warning=ExperimentalWarning tools/check-speed.js",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\"",
     "backup": "node --disable-warning=ExperimentalWarning tools/backup.js backup",
     "restore": "node --disable-warning=ExperimentalWarning tools/backup.js restore",

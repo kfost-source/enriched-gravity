@@ -139,6 +139,9 @@ connection as soon as it is made, and the pairing window closes.
 - ChatGPT asks you before it uses a tool that changes something. Claude has its own tool
   permissions on the connector's page.
 - Whether you can add a custom server depends on your plan and, at work, on your administrator.
+  [OpenAI's help](https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta)
+  names ChatGPT Business, Enterprise and Edu.
+- Claude only connects to the standard HTTPS port, 443.
 - After you revoke a connection, press the Connect button again before reconnecting. In ChatGPT
   you can reuse the plugin you already created.
 
@@ -147,17 +150,16 @@ and nothing is connected until you approve it on a trusted device.
 
 ### Claude Code
 
-Create an access token on the **AI connection** page, then:
+This works on the hub's own computer without going online, and needs no access token. On the
+**AI connection** page, under *Other ways to connect*, open a pairing window. Then run this
+command, which is the same on Windows, Mac and Linux:
 
 ```bash
-export EG_TOKEN='paste-token-here'
+claude mcp add --transport http --scope user enriched-gravity http://localhost:8787/mcp
 ```
 
-```bash
-claude mcp add --transport http enriched-gravity http://localhost:8787/mcp --header "Authorization: Bearer $EG_TOKEN"
-```
-
-This works on the same machine without going online.
+Start Claude Code, type `/mcp`, choose `enriched-gravity`, sign in, and approve on the hub. For a
+computer without a browser, the same page shows how to use an access token instead.
 
 ### Claude Desktop (local bridge)
 
@@ -211,6 +213,9 @@ anything else: see [hardware/README.md](hardware/README.md).
 
 ## Going online
 
+The hub's own **Going online** page (linked from *AI connection*) goes through this step by step,
+says what being public means, and checks the address afterwards. It changes nothing by itself.
+
 On your own machine the hub listens on `127.0.0.1` over plain HTTP. **It refuses to start on any
 other address without HTTPS.** To reach it from other devices or from Claude or ChatGPT, give
 it a domain name and TLS. Two free ways:
@@ -233,6 +238,10 @@ EG_ORIGIN=https://hub.example.org EG_TRUST_PROXY=1 npm start
 ```bash
 EG_ORIGIN=https://hub.example.org EG_HOST=0.0.0.0 EG_PORT=443 EG_TLS_CERT=/path/fullchain.pem EG_TLS_KEY=/path/privkey.pem npm start
 ```
+
+Once the hub has a new address, it only answers there. Your browser counts as a new device, so have a
+recovery code ready for the first sign-in. Controllers need the new address, and AI apps must be
+connected again.
 
 If you only need your own devices (not Claude or ChatGPT), a private overlay network
 such as WireGuard keeps the hub off the public internet entirely. That is the safest option.
@@ -390,10 +399,14 @@ The goals and the latest numbers are in [docs/performance.md](docs/performance.m
 
 ## Project layout
 
+[How the app is put together](docs/architecture.md), [how to work on it](CONTRIBUTING.md) and
+[what changed](CHANGELOG.md) have pages of their own.
+
 ```
 server/      index.js (router, request pipeline)   security.js (crypto, headers, limits)
              auth.js (owner, devices, sessions)    oauth.js (connector sign-in, tokens)
              agents.js (Claude or ChatGPT?)        mcp.js (agent tools)
+             address.js  online.js (going online: checks the hub's own address)
              schema.js (design validation + agent guide)
              store.js (database)  migrations.js (database upgrades)
              automation.js (runs schedules and rules)  automation-format.js (checks them)  limits.js (decides)
@@ -401,11 +414,12 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
              history.js (hourly and daily summaries, CSV downloads)
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
-public/      index.html, css/, js/ (dom, api, app, theme, catalog, chart, zoom, twin3d, twin2d, widgets, qr, views/)
+public/      index.html, sw.js, css/, js/ (dom, api, app, offline, theme, catalog, chart, zoom, twin3d, twin2d, widgets, qr, views/)
 hardware/    eg_node.py (reference node client), README.md (protocol)
              devices.py, drivers/ (open device interface, see DEVICES.md), micropython/ (ESP32, Pico W)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed-in demo on throwaway data)
              ui-check.js (tries every screen in Firefox)     measure.js (speed and size)
+             check-speed.js (limits for start-up and memory, shows size)
 test/        smoke.test.js (end-to-end security and behaviour checks)
              migrations.test.js (updating from 0.1.0 without losing anything)
              plants.test.js (batches, stages, grow log, photos)
@@ -418,12 +432,13 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
 
 - **Tested here:** the full browser flow, simulator, node client, MCP tools through the bridge,
   and the sign-in for Claude and ChatGPT against a local test client that follows their published
-  documentation. **Not yet tested:** a connection from the real Claude or ChatGPT (that needs a
-  public HTTPS address), OpenAI's Secure MCP Tunnel, always-on agents such as OpenAI's Dots or
+  documentation. GitHub also connects the official open source MCP client libraries to a hub
+  (`test/mcp-client`). **Not yet tested:** a connection from the real Claude or ChatGPT (that needs a
+  public HTTPS address), OpenAI's Secure MCP Tunnel, Claude Code itself, always-on agents such as OpenAI's Dots or
   Claude Duet, and in-app brainstorming against the live APIs.
 - Hardware cost ranges and starter parts lists are rough guides, not quotes.
-- Schedules, rules and limits run on the hub, so they stop when it does; the controller then puts
-  every output in its safe state. Do not let plants depend on them alone. The controller will enforce the limits by itself later.
+- Schedules and rules run on the hub, so they stop when it does; the controller then puts every output in its
+  safe state. Do not let anything important depend on them alone. `eg_node.py` keeps the limits also without the hub.
 - This software is not a safety system. Design the hardware to fail safe on its own.
 
 ## Roadmap
