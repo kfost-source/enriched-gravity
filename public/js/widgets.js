@@ -46,7 +46,8 @@ export function createWidget(ch, to, onOpen, saved = false) {
   const state = h('div.state');
   const dot = h('span.dot', { role: 'img', 'aria-label': 'No reading yet', style: { color: 'var(--faint)' } });
   const card = h('div.card.flat.widget.stale', { class: ch.labels ? 'words' : '', 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label), dot));
-  let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, target = null, unsure = false, pendingUntil = 0;
+  let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, target = null, pendingUntil = 0;
+  let refused = false; // the text says what became of the last press, and stays until the next one
 
   if (ch.kind === 'sensor') {
     if (ch.widget === 'gauge' && ch.type === 'number') {
@@ -65,11 +66,12 @@ export function createWidget(ch, to, onOpen, saved = false) {
     // One at a time, so that presses arrive in the order they were made. While one is on its way only
     // the newest press waits, with its own time. "Off" never waits.
     let newest = 0, onItsWay = Promise.resolve();
+    const say = (text) => { refused = true; state.textContent = text; };
     const send = async (value) => {
       const press = to.press(), turn = ++newest, before = to.losses();
       if (value !== (to.off?.() ?? safeValue(ch))) {
         if (press.pressed === undefined) {
-          state.textContent = 'Not sent: still connecting to the hub. Try again in a moment.';
+          say('Not sent: still connecting to the hub. Try again in a moment.');
           return putBack();
         }
         state.textContent = 'Sending…';
@@ -77,7 +79,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
         await onItsWay;
         if (turn !== newest) return; // a newer press replaced it
         if (to.losses() !== before) {
-          state.textContent = 'Not sent: the connection to the hub was lost.';
+          say('Not sent: the connection to the hub was lost.');
           return putBack();
         }
       }
@@ -86,7 +88,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
       return sent;
     };
     const deliver = async (value, press, turn) => {
-      unsure = false;
+      refused = false;
       state.textContent = 'Sending…';
       pendingUntil = Date.now() + 4000;
       try {
@@ -96,8 +98,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
       } catch (e) {
         if (turn !== newest) return;
         // Without an answer nobody can tell, so do not claim either.
-        state.textContent = e.code === 'offline' ? 'No answer from the hub. This may or may not have been applied.' : `Not sent: ${e.message}`;
-        unsure = e.code === 'offline';
+        say(e.code === 'offline' ? 'No answer from the hub. This may or may not have been applied.' : `Not sent: ${e.message}`);
         putBack();
       }
     };
@@ -164,6 +165,8 @@ export function createWidget(ch, to, onOpen, saved = false) {
     tick: freshness,
     note(text, failed) {
       if (ch.kind !== 'actuator') return;
+      if (!text && refused) return; // an older setting was replaced, which is no news
+      refused = !!failed;
       state.textContent = text;
       if (failed) putBack();
     },
@@ -176,7 +179,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
         target.textContent = '';
       }
       if (on) putBack();
-      if (!saved && !unsure) state.textContent = on ? 'Not connected to the hub' : '';
+      if (!saved && !refused) state.textContent = on ? 'Not connected to the hub' : '';
     },
     get time() { return lastT; },
   };
