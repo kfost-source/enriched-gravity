@@ -263,7 +263,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   function twinTab() {
     if (!project.scene.objects.length && !saved) {
       body.append(h('div.card', blank({ ic: 'cube', ...(project.channelDefs.length ? { title: 'No model yet', text: 'The sensors and controls are on the Dashboard. Ask your AI to draw the parts, or paste a design on the AI tab.' }
-        : { title: 'Nothing here yet', text: 'Describe the project to your AI, and its model, dashboard and build guide appear here. Or paste a design on the AI tab.' }), action: h('a.btn.primary', { href: `#/p/${id}/ai` }, 'Go to the AI tab') })));
+        : { title: 'Nothing here yet', text: 'Describe the project to your AI, and its model, dashboard and build guide appear here. Or add sensors and outputs one by one.' }), action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, h('a.btn.primary', { href: `#/p/${id}/ai` }, 'Go to the AI tab'), project.channelDefs.length ? null : addButtons()) })));
       return { onDesign: () => { if (project.scene.objects.length) drawTab(); } };
     }
     const host = h('div.twin');
@@ -459,7 +459,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         return mine;
       }
     }
-    if (!project.channelDefs.length) body.append(h('div.card', blank({ ic: 'gauge', title: 'Nothing to show yet', text: 'This project has no sensors or controls. Ask your AI to add them, or paste a design on the AI tab.', action: h('a.btn', { href: `#/p/${id}/ai` }, 'Go to the AI tab') })));
+    if (!project.channelDefs.length) body.append(h('div.card', blank({ ic: 'gauge', title: 'Nothing to show yet', text: 'This project has no sensors or controls. Add them one by one, or let your AI design them on the AI tab.', action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, addButtons(), h('a.btn', { href: `#/p/${id}/ai` }, 'Go to the AI tab')) })));
     const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but no controller is online. ', h('a.in-text', { href: `#/p/${id}/hardware` }, 'Connect a controller or switch to simulation →')));
     const drawNoData = () => noData.classList.toggle('hidden', !!saved || !!project.sim || project.nodesOnline > 0);
     drawNoData();
@@ -471,6 +471,20 @@ export function projectView(main, id, firstTab, known, saved = null) {
       onNodes: drawNoData,
       onSource: drawTab,
     };
+  }
+
+  /** Add a sensor or an output by hand. A machine brings its own, and a saved copy cannot be changed. */
+  function addButtons() {
+    if (saved || isMachine(project)) return null;
+    const add = (kind) => busy(async () => {
+      try {
+        const { addChannel } = await import('./channel-form.js');
+        addChannel(kind, { project: () => project, reload: () => reload(true), done: () => (tab === 'dashboard' ? load(true) : (location.hash = `#/p/${id}/dashboard`)) });
+      } catch (e) {
+        toast(e.message, 'bad');
+      }
+    });
+    return h('div.row.wrap', [['sensor', 'Add sensor'], ['actuator', 'Add output']].map(([kind, label]) => h('button.btn.sm', { type: 'button', 'data-add': kind, on: { click: add(kind) } }, icon('plus', 14), label)));
   }
 
   /** A widget for each of these sensors and outputs, by group, and what keeps them up to date. */
@@ -486,7 +500,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
         if (values[c.key] !== undefined) w.update(values[c.key], times[c.key]);
         grid.append(w.el);
       }
-      body.append(h('h2.mt-lg', group), h('div.mt', grid));
+      const first = group === groups.keys().next().value;
+      body.append(first && !isMachine(project) ? h('div.row.between.wrap.mt-lg', h('h2', group), addButtons()) : h('h2.mt-lg', group), h('div.mt', grid));
     }
     let open = true;
     /** A few at a time: quick on a slow connection without crowding out commands. */
