@@ -726,7 +726,7 @@ export class Twin3D {
     on(window, 'eg:theme', () => this.readTheme());
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(this.host);
-    this.io = new IntersectionObserver(([en]) => { this.visible = en.isIntersecting; this.wake(); });
+    this.io = new IntersectionObserver((seen) => { this.visible = seen.at(-1).isIntersecting; this.wake(); }); // the newest of several counts
     this.io.observe(this.host);
   }
 
@@ -783,7 +783,7 @@ export class Twin3D {
 
   loop() {
     this.raf = 0;
-    if (!this.visible) return;
+    if (!this.visible || !this.w) return; // both wake it again when they change
     const now = performance.now(), turn = JSON.stringify(this.cam), animated = this.moves && !this.reduced;
     if (turn !== this.lastTurn) { this.lastTurn = turn; this.turnedAt = now; }
     const turning = this.held || now - this.turnedAt < STILL;

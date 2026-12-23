@@ -274,6 +274,22 @@ try {
     assert.equal(await page.eval(`__line.isConnected && __line.getAttribute('d') !== __d`), true, 'the line did not move');
     assert.equal(await page.eval('__n'), 0, 'elements were added while only values changed');
   });
+  await check('the 3D view shows its first picture, whatever arrives first, and again after it was hidden', async () => {
+    const page = await fx.page({ cookies: hub.cookies, preload: String(() => {
+      // The browser may report "hidden" and "visible" in one go; the model comes late, and there is no room at first.
+      const Watch = window.IntersectionObserver, get = window.fetch;
+      window.IntersectionObserver = class extends Watch { constructor(fn, o) { super((seen, me) => fn([{ isIntersecting: false }, ...seen], me), o); } };
+      window.fetch = async (url, ...rest) => { if (String(url).includes('/models/')) await new Promise((r) => setTimeout(r, 1500)); return get(url, ...rest); };
+      document.addEventListener('DOMContentLoaded', () => { document.body.style.display = 'none'; setTimeout(() => { document.body.style.display = ''; }, 1000); });
+    }) });
+    await page.goto(`${hub.origin}/#/p/${machine.id}`);
+    await page.until(`document.querySelector('.twin-label.placed')`, 'the first picture');
+    await page.eval(`(() => { document.querySelector('.twin').style.display = 'none'; return 1; })()`);
+    await wait(300);
+    await page.eval(`(() => { document.querySelectorAll('.twin-label.placed').forEach((e) => e.classList.remove('placed')); document.querySelector('.twin').style.display = ''; return 1; })()`);
+    await page.until(`document.querySelector('.twin-label.placed')`, 'a picture after it was hidden');
+    await page.close();
+  });
   await check('the menu can be open, icons only or tabs on top, and is remembered', async () => {
     const shape = () => page.eval(`(() => { const r = document.querySelector('.side').getBoundingClientRect(); return [Math.round(r.width), r.height < 60, document.documentElement.scrollWidth <= innerWidth]; })()`);
     const choose = async (mode) => { await page.click('.side-foot .drop > button'); await page.click(`.side-foot [data-menu-mode="${mode}"]`); await wait(80); };
