@@ -147,7 +147,7 @@ async function handle(req, res) {
         if (!cfg.allowedOrigins.has(req.headers.origin)) throw new HttpError(403, 'bad_origin');
         if (req.headers['x-eg-request'] !== 'fetch') throw new HttpError(403, 'csrf');
       }
-      loadSession(ctx);
+      loadSession(ctx, req.headers['x-eg-background'] === '1' || /\/stream$/.test(url.pathname));
       if (opts.auth === 'session' || opts.auth === 'sudo') {
         if (!ctx.session) throw new HttpError(401, 'unauthenticated');
         if (UNSAFE.has(req.method) && !S.safeEqual(req.headers['x-eg-csrf'] || '', ctx.session.csrf)) throw new HttpError(403, 'csrf');
