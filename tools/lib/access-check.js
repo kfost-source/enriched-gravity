@@ -48,11 +48,8 @@ const LOOK = `(() => {
   };
   return 1; })()`;
 
-/* What axe-core finds and the app keeps for now, because a cure changes how it looks. */
+/* What axe-core finds and the app keeps. */
 const KEPT = [
-  /^link-in-text-block /, // links in a sentence are told apart by color alone
-  // A little under 4.5: unused zones, "in range" and "filling now" on a machine, and the link to Going online.
-  /^color-contrast .*(\.spare\.zone\S* .*\.chip|\.ok\.chip|a\[href\$="#\/online"\]) \S+ on \S+ = 4\.[34]\d?$/,
   // The visible text of a part in the drawing is its tag and its reading, with the name in between.
   /^label-content-name-mismatch .*g\[data-tag=/,
 ];
@@ -71,6 +68,7 @@ export async function accessChecks({ fx, hub, screens, check, axe }) {
     return page;
   };
   const ready = (page, [name, , selector]) => page.until(`document.querySelector(${JSON.stringify(selector)}) && !document.querySelector('.skeleton')`, `${name} to load`);
+  const key = (page, value) => fx.send('input.performActions', { context: page.context, actions: [{ type: 'key', id: 'k', actions: [{ type: 'keyDown', value }, { type: 'keyUp', value }] }] });
   const tab = (page, back) => fx.send('input.performActions', { context: page.context, actions: [{ type: 'key', id: 'k', actions: [...(back ? [{ type: 'keyDown', value: SHIFT }] : []), { type: 'keyDown', value: TAB }, { type: 'keyUp', value: TAB }, ...(back ? [{ type: 'keyUp', value: SHIFT }] : [])] }] });
 
   /** Go through everything with Tab, and back up again with Shift + Tab. */
@@ -115,6 +113,21 @@ export async function accessChecks({ fx, hub, screens, check, axe }) {
     await page.click('.spark-btn');
     await page.until(`document.querySelector('.modal .chart .line')?.getAttribute('d')`);
   });
+
+  for (const menu of ['full', 'icons', 'tabs']) {
+    await check(`keyboard, the first Tab offers to skip the menu (${menu})`, async () => {
+      const page = await start({ menu }, dashboard);
+      await fx.send('browsingContext.activate', { context: page.context });
+      const at = () => page.eval(`(() => { const e = document.activeElement, r = e.getBoundingClientRect(); return [e.textContent, !!e.closest('main'), e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))]; })()`);
+      assert.equal(await page.eval(`document.querySelector('.skip').checkVisibility() && getComputedStyle(document.querySelector('.skip')).clipPath`), 'inset(50%)', 'visible without the keyboard');
+      await tab(page);
+      assert.deepEqual(await at(), ['Skip to the page', false, true]);
+      await key(page, '\uE007');
+      await tab(page);
+      assert.equal((await at())[1], true, 'the next stop is not in the page');
+      await page.close();
+    });
+  }
 
   /** The other checks use one window for all screens, as a person does. */
   const visit = async (what, options, look) => {

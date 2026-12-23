@@ -4,7 +4,7 @@
 import { h, clear, icon, skeletonCards, field, toast, copyText, segmented } from '../dom.js';
 import { api } from '../api.js';
 
-const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text);
+const link = (href, text) => h('a.in-text', { href, target: '_blank', rel: 'noopener noreferrer' }, text);
 const copyRow = (text) => h('div.row.top', h('pre.codeblock.grow', text), h('button.btn.sm', { type: 'button', 'aria-label': 'Copy', on: { click: () => copyText(text) } }, icon('copy', 14)));
 const list = (tag, items) => h(tag, { style: { margin: 0, 'padding-left': '18px' } }, items.map((t) => h('li', t)));
 
@@ -63,7 +63,7 @@ export async function onlineView(main) {
   /* ----- first: is it needed, and what does it mean ----- */
   const need = h('section.card', h('span.eyebrow', 'First'), h('h2', { style: { margin: '6px 0 12px' } }, 'You may not need this'),
     list('ul.muted', [
-      h('span', 'Claude Code on the hub’s own computer connects without it: see ', h('a', { href: '#/ai' }, 'AI connection'), '.'),
+      h('span', 'Claude Code on the hub’s own computer connects without it: see ', h('a.in-text', { href: '#/ai' }, 'AI connection'), '.'),
       h('span', 'For your own phone and laptop, a private network is safer, because nobody else can reach the hub at all. ', link('https://www.wireguard.com/', 'WireGuard'), ' is open source and free.'),
     ]));
   const meaning = h('section.card', h('span.eyebrow', 'Safety'), h('h2', { style: { margin: '6px 0 12px' } }, 'What being public means'),
@@ -73,7 +73,7 @@ export async function onlineView(main) {
       'Nobody independent has checked this software for security holes. Keep the hub, Node.js and the computer up to date.',
       'This hub can move real hardware. Leave Control off for AI connections until you want it, and give your machines limits of their own that work without the hub.',
     ]),
-    d.control.length ? h('div.notice.warn.mt', icon('alert'), h('span', `These connections hold Control now: ${d.control.join(', ')}. If you do not need that yet, revoke them on the `, h('a', { href: '#/ai' }, 'AI connection'), ' page first.')) : null);
+    d.control.length ? h('div.notice.warn.mt', icon('alert'), h('span', `These connections hold Control now: ${d.control.join(', ')}. If you do not need that yet, revoke them on the `, h('a.in-text', { href: '#/ai' }, 'AI connection'), ' page first.')) : null);
 
   /* ----- the ways ----- */
   let way = 'caddy';
@@ -89,7 +89,7 @@ export async function onlineView(main) {
     h('p', 'Stop the hub, then start it again with its new address. On Mac and Linux:'), copyRow(`EG_ORIGIN=https://${host} EG_TRUST_PROXY=1 npm start`),
     h('p', 'On Windows, in PowerShell:'), copyRow(`$env:EG_ORIGIN='https://${host}'; $env:EG_TRUST_PROXY='1'; npm start`),
     h('p.muted', 'Afterwards, give each controller the new address (a small MicroPython board also needs the certificate file its guide describes), and connect AI apps again. Controllers at home then depend on your router leading back to its own public address. Some do not, so test this before you rely on it.'));
-  const signIn = h('span', h('b', 'Have a recovery code ready.'), ' At the new address your browser counts as a new device, and the old address no longer works to approve it. Sign in with your password and a recovery code instead of the authenticator code. If you have none left, make new ones under ', h('a', { href: '#/security' }, 'Security'), ' first.');
+  const signIn = h('span', h('b', 'Have a recovery code ready.'), ' At the new address your browser counts as a new device, and the old address no longer works to approve it. Sign in with your password and a recovery code instead of the authenticator code. If you have none left, make new ones under ', h('a.in-text', { href: '#/security' }, 'Security'), ' first.');
   const ways = {
     caddy: (host) => [
       h('p.muted', 'Visitors come straight to your own computer, and nobody in between can read along. You need a name, and a router you can set up. ', link('https://caddyserver.com/docs/', 'Caddy'), ' is open source and gets the certificate by itself, free of charge.'),
@@ -142,7 +142,7 @@ export async function onlineView(main) {
       h('div', h('b', STEPS[s.id]), h('div.small.muted', help ? `${help[0]} ${help[1]}${extra}` : extra.trim() || 'As it should be.')));
   }), found.some((s) => s.state === 'bad')
     ? h('p.muted', 'The check stops at the first problem that hides the rest. Fix it, then check again.')
-    : h('div.notice.ok', icon('check'), h('span', 'Seen from here, the address works. One thing the hub cannot check itself: on your phone, turn off Wi-Fi and any private network such as Tailscale, then open the address. If the sign-in page appears, continue under ', h('a', { href: '#/ai' }, 'AI connection'), '.')));
+    : h('div.notice.ok', icon('check'), h('span', 'Seen from here, the address works. One thing the hub cannot check itself: on your phone, turn off Wi-Fi and any private network such as Tailscale, then open the address. If the sign-in page appears, continue under ', h('a.in-text', { href: '#/ai' }, 'AI connection'), '.')));
   const button = h('button.btn.primary', { type: 'button', on: { click: async () => {
     button.disabled = true;
     clear(result).append(h('p.muted', 'Checking. This can take up to 20 seconds.'));

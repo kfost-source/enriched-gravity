@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Application shell and router.
-import { h, clear, icon, toast, errorState, busy } from './dom.js';
+import { h, clear, icon, toast, errorState, busy, skipTo } from './dom.js';
 import { api, session, forgetAll, setUnattended } from './api.js';
 import { updateApp, savedCopy, eraseCopy, keepCopy } from './offline.js';
 import { homeView } from './views/home.js';
@@ -123,7 +123,7 @@ function shell() {
     history.replaceState(null, '', '#/');
     await start();
   });
-  return h('div.shell',
+  return h('div.shell', skipTo(mainEl),
     h('aside.side',
       brand(),
       navEl,
