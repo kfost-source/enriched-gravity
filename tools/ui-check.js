@@ -19,6 +19,7 @@ import { offlineChecks } from './lib/offline-check.js';
 import { alertChecks } from './lib/alerts-check.js';
 import { fullChartChecks } from './lib/chart-check.js';
 import { wordsChecks } from './lib/words-check.js';
+import { lateChecks } from './lib/late-check.js';
 import { twinChecks } from './lib/twin-check.js';
 
 const { values: opt } = parseArgs({ options: { shots: { type: 'string' }, failed: { type: 'string' }, axe: { type: 'string' } } });
@@ -291,7 +292,7 @@ try {
   await accessChecks({ fx, hub, screens: SCREENS, check, axe: opt.axe });
 
   // Each has its own hub, and all spend most of their time waiting.
-  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots, opt.axe), wordsChecks(fx, check, opt.shots)]);
+  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots, opt.axe), wordsChecks(fx, check, opt.shots), lateChecks(fx, check)]);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);
