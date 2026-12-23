@@ -8,6 +8,7 @@ import { cfg } from './config.js';
 import { col, audit, auditTail, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
+import { closeEndedStreams } from './telemetry.js';
 
 const now = S.now;
 const PENDING_MS = 15 * 60_000;
@@ -76,7 +77,10 @@ function deviceFromCookie(ctx) {
 function bindDevice(ctx, device) {
   const raw = S.rid(32);
   const bound = { ...device, tokenHash: S.sha256(raw), lastSeen: now(), ip: ctx.ip, ua: ua(ctx) };
-  col.devices.put(bound.id, bound);
+  transaction(() => {
+    col.devices.put(bound.id, bound);
+    killSessions((s) => s.deviceId === bound.id); // they hold the old token and are of no more use
+  });
   S.setCookie(ctx.res, cfg.cookie.device, raw, 400 * 86_400);
   return bound;
 }
@@ -138,7 +142,7 @@ export function loadSession(ctx) {
     devRaw &&
     S.sha256(devRaw) === device.tokenHash;
   if (!alive) {
-    col.sessions.del(s.hash);
+    killSessions((x) => x === s);
     return;
   }
   s.lastSeen = t;
@@ -154,8 +158,10 @@ export function loadSession(ctx) {
   ctx.device = device;
 }
 
+/** The only way sessions end, so that their live views always end with them. */
 function killSessions(pred) {
   for (const s of col.sessions.all()) if (pred(s)) col.sessions.del(s.hash);
+  closeEndedStreams();
 }
 
 setInterval(() => {
@@ -264,7 +270,10 @@ export function registerAuth(route) {
     const o = owner();
     if (!o) throw new HttpError(409, 'setup_required');
     if (!S.rateLimit(`login:${ctx.ip}`, 10, 15 * 60_000) || !S.rateLimit('login:*', 120, 3_600_000)) {
-      audit('anonymous', 'login_throttled', '', ctx.ip);
+      // One entry per address, and a few per hour in all, say what is going on. A flood adds no more.
+      if (S.rateLimit(`login-note:${ctx.ip}`, 1, 15 * 60_000) && S.rateLimit('login-note:*', 20, 3_600_000)) {
+        audit('anonymous', 'login_throttled', 'further attempts are not listed one by one', ctx.ip);
+      }
       throw new HttpError(429, 'rate_limited', 'Too many sign-in attempts. Wait 15 minutes.');
     }
     const username = str(ctx.body.username, 80);
@@ -338,7 +347,7 @@ export function registerAuth(route) {
   });
 
   route('POST', '/api/auth/logout', { auth: 'session', emptyOk: true }, (ctx) => {
-    col.sessions.del(ctx.session.hash);
+    killSessions((s) => s.hash === ctx.session.hash);
     S.clearCookie(ctx.res, cfg.cookie.session);
     audit('owner', 'logout', `"${ctx.device.name}"`, ctx.ip);
     return { ok: true };
@@ -449,7 +458,7 @@ export function registerAuth(route) {
   route('DELETE', '/api/sessions/:id', { auth: 'session', emptyOk: true }, (ctx) => {
     const s = col.sessions.find((x) => x.id === ctx.params.id);
     if (!s) throw new HttpError(404, 'not_found');
-    col.sessions.del(s.hash);
+    killSessions((x) => x === s);
     audit('owner', 'session_ended', '', ctx.ip);
     return { ok: true, self: s.hash === ctx.session.hash };
   });
