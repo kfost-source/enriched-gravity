@@ -52,8 +52,8 @@ try {
   const P = `#/p/${rack.id}`;
   const SCREENS = [
     ['overview', '#/', '.pcard:not(.add)'], ['twin', P, '.twin-label.placed'], ['dashboard', `${P}/dashboard`, '.widget:not(.stale) .sparkline .line[d]'],
-    ['guide', `${P}/guide`, '.step'], ['hardware', `${P}/hardware`, '.split'], ['claude', `${P}/claude`, 'textarea'], ['settings', `${P}/settings`, '.form-grid'],
-    ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.seg'], ['security', '#/security', '.table'],
+    ['guide', `${P}/guide`, '.step'], ['hardware', `${P}/hardware`, '.split'], ['project-ai', `${P}/ai`, 'textarea'], ['settings', `${P}/settings`, '.form-grid'],
+    ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['security', '#/security', '.table'],
   ];
 
   // Live hardware, played by a pretend controller that reports only when told to.
@@ -88,7 +88,7 @@ try {
   async function formChecks() {
     const page = await fx.page({ cookies: hub.cookies });
     const guide = written.guide.steps[0].id;
-    await page.goto(`${hub.origin}/#/p/${written.id}/claude`);
+    await page.goto(`${hub.origin}/#/p/${written.id}/ai`);
     await page.until(`document.querySelector('textarea')`);
     await check('unsaved text survives changes made elsewhere', async () => {
       await page.eval(`(() => { const t = document.querySelector('textarea'); t.focus(); t.value = 'my unsaved words'; t.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
