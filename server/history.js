@@ -7,7 +7,7 @@ import { log } from './log.js';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setImmediate as breathe } from 'node:timers/promises';
-import { col, db, audit } from './store.js';
+import { col, db, audit, dispensable } from './store.js';
 import * as S from './security.js';
 import { mayClean } from './lived.js';
 import { HttpError } from './security.js';
@@ -65,7 +65,7 @@ export async function sumUpHours(again = 2) {
       const end = hourOf(now());
       for (let from = Math.min(nextHour(id, channel) ?? end, end - again * HOUR); from < end; from += DAY) {
         if (!col.projects.get(id)) break;
-        q.sumUp.run({ project: id, channel, from, to: Math.min(from + DAY, end) });
+        dispensable(() => q.sumUp.run({ project: id, channel, from, to: Math.min(from + DAY, end) })); // the readings are still there
         await breathe();
       }
       const p = col.projects.get(id);
