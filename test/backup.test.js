@@ -8,11 +8,12 @@ import crypto from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { Hub, NodeClient, PASSWORD, ROOT, cleanEnv, tempDir, removeDir, MINUTE } from './support/hub.js';
 import { createV010 } from './fixtures/v0.1.0.js';
 import { COST, readBackupFile, readHeader, writeBackupFile } from '../server/backup-file.js';
-import { cancelRestore, confirmRestore, createBackup, finishRestore, prepareRestore, readyRestore, removalsEnded, removeLeftovers, undoRestore } from '../server/backup.js';
+import { cancelRestore, confirmRestore, createBackup, finishRestore, prepareRestore, readyRestore, removalsEnded, removeLeftovers, restoreNow, undoRestore } from '../server/backup.js';
 
 const PASS = 'purple tractor seventeen lamps';
 const N = 1024; // quick to compute; the hub uses a slow one
@@ -604,6 +605,71 @@ test('from the command line: back up a running hub, and restore it on another co
   await hub.boot();
   await s.owner.signIn(await hub.code());
   assert.deepEqual((await s.owner.call('GET', '/api/projects')).data.projects.map((p) => p.name).sort(), ['Rack', 'Since then']);
+});
+
+test('the command line only says "Restored" when it is true, also when a hub starts at the same moment', async (t) => {
+  const from = folder(t), dir = folder(t), out = path.join(folder(t), 'other.txt');
+  createV010(from);
+  createV010(dir);
+  const file = await backupOf(from, path.join(from, 'b.egbackup'));
+  exec(dir, "UPDATE docs SET data = json_set(data, '$.mark', 'current') WHERE id = 'owner'");
+  const mark = (where) => JSON.parse(query(where, "SELECT data FROM docs WHERE id = 'owner'")[0].data).mark;
+  // As soon as the backup is ready to be put in place, something else happens.
+  const meanwhile = (code) => ({ NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(`import fs from 'node:fs'; import { spawn } from 'node:child_process';
+    const { renameSync } = fs; fs.renameSync = (a, b) => { renameSync(a, b); if (b.endsWith('restore-ready')) { fs.renameSync = renameSync; delete process.env.NODE_OPTIONS; ${code} } };`)}` });
+
+  const ready = JSON.stringify(path.join(dir, 'restore-ready'));
+  const gone = cli(['restore', file], { EG_DATA_DIR: dir, ...meanwhile(`fs.rmSync(${ready}, { recursive: true, maxRetries: 20, retryDelay: 100 });`) });
+  assert.equal(gone.status, 1);
+  assert.match(gone.stderr, /was not restored.*Another program removed it/);
+  assert.doesNotMatch(gone.stdout, /Restored|Start the hub/);
+  assert.equal(mark(dir), 'current');
+  assert.deepEqual(list(dir).filter((f) => f.includes('restore')), []);
+
+  // What a hub does first when it starts. It has to wait, and finds nothing left to do.
+  const hub = `import fs from 'node:fs'; import { finishRestore } from ${JSON.stringify(pathToFileURL(path.join(ROOT, 'server/backup.js')).href)}; let r; try { r = finishRestore(${JSON.stringify(dir)}); } catch (e) { r = e.message; } fs.writeFileSync(${JSON.stringify(out)}, String(r));`;
+  const args = JSON.stringify(['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', hub]);
+  const done = cli(['restore', file], { EG_DATA_DIR: dir, ...meanwhile(`spawn(process.execPath, ${args}, { stdio: 'ignore', detached: true, windowsHide: true }).unref(); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);`) });
+  assert.equal(done.status, 0, done.stderr);
+  for (let i = 0; i < 200 && !(fs.existsSync(out) && fs.readFileSync(out, 'utf8')); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(fs.readFileSync(out, 'utf8'), 'null');
+  const kept = list(dir).filter((f) => f.startsWith('before-restore-'));
+  assert.equal(kept.length, 1);
+  assert.match(done.stdout, /Restored into/);
+  assert.ok(done.stdout.includes(kept[0]), 'it says where the data from before is');
+  assert.deepEqual([mark(dir), mark(path.join(dir, kept[0]))], [undefined, 'current']);
+});
+
+test('restoring from the command line takes the place of a restore that is waiting, but not of an interrupted one', async (t) => {
+  const [a, b, dir] = [folder(t), folder(t), folder(t)];
+  for (const d of [a, b, dir]) createV010(d);
+  const name = (d, value) => exec(d, `UPDATE docs SET data = json_set(data, '$.mark', '${value}') WHERE id = 'owner'`);
+  const mark = () => JSON.parse(query(dir, "SELECT data FROM docs WHERE id = 'owner'")[0].data).mark;
+  name(a, 'a');
+  name(b, 'b');
+  await restoreAtNextStart({ dataDir: dir, file: await backupOf(a, path.join(a, 'a.egbackup')), passphrase: PASS });
+  const file = await backupOf(b, path.join(b, 'b.egbackup'));
+  assert.equal(cli(['restore', file], { EG_DATA_DIR: dir }).status, 0);
+  assert.equal(mark(), 'b');
+  assert.equal(finishRestore(dir), null, 'the one that was waiting does not come later');
+  await removeLeftovers(dir, { hubStarted: true });
+  assert.deepEqual(list(dir).filter((f) => f.startsWith('restore')), []);
+
+  // Whoever cleans up at that moment leaves everything alone, also what looks cancelled.
+  const lock = new DatabaseSync(path.join(dir, 'restore.lock'));
+  lock.exec('BEGIN EXCLUSIVE');
+  fs.mkdirSync(path.join(dir, 'restore-ready'));
+  await removeLeftovers(dir, { hubStarted: true });
+  assert.ok(fs.existsSync(path.join(dir, 'restore-ready')));
+  lock.close();
+  await removeLeftovers(dir, { hubStarted: true });
+  assert.deepEqual(list(dir).filter((f) => f.startsWith('restore')), []);
+
+  const prepared = await prepareRestore({ dataDir: dir, file, passphrase: PASS });
+  const other = path.join(dir, 'restore-out-20260101T000000Z');
+  fs.mkdirSync(other);
+  assert.throws(() => restoreNow(dir, prepared), /was not restored.*interrupted/);
+  assert.ok(fs.existsSync(path.join(prepared.folder, DB)) && fs.existsSync(other));
 });
 
 test('the command line changes nothing without a yes, whatever happens at the question', async (t) => {

@@ -14,12 +14,13 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { Writable } from 'node:stream';
 import { BackupError, passphraseProblem, readHeader } from '../server/backup-file.js';
-import { backupName, cancelRestore, confirmRestore, createBackup, dropPrepared, finishRestore, keptData, mustBeStopped, newId, prepareRestore, removeLeftovers, undoRestore } from '../server/backup.js';
+import { backupName, createBackup, dropPrepared, finishRestore, keptData, mustBeStopped, newId, prepareRestore, removeLeftovers, restoreNow, undoRestore } from '../server/backup.js';
 
 const { env } = process;
 const root = path.resolve(import.meta.dirname, '..');
 const dataDir = path.resolve(env.EG_DATA_DIR || path.join(root, 'data'));
 const [command, target] = process.argv.slice(2);
+let unchanged = 'Nothing was changed.';
 const here = (p) => path.resolve(env.INIT_CWD || '.', p); // npm changes the folder; this is where it was typed
 const size = (n) => (n < 1e6 ? `${Math.ceil(n / 1e3)} KB` : `${(n / 1e6).toFixed(1)} MB`);
 
@@ -36,7 +37,7 @@ function ask(question, { hidden = false } = {}) {
     });
     rl.on('close', () => {
       if (hidden) process.stdout.write('\n');
-      if (answer === null) reject(new BackupError('Stopped. Nothing was changed.'));
+      if (answer === null) reject(new BackupError(`Stopped. ${unchanged}`));
       else resolve(answer);
     });
   });
@@ -108,32 +109,28 @@ async function restore() {
   const key = masterKey();
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const before = finishRestore(dataDir, key, { onlyInterrupted: true });
-  if (before) console.log(`An earlier restore was finished first. The data from before it is in ${before}`);
+  if (before) {
+    unchanged = 'Nothing else was changed.';
+    console.log(`An earlier restore was finished first. The data from before it is in ${before}`);
+  }
   checkStopped();
   const pass = await passphrase({ isNew: false });
   const prepared = await prepareRestore({ dataDir, file, passphrase: pass, masterKey: key });
   let kept;
   try {
     await confirm(`Go back to ${new Date(created).toLocaleString()} (owner "${prepared.username}", ${prepared.photos} photos)? The current data is kept in a folder of its own.`);
-    mustBeStopped(dataDir); // it may have been started since
-    await confirmRestore(dataDir, prepared);
-    try {
-      kept = finishRestore(dataDir, key);
-    } catch (e) {
-      await cancelRestore(dataDir); // never left waiting: a start much later would put old data in place
-      throw e;
-    }
+    kept = restoreNow(dataDir, prepared);
   } finally {
     await dropPrepared(prepared);
   }
   console.log(`Restored into ${dataDir}.`);
-  if (kept) report(kept, key);
+  report(kept, key);
   console.log('Start the hub and sign in with the password and authenticator from the time of the backup.');
   console.log('If this browser has to be approved first, enter a recovery code from the time of the backup instead of the authenticator code. AI agents have to be connected again.');
 }
 
 async function confirm(question) {
-  if (process.stdin.isTTY && !/^y(es)?$/i.test((await ask(`${question} [y/N] `)).trim())) throw new BackupError('Stopped. Nothing was changed.');
+  if (process.stdin.isTTY && !/^y(es)?$/i.test((await ask(`${question} [y/N] `)).trim())) throw new BackupError(`Stopped. ${unchanged}`);
 }
 function report(kept, key) {
   if (!fs.readdirSync(kept).length) return fs.rmdirSync(kept); // a new computer: there was nothing

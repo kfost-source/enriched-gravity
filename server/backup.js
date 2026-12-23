@@ -91,20 +91,26 @@ function wanted(folder) {
  */
 async function removeCancelled(dataDir) {
   const ready = path.join(dataDir, READY), old = scratch(dataDir, 'restore', `hub-${crypto.randomBytes(6).toString('hex')}`);
-  for (let tries = 10; !wanted(ready); tries--) {
+  for (let tries = 10; fs.existsSync(ready) && !wanted(ready); tries--) {
+    let moved;
     try {
-      fs.renameSync(ready, old);
+      moved = alone(dataDir, () => { // so that it never meets one that is just being put in place
+        if (wanted(ready)) return false;
+        fs.renameSync(ready, old);
+        if (!wanted(old)) return true;
+        try {
+          rename(old, ready);
+        } catch (error) {
+          log.error('restore_lost', 'A backup that was ready to be restored could not be kept. Choose it again. Nothing else was changed.', { error });
+        }
+        return false;
+      }, 0);
     } catch (e) {
-      if (!tries || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) return; // most often there is none
+      if (!tries || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) return; // such as: another program is restoring
       await new Promise((r) => setTimeout(r, 100));
       continue;
     }
-    if (!wanted(old)) return removeLater(old);
-    try {
-      return rename(old, ready);
-    } catch (error) {
-      return log.error('restore_lost', 'A backup that was ready to be restored could not be kept. Choose it again. Nothing else was changed.', { error });
-    }
+    return moved ? removeLater(old) : undefined;
   }
 }
 
@@ -338,7 +344,10 @@ export class RestoreDropped extends BackupError {}
  * @returns {string|null} the folder that now holds the data from before
  */
 export function finishRestore(dataDir, masterKey, { onlyInterrupted = false } = {}) {
-  const pending = () => interrupted(dataDir) || (!onlyInterrupted && readyRestore(dataDir) && READY);
+  const pending = () => {
+    const ready = !onlyInterrupted && readyRestore(dataDir); // looked at first: it gets the other name next, and one of the two has to be seen
+    return interrupted(dataDir) || (ready && READY);
+  };
   if (!pending()) return null;
   return alone(dataDir, () => {
     const step = pending(); // again: another start may just have finished it
@@ -353,6 +362,43 @@ export function finishRestore(dataDir, masterKey, { onlyInterrupted = false } = 
       throw new RestoreDropped(`The restore was dropped and nothing was changed. ${e.message}`);
     }
     return swap(dataDir, READY);
+  });
+}
+
+/**
+ * Put a prepared backup in place now, with no hub running. Nobody else can take it, replace it or
+ * remove it unnoticed in between, so when this returns, exactly this backup is in place.
+ * @returns {string} the folder that now holds the data from before
+ */
+export function restoreNow(dataDir, { folder }) {
+  return alone(dataDir, () => {
+    if (interrupted(dataDir)) throw new BackupError('The backup was not restored, because another restore was interrupted meanwhile. Start the hub once to finish that one, then stop it and try again.');
+    mustBeStopped(dataDir);
+    // Under this name, so that a hub that is started just now sees it and waits for the lock.
+    const ready = path.join(dataDir, READY), info = path.join(ready, 'info.json');
+    const drop = () => fs.rmSync(info, { force: true, maxRetries: 20, retryDelay: 100 });
+    const waiting = wanted(ready);
+    const not = (why, cause) => new BackupError(`The backup was not restored, and the current data was not moved. ${why}${waiting ? ' The restore that was waiting before is cancelled.' : ''}`, { cause });
+    try {
+      drop(); // one that was waiting: this one takes its place, and the next start of the hub deletes it
+      if (fs.existsSync(ready)) rename(ready, scratch(dataDir, 'restore', `hub-${crypto.randomBytes(6).toString('hex')}`));
+      rename(folder, ready);
+    } catch (e) {
+      throw not(`It could not be put in place: ${e.message}`, e);
+    }
+    syncDir(dataDir);
+    try {
+      if (!wanted(ready)) throw not('Another program removed it at the last moment.');
+      return swap(dataDir, READY);
+    } catch (e) {
+      try {
+        drop(); // never left waiting: a start much later would put old data in place
+      } catch (error) {
+        throw new BackupError(`${e.message} It is still waiting, and the next start of the hub would restore it. To prevent that, delete ${ready} first. (${error.message})`, { cause: e });
+      }
+      if (interrupted(dataDir) || e instanceof BackupError) throw e;
+      throw not(e.message, e);
+    }
   });
 }
 
@@ -382,12 +428,12 @@ const isEmptied = (folder) => !LIVE.some((name) => fs.existsSync(path.join(folde
 const interrupted = (dataDir) => fs.readdirSync(dataDir).find((n) => /^restore-(out|in)-\d{8}T\d{6}Z$/.test(n) && !(n.startsWith('restore-in') && isEmptied(path.join(dataDir, n))));
 
 /** One program at a time. The lock is SQLite's, so it ends with the program, however that ends. */
-function alone(dataDir, fn) {
+function alone(dataDir, fn, waitMs = 10_000) {
   const file = path.join(dataDir, 'restore.lock');
   const lock = new DatabaseSync(file);
   try {
     try {
-      lock.exec('PRAGMA busy_timeout = 10000; PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE');
+      lock.exec(`PRAGMA busy_timeout = ${waitMs}; PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE`);
     } catch (e) {
       if (!isBusy(e)) throw e;
       throw new BackupError('Another program is finishing a restore. Try again in a moment.');
