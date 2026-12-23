@@ -62,7 +62,7 @@ A reading is **usable** if all of these are true:
 - it lies within `min` and `max`. Without them, the channel's own `min` and `max` count. Set them
   tighter where a broken sensor reports the end of its scale, such as a pH of exactly 0;
 - the sensor has had only usable readings for the last 30 seconds, if it was unusable before. This
-  keeps a loose cable from switching a pump on and off.
+  keeps a loose cable from switching a pump on and off. A sensor with no history counts as fine.
 
 An unusable reading never keeps anything running. A rule that depends on it stops at once, and an
 interlock that depends on it blocks.
@@ -72,22 +72,30 @@ interlock that depends on it blocks.
 | Field | Meaning | Allowed | If left out |
 |---|---|---|---|
 | `safe` | the safe value | within the channel's `min` and `max` | off, or the lowest value |
-| `maxOnSec` | longest run without a break | 1 to 86 400 | no limit |
-| `restSec` | break after `maxOnSec` was reached | 1 to 86 400 | 60, and at least `minOffSec` |
+| `maxOnSec` | longest running time between two full breaks | 1 to 86 400 | no limit |
+| `restSec` | how long it must be off, without a pause in between, before `maxOnSec` starts over | 1 to 86 400 | 60, and at least `minOffSec` |
 | `maxDailySec` | total running time per day | 1 to 86 400 | no limit |
 | `minOnSec` | a program lets it run at least this long | 0 to 3 600 | 0 |
 | `minOffSec` | after any stop, it stays off at least this long | 0 to 3 600 | 0 |
 | `interlocks` | conditions that forbid running | up to 5 | none |
 
+- `maxOnSec` adds up all running time since the last break of at least `restSec`. A shorter pause does not
+  start it over, so on for 899 seconds, off for 1 and on again gets nobody around a limit of 900.
 - `minOnSec` only holds back a **program** that wants to stop. An emergency stop, a limit, an
   unusable sensor or a person stops the output at once. It cannot be longer than `maxOnSec`.
 - `maxDailySec` counts per calendar day in `timeZone`. When it is used up, the output stays at its safe
   value until midnight. A run that crosses midnight counts on both sides, and midnight does not
   restart `maxOnSec`.
-- Running time counts from what was **sent** or what the hardware **reports**, whichever says it is
-  running. A relay that sticks therefore uses up its limit instead of hiding from it.
-- Counters survive a restart. If the clock goes back, time stands still for the counters, and a day is
-  only over once the date is later than before. If it jumps ahead, the jump counts as running time.
+- An output counts as running if the hardware **reports** that it runs, so a relay that sticks uses up its
+  limit instead of hiding from it. It also counts for the first 30 seconds after a command to run, and for as
+  long as that command stands without a fresh report.
+- A number output counts as being at its safe value within 1 % of its range, because hardware rarely
+  reports a dial back exactly.
+- The break and `minOffSec` begin when the output has really stopped.
+- `maxOnSec`, `restSec`, `minOnSec`, `minOffSec` and the age of readings use a clock that nobody can set.
+  Only `maxDailySec` and schedules use the date and time. A day is over once the date is later than any seen
+  before, so setting the clock back does not free anything.
+- Counters survive a restart. The time in between does not count, neither as running nor as a break.
 
 An **interlock** is one of:
 
@@ -126,6 +134,8 @@ When the clocks change, a schedule follows the clock on the wall.
 | `below` | at or below `start` | at or above `stop`, which must be higher than `start` |
 
 Between the two, a rule keeps its last state; with no last state it does not run.
+
+With an on/off sensor, such as a float switch, `when` is `on` or `off`, and there is no `start` or `stop`.
 
 Instead of `start` and `stop`, a rule can follow the target range of a batch's current stage:
 
@@ -187,12 +197,47 @@ For now, programs run in **Simulation** only. Live hardware follows once the con
 
 ## What the controller will enforce
 
-The controller gets `version`, `timeZone`, `sensors` and `limits`, and the state of the emergency stop.
-It does not get the programs. With the hub gone:
+The controller gets limits, **never programs**. A controller with a schedule of its own could start something
+while nobody can see or stop it. So when the hub goes away, nothing new starts, and what is running stays under its limits
+until the first of these stops it: a limit, or 5 failed syncs in a row, after which every output goes to its safe value.
 
-- it applies the same limits to whatever is running, from its own readings and counters;
-- its own rule stays the same: after 5 failed syncs, everything goes to its safe value.
+**What this costs:** scheduled watering stops while the hub is down. If plants depend on an output that must keep
+going, such as the circulation pump of a system whose roots dry out quickly, give it the safe value 1. It then keeps running when the
+hub is away, a sensor fails or the emergency stop is pressed, and no limit switches it off, because for such an output "running" means
+*not* being at its safe value. Protect that pump in hardware, for example with a float switch in its power line.
 
-The hub's decision is a function without side effects, in `server/limits.js`. The cases in
-`test/limits-cases.json` describe it as data (settings, a series of readings and commands, expected values), so
-that the Python version can be checked against the very same cases.
+**A possible later step:** programs the owner marks `"offline": true`, such as short watering pulses, could go on without the hub.
+For it: roots can dry out within hours, and a hub can be away for days. Against it: the controller could start something while
+nobody can see or stop it. This will be decided once the controller enforces the limits. Until then, `offline` is
+refused like any unknown field.
+
+The hub sends one complete set:
+
+```json
+{
+  "version": 1,
+  "project": "p_LqBscqmYAOzW",
+  "revision": 1798012345678,
+  "stop": false,
+  "timeZone": "Europe/Berlin",
+  "channels": [ { "key": "pump", "kind": "actuator", "type": "boolean", "min": 0, "max": 1 } ],
+  "sensors": { "res_level": { "maxAgeSec": 60, "min": 1, "max": 100 } },
+  "limits": { "pump": { "maxOnSec": 900, "restSec": 300 } }
+}
+```
+
+- `channels` lists every output of the project and every sensor under `sensors`. The controller needs them to refuse a value out of range
+  and to work out a safe value that is not given.
+- `revision` only goes up, whenever anything else in the set changes. It is the time of the change in milliseconds, or one more than
+  the last one if that is higher, so that it also goes up after an older backup was restored. Removing all limits is a new
+  set with empty `limits` and a higher revision.
+- The controller keeps the set together with the hub's signature. It refuses a set that is older, altered, for
+  another project, in an unknown version, or has unknown fields, and goes on with the one it has.
+- `stop` is the emergency stop. The controller remembers it across its own restart. Only a newer signed set releases it.
+- Limits written into the controller's own program hold as well. The stricter one wins.
+- The date for `maxDailySec` comes from the hub's signed time.
+- An output without an entry in `limits` accepts only its safe value while any sensor of that controller is broken. An output with
+  an entry follows its interlocks. Until the controller supports interlocks, every output follows the stricter rule.
+
+The decision is one function without side effects, in `server/limits.js`. The cases in `test/limits-cases.json` describe it as data
+(settings, a series of readings and commands, expected values), so that the Python version is checked against the very same cases.
