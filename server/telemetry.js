@@ -479,9 +479,9 @@ export function registerTelemetry(route) {
         c.status = 'sent';
         c.sentAt ??= hubClock();
         c.nodes.add(node.id);
-        // The range may have changed since an "off" was given.
+        // The minimum may have changed since an "off" was given. The lower one is off for the controller as well.
         const def = project.channels.find((x) => x.key === c.channel);
-        const value = clamp(c.value, def.min, def.max);
+        const value = c.off ? Math.min(c.value, def.min) : c.value;
         commandsOut.push({ id: c.id, channel: c.channel, value, issued: t - (hubClock() - c.created) });
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
