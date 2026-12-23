@@ -635,7 +635,7 @@ export class Twin3D {
     on(window, 'eg:theme', () => this.readTheme());
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(this.host);
-    this.io = new IntersectionObserver(([en]) => (this.visible = en.isIntersecting));
+    this.io = new IntersectionObserver((seen) => (this.visible = seen.at(-1).isIntersecting)); // the newest of several counts
     this.io.observe(this.host);
   }
 
