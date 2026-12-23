@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { Hub } from './lib/hub.js';
+import { Hub, running as started } from './lib/hub.js';
 import { Firefox, asked, lastUsed } from './lib/firefox.js';
 import { accessChecks } from './lib/access-check.js';
 import { offlineChecks } from './lib/offline-check.js';
@@ -25,6 +25,8 @@ import { twinChecks } from './lib/twin-check.js';
 
 const { values: opt } = parseArgs({ options: { shots: { type: 'string' }, failed: { type: 'string' }, axe: { type: 'string' }, minutes: { type: 'string', default: '10' } } });
 if (opt.shots) fs.mkdirSync(opt.shots, { recursive: true });
+const minutes = Number(opt.minutes);
+if (!(minutes > 0)) throw new Error('--minutes needs a number above 0.');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
 const says = (e) => String(e?.message ?? e);
@@ -56,12 +58,14 @@ async function check(name, fn) {
 
 // A step between two checks can hang as well. Then this says where, instead of leaving no result at all.
 const whole = setTimeout(async () => {
-  console.log(`FAIL  not done after ${opt.minutes} minutes\n      ${running.size ? `Still running: ${[...running].join('; ')}` : 'No check was running.'}\n      The last one that ended: ${finished}`);
+  failed++;
+  console.log(`FAIL  not done after ${minutes} minutes\n      ${running.size ? `Still running: ${[...running].join('; ')}` : 'No check was running.'}\n      The last one that ended: ${finished}`);
   await picture('not done');
-  fx?.proc.kill();
-  hub.proc?.kill();
+  // Every check has hubs of its own. What does not end by itself is ended, so that nothing goes on after this.
+  await Promise.race([Promise.allSettled([...started].map((x) => (x instanceof Hub ? x.destroy() : x.close()))), wait(10_000)]);
+  for (const x of started) x.proc?.kill('SIGKILL');
   process.exit(1);
-}, Number(opt.minutes) * 60_000);
+}, minutes * 60_000);
 
 /** An owner and projects for a started hub, and every screen with them: its name, its address and what it shows when it is ready. */
 async function furnish(hub) {
@@ -353,6 +357,35 @@ try {
     await page.eval(`(() => { document.querySelectorAll('.twin-label.placed').forEach((e) => e.classList.remove('placed')); document.querySelector('.twin').style.display = ''; return 1; })()`);
     await page.until(`document.querySelector('.twin-label.placed')`, 'a picture after it was hidden');
     await page.close();
+  });
+  await check('the dashboard of the machine fits and stays readable at every common width, whatever the menu', async () => {
+    await Promise.all(['full', 'icons', 'tabs'].map(async (menu) => {
+      const page = await fx.page({ width: 1024, height: 800, cookies: hub.cookies, preload: `() => { try { localStorage.setItem('eg-menu', '${menu}'); } catch {} }` });
+      await page.goto(`${hub.origin}/#/p/${machine.id}/dashboard`);
+      await page.until(`document.querySelector('svg.mimic')`);
+      const same = await page.eval(`(() => { const [a, b] = ['wide', 'narrow'].map((k) => [...document.querySelectorAll('svg.mimic.' + k + ' .device')].map((e) => e.dataset.tag).join()); return a.length > 100 && a === b; })()`);
+      assert.ok(same, 'the two drawings of the flow show different devices');
+      for (const width of [390, 768, 1024, 1152, 1280, 1366, 1440, 1536, 1920]) {
+        await page.resize(width, 800);
+        await page.until(`innerWidth === ${width}`);
+        const { shown, cut, says, smallest, tiles, broken } = await page.eval(`(() => {
+          document.querySelectorAll('.hmi .stat .value')[1].firstChild.textContent = '18.88'; // a long reading
+          const flows = [...document.querySelectorAll('svg.mimic')].filter((e) => e.getBoundingClientRect().width), svg = flows[0], scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+          const all = [...document.querySelectorAll('.hmi .stat:not(.wide)')], line = (e) => parseFloat(getComputedStyle(e).lineHeight);
+          return { shown: flows.length, cut: svg.getBoundingClientRect().width - svg.parentNode.clientWidth, says: document.querySelector('.flow-more').offsetHeight > 0,
+            smallest: Math.min(...[...svg.querySelectorAll('text')].map((e) => parseFloat(getComputedStyle(e).fontSize))) * scale,
+            tiles: new Set(all.map((e) => [Math.round(e.getBoundingClientRect().width), e.offsetHeight].join('x'))).size,
+            broken: all.filter((e) => e.scrollWidth > e.clientWidth || e.querySelector('.value').offsetHeight > line(e.querySelector('.value')) * 1.5).map((e) => e.innerText) };
+        })()`);
+        const where = `${width} px, menu "${menu}"`;
+        assert.equal(shown, 1, `${where}: drawings of the flow`);
+        assert.ok(smallest > 10.9, `${where}: words of ${smallest.toFixed(1)} px in the process flow`);
+        assert.equal(says, cut >= 1, `${where}: ${Math.round(cut)} px of the flow are out of sight, and the sign for it is ${says ? '' : 'not '}there`);
+        if (width >= 1280) assert.ok(!says, `${where}: the flow does not fit`);
+        assert.deepEqual([tiles, broken], [1, []], `${where}: uneven tiles or a broken reading`);
+      }
+      await page.close();
+    }));
   });
   await check('the menu can be open, icons only or tabs on top, and is remembered', async () => {
     const shape = () => page.eval(`(() => { const r = document.querySelector('.side').getBoundingClientRect(); return [Math.round(r.width), r.height < 60, document.documentElement.scrollWidth <= innerWidth]; })()`);

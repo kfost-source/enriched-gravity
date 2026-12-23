@@ -98,6 +98,54 @@ const NOTES = [
   [620, 238, 'MX-01  dosing manifold', 'middle'], [1010, 490, 'MX-03', 'middle'], [1176, 206, 'MF-01', 'end'],
 ];
 
+const WIDE = { W, H, devices: DEVICES, manifolds: MANIFOLDS, cells: CELLS, pipes: PIPES, notes: NOTES };
+
+/* ---------- the same devices and tubes for narrow cards, with the zones in a row at the bottom ---------- */
+const ZONE_X = (i) => 74 + i * 103;
+/** Where a device is that is not at the same place as in the wide drawing. */
+const MOVED = {
+  'AP-01': [288, 370], 'FT-03': [250, 570], 'WV-01': [400, 640], 'WT-01': [330, 260], 'LSHH-M': [458, 280], 'P-01': [380, 450], 'RV-01': [780, 340], 'FT-02': [660, 640], 'CV-01': [760, 640],
+  'LT-A': [454, 44], 'LT-B': [524, 44], 'LT-C': [594, 44], 'BT-E': [664, 64], 'WT-02': [812, 54], 'BT-U': [924, 64],
+  'DP-A': [480, 164], 'DP-B': [550, 164], 'DP-C': [620, 164], 'DP-E': [684, 164], 'DP-D': [754, 164], 'DP-F': [836, 510, { side: 'left' }], 'DP-U': [944, 510, { side: 'left' }],
+  'SV-01': [600, 766], 'PT-01': [36, 790], 'LS-T': [36, 730], 'ZV-9': [ZONE_X(8), 852, { up: true }],
+  ...Object.fromEntries(ZONES.map((_, i) => [`ZV-${i + 1}`, [ZONE_X(i), 852, { up: true }]])),
+};
+const NARROW = {
+  W: 970,
+  H: 920,
+  devices: DEVICES.map((d) => (MOVED[d.tag] ? { ...d, x: MOVED[d.tag][0], y: MOVED[d.tag][1], ...MOVED[d.tag][2] } : d)),
+  manifolds: [{ ...MANIFOLDS[0], x: 464 }, { ...MANIFOLDS[1], x: 30, y: 810, w: 912, hh: 14 }, { ...MANIFOLDS[2], x: 852, y: 708 }],
+  cells: [{ ...CELLS[0], x: 482 }, { ...CELLS[1], x: 690, y: 680 }],
+  // In the order of PIPES, because what flows in them is the same.
+  pipes: [
+    [[24, 90], [170, 90], [170, 150]],
+    [[170, 270], [170, 330]],
+    [[170, 330], [255, 330], [255, 236], [354, 236], [354, 260]],
+    [[170, 330], [170, 570], [330, 570]],
+    [[330, 570], [330, 640], [462, 640]],
+    [[330, 570], [944, 570], [944, 720], [896, 720]],
+    [[288, 370], [330, 370]],
+    [[380, 390], [380, 450], [540, 450]],
+    [[540, 450], [590, 450]],
+    [[590, 450], [780, 450], [780, 215]],
+    [[464, 215], [400, 215], [400, 260]],
+    [[540, 450], [540, 364]],
+    [[482, 340], [430, 340]],
+    [[590, 450], [590, 640], [874, 640], [874, 708]],
+    ...[480, 550, 620, 684].map((x) => [[x, 120], [x, 208]]),
+    [[826, 120], [826, 134], [754, 134], [754, 208]],
+    [[836, 120], [836, 570]],
+    [[944, 120], [944, 570]],
+    [[852, 720], [812, 720]],
+    [[690, 720], [600, 720], [600, 810]],
+    ...[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => [[ZONE_X(i), 824], [ZONE_X(i), 872]]),
+  ].map((pts, i) => [PIPES[i][0], PIPES[i][1], pts]),
+  notes: [
+    [8, 74, 'House water', 'start'], [218, 146, 'air gap', 'start'], [470, 644, 'to the wand', 'start'],
+    [600, 238, 'MX-01  dosing manifold', 'middle'], [874, 750, 'MX-03', 'middle'], [942, 802, 'MF-01', 'end'],
+  ],
+};
+
 /* ---------- the drawing, as plain shapes ----------
    Every device gives the same list of shapes whatever its readings, so an update only changes attributes. */
 const P = (d, o) => ({ t: 'path', d, ...o });
@@ -113,7 +161,7 @@ function caption(d, r, value) {
   const dy = side === 'top' ? -r - 20 : r + 13;
   return [T(x, y + dy, d.tag, { fill: 'dim', align: 'middle' }), T(x, y + dy + 14, value, { bold: true, align: 'middle' })];
 }
-function shapes(d, v, channel) {
+function shapes(d, v, channel, plan = WIDE) {
   const key = d.keys[0], value = v[key], known = value !== undefined, on = known && value > 0, { x, y } = d;
   const say = (k = key, unit = true) => (channel(k) ? (unit ? withUnit : fmtValue)(channel(k), v[k]).replace('No reading', '–') : '–');
   if (d.kind === 'tank') {
@@ -131,7 +179,8 @@ function shapes(d, v, channel) {
     const symbol = [P(ring(x, y, r + 2), { fill: 'card' }), P(body, { fill: on ? 'on' : 'node', stroke: on ? 'on' : 'edge', width: 1.5 })];
     if (d.zone) {
       const ec = `zone_${d.zone}_ec`, spare = !d.keys.length;
-      return [...symbol, T(x + 34, y - 2, d.zone < 9 ? `${d.zone}  ${spare ? 'Spare' : d.name}` : 'Drain', { fill: spare ? 'dim' : 'text', bold: on }), T(x + 34, y + 12, spare ? 'capped' : d.zone < 9 ? (on ? 'Filling now' : `EC ${say(ec, false)}`) : on ? 'Open' : 'Closed', { fill: on ? 'on' : 'dim', size: 12 })];
+      const [tx, ty, line, align] = d.up ? [x, y + 36, 15, 'middle'] : [x + 34, y - 2, 14, 'start'];
+      return [...symbol, T(tx, ty, d.zone < 9 ? `${d.zone}  ${spare ? 'Spare' : d.name}` : 'Drain', { fill: spare ? 'dim' : 'text', bold: on, align }), T(tx, ty + line, spare ? 'capped' : d.zone < 9 ? (on ? 'Filling now' : `EC ${say(ec, false)}`) : on ? 'Open' : 'Closed', { fill: on ? 'on' : 'dim', size: 12, align })];
     }
     return [...symbol, ...caption(d, r, !known ? '–' : on ? 'Open' : 'Closed')];
   }
@@ -139,7 +188,7 @@ function shapes(d, v, channel) {
   if (d.kind === 'strainer') return [P(box(x - 10, y - 10, 20, 20, 5), { fill: 'node', stroke: 'edge', width: 1.5 }), P(`M${x - 5} ${y - 6}L${x + 5} ${y + 6}M${x + 5} ${y - 6}L${x - 5} ${y + 6}`, { stroke: 'dim', width: 1.2 }), T(x, y + 26, d.tag, { align: 'middle', fill: 'dim' })];
   if (d.kind === 'flag') return [P(box(x - 6, y - 6, 12, 12, 3), { fill: 'node', stroke: 'edge', width: 1.5 }), T(x + 12, y + 4, `${d.tag}  ${d.name}`, { fill: 'dim' })];
   // A probe in a flow cell.
-  const cell = CELLS.find((c) => c.tag === d.cell), row = DEVICES.filter((o) => o.cell === d.cell), i = row.indexOf(d);
+  const cell = plan.cells.find((c) => c.tag === d.cell), row = plan.devices.filter((o) => o.cell === d.cell), i = row.indexOf(d);
   if (cell.w > 200) {
     const cx = cell.x + (cell.w / row.length) * (i + 0.5);
     return [T(cx, cell.y + 34, `${d.tag} ${d.name.split(' ')[0]}`, { align: 'middle', fill: 'dim', size: 12 }), T(cx, cell.y + 58, say(key, false), { align: 'middle', bold: true, size: 20 })];
@@ -148,12 +197,13 @@ function shapes(d, v, channel) {
   return [T(cell.x + 10, cy, d.name, { fill: 'dim', size: 12 }), T(cell.x + cell.w - 10, cy, say(key, false), { align: 'end', bold: true, size: 14 })];
 }
 /** Everything that never changes. */
-function backdrop() {
+function backdrop({ manifolds, cells, notes } = WIDE) {
+  const mixer = manifolds.at(-1);
   return [
-    ...MANIFOLDS.map((m) => P(box(m.x, m.y, m.w, m.hh, 5), { fill: 'node', stroke: 'edge', width: 1.5 })),
-    P('M996 504l8 12l8 -12l8 12', { stroke: 'dim', width: 1.4 }),
-    ...CELLS.flatMap((c) => [P(box(c.x, c.y, c.w, c.hh, 9), { fill: 'well', stroke: 'edge', width: 1.5 }), T(c.x + 10, c.y + 15, `${c.tag}  ${c.name}`, { fill: 'dim', size: 12 })]),
-    ...NOTES.map(([x, y, text, align]) => T(x, y, text, { align, fill: 'dim', size: 12 })),
+    ...manifolds.map((m) => P(box(m.x, m.y, m.w, m.hh, 5), { fill: 'node', stroke: 'edge', width: 1.5 })),
+    P(`M${mixer.x + 8} ${mixer.y + 6}l8 12l8 -12l8 12`, { stroke: 'dim', width: 1.4 }),
+    ...cells.flatMap((c) => [P(box(c.x, c.y, c.w, c.hh, 9), { fill: 'well', stroke: 'edge', width: 1.5 }), T(c.x + 10, c.y + 15, `${c.tag}  ${c.name}`, { fill: 'dim', size: 12 })]),
+    ...notes.map(([x, y, text, align]) => T(x, y, text, { align, fill: 'dim', size: 12 })),
   ];
 }
 const pathOf = (pts) => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x} ${y}`).join('');
@@ -182,31 +232,31 @@ function put(el, sh) {
 const make = (sh) => { const el = document.createElementNS(NS, sh.t === 'text' ? 'text' : 'path'); put(el, sh); return el; };
 
 /** The flow picture. onPick(device) is called when one is chosen by mouse, finger or keyboard. */
-export function mimic(channels, onPick) {
+export function mimic(channels, onPick, plan = WIDE) {
   const known = new Map(channels.map((c) => [c.key, c])), channel = (k) => known.get(k);
-  const pipes = PIPES.map(([ink, flows, pts]) => {
+  const pipes = plan.pipes.map(([ink, flows, pts]) => {
     return { flows, el: s('g', { class: 'tube', stroke: TOKEN(ink) }, s('path', { d: pathOf(pts) }), s('path', { class: 'moving', d: pathOf(pts) })) };
   });
-  const devices = DEVICES.map((d) => {
-    const el = s('g', { class: 'device', tabindex: 0, role: 'button', 'data-tag': d.tag }), first = shapes(d, {}, channel), nodes = first.map(make);
+  const devices = plan.devices.map((d) => {
+    const el = s('g', { class: 'device', tabindex: 0, role: 'button', 'data-tag': d.tag }), first = shapes(d, {}, channel, plan), nodes = first.map(make);
     const texts = first.filter((x) => x.t === 'text');
-    const cell = CELLS.find((c) => c.tag === d.cell), row = DEVICES.filter((o) => o.cell === d.cell).indexOf(d);
+    const cell = plan.cells.find((c) => c.tag === d.cell), row = plan.devices.filter((o) => o.cell === d.cell).indexOf(d);
     // An invisible area that is easy to hit.
     const [x, y, w, hh] = d.kind === 'tank' ? [d.x - 4, d.y - 18, d.w + 8, d.hh + 22] : cell ? (cell.w > 200 ? [cell.x + row * (cell.w / 3) + 2, cell.y + 20, cell.w / 3 - 4, 50] : [cell.x + 2, cell.y + 20 + row * 19, cell.w - 4, 19])
-      : [d.x - 18, d.y - 17, d.zone ? 136 : 36, 34];
+      : d.zone && d.up ? [d.x - 49, d.y - 16, 98, 74] : [d.x - 18, d.y - 17, d.zone ? 136 : 36, 34];
     el.append(s('path', { class: 'hit', d: box(x, y, w, hh, 6) }), ...nodes);
     const pick = () => onPick(d);
     el.addEventListener('click', pick);
     el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
     return { d, el, nodes, texts };
   });
-  const svg = s('svg', { class: 'mimic', viewBox: `0 0 ${W} ${H}`, role: 'group', 'aria-label': 'Flow through the machine' }, ...pipes.map((p) => p.el), ...backdrop().map(make), ...devices.map((x) => x.el));
+  const svg = s('svg', { class: `mimic ${plan === WIDE ? 'wide' : 'narrow'}`, viewBox: `0 0 ${plan.W} ${plan.H}`, role: 'group', 'aria-label': 'Flow through the machine' }, ...pipes.map((p) => p.el), ...backdrop(plan).map(make), ...devices.map((x) => x.el));
   return {
     el: svg,
     update(v) {
       for (const p of pipes) p.el.classList.toggle('flows', p.flows(v));
       for (const { d, el, nodes } of devices) {
-        const now = shapes(d, v, channel);
+        const now = shapes(d, v, channel, plan);
         now.forEach((sh, i) => put(nodes[i], sh));
         el.setAttribute('aria-label', `${d.vessel && d.vessel !== d.tag ? `${d.vessel}, ` : ''}${d.tag}, ${d.name}: ${d.keys.length ? d.keys.map((k) => (channel(k) ? withUnit(channel(k), v[k]) : '')).join(', ') : 'no reading'}`);
       }
@@ -333,11 +383,12 @@ export function ndm3Dashboard(project, { openChart, onModel, onPick, chart, chos
 
   /* flow */
   const detail = h('div.device-card', { role: 'status' });
-  const picture = mimic(channels, (d) => pick(d === picked ? null : d));
+  // Two arrangements of the same devices. The style sheet shows the one whose words are large enough to read.
+  const pictures = [WIDE, NARROW].map((plan) => mimic(channels, (d) => pick(d.tag === picked?.tag ? null : d), plan));
   function pick(d) {
     picked = d;
     onPick?.(d?.part ?? null);
-    picture.choose(d?.tag);
+    for (const p of pictures) p.choose(d?.tag);
     clear(detail);
     detail.classList.toggle('hidden', !d);
     if (!d) return;
@@ -348,8 +399,9 @@ export function ndm3Dashboard(project, { openChart, onModel, onPick, chart, chos
       h('div.row', openChart && d.keys.filter(channel).filter((k) => channel(k).type === 'number').slice(0, 1).map((k) => h('button.btn.sm', { type: 'button', on: { click: () => openChart(channel(k)) } }, icon('chart', 14), 'Chart')),
         h('button.btn.sm', { type: 'button', on: { click: () => onModel(d.part) } }, icon('cube', 14), 'Show on the model'), h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Close', on: { click: () => pick(null) } }, icon('x', 14)))].filter(Boolean));
   }
-  updates.push(() => { picture.update(v); for (const dd of detail.querySelectorAll('[data-k]')) dd.textContent = withUnit(channel(dd.dataset.k), v[dd.dataset.k]); });
-  const flow = h('section.card.flow', h('div.row.between.wrap', h('h2', 'Process flow'), h('span.small.faint', 'The machine\'s own controller is in charge. Only the red button on the machine stops it: this app cannot.')), stages, h('div.mimic-wrap', { tabindex: 0, 'aria-label': 'Process flow, scrolls sideways' }, picture.el), detail);
+  updates.push(() => { for (const p of pictures) p.update(v); for (const dd of detail.querySelectorAll('[data-k]')) dd.textContent = withUnit(channel(dd.dataset.k), v[dd.dataset.k]); });
+  const flow = h('section.card.flow', h('div.row.between.wrap', h('h2', 'Process flow'), h('span.small.faint', 'The machine\'s own controller is in charge. Only the red button on the machine stops it: this app cannot.')), stages,
+    h('p.flow-more', icon('arrow', 14), 'Scroll sideways to see the whole flow.'), h('div.mimic-wrap', { tabindex: 0, 'aria-label': 'Process flow, scrolls sideways' }, pictures.map((p) => p.el)), detail);
 
   /* zones */
   const zones = h('section.card', h('h2', 'Zones'), requests?.status, h('div.zones', ZONES.map((name, i) => {
