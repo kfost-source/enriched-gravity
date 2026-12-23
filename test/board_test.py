@@ -1,0 +1,477 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The MicroPython client (hardware/micropython), run with ordinary Python and pretend
+MicroPython modules. This shows that its logic is right, not that it works on a board.
+Run with: npm test   (or: python3 test/board_test.py)
+"""
+import ast
+import contextlib
+import io
+import json
+import os
+import socket
+import ssl
+import sys
+import threading
+import types
+import unittest
+from unittest import mock
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+HARDWARE = os.path.join(HERE, "..", "hardware")
+sys.path[:0] = [HERE, HARDWARE, os.path.join(HARDWARE, "micropython")]
+import eg_board  # noqa: E402
+import eg_devices  # noqa: E402
+import eg_node  # noqa: E402
+from devices_test import FAN, PH, RELAY, Rig  # noqa: E402
+from node_link_test import KEY, OK, Hub, reply  # noqa: E402
+
+DEVICES = ("eg_devices.py", "micropython/eg_board.py", "micropython/main.py")
+
+
+class PlainSocket:
+    """MicroPython's sockets have read() and write()."""
+
+    def __init__(self, *args):
+        self.s = socket.socket(*args)
+        self.settimeout, self.connect, self.close = self.s.settimeout, self.s.connect, self.s.close
+        self.write, self.read = self.s.send, self.s.recv
+
+
+SOCKETS = types.SimpleNamespace(socket=PlainSocket, getaddrinfo=socket.getaddrinfo, SOCK_STREAM=socket.SOCK_STREAM)
+
+
+class LinkTest(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(eg_board, "socket", SOCKETS)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def link(self, hub, now=lambda: 1_800_000_000_000):
+        return eg_board.Link(hub.url, "n_test", KEY, None, now)
+
+    def test_signatures_are_the_same_as_in_the_python_client(self):
+        node = eg_node.Node("http://localhost:1", "n", KEY)
+        for text in ("", "v1:x", "ü" * 200):
+            self.assertEqual(eg_board.hmac_hex(KEY.encode(), text.encode()), node._sign(text))
+        node.key = b"k" * 100
+        self.assertEqual(eg_board.hmac_hex(b"k" * 100, b"x"), node._sign("x"))
+        self.assertTrue(eg_board.same_text("ab", "ab"))
+        for other in ("", "a", "abc", "ac", "é"):
+            self.assertFalse(eg_board.same_text("ab", other))
+
+    def test_a_good_exchange(self):
+        with Hub(OK) as hub:
+            self.assertEqual(self.link(hub).sync({"ph": 7.1, "on": True}, ["c1"])["commands"], [])
+        request = hub.requests[0]
+        self.assertEqual(request["body"], {"values": {"ph": 7.1, "on": True}, "acks": ["c1"]})
+        self.assertNotIn(KEY, str(request["headers"]) + request["raw"].decode())
+
+    def test_answers_that_are_not_from_the_hub_are_ignored(self):
+        good = {"ok": True, "commands": [{"id": "c"}]}
+        cases = [reply(good, key="other"), reply(good, nonce="0" * 24), lambda r: (200, b"{}", None), lambda r: (200, b"{}", ""), lambda r: None,
+                 lambda r: (500, b"no", None), lambda r: (200, b"x" * 40000, None), lambda r: (302, b"", None)]
+        for n, answer in enumerate(cases):
+            with self.subTest(n), Hub(answer) as hub, self.assertRaises(eg_board.LinkError):
+                self.link(hub).sync({}, [])
+
+    def test_it_takes_the_time_only_from_the_real_hub_and_only_once(self):
+        skew = {"error": "clock_skew", "serverTime": 5_000}
+        with Hub(reply(skew, status=401), OK) as hub:
+            link = self.link(hub, lambda: 1_000)
+            link.sync({}, [])
+            self.assertEqual(link.offset, 4_000)
+            self.assertEqual(hub.requests[1]["headers"]["X-EG-Timestamp"], "5000")
+        with Hub(reply(skew, status=401)) as hub, self.assertRaises(eg_board.LinkError):
+            self.link(hub).sync({}, [])
+        self.assertEqual(len(hub.requests), 2)
+        with Hub(reply(skew, status=401, key="other")) as hub:
+            link = self.link(hub)
+            self.assertRaises(eg_board.LinkError, link.sync, {}, [])
+            self.assertIsNone(link.offset)
+
+    def test_a_hub_that_drips_is_given_up(self):
+        clock = [0]
+
+        class Drip(PlainSocket):
+            def __init__(self):
+                self.settimeout = self.connect = self.close = lambda *a: None
+                self.write = len
+
+            def read(self, _):
+                clock[0] += 4_000
+                return b"x"
+
+        with Hub(OK) as hub, mock.patch.object(eg_board, "socket", types.SimpleNamespace(socket=Drip, getaddrinfo=socket.getaddrinfo, SOCK_STREAM=1)):
+            with self.assertRaisesRegex(eg_board.LinkError, "too slow"):
+                self.link(hub, lambda: clock[0]).sync({}, [])
+
+    def test_only_https_with_a_checked_certificate(self):
+        for url in ("http://farm.example.org", "http://localhost.example.org:80", "ftp://x", "farm.example.org", ""):
+            self.assertRaises(eg_board.LinkError, eg_board.Link, url, "n", KEY, b"ca", int)
+        self.assertRaises(eg_board.LinkError, eg_board.Link, "https://farm.example.org", "n", KEY, b"", int)
+        with mock.patch.object(ssl.SSLContext, "load_verify_locations") as trusted:
+            link = eg_board.Link("https://farm.example.org:8443/", "n", KEY, b"authority", int)
+        trusted.assert_called_once_with(cadata=b"authority")
+        self.assertEqual((link.tls.verify_mode, link.tls.check_hostname), (ssl.CERT_REQUIRED, True))
+        self.assertEqual((link.name, link.port, link.host), ("farm.example.org", 8443, "farm.example.org:8443"))
+        wrapped = []
+
+        class Tls:
+            def wrap_socket(self, s, server_hostname=None):
+                wrapped.append(server_hostname)
+                raise OSError("stop here")
+
+        link.tls = Tls()
+        fake = types.SimpleNamespace(settimeout=lambda s: None, connect=lambda a: None, close=lambda: None)
+        with mock.patch.object(eg_board, "socket", types.SimpleNamespace(socket=lambda: fake, getaddrinfo=lambda *a: [(0, 0, 0, "", ("x", 1))], SOCK_STREAM=1)):
+            self.assertRaises(eg_board.LinkError, link.sync, {}, [])
+        self.assertEqual(wrapped, ["farm.example.org"], "the name in the certificate is checked")
+
+
+class BoardRig(Rig):
+    """The same pretend parts as in devices_test.py, behind the board's loop."""
+
+    def __init__(self, *entries):
+        super().__init__(*entries)
+        self.devices = eg_devices.Devices(self.items, self.io)
+        self.now, self.fed, self.restarts, self.slow = 0, 0, 0, 0
+        self.controller = eg_board.Board(self, self.devices, lambda: self.now, self.feed, self.restart)
+        self.quiet(lambda: self.controller.make_safe("starting"))
+        self.now = 60_000  # rested
+
+    def feed(self):
+        self.fed += 1
+
+    def restart(self):
+        self.restarts += 1
+
+    def quiet(self, function):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = function()
+        self.log = out.getvalue()
+        return result
+
+    def sync(self, values, acks=(), describe=False):
+        self.now += self.slow
+        self.controller.step()
+        return super().sync(values, acks)
+
+    def cycle(self, *commands):
+        self.hub = list(commands)
+        return self.quiet(self.controller.cycle)
+
+
+class Loop(unittest.TestCase):
+    def test_readings_commands_and_acknowledgements(self):
+        rig = BoardRig(RELAY, FAN, PH)
+        self.assertEqual((rig.io.levels[17], rig.io.levels[18]), (False, True))
+        self.assertTrue(rig.cycle(("pump_on", 1), ("fan_on", 0)))
+        self.assertEqual((rig.io.levels[17], rig.io.levels[18]), (True, False))
+        rig.cycle(("pump_on", 0))
+        self.assertEqual(rig.acks[-1], ["c0", "c1"])
+        self.assertFalse(rig.io.levels[17])
+        self.assertGreater(rig.fed, 6)
+
+    def test_any_fault_makes_every_output_safe(self):
+        def unplug(rig):
+            rig.io.parts.clear()
+
+        def dead(rig):
+            rig.sync = mock.Mock(side_effect=eg_board.LinkError("no hub"))
+            for _ in range(4):
+                rig.cycle()
+                self.assertTrue(rig.io.levels[17])
+
+        def stuck_relay(rig):
+            rig.devices.devices[0].handle.write = lambda point, value: None
+            rig.now += 1
+
+        for fault, command in ((unplug, 1), (dead, 1), (stuck_relay, 0)):
+            with self.subTest(fault.__name__):
+                rig = BoardRig(RELAY, FAN, PH)
+                rig.cycle(("pump_on", 1), ("fan_on", 0))
+                fault(rig)
+                self.assertFalse(rig.cycle(("pump_on", command)))
+                self.assertEqual((rig.io.levels[17], rig.io.levels[18]), (False, True), rig.log)
+                rig.cycle()
+                if fault is not dead:
+                    self.assertEqual(rig.acks[-1], [])
+
+    def test_nothing_starts_while_a_sensor_is_broken(self):
+        rig = BoardRig(RELAY, PH)
+        rig.io.parts.clear()
+        for _ in range(3):
+            rig.cycle(("pump_on", 1))
+            self.assertFalse(rig.io.levels[17])
+
+    def test_run_time_break_and_restart(self):
+        rig = BoardRig(RELAY)
+        rig.cycle(("pump_on", 1))
+        for _ in range(5):  # repeating the command does not extend it
+            rig.now += 11_000
+            rig.cycle(("pump_on", 1))
+        self.assertTrue(rig.io.levels[17])
+        rig.now += 5_000
+        rig.cycle(("pump_on", 1))
+        self.assertFalse(rig.io.levels[17])
+        rig.now += 59_000
+        rig.cycle(("pump_on", 1))
+        self.assertFalse(rig.io.levels[17], "still resting")
+        rig.now += 1_000
+        rig.cycle(("pump_on", 1))
+        self.assertTrue(rig.io.levels[17])
+        fresh = BoardRig(RELAY)
+        fresh.now = 59_000
+        fresh.cycle(("pump_on", 1))
+        self.assertFalse(fresh.io.levels[17], "a restart does not give a new run time")
+
+    def test_the_time_can_run_out_during_a_slow_sync(self):
+        rig = BoardRig(RELAY)
+        rig.cycle(("pump_on", 1))
+        rig.slow = 61_000
+        rig.cycle(("pump_on", 1))
+        self.assertFalse(rig.io.levels[17], "and the command that came with it is not obeyed")
+
+    def test_minimum_break(self):
+        rig = BoardRig(dict(RELAY, limits={"on": {"maxOnSec": None, "minOffSec": 30}}))
+        rig.cycle(("pump_on", 1))
+        rig.cycle(("pump_on", 0))
+        rig.now += 29_000
+        rig.cycle(("pump_on", 1))
+        self.assertFalse(rig.io.levels[17])
+        rig.now += 1_000
+        rig.cycle(("pump_on", 1))
+        self.assertTrue(rig.io.levels[17])
+
+    def test_bad_and_old_commands_are_refused(self):
+        rig = BoardRig(RELAY, PH)
+        for channel, value in (("pump_on", 0.5), ("pump_on", 2), ("pump_on", None), ("pump_on", "1"), ("ph", 7), ("other", 1)):
+            rig.cycle((channel, value))
+            self.assertFalse(rig.io.levels[17])
+            self.assertIn("refused", rig.log)
+        rig.sync = lambda values, acks: {"serverTime": 30_001, "commands": [{"id": "c", "channel": "pump_on", "value": 1, "issued": 0}]}
+        rig.cycle()
+        self.assertFalse(rig.io.levels[17])
+
+    def test_it_restarts_when_the_safe_state_cannot_be_reached(self):
+        rig = BoardRig(RELAY)
+        rig.io.broken = True
+        for _ in range(6):
+            rig.cycle(("pump_on", 1))
+        self.assertGreaterEqual(rig.restarts, 1)
+        rig.io.broken = False
+        rig.cycle()
+        self.assertTrue(rig.controller.is_safe)
+
+
+class Pins:
+    """Pretends to be MicroPython's `machine`."""
+
+    def __init__(self):
+        outer, self.log, self.levels, self.i2c = self, [], {}, []
+
+        class Pin:
+            OUT, IN, PULL_UP, PULL_DOWN, IRQ_RISING = "out", "in", "up", "down", "rising"
+
+            def __init__(self, number, mode=None, pull=None, value=None):
+                self.number = number
+                outer.log.append((number, mode, pull, value))
+                if value is not None:
+                    outer.levels[number] = value
+
+            def value(self, level=None):
+                if level is None:
+                    return outer.levels.get(self.number, 0)
+                outer.levels[self.number] = level
+
+            def irq(self, handler, trigger):
+                outer.handler, outer.trigger = handler, trigger
+
+        class I2C:
+            def __init__(self, bus, scl, sda, freq):
+                outer.i2c.append((bus, scl.number, sda.number))
+
+            def writeto(self, address, data):
+                return len(data) if address == 99 else 0
+
+            def readfrom(self, address, length):
+                return b"\x01" * length
+
+        self.Pin, self.I2C = Pin, I2C
+        self.fed, self.reset = 0, lambda: self.log.append("reset")
+
+    def WDT(self, timeout):
+        self.log.append(("watchdog", timeout))
+        return types.SimpleNamespace(feed=lambda: setattr(self, "fed", self.fed + 1))
+
+
+class OnTheBoard(unittest.TestCase):
+    def setUp(self):
+        self.machine, self.ticks = Pins(), [0]
+        wrap = 1 << 30
+        times = types.SimpleNamespace(ticks_ms=lambda: self.ticks[0] % wrap, ticks_diff=lambda a, b: (a - b + wrap // 2) % wrap - wrap // 2,
+                                      sleep=self.sleep, time=lambda: 852_076_800, gmtime=lambda n: (2000,))
+        self.wlan = types.SimpleNamespace(isconnected=lambda: True, active=lambda on: None, connect=mock.Mock())
+        modules = {"machine": self.machine, "network": types.SimpleNamespace(WLAN=lambda n: self.wlan, IF_STA=0),
+                   "ntptime": types.SimpleNamespace(settime=mock.Mock())}
+        for patch in (mock.patch.dict(sys.modules, modules), mock.patch.object(eg_board, "time", times)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def sleep(self, seconds):
+        self.ticks[0] += int(seconds * 1000)
+
+    def test_the_clock_never_starts_over(self):
+        board = eg_board.BoardIO()
+        for _ in range(40):
+            self.ticks[0] += 400_000_000
+            board.clock_ms()
+        self.assertEqual(board.clock_ms(), 40 * 400_000_000)
+
+    def test_pins_and_buses(self):
+        board = eg_board.BoardIO(scl=5, sda=4)
+        pin = board.output(17, True)
+        self.assertEqual(self.machine.log[-1], (17, "out", None, 1), "the first level is set with the pin")
+        pin.set(False)
+        self.assertIs(pin.get(), False)
+        board.input(3, "up")
+        self.assertEqual(self.machine.log[-1], (3, "in", "up", None))
+        counter = board.pulses(22)
+        for _ in range(3):
+            self.machine.handler(None)
+        self.assertEqual((counter.count(), self.machine.trigger), (3, "rising"))
+        device = board.i2c(99)
+        device.write(b"R")
+        self.assertEqual(device.read(2), b"\x01\x01")
+        self.assertRaises(OSError, board.i2c(50).write, b"R")
+        self.assertEqual(self.machine.i2c, [(0, 5, 4)])
+        self.assertRaises(eg_devices.DeviceError, eg_board.BoardIO().i2c, 99)
+
+    def test_a_thermometer_has_the_same_name_as_on_linux(self):
+        rom = bytes([0x28, 0xAB, 0x89, 0x67, 0x45, 0x23, 0x01, 0x99])
+        wire = types.SimpleNamespace(scan=lambda: [bytes(8), rom], convert_temp=lambda: None, read_scratch=lambda r: b"\x38\x01\x4b\x46\x7f\xff\x0c\x10\x00" if r == rom else None)
+        self.assertEqual(eg_board.Thermometer(wire, "28-0123456789ab", self.sleep).celsius(), 19.5)
+        self.assertRaises(OSError, eg_board.Thermometer(wire, "28-000000000000", self.sleep).celsius)
+        wire.read_scratch = lambda r: b"\xe8\xff" + bytes(7)
+        self.assertEqual(eg_board.Thermometer(wire, "28-0123456789ab", self.sleep).celsius(), -1.5)
+        wire.read_scratch = lambda r: bytes(9)  # a shorted wire
+        self.assertRaises(OSError, eg_board.Thermometer(wire, "28-0123456789ab", self.sleep).celsius)
+
+    def folder(self, **changes):
+        import devices
+        import shutil
+        import tempfile
+        folder = tempfile.mkdtemp(prefix="eg-board-")
+        self.addCleanup(shutil.rmtree, folder)
+        shutil.copytree(os.path.join(HARDWARE, "drivers", "relay"), os.path.join(folder, "drivers", "relay"))
+        files = {"devices.json": json.dumps({"interface": 1, "devices": [RELAY]}).encode(), "ca.der": b"authority",
+                 "node.env": b"# mine\nEG_URL=https://farm.example.org\r\nEG_NODE_ID=n_test\nEG_NODE_KEY='%s'\nWIFI_SSID=My farm\nWIFI_PASSWORD=a=b\n" % KEY.encode()}
+        files.update(changes)
+        for name, content in files.items():
+            with open(os.path.join(folder, name), "wb") as fh:
+                fh.write(content)
+        with mock.patch.object(sys, "argv", ["devices.py", "--drivers", os.path.join(folder, "drivers"), "approve", os.path.join(folder, "devices.json")]), \
+                mock.patch.object(sys, "stdin", io.StringIO("yes\n")), contextlib.redirect_stdout(io.StringIO()) as out:
+            out.reconfigure = lambda **_: None
+            sys.stderr.reconfigure(errors="replace")
+            self.assertEqual(devices.main(), 0)
+        return folder + os.sep
+
+    def run_main(self, folder, rounds=1, sync=None):
+        out = io.StringIO()
+        seen = []
+
+        def synced(link, values, acks, retry=True):
+            seen.append((link, values))
+            return (sync or (lambda: {"serverTime": 0, "commands": []}))()
+
+        with mock.patch.object(eg_board.Link, "sync", synced), mock.patch.object(ssl.SSLContext, "load_verify_locations"), contextlib.redirect_stdout(out):
+            try:
+                eg_board.main(folder, rounds)
+            except KeyboardInterrupt:
+                pass
+        return out.getvalue(), seen
+
+    def test_start_run_and_stop(self):
+        log, seen = self.run_main(self.folder(), rounds=2)
+        self.assertEqual(self.machine.log[:2], [("watchdog", 8000), (17, "out", None, 0)], "the output is made safe at once, under the watchdog")
+        self.assertEqual([v for _, v in seen], [{"pump_on": False}] * 2)
+        link = seen[0][0]
+        self.assertEqual((link.name, link.node_id, link.key), ("farm.example.org", "n_test", KEY.encode()))
+        self.assertAlmostEqual(link.offset, (852_076_800 + 946_684_800) * 1000, delta=1000)
+        self.assertGreater(self.machine.fed, 16)
+        self.assertNotIn(KEY, log)
+
+    def test_ctrl_c_and_missing_files_leave_outputs_safe(self):
+        def stop():
+            self.machine.levels[17] = 1
+            raise KeyboardInterrupt
+
+        self.run_main(self.folder(), sync=stop)
+        self.assertEqual(self.machine.levels[17], 0)
+        self.machine.levels[17] = 1
+        log, seen = self.run_main(self.folder(**{"node.env": b"EG_URL=https://x\n"}))
+        self.assertEqual((self.machine.levels[17], seen), (0, []))
+        self.assertIn("no connection to a hub", log)
+        self.assertGreater(self.machine.fed, 8, "the watchdog is still fed")
+
+    def test_without_settings_it_still_keeps_trying_to_reach_the_safe_state(self):
+        folder, tries = self.folder(**{"node.env": b""}), []
+
+        def make(number, *args, **kw):
+            tries.append(number)
+            if len(tries) < 3:
+                raise OSError("pretend fault")
+            return real(number, *args, **kw)
+
+        real = self.machine.Pin
+        self.machine.Pin = types.SimpleNamespace(OUT="out")
+        with mock.patch.object(eg_board.BoardIO, "output", lambda io, pin, level: eg_board.Pin(make(pin, "out", value=int(level)))):
+            log, _ = self.run_main(folder, rounds=4)
+        self.assertGreaterEqual(len(tries), 3)
+        self.assertEqual(self.machine.levels[17], 0)
+
+    def test_a_relay_cannot_sit_on_a_bus_pin(self):
+        folder = self.folder(**{"devices.json": json.dumps({"interface": 1, "devices": [RELAY], "io": {"scl": 17, "sda": 4}}).encode()})
+        log, _ = self.run_main(folder)
+        self.assertIn("already used by the bus", log)
+        self.assertNotIn(17, [entry[0] for entry in self.machine.log if isinstance(entry, tuple)])
+
+    def test_a_changed_driver_does_not_run(self):
+        folder = self.folder()
+        with open(folder + "drivers/relay/driver.py", "a") as fh:
+            fh.write("\n")
+        log, seen = self.run_main(folder)
+        self.assertIn("approve again", log)
+        self.assertEqual((self.machine.log, seen), ([], []))
+
+    def test_without_wifi_it_asks_again_and_sends_nothing(self):
+        self.wlan.isconnected = lambda: False
+        log, seen = self.run_main(self.folder(), rounds=20)  # 2 seconds each
+        self.assertEqual(seen, [])
+        self.assertEqual(self.wlan.connect.call_args_list, [mock.call("My farm", "a=b")] * 2)
+        self.assertNotIn("a=b", log)
+
+
+class Portable(unittest.TestCase):
+    """The board has only a part of Python. This catches the likeliest slips, not all of them."""
+
+    def test_board_files_use_only_modules_and_syntax_that_micropython_has(self):
+        known = {"binascii", "hashlib", "json", "os", "socket", "ssl", "time", "machine", "network", "ntptime", "onewire", "ds18x20", "eg_board", "eg_devices"}
+        drivers = [os.path.join("drivers", n, "driver.py") for n in os.listdir(os.path.join(HARDWARE, "drivers"))]
+        for name in [*DEVICES, *drivers]:
+            with open(os.path.join(HARDWARE, name), encoding="utf-8") as fh:
+                tree = ast.parse(fh.read(), feature_version=(3, 6))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    self.assertLessEqual({a.name for a in node.names}, known, name)
+                elif isinstance(node, ast.ImportFrom):
+                    self.assertIn(node.module, known, name)
+                elif isinstance(node, ast.Attribute):
+                    self.assertNotIn(node.attr, {"hexdigest", "isprintable", "removeprefix", "monotonic", "casefold", "isidentifier", "fromhex", "bit_count"}, name)
+
+
+if __name__ == "__main__":
+    unittest.main()

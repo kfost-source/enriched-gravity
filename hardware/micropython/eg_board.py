@@ -1,0 +1,516 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Enriched Gravity controller for ESP32 and Raspberry Pi Pico W, in MicroPython.
+
+NEVER RUN ON A REAL BOARD by this project. It was written from MicroPython's documentation and
+tested on a computer with pretend pins. See README.md in this folder.
+
+It follows hardware/eg_node.py: the same signed link, the same drivers and approvals, and the same
+rule: whatever goes wrong, outputs end up in their safe state, and nothing undone is reported as done.
+A board has no second thread to fall back on, so the hardware watchdog takes that part: if anything
+hangs, the board restarts, and starting puts every output in its safe state.
+"""
+import binascii
+import hashlib
+import json
+import os
+import socket
+import ssl
+import time
+
+import eg_devices
+from eg_devices import DeviceError, Refused
+
+COMMAND_MAX_AGE_MS = 30000
+FAIL_SAFE_AFTER = 5       # failed syncs in a row
+RESTART_AFTER = 5         # failed attempts in a row to reach the safe state
+WATCHDOG_MS = 8000        # a Pico W allows 8388 at most
+SOCKET_SECONDS = 5
+SYNC_MS = 20000           # longest a whole sync may take
+JOIN_MS = 30000           # how long joining the Wi-Fi may take before it is tried afresh
+LARGEST_REPLY = 36 * 1024
+
+
+class LinkError(Exception):
+    pass
+
+
+def log(message):
+    try:
+        print(message)
+    except Exception:
+        pass
+
+
+# --------------------------------------------------------------------------- #
+# The signed link (hardware/README.md, protocol v1)
+# --------------------------------------------------------------------------- #
+
+def sha256_hex(data):
+    return binascii.hexlify(hashlib.sha256(data).digest()).decode()
+
+
+def hmac_hex(key, message):
+    if len(key) > 64:
+        key = hashlib.sha256(key).digest()
+    key = key + bytes(64 - len(key))
+    inner = hashlib.sha256(bytes(b ^ 0x36 for b in key))
+    inner.update(message)
+    outer = hashlib.sha256(bytes(b ^ 0x5C for b in key))
+    outer.update(inner.digest())
+    return binascii.hexlify(outer.digest()).decode()
+
+
+def same_text(a, b):
+    """Compare without telling, by the time it takes, where the difference is."""
+    a, b = a.encode(), b.encode()
+    different = len(a) ^ len(b)
+    for i in range(min(len(a), len(b))):
+        different |= a[i] ^ b[i]
+    return different == 0
+
+
+class Link:
+    def __init__(self, url, node_id, key, ca, clock_ms, step=lambda: None):
+        if url[:8] == "https://":
+            self.host, self.tls = url[8:], self.trust(ca)
+        elif url[:17] == "http://localhost:" or url[:17] == "http://127.0.0.1:":
+            self.host, self.tls = url[7:], None  # only for tests on a computer
+        else:
+            raise LinkError("EG_URL must start with https://")
+        self.host = self.host.split("/")[0]
+        self.name, _, port = self.host.partition(":")
+        self.port = int(port or 443)
+        self.node_id, self.key = node_id, key.encode()
+        self.clock_ms, self.step = clock_ms, step
+        self.offset = None  # hub time minus clock_ms()
+
+    @staticmethod
+    def trust(ca):
+        """Accept only a server with a valid certificate from this authority."""
+        if not ca:
+            raise LinkError("ca.der is missing")
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.load_verify_locations(cadata=ca)
+        return context
+
+    def request(self, head, body):
+        """One HTTP exchange: (status, headers, body)."""
+        end = self.clock_ms() + SYNC_MS
+        address = socket.getaddrinfo(self.name, self.port, 0, socket.SOCK_STREAM)[0][-1]
+        self.step()
+        plain = stream = socket.socket()
+        try:
+            plain.settimeout(SOCKET_SECONDS)
+            plain.connect(address)
+            self.step()
+            if self.tls:
+                stream = self.tls.wrap_socket(plain, server_hostname=self.name)
+                self.step()
+            data = head.encode() + body
+            while data:
+                sent = stream.write(data)
+                if not sent:
+                    raise LinkError("the connection was lost")
+                data = data[sent:]
+            raw = b""
+            while True:
+                part = stream.read(1024)
+                if not part:
+                    break
+                raw += part
+                self.step()
+                if len(raw) > LARGEST_REPLY or self.clock_ms() > end:
+                    raise LinkError("the answer is too long or too slow")
+        finally:
+            stream.close()
+            if stream is not plain:
+                plain.close()
+        top, found, content = raw.partition(b"\r\n\r\n")
+        lines = top.decode().split("\r\n")
+        words = lines[0].split(" ")
+        if not found or len(words) < 2 or words[0][:5] != "HTTP/":
+            raise LinkError("not a proper answer")
+        headers = {}
+        for line in lines[1:]:
+            name, _, value = line.partition(":")
+            headers[name.strip().lower()] = value.strip()
+        return int(words[1]), headers, content
+
+    def sync(self, values, acks, retry=True):
+        body = json.dumps({"values": values, "acks": acks}).encode()
+        stamp = str(self.clock_ms() + (self.offset or 0))
+        nonce = binascii.hexlify(os.urandom(12)).decode()
+        signature = hmac_hex(self.key, ("v1:%s:%s:%s:%s" % (self.node_id, stamp, nonce, sha256_hex(body))).encode())
+        # HTTP/1.0, so that the answer comes in one piece and the connection ends after it.
+        head = "\r\n".join((
+            "POST /api/node/v1/sync HTTP/1.0", "Host: " + self.host, "Content-Type: application/json",
+            "Content-Length: %d" % len(body), "X-EG-Node: " + self.node_id, "X-EG-Timestamp: " + stamp,
+            "X-EG-Nonce: " + nonce, "X-EG-Signature: " + signature, "Connection: close", "", ""))
+        try:
+            status, headers, content = self.request(head, body)
+        except (OSError, ValueError, IndexError) as e:
+            raise LinkError("cannot reach the hub: %r" % e)
+        expected = hmac_hex(self.key, ("v1:reply:%s:%s" % (nonce, sha256_hex(content))).encode())
+        signed = same_text(headers.get("x-eg-signature", ""), expected)
+        try:
+            data = json.loads(content.decode())
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            data = {}
+        if status == 401 and signed and retry and data.get("error") == "clock_skew":
+            self.offset = int(data["serverTime"]) - self.clock_ms()
+            return self.sync(values, acks, False)
+        if status != 200:
+            raise LinkError("the hub refused: HTTP %d %s" % (status, data.get("error", "")))
+        if not signed:
+            raise LinkError("the answer is not signed by the hub: ignored")
+        return data
+
+
+# --------------------------------------------------------------------------- #
+# Limits and the loop
+# --------------------------------------------------------------------------- #
+
+class Output:
+    """How much of its run time an output has used: the rules of LIMITS in hardware/eg_node.py."""
+
+    def __init__(self, rules, now):
+        self.safe, self.min, self.max = rules["safe"], rules["min"], rules["max"]
+        self.max_on = None if rules["maxOnSec"] is None else rules["maxOnSec"] * 1000
+        self.min_off = rules.get("minOffSec", 0) * 1000
+        self.rest = rules.get("restSec", max(60, rules.get("minOffSec", 0))) * 1000
+        self.used = self.max_on or 0  # an earlier run may have used it all, so begin with the break
+        self.on_since, self.off_since = None, now
+
+    def overdue(self, now):
+        return self.on_since is not None and self.max_on is not None and self.used + now - self.on_since >= self.max_on
+
+    def start(self, now):
+        """Begin to run, or raise Refused."""
+        if self.on_since is not None:
+            return
+        off = now - self.off_since
+        if off < self.min_off:
+            raise Refused("it must stay off for longer")
+        if off >= self.rest:
+            self.used = 0
+        elif self.max_on is not None and self.used >= self.max_on:
+            raise Refused("its run time is used up, it must rest")
+        self.on_since = now
+
+    def stop(self, now):
+        if self.on_since is not None:
+            self.used += now - self.on_since
+            self.on_since, self.off_since = None, now
+
+
+class Board:
+    def __init__(self, link, devices, clock_ms, feed, restart):
+        self.link, self.devices, self.clock_ms, self.feed, self.restart = link, devices, clock_ms, feed, restart
+        self.outputs = {c: Output(rules, clock_ms()) for c, rules in devices.limits().items()}
+        self.acks, self.faults = [], {}
+        self.failed_syncs = self.failed_safes = self.interventions = 0
+        self.is_safe = False
+        devices.between = feed  # each device gets its own time before the watchdog bites
+
+    def step(self):
+        """Between any two things that may take a while: all is well, and is any time up?"""
+        self.feed()
+        now = self.clock_ms()
+        for channel, output in self.outputs.items():
+            if output.overdue(now):
+                log("[limits] %s reached its longest run time" % channel)
+                self.make_safe("a run time was used up")
+                output.stop(now)  # even if switching it off failed
+                return
+
+    def make_safe(self, reason):
+        self.interventions += 1
+        self.acks = []
+        self.is_safe = False
+        try:
+            self.devices.safe()
+            for output in self.outputs.values():
+                output.stop(self.clock_ms())
+            self.is_safe, self.failed_safes = True, 0
+        except Exception as e:
+            self.failed_safes += 1
+            log("[fail-safe] FAILED, will try again: %r" % e)
+            if self.failed_safes >= RESTART_AFTER:
+                self.restart()  # a fresh start may reach the hardware again
+        log("[fail-safe] " + reason)
+
+    def read_all(self):
+        values, faults = {}, {}
+        for channel, read in self.devices.read().items():
+            self.step()
+            try:
+                values[channel] = read()
+            except Exception as e:
+                faults[channel] = repr(e)
+        self.step()
+        return values, faults
+
+    def cycle(self):
+        """One round: read, sync, apply. Returns True if all of it worked."""
+        if not self.is_safe:
+            self.make_safe("retried")
+        values, faults = self.read_all()
+        new = [c for c in faults if c not in self.faults]
+        self.faults = faults
+        for channel in new:
+            log("[board] sensor fault: %s: %s" % (channel, faults[channel]))
+        if new:
+            self.make_safe("a sensor failed")
+        before = self.interventions
+        try:
+            reply = self.link.sync(values, list(self.acks))
+            commands = [(c["id"], c["channel"], c["value"], reply["serverTime"] - c["issued"]) for c in reply["commands"]]
+        except Exception as e:
+            self.failed_syncs += 1
+            log("[board] sync failed: %r" % e)
+            if self.failed_syncs == FAIL_SAFE_AFTER:
+                self.make_safe("the hub is unreachable")
+            return False
+        self.failed_syncs, self.acks = 0, []
+        if new or self.interventions != before or not self.is_safe:
+            return False  # these commands were sent before the hub could know of that
+        for number, channel, value, age in commands:
+            self.step()
+            if self.interventions != before:
+                return False
+            try:
+                if age > COMMAND_MAX_AGE_MS:
+                    raise Refused("too old")
+                self.carry_out(channel, value)
+            except Refused as e:
+                log("[board] refused command for %s: %s" % (channel, e))
+                continue
+            except Exception as e:
+                log("[board] command failed: %r" % e)
+                self.make_safe("a command failed")
+                return False
+            self.acks.append(number)
+        return not faults
+
+    def carry_out(self, channel, value):
+        output = self.outputs.get(channel)
+        if output is None or not eg_devices.is_number(value) and not isinstance(value, bool) or not output.min <= value <= output.max:
+            raise Refused("not an output of this board, or not a value it accepts")
+        if value == output.safe:
+            self.devices.apply(channel, value)
+            output.stop(self.clock_ms())
+            return
+        if self.faults:
+            raise Refused("nothing may run while a sensor is broken")
+        before = (output.used, output.on_since)
+        output.start(self.clock_ms())
+        try:
+            self.devices.apply(channel, value)
+        except Refused:
+            output.used, output.on_since = before
+            raise
+
+
+# --------------------------------------------------------------------------- #
+# The board
+# --------------------------------------------------------------------------- #
+
+class BoardIO:
+    """Hardware access for drivers: the calls described in hardware/DEVICES.md."""
+
+    def __init__(self, i2c_bus=0, scl=None, sda=None, onewire_pin=None, **other):
+        import machine
+        self.machine = machine
+        self.bus_id, self.scl, self.sda, self.onewire_pin = i2c_bus, scl, sda, onewire_pin
+        self.bus = self.wire = None
+        self.last, self.total = time.ticks_ms(), 0
+        self.sleep = time.sleep
+
+    def clock_ms(self):
+        """ticks_ms() starts over every 12 days. This does not."""
+        now = time.ticks_ms()
+        self.total += time.ticks_diff(now, self.last)
+        self.last = now
+        return self.total
+
+    def pull(self, pull):
+        return {"up": self.machine.Pin.PULL_UP, "down": self.machine.Pin.PULL_DOWN, None: None}[pull]
+
+    def output(self, pin, level):
+        return Pin(self.machine.Pin(pin, self.machine.Pin.OUT, value=int(level)))
+
+    def input(self, pin, pull=None):
+        return Pin(self.machine.Pin(pin, self.machine.Pin.IN, self.pull(pull)))
+
+    def pulses(self, pin, pull=None):
+        return Pulses(self.machine.Pin(pin, self.machine.Pin.IN, self.pull(pull)), self.machine.Pin.IRQ_RISING)
+
+    def i2c(self, address):
+        if self.bus is None:
+            if self.scl is None or self.sda is None:
+                raise DeviceError("devices.json: io.scl and io.sda are missing")
+            self.bus = self.machine.I2C(self.bus_id, scl=self.machine.Pin(self.scl), sda=self.machine.Pin(self.sda), freq=100000)
+        return I2CDevice(self.bus, address)
+
+    def onewire(self, serial):
+        if self.wire is None:
+            if self.onewire_pin is None:
+                raise DeviceError("devices.json: io.onewire_pin is missing")
+            import ds18x20
+            import onewire
+            self.wire = ds18x20.DS18X20(onewire.OneWire(self.machine.Pin(self.onewire_pin)))
+        return Thermometer(self.wire, serial, self.sleep)
+
+
+class Pin:
+    def __init__(self, pin):
+        self.pin = pin
+
+    def set(self, level):
+        self.pin.value(int(level))
+
+    def get(self):
+        return bool(self.pin.value())
+
+
+class Pulses:
+    def __init__(self, pin, rising):
+        self.pin, self.total = pin, 0
+        pin.irq(handler=self.tick, trigger=rising)
+
+    def tick(self, _pin):
+        self.total += 1
+
+    def count(self):
+        return self.total
+
+
+class I2CDevice:
+    def __init__(self, bus, address):
+        self.bus, self.address = bus, address
+
+    def write(self, data):
+        if self.bus.writeto(self.address, data) != len(data):
+            raise OSError("the I2C device did not take all of the data")
+
+    def read(self, length):
+        return self.bus.readfrom(self.address, length)
+
+
+class Thermometer:
+    def __init__(self, wire, serial, sleep):
+        self.wire, self.serial, self.sleep = wire, serial, sleep
+
+    def celsius(self):
+        for rom in self.wire.scan():
+            # The same name as on Linux: the family, then the number with its last byte first.
+            number = binascii.hexlify(bytes(rom[i] for i in range(6, 0, -1))).decode()
+            if "%02x-%s" % (rom[0], number) == self.serial:
+                self.wire.convert_temp()
+                self.sleep(0.75)
+                data = self.wire.read_scratch(rom)  # checks the checksum
+                if rom[0] != 0x28 or not data or not any(data):
+                    raise OSError("not a DS18B20, or its wire is shorted")  # zeros have a valid checksum
+                raw = data[1] << 8 | data[0]
+                return (raw - 65536 if raw & 0x8000 else raw) / 16
+        raise OSError("there is no thermometer " + self.serial)
+
+
+def read_file(path):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except OSError:
+        raise DeviceError("cannot read " + path)
+
+
+def read_env(raw):
+    out = {}
+    for line in raw.decode().split("\n"):
+        name, found, value = line.strip().partition("=")
+        if found and name[:1] != "#":
+            value = value.strip()
+            if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            out[name.strip()] = value
+    return out
+
+
+def unix_ms():
+    """The date and time, from the board's clock."""
+    return (time.time() + (946684800 if time.gmtime(0)[0] == 2000 else 0)) * 1000
+
+
+class Network:
+    """Wi-Fi, and the date, which is needed to check a certificate."""
+
+    def __init__(self, ssid, password):
+        import network
+        self.wlan = network.WLAN(network.IF_STA if hasattr(network, "IF_STA") else network.STA_IF)
+        self.ssid, self.password = ssid, password
+        self.dated, self.asked_at = False, None
+
+    def ready(self, link):
+        if not self.wlan.isconnected():
+            now = link.clock_ms()
+            if self.asked_at is None or now - self.asked_at >= JOIN_MS:  # asking again starts it over
+                self.asked_at = now
+                self.wlan.active(True)
+                self.wlan.connect(self.ssid, self.password)
+            raise LinkError("no Wi-Fi yet")
+        self.asked_at = None
+        if not self.dated:
+            import ntptime
+            ntptime.settime()
+            self.dated = True
+            link.offset = unix_ms() - link.clock_ms()
+
+
+class NetworkLink:
+    def __init__(self, network, link):
+        self.network, self.link = network, link
+
+    def sync(self, values, acks):
+        self.network.ready(self.link)
+        self.link.step()
+        return self.link.sync(values, acks)
+
+
+def main(folder="", rounds=None):
+    import machine
+    try:
+        items, io = eg_devices.load(read_file(folder + "devices.json"), read_file(folder + "approved.json"),
+                                    lambda name, file: read_file("%sdrivers/%s/%s" % (folder, name, file)))
+        hardware = BoardIO(**io)
+        devices = eg_devices.Devices(items, hardware, buses=io)
+    except Exception as e:
+        # No driver has run, so no pin has been touched since the board started.
+        log("[board] not started: %s" % e)
+        return
+    # From here on, anything that hangs restarts the board. It cannot be switched off again.
+    board = Board(None, devices, hardware.clock_ms, machine.WDT(timeout=WATCHDOG_MS).feed, machine.reset)
+    board.make_safe("starting")  # before anything else can go wrong or take time
+    try:
+        env = read_env(read_file(folder + "node.env"))
+        link = Link(env["EG_URL"], env["EG_NODE_ID"], env["EG_NODE_KEY"], read_file(folder + "ca.der"), hardware.clock_ms, board.step)
+        board.link = NetworkLink(Network(env["WIFI_SSID"], env["WIFI_PASSWORD"]), link)
+    except Exception as e:
+        log("[board] no connection to a hub: %r" % e)
+    try:
+        while rounds is None or rounds > 0:
+            rounds = None if rounds is None else rounds - 1
+            if board.link:
+                board.cycle()
+            elif not board.is_safe:
+                board.make_safe("retried")
+            for _ in range(8):
+                board.step()
+                time.sleep(0.25)
+    except BaseException as e:  # also Ctrl+C in a terminal
+        log("[board] stopped: %r" % e)
+        raise
+    finally:
+        board.make_safe("stopping")

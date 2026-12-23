@@ -142,6 +142,10 @@ is exactly the kind of feature that had to change. Instead:
 - The reference client drops stale commands and never acknowledges a failed one. It calls
   `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.
   It ends runs that reach their longest time by itself, also without the hub.
+- **Device drivers are installed on the controller by hand**, never through the hub: there is no
+  request that sends code, settings or approvals to a controller. A driver runs only after you
+  approve its declaration, and a changed file ends the approval. An approved driver is not
+  confined, so read it first: see [hardware/DEVICES.md](hardware/DEVICES.md).
 
 ## Before you go online
 
