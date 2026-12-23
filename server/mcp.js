@@ -2,6 +2,7 @@
 // Model Context Protocol endpoint (Streamable HTTP, stateless, JSON responses).
 // This is what turns the instance into a connector for Claude and a plugin for
 // ChatGPT. Both get the same tools, permissions and limits.
+import { setImmediate as breathe } from 'node:timers/promises';
 import { log } from './log.js';
 import { cfg } from './config.js';
 import { col, audit } from './store.js';
@@ -96,8 +97,8 @@ const TOOLS = [
       const p = project(a);
       const out = { source: sourceName(p), latest: latest(p.id) };
       if (a.channel) {
-        if (!p.channels.some((c) => c.key === a.channel)) throw new HttpError(404, 'unknown_channel', `No channel called "${a.channel}".`);
-        out.history = history(p, a.channel, Number(a.minutes) || 60);
+        if (!p.channels.some((c) => c.key === a.channel)) throw new HttpError(404, 'unknown_channel', `No channel called "${S.plain(a.channel)}".`);
+        out.history = history(p, a.channel, Number(S.plain(a.minutes)) || 60);
       }
       return out;
     },
@@ -117,13 +118,13 @@ const TOOLS = [
     run: (a, who, ip, tokenId) => {
       const p = project(a);
       if (!p.aiControl) throw new HttpError(403, 'ai_control_disabled', 'The owner has not enabled AI control for this project (project Settings tab).');
-      return queueCommand(p, String(a.channel), a.value, who, ip, tokenId, { source: a.source });
+      return queueCommand(p, S.plain(a.channel), a.value, who, ip, tokenId, { source: a.source });
     },
   },
 ];
 
 function project(a) {
-  const p = col.projects.get(String(a?.project_id || ''));
+  const p = col.projects.get(S.plain(a?.project_id));
   if (!p) throw new HttpError(404, 'not_found', 'No such project. Call list_projects.');
   return p;
 }
@@ -158,15 +159,16 @@ function dispatch(msg, token, ip) {
       return ok({ tools: TOOLS.filter((t) => token.scopes.includes(t.scope)).map(describe) });
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params?.name);
-      if (!tool) return rpcError(id, -32602, `Unknown tool: ${params?.name}`);
+      if (!tool) return rpcError(id, -32602, `Unknown tool: ${S.plain(params?.name)}`);
       const text = (t, isError = false) => ok({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t) }], isError });
       if (!token.scopes.includes(tool.scope)) {
         return text(`This connection does not have the "${tool.scope}" permission. The owner can grant it in Enriched Gravity under AI connection.`, true);
       }
+      if (!S.rateLimit(`mcp:${token.id}`, 120, 60_000)) return text('rate_limited: At most 120 tool calls a minute. Wait a moment.', true);
       const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
       try {
         const result = tool.run(args, who, ip, token.id);
-        if (tool.scope === 'read') audit(who, `mcp:${tool.name}`, String(args.project_id || ''), ip);
+        if (tool.scope === 'read') audit(who, `mcp:${tool.name}`, S.plain(args.project_id), ip);
         return text(result);
       } catch (e) {
         if (e instanceof HttpError) return text(`${e.code}: ${e.message}`, true);
@@ -180,18 +182,33 @@ function dispatch(msg, token, ip) {
 }
 
 export function registerMcp(route) {
-  route('POST', '/mcp', { auth: 'open', limit: 768 * 1024 }, (ctx) => {
+  const before = (ctx) => {
     // Browsers must not be able to reach this endpoint from another site.
     const origin = ctx.req.headers.origin;
     if (origin && !cfg.allowedOrigins.has(origin)) throw new HttpError(403, 'bad_origin');
-    const token = authenticateBearer(ctx);
-    const body = ctx.body;
-    const replies = (Array.isArray(body) ? body.slice(0, 20) : [body]).map((m) => dispatch(m, token, ctx.ip)).filter(Boolean);
-    if (!replies.length) {
+    ctx.token = authenticateBearer(ctx);
+  };
+  route('POST', '/mcp', { auth: 'open', limit: 768 * 1024, before }, (ctx) => {
+    const { body, token } = ctx;
+    const one = (m) => {
+      // Checked each time: the owner may have revoked it since.
+      if (!col.tokens.get(token.id)) throw new HttpError(401, 'unauthorized', 'A valid access token is required.');
+      return dispatch(m, token, ctx.ip);
+    };
+    const answer = (replies) => {
+      if (replies.length) return Array.isArray(body) ? { __status: 200, body: replies } : replies[0];
       ctx.res.writeHead(202, { 'Cache-Control': 'no-store' });
       return ctx.res.end();
-    }
-    return Array.isArray(body) ? { __status: 200, body: replies } : replies[0];
+    };
+    if (!Array.isArray(body)) return answer([one(body)].filter(Boolean));
+    return (async () => {
+      const replies = [];
+      for (const m of body.slice(0, 20)) {
+        replies.push(one(m));
+        await breathe(); // however much an agent asks for, everybody else gets a turn in between
+      }
+      return answer(replies.filter(Boolean));
+    })();
   });
   // No server-initiated stream and no sessions: GET and DELETE are not offered.
   const no = () => {
