@@ -2,7 +2,7 @@
 // Commands and readings between the hub and simulated controllers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Hub, NodeClient, SECOND, MINUTE } from './support/hub.js';
+import { Hub, NodeClient, SECOND, MINUTE, HOUR } from './support/hub.js';
 
 async function live(t) {
   const { hub, owner } = await Hub.claimed(t);
@@ -158,4 +158,34 @@ test('history: sampled every ten seconds, and kept only as long as the project s
   await owner.signIn(await hub.code());
   await owner.refresh();
   assert.deepEqual(await points(60 * 24 * 7), []);
+});
+
+test('a clock that was ahead and is set right does not lock controllers out', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const { id } = await owner.project();
+  await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
+  const node = await NodeClient.add(hub, owner, id, 'Stays'), lost = await NodeClient.add(hub, owner, id, 'Goes');
+  await hub.setClock(3 * HOUR);
+  for (const n of [node, lost]) assert.equal((await n.sync({ values: {} })).status, 200);
+  await hub.setClock(-3 * HOUR);
+  for (let i = 0; i < 290; i++) await node.sync({ values: {} });
+  await hub.advance(61 * SECOND); // a new minute, so the count starts over
+  for (let i = 0; i < 20; i++) assert.equal((await node.sync({ values: {} })).status, 200, `request ${i + 1} of the next minute`);
+  const nodes = (await owner.call('GET', `/api/projects/${id}`)).data.project.nodeList;
+  assert.deepEqual(nodes.map((n) => [n.name, n.online]).sort(), [['Goes', false], ['Stays', true]]);
+  await hub.setClock(3 * HOUR - 61 * SECOND); // the very time it was last heard from
+  await node.sync({ values: {} });
+  const again = (await owner.call('GET', `/api/projects/${id}`)).data.project.nodeList;
+  assert.deepEqual(again.map((n) => [n.name, n.online]).sort(), [['Goes', false], ['Stays', true]], 'not back because the date is');
+});
+
+test('the wait after too many requests goes on while the computer of the hub sleeps', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const { id } = await owner.project();
+  const node = await NodeClient.add(hub, owner, id);
+  let status = 200;
+  for (let i = 0; i < 301; i++) ({ status } = await node.sync({ values: {} }));
+  assert.equal(status, 429);
+  await hub.sleep(61 * SECOND);
+  assert.equal((await node.sync({ values: {} })).status, 200);
 });
