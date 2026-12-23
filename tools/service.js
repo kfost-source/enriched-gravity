@@ -31,7 +31,9 @@ const PARTS = ['server', 'public', 'tools', 'node_modules', 'package.json', 'LIC
 const LEFT_OUT = /^\.|\.(env|pem|key|egbackup|partial|pyc)$|^__pycache__$/; // hidden files, and what may hold a secret
 const DB = 'enriched-gravity.db';
 const MADE_BY = 'Enriched Gravity installer'; // in state.json, so that no other folder is taken for one of ours
+const MARKER = 'installer-id.txt'; // in the folder with the settings: the id that is also in state.json
 const OWN_FILES = ['versions', 'node', 'task.xml', 'task.xml.new', 'state.json.new', 'state.json']; // what the program folder may hold, the last one last
+const BEGUN = ['state.json.new', 'installer.lock']; // what it holds if the installer was cut off right at the beginning or the end
 const SETTINGS = `# Settings of the installed Enriched Gravity hub, one NAME=value on each line. The README lists them all.
 # After a change: npm run service -- restart
 #
@@ -61,6 +63,16 @@ export function makeActions({ dry, say }) {
     mkdir: (dir, mode) => doing(`create the folder ${dir}`, () => {
       fs.mkdirSync(dir, { recursive: true, mode });
       if (mode && process.platform !== 'win32') fs.chmodSync(dir, mode); // whatever the umask is
+    }),
+    /** Fails if there is anything already, so that nobody can put a folder of theirs in its place. */
+    mkdirNew: (dir, mode) => doing(`create the folder ${dir}`, () => {
+      fs.mkdirSync(path.dirname(dir), { recursive: true });
+      try {
+        fs.mkdirSync(dir, { mode });
+      } catch (e) {
+        fail(e.code === 'EEXIST' ? `Somebody else has just made ${dir}. Look at it, and move it away.` : e.message);
+      }
+      if (mode && process.platform !== 'win32') fs.chmodSync(dir, mode);
     }),
     write: (file, text, mode, encoding = 'utf8') => doing(`write ${file}`, () => {
       const temporary = `${file}.new`;
@@ -167,7 +179,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) if (fn()) return true;
     return false;
   };
-  const saveState = (state) => act.write(stateFile, `${JSON.stringify({ ...state, madeBy: MADE_BY }, null, 2)}\n`, 0o644);
+  const saveState = (state) => act.write(stateFile, `${JSON.stringify({ ...state, id: state.id ?? readOwn()?.id, madeBy: MADE_BY }, null, 2)}\n`, 0o644);
   /** What the service wrote. It has fewer rights than this program, so nothing in it is trusted. */
   const report = () => {
     try {
@@ -177,29 +189,76 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
       return {};
     }
   };
-  const settings = () => readSettings(fs.existsSync(layout.settings) ? fs.readFileSync(layout.settings, 'utf8') : '');
+  const settings = () => {
+    let text = '';
+    try {
+      if (isThere(layout.settings)) text = fs.readFileSync(layout.settings, 'utf8');
+    } catch (e) {
+      if (!act.dry || !['EACCES', 'EPERM'].includes(e.code)) fail(`${layout.settings} cannot be read: ${e.message}`);
+      say('  (without administrator rights the settings cannot be read, so this shows the usual ones)');
+    }
+    return readSettings(text);
+  };
   const address = () => settings().EG_ORIGIN || `http://localhost:${Number(settings().EG_PORT) || 8787}`;
 
-  /** What this installer wrote down about its folders, or null if there is nothing of that kind. */
+  /** What this installer wrote down about its folders, or null if there is nothing of that kind, or it is damaged. */
   function readOwn() {
     try {
-      const state = readJson(stateFile, null);
-      return state?.madeBy === MADE_BY ? state : null;
-    } catch (e) {
-      if (e instanceof SyntaxError) return null;
-      throw e;
+      const state = readJson(stateFile, null), text = (v) => typeof v === 'string' && v !== '';
+      if (state?.madeBy !== MADE_BY || !text(state.id)) return null;
+      if (state.removed) return state;
+      const { current = null, previous = null, change, service } = state;
+      const isWhole = (current === null || text(current)) && (previous === null || (text(previous.version) && text(previous.change))) &&
+        (!change || (text(change.id) && text(change.to))) && ((!current && !change) || (text(service?.version) && text(service.node)));
+      return isWhole ? state : null;
+    } catch {
+      return null;
     }
   }
+  const base = path.dirname(layout.settings);
+  const contentsOf = (dir) => fs.readdirSync(dir);
   /** Stops if anybody but the administrator could change what is in this folder. */
   function checkRights(dir) {
-    const problem = isThere(dir) && sys.problemWith(dir);
-    if (problem) fail(`${dir} cannot be used: ${problem}. Whoever can change it could change what the hub does. Look at it, and move it away or correct its rights.`);
+    const problem = sys.problemWith(dir);
+    if (problem) fail(`${dir} cannot be used: ${problem}. Whoever can change it could change what the hub does. Look at it, and move it away or correct the rights.`);
   }
-  /** Nothing is written to a program folder, or deleted there, unless this installer made it. */
-  function checkOwn() {
+  /** The folder with the settings, on Windows also with the data: did this installation make it? */
+  function isOurs(dir, state) {
+    if (act.dry && sys.isAdmin?.() === false) return true; // it cannot be looked at, and nothing is changed
+    try {
+      return !sys.problemWith(dir) && fs.readFileSync(path.join(dir, MARKER), 'utf8').trim() === state.id;
+    } catch {
+      return false;
+    }
+  }
+  /** Was the installer cut off before it could write state.json, or after it was deleted? */
+  const isBegun = () => fs.lstatSync(layout.app).isDirectory() && contentsOf(layout.app).every((n) => BEGUN.includes(n));
+
+  /** Nothing is written to a folder or to the system's list of services, or deleted there, unless this installer made it. */
+  function checkOwn(command) {
+    const registered = sys.isRegistered();
+    if (command !== 'remove' && registered === 'foreign') fail(`There already is ${sys.entry} that this installer did not make. Nothing was changed. Look at it, and remove it if you want to install the hub.`);
     if (!isThere(layout.app)) return;
-    checkRights(layout.app);
-    if (!readOwn()) fail(`There already is a folder ${layout.app} that this installer did not make. Nothing was changed. Look at it, and move it away if you want to install the hub.`);
+    if (!fs.lstatSync(layout.app).isDirectory() || !isBegun()) checkRights(layout.app);
+    const state = readOwn();
+    if (!state) {
+      if (isBegun()) return;
+      if (registered) fail(`${stateFile} is damaged, so the installer cannot tell what belongs to the hub. Nothing was changed. Restore this file from a backup of the computer, or remove the hub by hand and install it again with --data and a copy of its data:\n  ${sys.byHand.join('\n  ')}\n  Then move these folders away: ${sys.folders.join(', ')}`);
+      fail(`There already is a folder ${layout.app} that this installer did not make. Nothing was changed. Look at it, and move it away if you want to install the hub.`);
+    }
+    if (command === 'remove' || !isThere(base) || isOurs(base, state)) return;
+    if (command === 'install' && fs.lstatSync(base).isDirectory() && !contentsOf(base).length) return; // cut off right after making it
+    checkRights(base);
+    fail(`${base} is not the folder that this installer made. Nothing was changed. Look at it, and move it away or put the right one back.`);
+  }
+  /** Make a folder of our own, or finish one that is still empty, and close it to others. */
+  function makeOwn(dir) {
+    if (!isThere(dir)) act.mkdirNew(dir, 0o755);
+    sys.close(act, dir);
+    if (act.dry) return;
+    checkRights(dir);
+    const others = contentsOf(dir).filter((n) => !BEGUN.includes(n));
+    if (others.length) fail(`Somebody else has put something into ${dir}: ${others.slice(0, 10).map(plain).join(', ')}. Look at it, and move the folder away.`);
   }
 
   /** The state as it really is: a change that has been decided since is taken over. */
@@ -220,7 +279,17 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     return state.current || state.change ? state : fail('The last installation did not work or was cut off, so there is nothing to run. Use "install" again, or "remove".');
   }
 
-  const isRestoring = () => fs.existsSync(layout.data) && fs.readdirSync(layout.data).some((n) => /^restore-(ready$|(in|out)-)/.test(n));
+  /** Is it switched off? A request with a time in it runs out, and the hub goes on by itself. */
+  const isHeld = ({ stop }) => Boolean(stop) && !(stop.until < Date.now());
+
+  const isRestoring = () => {
+    try {
+      return fs.existsSync(layout.data) && contentsOf(layout.data).some((n) => /^restore-(ready$|(in|out)-)/.test(n));
+    } catch (e) {
+      if (act.dry) return false; // without administrator rights
+      throw e;
+    }
+  };
   /** Neither an update nor going back may begin while something else is unfinished. */
   function readSettled() {
     const state = readInstalled();
@@ -277,7 +346,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
   /** The node program for the service: this one, or a copy if anybody else could change or remove it. */
   function addNode() {
     if (sys.isProtected(node)) return node;
-    const target = at('node', process.version, path.basename(node));
+    const target = at('node', process.version, process.platform === 'win32' ? 'node.exe' : 'node');
     if (!fs.existsSync(target)) {
       act.mkdir(path.dirname(target), 0o755);
       act.copy(node, `${target}.partial`, 'the node program');
@@ -342,26 +411,35 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     return found;
   }
 
-  /** Only one at a time. */
-  const alone = (fn) => async (...args) => {
-    const lock = at('installer.lock');
-    checkOwn();
-    if (act.dry || !isThere(layout.app)) return fn(...args);
+  /** Only one at a time. Throws if there is another one, otherwise returns how to end it. */
+  function lock() {
+    const file = at('installer.lock');
     let running = false;
     try {
-      const age = Date.now() - fs.statSync(lock).mtimeMs;
-      process.kill(Number(fs.readFileSync(lock, 'utf8')), 0); // throws if there is no such program
+      const age = Date.now() - fs.statSync(file).mtimeMs;
+      process.kill(Number(fs.readFileSync(file, 'utf8')), 0); // throws if there is no such program
       running = age < Math.min(os.uptime() * 1000, 60 * 60_000); // the number may belong to another one by now
     } catch {
       /* there is no lock, or whoever made it was cut off */
     }
-    if (running) fail('The installer is already running.');
-    fs.rmSync(lock, { force: true });
-    fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+    try {
+      if (running) throw new Error();
+      fs.rmSync(file, { force: true });
+      fs.writeFileSync(file, String(process.pid), { flag: 'wx' });
+    } catch {
+      fail('The installer is already running.');
+    }
+    return () => fs.rmSync(file, { force: true });
+  }
+  let unlock = null;
+  const alone = (name, fn) => async (...args) => {
+    checkOwn(name);
+    if (!act.dry && isThere(layout.app) && readOwn()) unlock = lock();
     try {
       return await fn(...args);
     } finally {
-      fs.rmSync(lock, { force: true });
+      unlock?.();
+      unlock = null;
     }
   };
 
@@ -379,8 +457,11 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
       const marker = path.join(layout.data, 'copy-unfinished');
       const cutOff = fs.existsSync(marker); // an installation that was copying data along
       const hasData = !cutOff && fs.existsSync(path.join(layout.data, DB));
-      const foreign = old ? [] : sys.folders.filter(isThere);
+      const foreign = old ? [] : sys.folders.filter((dir) => isThere(dir) && !(dir === layout.app && isBegun()));
       if (foreign.length) fail(`This was there before, and not made by this installer: ${foreign.join(', ')}. Nothing was changed. Look at it, and move it away. If it holds data of a hub, you can then take it along with --data.`);
+      if (!old && sys.isRegistered()) fail(`There already is ${sys.entry}, but its folder is gone. Nothing was changed. Remove it first:\n  ${sys.byHand.join('\n  ')}`);
+      const above = sys.problemAbove();
+      if (above) fail(`The hub cannot be installed safely: ${above}. Whoever can change that could change what the hub does. Nothing was changed.`);
       if (cutOff && !data) fail('The last installation was cut off while it copied your data. Install again with --data and the same folder.');
       if (hasData && data) fail(`There already is data from an earlier installation in ${layout.data}. Install without --data to go on with it. If it is worth nothing, first use "remove --delete-data".`);
       if (!hasData && !data && !isNew && fs.existsSync(path.join(source, 'data', DB))) fail('This folder has data of a hub. Add "--data data" to take a copy of it along, or "--new" to begin with nothing.');
@@ -394,11 +475,15 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
       readSettings(text); // throws if there is a mistake in it
 
       say(`Installing version ${found.version}`);
-      act.mkdir(layout.app, 0o755);
-      const state = { current: null, previous: null };
+      if (!old) makeOwn(layout.app);
+      if (!act.dry) unlock ||= lock();
+      const state = { current: null, previous: null, id: old?.id ?? crypto.randomUUID() };
       saveState(state); // first, so that a second try knows whose folders these are
+      if (!isThere(base) || !isOurs(base, state)) {
+        makeOwn(base);
+        act.write(path.join(base, MARKER), `${state.id}\n`, 0o644);
+      }
       sys.prepare(act);
-      if (!act.dry) for (const dir of sys.guarded) checkRights(dir);
       act.mkdir(at('versions'), 0o755);
       if (settingsFile || !fs.existsSync(layout.settings)) act.write(layout.settings, text, sys.settingsMode);
       if (data) {
@@ -454,13 +539,13 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     },
     async start() {
       const state = readInstalled();
-      if (!act.dry && !state.stop && state.run && report().seen === state.run && (await works(settings()))) return say(`The hub already runs at ${address()}`);
+      if (!act.dry && !isHeld(state) && state.run && report().seen === state.run && (await works(settings()))) return say(`The hub already runs at ${address()}`);
       return started(state);
     },
 
     status() {
       const state = readState();
-      say(`Version:  ${state.current ?? 'none'}${state.change ? ` (trying ${state.change.to})` : ''}${state.stop ? ', switched off' : ''}`);
+      say(`Version:  ${state.current ?? 'none'}${state.change ? ` (trying ${state.change.to})` : ''}${isHeld(state) ? ', switched off' : ''}`);
       say(`Before:   ${state.previous?.version ?? 'none'}`);
       say(`Address:  ${address()}\nProgram:  ${layout.app}\nData:     ${layout.data}\nSettings: ${layout.settings}\nLog:      ${sys.logHint}`);
     },
@@ -469,27 +554,47 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     async remove({ deleteData, confirm }) {
       const state = readState({ mustExist: !deleteData });
       if (!state) fail(`This installer has not installed anything here, so it deletes nothing. These are its folders. If there is something in them, look at it yourself: ${sys.folders.join(', ')}`);
-      if (deleteData && !act.dry) await confirm?.(sys.folders.filter(isThere));
-      if (state.current || state.change) {
-        await halt(state, { stay: true });
+      const registered = sys.isRegistered(), keepsBase = isThere(base) && !isOurs(base, state);
+      if (deleteData && !act.dry) await confirm?.([...sys.folders.filter((dir) => isThere(dir) && (dir === layout.app || !keepsBase)), ...(registered === 'ours' ? [sys.entry] : [])]);
+      if (registered === 'foreign') say(`There is ${sys.entry} that this installer did not make. It stays as it is.`);
+      else if (!state.removed || registered) {
+        if ((state.current || state.change) && !keepsBase) await halt(state, { stay: true });
+        else await sys.stop(act, { hasStopped: () => true, wait, stay: true }); // there is nobody to ask
         sys.unregister(act);
       }
       if (deleteData) {
-        sys.removeData(act);
-        for (const name of OWN_FILES) act.remove(at(name)); // state.json last: until then, this can be repeated
-        if (!act.dry) fs.rmSync(at('installer.lock'), { force: true });
+        if (!keepsBase) {
+          sys.removeData(act);
+          act.remove(path.join(base, MARKER)); // last: until then, this can be repeated
+          act.removeEmpty(base);
+        }
+        for (const name of OWN_FILES) act.remove(at(name));
+        unlock?.();
+        unlock = null;
         act.removeEmpty(layout.app);
-        return say('The hub and all of its data are gone.');
+        const left = act.dry ? [] : sys.folders.filter(isThere);
+        return say(left.length ? `The hub is removed, but these folders are still there, because something in them was not made by this installer: ${left.join(', ')}. Look at them yourself: a copy of the settings or data may hold keys.` : 'The hub and all of its data are gone.');
       }
       for (const name of OWN_FILES) if (name !== 'state.json') act.remove(at(name));
       saveState({ removed: true }); // so that a later installation knows whose data this is
       return say(`The hub is removed. Your data is still in ${layout.data}, and your settings in ${layout.settings}`);
     },
   };
-  return Object.fromEntries(Object.entries(steps).map(([name, fn]) => [name, name === 'status' ? fn : alone(fn)]));
+  return Object.fromEntries(Object.entries(steps).map(([name, fn]) => [name, name === 'status' ? fn : alone(name, fn)]));
 }
 
 /* ---------- the command line ---------- */
+
+/** Asks before data is deleted. Throws unless the answer is "delete". */
+export const askToDelete = ({ yes, input = process.stdin, output = process.stdout }) => async (what) => {
+  if (yes) return;
+  if (!input.isTTY) fail('This deletes your data and nobody can be asked here, so it needs --yes. Nothing was changed.');
+  const rl = readline.createInterface({ input, output });
+  const closed = new Promise((resolve) => rl.once('close', () => resolve('')));
+  const answer = await Promise.race([closed, rl.question(`This deletes the program, its settings, all projects, readings, photos and your sign-in, also the backups among them:\n  ${what.join('\n  ')}\nEverything in the data folder goes, also what you put there yourself. Type "delete" to go on: `)]);
+  rl.close();
+  if (answer.trim() !== 'delete') fail('Stopped. Nothing was changed.');
+};
 
 const COMMANDS = { install: ['--data', '--new', '--settings'], update: [], back: [], start: [], stop: [], restart: [], status: [], remove: ['--delete-data', '--yes'] };
 
@@ -511,17 +616,8 @@ async function main(argv) {
   sys.check((c, a) => execFileSync(c, a, { encoding: 'utf8' }));
   if (dry) say('Dry run: nothing is changed.');
 
-  const confirm = async (folders) => {
-    if (given['--yes']) return;
-    if (!process.stdin.isTTY) fail('This deletes your data and nobody can be asked here, so it needs --yes. Nothing was changed.');
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    const closed = new Promise((resolve) => rl.once('close', () => resolve('')));
-    const answer = await Promise.race([closed, rl.question(`This deletes the program, its settings, all projects, readings, photos and your sign-in, also the backups among them:\n  ${folders.join('\n  ')}\nType "delete" to go on: `)]);
-    rl.close();
-    if (answer.trim() !== 'delete') fail('Stopped. Nothing was changed.');
-  };
   const installer = makeInstaller({ sys, act: makeActions({ dry, say }), say, source: path.resolve(import.meta.dirname, '..') });
-  await installer[command]({ data: given['--data'], isNew: given['--new'], settingsFile: given['--settings'], deleteData: given['--delete-data'], confirm });
+  await installer[command]({ data: given['--data'], isNew: given['--new'], settingsFile: given['--settings'], deleteData: given['--delete-data'], confirm: askToDelete({ yes: given['--yes'] }) });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {

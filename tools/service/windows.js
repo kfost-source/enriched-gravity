@@ -20,9 +20,21 @@ export const layout = {
   log: path.win32.join(common, 'logs'),
 };
 
-/** Every folder that is only for the hub, and those that only administrators may change. */
+/** Every folder that is only for the hub. */
 export const folders = [layout.app, common];
-export const guarded = [layout.app, common];
+/** What the system knows the hub by, and how a person removes it. */
+export const entry = `a scheduled task "${NAME}"`;
+export const byHand = [`schtasks /End /TN "${NAME}"`, `schtasks /Delete /TN "${NAME}" /F`];
+const WRITTEN_BY = 'Written by tools/service.js';
+/** Is there a task of this name? 'ours', 'foreign' or null. */
+export function isRegistered() {
+  try {
+    const text = execFileSync(system('schtasks.exe'), ['/Query', '/TN', NAME, '/XML'], { encoding: 'latin1', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    return text.replaceAll('\0', '').includes(WRITTEN_BY) ? 'ours' : 'foreign';
+  } catch {
+    return null;
+  }
+}
 
 // Who may change our folders, as Windows writes it in the text form of access rights (SDDL): SYSTEM, administrators, and the
 // Windows installer, which owns "Program Files".
@@ -42,6 +54,11 @@ export function problemIn(sddl) {
   }
   return null;
 }
+/** Why nothing can be installed safely there, or null. Users may make folders in "ProgramData", so ours are closed there. */
+export const problemAbove = () => {
+  const problem = problemWith(programs);
+  return problem && `${programs}: ${problem}`;
+};
 /** Why this folder cannot be trusted, or null. */
 export function problemWith(dir) {
   if (!fs.lstatSync(dir).isDirectory()) return 'it is a link or a file, not a folder';
@@ -73,7 +90,7 @@ export function definition({ node, supervisor }) {
   return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Runs the Enriched Gravity hub. Written by tools/service.js.</Description>
+    <Description>Runs the Enriched Gravity hub. ${WRITTEN_BY}.</Description>
   </RegistrationInfo>
   <Triggers>
     <!-- With the computer, and every 5 minutes in case it has ended. It never runs twice. -->
@@ -104,14 +121,13 @@ export function definition({ node, supervisor }) {
 `;
 }
 
-/** The folders of a first installation, closed to other users before anything is put in. */
+/** Closes a new folder to other users, before anything is put in. */
+export function close(act, folder) {
+  act.run(system('icacls.exe'), [folder, '/setowner', ADMINS]); // not the one person who installs it
+  if (folder === common) act.run(system('icacls.exe'), [common, '/inheritance:r', '/grant:r', `${SYSTEM}:(OI)(CI)F`, `${ADMINS}:(OI)(CI)F`, `${SERVICE}:(RX)`]);
+}
+/** The folders of a first installation. All of this may be repeated. */
 export function prepare(act) {
-  const own = (folder) => act.run(system('icacls.exe'), [folder, '/setowner', ADMINS]); // not the one person who installs it
-  act.mkdir(layout.app);
-  own(layout.app);
-  act.mkdir(common); // all of this may be repeated
-  own(common);
-  act.run(system('icacls.exe'), [common, '/inheritance:r', '/grant:r', `${SYSTEM}:(OI)(CI)F`, `${ADMINS}:(OI)(CI)F`, `${SERVICE}:(RX)`]);
   for (const folder of [layout.data, layout.log]) {
     act.mkdir(folder);
     act.run(system('icacls.exe'), [folder, '/grant:r', `${SERVICE}:(OI)(CI)M`]);
@@ -141,7 +157,7 @@ export async function start(act, { hasStarted, wait }) {
  * answers in service.json. If it does not run, starting it makes it answer at once. Then it is idle, and is cut off.
  */
 export async function stop(act, { hasStopped, wait }) {
-  for (let i = 0; i < 8; i++) {
+  if (!hasStopped()) for (let i = 0; i < 8; i++) {
     act.run(system('schtasks.exe'), ['/Run', '/TN', NAME], { mayFail: true, quiet: i > 0 });
     if (await wait(hasStopped, 5000)) break;
   }
@@ -150,5 +166,4 @@ export async function stop(act, { hasStopped, wait }) {
 
 export function removeData(act) {
   for (const target of [layout.data, layout.log, layout.settings, `${layout.settings}.new`]) act.remove(target);
-  act.removeEmpty(common);
 }

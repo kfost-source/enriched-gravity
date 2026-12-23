@@ -83,6 +83,12 @@ try {
     assert.match(r.text, reason);
   };
   const base = path.dirname(layout.settings);
+  if (!windows && (fs.statSync('/opt').mode & 0o022 || fs.statSync('/opt').uid)) {
+    refused(/\/opt does not belong to root, or others may write to it/, 'install', '--new'); // GitHub leaves it open to all
+    assert.ok(!fs.existsSync(layout.app));
+    fs.chownSync('/opt', 0, 0);
+    fs.chmodSync('/opt', 0o755);
+  }
   refused(/deletes nothing/, 'remove', '--delete-data', '--yes');
   for (const folder of [layout.app, base]) {
     fs.cpSync(one, folder, { recursive: true });
@@ -97,6 +103,18 @@ try {
     fs.rmSync(folder, { recursive: true });
   }
   assert.ok(!layout.unit || !fs.existsSync(layout.unit));
+  // A service with the same name that somebody else has set up.
+  const entry = windows ? {
+    add: () => execFileSync('schtasks', ['/Create', '/TN', 'Enriched Gravity', '/TR', 'cmd.exe /c exit', '/SC', 'ONCE', '/ST', '00:00', '/F']),
+    isThere: () => spawnSync('schtasks', ['/Query', '/TN', 'Enriched Gravity']).status === 0,
+    remove: () => execFileSync('schtasks', ['/Delete', '/TN', 'Enriched Gravity', '/F']),
+  } : {
+    add: () => fs.writeFileSync(layout.unit, '[Service]\nExecStart=/bin/true\n'), isThere: () => fs.existsSync(layout.unit), remove: () => fs.rmSync(layout.unit),
+  };
+  entry.add();
+  refused(/that this installer did not make/, 'install', '--new');
+  assert.ok(entry.isThere() && !fs.existsSync(layout.app));
+  entry.remove();
 
   // A first installation that does not work, and what can be done then.
   const first = service(broken, 'install');
@@ -215,6 +233,7 @@ try {
 
   ok(service(two, 'remove', '--delete-data', '--yes'));
   await healthy(false);
+  assert.equal(entry.isThere(), false);
   for (const p of [layout.app, layout.data, layout.settings, layout.unit, windows ? null : '/var/lib/private/enriched-gravity']) assert.ok(!p || !fs.lstatSync(p, { throwIfNoEntry: false }), `${p} is gone`);
   console.log('\nAll of it works.');
 } catch (e) {

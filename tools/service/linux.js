@@ -16,8 +16,20 @@ const PRIVATE = '/var/lib/private/enriched-gravity'; // where systemd really kee
 const SETTINGS = path.dirname(layout.settings);
 /** Every folder that is only for the hub. */
 export const folders = [layout.app, SETTINGS, layout.data, PRIVATE];
-/** Those that only the administrator may change. */
-export const guarded = [layout.app, SETTINGS];
+/** What the system knows the hub by, and how a person removes it. */
+export const entry = `a service "${NAME}"`;
+export const byHand = [`systemctl disable --now ${NAME}`, `rm ${layout.unit}`, 'systemctl daemon-reload'];
+const WRITTEN_BY = 'Written by tools/service.js';
+/** Is there a service of this name? 'ours', 'foreign' or null. */
+export function isRegistered(folders = ['/etc', '/run', '/usr/local/lib', '/usr/lib', '/lib'].map((d) => `${d}/systemd/system`)) {
+  const found = folders.map((d) => path.join(d, NAME)).filter((f) => fs.lstatSync(f, { throwIfNoEntry: false }));
+  if (!found.length) return null;
+  try {
+    return fs.lstatSync(found[0]).isFile() && fs.readFileSync(found[0], 'utf8').includes(WRITTEN_BY) ? 'ours' : 'foreign';
+  } catch {
+    return 'foreign';
+  }
+}
 
 export const isAdmin = () => process.getuid() === 0;
 export const adminHint = 'Run it with sudo.';
@@ -44,16 +56,29 @@ function othersMayChange(file) {
     if (at === path.dirname(at)) return null;
   }
 }
+const isUnsafe = (dir) => {
+  const at = othersMayChange(dir) || othersMayChange(fs.realpathSync(dir)); // a folder above may be a link
+  return at && `${at} does not belong to root, or others may write to it`;
+};
+/** Why nothing can be installed safely below the folders that are there already, or null. */
+export function problemAbove() {
+  for (const dir of folders) {
+    let at = path.dirname(dir);
+    while (!fs.existsSync(at)) at = path.dirname(at);
+    const problem = isUnsafe(at);
+    if (problem) return problem;
+  }
+  return null;
+}
 /** Why this folder cannot be trusted, or null. */
 export function problemWith(dir) {
   if (!fs.lstatSync(dir).isDirectory()) return 'it is a link or a file, not a folder';
-  const at = othersMayChange(dir);
-  return at && `${at === dir ? 'it' : at} does not belong to root, or others may write to it`;
+  return isUnsafe(dir);
 }
 
 export function definition({ node, supervisor, port }) {
   const low = port < 1024 ? 'CAP_NET_BIND_SERVICE' : '';
-  return `# Written by tools/service.js. Changes here are lost with the next update.
+  return `# ${WRITTEN_BY}. Changes here are lost with the next update.
 [Unit]
 Description=Enriched Gravity hub
 After=network.target
@@ -101,10 +126,10 @@ WantedBy=multi-user.target
 `;
 }
 
-/** The folders of a first installation. systemd gives the data folder to the service when it starts it. */
+/** Nothing to do for a new folder: only root can write below /opt and /etc. */
+export const close = () => {};
+/** The data folder of a first installation. systemd gives it to the service when it starts it. */
 export function prepare(act) {
-  act.mkdir(layout.app, 0o755);
-  act.mkdir(path.dirname(layout.settings), 0o755);
   if (!fs.existsSync(layout.data)) act.mkdir(layout.data, 0o700);
 }
 export const settingsMode = 0o600;
@@ -139,5 +164,4 @@ export function removeData(act) {
   act.remove(layout.data);
   act.remove(PRIVATE);
   for (const file of [layout.settings, `${layout.settings}.new`]) act.remove(file);
-  act.removeEmpty(SETTINGS);
 }

@@ -358,7 +358,21 @@ export async function supervise({ app, data, settings, write, timing, stopped })
       return undefined; // it is being written
     }
   };
-  const timer = setInterval(() => !ending && request() && end(), timing.second);
+  let settled = false; // the version is decided and running
+  const timer = setInterval(() => {
+    if (ending) return;
+    if (request()) return void end();
+    // Somebody used "start" although this runs already. Then this is the sign of life.
+    if (!settled) return;
+    try {
+      const { run } = readState();
+      if (!run || run === mine.seen) return;
+      mine.seen = run;
+    } catch {
+      return; // it is being written
+    }
+    tell();
+  }, timing.second);
 
   const start = (version) => {
     hub = new Hub({ app, version, own: readOwn(), data, write });
@@ -476,6 +490,7 @@ export async function supervise({ app, data, settings, write, timing, stopped })
 
     const version = wanted(state, mine);
     if (!version && !ending) say('the installation did not succeed, so there is nothing to run');
+    settled = true;
     // From here on: keep it running. After a crash, wait a little longer each time.
     for (let wait = 1; version && !ending; ) {
       const since = Date.now();
