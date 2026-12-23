@@ -95,7 +95,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       load(true);
       return { ...r, elsewhere: r.source };
     } catch (e) {
-      if (e.code === 'over_day_amount') return (await import('../dosing/ask.js')).askAndSend(e, () => command(key, value, { ...press(), source: pressed.source }, { overDay: true }));
+      if (e.code === 'over_day_amount') return (await import('../dosing/ask.js')).askAndSend(e, () => command(key, value, { ...press(), source: pressed.source }, { overDay: pressed.pressed }));
       if (e.code === 'offline') lost();
       if (e.code === 'too_late') newStream(); // this page may have the time wrong, such as after the computer slept
       if (e.code === 'source_changed' || e.code === 'source_missing') load(true);

@@ -37,6 +37,7 @@ function of(project) {
   d = {
     project: project.id, plan: null, state: r ? null : newDosing(), enabled: false, offReason: null, previewed: null, broken: false,
     restarted: true, wish: null, status: null, savedAt: -Infinity, unsaved: false, resume: false, rows: 0,
+    start: null, skipped: 0, // a dose that is to begin once it is written down, and the time not yet looked at because of it
     due: false, pending: [], offs: [], failed: null, // for flush(): lines for the log, and why it is off for the audit log
   };
   if (r) {
@@ -144,6 +145,7 @@ function heldBy(d, plan, { outs, manual }) {
  */
 export function run(project, x) {
   const d = of(project), plan = countedPlan(d);
+  d.start = null;
   if (!project.sim?.enabled) return settle(project);
   if (!plan) return null;
   if (d.enabled) {
@@ -151,27 +153,20 @@ export function run(project, x) {
       || (d.previewed !== printOf(plan, project.channels, x.doc.limits) ? 'A channel or limit that it uses was changed. Run a preview again.' : null);
     if (why) switchOff(project, d, why);
   }
-  const { restarted, resume } = d;
+  const { restarted, resume } = d, elapsed = x.elapsed + d.skipped;
   const r = decide(plan, d.state, {
-    elapsed: x.elapsed, now: now(), on: d.enabled, stop: x.stop, resume, restarted, readings: x.readings, usable: x.usable,
+    elapsed, now: now(), on: d.enabled, stop: x.stop, resume, restarted, readings: x.readings, usable: x.usable,
     ...heldBy(d, plan, x), targets: targetsOf(project, plan), calibrated: calibratedAt(project),
   });
-  const starts = r.state.phase === 'dosing' && d.state?.phase !== 'dosing';
-  const before = d.state, news = r.events.length > 0 || r.state.phase !== before?.phase;
-  d.state = r.state;
-  if (starts) {
-    // First written down, then dosed: otherwise a restart would forget that it was given.
-    try {
-      transaction(() => put(d, r.events));
-      written(d);
-    } catch (e) {
-      failed(d, e);
-      d.state = before;
-      d.status = { ...r.status, phase: before.phase, text: 'Waiting: the hub cannot save anything. Is the disk full?' };
-      d.wish = {};
-      return wishes(d);
-    }
-  } else if (news || d.unsaved || uptime() - d.savedAt >= SAVE_MS) note(d, r.events);
+  // First written down, then dosed: otherwise a restart would forget that it was given. flush() does it for all projects
+  // at once, and only after every "off" went out. Until then, nothing of this look counts.
+  if (r.state.phase === 'dosing' && d.state?.phase !== 'dosing') {
+    Object.assign(d, { start: r, skipped: elapsed, wish: {}, due: true });
+    return wishes(d);
+  }
+  const news = r.events.length > 0 || r.state.phase !== d.state?.phase;
+  Object.assign(d, { state: r.state, skipped: 0 });
+  if (news || d.unsaved || uptime() - d.savedAt >= SAVE_MS) note(d, r.events);
   const said = d.status?.text;
   Object.assign(d, { restarted: false, resume: false, status: r.status, wish: r.outputs });
   if (news || said !== r.status.text) broadcast(project.id, 'dosing', { has: hasDosing(project) });
@@ -180,40 +175,63 @@ export function run(project, x) {
 const lines = (events) => events.map(({ type, ...data }) => [now(), type, JSON.stringify(data)]);
 /** To be saved by flush(), once the outputs have their commands. */
 const note = (d, events) => Object.assign(d, { due: true, pending: [...d.pending, ...lines(events)].slice(-200) });
-function put(d, events = []) {
-  const { savedAt, unsaved } = d, all = [...d.pending, ...lines(events)];
+function put(d, stateOnly) {
+  const { savedAt, unsaved, state } = d;
   try {
+    if (d.start) d.state = d.start.state;
     save(d);
   } finally {
-    Object.assign(d, { savedAt, unsaved }); // until it is committed
+    Object.assign(d, { savedAt, unsaved, state }); // until it is committed
   }
+  if (stateOnly) return;
+  const all = [...d.pending, ...lines(d.start?.events || [])];
   for (const x of d.offs) audit(x.actor, 'dosing_off', x.text, x.ip);
   for (const line of all) q.log.run(d.project, ...line);
   if (all.length && d.rows++ % 50 === 0) q.trim.run({ project: d.project, keep: LOG_ROWS });
 }
-const written = (d) => Object.assign(d, { savedAt: uptime(), unsaved: false, due: false, pending: [], offs: [], failed: null });
-function failed(d, e) {
-  if (!d.failed) log.warn('dosing_not_saved', `dosing: could not save its state: ${e.message}`); // once, until it works again
-  Object.assign(d, { unsaved: true, failed: e });
-}
 /**
- * Write down what has happened in all projects, with one wait for the disk. Call it after the commands went out: a slow
- * or full disk must not hold up an "off". What cannot be saved is tried again. @returns the error, if there was one
+ * Write down what has happened, with one wait for the disk for all projects. Call it after the commands went out: a slow
+ * or full disk must not hold up an "off". What cannot be saved is tried again.
+ * @param only the id of one project @param starts may doses begin? Then look at those projects again, to run their pumps
+ * @returns { error, started: ids of the projects where a dose begins now }
  */
-export function flush() {
+export function flush({ only, starts = false } = {}) {
+  const out = { error: null, started: new Set() };
+  const fail = (d, e) => {
+    if (!d.failed) log.warn('dosing_not_saved', `dosing: could not save its state: ${e.message}`); // once, until it works again
+    Object.assign(d, { unsaved: true, failed: e });
+    out.error = e;
+    if (d.start) {
+      d.status = { ...d.start.status, phase: d.state?.phase, text: 'Waiting: the hub cannot save anything. Is the disk full?' };
+      Object.assign(d, { start: null, skipped: 0 });
+    }
+    try {
+      transaction(() => put(d, true)); // the amounts matter more than their lines in the log
+      d.savedAt = uptime();
+    } catch {
+      /* tried again next time */
+    }
+  };
   const attempt = (some) => {
     try {
       transaction(() => some.forEach((d) => put(d)));
-      some.forEach(written);
-      return null;
     } catch (e) {
-      if (some.length > 1) return some.map((d) => attempt([d])).find(Boolean) ?? null; // one cannot hold up the others
-      failed(some[0], e);
-      return e;
+      if (some.length > 1) some.forEach((d) => attempt([d])); // one cannot hold up the others
+      else fail(some[0], e);
+      return;
+    }
+    for (const d of some) {
+      Object.assign(d, { savedAt: uptime(), unsaved: false, due: false, pending: [], offs: [], failed: null });
+      if (!d.start) continue;
+      Object.assign(d, { state: d.start.state, status: d.start.status, start: null, skipped: 0, restarted: false, resume: false });
+      out.started.add(d.project);
+      broadcast(d.project, 'dosing', { has: true });
     }
   };
-  const all = [...loaded.values()].filter((d) => d.due && col.projects.get(d.project));
-  return all.length ? attempt(all) : null;
+  const all = [...loaded.values()].filter((d) => d.due && (!only || d.project === only) && col.projects.get(d.project));
+  if (!starts) for (const d of all) d.start = null; // the next look comes to the same result
+  if (all.length) attempt(all);
+  return out;
 }
 
 /**
@@ -229,7 +247,7 @@ export function settle(project) {
     d.state = r.state;
     note(d, r.events);
   }
-  Object.assign(d, { restarted: true, resume: false, wish: null, status: null });
+  Object.assign(d, { restarted: true, resume: false, wish: null, status: null, start: null, skipped: 0 });
   return null;
 }
 /** Only while it is on. After that, automation.js stops what it left running. */
@@ -248,6 +266,10 @@ export function usesOutput(project, key) {
 }
 /** Is there anything to look after? */
 export const isPresent = (project) => !!project.sim?.enabled && !!countedPlan(of(project));
+/** Someone runs this pump by hand from now on. Saved before it runs, so that a crash counts the most it can give. */
+export function byHand(project, key) {
+  if (project.sim?.enabled && usesOutput(project, key)) flush({ only: project.id });
+}
 /** Does dosing rely on this output, as a pump or as the mixer? */
 export const reliesOn = (project, key) => usesOutput(project, key) || of(project).plan?.mixer === key;
 /** Does the project use dosing at all? Only then its page is shown. */

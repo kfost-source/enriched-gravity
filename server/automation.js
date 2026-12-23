@@ -254,9 +254,24 @@ function tick(project) {
   try {
     act(news);
   } finally {
-    write([news]);
-    dosing.flush();
+    writeAll([news], project.id);
   }
+}
+
+/** Saved after the commands. A dose begins only once it is written down, so its pump runs after that. */
+function writeAll(list, only) {
+  write(list);
+  const { started } = dosing.flush({ only, starts: true });
+  if (!started.size) return;
+  const again = list.filter((x) => started.has(x.project.id)).map(({ project, a }) => ({ project, a, notes: [] }));
+  for (const news of again) {
+    try {
+      act(news);
+    } catch (e) {
+      warn('could not begin a dose', e);
+    }
+  }
+  write(again);
 }
 
 /** Switches what has to be switched, and leaves in `news` what is to be written down: { due, t, notes }. */
@@ -383,8 +398,8 @@ export function saveRunningTimes() {
     list.push({ project, a, due: true, t: uptime(), notes: [] });
   }
   write(list);
-  const failed = dosing.flush(), lost = list.find(({ a }) => a.unsaved);
-  if (lost || failed) throw lost?.a.failed ?? failed;
+  const { error } = dosing.flush(), lost = list.find(({ a }) => a.unsaved);
+  if (lost || error) throw lost?.a.failed ?? error;
 }
 
 function switchOff(project, a, reason, actor, ip = '') {
@@ -498,6 +513,7 @@ const guard = {
       }
     }
     if (count) look(project, a);
+    if (value !== safeOf(a.doc, c)) dosing.byHand(project, c.key);
   },
   /** A controller was given this command. */
   delivered(project, c, value, node, id) {
@@ -669,8 +685,7 @@ function runAll() {
       log.error('automation_failed', 'automation error.', { error: e });
     }
   }
-  write(list); // after the commands of every project, not only of its own
-  dosing.flush();
+  writeAll(list); // after the commands of every project, not only of its own
   if (loaded.size > all.length) for (const id of loaded.keys()) if (!col.projects.get(id)) loaded.delete(id);
   dosing.forgetDeleted();
 }
@@ -911,7 +926,7 @@ export function registerAutomation(route) {
       if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) throw new HttpError(400, 'bad_minutes', 'Choose from 1 minute to 24 hours.');
       manualMs = minutes * 60_000;
       try {
-        queueCommand(project, channel, value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source, overDay: ctx.body.overDay === true });
+        queueCommand(project, channel, value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source, overDay: ctx.body.overDay });
       } finally {
         manualMs = MANUAL_MS;
       }

@@ -107,7 +107,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
           take(await send());
         } catch (e) {
           if (e.code !== 'over_day_amount') throw e;
-          take(await (await import('../dosing/ask.js')).askAndSend(e, () => send({ ...press(), source: pressed.source, overDay: true })));
+          take(await (await import('../dosing/ask.js')).askAndSend(e, () => send({ ...press(), source: pressed.source, overDay: pressed.pressed })));
         }
       } }) } }, 'By hand') : null,
     a.broken ? null : h('button.btn.sm', { type: 'button', 'aria-label': `Limits for ${c.label}`, on: { click: () => limitsDialog({ output: c, limits: L, channels: channels(), save: (next) => { const limits = { ...a.doc.limits, [c.key]: next }; if (!next) delete limits[c.key]; return save({ limits }, 'Limits saved. They hold from now on.'); } }) } }, 'Limits')));

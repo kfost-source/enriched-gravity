@@ -168,10 +168,56 @@ test('a dose is on the disk before its pump runs, and an "off" waits for nothing
   }
 });
 
+test('a run by hand is on the disk before the pump runs, also when the log cannot be saved', async (t) => {
+  const { hub, owner, ok, get, command } = await setUp(t);
+  for (const log of [true, false]) {
+    await hub.live(75);
+    const { ml } = (await get()).used.base;
+    if (!log) {
+      const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+      db.exec("CREATE TRIGGER no_log BEFORE INSERT ON dosing_log BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+      db.close();
+    }
+    ok(await command('base', 1));
+    await hub.cutOff();
+    assert.ok((await get()).used.base.ml >= Math.min(60, ml + 25), JSON.stringify([ml, (await get()).used]));
+  }
+});
+
+test('doses in several projects begin after every "off", with one wait for the disk', async (t) => {
+  const dir = tempDir(), file = path.join(dir, 'commits');
+  t.after(() => removeDir(dir));
+  fs.writeFileSync(file, '');
+  const { hub, owner, id, plan, ok, phase } = await setUp(t, { on: false, env: { TEST_COMMITS: file } });
+  const ids = [id];
+  for (let i = 0; i < 2; i++) ids.push((await owner.project()).id);
+  await owner.stepUp();
+  for (const x of ids) {
+    const P = `/api/projects/${x}`;
+    ok(await owner.call('PUT', `${P}/design`, { scene: { objects: [] }, channels: CHANNELS }));
+    const { batch } = ok(await owner.call('POST', `${P}/batches`, { plant: 'basil', stages: STAGES })), a = ok(await owner.call('GET', `${P}/automation`));
+    ok(await owner.call('PUT', `${P}/automation`, { base: a.base, doc: { ...a.doc, limits: LIMITS } }));
+    ok(await owner.call('PUT', `${P}/dosing`, { base: ok(await owner.call('GET', `${P}/dosing`)).base, plan: { ...plan, batch: batch.id } }));
+    for (const probe of ['ph', 'ec']) ok(await owner.call('POST', `${P}/dosing/calibrations`, { probe, note: 'two solutions' }));
+    ok(await owner.call('POST', `${P}/dosing/preview`, {}));
+  }
+  await owner.stepUp();
+  for (const x of ids) ok(await owner.call('POST', `/api/projects/${x}/dosing/on`, {}));
+  await hub.restart(); // now all of them go on in the same second
+  await phase('dosing');
+  await hub.live(1);
+  const list = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).map(({ waits, changes }) => ({ waits, text: changes.map((c) => `${c.sql} ${JSON.stringify(c.values)}`).join('\n') }));
+  const starts = list.filter((c) => c.waits && /INTO dosing .*\\"phase\\":\\"dosing\\"/s.test(c.text));
+  assert.ok(ids.every((x) => starts[0].text.includes(x)), `one wait for all: ${starts.length}`);
+  const first = list.indexOf(starts[0]), on = list.map((c, i) => (/INTO samples .*"acid",\d+,1\]/s.test(c.text) ? i : -1)).filter((i) => i >= 0);
+  assert.ok(on.length >= 3 && on.every((i) => i > first));
+});
+
 test('before a run by hand goes over the amount for 24 hours, the owner is asked', async (t) => {
   const { hub, owner, P, plan, ok, get, put, automation, command, value } = await setUp(t, { on: false });
   ok(await automation({ limits: { ...LIMITS, acid: held(25, 50) } }));
   ok(await put({ ...plan, acid: pump('acid', 5, 20) }));
+  const clock = async () => ok(await owner.call('GET', P)).clock;
   const send = (more) => owner.call('POST', `${P}/commands`, { channel: 'acid', value: 1, source: 'simulation', ...more });
   await hub.live(70); // until the sensors count as steady
   ok(await send()); // 12.5 mL at most
@@ -182,9 +228,16 @@ test('before a run by hand goes over the amount for 24 hours, the owner is asked
   assert.deepEqual([asked.status, asked.data.error], [409, 'over_day_amount']);
   assert.match(asked.data.message, /acid gave 1\d(\.\d)? of at most 20 mL in the last 24 hours. This run can add up to 12.5 mL/);
   assert.equal((await send({ overDay: 'yes' })).data.error, 'over_day_amount');
+  let first = await clock();
   assert.equal(await value('acid'), 0, 'nothing ran before the answer');
+  await hub.live(1);
   ok(await command('acid', 0)); // "off" is never asked about
-  ok(await send({ overDay: true }));
+  assert.equal((await send({ overDay: first })).data.error, 'overtaken', 'the "off" came later than the press that was asked about');
+  assert.equal(await value('acid'), 0);
+  await hub.live(1);
+  first = await clock();
+  assert.equal((await send({ pressed: first - 1500 })).data.error, 'overtaken', 'an old press gets no question');
+  ok(await send({ pressed: first, overDay: first }));
   await hub.live(40);
   assert.equal(await value('acid'), 0, 'the longest run still holds');
   assert.ok((await get()).used.acid.ml > 20);

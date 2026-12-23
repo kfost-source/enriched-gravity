@@ -245,11 +245,12 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   }
   const blocked = guard.refuse(project, c, value);
   if (blocked) throw new HttpError(409, 'output_blocked', `${c.label} may not run now: ${blocked}.`);
-  // Not a refusal: the page asks, and sends it again if the owner still wants it.
-  const over = actor === 'owner' && !isOff && !overDay && guard.overDay(project, c);
-  if (over) throw new HttpError(409, 'over_day_amount', over);
   const offs = timesOf(lastOffs, project.id), presses = timesOf(lastPresses, project.id);
   const created = isOff ? hubClock() : pressTime(pressed, offs[c.key], presses[c.key]);
+  // Not a refusal: the page asks, and sends it again if the owner still wants it, with the time of the press that it asked about.
+  const over = actor === 'owner' && !isOff && guard.overDay(project, c);
+  if (over && !Number.isFinite(overDay)) throw new HttpError(409, 'over_day_amount', over);
+  if (over && overDay <= Math.max(offs[c.key] ?? 0, STARTED)) throw new HttpError(409, 'overtaken', 'An "off" reached the hub while the page asked, so it stays off. Press again to change it.');
   const byAgent = actor.startsWith('ai:');
   sweepCommands();
   const ofOwner = project.sim?.enabled ? null : commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.forOwner);
@@ -543,7 +544,7 @@ export function registerTelemetry(route) {
       const c = p.channels.find((x) => x.key === ctx.body.channel && x.kind === 'actuator');
       if (!c || !guard.isSafe(p, c, Number(ctx.body.value))) throw new HttpError(429, 'rate_limited', 'Too many requests.');
     }
-    return queueCommand(p, S.plain(ctx.body.channel), ctx.body.value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source, overDay: ctx.body.overDay === true });
+    return queueCommand(p, S.plain(ctx.body.channel), ctx.body.value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source, overDay: ctx.body.overDay });
   });
 
   route('POST', '/api/projects/:id/nodes', { auth: 'sudo' }, (ctx) => {
