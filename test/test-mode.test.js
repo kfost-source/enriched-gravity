@@ -57,6 +57,8 @@ test('test mode opens signed in, on throwaway simulated data, and says so', asyn
   assert.match(worker, /registration\.unregister\(\)/);
   assert.doesNotMatch(worker, /addEventListener\('fetch'/);
   assert.equal(st.data.shell, 'test-mode', 'never the version of a saved page');
+  assert.equal((await call(tm.port, 'GET', '/api/projects', { headers: { 'X-EG-CSRF': 'of-a-real-hub' } })).status, 401, 'a page left open must start again');
+  assert.equal((await call(tm.port, 'GET', '/api/projects', { headers: { 'X-EG-CSRF': st.data.csrf } })).status, 200);
 
   const { projects } = (await call(tm.port, 'GET', '/api/projects')).data;
   assert.equal(projects.length, 3);

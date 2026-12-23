@@ -262,9 +262,9 @@ test('history is kept for a year and up to 5000 alerts a project, and a locked d
   const other = new DatabaseSync(path.join(dir, 'enriched-gravity.db'));
   db.exec('PRAGMA busy_timeout = 10');
   other.exec('BEGIN IMMEDIATE');
-  const say = console.error;
-  console.error = () => {};
-  try { assert.doesNotThrow(prune); } finally { console.error = say; other.exec('ROLLBACK'); other.close(); db.exec('PRAGMA busy_timeout = 5000'); }
+  const say = process.stderr.write;
+  process.stderr.write = () => true;
+  try { assert.doesNotThrow(prune); } finally { process.stderr.write = say; other.exec('ROLLBACK'); other.close(); db.exec('PRAGMA busy_timeout = 5000'); }
   r.done();
 });
 

@@ -145,6 +145,13 @@ async function relay(hub, req, res) {
   const { cookie, connection, 'transfer-encoding': _te, 'content-length': _cl, ...headers } = req.headers;
   headers.cookie = hub.cookieHeader;
   if (size) headers['content-length'] = String(size);
+  // A page left open since a real hub used this address knows another sign-in. Told that it has ended,
+  // it starts again, and then gets the page with the notice.
+  const csrf = req.headers['x-eg-csrf'];
+  if (req.method === 'GET' && csrf && csrf !== hub.csrf && url.pathname.startsWith('/api/') && url.pathname !== '/api/state') {
+    res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(JSON.stringify({ error: 'unauthenticated' }));
+  }
   // A page saved from a real hub at this address compares versions before it draws anything. This is
   // never its version, so it fetches the app again and gets the page with the notice.
   if (url.pathname === '/api/state' && req.method === 'GET') {

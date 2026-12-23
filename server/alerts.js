@@ -3,6 +3,7 @@
 // each project's own limits. A problem must last a while before it counts, and must be clearly over
 // before it ends, so a value that hovers around a limit does not raise the same alert again and again.
 // This only watches: it never sends a command, and it reaches nobody outside the app.
+import { log } from './log.js';
 import { col, db } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
@@ -102,11 +103,11 @@ function close(row, t, reason) {
 
 /** The last reading saved from live hardware, for sensors not heard from since the hub started. */
 function lastLiveReading(p, channel) {
-  const log = p.sourceLog || []; // [time, simulated], oldest first; before the first, the other source
-  for (let i = log.length; i >= 0; i--) {
-    const sim = i ? log[i - 1][1] : log.length ? !log[0][1] : simulated(p);
+  const turns = p.sourceLog || []; // [time, simulated], oldest first; before the first, the other source
+  for (let i = turns.length; i >= 0; i--) {
+    const sim = i ? turns[i - 1][1] : turns.length ? !turns[0][1] : simulated(p);
     if (sim) continue;
-    const { ts } = q.lastReading.get(p.id, channel, i ? log[i - 1][0] : 0, i < log.length ? log[i][0] : Number.MAX_SAFE_INTEGER);
+    const { ts } = q.lastReading.get(p.id, channel, i ? turns[i - 1][0] : 0, i < turns.length ? turns[i][0] : Number.MAX_SAFE_INTEGER);
     if (ts) return ts;
   }
   return null;
@@ -207,7 +208,7 @@ export function watch() {
       for (const row of open.values()) if (row.project === p.id && row.simulated !== simulated(p)) close(row, t, 'source');
       watchProject(p, w, t, dt, save);
     } catch (e) {
-      console.error('[enriched-gravity] alerts:', e.message);
+      log.error('alerts_failed', 'Alerts could not be worked out for a project.', { error: e });
     }
   }
   for (const [k, row] of open) if (!ids.has(row.project)) open.delete(k); // its rows went with the project
@@ -222,7 +223,7 @@ export function prune() {
       if (over) q.pruneMany.run(id, over.id);
     }
   } catch (e) {
-    console.error('[enriched-gravity] alerts:', e.message); // the next hour tries again
+    log.error('alerts_cleanup_failed', 'Old alerts could not be removed.', { error: e }); // the next hour tries again
   }
 }
 
