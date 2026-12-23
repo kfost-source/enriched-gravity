@@ -398,7 +398,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       onCommand(c) {
         const def = project.channelDefs.find((x) => x.key === c.channel), off = !!def && c.value === offValue(def);
         const text = { sent: 'Delivered to the controller…', acked: 'Applied', superseded: '',
-          expired: off ? 'The controller never confirmed this. Check at the equipment that it is off.' : 'Not confirmed: cancelled, or the controller did not answer within 30 s' }[c.status];
+          expired: off ? 'The controller never confirmed this. Check at the equipment that it is off.' : 'Not confirmed: cancelled, or the controller did not check in or did not carry it out' }[c.status];
         if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired');
       },
       destroy: () => (open = false),

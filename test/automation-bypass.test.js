@@ -828,7 +828,7 @@ test('a controller that keeps the limits is told the real age of an "off", since
   const age = async (limits) => {
     const { commands, serverTime } = (await node.sync({ values: {}, ...(limits !== undefined && { limits }) })).data;
     assert.deepEqual(told(commands), [['refill', 0]]);
-    return Math.round((serverTime - commands[0].issued) / SECOND);
+    return Math.max(0, Math.round((serverTime - commands[0].issued) / SECOND)); // a clock can be a millisecond behind
   };
   assert.deepEqual([await age(0), await age()], [40, 0]);
   await sync({ obey: false }); // still on when the project goes to Simulation

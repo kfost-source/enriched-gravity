@@ -721,6 +721,8 @@ class Controller:
         self.interventions = 0  # how often outputs were switched by this program itself
         self.switched = {}      # channel -> the number of the last one. None: the last one for all outputs
         self.known = 0          # the same, when the hub was last asked for commands
+        self.all_safe = now     # when all outputs were last put in their safe state
+        self.overruled = {}     # channel -> when it alone was
         self.hardware, self.network, self.disk = Helper(), Helper(), Helper()
         self.lost = []          # syncs that never came back
         self.commands = []      # apply_command() calls that have not come back
@@ -738,6 +740,7 @@ class Controller:
         self.others = set()     # outputs of the project that apply_command() does not know
         self.hub, self.hub_text, self.hub_signature = None, "", ""  # the limits set in the hub
         self.distrust = False   # the saved limits were altered or damaged
+        self.taking = False     # a new set is being taken up
         self.broken = -math.inf  # until when nothing may run, because the code that enforces them raised an error
         self.calendar = Calendar()
         self.looked, self.asked, self.saved = now, {}, now
@@ -769,6 +772,7 @@ class Controller:
             raise ValueError("they are for another project")
         if self.hub and data["revision"] <= self.hub.data["revision"]:
             raise ValueError("they are older than the ones in use")
+        self.taking = True  # it is the hub's newest set: from here on, "ignored" would not do
         old, was_safe = self.hub, {channel: self.safe_value(channel) for channel in self.last}
         # The set that begins a stop says what is safe. Until the stop is over, nothing may change that.
         held = (old.safe if old and old.stop else held_safe) if data["stop"] else None
@@ -857,7 +861,7 @@ class Controller:
                 self.calendar.set(reply["day"])
         except Exception as e:
             log(f"[limits] ignored the date from the hub: {why(e)}")
-        old, safe = self.hub, {channel: output.safe for channel, output in self.outputs.items()}
+        self.taking, old, safe = False, self.hub, {channel: output.safe for channel, output in self.outputs.items()}
         try:
             sent = reply.get("limits")
             if not sent:
@@ -865,7 +869,7 @@ class Controller:
             self.accept_limits(sent["set"], sent["signature"])
         except Exception as e:
             log(f"[limits] ignored limits from the hub: {why(e)}")
-            if self.hub is not old:  # it went wrong half way
+            if self.taking:  # it went wrong half way
                 self.hub, self.distrust = old, True
                 for channel, output in self.outputs.items():
                     output.safe = safe[channel]
@@ -969,6 +973,7 @@ class Controller:
 
     def switch_off(self, channel, value, reason):
         self.interventions += 1
+        self.overruled[channel] = time.monotonic()
         self.switched[channel] = self.interventions
         if channel not in self.others:
             log(f"[limits] switching {channel} to its safe value: {reason}")
@@ -1027,7 +1032,7 @@ class Controller:
         self.interventions += 1
         self.switched = {None: self.interventions}
         self.acks = []  # the safe state overrides these commands, so do not report them as done
-        now = time.monotonic()
+        now = self.all_safe = time.monotonic()
         if self.safe_job:
             self.safe_again = True  # it may already be past the output that matters now
         elif self.is_safe or self.safe_next > now:
@@ -1055,6 +1060,7 @@ class Controller:
                 for channel in self.known_outputs():
                     self.note(channel, self.safe_value(channel))
                 self.is_safe, self.safe_failed, self.failures = True, False, 0
+                self.all_safe = now
         elif now >= self.safe_next:
             problem = "it does not answer"
             self.safe_again = True  # it may finish later, but then it proves nothing
@@ -1294,6 +1300,12 @@ class Controller:
                     pass  # nothing may hold up an "off"
                 elif max(self.switched.get(None, 0), self.switched.get(channel, 0)) > known or not self.is_safe:
                     log(f"[node] ignored command for {channel}: it was just put in its safe state")
+                    continue
+                # The hub sends a command again until it is confirmed. One from before a safe state (also the one at the
+                # start) must not undo it: "off" can be the dangerous value, for example for an air pump. Time spent on
+                # the way makes it look older, never newer.
+                elif self.synced - (reply["serverTime"] - cmd["issued"]) / 1000 < max(self.all_safe, self.overruled.get(channel, self.all_safe)):
+                    log(f"[node] ignored command for {channel}: it is from before the output was put in its safe state")
                     continue
                 elif any(job.running for job in self.commands):
                     log(f"[node] ignored command for {channel}: an earlier command still hangs. Restart this program if that lasts.")

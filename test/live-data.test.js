@@ -46,9 +46,9 @@ function setup() {
   const source = (sim) => call('PATCH /api/projects/:id', { id }, { sim });
   const command = (value) => call('POST /api/projects/:id/commands', { id }, { channel: 'valve_open', value, source: sourceName(col.projects.get(id)) });
   /** One signed sync from the simulated controller. Returns the commands it was given. */
-  const sync = (values = {}, whole = false, { acks, from = { node, key } } = {}) => {
+  const sync = (values = {}, whole = false, { acks, limits, from = { node, key } } = {}) => {
     const { node, key } = from;
-    const raw = Buffer.from(JSON.stringify({ values, acks }));
+    const raw = Buffer.from(JSON.stringify({ values, acks, limits }));
     const [ts, nonce] = [String(Date.now()), S.rid(12)];
     const sig = S.hmacHex(key, `v1:${node.id}:${ts}:${nonce}:${S.sha256(raw)}`);
     let reply;
@@ -597,6 +597,19 @@ test('setting the clock of the hub changes nothing about which press came first'
     assert.deepEqual(p.sync(), [70]);
     p.command(0);
     t.mock.timers.reset();
+  }
+});
+
+test('to the controller a waiting command never looks newer than it is, even if the hub slept or its clock was set', (t) => {
+  for (const jump of [-3_600_000, 0, 3_600_000]) { // forward is also what a sleep looks like
+    const p = later(t);
+    p.command(0);
+    p.skip(10_000);
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + jump });
+    const { serverTime, commands: [off] } = p.sync({}, true, { limits: 0 }); // one that keeps limits is told the real age
+    t.mock.timers.reset();
+    assert.ok(Math.abs(serverTime - off.issued - Math.max(10_000, jump)) < 500, `${serverTime - off.issued} ms`);
+    t.mock.restoreAll();
   }
 });
 

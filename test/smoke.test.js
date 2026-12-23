@@ -316,7 +316,10 @@ test('hardware nodes: signed, replay-proof sync with signed command delivery', a
   const run = await python([path.join(root, 'hardware/eg_node.py'), '--env', envFile, '--demo', '--once']);
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /simulating \d+ channels/);
-  assert.match(run.stdout, /valve_open -> 60/);
+  assert.match(run.stdout + run.stderr, /ignored command for valve_open: it is from before/, 'given before this program started');
+  const off = (await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 0 })).data;
+  assert.match((await python([path.join(root, 'hardware/eg_node.py'), '--env', envFile, '--demo', '--once'])).stdout, /valve_open -> 0/, '"off" always counts');
+  await sync({ values: {}, acks: [off.id] }); // with --once, the client itself never gets to confirm it
   const bad = await python([path.join(root, 'hardware/eg_node.py'), '--demo', '--once'], { env: { ...process.env, EG_URL: ORIGIN, EG_NODE_ID: id, EG_NODE_KEY: 'not-the-key' } });
   assert.equal(bad.status, 1, 'a wrong key is refused');
 
@@ -338,7 +341,7 @@ sys.exit(eg_node.main())
   const sensor = await faulty('sensor');
   assert.match(sensor.stderr, /sensor fault: water_temp: OSError: simulated fault/);
   assert.equal((await owner.call('GET', `/api/projects/${projectId}`)).data.project.values.tank_level.v, 33, 'the working sensor still arrives');
-  await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 50, source: 'live hardware' });
+  await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 0 });
   const valve = await faulty('valve');
   assert.match(valve.stderr, /command failed: OSError: simulated fault/);
   assert.deepEqual([sensor, valve].map((r) => [r.status, r.stdout.match(/^safe/gm).length]), [[1, 3], [1, 3]], 'safe on start, on the fault and on stop');
