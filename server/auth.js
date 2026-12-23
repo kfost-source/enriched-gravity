@@ -136,10 +136,13 @@ function createSession(ctx, device) {
  * own; anything else counts for its address. Null: not counted here.
  */
 export function allowanceOf(ctx) {
-  const s = ctx.cookies[cfg.cookie.session] && col.sessions.get(S.sha256(ctx.cookies[cfg.cookie.session]));
+  // Pages elsewhere on this host or domain can make the browser send the cookies, too. Those are refused, and not at the owner's expense.
+  const site = ctx.req.headers['sec-fetch-site'];
+  const own = !site || site === 'same-origin' || site === 'none';
+  const s = own && ctx.cookies[cfg.cookie.session] && col.sessions.get(S.sha256(ctx.cookies[cfg.cookie.session]));
   if (s) return `session:${s.id}`;
-  const d = deviceFromCookie(ctx);
-  if (d?.status === 'trusted') return `device:${d.id}`;
+  const d = own && deviceFromCookie(ctx);
+  if (d && d.status === 'trusted') return `device:${d.id}`;
   const path = ctx.url.pathname;
   // A controller is limited once its signature is checked. Refusing a wrong one, or saying that the
   // hub is well, costs about as much as sending a file of the app, which is not limited either.

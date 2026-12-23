@@ -34,8 +34,9 @@ function limitText(ch) {
 
 /**
  * @param ch       channel definition
- * @param to       { press, command }: press() is taken at the moment of the click, and
- *                 command(key, value, press) => Promise<{status, elsewhere}> sends it (actuators only)
+ * @param to       { press, command, losses }: press() is taken at the moment of the click, and
+ *                 command(key, value, press) => Promise<{status, elsewhere}> sends it (actuators only);
+ *                 losses() is how often the connection was lost, so that a press never waits across that
  * @param onOpen   opens the full chart (number sensors only)
  * @param saved    the value is a saved copy, so it is old however recent it looks
  */
@@ -44,7 +45,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
   const state = h('div.state');
   const dot = h('span.dot', { role: 'img', 'aria-label': 'No reading yet', style: { color: 'var(--faint)' } });
   const card = h('div.card.flat.widget.stale', { 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label), dot));
-  let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, target = null, unsure = false, losses = 0, pendingUntil = 0;
+  let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, target = null, unsure = false, pendingUntil = 0;
 
   if (ch.kind === 'sensor') {
     if (ch.widget === 'gauge' && ch.type === 'number') {
@@ -64,7 +65,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
     // the newest press waits, with its own time. "Off" never waits.
     let newest = 0, onItsWay = Promise.resolve();
     const send = async (value) => {
-      const press = to.press(), turn = ++newest, before = losses;
+      const press = to.press(), turn = ++newest, before = to.losses();
       if (value !== safeValue(ch)) {
         if (press.pressed === undefined) {
           state.textContent = 'Not sent: still connecting to the hub. Try again in a moment.';
@@ -73,7 +74,11 @@ export function createWidget(ch, to, onOpen, saved = false) {
         state.textContent = 'Sending…';
         pendingUntil = Date.now() + 12_000;
         await onItsWay;
-        if (turn !== newest || losses !== before) return; // a newer press replaced it, or the connection was lost
+        if (turn !== newest) return; // a newer press replaced it
+        if (to.losses() !== before) {
+          state.textContent = 'Not sent: the connection to the hub was lost.';
+          return putBack();
+        }
       }
       const sent = deliver(value, press, turn);
       onItsWay = Promise.all([onItsWay, sent]);
@@ -165,7 +170,6 @@ export function createWidget(ch, to, onOpen, saved = false) {
     lock(on) {
       if (!control || control.disabled === on) return;
       control.disabled = on;
-      if (on) losses++;
       if (on && apply) {
         apply.disabled = true;
         target.textContent = '';

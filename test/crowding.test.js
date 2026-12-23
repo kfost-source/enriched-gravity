@@ -216,3 +216,12 @@ test('one sign-in has a limit too', async (t) => {
   for (let i = 0; i < 25; i++) seen.push(...(await Promise.all(Array.from({ length: 25 }, () => owner.call('GET', '/api/session')))).map((r) => r.status));
   assert.equal(seen.at(-1), 429);
 });
+
+test('a page elsewhere on the same host cannot use up the allowance of the owner', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const status = async (site) => (await hub.request('GET', '/api/state', { headers: { Cookie: owner.cookie, 'Sec-Fetch-Site': site } })).status;
+  const seen = [];
+  for (let i = 0; i < 610; i++) seen.push(await status('same-site'));
+  assert.deepEqual([seen[0], seen.at(-1)], [403, 429]);
+  assert.equal(await status('same-origin'), 200);
+});

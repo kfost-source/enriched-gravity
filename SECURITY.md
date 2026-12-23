@@ -140,7 +140,8 @@ Strict-Transport-Security: max-age=63072000; includeSubDomains      (over HTTPS)
 - Requests are limited per sign-in or trusted browser for the owner, and per address for everybody
   else, with agents counted apart. So neither an agent nor a stranger can use up the allowance you need
   to switch something off, even from the same address. Only a browser that is not trusted yet shares it.
-  Controllers are limited one by one, after their signature is checked. The health check is not limited.
+  Accepted requests from controllers are limited one by one. App files, the health check and refused
+  controller requests are not limited: they cost little.
 - Further rate limits apply per address and per action (sign-in, step-up, approval codes, tokens,
   agent calls, commands, node sync).
 
@@ -287,6 +288,7 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   are checked again on delivery: a lowered limit, or AI control switched off, cancels them.
   A browser can also send when a button was pressed, in hub time. The 30 seconds then count from
   the press, and one that arrives later is refused, so a slow network cannot act on it late.
+  A setting that still waits for an earlier one is dropped when the page loses its connection.
   Switching an output off is accepted however late it is, and nothing pressed earlier can undo it.
   It is sent again until the controller confirms it, and no agent can replace it before that.
   Only a restart of the hub in between loses it, so check the reading of the output after one.
