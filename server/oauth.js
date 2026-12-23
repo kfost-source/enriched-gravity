@@ -89,7 +89,7 @@ function validRedirect(u) {
 }
 
 function checkRequest(q) {
-  const client = col.oauthClients.get(String(q.client_id || ''));
+  const client = col.oauthClients.get(S.plain(q.client_id));
   if (!client) throw new HttpError(400, 'unknown_client', 'This app is not registered here. In Enriched Gravity, open AI connection, press the Connect button for your AI, then connect again from there.');
   // Registering is not enough: anything not connected right now needs an open window for its
   // service, whether it is new, was revoked or ran out. (Ended registrations are kept because
@@ -99,7 +99,7 @@ function checkRequest(q) {
   }
   if (!client.redirectUris.includes(q.redirect_uri)) throw new HttpError(400, 'bad_redirect', 'The return address does not match the one this app registered.');
   if (q.response_type !== 'code') throw new HttpError(400, 'unsupported_response_type');
-  if (q.code_challenge_method !== 'S256' || !/^[A-Za-z0-9_-]{43,128}$/.test(String(q.code_challenge || ''))) {
+  if (q.code_challenge_method !== 'S256' || !/^[A-Za-z0-9_-]{43,128}$/.test(S.plain(q.code_challenge))) {
     throw new HttpError(400, 'pkce_required', 'This app did not send a valid PKCE challenge.');
   }
   if (!forThisHub(q.resource)) throw new HttpError(400, 'invalid_target', 'This app asked for access to a different address, not this hub.');
@@ -256,12 +256,12 @@ export function registerOAuth(route) {
     const b = ctx.body;
     const headers = { __headers: { Pragma: 'no-cache' } };
     if (b.grant_type === 'authorization_code') {
-      const key = S.sha256(String(b.code || ''));
+      const key = S.sha256(S.plain(b.code));
       const g = codes.get(key);
       codes.delete(key); // single use, whatever happens next
       if (!g || g.exp < now()) return tokenError('invalid_grant', 'The authorization code is invalid or has expired.');
       if (g.clientId !== b.client_id || g.redirectUri !== b.redirect_uri) return tokenError('invalid_grant', 'client_id or redirect_uri does not match.');
-      const verifier = String(b.code_verifier || '');
+      const verifier = S.plain(b.code_verifier);
       if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || !S.safeEqual(crypto.createHash('sha256').update(verifier).digest('base64url'), g.challenge)) {
         return tokenError('invalid_grant', 'PKCE verification failed.');
       }
@@ -279,7 +279,7 @@ export function registerOAuth(route) {
       return { ...headers, ...pair };
     }
     if (b.grant_type === 'refresh_token') {
-      const sent = String(b.refresh_token || '');
+      const sent = S.plain(b.refresh_token);
       const h = S.sha256(sent);
       const family = familyOf(sent) && S.sha256(familyOf(sent));
       const reused = col.tokens.find((x) => x.kind === 'oauth' && x.refreshHash !== h && ((family && x.familyHash === family) || x.prevRefreshHash === h || x.spentRefreshHashes?.includes(h)));

@@ -322,7 +322,7 @@ export function registerTelemetry(route) {
 
   route('POST', '/api/projects/:id/commands', { auth: 'session' }, (ctx) => {
     const p = projectOf(ctx);
-    return queueCommand(p, String(ctx.body.channel || ''), ctx.body.value, 'owner', ctx.ip);
+    return queueCommand(p, S.plain(ctx.body.channel), ctx.body.value, 'owner', ctx.ip);
   });
 
   route('POST', '/api/projects/:id/nodes', { auth: 'sudo' }, (ctx) => {

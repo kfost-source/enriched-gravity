@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Worker } from 'node:worker_threads';
+import { confirmPassword } from './auth.js';
 import { cfg, masterKey, masterKeyIsFixed } from './config.js';
 import { audit } from './store.js';
 import * as S from './security.js';
@@ -100,9 +101,10 @@ export function registerBackups(route) {
     return { backups: list(), job, ready: ready && { created: ready.created, username: ready.username, photos: ready.photos } };
   });
 
-  route('POST', '/api/backups', { auth: 'sudo' }, (ctx) => {
+  route('POST', '/api/backups', { auth: 'sudo' }, async (ctx) => {
     const problem = passphraseProblem(ctx.body.passphrase);
     if (problem) throw new HttpError(400, 'weak_passphrase', problem);
+    await confirmPassword(ctx, ctx.body.password);
     const pass = passphrase(ctx);
     fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
     const id = newId();
@@ -113,10 +115,19 @@ export function registerBackups(route) {
     return { __status: 202, job };
   });
 
-  // The page asks this first, so that the question for a fresh code comes before the download.
-  route('GET', '/api/backups/:id', { auth: 'sudo' }, (ctx) => ({ backup: known(ctx) }));
+  // A download is an ordinary link, which cannot carry a password. So the password comes first, and
+  // allows this sign-in to fetch this one backup for a few minutes.
+  const mayFetch = new Map(); // `${session} ${backup}` -> until
+  route('POST', '/api/backups/:id/download', { auth: 'sudo' }, async (ctx) => {
+    const b = known(ctx);
+    await confirmPassword(ctx, ctx.body.password);
+    for (const [k, until] of mayFetch) if (until < S.now()) mayFetch.delete(k);
+    mayFetch.set(`${ctx.session.id} ${b.id}`, S.now() + 5 * 60_000);
+    return { backup: b };
+  });
   route('GET', '/api/backups/:id/file', { auth: 'sudo' }, async (ctx) => {
     const b = known(ctx);
+    if (!(mayFetch.get(`${ctx.session.id} ${b.id}`) > S.now())) throw new HttpError(403, 'password_required', 'Press Download on the Security page and enter your password first.');
     audit('owner', 'backup_downloaded', b.name, ctx.ip);
     ctx.res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': b.bytes, 'Content-Disposition': `attachment; filename="${b.name}"`, 'Cache-Control': 'no-store' });
     await pipeline(fs.createReadStream(fileOf(b.id)), ctx.res);
@@ -164,7 +175,7 @@ export function registerBackups(route) {
     const pass = passphrase(ctx);
     let file;
     if (ctx.body.backup !== undefined) {
-      const b = info(String(ctx.body.backup));
+      const b = info(S.plain(ctx.body.backup));
       if (!b) throw new HttpError(404, 'not_found', 'That backup is not there any more.');
       file = fileOf(b.id);
     } else {

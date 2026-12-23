@@ -381,10 +381,16 @@ test('from the app: back up, change everything, restore the downloaded file, and
   const { hub, owner, url, photo } = s;
   const original = fs.readFileSync(path.join(hub.dataDir, `photos/${photo.id}.jpg`));
 
-  assert.equal((await owner.call('POST', '/api/backups', { passphrase: 'short' })).status, 400);
-  assert.equal((await owner.call('POST', '/api/backups', { passphrase: PASS })).status, 202);
+  assert.equal((await owner.call('POST', '/api/backups', { passphrase: 'short', password: PASSWORD })).status, 400);
+  for (const password of [undefined, 'not the password', { toString: 1 }]) assert.equal((await owner.call('POST', '/api/backups', { passphrase: PASS, password })).data.error, 'bad_password', 'a fresh code alone is not enough');
+  assert.equal((await owner.call('POST', '/api/backups', { passphrase: PASS, password: PASSWORD })).status, 202);
   const { backups: [backup], job: { error } } = await job(owner);
   assert.equal(error, undefined);
+  const link = `/api/backups/${backup.id}/file`, allow = (password) => owner.call('POST', `/api/backups/${backup.id}/download`, { password });
+  assert.equal((await owner.call('GET', link)).data.error, 'password_required');
+  assert.equal((await allow('not the password')).status, 400);
+  assert.equal((await owner.call('GET', link)).status, 403);
+  assert.equal((await allow(PASSWORD)).status, 200);
   const file = await new Promise((resolve, reject) => {
     // Bytes, not text: the usual helper reads answers as UTF-8.
     fetch(`${hub.origin}/api/backups/${backup.id}/file`, { headers: { Cookie: owner.cookie } }).then(async (r) => resolve([r, Buffer.from(await r.arrayBuffer())]), reject);
@@ -396,6 +402,7 @@ test('from the app: back up, change everything, restore the downloaded file, and
   // The owner signs in again, which gives the browser a new cookie.
   assert.equal((await owner.signIn(await hub.code())).data.status, 'ok');
   await owner.refresh();
+  assert.equal((await owner.call('GET', link)).status, 403, 'the password counts for one sign-in');
 
   // Everything goes, including the backup on the hub itself.
   assert.equal((await owner.call('DELETE', url)).status, 200);
@@ -432,7 +439,7 @@ test('from the app: back up, change everything, restore the downloaded file, and
 
 test('from the app: a prepared restore can be cancelled, and is forgotten after an hour', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
-  await owner.call('POST', '/api/backups', { passphrase: PASS });
+  await owner.call('POST', '/api/backups', { passphrase: PASS, password: PASSWORD });
   const { backups: [{ id }] } = await job(owner);
   assert.equal((await owner.call('POST', '/api/restore', { passphrase: PASS, backup: id })).status, 202);
   assert.ok((await job(owner)).ready);
@@ -543,7 +550,7 @@ test('the command line changes nothing without a yes, whatever happens at the qu
 test('a hub whose master key comes from EG_MASTER_KEY can be backed up and restored', async (t) => {
   const EG_MASTER_KEY = crypto.randomBytes(32).toString('hex');
   const { hub, owner } = await Hub.claimed(t, { EG_MASTER_KEY });
-  await owner.call('POST', '/api/backups', { passphrase: PASS });
+  await owner.call('POST', '/api/backups', { passphrase: PASS, password: PASSWORD });
   const { backups: [{ id, name }], job: { error } } = await job(owner);
   assert.equal(error, undefined);
   await owner.call('POST', '/api/restore', { passphrase: PASS, backup: id });
