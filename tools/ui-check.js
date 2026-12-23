@@ -18,6 +18,7 @@ import { accessChecks } from './lib/access-check.js';
 import { offlineChecks } from './lib/offline-check.js';
 import { alertChecks } from './lib/alerts-check.js';
 import { fullChartChecks } from './lib/chart-check.js';
+import { wordsChecks } from './lib/words-check.js';
 import { twinChecks } from './lib/twin-check.js';
 
 const { values: opt } = parseArgs({ options: { shots: { type: 'string' }, failed: { type: 'string' }, axe: { type: 'string' } } });
@@ -255,7 +256,7 @@ try {
       const out = { line: box.querySelector('.line').getAttribute('d') || '', text: box.innerText, icon: box.querySelector('.blank svg')?.getBoundingClientRect().width || 0 }; c.destroy(); box.remove(); return out; })()`);
     await check('charts cope with one reading, slow readings and none', async () => {
       const one = await draw('(n) => [[n - 60000, 6]]');
-      assert.match(one.line, /^M[\d.]+ [\d.]+h0\.01$/);
+      assert.match(one.line, /^M[\d.]+ [\d.]+m-2 0a2 2 [^M]+$/);
       const slow = await draw('(n) => Array.from({ length: 15 }, (_, i) => [n - (15 - i) * 180000, 6 + i / 10])');
       assert.equal(slow.line.split('L').length, 15, 'readings three minutes apart are joined');
       const old = await draw('(n) => [[n - 7200000, 5], [n - 7100000, 7]]');
@@ -290,7 +291,7 @@ try {
   await accessChecks({ fx, hub, screens: SCREENS, check, axe: opt.axe });
 
   // Each has its own hub, and all spend most of their time waiting.
-  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots)]);
+  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots), wordsChecks(fx, check, opt.shots)]);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);

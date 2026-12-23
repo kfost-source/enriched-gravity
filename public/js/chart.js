@@ -57,11 +57,11 @@ function domain(points, ch, also) {
   return [lo - pad, hi + pad];
 }
 
-function shapes(pieces, x, y, floor) {
+function shapes(pieces, x, y, floor, alone = 'h0.01') {
   let line = '', area = '';
   for (const piece of pieces) {
     const pts = piece.map(([t, v]) => `${x(t).toFixed(1)} ${y(v).toFixed(1)}`);
-    line += `M${pts.join('L')}${pts.length > 1 ? '' : 'h0.01'}`; // a lone reading shows as a dot
+    line += `M${pts.join('L')}${pts.length > 1 ? '' : alone}`; // a lone reading shows as a dot
     if (pts.length > 1) area += `M${x(piece[0][0]).toFixed(1)} ${floor}L${pts.join('L')}L${x(piece.at(-1)[0]).toFixed(1)} ${floor}Z`;
   }
   return [line, area];
@@ -137,10 +137,11 @@ function average(list) {
  * A point is [time, value], or [time, average, lowest, highest, milliseconds covered] from the long-term history.
  * @param ranges  [[minutes, name], ...]; the first is shown unless `start` says otherwise
  * @param summary use the long-term history (hours and days) in place of single readings
+ * @param fit     open on the time that has readings, if that is less than a tenth of the period
  * @param onRange called with the minutes of a newly chosen range
  * @param units   'metric' or 'imperial', for the log entries
  */
-export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][0], summary = false, units, onRange } = {}) {
+export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][0], summary = false, fit = false, units, onRange } = {}) {
   // An on/off channel is summed up as the share of time it was on.
   const share = summary && ch.type === 'boolean';
   if (share) ch = { ...ch, type: 'number', unit: '% of the time', min: 0, max: 100, precision: 1, warnLow: undefined, warnHigh: undefined };
@@ -150,6 +151,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   let win = null; // the window while zoomed in, or null for the whole period
   let extra = { marks: [], more: false, targets: [] }, newest = extra; // newest: what was found for the whole period
   let batch = null, clusters = [], failed = false, loading = false;
+  let untouched = fit; // nobody has chosen a period yet
   let stale = true, here = [0, 0]; // stale: the tables show another period than the chart
 
   const grid = s('g'), line = s('path', { class: 'line' }), area = s('path', { class: 'area' }), spread = s('path', { class: 'spread' });
@@ -176,7 +178,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   const [back, on, out, closer] = [button('back', 'Earlier', step(-1)), button('arrow', 'Later', step(1)), button('minus', 'Zoom out', (w, all) => zoomBy(w, all, 2, least)), button('plus', 'Zoom in', (w, all) => zoomBy(w, all, 0.5, least, focus ?? undefined))];
   const full = h('button.btn.sm', { type: 'button', on: { click: act(() => null) } }, 'Full view');
   const where = h('span.small.muted', { role: 'status' });
-  const el = h('div', h('div.row.wrap.between', segmented(ranges.map(([m, l]) => [String(m), l]), String(start), (v) => { minutes = Number(v); onRange?.(minutes); open(); }), h('div.row.chart-tools', { role: 'group', 'aria-label': 'Zoom' }, back, on, out, closer, full)),
+  const el = h('div', h('div.row.wrap.between', segmented(ranges.map(([m, l]) => [String(m), l]), String(start), (v) => { minutes = Number(v); untouched = false; onRange?.(minutes); open(); }), h('div.row.chart-tools', { role: 'group', 'aria-label': 'Zoom' }, back, on, out, closer, full)),
     h('div.chart-where', where), plot, key, h('dl.chart-stats', { class: `n${stats.length}` }, stats.map((x) => x.el)), table, log);
 
   const noFigures = () => { for (const x of Object.values(st)) x.dd.textContent = '–'; st.now.dt.textContent = 'Now'; };
@@ -220,12 +222,21 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
       whole = got;
       state = 'ready';
       stale = true;
+      if (untouched) showReadings();
+      untouched = false;
       redraw();
     } catch (e) {
       if (!alive || mine !== load) return;
       state = 'error';
       show(errorState(e, open));
     }
+  }
+  /** A few hours in the corner of a month look like an empty chart. */
+  function showReadings() {
+    const end = hubNow(), first = whole.series.points.find((q) => q[0] >= end - minutes * MIN)?.[0];
+    if (first === undefined || end - first > (minutes * MIN) / 10) return;
+    win = [end - Math.max(least, (end - first) * 1.1), end];
+    settle();
   }
   /** Marks and targets are an extra: without them the chart still shows its readings. */
   async function loadExtra(from, to, part) {
@@ -339,7 +350,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     }
     band.classList.toggle('hidden', !aim);
     edges.classList.toggle('hidden', !aim);
-    const pieces = set.series.pieces(from, to), [l, a] = shapes(pieces, x, y, B);
+    const pieces = set.series.pieces(from, to), [l, a] = shapes(pieces, x, y, B, 'm-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0');
     line.setAttribute('d', l);
     area.setAttribute('d', aim || summary ? '' : a);
     spread.setAttribute('d', summary && !share ? pieces.filter((p) => p.length > 1).map((p) => `M${p.map((q) => `${x(q[0]).toFixed(1)} ${y(q[3]).toFixed(1)}`).join('L')}L${[...p].reverse().map((q) => `${x(q[0]).toFixed(1)} ${y(q[2]).toFixed(1)}`).join('L')}Z`).join('') : '');
