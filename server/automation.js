@@ -12,6 +12,7 @@ import { uptime } from './clock.js';
 import { EMPTY, Refused, channelPrint, checkSaved, designConflict, loosened, otherSafe, validateAutomation } from './automation-format.js';
 
 const now = S.now;
+const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const MANUAL_MS = 30 * 60_000;
 const RESEND_MS = 10_000;
 const LOG_ROWS = 500;
@@ -809,7 +810,7 @@ export function registerAutomation(route) {
     if (a.enabled && !whyNot(project, a) && onlyLess(a.doc, doc)) next.enabled = next.previewed = print(project, doc);
     else if (a.enabled) Object.assign(next, { enabled: null, offReason: 'It was changed. Preview it again, then switch it on.' });
     change(a, next, () => {
-      audit('owner', 'automation_changed', `${project.name}: ${doc.programs.length} schedules and rules, limits for ${Object.keys(doc.limits).length} outputs${weaker.length ? `, weaker limits for ${weaker.join(', ')}` : ''}`, ctx.ip);
+      audit('owner', 'automation_changed', `${project.name}: ${counted(doc.programs.length, 'schedule or rule', 'schedules and rules')}, limits for ${counted(Object.keys(doc.limits).length, 'output', 'outputs')}${weaker.length ? `, weaker limits for ${weaker.join(', ')}` : ''}`, ctx.ip);
       if (a.enabled === null && next.offReason) audit('owner', 'automation_off', `${project.name}: ${next.offReason}`, ctx.ip);
     });
     a.state.locks = {}; // numbered by place in the list, so they start over

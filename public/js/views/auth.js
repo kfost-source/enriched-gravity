@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Signed-out screens: first-run setup, sign in, and waiting for device approval.
-import { h, s, clear, icon, field, copyText } from '../dom.js';
+import { h, s, clear, icon, field, copyText, dateTime } from '../dom.js';
 import { api } from '../api.js';
 import { TAGLINE } from '../catalog.js';
 import { qrMatrix, qrPath } from '../qr.js';
+import { chosenRestore } from '../restored.js';
 
 /** The enrolment link as a scannable code. Drawn locally: nothing is fetched and nothing leaves the page. */
 function qrFigure(text) {
@@ -58,6 +59,7 @@ function setupPanel(done) {
     const btn = h('button.btn.primary.block', { type: 'submit' }, 'Continue');
     clear(panel).append(h('span.eyebrow', 'First-run setup · 1 of 3'), h('h2.mt', 'Claim this instance'), steps(1),
       h('form.col.gap-lg', { on: { submit: run(btn, async () => {
+        if (pw.value.length < 12) throw new Error('Use at least 12 characters for the password.');
         if (pw.value !== pw2.value) throw new Error('The two passwords do not match.');
         setupToken = token.value.trim();
         const r = await api.post('/api/setup/begin', { setupToken, username: user.value.trim(), password: pw.value });
@@ -139,6 +141,13 @@ function pendingPanel(info, done) {
     h('p.hint', 'No trusted device at hand? Reload and sign in with a recovery code instead of the authenticator code: that approves this device directly.'));
 }
 
+/** Whoever restores a backup comes here next, and the sign-in may be an older one. */
+function restoring() {
+  const created = chosenRestore();
+  return created && h('div.notice.mt', { role: 'status' }, icon('refresh'), h('div', h('b', `You chose to go back to ${dateTime(created)}.`),
+    h('div.small.muted', 'Once the hub has restarted, sign in with the password and the authenticator from that time. A browser that the backup does not know needs a recovery code from that time instead of the authenticator code.')));
+}
+
 function loginPanel(done) {
   const panel = h('div');
   const err = h('p.error', { role: 'alert' });
@@ -161,7 +170,7 @@ function loginPanel(done) {
     }
     btn.disabled = false;
   };
-  panel.append(h('span.eyebrow', 'Private instance'), h('h2.mt', 'Sign in'),
+  panel.append(h('span.eyebrow', 'Private instance'), h('h2.mt', 'Sign in'), restoring(),
     h('form.col.gap-lg.mt-lg', { on: { submit } },
       field('Username', user), field('Password', pw), field('Authenticator code', code), field('Device name (optional)', name), err, btn),
     h('p.hint.mt', 'Only the owner of this instance can sign in, and only from devices the owner has approved.'));

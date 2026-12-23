@@ -86,7 +86,7 @@ export function homeView(main, projects) {
   }
 
   main.append(
-    h('header.page-head', h('div', h('span.crumb', `Welcome back, ${session.state.username}`), h('h1', 'Overview'), h('p', TAGLINE)),
+    h('header.page-head', h('div', h('span.crumb', `Signed in as ${session.state.username}`), h('h1', 'Overview'), h('p', TAGLINE)),
       h('a.btn.primary', { href: '#/new' }, icon('plus', 16), 'New project')),
     h('section.stats', Object.values(st).map((x) => x.el)),
     h('h2.mt-lg', 'Projects'),

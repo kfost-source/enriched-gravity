@@ -89,7 +89,7 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude or ChatGPT in a few steps, with per-connection permissions and one-click revoke. |
-| **Security** | Posture summary, trusted-device list, active sign-ins, credentials and the audit trail. |
+| **Security** | How the hub is protected, trusted-device list, active sign-ins, credentials and the audit trail. |
 | **Settings** | Dark or light colors, and the menu: open on the left, icons only, or tabs along the top like in a web browser. The name in the menu can be hidden. |
 
 It works on a phone as well as a desktop. Point at anything in the menus, or hold it with a finger, to read what it is for.
@@ -201,7 +201,7 @@ pasted back as JSON on the same tab and goes through the same validation.
 Controllers never accept inbound connections. A node makes one signed HTTPS request every few
 seconds, carrying readings up and bringing commands back.
 
-1. **Hardware** tab → **Add node**. The key is shown once: save it as `node.env` on the controller.
+1. **Hardware** tab → **Add controller**. The key is shown once: save it as `node.env` on the controller.
 2. Test the link with simulated readings for your project's channels:
 
    ```bash

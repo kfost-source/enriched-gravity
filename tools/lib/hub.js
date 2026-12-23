@@ -116,7 +116,7 @@ export class Hub {
       if (v) this.cookies[k] = v;
     }
     const data = JSON.parse(text);
-    if (res.statusCode !== 200) throw new Error(`${method} ${url}: ${res.statusCode} ${data.message || data.error}`);
+    if (res.statusCode >= 300) throw new Error(`${method} ${url}: ${res.statusCode} ${data.message || data.error}`);
     return data;
   }
   get cookieHeader() {
@@ -126,7 +126,8 @@ export class Hub {
   /** Create the owner and return the signed-in state. */
   async claim() {
     const setupToken = fs.readFileSync(path.join(this.dataDir, 'setup-token.txt'), 'utf8').trim();
-    const r = await this.call('POST', '/api/setup/begin', { setupToken, username: OWNER, password: crypto.randomBytes(18).toString('base64url') });
+    this.password = crypto.randomBytes(18).toString('base64url');
+    const r = await this.call('POST', '/api/setup/begin', { setupToken, username: OWNER, password: this.password });
     this.secret = r.totpSecret;
     await this.call('POST', '/api/setup/complete', { setupToken, code: totp(this.secret), deviceName: 'This computer' });
     this.confirmed = Date.now();
@@ -153,6 +154,9 @@ export class Hub {
       return JSON.parse(text);
     };
   }
+
+  /** What the owner's authenticator app shows now. */
+  code() { return totp(this.secret); }
 
   /** Answer the hub's "confirm it is you" check with a real authenticator code. */
   async confirm() {
