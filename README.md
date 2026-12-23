@@ -314,6 +314,8 @@ If you have used the hub before, stop it and add `--data data` to take a copy of
   shown. It is kept in a folder `database-set-aside-…` inside the data folder. Delete such folders yourself when you no longer need them.
   Your password and authenticator are the ones from before the update. Browsers that you trust now stay trusted, and AI agents have to be connected again.
   An emergency stop stays on, and schedules and rules are off until you switch them on again.
+- **If an update does not work**, everything goes on as before it. But an emergency stop that you pressed while it was tried stays on, and schedules and rules
+  that were off by then stay off. If that cannot be read any more, the emergency stop is on in every project with outputs, and the installer and the log say so.
 - **Room on the disk.** An update and going back need twice the size of the database, and 100 MB more. They do not begin without it.
 - **If an update is interrupted**, for example by a power cut, the computer finishes or undoes it when the hub starts again. `status` tells you which version runs.
 - For backups and restores on the command line, name the data folder: `EG_DATA_DIR=/var/lib/enriched-gravity`, with administrator rights.

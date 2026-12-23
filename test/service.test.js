@@ -973,6 +973,79 @@ test('going back keeps an emergency stop, and leaves schedules and rules off', a
   ]);
 });
 
+const TABLE = MIGRATIONS.find((m) => m.name === 'schedules, rules and limits');
+const STATE = '{"outs":{},"parked":{},"real":{},"manual":{},"rules":{},"sensors":{},"locks":{},"held":{}}';
+/** Version one runs with schedules on. While the next version is tried, `during` happens, and then it fails. */
+async function failedUpdate(t, during, { crashAt } = {}) {
+  const s = await setUp(t);
+  s.add('one', { schema: 1, after: 'db.exec("CREATE TABLE IF NOT EXISTS docs (col TEXT, id TEXT, data TEXT)");' });
+  s.state({ current: null, change: { id: 'c1', from: null, to: 'one' } });
+  await s.runUntil(/version one works/);
+  const sql = (fn) => {
+    const d = new DatabaseSync(s.at('data', DB));
+    try {
+      return fn(d);
+    } finally {
+      d.close();
+    }
+  };
+  sql((d) => {
+    TABLE.up(d);
+    const pump = { key: 'pump', kind: 'actuator', type: 'boolean', min: 0, max: 1 };
+    for (const [id, channels] of [['p', [pump]], ['q', [pump]], ['fresh', [pump]], ['watch', []]]) {
+      d.prepare("INSERT INTO docs VALUES ('projects', ?, ?)").run(id, JSON.stringify({ id, sim: { enabled: true }, channels }));
+      if (id !== 'fresh') d.prepare("INSERT INTO automation VALUES (?, ?, ?, 'on', NULL, 0, 'seen', 'print', 3)").run(id, '{"version":1,"timeZone":"UTC","sensors":{},"limits":{},"programs":[]}', STATE);
+    }
+  });
+  s.add('bad', { schema: 2, after: `${during}\nprocess.kill(process.pid, 'SIGKILL');` });
+  s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'bad' } });
+  const finished = await s.runUntil(/database from before is back/, { crashAt });
+  if (crashAt && !finished) await s.runUntil(() => s.report().done?.id === 'c2');
+  const rows = Object.fromEntries(sql((d) => d.prepare('SELECT project, stop, enabled, off_reason, set_print, revision FROM automation').all()).map(({ project, ...r }) => [project, r]));
+  return { s, rows, finished, log: finished };
+}
+const press = (id) => `db.prepare("INSERT OR REPLACE INTO automation VALUES (?, '{}', '${STATE.replaceAll('"', '\\"')}', NULL, 'pressed', 1, NULL, 'x', 9)").run('${id}');`;
+
+test('an emergency stop pressed while an update is tried stays on when the update is undone', async (t) => {
+  const { s, rows } = await failedUpdate(t, `${press('p')} ${press('fresh')} db.exec("UPDATE automation SET enabled = NULL WHERE project = 'watch'");`);
+  assert.equal(s.notes().schema, 1);
+  assert.deepEqual([rows.p.stop, rows.p.enabled, rows.p.revision], [1, null, 9]);
+  assert.equal(rows.fresh.stop, 1, 'also where nothing was saved about automation before');
+  assert.deepEqual([rows.watch.stop, rows.watch.enabled], [0, null], 'what was switched off stays off');
+  assert.deepEqual({ ...rows.q }, { stop: 0, enabled: 'on', off_reason: null, set_print: 'print', revision: 3 }, 'the rest goes on as before');
+  assert.equal(s.report().news, undefined);
+  assert.doesNotMatch(s.report().done.reason.join(), /emergency/);
+});
+
+test('without a stop, an update that is undone changes nothing', async (t) => {
+  const { rows } = await failedUpdate(t, '');
+  assert.deepEqual(Object.values(rows).map((r) => [r.stop, r.enabled, r.revision]), [[0, 'on', 3], [0, 'on', 3], [0, 'on', 3]]);
+});
+
+test('if the tried database cannot be read, every project with outputs is stopped, and the owner is told', async (t) => {
+  const broken = {
+    damaged: "db.close(); fs.writeFileSync(path.join(data, 'enriched-gravity.db'), 'x'.repeat(9000));",
+    empty: "db.close(); fs.writeFileSync(path.join(data, 'enriched-gravity.db'), '');",
+    missing: "db.close(); fs.rmSync(path.join(data, 'enriched-gravity.db'));",
+    'another form': 'db.exec("ALTER TABLE automation RENAME COLUMN stop TO halted");',
+  };
+  for (const [name, during] of Object.entries(broken)) {
+    const { s, rows, log } = await failedUpdate(t, during);
+    assert.deepEqual([rows.p.stop, rows.q.stop, rows.fresh.stop, rows.watch.stop], [1, 1, 1, 0], name);
+    assert.equal(rows.p.enabled, null);
+    assert.match(log, /emergency stop is on now/, name);
+    assert.match(s.report().done.reason.join('\n'), /emergency stop is on now/, name);
+  }
+});
+
+test('a power cut while an update is undone does not lose the stop either', async (t) => {
+  for (let n = 1; ; n++) {
+    const { s, rows, finished } = await failedUpdate(t, press('p'), { crashAt: n });
+    assert.deepEqual([s.report().done.result, s.report().swap, rows.p.stop, rows.q.enabled], ['failed', undefined, 1, 'on'], `moment ${n}`);
+    if (finished) return assert.ok(n > 5, `${n} moments`);
+  }
+});
+
 test('taking data along that was cut off starts over, and links are refused', async (t) => {
   const c = await computer(t);
   const one = c.release('1.0.0', { schema: 1 }), old = path.join(one, 'data');

@@ -6,6 +6,7 @@ import { endLater, hardwareView, newState, safeOf } from './limits.js';
 import { migrate } from './migrations.js';
 
 const hasTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'automation'").get();
+const EMPTY_DOC = '{"version":1,"timeZone":"UTC","sensors":{},"limits":{},"programs":[]}';
 const parse = (text) => {
   try {
     const v = JSON.parse(text);
@@ -43,6 +44,59 @@ export function keepAutomationSafe(current, next, file) {
   carryAutomation(current, next, file);
 }
 
+/**
+ * For an update that did not work: `next` is the database from before it, `current` the one that was tried. All goes
+ * on as before the update, but what the owner stopped or switched off meanwhile stays so. If nobody can tell,
+ * everything that has outputs is stopped.
+ * @param current opens the tried database. It may fail
+ * @returns null, or what the owner has to know
+ */
+export function keepStops(current, next) {
+  if (!hasTable(next)) return null; // that version has no stop, and nothing in it switches by itself
+  const projects = next.prepare("SELECT id, data FROM docs WHERE col = 'projects'").all();
+  const rows = new Map(next.prepare('SELECT * FROM automation').all().map((r) => [r.project, r]));
+  let tried = null, db;
+  try {
+    db = current();
+    db.prepare("SELECT count(*) FROM docs WHERE col = 'projects'").get(); // an empty file has no such table
+    // Without the table it was an older version, in which nobody could press a stop.
+    const list = hasTable(db) ? db.prepare('SELECT project, stop, enabled, revision FROM automation').all() : [...rows.values()];
+    if (!list.every((r) => [0, 1].includes(r.stop) && Number.isSafeInteger(r.revision))) throw new Error('its settings are damaged');
+    tried = new Map(list.map((r) => [r.project, r]));
+  } catch {
+    tried = null;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      /* it was only read */
+    }
+  }
+  const empty = { doc: EMPTY_DOC, state: JSON.stringify(newState()), enabled: null, off_reason: null, stop: 0, previewed: null, set_print: '', revision: 0 };
+  const save = next.prepare(`INSERT OR REPLACE INTO automation (project, doc, state, enabled, off_reason, stop, previewed, set_print, revision)
+    VALUES (:project, :doc, :state, :enabled, :off_reason, :stop, :previewed, '', :revision)`);
+  let stopped = 0;
+  next.exec('BEGIN');
+  try {
+    for (const { id, data } of projects) {
+      const was = rows.get(id) || { ...empty, project: id }, now = tried?.get(id);
+      const channels = parse(data)?.channels, hasOutputs = !Array.isArray(channels) || channels.some((c) => c?.kind === 'actuator');
+      const stop = was.stop || (tried ? now?.stop : hasOutputs) ? 1 : 0;
+      const off = stop || (tried ? !now?.enabled : false);
+      if (stop && !was.stop && !tried) stopped++;
+      if (stop === was.stop && !(off && was.enabled)) continue;
+      const reason = !off || !was.enabled ? was.off_reason : tried ? 'It was off when an update was undone.' : 'An update was undone, and nobody can tell what was stopped meanwhile.';
+      const { set_print: _, ...values } = { ...was, stop, enabled: off ? null : was.enabled, off_reason: reason, revision: Math.max(was.revision, now?.revision ?? 0) };
+      save.run(values);
+    }
+    next.exec('COMMIT');
+  } catch (e) {
+    next.exec('ROLLBACK');
+    throw e;
+  }
+  return stopped ? 'The database that was tried cannot be read, so nobody can tell whether an emergency stop was pressed meanwhile. The emergency stop is on now in every project with outputs. Look at your hardware before you release it.' : null;
+}
+
 /** @param current the database in use until now @param next the one that takes its place, in the file `file` */
 export function carryAutomation(current, next, file) {
   if (!hasTable(current)) return;
@@ -58,7 +112,7 @@ export function carryAutomation(current, next, file) {
     const was = projectOf(current, row.project), will = projectOf(next, row.project);
     if (!will) continue; // made after the backup
     const doc = parse(row.doc), today = parse(row.state);
-    const to = load.get(row.project) || { project: row.project, doc: '{"version":1,"timeZone":"UTC","sensors":{},"limits":{},"programs":[]}', state: JSON.stringify(newState()), off_reason: null, previewed: null, revision: 0 };
+    const to = load.get(row.project) || { project: row.project, doc: EMPTY_DOC, state: JSON.stringify(newState()), off_reason: null, previewed: null, revision: 0 };
     let state = null;
     try {
       if (doc && today && was && parse(to.state)) state = JSON.stringify(carried(today, doc, was, will));

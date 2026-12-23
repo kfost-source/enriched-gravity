@@ -10,7 +10,7 @@
 //   <app>/state.json     what the owner wants. Written by tools/service.js with administrator rights:
 //                        { current, previous, change: { id, from, to, restore }, stop: { id, until }, run, service }
 //   <data>/service.json  what happened. Written here, with the few rights of the service:
-//                        { trial, done, copies, swap, stopped, seen, by }: `by` is the version whose supervisor.js has seen it
+//                        { trial, done, copies, swap, news, stopped, seen, by }: `by` is the version whose supervisor.js has seen it
 //                        One version may have to finish or undo what another one began. So change the
 //                        meaning of these fields only in a way that the versions before also understand.
 //
@@ -23,7 +23,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { keepAutomationSafe } from '../../server/automation-restore.js';
+import { keepAutomationSafe, keepStops } from '../../server/automation-restore.js';
 
 const DB = 'enriched-gravity.db';
 const DB_FILES = [DB, `${DB}-wal`, `${DB}-shm`, `${DB}-journal`];
@@ -143,6 +143,17 @@ function endOldAccess(current, copy) {
   }
 }
 
+/** An update did not work. What the owner stopped while it was tried stays stopped. Returns what the owner has to know, or null. */
+function keepOwnersStops(tried, back) {
+  const to = new DatabaseSync(back, { timeout: 5000 });
+  try {
+    to.exec('PRAGMA synchronous = FULL');
+    return keepStops(() => new DatabaseSync(tried, { readOnly: true, timeout: 5000 }), to);
+  } finally {
+    to.close();
+  }
+}
+
 /** The database is between two states. No version may run on it, and no verdict may be given. */
 class Unfinished extends Error {}
 
@@ -197,6 +208,9 @@ function swapDatabase(data, mine, save, from, mark) {
         const files = fs.existsSync(source) ? (fs.statSync(source).isDirectory() ? DB_FILES.map((n) => [at(source)(n), n]) : [[source, DB]]) : [];
         for (const [file, name] of files) if (fs.existsSync(file)) move(file, at(incoming)(name));
         if (!fs.existsSync(at(incoming)(DB))) throw new Error(`There is no database in ${swap.from}.`);
+        // Still part of this step: after a power cut it is done once more, and that changes nothing.
+        const news = keepOwnersStops(at(data)(DB), at(incoming)(DB));
+        if (news) mine.news = news; // told, and forgotten, by undo()
       }
       step('clear');
     }
@@ -393,9 +407,14 @@ export async function supervise({ app, data, settings, write, timing, stopped })
   function undo(trial) {
     const made = madeBy(trial);
     const back = trial.aside || (made && path.join('backups', made));
-    if (!back || trial.undone) return;
-    swapDatabase(data, mine, save, back, 'undone');
-    say(`the database from before is back. The other one is kept in ${trial.undone}`);
+    if (back && !trial.undone) {
+      swapDatabase(data, mine, save, back, 'undone');
+      say(`the database from before is back. The other one is kept in ${trial.undone}`);
+    }
+    if (!mine.news) return;
+    say(mine.news);
+    trial.problem?.push(mine.news); // so that tools/service.js shows it, too
+    delete mine.news; // saved together with the verdict
   }
 
   /** Try the version that the owner asked for, and undo it if it does not work. */

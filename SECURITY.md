@@ -282,6 +282,7 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - The installer runs the files in its folder with administrator rights. So use a folder that only you can write to, and look at where you got it.
 - Going back after an update uses the database from before it. Sign-ins and agent connections in it end, and which browsers are trusted stays as it is now.
   An emergency stop stays on, and schedules and rules are off.
+  After an update that did not work, an emergency stop from while it was tried stays on, too. If the tried database cannot be read, every project with outputs is stopped.
   But a password or authenticator you changed since is the old one again, so change it once more.
 - What the service reports back is not trusted: the installer takes only a version, a file name and a reason from it.
 - An update never opens a port or changes who can reach the hub. The settings can hold secrets, so only administrators and the hub can read them.
