@@ -216,13 +216,14 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   written to the audit log. At most 10 passphrases are tried per minute. The command line needs no code
   and logs only restores: whoever can run it can already read `data/`.
 - While a backup is made or checked, a copy of its content is in `data/`, with the same owner-only
-  permissions. If the hub is cut off in the middle, that copy is removed within two days.
+  permissions. If the hub is cut off in the middle, the next start removes that copy (one from the command
+  line after a day).
 - **A restore** is unpacked and checked beside the current data: only file names the app knows, a whole
   database, a matching key, no newer version. The swap happens before the hub opens anything, and an
   interrupted one is finished by the next start. The old data is kept, never overwritten.
 - **After a restore**, and after undoing one, all sign-ins and agent connections have ended, so one that was removed since the
   backup cannot return. Devices in both the backup and the data it replaces keep their current state,
-  so a revoked one stays revoked. The device used for a restore in the app stays trusted. Controllers,
+  so a revoked one stays revoked (not if the replaced database is too damaged to read; the log of the hub says so then). The device used for a restore in the app stays trusted. Controllers,
   recovery codes and other devices are as they were then: check them.
 
 ### History and downloads

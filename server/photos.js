@@ -14,7 +14,10 @@ const MAX_PHOTOS = 1000; // per project
 const FULL = { bytes: 4 * 1024 * 1024, side: 4096 };
 const THUMB = { bytes: 256 * 1024, side: 640 };
 const KEEP_FREE = 500 * 1024 * 1024; // a full disk would stop the whole hub, not just photos
-const fileOf = (id, thumb) => path.join(DIR, `${id}${thumb ? '.thumb' : ''}.jpg`);
+function fileOf(id, thumb) {
+  if (!/^ph_[A-Za-z0-9_-]{1,60}$/.test(id)) throw new Error('That is not the name of a photo.'); // never a path, whatever the database says
+  return path.join(DIR, `${id}${thumb ? '.thumb' : ''}.jpg`);
+}
 
 const q = {
   batch: db.prepare('SELECT id, started FROM batches WHERE project = ? AND id = ?'),
