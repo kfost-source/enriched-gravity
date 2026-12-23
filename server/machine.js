@@ -17,7 +17,10 @@ const links = new Map(); // projectId -> { machine, sentAt, last, idleSince }
 /** What the hub remembers about requests to exactly this machine. After a change of source it is another one, after a change of channels it is not. */
 function linkOf(project) {
   const machine = simulatedMachine(project, NAME), known = links.get(project.id);
-  if (!machine) return null;
+  if (!machine) {
+    if (known) known.idleSince = null; // it stands still and nobody watches it
+    return null;
+  }
   if (known?.machine === machine) return known;
   const link = { machine, sentAt: -Infinity, last: null, idleSince: null };
   links.set(project.id, link);
