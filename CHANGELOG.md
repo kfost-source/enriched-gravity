@@ -10,7 +10,10 @@ Tested with simulated hardware only.
 
 - **"Off" for outputs with a range on both sides of 0** is now 0, not the lowest value. For a motor from -100 to 100 the lowest
   value was full speed backwards. If yours needs another value to be safe, set it on the Automation tab under **Limits**.
-- Update `eg_node.py` on your controllers too. Older ones do not keep the hub's limits, and the Automation tab names them.
+- Update `eg_node.py` on your controllers too. Older ones do not keep the hub's limits. Once you have set a limit in the hub, the Automation tab of a project on live
+  hardware names controllers that do not keep it.
+  Follow [the steps](README.md#updating): your own functions have to be moved over and `fail_safe()` checked, because it now runs more often.
+- **If `git pull` stops at `package.json`,** run `git checkout -- package.json` and pull again.
 
 ### New
 

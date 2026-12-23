@@ -338,6 +338,31 @@ git pull
 npm start
 ```
 
+**If `git pull` says that `package.json` would be overwritten,** you probably once ran `npm install` in this
+folder, for the chat box below. If you changed the file yourself, keep a copy first. Then undo the change and
+pull again. What you installed stays:
+
+```bash
+git checkout -- package.json
+```
+
+**Controllers.** Update `eg_node.py` on each of them too:
+
+1. Switch all outputs off, then stop the old program. Version 0.1.0 leaves outputs as they are when it stops.
+2. Keep a copy of your own file under another name, such as `my_node.py`, and take the new `eg_node.py`. If the file is in
+   the folder you pull in, run `git checkout -- hardware/eg_node.py` after making the copy, then `git pull` again.
+3. Copy your `read_sensors()`, `apply_command()` and `fail_safe()` into the new file, with everything they need. Check two things:
+   - **`fail_safe()` really switches every output to its safe state.** In 0.1.0 it only ran when the hub could not be reached.
+     Now it also runs at every start, stop and fault, and the program then takes the outputs to be in their safe state.
+   - To decline a command, `apply_command()` has to `raise CommandRefused`. Returning means "done".
+4. Say in `LIMITS` how long each output may run. Until it has a `maxOnSec` there (a time, or `None` for no limit) or a longest
+   run in the hub, an output can only be switched off. If its safe state is not off, also give `safe`, for example
+   `"vent": {"safe": 100, "maxOnSec": None}`. [More about this](hardware/README.md#using-the-reference-client).
+5. Start the new program, and try each output while you watch. One with a longest run first takes its break after a
+   start, so it can refuse to run for a minute or more.
+
+The key and `node.env` stay as they are.
+
 If the new version stores data differently, it upgrades your database as it starts. It first saves
 a copy of the database in `data/backups/` (the last three are kept; photo files are not copied), then makes every change in one step: either
 all of it works, or your data stays exactly as it was and the app tells you why.
@@ -358,8 +383,10 @@ subscription.
 **Claude:**
 
 ```bash
-npm install @anthropic-ai/sdk
+npm install --no-save @anthropic-ai/sdk
 ```
+
+(`--no-save` leaves `package.json` alone, so that the next `git pull` works.)
 
 then sign the server in. Either the browser sign-in (no key to manage):
 
@@ -445,7 +472,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
 
 - Passkeys (WebAuthn) as a second factor
 - Trying the device drivers and the MicroPython client on real hardware
-- Limits that the controller enforces by itself, then schedules and rules for live hardware
+- Schedules and rules for live hardware
 - pH and nutrient dosing with its own protection
 
 ## License
