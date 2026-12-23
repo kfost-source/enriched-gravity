@@ -114,39 +114,39 @@ class SameDecisions(unittest.TestCase):
             for key in ("pump", "vent"):
                 self.assertIn("no longer fits", rules.refusal(key, 1) or "")
 
-    @unittest.skipUnless(RANDOM, "npm test runs this one")
-    def test_random_cases_from_the_hub(self):
-        """Both Python clients against server/limits.js. They may be stricter in one way only (see `told`)."""
-        with open(RANDOM, encoding="utf-8") as fh:
-            cases = json.load(fh)
-        for told in (False, True):
-            stricter = 0
-            for n, case in enumerate(cases):
-                clients = [(1000, from_nothing(case["set"])), (1, eg_node.HubLimits(eg_node.check_set(case["set"])))]
-                for step in case["steps"]:
-                    answers = []
-                    for scale, rules in clients:
-                        rules.stop = step["stop"]
-                        if not told:
-                            for o in rules.state.values():
-                                o["told"] = -(10 ** 12)
-                        elapsed, readings = step["ms"] * scale / 1000, {k: (v, age * scale / 1000) for k, (v, age) in step["readings"].items()}
-                        result = rules.step(elapsed, step["date"], readings)
-                        answers.append(({k: (rules.safe[k], why) for k, why in result.items()}, {k: rules.refusal(k, v) for k, (v, _) in step["refused"].items()}))
-                    self.assertEqual(*answers, "case %d: the two clients" % n)
-                    due, refused = answers[0]
-                    if due != {k: tuple(v) for k, v in step["due"].items()} or refused != {k: why for k, (_, why) in step["refused"].items()}:
-                        self.assertTrue(told, "case %d: %s %s, but the hub: %s %s" % (n, due, refused, step["due"], step["refused"]))
-                        self.assertLessEqual(set(step["due"]), set(due), "case %d: never looser" % n)
-                        self.assertFalse([k for k, (_, why) in step["refused"].items() if why and not refused[k]], "case %d: never looser" % n)
-                        stricter += 1
-                        break
-                    for key, value, new in step["sent"]:
-                        for _, rules in clients:
-                            rules.sent(key, value)
-                            if new:
-                                rules.state[key]["ending"] = False
-            self.assertEqual(stricter > 0, told)
+    if RANDOM:  # only npm test gives it something to compare with
+        def test_random_cases_from_the_hub(self):
+            """Both Python clients against server/limits.js. They may be stricter in one way only (see `told`)."""
+            with open(RANDOM, encoding="utf-8") as fh:
+                cases = json.load(fh)
+            for told in (False, True):
+                stricter = 0
+                for n, case in enumerate(cases):
+                    clients = [(1000, from_nothing(case["set"])), (1, eg_node.HubLimits(eg_node.check_set(case["set"])))]
+                    for step in case["steps"]:
+                        answers = []
+                        for scale, rules in clients:
+                            rules.stop = step["stop"]
+                            if not told:
+                                for o in rules.state.values():
+                                    o["told"] = -(10 ** 12)
+                            elapsed, readings = step["ms"] * scale / 1000, {k: (v, age * scale / 1000) for k, (v, age) in step["readings"].items()}
+                            result = rules.step(elapsed, step["date"], readings)
+                            answers.append(({k: (rules.safe[k], why) for k, why in result.items()}, {k: rules.refusal(k, v) for k, (v, _) in step["refused"].items()}))
+                        self.assertEqual(*answers, "case %d: the two clients" % n)
+                        due, refused = answers[0]
+                        if due != {k: tuple(v) for k, v in step["due"].items()} or refused != {k: why for k, (_, why) in step["refused"].items()}:
+                            self.assertTrue(told, "case %d: %s %s, but the hub: %s %s" % (n, due, refused, step["due"], step["refused"]))
+                            self.assertLessEqual(set(step["due"]), set(due), "case %d: never looser" % n)
+                            self.assertFalse([k for k, (_, why) in step["refused"].items() if why and not refused[k]], "case %d: never looser" % n)
+                            stricter += 1
+                            break
+                        for key, value, new in step["sent"]:
+                            for _, rules in clients:
+                                rules.sent(key, value)
+                                if new:
+                                    rules.state[key]["ending"] = False
+                self.assertEqual(stricter > 0, told)
 
     def test_without_a_safe_value_it_is_the_one_closest_to_0(self):
         for low, high, safe in ((-100, 100, 0), (-5, 20, 0), (5, 20, 5), (-20, -5, -5), (0, 100, 0)):
