@@ -70,6 +70,8 @@ folder, completes the ordinary setup itself, and relays the browser to it as tha
 - Live hardware, node keys and paid AI requests are refused.
 - It drops browser cookies in both directions, so a real hub's sign-in on the same computer is
   neither read nor replaced.
+- Its data is deleted when it closes. If it is killed instead, an `eg-throwaway-…` folder of made-up
+  data stays in the system's temporary folder and can be deleted.
 - Any program running on the same computer can open it. Do not enter anything real in it.
 
 ## Browser surface

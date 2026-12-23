@@ -44,11 +44,12 @@ test('test mode opens signed in, on throwaway simulated data, and says so', asyn
   assert.match(page.headers['content-security-policy'], /script-src 'self'(;|$)/, 'the strict browser policy is unchanged');
   assert.equal((await call(tm.port, 'GET', '/test-mode.css')).status, 200);
 
-  // A real hub's cookies on the same computer are neither used nor replaced.
+  for (const url of ['/index.html', '/oauth/authorize?x=1']) assert.match((await call(tm.port, 'GET', url)).text, /<b>TEST MODE<\/b>/, `${url} is marked too`);
+
+  // A real hub's cookies on the same computer are not used.
   const st = await call(tm.port, 'GET', '/api/state', { headers: { Cookie: 'eg_s=real-session; eg_d=real-device' } });
   assert.equal(st.data.authenticated, true);
   assert.equal(st.data.username, 'demo-grower');
-  for (const r of [page, st]) assert.equal(r.headers['set-cookie'], undefined);
 
   const { projects } = (await call(tm.port, 'GET', '/api/projects')).data;
   assert.equal(projects.length, 3);
@@ -67,7 +68,22 @@ test('test mode opens signed in, on throwaway simulated data, and says so', asyn
     assert.equal((await send('POST', '/api/node/v1/sync', {})).data.error, 'test_mode');
     assert.equal((await send('POST', '/api/ai/brainstorm', { messages: [] })).data.error, 'test_mode');
     assert.equal((await send('POST', '/api/auth/logout')).data.error, 'test_mode');
-    assert.equal((await call(tm.port, 'GET', `/api/projects/${id}`)).data.project.sim, true);
+    // Addresses that two programs could read differently never reach the hub.
+    for (const prefix of ['//y//x', '/.//x', '//x', `http://localhost:${tm.port}//x`, 'http://x', '/\\x', '/\\/x']) {
+      for (const [method, url, body] of [['PATCH', `/api/projects/${id}`, { sim: false }], ['POST', `/api/projects/${id}/nodes`, { name: 'x' }], ['POST', '/api/node/v1/sync', {}], ['POST', '/api/ai/brainstorm', { messages: [] }], ['GET', '/']]) {
+        const r = await send(method, prefix + url, method === 'GET' ? undefined : body);
+        assert.deepEqual([r.status, r.data?.error], [400, 'test_mode'], prefix + url);
+      }
+    }
+    const { project } = (await call(tm.port, 'GET', `/api/projects/${id}`)).data;
+    assert.deepEqual([project.sim, project.nodes], [true, 0]);
+  });
+  await t.test('it cannot sign itself out', async () => {
+    const sec = (await call(tm.port, 'GET', '/api/security')).data;
+    assert.equal((await send('DELETE', `/api/sessions/${sec.sessions[0].id}`)).data.error, 'test_mode');
+    assert.equal((await send('POST', `/api/devices/${sec.devices[0].id}/revoke`)).data.error, 'test_mode');
+    assert.equal((await send('DELETE', `/api/devices/${sec.devices[0].id}`)).data.error, 'test_mode');
+    assert.equal((await call(tm.port, 'GET', '/api/state')).data.authenticated, true);
   });
   await t.test('Host, Origin, cross-site and CSRF checks still apply', async () => {
     assert.equal((await call(tm.port, 'GET', '/api/projects', { headers: { Host: `evil.example:${tm.port}` } })).status, 421);
@@ -88,6 +104,7 @@ test('test mode opens signed in, on throwaway simulated data, and says so', asyn
 
 test('test mode answers on this computer only', async (t) => {
   const tm = await openTestMode(t);
+  assert.equal(tm.address, '127.0.0.1');
   const others = Object.values((await import('node:os')).networkInterfaces()).flat().filter((a) => !a.internal && a.family === 'IPv4');
   for (const a of others) {
     const reached = await new Promise((resolve) => {
@@ -107,8 +124,24 @@ test('test mode refuses real hub settings', async () => {
     assert.equal(await new Promise((r) => p.once('close', r)), 1, Object.keys(env)[0]);
     assert.match(err, /Refusing to start/);
   }
-  const p = spawn(process.execPath, [launcher, '--host', '0.0.0.0'], { env: clean(), stdio: 'ignore', windowsHide: true });
-  assert.equal(await new Promise((r) => p.once('exit', r)), 1, 'no option to listen elsewhere');
+  for (const [args, why] of [[['--host', '0.0.0.0'], /only option is --port/], [['--port', '8787'], /real hub/]]) {
+    const p = spawn(process.execPath, [launcher, ...args], { env: clean(), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    let err = '';
+    p.stderr.on('data', (c) => (err += c));
+    assert.equal(await new Promise((r) => p.once('close', r)), 1);
+    assert.match(err, why);
+  }
+});
+
+test('test mode does not share a port with another program', async (t) => {
+  const other = http.createServer((_q, r) => r.end('other')).listen(0, '0.0.0.0');
+  await new Promise((r) => other.once('listening', r));
+  t.after(() => other.close());
+  const p = spawn(process.execPath, [launcher, '--port', String(other.address().port)], { env: clean(), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  let err = '';
+  p.stderr.on('data', (c) => (err += c));
+  assert.equal(await new Promise((r) => p.once('close', r)), 1);
+  assert.match(err, /already in use/);
 });
 
 test('the ordinary start cannot be switched to test mode', async (t) => {

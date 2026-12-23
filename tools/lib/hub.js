@@ -48,7 +48,7 @@ export class Hub {
   async start(settings = {}) {
     const t0 = performance.now();
     // The caller's own hub settings and paid AI credentials never reach a throwaway hub.
-    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(EG_|ANTHROPIC_)/.test(k)));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(EG_|ANTHROPIC_)/i.test(k)));
     this.proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(this.root, 'server/index.js')], {
       env: { ...env, EG_PORT: String(this.port), EG_ORIGIN: this.origin, EG_DATA_DIR: this.dataDir, EG_SCRYPT_N: '16384', ...settings },
       stdio: 'ignore',

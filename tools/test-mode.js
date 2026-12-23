@@ -9,6 +9,7 @@
 // ordinary first-time setup itself, and relays the browser to it with that made-up owner's
 // session attached. The hub still makes every Host, Origin, CSRF and permission check.
 import http from 'node:http';
+import net from 'node:net';
 import { parseArgs } from 'node:util';
 import { Hub } from './lib/hub.js';
 
@@ -31,6 +32,7 @@ try {
   stopWith(`${e.message} The only option is --port.`);
 }
 if (!Number.isInteger(port) || port < 1024 || port > 65535) stopWith('--port must be a number from 1024 to 65535.');
+if (port === 8787) stopWith('Port 8787 is the ordinary address of a real hub. Choose another.');
 
 const origin = `http://localhost:${port}`;
 const hosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]);
@@ -52,7 +54,8 @@ function refusal(method, pathname, body) {
     if (sim !== undefined && sim !== true) return 'Test mode is simulation only: live hardware cannot be switched on.';
   }
   if (pathname === '/api/ai/brainstorm') return 'Brainstorming is off in test mode because it can cost money.';
-  if (pathname === '/api/auth/logout') return 'Test mode is always signed in. Close it with Ctrl+C in its window.';
+  // Its one made-up sign-in could not be replaced: nobody knows the password.
+  if (pathname === '/api/auth/logout' || (method === 'DELETE' && /^\/api\/(sessions|devices)\//.test(pathname)) || /^\/api\/devices\/[^/]+\/revoke$/.test(pathname)) return 'Test mode is always signed in. Close it with Ctrl+C in its window.';
   return null;
 }
 
@@ -80,15 +83,22 @@ const json = (res, status, message) => {
   res.end(JSON.stringify({ error: 'test_mode', message }));
 };
 
+let ready = false;
+
 async function relay(hub, req, res) {
   // The hub checks this too. It is repeated here because this program attaches the session.
   if (!hosts.has(String(req.headers.host || '').toLowerCase())) return json(res, 421, 'Misdirected request.');
   let url;
   try {
-    url = new URL(req.url, origin); // read the address exactly as the hub does
+    url = new URL(req.url, origin);
+    // The hub reads the address again. Forward it only if both readings agree, so the
+    // refusals below can never be looking at a different path from the one the hub runs.
+    const again = new URL(url.pathname + url.search, origin);
+    if (url.origin !== origin || again.origin !== origin || again.pathname !== url.pathname || again.search !== url.search) throw new Error('ambiguous');
   } catch {
     return json(res, 400, 'Bad request.');
   }
+  if (!ready) return json(res, 503, 'Test mode is still starting. Reload in a moment.');
   if (url.pathname === '/test-mode.css') {
     res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     return res.end(BAR_CSS);
@@ -113,12 +123,15 @@ async function relay(hub, req, res) {
   const { cookie, connection, 'transfer-encoding': _te, 'content-length': _cl, ...headers } = req.headers;
   headers.cookie = hub.cookieHeader;
   if (size) headers['content-length'] = String(size);
-  const page = url.pathname === '/' || url.pathname === '/oauth/authorize';
-  if (page) delete headers['if-none-match'];
+  // Anything that could be a page is fetched whole and uncompressed, so the notice can be added.
+  if (!/^\/(api|js|css)\//.test(url.pathname)) {
+    delete headers['if-none-match'];
+    delete headers['accept-encoding'];
+  }
 
   const up = http.request({ host: '127.0.0.1', port: hub.port, method: req.method, path: url.pathname + url.search, headers }, (r) => {
     const { 'set-cookie': _sc, connection: _c, 'keep-alive': _ka, ...reply } = r.headers;
-    if (!page || req.method !== 'GET' || r.statusCode !== 200) {
+    if (req.method === 'HEAD' || !/^text\/html/i.test(reply['content-type'] || '')) {
       res.writeHead(r.statusCode, reply);
       r.on('error', () => res.destroy());
       return r.pipe(res);
@@ -128,7 +141,7 @@ async function relay(hub, req, res) {
       try {
         const out = Buffer.from(mark(Buffer.concat(html).toString('utf8')));
         const { etag, ...rest } = reply;
-        res.writeHead(200, { ...rest, 'content-length': out.length, 'cache-control': 'no-store' });
+        res.writeHead(r.statusCode, { ...rest, 'content-length': out.length, 'cache-control': 'no-store' });
         res.end(out);
       } catch (e) {
         json(res, 500, e.message); // never show the app without the notice
@@ -158,7 +171,13 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => stop())
 if (process.send) process.on('disconnect', () => stop()); // started by a test: end with it
 
 try {
-  // Take the address first: a clash should be reported before anything else happens.
+  // Take the address first: a clash should be reported before anything else happens. Windows lets
+  // two programs share a port when one listens on every address, so look for an answer as well.
+  const taken = await new Promise((resolve) => {
+    const s = net.connect({ host: '127.0.0.1', port, timeout: 1000 }, () => { s.destroy(); resolve(true); });
+    s.on('error', () => resolve(false)).on('timeout', () => { s.destroy(); resolve(false); });
+  });
+  if (taken) throw Object.assign(new Error('in use'), { code: 'EADDRINUSE' });
   await new Promise((resolve, reject) => front.once('error', reject).listen(port, '127.0.0.1', resolve));
   await hub.start({ EG_STEPUP_MIN: '60', EG_SESSION_IDLE_MIN: '20160' });
   await hub.claim();
@@ -167,12 +186,13 @@ try {
     ['Demo countertop', 2, 'Made-up example: herbs on a kitchen counter.'],
     ['Demo grow rack', 3, 'Made-up example: a rack of leafy greens.'],
   ]) hub.fillHistory(await hub.project(name, tier, text), { minutes: 24 * 60, everySec: 60 });
+  ready = true;
   hub.exited.then(() => {
     if (!stopping) { console.error('[test mode] The test hub stopped unexpectedly.'); stop(1); }
   });
   console.log(`\n[test mode] Ready: open ${origin}\n[test mode] Signed in as a made-up owner, with simulated projects. Not for real use.\n[test mode] Press Ctrl+C to close it and delete its data.\n`);
-  process.send?.({ ready: true, origin, hubPort: hub.port, dataDir: hub.dataDir });
+  process.send?.({ ready: true, origin, address: front.address().address, hubPort: hub.port, dataDir: hub.dataDir });
 } catch (e) {
-  console.error(e.code === 'EADDRINUSE' ? `\n[test mode] Port ${port} is already in use. Try: npm run test-mode -- --port ${port + 1}\n` : `\n[test mode] Could not start: ${e.message}\n`);
+  if (!stopping) console.error(e.code === 'EADDRINUSE' ? `\n[test mode] Port ${port} is already in use. Try: npm run test-mode -- --port ${port + 1}\n` : `\n[test mode] Could not start: ${e.message}\n`);
   await stop(1);
 }
