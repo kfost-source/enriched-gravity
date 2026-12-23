@@ -272,7 +272,7 @@ class Logger:
     def flush(self, seconds=1):
         written = threading.Event()
         self.write(written, None)
-        written.wait(seconds)
+        return written.wait(seconds)
 
 
 LOGGER = Logger()
@@ -366,6 +366,7 @@ class Output:
         # An earlier run of this program may have used it all, so begin with the break.
         self.used = 0 if self.max_on == math.inf else self.max_on
         self.on_since, self.off_since = None, now
+        self.unsure = False     # told to stop, but not confirmed: it may still be running
 
     @property
     def deadline(self):
@@ -390,10 +391,14 @@ class Output:
                 self.used = 0
             self.on_since = now
 
-    def stop(self, now):
+    def stop(self, now, sure):
+        """The break begins once it is sure. Until then, the time still counts as run time."""
         if self.on_since is not None:
             self.used += now - self.on_since
-            self.on_since, self.off_since = None, now
+            self.on_since, self.off_since, self.unsure = None, now, True
+        if self.unsure:
+            self.used += now - self.off_since
+            self.off_since, self.unsure = now, not sure
 
 
 def check_limits(limits):
@@ -425,8 +430,8 @@ def check_limits(limits):
 class SwitchOff:
     """An output on its way to its safe value."""
 
-    def __init__(self, value, now, alone):
-        self.value, self.asked = value, now
+    def __init__(self, value, now, alone, tries=1):
+        self.value, self.asked, self.tries = value, now, tries
         self.alone = alone      # False: one of all outputs, because fail_safe() did not work
         self.job = self.started = None
         self.late = False       # it hangs
@@ -451,12 +456,12 @@ class Controller:
         now = time.monotonic()  # a clock that nobody can set
         self.outputs = {channel: Output(rules, now) for channel, rules in (limits or {}).items()}
         self.interventions = 0  # how often outputs were switched by this program itself
+        self.known = 0          # the same, when the hub was last asked for commands
         self.hardware, self.network = Helper(), Helper()
         self.lost = []          # syncs that never came back
         self.commands = []      # apply_command() calls that have not come back
         self.current = None     # the one that is being waited for
         self.offs = {}          # channel -> SwitchOff
-        self.used = set()       # every output ever commanded
         self.safe_job = self.safe_started = None
         self.safe_asked = self.safe_next = now
         self.safe_again = False   # asked for again while it was running
@@ -512,21 +517,30 @@ class Controller:
                 self.switch_off(channel, output.safe, "it reached its longest run time")
         for job in [job for job in self.commands if job.done.is_set() and job is not self.current]:
             self.commands.remove(job)
-            self.want_safe("a command that had hung came through after all")
+            self.undo(job.channel, "a command that had hung came through after all")
         self.watch_offs()
         self.watch_fail_safe()
 
     def switch_off(self, channel, value, reason):
         self.interventions += 1
         log(f"[limits] switching {channel} to its safe value: {reason}")
-        self.note(channel, value)  # before it happens: it may not go on even if switching it off fails
+        self.note(channel, value, sure=False)  # before it happens: it may not go on even if switching it off fails
         self.offs[channel] = SwitchOff(value, time.monotonic(), alone=True)
 
-    def note(self, channel, value):
+    def undo(self, channel, reason):
+        """This output may have just gone on. fail_safe() alone will not do: it could hang."""
+        self.offs[channel] = SwitchOff(self.safe_value(channel), time.monotonic(), alone=True)
+        if channel in self.outputs:
+            self.outputs[channel].unsure = True
+        self.want_safe(reason)
+
+    def note(self, channel, value, sure=True):
         """Remember what an output was set to."""
         output = self.outputs.get(channel)
-        if output:
-            (output.stop if value == output.safe else output.start)(time.monotonic())
+        if output and value == output.safe:
+            output.stop(time.monotonic(), sure)
+        elif output:
+            output.start(time.monotonic())
 
     def watch_offs(self):
         for channel, off in list(self.offs.items()):
@@ -538,6 +552,8 @@ class Controller:
             elif off.job.done.is_set():
                 del self.offs[channel]
                 problem = off.job.error and why(off.job.error)
+                if not problem:
+                    self.note(channel, off.value)
             elif now - off.started >= SWITCH_OFF_SECONDS and not off.late:
                 off.late, problem = True, "it does not answer"
             if problem:
@@ -571,20 +587,20 @@ class Controller:
                 self.safe_job, self.safe_started, self.safe_again = job, now, False
         elif job.done.is_set():
             self.safe_job, again = None, self.safe_again
-            if job.error is not None and not isinstance(job.error, Exception):
-                raise job.error  # such as sys.exit() in there
             if job.error is not None:
                 problem = why(job.error)
             elif again or self.safe_failed:
                 self.safe_asked = self.safe_next = now
                 self.safe_failed = False
             else:
-                for channel in {*self.outputs, *self.used}:
+                for channel in self.outputs:
                     self.note(channel, self.safe_value(channel))
                 self.is_safe, self.failures = True, 0
         elif now - self.safe_started >= HANG_SECONDS and not self.safe_failed:
             problem = "it does not answer"
             self.retire(job)
+        elif self.safe_failed and now >= self.safe_next:
+            problem = "it still does not answer"
         if problem:
             self.safe_failed = True
             self.failures += 1
@@ -596,10 +612,11 @@ class Controller:
         return any(job.queued for job in self.commands)
 
     def switch_all_off(self):
-        """fail_safe() does not work, so try every output by itself."""
-        for channel in {*self.outputs, *self.used}:
-            if channel not in self.offs:
-                self.offs[channel] = SwitchOff(self.safe_value(channel), time.monotonic(), alone=False)
+        """fail_safe() does not work, so try every output by itself. Repeated for as long as that lasts."""
+        for channel in self.outputs:
+            old = self.offs.get(channel)
+            if not old or (old.late and old.tries < 5):  # each one that hangs keeps a thread
+                self.offs[channel] = SwitchOff(self.safe_value(channel), time.monotonic(), alone=False, tries=old.tries + 1 if old else 1)
 
     def settled(self):
         """Everything has been tried: outputs are safe, or it is clear that this did not work."""
@@ -645,7 +662,7 @@ class Controller:
 
     def drive(self, channel, value):
         job = self.current = Job(self.apply, channel, value)
-        self.used.add(channel)
+        job.channel = channel
         self.commands.append(job)
         try:
             self.call(job, HANG_SECONDS)
@@ -713,7 +730,6 @@ class Controller:
     def cycle(self):
         """One round: read, sync, apply. Returns True if all of it worked."""
         values, faults = self.read_all()
-        new = [k for k in faults if k not in self.faults]
         for key in self.faults:
             if key not in faults:
                 log(f"[node] sensor working again: {key}")
@@ -738,9 +754,9 @@ class Controller:
             self.demo.describe(reply["channels"])
         if reply.get("mode") == "simulation":
             log("[node] the project is in Simulation mode: readings are ignored until you switch it to Live hardware")
-        # Do not act on commands sent before the hub could know of a fault or an intervention.
-        hold = bool(new) or self.interventions != interventions
-        return self.apply_all(reply, hold) and not faults
+        # These commands may be from before anything that happened since the last sync.
+        known, self.known = self.known, interventions
+        return self.apply_all(reply, known) and not faults
 
     def check_command(self, channel, value):
         if not usable(value):
@@ -777,18 +793,20 @@ class Controller:
         if value == self.safe_value(channel):
             self.note(channel, value)
         elif self.interventions != interventions:
-            self.make_safe("a command was still going on when outputs were switched off")
+            self.undo(channel, "a command was still going on when outputs were switched off")
+            self.settle()
             return False
         return True
 
-    def apply_all(self, reply, hold):
+    def apply_all(self, reply, known):
+        """`known`: how many interventions whoever sent these commands could know of."""
         for cmd in reply.get("commands", []):
             self.check_stop()
             try:
                 cid, channel, value = cmd["id"], cmd["channel"], cmd["value"]
                 if usable(value) and value == self.safe_value(channel):
                     pass  # nothing may hold up an "off"
-                elif hold or not self.is_safe:
+                elif self.interventions != known or not self.is_safe:
                     log(f"[node] ignored command for {channel}: outputs were just put in their safe state")
                     continue
                 elif any(job.running for job in self.commands):
@@ -821,6 +839,7 @@ class Controller:
             for number in stop_signals():
                 signal.signal(number, self.stop)
             self.make_safe("starting")
+            self.known = self.interventions
             while not self.stopping:
                 try:
                     ok = self.cycle()
@@ -838,6 +857,8 @@ class Controller:
                 code = 0
         except (Stop, KeyboardInterrupt):
             code = 0
+        except SystemExit as e:  # called in one of the hardware functions
+            code = e.code if isinstance(e.code, int) else int(e.code is not None)
         finally:
             self.finishing = True
             if not self.finish():
@@ -850,14 +871,19 @@ class Controller:
             signal.signal(number, signal.SIG_IGN)
         self.finishing, self.current = True, None
         self.want_safe("stopping")
-        end, tick = time.monotonic() + HANG_SECONDS + SWITCH_OFF_SECONDS, threading.Event()
-        # A command that is still going on could switch something on: outlast it, then once more.
+        patience, tick = HANG_SECONDS + SWITCH_OFF_SECONDS, threading.Event()
+        end = time.monotonic() + patience
+
         def done():
             # (Not job.running: one that has just come back has yet to be undone, by enforce().)
             return self.settled() and not self.unfinished() and (self.is_safe or self.failures >= 3)
 
-        while time.monotonic() < end and not done():
+        # A command that is still going on could switch something on: outlast it, then undo it.
+        while not done() and (time.monotonic() < end or any(job.done.is_set() for job in self.commands)):
+            before = len(self.commands)
             self.breathe(end, tick, done)
+            if len(self.commands) < before:
+                end = time.monotonic() + patience
         safe = self.is_safe and not self.unfinished()
         if not safe:
             log("[fail-safe] OUTPUTS MAY STILL BE ON. Check the hardware now.")
@@ -893,7 +919,10 @@ def main():
         sys.exit(f"Cannot start: {why(e)}")
 
     log(f"[node] {node.node_id} -> {node.endpoint} every {args.interval:g} s" + (" (demo data)" if demo else ""), "stdout")
-    return Controller(node, *hardware, demo=demo, limits=limits).run(args.interval, args.once)
+    code = Controller(node, *hardware, demo=demo, limits=limits).run(args.interval, args.once)
+    if not LOGGER.flush():
+        os._exit(code)  # nobody reads the log, and an ordinary exit would wait for that
+    return code
 
 
 if __name__ == "__main__":
