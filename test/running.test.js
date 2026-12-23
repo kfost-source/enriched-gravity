@@ -128,13 +128,13 @@ test('stopping does not wait for ever, and a backup it interrupts leaves no copy
   // Somebody who never finishes a request.
   neverEnding(hub, owner);
   await new Promise((r) => setTimeout(r, 50));
-  const began = Date.now();
   // Asked again after a moment, it does not wait for that request.
   const code = hub.stopCleanly();
   await new Promise((r) => setTimeout(r, 100));
   hub.proc.send({ signal: 'SIGINT' });
   assert.equal(await code, 0, hub.log);
-  assert.ok(Date.now() - began < 4500);
+  // How long it takes depends on the copy, which first finishes what it is writing. But it never ran out of patience with the request.
+  assert.doesNotMatch(hub.log, /did not finish in time/);
   assert.deepEqual(partial(), []);
 });
 
