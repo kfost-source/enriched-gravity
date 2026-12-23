@@ -2,6 +2,7 @@
 // The small rules everything else stands on: codes, encryption, passwords, design checks.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { STATION, TANK } from '../tools/lib/designs.js';
 import crypto from 'node:crypto';
 import { tempDir, removeDir } from './support/hub.js';
 
@@ -11,7 +12,7 @@ Object.assign(process.env, { EG_DATA_DIR: dataDir, EG_SCRYPT_N: '16384' });
 after(() => removeDir(dataDir));
 const S = await import('../server/security.js');
 const { validateScene, validateChannels, validateGuide, unboundKeys, Invalid } = await import('../server/schema.js');
-const { starterFor, TIERS } = await import('../server/templates.js');
+const { designFor, TIERS } = await import('../server/templates.js');
 
 test('authenticator codes match the published examples (RFC 6238)', () => {
   const secret = Buffer.from('12345678901234567890');
@@ -61,13 +62,13 @@ test('limits count per name and start again after their window', (t) => {
   assert.deepEqual(hits('a', 1), [true]);
 });
 
-test('every starter project is valid and complete', () => {
+test('every design that a project can start with is valid and complete', () => {
   assert.equal(TIERS.length, 7);
-  for (let tier = 1; tier <= 6; tier++) {
-    const s = starterFor(tier);
+  assert.equal(designFor('nothing such'), null);
+  for (const [name, s] of [['empty', designFor()], ['the machine', designFor('ndm-v3')], ['tank', TANK], ['station', STATION]]) {
     const [scene, channels, guide] = [validateScene(s.scene), validateChannels(s.channels), validateGuide(s.guide)];
-    assert.deepEqual(unboundKeys(scene, channels), [], `tier ${tier}`);
-    assert.ok(guide.steps.some((x) => x.kind === 'safety'), `tier ${tier} has a safety step`);
+    assert.deepEqual(unboundKeys(scene, channels), [], name);
+    if (name !== 'empty') assert.ok(guide.steps.some((x) => x.kind === 'safety'), `${name} has a safety step`);
   }
 });
 

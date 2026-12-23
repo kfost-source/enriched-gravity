@@ -8,22 +8,33 @@ import { createChart } from '../chart.js';
 import { settingsForm } from '../catalog.js';
 import { stopButton } from '../automation/stop.js';
 import { noteReadings } from '../offline.js';
+import { dropdown } from '../popup.js';
 
-const TABS = [
-  ['twin', 'cube', 'Twin'],
-  ['dashboard', 'gauge', 'Dashboard'],
-  ['history', 'chart', 'History'],
-  ['plants', 'leaf', 'Plants'],
-  ['automation', 'bolt', 'Automation'],
-  ['guide', 'list', 'Build guide'],
-  ['hardware', 'chip', 'Hardware'],
-  ['ai', 'spark', 'AI'],
-  ['settings', 'cog', 'Settings'],
+const MAIN = [
+  ['twin', 'cube', 'Twin', 'The 3D model with its live values.'],
+  ['dashboard', 'gauge', 'Dashboard', 'Live readings, charts and controls.'],
 ];
+const MORE = [
+  ['history', 'chart', 'History', 'Hourly and daily values, up to five years back.'],
+  ['automation', 'bolt', 'Automation', 'Schedules, rules and limits for the outputs.'],
+  ['guide', 'list', 'Build guide', 'The steps and parts to build it.'],
+  ['hardware', 'chip', 'Hardware', 'Controllers, and simulation or live hardware.'],
+  ['ai', 'spark', 'AI', 'The brief your AI agent reads, and its design.'],
+  ['plants', 'leaf', 'Plant records', 'Batches, log and photos kept in this project.'], // only in a project that has some
+  ['settings', 'cog', 'Settings', 'Name, site, appearance, and deleting the project.'],
+];
+const TABS = [...MAIN, ...MORE];
 const KIND_LABEL = { plan: 'Plan', safety: 'Safety', parts: 'Parts', build: 'Build', wiring: 'Wiring', firmware: 'Firmware', connect: 'Connect', test: 'Test' };
 
 const FRESH_MS = 15_000, SILENT_MS = 25_000, DOUBT_MS = 2500;
+let machineScreen = null; // loaded only for a project that has one
 let has3d = 'WebGLRenderingContext' in window; // set to false if the 3D view then fails to start
+
+/** Why a controller lets nothing be switched on, in words the owner can act on. */
+const refusedLimits = (n) => n.refusedLimits && h('p.small.warn-text', n.refusedLimits === 'too_large'
+  ? 'Lets nothing be switched on: the limits of this project do not fit into its memory. Remove outputs or conditions, split the project, or use a Raspberry Pi for this controller.'
+  : 'Lets nothing be switched on: it does not understand the limits of this hub. Update the program on this controller.');
+
 /** Starting the 3D view takes a moment, so let the browser show the rest of the page first. */
 const afterPaint = () => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))); });
 
@@ -45,9 +56,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
   };
   if (project) merge(project.values);
 
-  const head = h('header.page-head'), tabsEl = h('nav.tabs', { 'aria-label': 'Project sections' }), body = h('div');
+  const head = h('header.page-head'), tabsEl = h('nav.tabs', { 'aria-label': 'Project sections' }), body = h('div'), marks = h('div.marks');
   const linkBar = h('div.notice.warn.linkbar.hidden', { role: 'status' });
-  main.append(head, linkBar, tabsEl, body);
+  main.append(head, linkBar, h('div.tabbar', tabsEl, marks), body);
 
   // Nothing is ever kept to be sent later: a press either reaches the hub now or is refused.
   let locked = !!saved;
@@ -124,8 +135,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
     }
     return true;
   };
-  const reload = async (background) => { if (await fetchProject(background)) { drawHead(); sync(); } };
-  const liveDot = h('span.dot'), liveText = h('span'), liveChip = h('span.chip', liveDot, liveText);
+  const reload = async (background) => { if (await fetchProject(background)) { drawHead(); drawTabs(); sync(); } };
+  const liveDot = h('span.dot'), liveText = h('span'), liveChip = h('span.mark', { 'data-tip': 'Whether new readings are arriving.' }, liveDot, liveText);
   const estop = saved ? null : stopButton(id, () => ctl?.onAutomation?.()); // a saved copy never talks to the hub
   let behind = false; // the hub uses another data source than this page shows, and a refresh is on its way
   let linkLost = false, missed = false; // missed: something may have changed while the hub was out of reach
@@ -133,7 +144,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const fresh = !linkLost && hubNow() - lastData < FRESH_MS;
     liveDot.classList.toggle('pulse', fresh);
     liveText.textContent = linkLost ? 'Not connected' : fresh ? 'Receiving data' : lastData ? `Last data ${ago(lastData)}` : 'No data yet';
-    liveChip.className = `chip ${fresh ? 'ok' : 'warn'}`;
+    liveChip.className = `mark ${fresh ? 'ok' : 'warn'}`;
   }
   function setLink(lost) {
     if (lost) missed = true;
@@ -147,24 +158,39 @@ export function projectView(main, id, firstTab, known, saved = null) {
   }
   function drawHead() {
     const p = project || known;
-    clear(head).append(h('div', h('a.eyebrow', { href: '#/' }, '← Overview'), h('h1', { style: { 'margin-top': '6px' } }, p?.name || 'Project'), p?.description ? h('p', p.description) : null));
+    clear(head).append(h('div', h('a.crumb', { href: '#/', 'data-tip': 'Back to all projects.' }, 'Overview', h('span', ' / '), TABS.find(([t]) => t === tab)[2]), h('div.title', h('h1', p?.name || 'Project'), p?.description ? h('p', p.description) : null)));
+    clear(marks);
     if (!p) return;
-    const by = p.designedBy === 'starter' ? 'Starter concept' : p.designedBy?.startsWith('ai:') ? `Designed with ${p.designedBy.slice(3)}` : 'Edited by you';
-    head.append(h('div.row.wrap', h('span.chip', `Scale ${p.tier} · ${p.tierName}`),
-      p.sim ? h('span.chip.aqua', h('span.dot'), 'Simulation') : saved ? h('span.chip', h('span.dot'), 'Live hardware') : h('span.chip.ok', h('span.dot'), `Live hardware · ${p.nodesOnline} of ${p.nodes} online`),
-      saved ? null : h('span.chip', by), project && !saved ? liveChip : null, saved ? null : estop.el));
+    const by = p.designedBy?.startsWith('ai:') ? `Designed with ${p.designedBy.slice(3)}` : null; // a project's own design needs no label
+    estop?.el.classList.toggle('hidden', !!p.channelDefs && !p.channelDefs.some((c) => c.kind === 'actuator')); // nothing here that it could stop
+    if (!saved) {
+      head.append(estop.el);
+      estop.follow();
+    }
+    if (p.scene?.objects.some((o) => o.props?.model === 'ndm-v3')) head.append(h('span.small.faint.at-machine', { 'data-tip': 'The machine decides and doses by itself. The app shows it and can only pass on requests.' }, icon('alert', 14), 'This app cannot stop the machine. Use its red button.'));
+    const source = p.sim ? [h('span.dot'), 'Simulation'] : [h('span.dot'), saved ? 'Live hardware' : `Live hardware · ${p.nodesOnline} of ${p.nodes} online`];
+    const about = { class: p.sim ? 'sim' : saved ? '' : 'ok', 'data-tip': p.sim ? 'The hub calculates the readings itself. No hardware is connected.' : 'Readings and commands go to and from your own controllers.' };
+    marks.append(...[h('span.mark.plain', { 'data-tip': `The size of this project.${by ? ` ${by}.` : ''}` }, p.tierName), saved ? h('span.mark', about, source) : h('a.mark', { href: `#/p/${id}/hardware`, ...about }, source), project && !saved ? liveChip : null].filter(Boolean));
     drawLive();
   }
-  tabsEl.append(...TABS.filter(([t]) => !saved || t === 'twin' || t === 'dashboard').map(([t, ic, label]) => h('a', { href: `#/p/${id}/${t}`, 'data-tab': t }, icon(ic, 16), label)));
+  const link = ([t, ic, label, tip]) => h('a', { href: `#/p/${id}/${t}`, 'data-tab': t, 'data-tip': tip }, icon(ic, 16), label);
+  const moreName = h('span', 'More'), moreButton = h('button.more', { type: 'button', 'data-tip': 'History, automation, build guide, hardware, AI and settings.' }, moreName, icon('down', 14));
+  const moreList = h('div', { 'aria-label': 'More sections', role: 'group' }, MORE.map(link));
+  tabsEl.append(...MAIN.map(link), ...(saved ? [] : [dropdown(moreButton, moreList).el]));
   function drawTabs() {
-    for (const a of tabsEl.children) {
+    for (const a of tabsEl.querySelectorAll('a')) {
       const on = a.dataset.tab === tab;
       a.classList.toggle('active', on);
       if (on) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
-      if (on) tabsEl.scrollLeft = a.offsetLeft - tabsEl.offsetLeft - (tabsEl.clientWidth - a.offsetWidth) / 2;
     }
+    const inside = MORE.find(([t]) => t === tab);
+    moreButton.classList.toggle('active', !!inside);
+    moreName.replaceChildren(...(inside ? [h('span.prefix', 'More: '), inside[2]] : ['More']));
+    // Plant records stay within reach where there are any; other projects have no use for the page.
+    moreList.querySelector('[data-tab="plants"]').classList.toggle('hidden', !(project?.plantRecords || tab === 'plants'));
   }
+  let picked = null; // the part chosen on the twin or on the dashboard, so that both show the same one
   let touched = false; // whether a form on the open tab has been used since it was drawn
   for (const ev of ['input', 'change', 'click', 'focusin']) body.addEventListener(ev, () => (touched = true));
   /**
@@ -220,19 +246,23 @@ export function projectView(main, id, firstTab, known, saved = null) {
   }
   function twinTab() {
     const host = h('div.twin');
-    const selCard = h('section.card.tight'), liveCard = h('section.card.tight');
+    const selCard = h('section.twin-panel.hidden', { 'aria-label': 'Selected part' });
     const wait = h('div.twin-msg.hidden', { role: 'status' }, 'Loading the 3D view…');
     const can3d = has3d;
-    let twin = null, mode = null, labels = true, selected = null, selWidgets = [], lastExtent = '', Twin3D = null, wanted = null, open = true;
+    let twin = null, mode = null, labels = true, covers = true, selected = project.scene.objects.some((o) => o.id === picked) ? picked : null, selWidgets = [], lastExtent = '', Twin3D = null, wanted = null, open = true;
 
+    // A detailed model has front and top views of its own; the drawing is for projects made of simple shapes.
+    const detailed = project.scene.objects.some((o) => o.type === 'model');
     async function mount(next) {
+      const side = next;
+      if (detailed && has3d) next = '3d';
       wanted = next;
       let made = null;
       if (next === '3d' && mode !== '3d') {
         wait.classList.remove('hidden');
         try {
           [{ Twin3D }] = await Promise.all([import('../twin3d.js'), afterPaint()]);
-          if (open && wanted === '3d' && mode !== '3d') made = new Twin3D(host, { onSelect: select });
+          if (open && wanted === '3d' && mode !== '3d') made = new Twin3D(host, { onSelect: select, onMissing: () => toast('The detailed 3D model could not be loaded, so only its outline is shown. Open the Twin again to retry.', 'bad') });
         } catch {
           if (open && wanted === '3d') {
             if (Twin3D) has3d = false;
@@ -245,6 +275,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         if (!open || wanted !== next) return;
       }
       if (mode && (mode === '3d') === (next === '3d')) {
+        if (detailed && next === '3d') return side === '3d' ? twin.resetView() : twin.lookFrom(side);
         mode = next;
         if (next !== '3d') twin.setPlane(next);
         return;
@@ -257,67 +288,53 @@ export function projectView(main, id, firstTab, known, saved = null) {
       lastExtent = extentKey(project.scene);
       twin.setValues(values, !saved && hubNow() - lastData < FRESH_MS);
       twin.setLabels(labels);
+      twin.setCovers?.(covers);
+      if (detailed && side !== '3d') twin.lookFrom?.(side);
       twin.select(selected);
+      if (selected) twin.focus?.(selected);
     }
 
     function select(oid) {
-      selected = oid;
+      selected = picked = oid;
       const o = project.scene.objects.find((x) => x.id === oid);
       selWidgets = [];
       clear(selCard);
-      if (!o) {
-        selCard.append(h('span.eyebrow', project.scene.title || 'Digital twin'),
-          h('p.muted.mt', { style: { 'margin-top': '8px' } }, `Select any part of the model to see what it is${saved ? '' : ' and control it'}.`),
-          project.scene.notes ? h('p.small.faint.mt', { style: { 'margin-top': '8px' } }, project.scene.notes) : null);
-        return;
-      }
+      selCard.classList.toggle('hidden', !o);
+      if (!o) return;
       const keys = [...new Set(Object.values(o.bind || {}))];
       const chans = keys.map((k) => project.channelDefs.find((c) => c.key === k)).filter(Boolean);
       selWidgets = chans.map(widget);
       selWidgets.forEach((w) => values[w.key] !== undefined && w.update(values[w.key], times[w.key]));
       selCard.append(
-        h('div.row.between', h('span.eyebrow', o.type.replace('_', ' ')), h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Clear selection', on: { click: () => { twin?.select(null); select(null); } } }, icon('x', 14))),
+        h('div.row.between', h('span.eyebrow.grow', o.type === 'model' ? 'Part' : o.type.replace('_', ' ')), has3d ? h('button.btn.sm.ghost', { type: 'button', 'data-tip': 'Bring this part closer.', 'aria-label': 'Bring it closer', on: { click: () => twin?.focus?.(oid) } }, icon('eye', 14)) : null, h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Clear selection', on: { click: () => { twin?.select(null); select(null); } } }, icon('x', 14))),
         h('h2', { style: { 'margin-top': '6px' } }, o.label || o.id),
         o.info ? h('p.muted.mt', { style: { 'margin-top': '6px' } }, o.info) : null,
-        h('dl.kv.mt', h('dt', 'Size (W × H × D)'), h('dd', o.size.map((n) => `${+n.toFixed(2)}`).join(' × ') + ' m'), h('dt', 'Position'), h('dd', o.position.map((n) => `${+n.toFixed(2)}`).join(', ') + ' m')),
-        chans.length ? h('div.col.mt', selWidgets.map((w) => w.el)) : h('p.small.faint.mt', 'Not bound to a live channel.'));
-    }
-
-    const liveRows = new Map();
-    function drawLiveCard() {
-      liveRows.clear();
-      clear(liveCard).append(h('div.row.between', h('span.eyebrow', saved ? 'Last known values' : 'Live values'), h('a.small', { href: `#/p/${id}/dashboard` }, 'Dashboard →')),
-        h('dl.kv.mt', { class: saved ? 'old' : '' }, project.channelDefs.slice(0, 10).flatMap((c) => {
-          // A saved value much older than the newest one says so itself.
-          const dd = h('dd', withUnit(c, values[c.key]), saved && lastData - times[c.key] > 60_000 ? ` (${ago(times[c.key])})` : null);
-          liveRows.set(c.key, [c, dd]);
-          return [h('dt', c.label), dd];
-        })));
+        h('dl.kv.mt', h('dt', 'Size (W × H × D)'), h('dd', o.size.map((n) => `${+n.toFixed(2)}`).join(' × ') + ' m')),
+        chans.length ? h('div.col.mt', selWidgets.map((w) => w.el)) : h('p.small.faint.mt', 'This part has no live reading.'));
     }
 
     const start = project.scene.view === '2d' || !can3d ? 'front' : '3d';
     const modes = segmented([...(can3d ? [['3d', '3D']] : []), ['front', 'Front'], ['top', 'Top']], start, mount);
     host.append(
       h('div.twin-tools', modes,
-        h('button.btn.sm', { type: 'button', on: { click: () => { labels = !labels; twin?.setLabels(labels); } } }, icon('eye', 14), 'Labels'),
-        h('button.btn.sm', { type: 'button', on: { click: () => twin?.resetView() } }, icon('refresh', 14), 'Reset view')),
+        h('button.btn.sm', { type: 'button', 'data-tip': 'Show or hide the names and readings on the model.', on: { click: () => { labels = !labels; twin?.setLabels(labels); } } }, icon('eye', 14), 'Labels'),
+        project.scene.objects.some((o) => o.props?.cover) ? h('button.btn.sm', { type: 'button', 'data-tip': 'Take the doors and covers off to see inside, or put them back.', on: { click: () => { covers = !covers; twin?.setCovers?.(covers); } } }, icon('door', 14), 'Covers') : null,
+        h('button.btn.sm', { type: 'button', 'data-tip': 'Go back to the first view.', on: { click: () => twin?.resetView() } }, icon('refresh', 14), 'Reset view')),
       wait,
       h('div.twin-help', !can3d ? '3D is not available in this browser. Drag to move, scroll to zoom.' : matchMedia('(pointer: coarse)').matches ? 'Swipe sideways to turn, pinch to zoom, tap a part' : 'Drag to turn, scroll to zoom, click a part'));
-    body.append(h('div.two', host, h('aside.col', selCard, liveCard)));
+    host.append(selCard);
+    body.append(host);
     mount(start);
-    select(null);
-    drawLiveCard();
+    select(selected);
 
     return {
       onSync() {
         twin?.setValues(values, hubNow() - lastData < FRESH_MS);
         for (const w of selWidgets) if (times[w.key] > w.time) w.update(values[w.key], times[w.key]);
-        for (const [k, [c, dd]] of liveRows) dd.textContent = withUnit(c, values[k]);
       },
       onValues(v, t) {
         twin?.setValues(values, true);
         for (const w of selWidgets) if (v[w.key] !== undefined) w.update(v[w.key], t);
-        for (const [k, [c, dd]] of liveRows) if (v[k] !== undefined) dd.textContent = withUnit(c, v[k]);
       },
       onDesign(changed) {
         if (!changed) return;
@@ -327,7 +344,6 @@ export function projectView(main, id, firstTab, known, saved = null) {
         lastExtent = extent;
         twin?.setValues(values, true);
         select(project.scene.objects.some((o) => o.id === selected) ? selected : null);
-        drawLiveCard();
         toast('The twin was updated', 'ok');
       },
       onSource: drawTab,
@@ -346,15 +362,72 @@ export function projectView(main, id, firstTab, known, saved = null) {
   }
 
   /* ================= Dashboard ================= */
+  /** This machine has a control screen of its own, with its real devices and flow. */
+  function machineTab({ ndm3Dashboard, machineRequests, onScreen }) {
+    let trend = null;
+    const holder = h('div.trend-chart'), draw = (key) => {
+      trend?.destroy();
+      trend = createChart(id, project.channelDefs.find((c) => c.key === key), { units: project.settings.units, start: 360 });
+      clear(holder).append(trend.el);
+    };
+    const CHARTS = [['outlet_ec', 'Outlet EC'], ['outlet_ph', 'Outlet pH'], ['tank_m_level', 'Mixing tank'], ['tank_w_level', 'Water tank']].filter(([k]) => project.channelDefs.some((c) => c.key === k));
+    const requests = saved || !machineRequests ? null : machineRequests(id, () => project);
+    const screen = ndm3Dashboard(project, {
+      requests,
+      openChart: saved ? null : openChart, chosen: picked,
+      chart: saved ? null : h('div', h('div.row.between.wrap', h('h2', 'Readings over time'), segmented(CHARTS, CHARTS[0][0], draw)), holder),
+      onModel: (part) => { picked = part; location.hash = `#/p/${id}/twin`; },
+      onPick: (part) => { picked = part; },
+    });
+    if (!saved) draw(CHARTS[0][0]);
+    const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but no controller is online. ', h('a', { href: `#/p/${id}/hardware` }, 'Connect a controller or switch to simulation →')));
+    const age = () => { noData.classList.toggle('hidden', !!saved || !!project.sim || project.nodesOnline > 0); screen.el.classList.toggle('stale', !!saved || hubNow() - lastData > FRESH_MS); };
+    const show = () => { screen.update(values); age(); };
+    body.append(noData, screen.el);
+    show();
+    // Whatever else the project has, above all every output, gets its ordinary widget below.
+    const more = channelWidgets(project.channelDefs.filter((c) => c.kind === 'actuator' || !onScreen(c.key)));
+    const design = JSON.stringify([project.channelDefs, project.scene]);
+    return {
+      onDesign: () => { if (JSON.stringify([project.channelDefs, project.scene]) !== design) drawTab(); else age(); },
+      onNodes: age, onSource: drawTab, onLock: more.onLock, onBack: more.onBack, onCommand: more.onCommand,
+      onMachine: () => requests?.refresh(), onAutomation: () => requests?.refresh(),
+      onTick(now) { age(); more.onTick(now); requests?.refresh(); },
+      onSync() { show(); more.onSync(); requests?.refresh(); },
+      onValues(v, t) { show(); more.onValues(v, t); for (const c of CHARTS) if (v[c[0]] !== undefined) trend?.key === c[0] && trend.add(t, v[c[0]]); },
+      destroy() { trend?.destroy(); more.destroy(); },
+    };
+  }
+
   function dashboardTab() {
-    const widgets = new Map();
-    const groups = new Map();
-    for (const c of project.channelDefs) (groups.get(c.group) || groups.set(c.group, []).get(c.group)).push(c);
+    if (project.scene.objects.some((o) => o.props?.model === 'ndm-v3')) {
+      if (machineScreen?.isNdm3(project)) return machineTab(machineScreen);
+      if (!machineScreen) {
+        const mine = {};
+        body.append(loadingNote('Loading the control screen'), h('div.widgets', skeletonCards(6, 'widget')));
+        Promise.all([import('../ndm3.js'), import('../machine-requests.js')]).then(([m, r]) => { machineScreen = { ...m, ...r }; if (ctl === mine) drawTab(); }).catch((e) => { machineScreen = { isNdm3: () => false }; if (ctl === mine) { toast(e.message, 'bad'); drawTab(); } });
+        return mine;
+      }
+    }
     if (!project.channelDefs.length) body.append(h('div.card', blank({ ic: 'gauge', title: 'Nothing to show yet', text: 'This project has no sensors or controls. Ask your AI to add them, or paste a design on the AI tab.', action: h('a.btn', { href: `#/p/${id}/ai` }, 'Go to the AI tab') })));
     const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but no controller is online. ', h('a', { href: `#/p/${id}/hardware` }, 'Connect a controller or switch to simulation →')));
     const drawNoData = () => noData.classList.toggle('hidden', !!saved || !!project.sim || project.nodesOnline > 0);
     drawNoData();
     body.append(noData);
+    const channels = JSON.stringify(project.channelDefs);
+    return {
+      ...channelWidgets(project.channelDefs),
+      onDesign: () => { if (JSON.stringify(project.channelDefs) !== channels) drawTab(); else drawNoData(); },
+      onNodes: drawNoData,
+      onSource: drawTab,
+    };
+  }
+
+  /** A widget for each of these sensors and outputs, by group, and what keeps them up to date. */
+  function channelWidgets(defs) {
+    const widgets = new Map();
+    const groups = new Map();
+    for (const c of defs) (groups.get(c.group) || groups.set(c.group, []).get(c.group)).push(c);
     for (const [group, chans] of groups) {
       const grid = h('div.widgets');
       for (const c of chans) {
@@ -366,10 +439,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
       body.append(h('h2.mt-lg', group), h('div.mt', grid));
     }
     let open = true;
-    const channels = JSON.stringify(project.channelDefs);
     /** A few at a time: quick on a slow connection without crowding out commands. */
     const loadHistory = (background) => {
-      const todo = project.channelDefs.filter((c) => c.type === 'number' && c.kind === 'sensor');
+      const todo = defs.filter((c) => c.type === 'number' && c.kind === 'sensor');
       const next = async () => {
         while (open && todo.length) {
           const c = todo.shift();
@@ -385,9 +457,6 @@ export function projectView(main, id, firstTab, known, saved = null) {
     };
     if (!saved) loadHistory(true); // a redraw may come from elsewhere; opening the tab is a touch, which counts
     return {
-      onDesign: () => { if (JSON.stringify(project.channelDefs) !== channels) drawTab(); else drawNoData(); },
-      onNodes: drawNoData,
-      onSource: drawTab,
       onLock: () => widgets.forEach((w) => w.lock(locked)),
       onBack: () => loadHistory(true),
       onSync: () => { for (const [k, w] of widgets) if (times[k] > w.time) w.update(values[k], times[k]); },
@@ -398,7 +467,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       onCommand(c) {
         const def = project.channelDefs.find((x) => x.key === c.channel), off = !!def && c.value === offValue(def);
         const text = { sent: 'Delivered to the controller…', acked: 'Applied', superseded: '',
-          expired: off ? 'The controller never confirmed this. Check at the equipment that it is off.' : 'Not confirmed: cancelled, or the controller did not answer within 30 s' }[c.status];
+          expired: off ? 'The controller never confirmed this. Check at the equipment that it is off.' : 'Not confirmed: cancelled, or the controller did not check in or did not carry it out' }[c.status];
         if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired');
       },
       destroy: () => (open = false),
@@ -454,7 +523,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       count.textContent = `${done} / ${g.steps.length}`;
     };
     body.append(h('section.card', h('div.row.between.wrap', h('div', h('span.eyebrow', 'Build guide'), h('h2', { style: { 'margin-top': '6px' } }, g.title)), h('div.row', h('span.muted.small', 'Steps done'), count)),
-      g.summary ? h('p.muted.mt', g.summary) : null, h('div.progress.mt', bar)));
+      g.summary ? h('p.muted.mt', g.summary) : null, project.scene.notes ? h('p.small.faint.mt', project.scene.notes) : null, h('div.progress.mt', bar)));
     g.steps.forEach((st, i) => {
       const row = h('article.card.step.mt', { class: st.done ? 'done' : '' });
       const tick = h('button.tick', { type: 'button', role: 'checkbox', 'aria-checked': String(st.done), 'aria-label': `Mark step ${i + 1} done`, on: { click: async () => {
@@ -509,7 +578,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
             h('div.notice.warn', icon('key'), h('span', 'Copy this now and put it only on the controller. The hub keeps it encrypted and will not show it again. Never paste it into a chat.')),
             h('div', h('span.eyebrow', 'Save as node.env next to eg_node.py (chmod 600)'), h('pre.codeblock.mt', env)),
             h('button.btn', { type: 'button', on: { click: () => copyText(env, 'Node settings copied') } }, icon('copy', 15), 'Copy settings'),
-            h('div', h('span.eyebrow', 'Then, on the controller'), h('pre.codeblock.mt', 'python3 eg_node.py --env node.env --demo   # test the link with simulated readings\npython3 eg_node.py --env node.env          # real sensors: fill in read_sensors()'))),
+            h('div', h('span.eyebrow', 'Then, on the controller'), h('pre.codeblock.mt', 'python3 eg_node.py --env node.env --simulate   # test the link with simulated readings\npython3 eg_node.py --env node.env              # real sensors: fill in read_sensors()'))),
             actions: [{ label: 'I saved it', kind: 'primary' }] });
           await reload();
           drawTab();
@@ -534,7 +603,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
           source,
           h('p.muted.mt', project.sim
             ? 'The hub is running the simulation models defined for each channel, so the twin and dashboard behave like the real system before you build it. Commands act on the simulation.'
-            : 'The dashboard shows what your controllers report, and commands are queued for them. Simulation is off, so nothing here is made up.'),
+            : 'The dashboard shows what your controllers report, and commands are queued for them. Simulation is off.'),
           h('p.hint.mt', 'The two never mix: while simulating, readings from nodes are ignored and no commands are sent to hardware.')),
         h('section.card', h('span.eyebrow', 'How nodes connect'), h('h2', { style: { margin: '6px 0 10px' } }, 'Outbound only, signed both ways'),
           h('ul.muted', { style: { margin: 0, 'padding-left': '18px' } },
@@ -547,10 +616,10 @@ export function projectView(main, id, firstTab, known, saved = null) {
         project.nodeList.length
           ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th'))),
             h('tbody', project.nodeList.map((n) => h('tr', h('td', n.name, h('div.small.faint.mono', n.id)),
-              h('td', n.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), 'Offline')),
+              h('td', n.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), 'Offline'), refusedLimits(n)),
               h('td', ago(n.lastSeen)), h('td.small', n.channels.length ? n.channels.join(', ') : '–'),
               h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => removeNode(n) } }, icon('trash', 14), 'Remove')))))))
-          : h('p.muted.mt', 'No nodes yet. Add one when your controller is ready; until then the simulation keeps the twin alive.')));
+          : h('p.muted.mt', 'No nodes yet. Add one when your controller is ready; until then the twin runs in simulation.')));
     return { onDesign: drawTab, onNodes: drawTab };
   }
 
@@ -644,9 +713,12 @@ export function projectView(main, id, firstTab, known, saved = null) {
         if (e.code !== 'cancelled') toast(e.message, 'bad');
       }
     };
+    const looks = h('div.mt'); // the same card as on the app's own Settings page
+    import('./settings.js').then((m) => looks.append(m.appearanceCard()), () => {});
     const card = (title, ...kids) => h('section.card.mt', h('h2', { style: { 'margin-bottom': '14px' } }, title), ...kids);
     body.append(
       h('section.card', h('h2', { style: { 'margin-bottom': '14px' } }, 'Project'), h('div.col.gap-lg', field('Name', name), field('Description', desc))),
+      looks,
       card('Site and system', forms.site), card('Hardware and budget', forms.hardware), card('Twin and dashboard', forms.twin), card('Principles', forms.principles),
       h('div.row.mt', h('button.btn.primary', { type: 'button', on: { click: busy(save) } }, 'Save settings')),
       h('section.card.mt-lg', h('div.row.between.top', h('div.grow', h('h2', 'Let AI agents send commands'),
@@ -660,7 +732,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   const VIEWS = { twin: twinTab, dashboard: dashboardTab, history: historyTab, plants: plantsTab, automation: automationTab, guide: guideTab, hardware: hardwareTab, ai: aiTab, settings: settingsTab };
 
   /* ----- first load, and every refresh ----- */
-  const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online]) });
+  const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online, n.refusedLimits]) });
   let es = null, retry = 0, doubt = 0, heard = 0; // heard: when the live stream last said anything
   /** The hub is out of reach: say so, switch the controls off, and start over with a new connection. */
   function lost() {
@@ -718,6 +790,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     sure();
     setLocked(false); // the hub answered, even if the live stream is still coming back
     drawHead();
+    drawTabs();
     if (!before) drawTab();
     else if (shown() !== before) {
       ctl?.onDesign?.(project.revision !== revision);
@@ -770,6 +843,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     on('design', refresh((changed) => ctl?.onDesign?.(changed)));
     on('nodes', refresh(() => ctl?.onNodes?.()));
     on('command', (c) => ctl?.onCommand?.(c));
+    on('machine', () => ctl?.onMachine?.());
     on('automation', (d) => { estop.set(d.stop); ctl?.onAutomation?.(); });
     es.onerror = () => {
       if (!alive) return;
@@ -793,6 +867,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   }, 4000);
 
   function destroy() {
+    estop?.destroy();
     alive = false;
     es?.close();
     clearTimeout(retry);
@@ -813,6 +888,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       tab = valid(next);
       window.scrollTo(0, 0);
       drawTabs();
+      drawHead();
       drawTab();
     },
     destroy,

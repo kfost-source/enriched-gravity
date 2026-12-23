@@ -55,7 +55,7 @@ const HELP = {
 export async function onlineView(main) {
   const wrap = h('div', h('div.col.gap-lg', skeletonCards(3)));
   main.append(
-    h('header.page-head', h('div', h('span.eyebrow', 'Going online'), h('h1', { style: { 'margin-top': '6px' } }, 'Give this hub a public address'),
+    h('header.page-head', h('div', h('a.crumb', { href: '#/ai', 'data-tip': 'Back to AI connection.' }, 'AI connection', h('span', ' / Going online')), h('h1', 'Give this hub a public address'),
       h('p', 'Claude and ChatGPT on the web connect from the internet, so they need one. This page explains the ways and checks the result. It changes nothing by itself.'))),
     wrap);
   const d = await api.get('/api/online');

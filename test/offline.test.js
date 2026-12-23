@@ -18,8 +18,8 @@ test('offline worker', async (t) => {
   const source = await (await get('/sw.js')).text();
   const shell = JSON.parse(/^const SHELL = (.*);$/m.exec(source)[1]);
 
-  await t.test('it lists every public file with its own checksum, and nothing else', async () => {
-    const expected = files(path.join(ROOT, 'public')).filter((f) => f !== '/sw.js').map((f) => (f === '/index.html' ? '/' : f));
+  await t.test('it lists every public file with its own checksum, except the large models, and nothing else', async () => {
+    const expected = files(path.join(ROOT, 'public')).filter((f) => f !== '/sw.js' && !f.startsWith('/models/') && !f.endsWith('.txt')).map((f) => (f === '/index.html' ? '/' : f));
     assert.deepEqual(Object.keys(shell.files).sort(), expected.sort());
     for (const [url, sum] of Object.entries(shell.files)) {
       const r = await get(url);

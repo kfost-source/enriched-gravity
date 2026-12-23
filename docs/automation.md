@@ -19,10 +19,10 @@ A project has one automation document:
     }
   },
   "programs": [
-    { "id": "s1", "name": "Water the trays", "on": true, "output": "pump", "value": 1,
+    { "id": "s1", "name": "Run the circulation pump", "on": true, "output": "pump", "value": 1,
       "type": "schedule", "days": [1, 2, 3, 4, 5, 6, 7], "from": "06:00", "to": "22:00",
       "everySec": 3600, "forSec": 600 },
-    { "id": "r1", "name": "Cool the rack", "on": true, "output": "fan", "value": 1,
+    { "id": "r1", "name": "Cool the workshop", "on": true, "output": "fan", "value": 1,
       "type": "rule", "sensor": "air_temp", "when": "above", "start": 28, "stop": 26 }
   ]
 }
@@ -262,8 +262,8 @@ lowest value. For a motor from -100 to 100 that was full speed backwards, and it
 safe, set it as the safe value under **Limits**, and check that your controller's `LIMITS` and `fail_safe()` say the same.
 
 **Controllers that cannot do this:** a controller says which revision of the limits it keeps, each time it reports. One that names none, or an older one,
-does not count as protected. That is so for older versions of `eg_node.py` and for the client for small boards, which only enforces the limits in its own
-devices file. For these the hub applies the limits as long as it is connected, the Automation page names them, and programs may never be
+does not count as protected. That is so for older versions of `eg_node.py`, and for a small board whose memory is too small for the limits: it then lets
+nothing be switched on, and the Hardware page says why. For these the hub applies the limits as long as it is connected, the Automation page names them, and programs may never be
 switched on in Live hardware.
 
 **A possible later step:** programs the owner marks `"offline": true`, such as short watering pulses, could go on without the hub.

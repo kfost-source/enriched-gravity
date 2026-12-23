@@ -62,7 +62,7 @@ device, physical access to controllers, and denial of service at the network lev
 `npm run test-mode` opens the app without a sign-in, for development. The server contains no
 bypass, so no setting, header or address can switch one on in the normal start. Test mode is a
 separate program (`tools/test-mode.js`) that starts the ordinary server on an empty temporary
-folder, completes the ordinary setup itself, and relays the browser to it as that made-up owner.
+folder, completes the ordinary setup itself, and relays the browser to it as that temporary owner.
 
 - It listens on `127.0.0.1` only and refuses to start when any hub setting (address, HTTPS, proxy,
   data folder, key) or `NODE_ENV=production` is present.
@@ -70,7 +70,7 @@ folder, completes the ordinary setup itself, and relays the browser to it as tha
 - Live hardware, node keys and paid AI requests are refused.
 - It drops browser cookies in both directions, so a real hub's sign-in on the same computer is
   neither read nor replaced.
-- Its data is deleted when it closes. If it is killed instead, an `eg-throwaway-…` folder of made-up
+- Its data is deleted when it closes. If it is killed instead, an `eg-throwaway-…` folder of simulated
   data stays in the system's temporary folder and can be deleted.
 - Any program running on the same computer can open it. Do not enter anything real in it.
 
@@ -281,6 +281,19 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - In CSV files, text that a spreadsheet would run as a formula gets a leading apostrophe.
 - Hourly summaries are kept for five years, longer than "Keep history for" in the project
   settings, which covers single readings. Deleting a project deletes its summaries too.
+
+## Requests to the Nutrient Dosing Machine
+
+| Route (under `/api/projects/:id`) | Needs |
+|---|---|
+| `GET machine` | signed-in owner |
+| `POST machine/request` | signed-in owner and an authenticator code |
+
+- **Only two requests exist**: another EC goal for a zone, and a batch for a zone without a sensor kit. The hub builds the line itself from a checked
+  number, so no other text can reach the machine. [docs/machine.md](docs/machine.md) says when each is refused, and what is never sent.
+- **Only the simulated machine can be asked.** In a project with live hardware the request is refused.
+- **AI connections** have no tool for it.
+- **The app cannot stop the machine.** Its page says so. While the emergency stop of the project is on, no request is passed on.
 
 ## Automation
 
