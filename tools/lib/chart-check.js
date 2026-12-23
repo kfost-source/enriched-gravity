@@ -98,6 +98,46 @@ async function checks(hub, fx, check, shots) {
     await page.until(`document.querySelectorAll('.modal details.data')[1].querySelectorAll('tbody tr').length >= 7`);
     await page.eval(`(document.querySelectorAll('.modal details.data')[1].open = false, 1)`);
   });
+  await check('chart: open tables follow the chart', async () => {
+    const first = () => page.eval(`[...document.querySelectorAll('.modal details.data')].map((d) => [d.querySelector('tbody').textContent, d.querySelectorAll('tbody tr').length])`);
+    await page.eval(`(document.querySelectorAll('.modal details.data').forEach((d) => { d.open = true; }), 1)`);
+    await settled();
+    const [a, logA] = await first();
+    await page.click('.modal .seg button:nth-child(4)');
+    await settled();
+    const [b, logB] = await first();
+    assert.ok(b[1] > 50 && a[0] !== b[0], 'readings of the old period');
+    assert.deepEqual([logA[1], logB[1]], [7, 4], 'log entries of the old period');
+    await page.click('.modal .seg button:nth-child(5)');
+    await settled();
+    assert.equal((await first())[1][1], 7);
+    await tool('Zoom in');
+    await tool('Earlier');
+    await tool('Earlier');
+    await settled();
+    const [c, logC] = await first();
+    assert.ok(c[1] > 50 && c[0] !== a[0] && logC[1] < 7, `${c[1]} readings, ${logC[1]} entries after zooming`);
+    await full();
+    await page.eval(`(document.querySelectorAll('.modal details.data').forEach((d) => { d.open = false; }), 1)`);
+  });
+  await check('chart: zoomed into an outage, it says so and does not load for ever', async () => {
+    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 }), now = Date.now(), gap = [p.id, ph.key, now - 4 * HOUR, now - 2 * HOUR];
+    const lost = db.prepare('SELECT project, channel, ts, value FROM samples WHERE project = ? AND channel = ? AND ts BETWEEN ? AND ?').all(...gap);
+    db.prepare('DELETE FROM samples WHERE project = ? AND channel = ? AND ts BETWEEN ? AND ?').run(...gap);
+    await page.click('.modal .seg button:nth-child(2)'); // 6 hours: every reading is there, so nothing finer is asked for
+    await wait(500);
+    for (let i = 0; i < 3; i++) await tool('Zoom in'); // around the middle, 3 hours ago
+    await page.until(`/No readings here/.test(${C}.textContent)`);
+    await full();
+    const add = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
+    db.exec('BEGIN');
+    for (const r of lost) add.run(r.project, r.channel, r.ts, r.value);
+    db.exec('COMMIT');
+    db.close();
+    await page.click('.modal .seg button:nth-child(4)');
+    await page.click('.modal .seg button:nth-child(5)');
+    await settled();
+  });
   await check('chart: with very many log entries the older ones appear when zoomed in, and stay out of the full view', async () => {
     const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
     const add = db.prepare("INSERT INTO grow_log (project, batch, ts, kind, product, note) VALUES (?, NULL, ?, 'note', '', 'many')"), now = Date.now();
@@ -171,6 +211,21 @@ async function checks(hub, fx, check, shots) {
     await act([finger('f1', cx, cx + 100)]);
     await settled();
     assert.notEqual(await where(), there);
+    await full();
+    // A pinch that starts on the sign of a log entry, which is drawn anew while the fingers move.
+    const [mx, my] = await page.eval(`(() => { const r = ${C}.querySelectorAll('.entry')[1].getBoundingClientRect(); return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; })()`);
+    const on = finger('f1', mx, mx - 60);
+    for (const a of on.actions) if (a.type === 'pointerMove') a.y = my;
+    await act([on, finger('f2', mx + 60, mx + 160)]);
+    await settled();
+    const before = await span();
+    assert.ok(before < 400, `zoomed to ${before} hours`);
+    // Firefox forgives what a phone does not, so both halves of the cure are looked at directly.
+    assert.equal(await page.eval(`!!document.elementFromPoint(...(() => { const r = ${C}.querySelector('.entry').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()).closest('.entry')`), false, 'a finger can hold on to a sign');
+    await page.eval(`(${C}.querySelector('svg').dispatchEvent(new PointerEvent('pointerdown', { pointerId: 71, isPrimary: true, button: 0, pointerType: 'mouse', clientX: ${x + 80}, clientY: ${cy} })), 1)`); // and its end is never heard of
+    await act([finger('f1', cx, cx + 60)]);
+    await settled();
+    assert.ok(Math.abs((await span()) / before - 1) < 0.05, 'one finger moves, and no longer zooms');
     await full();
   });
   await check('chart: keyboard zooms, moves, reads past the edge and goes back', async () => {

@@ -51,7 +51,9 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { project_id: pid }, required: ['project_id'], additionalProperties: false },
     run: (a) => {
       const v = view(project(a));
-      return { ...v, channels: v.channelDefs, channelDefs: undefined, nodes: v.nodeList, nodeList: undefined };
+      // Plants the owner has switched off stay saved, but are not something to design for.
+      const settings = v.settings.growMethod === 'none' ? { ...v.settings, crops: '' } : v.settings;
+      return { ...v, settings, channels: v.channelDefs, channelDefs: undefined, nodes: v.nodeList, nodeList: undefined };
     },
   },
   {
@@ -86,19 +88,21 @@ const TOOLS = [
     title: 'Read live values',
     annotations: READ,
     scope: 'read',
-    description: 'Latest value of every channel, plus recent history when a channel is named.',
+    description: 'Latest value of every channel, plus recent history when a channel is named. A long history is thinned out to the lowest and highest reading of each stretch of time; history_averages then has [time, average, number of readings] for each stretch.',
     inputSchema: {
       type: 'object',
       properties: { project_id: pid, channel: { type: 'string', description: 'Optional channel key for history.' }, minutes: { type: 'number', description: 'History window, default 60.' } },
       required: ['project_id'],
       additionalProperties: false,
     },
-    run: (a) => {
+    run: async (a) => {
       const p = project(a);
       const out = { source: sourceName(p), latest: latest(p.id) };
       if (a.channel) {
         if (!p.channels.some((c) => c.key === a.channel)) throw new HttpError(404, 'unknown_channel', `No channel called "${S.plain(a.channel)}".`);
-        out.history = history(p, a.channel, Number(S.plain(a.minutes)) || 60);
+        const { points, means } = await history(p, a.channel, Number(S.plain(a.minutes)) || 60);
+        out.history = points;
+        if (means) out.history_averages = means;
       }
       return out;
     },
@@ -137,6 +141,7 @@ function describe({ name, title, description, inputSchema, annotations, scope })
 
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
 
+/** The reply, or a promise of it from a tool that takes its time. */
 function dispatch(msg, token, ip) {
   if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return rpcError(msg?.id, -32600, 'Invalid request');
   const { id, method, params } = msg;
@@ -151,7 +156,7 @@ function dispatch(msg, token, ip) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'enriched-gravity', title: 'Enriched Gravity', version: cfg.version },
         instructions:
-          'Enriched Gravity is the owner\'s self-hosted hub for automated hydroponic and off-grid systems. Call get_design_guide before designing. Designs are declarative JSON only. Never ask the owner to share passwords, authenticator codes or node keys.',
+          'Enriched Gravity is the owner\'s self-hosted hub for their own automated systems, whatever those do. Call get_design_guide before designing. Designs are declarative JSON only. Never ask the owner to share passwords, authenticator codes or node keys.',
       });
     case 'ping':
       return ok({});
@@ -166,14 +171,20 @@ function dispatch(msg, token, ip) {
       }
       if (!S.rateLimit(`mcp:${token.id}`, 120, 60_000)) return text('rate_limited: At most 120 tool calls a minute. Wait a moment.', true);
       const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
-      try {
-        const result = tool.run(args, who, ip, token.id);
+      const done = (result) => {
         if (tool.scope === 'read') audit(who, `mcp:${tool.name}`, S.plain(args.project_id), ip);
         return text(result);
-      } catch (e) {
+      };
+      const failed = (e) => {
         if (e instanceof HttpError) return text(`${e.code}: ${e.message}`, true);
         log.error('agent_tool_failed', 'MCP tool error.', { tool: tool.name, error: e });
         return text('internal_error', true);
+      };
+      try {
+        const result = tool.run(args, who, ip, token.id);
+        return result instanceof Promise ? result.then(done).catch(failed) : done(result);
+      } catch (e) {
+        return failed(e);
       }
     }
     default:
@@ -200,11 +211,14 @@ export function registerMcp(route) {
       ctx.res.writeHead(202, { 'Cache-Control': 'no-store' });
       return ctx.res.end();
     };
-    if (!Array.isArray(body)) return answer([one(body)].filter(Boolean));
+    if (!Array.isArray(body)) {
+      const reply = one(body), send = (r) => answer([r].filter(Boolean));
+      return reply instanceof Promise ? reply.then(send) : send(reply);
+    }
     return (async () => {
       const replies = [];
       for (const m of body.slice(0, 20)) {
-        replies.push(one(m));
+        replies.push(await one(m));
         await breathe(); // however much an agent asks for, everybody else gets a turn in between
       }
       return answer(replies.filter(Boolean));

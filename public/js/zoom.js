@@ -49,6 +49,11 @@ export function gestures(el, { now, set, least }) {
   };
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
+    if (e.isPrimary) { // the first finger: any other is left over from a gesture whose end was missed
+      down.clear();
+      moved = false;
+    }
+    if (e.pointerType !== 'mouse') el.setPointerCapture(e.pointerId);
     down.set(e.pointerId, xOf(e));
     hold();
   });

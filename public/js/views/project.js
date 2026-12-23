@@ -485,7 +485,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     };
     const source = segmented([['sim', 'Simulation'], ['live', 'Live hardware']], project.sim ? 'sim' : 'live', setSource);
     const addNode = () => {
-      const name = h('input.input', { maxlength: 60, placeholder: 'e.g. Rack controller (ESP32)' });
+      const name = h('input.input', { maxlength: 60, placeholder: 'e.g. Main controller (ESP32)' });
       modal({ title: 'Add a hardware node', body: field('Name', name, 'One node per controller board.'), actions: [{ label: 'Cancel' }, { label: 'Create key', kind: 'primary', run: async (close) => {
         try {
           const r = await api.post(`/api/projects/${id}/nodes`, { name: name.value });
@@ -524,7 +524,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
           h('p.hint.mt', 'The two never mix: while simulating, readings from nodes are ignored and no commands are sent to hardware.')),
         h('section.card', h('span.eyebrow', 'How nodes connect'), h('h2', { style: { margin: '6px 0 10px' } }, 'Outbound only, signed both ways'),
           h('ul.muted', { style: { margin: 0, 'padding-left': '18px' } },
-            h('li', 'Your controller calls the hub over HTTPS every few seconds. Nothing listens on your farm network, so there are no ports to open.'),
+            h('li', 'Your controller calls the hub over HTTPS every few seconds. Nothing listens on the network your equipment uses, so there are no ports to open.'),
             h('li', 'Every request is signed with the node key (HMAC-SHA256) with a timestamp and nonce, so it cannot be forged or replayed.'),
             h('li', 'Commands ride back in the signed reply, are limited to each channel’s range, and expire after 30 seconds if not delivered.'),
             h('li', h('span', 'Reference client: '), h('code', 'hardware/eg_node.py'), h('span', ' (Python standard library only). Protocol: '), h('code', 'hardware/README.md'), '.')))),
@@ -542,7 +542,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /* ================= AI ================= */
   function aiTab() {
-    const brief = h('textarea.input.mono', { rows: 18, spellcheck: 'false', maxlength: 12000, value: project.brief, placeholder: 'Nothing written yet. Describe the space, the plants, the parts you have and what matters most to you.' });
+    const brief = h('textarea.input.mono', { rows: 18, spellcheck: 'false', maxlength: 12000, value: project.brief, placeholder: 'Nothing written yet. Describe the space, what the system should do, the parts you have and what matters most to you.' });
     const prompt = `Use Enriched Gravity. Open my project "${project.name}" (id ${project.id}), read the design guide and my brief, then ask me your questions before you design anything.`;
     const importBox = h('textarea.input.mono', { rows: 10, spellcheck: 'false', placeholder: '{ "channels": [...], "scene": {...}, "guide": {...} }' });
     const importErr = h('p.error', { role: 'alert' });
