@@ -42,6 +42,8 @@ Tested with simulated hardware only.
 - The controller client now also runs your safe-state step when a sensor or a command fails, and at start and
   stop. After a power cut it cannot, so the wiring has to be safe by itself.
 - An "off" is sent again until the controller confirms it, for up to 5 minutes, and an agent cannot replace it.
+- `eg_node.py` ignores a command that is older than the last time it put the output in its safe state, so a repeated "off"
+  cannot switch an output whose safe value is "on".
 - The controller client limits how long and how often an output runs. List each output in its `LIMITS`: one that
   is not listed can only be switched off.
 - A command meant for the simulation is refused when the project uses live hardware.
