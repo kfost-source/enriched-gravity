@@ -174,7 +174,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (byAgent && !isOff) {
     sweepCommands();
     if (commands.get(project.id)?.some((x) => x.channel === c.key && !x.by.startsWith('ai:') && (x.status === 'pending' || x.status === 'sent'))) {
-      throw new HttpError(409, 'owner_first', 'The owner has just set this output, and the controller has not confirmed it yet. Look at the new value before you change it.');
+      throw new HttpError(409, 'owner_command_waiting', 'The owner has just set this output, and the controller has not confirmed it yet. Look at the new value before you change it.');
     }
   }
   if (!isOff && !S.rateLimit(`cmd:${project.id}:${byAgent ? 'ai' : 'owner'}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');

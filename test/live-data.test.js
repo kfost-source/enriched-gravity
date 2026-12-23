@@ -373,9 +373,9 @@ test('what an agent sends never uses up, replaces or undoes what the owner sends
   const a = agent(['read', 'control']);
   const byAgent = (value) => a.tool('send_command', { project_id: p.id, channel: 'valve_open', value, source: 'live hardware' });
   p.command(0);
-  assert.throws(() => byAgent(70), /owner_first/);
+  assert.throws(() => byAgent(70), /owner_command_waiting/);
   assert.deepEqual(p.sync(), [0], 'the "off" of the owner is still there');
-  assert.throws(() => byAgent(70), /owner_first/, 'it was sent, but nobody has confirmed it yet');
+  assert.throws(() => byAgent(70), /owner_command_waiting/, 'it was sent, but nobody has confirmed it yet');
   p.source(true);
   p.source(false);
   p.command(40);
