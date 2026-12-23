@@ -85,7 +85,7 @@ jobs:
         run: |
           show() { head -c 4000 | sed 's/%/%25/g' | awk -v kind="$1" 'NR == 1 { printf "::%s::", kind } { printf "%s%%0A", $0 } END { if (NR) print "" }'; }
           grep -E '^(✔|✖|ℹ (version|protocol|[A-Za-z]*Error))' "$RUNNER_TEMP/results.txt" | show notice
-          sed -n '/failing tests:/,$p' "$RUNNER_TEMP/results.txt" | grep -vE '^ +at .*(node:internal|node_modules)' | show error
+          sed -n '/failing tests:/,$p' "$RUNNER_TEMP/results.txt" | { grep -vE '^ +at .*(node:internal|node_modules)' || true; } | show error
 
   private-data:
     name: No private data or secrets

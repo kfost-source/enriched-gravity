@@ -136,6 +136,9 @@ connection as soon as it is made, and the pairing window closes.
 - ChatGPT asks you before it uses a tool that changes something. Claude has its own tool
   permissions on the connector's page.
 - Whether you can add a custom server depends on your plan and, at work, on your administrator.
+  [OpenAI's help](https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta)
+  names ChatGPT Business, Enterprise and Edu.
+- Claude only connects to the standard HTTPS port, 443.
 - After you revoke a connection, press the Connect button again before reconnecting. In ChatGPT
   you can reuse the plugin you already created.
 
@@ -144,17 +147,16 @@ and nothing is connected until you approve it on a trusted device.
 
 ### Claude Code
 
-Create an access token on the **AI connection** page, then:
+This works on the hub's own computer without going online, and needs no access token. On the
+**AI connection** page, under *Other ways to connect*, open a pairing window. Then run this
+command, which is the same on Windows, Mac and Linux:
 
 ```bash
-export EG_TOKEN='paste-token-here'
+claude mcp add --transport http --scope user enriched-gravity http://localhost:8787/mcp
 ```
 
-```bash
-claude mcp add --transport http enriched-gravity http://localhost:8787/mcp --header "Authorization: Bearer $EG_TOKEN"
-```
-
-This works on the same machine without going online.
+Start Claude Code, type `/mcp`, choose `enriched-gravity`, sign in, and approve on the hub. For a
+computer without a browser, the same page shows how to use an access token instead.
 
 ### Claude Desktop (local bridge)
 
@@ -412,8 +414,9 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
 
 - **Tested here:** the full browser flow, simulator, node client, MCP tools through the bridge,
   and the sign-in for Claude and ChatGPT against a local test client that follows their published
-  documentation. **Not yet tested:** a connection from the real Claude or ChatGPT (that needs a
-  public HTTPS address), OpenAI's Secure MCP Tunnel, always-on agents such as OpenAI's Dots or
+  documentation. GitHub also connects the official open source MCP client libraries to a hub
+  (`test/mcp-client`). **Not yet tested:** a connection from the real Claude or ChatGPT (that needs a
+  public HTTPS address), OpenAI's Secure MCP Tunnel, Claude Code itself, always-on agents such as OpenAI's Dots or
   Claude Duet, and in-app brainstorming against the live APIs.
 - Hardware cost ranges and starter parts lists are rough guides, not quotes.
 - Control logic (schedules, PID loops, interlocks) belongs on the controller, where it keeps
