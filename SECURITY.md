@@ -162,6 +162,8 @@ is exactly the kind of feature that had to change. Instead:
 - [ ] Prefer a private network (WireGuard or similar) if you do not need cloud connectors.
 - [ ] Run the hub as an unprivileged user; keep `data/` readable by that user only.
 - [ ] Back up `data/` (database **and** `master.key`), and keep recovery codes offline.
+      Database upgrades leave copies in `data/backups/`. They hold the same hashed and encrypted
+      secrets as the database, with the same owner-only permissions, so protect them equally.
 - [ ] Set `EG_TRUST_PROXY=1` only behind your own reverse proxy, and make that proxy overwrite
       `X-Forwarded-For`.
 - [ ] Keep Node.js and the operating system patched.
