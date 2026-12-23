@@ -274,7 +274,10 @@ export function carryAutomation(current, next, file) {
       let state = null;
       try {
         checkSaved(row, was.channels);
-        if (parse(to.state)) state = JSON.stringify(carried(today, doc, was, will));
+        const met = !!was.hadController || current.prepare("SELECT data FROM docs WHERE col = 'nodes'").all().map((r) => parse(r.data)).some((n) => n?.projectId === row.project && n.lastSeen);
+        if (parse(to.state)) state = JSON.stringify(carried(today, doc, was, will, met));
+        // A design keeps what "off" means for hardware that was connected once, also if the backup does not know of it yet.
+        if (met) next.prepare("UPDATE docs SET data = ? WHERE col = 'projects' AND id = ?").run(JSON.stringify({ ...will, hadController: true }), row.project);
       } catch {
         /* damaged */
       }
@@ -294,8 +297,10 @@ export function carryAutomation(current, next, file) {
   }
 }
 
-function carried(today, doc, was, will) {
+function carried(today, doc, was, will, met) {
   const state = forget(today), sim = !!will.sim?.enabled;
+  // An output that is younger than the backup is as good as removed.
+  if (met) for (const c of was.channels) if (c.kind === 'actuator' && !will.channels.some((x) => x.key === c.key && x.kind === c.kind)) state.kept[c.key] = { safe: safeOf(doc, c), type: c.type, known: true };
   if (sim !== !!was.sim?.enabled) Object.assign(state, { outs: state.parked, parked: notStarted(state.outs), sensors: {}, locks: {} });
   if (!sim) resumeOwed(state);
   if (sim && !was.sim?.enabled) state.held = { live: hardwareView(doc, was.channels) };

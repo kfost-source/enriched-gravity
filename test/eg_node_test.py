@@ -1372,12 +1372,12 @@ class FromTheHub(unittest.TestCase):
 
     def test_what_is_off_is_not_set_to_a_new_safe_value_by_itself(self):
         """The hub was restored, or a project went live: the range is another one, and with it the value closest to 0."""
-        for low, off in ((10, 0), (0, 10)):
-            with self.subTest(low):
-                channels = lambda least: [{**c, "min": least} if c["key"] == "vent" else c for c in CHANNELS]
-                rig = self.rig([[]] * 3 + [[command("c1", off, "vent")]] + [[]] * 8, self.sets((0, {}, {"channels": channels(off)}), (6, {}, {"channels": channels(low)})),
+        for old, new, off, after in (((0, 100), (10, 100), 0, [0]), ((10, 100), (0, 100), 10, [10, 0]), ((-100, -20), (10, 100), -20, [-20])):
+            with self.subTest(new):
+                channels = lambda span: [{**c, "min": span[0], "max": span[1]} if c["key"] == "vent" else c for c in CHANNELS]
+                rig = self.rig([[]] * 3 + [[command("c1", off, "vent")]] + [[]] * 8, self.sets((0, {}, {"channels": channels(old)}), (6, {}, {"channels": channels(new)})),
                                limits={}, read=lambda rig: {}).run()
-                self.assertEqual([v for c, v in rig.applied if c == "vent"], [off] if low > off else [off, low], rig.log)
+                self.assertEqual([v for c, v in rig.applied if c == "vent"], after, rig.log)
                 os.remove(self.file)
 
     def test_a_limit_on_one_output_does_not_hold_up_a_command_for_another(self):

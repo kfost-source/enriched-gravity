@@ -624,6 +624,27 @@ const isKept = (a, key) => {
   return !!L && !!k && k.safe === L.safe && Object.keys(L).length === 1;
 };
 const MAX_KEPT = 300;
+/** Remembers the "off" of an output that goes. If there are too many, the oldest that no hardware can know goes first. */
+function remember(project, a, kept, c) {
+  const known = !project.sim?.enabled || !!a.state.held.live?.channels[c.key] || col.nodes.all().some((n) => n.projectId === project.id && n.channels?.includes(c.key));
+  delete kept[c.key]; // it is the newest now
+  kept[c.key] = { safe: safeOf(a.doc, c), type: c.type, known };
+  while (Object.keys(kept).length > MAX_KEPT) {
+    const spare = Object.keys(kept).filter((k) => k !== c.key && !isKept(a, k));
+    const oldest = spare.find((k) => !kept[k].known) ?? spare[0];
+    if (!oldest) return;
+    delete kept[oldest];
+  }
+}
+/** Why this output cannot keep its "off", and what helps. */
+function wouldMove(c, was) {
+  const off = was.type !== 'boolean' ? was.safe : was.safe ? 'on' : 'off', owner = 'the owner sets another safe value on the Automation tab';
+  const help = was.type === c.type ? `Use a range that contains ${off}. To move it, first use a range that contains both ${off} and the new value; then ${owner}; then send this design again.`
+    : was.type === 'boolean' && was.safe ? `An on/off output and a range have only "off" and 0 in common, so first ${owner}: "off".`
+      : was.type === 'boolean' || was.safe === 0 ? 'Use a range that contains 0.'
+        : `An on/off output and a range have only "off" and 0 in common. First use a range that contains both ${off} and 0; then ${owner}: 0; then send this design again.`;
+  return new HttpError(409, 'off_would_move', `Nothing was changed. The safe value of ${c.label} (${c.key}) is ${off}, and a design cannot move it, because a controller has been connected to this project. ${help}`);
+}
 /**
  * What "off" is after this design. Once a controller has ever connected, a design does not move it: a controller may go to a
  * new "off" by itself, and the hardware would run. So an "off" that went without saying is written down where the new range
@@ -635,24 +656,22 @@ function keepOffs(project, a, channels, limits) {
   const isOutput = (c) => c?.kind === 'actuator', kept = { ...a.state.kept }, stays = [], live = a.state.held.live;
   const before = new Map(project.channels.filter(isOutput).map((c) => [c.key, c])), after = new Set(channels.filter(isOutput).map((c) => c.key));
   limits = { ...limits };
-  for (const c of before.values()) if (!after.has(c.key)) kept[c.key] = { safe: safeOf(a.doc, c), type: c.type };
-  if (Object.keys(kept).length > MAX_KEPT) throw new HttpError(409, 'too_many_outputs', 'This project has had too many different outputs. Use the key of an earlier one again.');
+  for (const c of before.values()) if (!after.has(c.key)) remember(project, a, kept, c);
   for (const c of channels.filter(isOutput)) {
-    const old = before.get(c.key), gone = old || !live?.channels[c.key] ? null : { safe: safeOf(live, live.channels[c.key]), type: live.channels[c.key].type };
+    const old = before.get(c.key), then = live?.channels[c.key], gone = isOutput(then) ? { safe: safeOf(live, then), type: then.type } : null;
     const was = old ? { safe: safeOf(a.doc, old), type: old.type } : kept[c.key] || gone;
     if (!was) continue; // a new one
     // On/off and a range have only 0 in common.
     const fits = was.type === c.type ? c.type === 'boolean' || (was.safe >= c.min && was.safe <= c.max) : was.safe === 0 && (c.type === 'boolean' || (c.min <= 0 && c.max >= 0));
-    if (!fits) {
-      const off = was.type === 'boolean' ? (was.safe ? 'on' : 'off') : was.safe;
-      throw new HttpError(409, 'off_would_move', `Nothing was changed. The safe value of ${c.label} (${c.key}) is ${off}, and a design cannot move it, because a controller has been connected to this project. ${was.type === c.type ? `Keep ${off} inside the range of this output` : `Keep this output ${was.type === 'boolean' ? 'on/off' : 'a range'}`}, or ask the owner to set another safe value on the Automation tab first.`);
-    }
+    if (!fits) throw wouldMove(c, was);
     if (safeOf({ limits }, c) === was.safe) continue;
     limits[c.key] = { ...limits[c.key], safe: was.safe };
-    kept[c.key] = { safe: was.safe, type: c.type };
+    kept[c.key] = { safe: was.safe, type: c.type, known: true };
     if (a.doc.limits[c.key]?.safe !== was.safe) stays.push(`${c.label} (${was.safe})`);
   }
-  return { limits, kept, stays };
+  // In the order from before: automation goes on only with exactly the settings that were previewed.
+  const order = [...new Set([...Object.keys(a.doc.limits), ...Object.keys(limits)])].filter((k) => limits[k]);
+  return { limits: Object.fromEntries(order.map((k) => [k, limits[k]])), kept, stays };
 }
 /** Saves a design, with what checkDesign() returned for it. */
 export function saveDesign(project, offs, write) {
@@ -850,7 +869,9 @@ export function registerAutomation(route) {
     const same_ = docPrint(doc) === docPrint(a.doc);
     if (same_) return view(project);
     const newSafe = otherSafe(a.doc, doc, project.channels).length > 0;
-    const next = { doc, clock: wallClock(doc.timeZone) };
+    // What the owner sets here is the owner's, also if the hub wrote the same value down once.
+    const kept = Object.fromEntries(Object.entries(a.state.kept).filter(([k]) => !doc.limits[k] || JSON.stringify(doc.limits[k]) === JSON.stringify(a.doc.limits[k])));
+    const next = { doc, clock: wallClock(doc.timeZone), state: { ...a.state, kept } };
     if (a.enabled && !whyNot(project, a) && onlyLess(a.doc, doc)) next.enabled = next.previewed = print(project, doc);
     else if (a.enabled) Object.assign(next, { enabled: null, offReason: 'It was changed. Preview it again, then switch it on.' });
     change(a, next, () => {

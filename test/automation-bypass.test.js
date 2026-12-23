@@ -337,13 +337,15 @@ test('nothing that is designed or set in Simulation ever reaches real hardware',
   await command('refill', 1);
   await sync();
   await owner.call('PATCH', base, { sim: true });
+  const { token } = await owner.token(['read', 'design']);
+  assert.equal((await redesign({ refill: { type: 'number', min: 0, max: 2, initial: 0 } }, token)).isError, false);
   await owner.stepUp();
   assert.equal((await put({ limits: { refill: { safe: 1 }, valve_open: { safe: 60 } } })).status, 200);
   assert.equal((await redesign({ valve_open: { min: 60, initial: 60 } })).status, 200);
   assert.deepEqual(told(await sync()), [['refill', 0]], 'back to rest by the settings that held for the hardware');
   assert.deepEqual(await sync(), []);
   await owner.stepUp();
-  assert.equal((await put({ limits: { refill: { safe: 1, maxOnSec: 60 }, valve_open: { safe: 100 } } })).status, 200);
+  assert.equal((await put({ limits: { refill: { safe: 2 }, valve_open: { safe: 100 } } })).status, 200);
   assert.deepEqual(await sync(), []);
   await post('stop');
   assert.deepEqual(await sync(), []);
@@ -796,7 +798,7 @@ test('without a safe value, "off" and the emergency stop mean the value closest 
   }
 });
 
-test('a waiting "off" does not become an "on" through a design made in Simulation', async (t) => {
+test('a waiting "off" does not become an "on" through what is set and designed in Simulation', async (t) => {
   const { owner, base, command, controller, redesign, put } = await setUp(t, { sim: false });
   const { node } = await controller({}, 'keeps the limits');
   await command('valve_open', 0);

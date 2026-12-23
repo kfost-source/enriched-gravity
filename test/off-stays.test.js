@@ -118,6 +118,58 @@ test('the owner moves "off" on the Automation tab, and a design keeps that too',
   assert.equal(await safe(), 10);
 });
 
+test('many outputs, many designs and the order of the settings are no trouble', async (t) => {
+  const { hub, owner, base, owned, byAgent, put, limits } = await setUp(t, { first: motor({ min: 20 }) });
+  const many = (n, more, from = 0) => Array.from({ length: n }, (_, i) => motor({ key: `out_${i + from}`, label: `Output ${i + from}`, ...more }));
+  assert.equal(await owned(motor({ min: 20 }), ...many(45, { min: 20 })), 200);
+  assert.equal(await owned(motor(), ...many(45)), 200);
+  const { doc } = (await owner.call('GET', `${base}/automation`)).data;
+  assert.equal(Object.keys(doc.limits).length, 46);
+  assert.equal(await put({ ...doc.limits, out_1: { safe: 20, maxOnSec: 60 } }), 200);
+  assert.equal(await owned(motor(), ...many(45), level), 200);
+  assert.deepEqual(Object.keys(await limits()), Object.keys(doc.limits), 'the same order');
+  await hub.restart();
+  const { broken, stop } = (await owner.call('GET', `${base}/automation`)).data;
+  assert.deepEqual([broken, stop], [false, false]);
+  assert.equal(await put({}), 200);
+  await owner.call('PATCH', base, { sim: false }); // from here on, a controller may have it
+  await owner.call('PATCH', base, { sim: true });
+  assert.equal(await owned(level), 200);
+  for (let i = 1; i < 7; i++) assert.equal(await byAgent(...many(75, {}, i * 100)), '');
+  assert.equal(await owned(level), 200, 'nobody gets stuck');
+  assert.equal((await owned(motor({ min: 20 }))).error, 'off_would_move', 'and it is still known');
+  assert.equal(await owned(motor()), 200);
+});
+
+test('what the owner set is the owner\'s, also where the hub had the same value', async (t) => {
+  const { owned, byAgent, put } = await setUp(t, { first: motor({ min: 20 }) });
+  await owned(level);
+  await owned(motor({ min: 20 }));
+  assert.equal(await put({ motor: { safe: 20 } }), 200);
+  assert.match(await byAgent(motor({ min: 20, max: 50 })), /The owner has set limits/);
+});
+
+test('the key of a sensor may become an output', async (t) => {
+  const { owner, base, owned, put } = await setUp(t, { sim: false });
+  assert.equal(await owned(motor(), level), 200);
+  assert.equal(await put({ motor: { interlocks: [{ sensor: 'level', block: 'below', at: 10, clear: 20 }] } }), 200);
+  await owner.call('PATCH', base, { sim: true });
+  assert.equal(await put({}), 200);
+  assert.equal(await owned(motor(), motor({ key: 'level', min: 10 })), 200);
+});
+
+test('the reason says how it can be done, and that works', async (t) => {
+  const { owned, put, safe } = await setUp(t, { first: motor({ min: 20 }) });
+  const relay = { key: 'motor', label: 'Motor', kind: 'actuator', type: 'boolean' };
+  assert.match((await owned(relay)).message, /contains both 20 and 0/);
+  assert.match((await owned(motor({ max: 10 }))).message, /contains both 20 and the new value/);
+  assert.equal(await owned(motor()), 200);
+  assert.equal(await put({ motor: { safe: 0 } }), 200);
+  assert.equal(await owned(relay), 200);
+  assert.equal(await owned(motor({ max: 10 })), 200);
+  assert.equal(await safe(), 0);
+});
+
 test('without a controller, "off" is worked out from the range as before', async (t) => {
   const { owned, safe, hub, owner, id } = await setUp(t, { connected: false });
   assert.equal(await owned(motor({ min: 10 })), 200);

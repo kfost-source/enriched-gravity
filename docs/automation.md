@@ -32,7 +32,7 @@ A project has one automation document:
 - Every duration is a whole number of **seconds** and says so in its name. Every measurement is in
   the unit of its channel. On/off channels use 0 and 1.
 - Unknown fields are refused, not ignored: a mistyped limit must not go unnoticed.
-- At most 40 outputs with limits, 50 programs, and 5 interlocks per output.
+- At most 40 outputs with limits (a safe value alone does not count), 50 programs, and 5 interlocks per output.
 
 ## Words
 
@@ -235,6 +235,8 @@ Everything here works through the project's channels, so a redesign must not be 
 would mean another "off", the hub writes the old one down as the safe value of that output. A range without the old "off" is refused,
 and nothing of the design is applied. The same holds for an output that changes between on/off and a range, where only 0 means the
 same in both, and for one that is removed and comes back later. The owner sets another safe value on the Automation tab, with a code.
+A controller does not go to a new safe value by itself while the output rests at the old one, unless it is nearer to 0 or the longest run is used up:
+to the new settings, an output at the old value runs. A restored backup brings its own safe values.
 What the hub wrote down is no limit of the owner: an AI connection may still change or remove that output in Simulation.
 
 A change to an output means adding or removing it, or another type, `min` or `max`. A program whose channel is gone or no longer fits
