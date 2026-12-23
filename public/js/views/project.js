@@ -3,7 +3,7 @@
 import { h, clear, icon, field, toast, modal, confirmDialog, copyText, segmented, toggle, ago, clock, withUnit, money, blank, errorState, skeletonCards, loadingNote, busy, hubNow } from '../dom.js';
 import { api, session, remembered } from '../api.js';
 import { Twin2D } from '../twin2d.js';
-import { createWidget } from '../widgets.js';
+import { createWidget, safeValue } from '../widgets.js';
 import { createChart } from '../chart.js';
 import { settingsForm } from '../catalog.js';
 import { noteReadings } from '../offline.js';
@@ -19,7 +19,7 @@ const TABS = [
 ];
 const KIND_LABEL = { plan: 'Plan', safety: 'Safety', parts: 'Parts', build: 'Build', wiring: 'Wiring', firmware: 'Firmware', connect: 'Connect', test: 'Test' };
 
-const FRESH_MS = 15_000, SILENT_MS = 25_000;
+const FRESH_MS = 15_000, SILENT_MS = 25_000, DOUBT_MS = 2500;
 let has3d = 'WebGLRenderingContext' in window; // set to false if the 3D view then fails to start
 /** Starting the 3D view takes a moment, so let the browser show the rest of the page first. */
 const afterPaint = () => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))); });
@@ -48,14 +48,40 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   // Nothing is ever kept to be sent later: a press either reaches the hub now or is refused.
   let locked = !!saved;
-  const setLocked = (on) => { locked = on || !!saved; ctl?.onLock?.(); };
-  const widget = (c) => { const w = createWidget(c, command, saved ? null : openChart, !!saved); w.lock(locked); return w; };
-  // It says which source this page shows, so that a page left on Simulation can never move real hardware.
-  const command = async (key, value) => {
+  let losses = 0; // counted here, because a press can outlive the card it was made on
+  const setLocked = (on) => { if (on && !locked) losses++; locked = on || !!saved; ctl?.onLock?.(); };
+  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
+  // The hub's own clock minus this page's stopwatch, as [when heard, difference]; empty until the hub has
+  // said. A message that came late makes the difference too small, so the largest of the last minute counts.
+  let clocks = [], lastPress = 0;
+  const hearClock = (d) => {
+    const t = performance.now();
+    if (Number.isFinite(d?.clock)) clocks = [...clocks.filter(([at]) => t - at < 60_000), [t, d.clock - t]];
+  };
+  /** The hub's time now, and never earlier than at the press before, or a new setting would look like the older one. */
+  const pressTime = () => {
+    const t = Math.round(Math.max(...clocks.map(([, ahead]) => ahead)) + performance.now());
+    // Far behind the last press, it is the hub's clock that was changed.
+    return (lastPress = lastPress - t > 10_000 ? t : Math.max(t, lastPress));
+  };
+  /**
+   * What goes with a press: when it was made, in the hub's time, and which source the page showed.
+   * Take it in the click itself, before waiting for anything. The hub refuses a press that comes too
+   * late or was meant for the other source. Until the hub has told its time, `pressed` is left out: only
+   * "off" may then be sent.
+   */
+  const press = () => ({ source: project.sim ? 'simulation' : 'live hardware', ...(clocks.length ? { pressed: pressTime() } : {}) });
+  const command = async (key, value, pressed) => {
     try {
-      return await api.post(`${path}/commands`, { channel: key, value, source: project.sim ? 'simulation' : 'live hardware' });
+      const r = await api.post(`${path}/commands`, { channel: key, value, ...pressed });
+      // Only "off" is accepted for the other source. Say where it really went.
+      if (r.source === pressed.source) return r;
+      load(true);
+      return { ...r, elsewhere: r.source };
     } catch (e) {
       if (e.code === 'offline') lost();
+      if (e.code === 'too_late') newStream(); // this page may have the time wrong, such as after the computer slept
+      if (e.code === 'source_changed' || e.code === 'source_missing') load(true);
       throw e;
     }
   };
@@ -67,8 +93,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
   let asked = 0, got = 0;
   const fetchProject = async (background) => {
     const mine = ++asked;
-    const next = (await api.get(path, { background })).project;
+    const answer = await api.get(path, { background }), next = answer.project;
     if (!alive) return false;
+    hearClock(answer); // also without a live stream
     if (mine < got) return true; // a later answer is already on screen
     got = mine;
     behind = false;
@@ -99,6 +126,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   function setLink(lost) {
     if (lost) missed = true;
     if (lost === linkLost) return;
+    if (lost) losses++;
     linkLost = lost;
     linkBar.classList.toggle('hidden', !lost);
     clear(linkBar);
@@ -356,7 +384,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
         for (const [k, val] of Object.entries(v)) widgets.get(k)?.update(val, t);
       },
       onCommand(c) {
-        const text = { sent: 'Delivered to the controller…', acked: 'Applied', expired: 'Not delivered: cancelled, or the controller did not check in within 30 s', superseded: '' }[c.status];
+        const off = c.value === safeValue(project.channelDefs.find((x) => x.key === c.channel) || {});
+        const text = { sent: 'Delivered to the controller…', acked: 'Applied', superseded: '',
+          expired: off ? 'The controller never confirmed this. Check at the equipment that it is off.' : 'Not confirmed: cancelled, or the controller did not answer within 30 s' }[c.status];
         if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired');
       },
       destroy: () => (open = false),
@@ -590,22 +620,48 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /* ----- first load, and every refresh ----- */
   const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online]) });
-  let es = null, retry = 0, heard = 0; // heard: when the live stream last said anything
+  let es = null, retry = 0, doubt = 0, heard = 0; // heard: when the live stream last said anything
   /** The hub is out of reach: say so, switch the controls off, and start over with a new connection. */
   function lost() {
     if (!alive) return;
+    sure();
     es?.close();
     es = null;
+    clocks = [];
     setLink(true);
     setLocked(true);
     tryAgainSoon();
   }
+  /** Forget the hub's time and hear it again. A stream can be dead without anyone having noticed. */
+  function newStream() {
+    if (!alive) return;
+    es?.close();
+    es = null;
+    clocks = [];
+    lastPress = 0;
+    missed = true;
+    load(true); // connects as well
+  }
+  /**
+   * The live stream is down, which says nothing yet about the hub. Ask it at once. While it answers
+   * ordinary requests the controls stay in use: switching off must never wait for a stream. They are
+   * switched off when it does not answer, or not soon.
+   */
+  function streamLost() {
+    clocks = []; // until the hub tells its time again only "off" is sent
+    setLink(true);
+    clearTimeout(retry);
+    doubt ||= setTimeout(() => setLocked(true), DOUBT_MS);
+    load(true);
+  }
   const tryAgainSoon = () => { clearTimeout(retry); retry = setTimeout(() => load(true), 4000); };
+  const sure = () => { clearTimeout(doubt); doubt = 0; };
   async function load(background = false) {
     const before = shown(), revision = project?.revision;
     try {
       if (!(await fetchProject(background))) return;
     } catch (e) {
+      sure();
       if (!alive || e.code === 'unauthenticated') return;
       if (e.status === 404) {
         destroy();
@@ -617,6 +673,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       } else clear(body).append(h('div.card', errorState(e, () => { drawTab(); load(); })));
       return;
     }
+    sure();
     setLocked(false); // the hub answered, even if the live stream is still coming back
     drawHead();
     if (!before) drawTab();
@@ -638,9 +695,10 @@ export function projectView(main, id, firstTab, known, saved = null) {
     if (es || !alive) return;
     es = new EventSource(`${path}/stream`);
     heard = performance.now();
-    es.addEventListener('beat', () => (heard = performance.now()));
     const on = (ev, fn) => es.addEventListener(ev, (e) => { if (!alive) return; heard = performance.now(); try { fn(JSON.parse(e.data)); } catch (err) { console.error(err); } });
+    on('beat', hearClock);
     on('hello', (d) => {
+      hearClock(d);
       if (d.sim !== project.sim) missed = true; // switched while this page was disconnected
       else merge(d.values);
       sync();
@@ -650,7 +708,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
       // Catch up on anything that changed while the connection was down.
       if (missed) load(true);
     });
-    on('telemetry', ({ t, sim, v }) => {
+    on('telemetry', ({ t, clock: hubSays, sim, v }) => {
+      hearClock({ clock: hubSays });
       if (sim !== project.sim) {
         // The first readings of a new source arrive before this page knows about the switch.
         // Until it does, a press would go to a source the page does not show.
@@ -668,15 +727,21 @@ export function projectView(main, id, firstTab, known, saved = null) {
     on('nodes', refresh(() => ctl?.onNodes?.()));
     on('command', (c) => ctl?.onCommand?.(c));
     es.onerror = () => {
+      if (!alive) return;
+      // The browser reconnects by itself, unless the hub refused the stream.
+      if (es?.readyState !== EventSource.CLOSED) return streamLost();
+      es = null;
       setLink(true);
-      // The browser reconnects by itself unless the hub refused the stream. A hub that refuses is
-      // still there, so then the controls stay in use unless the next request fails too.
-      if (es?.readyState === EventSource.CLOSED) { es = null; tryAgainSoon(); } else setLocked(true);
+      tryAgainSoon(); // each answer also tells the time, so presses go on working
     };
   }
   const liveTimer = setInterval(() => {
     // The hub speaks at least every 10 seconds. A connection can die without the browser noticing.
-    if (es && performance.now() - heard > SILENT_MS) lost();
+    if (es && performance.now() - heard > SILENT_MS) {
+      es.close();
+      es = null;
+      streamLost();
+    }
     drawLive();
     ctl?.onTick?.(hubNow());
     if (project && !saved && !linkLost) noteReadings(id, project.sim, values, times);
@@ -686,6 +751,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     alive = false;
     es?.close();
     clearTimeout(retry);
+    clearTimeout(doubt);
     clearInterval(liveTimer);
     ctl?.destroy?.();
     ctl = null;
