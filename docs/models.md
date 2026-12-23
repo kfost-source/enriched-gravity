@@ -38,7 +38,7 @@ start of the hub nor the first screen. It is also not part of the copy that open
 
 ## Devices that draw slowly
 
-- The light version (530,000 triangles, 8.2 MB, sent as 2.7 MB) is fetched first. The page measures how long
+- The light version (530,000 triangles, 8.1 MB, sent as 2.7 MB) is fetched first. The page measures how long
   the device takes to draw it. If that is more than 34 ms, the fine one is never fetched.
 - Otherwise the fine one takes its place. If the fine one takes more than 34 ms, the light one is shown while the
   view turns, and the fine one again as soon as it is still. This ends only when the fine one takes less than
