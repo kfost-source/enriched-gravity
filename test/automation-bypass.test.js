@@ -941,3 +941,15 @@ test('an output that confirmed the old safe value is still told the new one in S
   for (let i = 0; i < 4 && hw.valve_open !== 100; i++) await sync();
   assert.equal(hw.valve_open, 100);
 });
+
+test('an output that ends up somewhere else after every "off" is not told again and again', async (t) => {
+  const { command, controller } = await setUp(t, { sim: false });
+  const { hw, sync } = await controller({ valve_open: 50 });
+  await command('valve_open', 0);
+  let offs = 0;
+  for (let i = 0; i < 24; i++) {
+    offs += (await sync()).length;
+    hw.valve_open = offs % 2 ? 2 : 4;
+  }
+  assert.ok(offs >= 2 && offs <= 4, `told ${offs} times`);
+});
