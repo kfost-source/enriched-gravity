@@ -252,6 +252,7 @@ Software cannot make an unsafe build safe. Whatever the hub, an agent or the net
 - Rate limits and replay caches are in memory, sized for a single-owner instance; they reset on
   restart (timestamps still bound replay to a 90-second window).
 - Live and simulated history are told apart by the time of each switch. Moving the hub's clock back
-  across a switch, or switches made before this was recorded, can still mix them.
+  across a switch, or switches made before this was recorded, can still mix them. Hourly summaries
+  keep such a mix for as long as they last, up to five years.
 - No independent security audit has been done. Read the code, run `npm test`, and report what
   you find.

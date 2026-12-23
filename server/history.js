@@ -76,9 +76,12 @@ export async function sumUpHours(again = 2) {
   }
 }
 
+/** 1 for simulation, 0 for live hardware. A download asks once, so that a switch meanwhile never mixes both in one file. */
+const sourceOf = (p) => Number(!!p.sim?.enabled);
+
 /** Hours from `from` until now, including the unfinished one. */
-function hours(p, channel, from) {
-  const project = p.id, simulated = Number(!!p.sim?.enabled), next = nextHour(project, channel);
+function hours(p, channel, from, simulated = sourceOf(p)) {
+  const project = p.id, next = nextHour(project, channel);
   if (next === null) return [];
   return [...q.stored.all(project, channel, simulated, from, next), ...q.recent.all({ project, channel, simulated, from: Math.max(from, next), to: now() + 1 })];
 }
@@ -123,10 +126,10 @@ const round = (v) => Math.round(v * 1e4) / 1e4;
  * `days` calendar days up to and including today. In zones that are half an hour off, such as India,
  * the hour around midnight counts for the day it began in.
  */
-function daily(p, channel, days, zone) {
+function daily(p, channel, days, zone, simulated) {
   const first = new Date(Date.parse(zone.date(now())) - (days - 1) * DAY).toISOString().slice(0, 10);
   const byDate = new Map();
-  for (const r of hours(p, channel, hourOf(now()) - (days + 1) * DAY)) {
+  for (const r of hours(p, channel, hourOf(now()) - (days + 1) * DAY, simulated)) {
     const date = zone.date(r.hour), d = byDate.get(date);
     if (date < first) continue;
     if (!d) byDate.set(date, { date, hour: zone.noon(date), n: r.n, ms: r.ms, sum: r.avg * r.ms, min: r.min, max: r.max });
@@ -165,9 +168,10 @@ const EXPORTS = {
     }
   },
   async *hourly(p, { days, zone }) {
+    const simulated = sourceOf(p);
     yield line([`Hour starting (${zone.name})`, 'Hour starting (UTC)', 'Sensor', 'Unit', 'Average', 'Lowest', 'Highest', 'Number of readings']);
     for (const c of everyChannel(p)) {
-      const rows = hours(p, c.key, hourOf(now()) - days * DAY);
+      const rows = hours(p, c.key, hourOf(now()) - days * DAY, simulated);
       for (let i = 0; i < rows.length; i += 2000) {
         yield rows.slice(i, i + 2000).map((r) => line([zone.time(r.hour), utc(r.hour), c.label, unitOf(c), round(r.avg), r.min, r.max, r.n])).join('');
         await breathe();
@@ -175,9 +179,10 @@ const EXPORTS = {
     }
   },
   async *daily(p, { days, zone }) {
+    const simulated = sourceOf(p);
     yield line([`Date (${zone.name})`, 'Sensor', 'Unit', 'Average', 'Lowest', 'Highest', 'Number of readings']);
     for (const c of everyChannel(p)) {
-      yield daily(p, c.key, days, zone).map((d) => line([d.date, c.label, unitOf(c), round(d.avg), d.min, d.max, d.n])).join('');
+      yield daily(p, c.key, days, zone, simulated).map((d) => line([d.date, c.label, unitOf(c), round(d.avg), d.min, d.max, d.n])).join('');
       await breathe();
     }
   },
@@ -222,7 +227,7 @@ export function registerHistory(route) {
     if (batch && !db.prepare('SELECT 1 FROM batches WHERE project = ? AND id = ?').get(p.id, batch)) throw new HttpError(404, 'not_found');
     if (!S.rateLimit('export', 10, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many downloads. Wait a minute.');
     audit('owner', 'data_exported', `${p.name}: ${what}`, ctx.ip);
-    const name = `${p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project'}-${what}-${zone.date(now())}.csv`;
+    const name = `${p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project'}-${what}${what !== 'log' && p.sim?.enabled ? '-simulated' : ''}-${zone.date(now())}.csv`;
     ctx.res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' });
     ctx.res.write('\ufeff'); // tells spreadsheets the text is UTF-8, so that °C survives
     await pipeline(Readable.from(EXPORTS[what](p, { days: daysOf(ctx), zone, batch })), ctx.res);
