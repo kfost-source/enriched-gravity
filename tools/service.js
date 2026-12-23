@@ -176,12 +176,13 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     return { ...rest, current: change.to, previous: change.from && !change.back ? { version: change.from, change: change.id } : null };
   }
 
+  const isRestoring = () => fs.existsSync(layout.data) && fs.readdirSync(layout.data).some((n) => /^restore-(ready$|(in|out)-)/.test(n));
   /** Neither an update nor going back may begin while something else is unfinished. */
   function readSettled() {
     const state = readState();
+    if (state.change && !state.current) fail('The installation was cut off. Use "restart" to go on with it, or "remove".');
     if (state.change) fail(`Version ${state.change.to} is still being tried. That can take 10 minutes. Look at "status" and at the log: ${sys.logHint}`);
-    const waiting = fs.existsSync(layout.data) && fs.readdirSync(layout.data).find((n) => /^restore-(ready$|(in|out)-)/.test(n));
-    if (waiting) fail('A backup is waiting to be put in place. Finish that first with "restart".');
+    if (isRestoring()) fail('A backup is waiting to be put in place. Finish that first with "restart".');
     return state;
   }
   /** An update may need one copy of the database, and must leave room to work. */
@@ -198,7 +199,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     const id = crypto.randomUUID();
     saveState({ ...state, stop: stay ? { id } : { id, until: Date.now() + 3 * 60_000 } });
     say('Stopping the hub …');
-    await sys.stop(act, { hasStopped: () => report().stopped === id, wait });
+    await sys.stop(act, { hasStopped: () => report().stopped === id, wait, stay });
   }
   /** Start with this state. False if there is no sign of life. */
   async function launch({ stop: _, ...state }) {
@@ -253,6 +254,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     if (state.current) await halt(next);
     else saveState(next);
     let alive;
+    if (state.current && isRestoring()) await takeBack(state, 'A backup was chosen meanwhile. It is put in place now.');
     try {
       sys.register(act, hookUp(service));
       say(`Starting version ${wanted.to} …`);
@@ -327,7 +329,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
   const steps = {
     async install({ data, isNew, settingsFile }) {
       const old = readState({ mustExist: false });
-      if (old && !old.removed && (old.current || old.change)) fail('The hub is already installed. Use "update" instead.');
+      if (old && !old.removed && (old.current || old.change)) fail(old.current ? 'The hub is already installed. Use "update" instead.' : 'An installation was cut off. Use "restart" to go on with it, or "remove".');
       const found = checkSource();
       const marker = path.join(layout.data, 'copy-unfinished');
       const cutOff = fs.existsSync(marker); // an installation that was copying data along

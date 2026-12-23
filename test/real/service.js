@@ -6,13 +6,14 @@
 //   Linux:   sudo "$(command -v node)" test/real/service.js --yes-change-this-computer
 //   Windows: node test/real/service.js --yes-change-this-computer     (as administrator)
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { Hub } from '../support/hub.js';
 
-if (!process.argv.includes('--yes-change-this-computer') || process.env.GITHUB_ACTIONS !== 'true') {
+if (!process.argv.includes('--yes-change-this-computer') || process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted') {
   console.error('This installs and deletes a hub on this computer, so it only runs on GitHub\'s throwaway machines.');
   process.exit(1);
 }
@@ -28,11 +29,14 @@ function service(source, ...args) {
   return { code: r.status, text: r.stdout + r.stderr };
 }
 const ok = (r) => assert.equal(r.code, 0, r.text);
-function release(name, version, change = (code) => code) {
+function release(name, version, upgrades = 0, change = (code) => code) {
   const to = path.join(work, name);
   fs.cpSync(ROOT, to, { recursive: true, filter: (f) => !/[\\/](\.git|data|node_modules)$/.test(f) });
   const file = path.join(to, 'package.json');
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/"version": ".*?"/, `"version": "${version}"`));
+  for (let i = 0; i < upgrades; i++) {
+    fs.appendFileSync(path.join(to, 'server/migrations.js'), `\nMIGRATIONS.push({ version: MIGRATIONS.length + 1, name: 'only a test', up: (db) => db.exec('CREATE TABLE only_a_test_${i} (x)') });\n`);
+  }
   const index = path.join(to, 'server/index.js');
   fs.writeFileSync(index, change(fs.readFileSync(index, 'utf8')));
   return to;
@@ -45,11 +49,21 @@ async function healthy(wanted = true, seconds = 30) {
   }
   assert.fail(`the hub is ${wanted ? 'not' : 'still'} running`);
 }
+const inDatabase = (fn) => {
+  const db = new DatabaseSync(path.join(layout.data, 'enriched-gravity.db'));
+  try {
+    return fn(db);
+  } finally {
+    db.close();
+  }
+};
+const note = (text) => inDatabase((db) => db.prepare("INSERT INTO audit (ts, actor, action, detail, ip) VALUES (0, 'test', 'note', ?, '')").run(text));
+const notes = () => inDatabase((db) => db.prepare("SELECT detail FROM audit WHERE action = 'note' ORDER BY id").all().map((r) => r.detail));
 const version = () => JSON.parse(fs.readFileSync(path.join(layout.app, 'state.json'), 'utf8')).current;
 
 try {
-  const one = release('one', '1.0.1'), two = release('two', '1.0.2');
-  const broken = release('broken', '1.0.3', (code) => `${code}\nsetTimeout(() => { throw new Error('broken on purpose'); }, 500);\n`);
+  const one = release('one', '1.0.1'), two = release('two', '1.0.2', 1);
+  const broken = release('broken', '1.0.3', 2, (code) => `${code}\nsetTimeout(() => { throw new Error('broken on purpose'); }, 500);\n`);
 
   ok(service(one, 'install', '--dry-run'));
   assert.ok(!fs.existsSync(layout.app), 'a dry run changes nothing');
@@ -109,19 +123,32 @@ try {
   await healthy(false);
   await healthy(true, windows ? 330 : 30);
 
+  // The installer is cut off after it has stopped the hub.
+  if (!windows) {
+    const cut = spawn(process.execPath, [path.join(one, 'tools/service.js'), 'restart'], { stdio: 'ignore' });
+    await healthy(false);
+    cut.kill('SIGKILL');
+    await healthy(true, 200);
+  }
+
+  note('before the update');
   ok(service(two, 'update'));
   await healthy();
   assert.match(version(), /^1\.0\.2-/);
+  note('after the update');
 
   const r = service(broken, 'update');
   assert.equal(r.code, 1);
   assert.match(r.text, /broken on purpose/);
   assert.match(version(), /^1\.0\.2-/);
   await healthy();
+  assert.deepEqual(notes(), ['before the update', 'after the update'], 'the data as it was');
 
   ok(service(two, 'back'));
   await healthy();
   assert.match(version(), /^1\.0\.1-/);
+  assert.deepEqual(notes(), ['before the update'], 'the database from before the update');
+  assert.ok(fs.readdirSync(layout.data).some((f) => f.startsWith('database-set-aside-')));
   ok(service(one, 'stop'));
   await healthy(false);
   ok(service(one, 'start'));

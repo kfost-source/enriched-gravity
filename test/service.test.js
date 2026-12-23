@@ -57,6 +57,17 @@ async function setUp(t) {
       if (--left === 0) { fs.writeSync(1, 'POWER CUT'); process.kill(process.pid, 'SIGKILL'); }
       return renameSync(...a);
     };`);
+  // Or the n-th change to a file fails, once.
+  fs.writeFileSync(at('fail.js'), `
+    import fs from 'node:fs';
+    let left = Number(process.env.FAIL_AT);
+    for (const name of ['renameSync', 'copyFileSync', 'rmSync', 'mkdirSync', 'writeFileSync', 'fsyncSync']) {
+      const real = fs[name];
+      fs[name] = (...a) => {
+        if (--left === 0) { fs.writeSync(1, 'fails once: ' + name); throw Object.assign(new Error('no space'), { code: 'ENOSPC' }); }
+        return real(...a);
+      };
+    }`);
   const add = (name, options) => {
     fs.mkdirSync(at('app/versions', name, 'server'), { recursive: true });
     fs.writeFileSync(at('app/versions', name, 'package.json'), '{"type":"module"}');
@@ -79,9 +90,9 @@ async function setUp(t) {
     db.close();
   };
   /** Start the service, wait until its log says something or `wanted` returns true, and stop it again. */
-  const runUntil = async (wanted, { crashAt } = {}) => {
-    const proc = spawn(process.execPath, [...(crashAt ? ['--import', pathToFileURL(at('crash.js')).href] : []), at('app/service/supervisor.js'), '--app', at('app'), '--data', at('data'), '--settings', at('hub.env')], {
-      env: cleanEnv({ EG_SERVICE_STEADY_MS: '300', EG_SERVICE_PATIENCE_MS: '15000', EG_SERVICE_SECOND_MS: '50', CRASH_AT: String(crashAt || '') }), stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  const runUntil = async (wanted, { crashAt, failAt } = {}) => {
+    const proc = spawn(process.execPath, [...(crashAt || failAt ? ['--import', pathToFileURL(at(crashAt ? 'crash.js' : 'fail.js')).href] : []), at('app/service/supervisor.js'), '--app', at('app'), '--data', at('data'), '--settings', at('hub.env')], {
+      env: cleanEnv({ EG_SERVICE_STEADY_MS: '300', EG_SERVICE_PATIENCE_MS: '15000', EG_SERVICE_SECOND_MS: '50', CRASH_AT: String(crashAt || ''), FAIL_AT: String(failAt || '') }), stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     });
     let log = '', poll;
     const seen = new Promise((resolve) => {
@@ -94,6 +105,7 @@ async function setUp(t) {
     await gone;
     clearInterval(poll);
     if (crashAt) return !log.includes('POWER CUT');
+    if (failAt) return log;
     if (wanted.test) assert.match(log, wanted);
     else assert.ok(wanted(), log);
     return log;
@@ -221,17 +233,17 @@ async function computer(t) {
     start: async (act, { hasStarted, wait }) => {
       if (act.dry) return true;
       if (broken.start === registered.supervisor) return false;
+      proc?.kill();
       await proc?.over;
       const mine = (proc = spawn(process.execPath, [registered.supervisor, '--app', layout.app, '--data', layout.data, '--settings', layout.settings], { env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] }));
       mine.over = once(mine, 'exit').then(() => (proc = proc === mine ? null : proc));
       if (broken.cutOff-- > 0) throw new Error('cut off');
       return wait(hasStarted, 20_000);
     },
-    stop: async (act, { hasStopped, wait }) => {
+    stop: async (act, { hasStopped, wait, stay }) => {
       if (act.dry || !proc) return;
       assert.ok(await wait(hasStopped, 20_000), 'it answers');
-      proc?.kill(); // it is idle now, as on Windows
-      await proc?.over;
+      if (stay) await proc?.over; // otherwise it stays idle, as on Linux, until it is started again
     },
     removeData: (act) => act.remove(at('own')),
   };
@@ -430,7 +442,8 @@ test('a change that was given up undecided is undone before the next one', async
   assert.deepEqual([s.report().done.result, s.notes()], ['failed', { schema: 1, notes: ['from before'] }]);
 });
 
-test('a database that another program holds open: going back is given up completely, or finished later', { skip: process.platform !== 'win32' && 'only Windows keeps a file that is open from being moved' }, async (t) => {
+// Only Windows keeps a file that is open from being moved.
+if (process.platform === 'win32') test('a database that another program holds open: going back is given up completely, or finished later', async (t) => {
   const s = await setUp(t);
   await install(s);
   s.add('two', { schema: 2 });
@@ -446,6 +459,29 @@ test('a database that another program holds open: going back is given up complet
   assert.deepEqual([s.report().done.result, s.report().swap], ['failed', undefined]);
   await s.runUntil(/./).catch(() => {}); // an ordinary restart later on
   assert.deepEqual(s.notes(), { schema: 2, notes: ['from before', 'newer'] });
+});
+
+test('a full disk or a busy file while going back: the newer data stays, or the way back is finished', async (t) => {
+  const s = await setUp(t);
+  await install(s);
+  s.add('two', { schema: 2 });
+  s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'two' } });
+  await s.runUntil(/version two works/);
+  s.write('newer');
+  fs.cpSync(s.at('data'), s.at('saved'), { recursive: true });
+  for (let n = 1, done = false; !done; n++) {
+    assert.ok(n < 80);
+    fs.rmSync(s.at('data'), { recursive: true });
+    fs.cpSync(s.at('saved'), s.at('data'), { recursive: true });
+    s.state({ current: 'two', change: { id: 'c3', from: 'two', to: 'one', restore: 'c2' } });
+    // The n-th change to a file or folder fails, once.
+    const r = await s.runUntil(() => s.report().done?.id === 'c3', { failAt: n });
+    done = !/fails once/.test(r);
+    await s.runUntil(() => s.report().done?.id === 'c3');
+    const { result } = s.report().done;
+    assert.equal(s.report().swap, undefined);
+    assert.deepEqual(s.notes().notes, result === 'ok' ? ['from before'] : ['from before', 'newer'], `at ${n}: ${result}`);
+  }
 });
 
 test('going back ends the sign-ins and connections from before, and keeps the browsers trusted now', async (t) => {

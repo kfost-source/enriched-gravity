@@ -105,12 +105,18 @@ export function unregister(act) {
 export async function start(act, { hasStarted, wait }) {
   // Only if this folder belongs to somebody else does systemd give everything in it to the service. That
   // way, files that an administrator restored or copied in belong to the service as well.
-  if (fs.existsSync(layout.data)) act.run('chown', ['0:0', fs.realpathSync(layout.data)]);
+  const isActive = act.run('systemctl', ['is-active', NAME], { mayFail: true, quiet: true });
+  if (!isActive && fs.existsSync(layout.data)) act.run('chown', ['0:0', fs.realpathSync(layout.data)]);
   act.run('systemctl', ['restart', NAME]);
   return wait(hasStarted, 60_000);
 }
-/** Waits until it has ended. */
-export const stop = async (act) => act.run('systemctl', ['stop', NAME], { mayFail: true });
+/**
+ * For good, systemd stops it. For a moment, supervisor.js is asked through state.json to end the hub, and stays:
+ * if the installer is cut off, somebody has to be there who starts the hub again.
+ */
+export async function stop(act, { hasStopped, wait, stay }) {
+  if (stay || !(await wait(hasStopped, 30_000))) act.run('systemctl', ['stop', NAME], { mayFail: true });
+}
 
 export function removeData(act) {
   act.remove(layout.data);

@@ -11,6 +11,8 @@
 //                        { current, previous, change: { id, from, to, restore }, stop: { id, until }, run, service }
 //   <data>/service.json  what happened. Written here, with the few rights of the service:
 //                        { trial, done, copies, swap, stopped, seen }
+//                        One version may have to finish or undo what another one began. So change the
+//                        meaning of these fields only in a way that the versions before also understand.
 //
 //   node supervisor.js --app FOLDER --data FOLDER --settings FILE [--log FOLDER]
 import { spawn } from 'node:child_process';
@@ -146,15 +148,14 @@ class Unfinished extends Error {}
  *
  * mark 'aside':  going back, to a copy of the database file `from`. If it cannot be done, everything stays as it was.
  * mark 'undone': undoing a trial. `from`, a file or a folder with the files of a database, is moved, not
- *                copied. So it needs no space, and only a file that somebody holds open can stop it.
+ *                copied. So it needs next to no space. Until it is done, no version runs.
  */
 function swapDatabase(data, mine, save, from, mark) {
   const incoming = path.join(data, 'database-incoming');
   const at = (dir) => (name) => path.join(dir, name);
-  if (!mine.swap) {
-    mine.swap = { from, mark, aside: `database-set-aside-${new Date().toISOString().replace(/[-:.]/g, '')}`, step: 'collect' };
-    save();
-  }
+  if (mine.swap && !['collect', 'clear', 'place', 'giveUp'].includes(mine.swap.step)) throw new Unfinished('Another version began to exchange the database, in a way that this one does not know.');
+  const isNew = !mine.swap;
+  if (isNew) mine.swap = { from, mark, aside: `database-set-aside-${new Date().toISOString().replace(/[-:.]/g, '')}`, step: 'collect' };
   const { swap } = mine, aside = path.join(data, swap.aside), copying = swap.mark === 'aside';
   const step = (name) => {
     swap.step = name;
@@ -175,6 +176,7 @@ function swapDatabase(data, mine, save, from, mark) {
   };
 
   try {
+    if (isNew) save();
     if (swap.step === 'giveUp') throw new Error('it was interrupted');
     if (swap.step === 'collect') {
       const source = path.join(data, swap.from);
@@ -210,11 +212,21 @@ function swapDatabase(data, mine, save, from, mark) {
     }
     throw new Error(`The database copy could not be put in place: ${e.message}`);
   }
-  fs.rmSync(incoming, { recursive: true, force: true });
-  if (!copying) fs.rmSync(path.join(data, swap.from), { recursive: true, force: true }); // empty by now
+  for (const folder of copying ? [incoming] : [incoming, path.join(data, swap.from)]) {
+    try {
+      fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      /* it is empty by now, and does no harm */
+    }
+  }
   delete mine.swap;
   if (mine.trial) mine.trial[swap.mark] = swap.aside; // saved together, so that neither is ever known without the other
-  save();
+  try {
+    save();
+  } catch (e) {
+    mine.swap = swap;
+    throw new Unfinished(`It could not be written down that the database was exchanged: ${e.message}`);
+  }
 }
 
 /* ---------- one run of the hub ---------- */
@@ -415,21 +427,34 @@ export async function supervise({ app, data, settings, write, timing, stopped })
       if (made) mine.copies = { ...mine.copies, [change.id]: { file: made, key: keyOf(data, readOwn()) } };
       mine.done = { id: change.id, result: 'ok', copy: made };
     }
+    if (mine.swap) throw new Unfinished('The database is still being exchanged.');
     delete mine.trial;
     save();
   }
+  /** Tell tools/service.js something. The hub runs even if that cannot be written, for example on a full disk. */
+  const tell = () => {
+    try {
+      save();
+    } catch (e) {
+      say(`service.json cannot be written: ${e.message}`);
+    }
+  };
 
   try {
     if (state.run && mine.seen !== state.run) {
       mine.seen = state.run; // tools/service.js waits for this sign of life
-      save();
+      tell();
     }
     const stop = request();
     if (stop) {
       mine.stopped = stop.id;
-      save();
+      tell();
       if (!stop.until) return undefined;
-      while (!leave && request() !== null) await Promise.race([over, sleep(timing.second / 4)]);
+      while (!leave) {
+        const now = request();
+        if (now === null || (now && now.id !== stop.id)) break; // it may go on, or there is a new request to answer
+        await Promise.race([over, sleep(timing.second / 4)]);
+      }
       return leave ? undefined : 'again';
     }
     if (mine.swap) {
