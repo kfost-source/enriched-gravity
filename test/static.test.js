@@ -45,6 +45,15 @@ test('static files: compression, caching and what is left alone', async (t) => {
     const r = await get(hub, '/js/app.js', { 'Accept-Encoding': 'gzip' }, 'HEAD');
     assert.deepEqual([r.status, r.body.length, r.headers['content-length']], [200, 0, gz.headers['content-length']]);
   });
+  await t.test('a 3D model is always sent compressed, and only once while it is unchanged', async () => {
+    const url = '/models/ndm-v3.bin', file = fs.readFileSync(path.join(ROOT, 'public/models/ndm-v3.bin'));
+    const [r, second] = await Promise.all([get(hub, url), get(hub, url, { 'Accept-Encoding': 'gzip' })]);
+    assert.deepEqual([r.status, r.headers['content-encoding'], Number(r.headers['content-length'])], [200, 'gzip', r.body.length]);
+    assert.ok(zlib.gunzipSync(r.body).equals(file) && second.body.equals(r.body));
+    const same = await get(hub, url, { 'If-None-Match': r.headers.etag });
+    assert.deepEqual([same.status, same.body.length], [304, 0]);
+    assert.deepEqual([(await get(hub, url, {}, 'POST')).status, (await get(hub, '/models/')).status, (await get(hub, '/models/other.bin')).status], [405, 404, 404]);
+  });
   await t.test('answers from the hub itself are not compressed, and the page rules are unchanged', async () => {
     const api = await get(hub, '/api/session', { 'Accept-Encoding': 'gzip' });
     assert.equal(api.headers['content-encoding'], undefined);

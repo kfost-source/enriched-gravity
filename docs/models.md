@@ -31,19 +31,20 @@ The machine has not been built yet, so the model shows the design. The numbers o
 
 ## Size
 
-The model is about 4.7 MB. It is loaded only when the 3D view of a project that uses it opens, so it
-is not part of the first screen. It is also not part of the copy that opens without the hub.
+The model has about a million triangles. The file is 14.5 MB, and is sent compressed, as 4.7 MB. The hub reads
+and compresses it when somebody first opens the 3D view of a project that uses it, so it slows down neither the
+start of the hub nor the first screen. It is also not part of the copy that opens without the hub.
 
-## The file format, EGM2
+## The file format, EGM3
 
 All numbers are little-endian.
 
 | Bytes | Content |
 |---|---|
-| 4 | `EGM2` |
+| 4 | `EGM3` |
 | 4 | Length of the header |
 | ... | Header: JSON, filled up with spaces to a multiple of 4 |
-| `vertices` x 8 | Corners: x, y, z (16 bits each), shade (8 bits), material number (8 bits) |
+| `vertices` x 10 | Corners: x, y, z (16 bits each), shade (8 bits), material number (8 bits), direction of the surface (2 x 8 bits) |
 | `indices` x 2 | Triangles: three corner numbers each (16 bits), counted from the start of their range |
 
 - The header has `lo` and `hi` (the box around the model, in metres; positions run from 0 to 16383
@@ -54,6 +55,7 @@ All numbers are little-endian.
 - Corners are stored one column after another, each value as the difference to the one before it. For 16-bit
   columns the low bytes come first, then the high bytes. A triangle's corner is stored as its distance
   back from the next corner not used yet. This makes the file compress well.
-- Directions of the surfaces are not stored. They are worked out from the triangles when the file is unpacked.
+- The direction of the surface at each corner comes from the CAD file, so round parts look round. It is stored as a point on a square,
+  onto which the unit sphere is folded.
 
 Y points up, the front faces +Z, and the origin is on the floor under the middle of the machine.
