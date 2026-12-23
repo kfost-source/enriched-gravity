@@ -353,6 +353,8 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   emergency stops are in the audit log.
 - **All of this runs on the hub.** If the hub stops, a controller only has its own protection: `fail_safe()` after 5 failed
   syncs, which takes from about 10 seconds to 2½ minutes, and its limits on running time. It is software, and does not replace a float switch, a fuse or a switch that cuts the power.
+- **A controller whose computer sleeps protects nothing.** Its program sleeps too, so an output that is on stays on until the computer wakes,
+  whatever its limits say and whatever the hub sends. Run controllers on a board or computer that never sleeps.
 
 ## Hardware nodes
 
@@ -417,6 +419,8 @@ Software cannot make an unsafe build safe. Whatever the hub, an agent or the net
 
 - Valves should close and pumps stop on loss of power or signal. Fit overflow paths and float
   switches that work with the controller unplugged.
+- Outputs should also go off by themselves when the controller's program stands still, for example while its computer sleeps or hangs:
+  the signal can stay on then. Use a timer relay or a hardware watchdog.
 - Give everything automated a manual override.
 - Keep electronics above and away from water. Use low-voltage DC where you can, with a fuse on
   every supply. Mains wiring is a job for a qualified person.
