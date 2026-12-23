@@ -127,7 +127,8 @@ function createSession(ctx, device) {
 }
 
 /** Attach ctx.session / ctx.device when the request carries a live session from its own trusted device. */
-export function loadSession(ctx) {
+/** `passive`: the page refreshing itself. It must be signed in, but it does not keep the sign-in alive. */
+export function loadSession(ctx, passive = false) {
   const raw = ctx.cookies[cfg.cookie.session];
   if (!raw) return;
   const s = col.sessions.get(S.sha256(raw));
@@ -145,8 +146,8 @@ export function loadSession(ctx) {
     killSessions((x) => x === s);
     return;
   }
-  s.lastSeen = t;
-  if (t - s.saved > 60_000) {
+  if (!passive) s.lastSeen = t;
+  if (!passive && t - s.saved > 60_000) {
     s.saved = t;
     s.ip = ctx.ip;
     col.sessions.put(s.hash, s);

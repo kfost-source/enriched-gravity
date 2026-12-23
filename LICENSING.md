@@ -44,7 +44,9 @@ to data you create with the software.
 ## Third-party code
 
 The hub, browser app and node client have **no third-party runtime dependencies**. The optional
-in-app brainstorming feature uses `@anthropic-ai/sdk` (MIT licence) only if you install it.
+in-app brainstorming feature uses `@anthropic-ai/sdk` (MIT licence) for Claude only if you install
+it; its ChatGPT option needs no package. Claude and ChatGPT themselves are commercial services that
+you choose to connect; the hub works without either.
 
 ## Right to repair
 

@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Drives an installed Firefox (open source, MPL-2.0) through WebDriver BiDi, the W3C
+// browser-automation protocol, using only Node built-ins. Headless, with a temporary profile.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+function findFirefox() {
+  const list = [
+    process.env.FIREFOX,
+    'C:/Program Files/Mozilla Firefox/firefox.exe',
+    'C:/Program Files (x86)/Mozilla Firefox/firefox.exe',
+    '/Applications/Firefox.app/Contents/MacOS/firefox',
+    ...String(process.env.PATH || '').split(path.delimiter).map((d) => path.join(d, 'firefox')),
+  ];
+  const hit = list.find((f) => f && fs.existsSync(f));
+  if (!hit) throw new Error('Firefox was not found. Install it, or set FIREFOX to its full path.');
+  return hit;
+}
+
+const PREFS = {
+  'app.update.disabledForTesting': true,
+  'browser.shell.checkDefaultBrowser': false,
+  'browser.startup.page': 0,
+  'datareporting.policy.dataSubmissionEnabled': false,
+  'toolkit.telemetry.enabled': false,
+  'toolkit.telemetry.reportingpolicy.firstRun': false,
+  'browser.region.network.url': '',
+  'network.captive-portal-service.enabled': false,
+  'network.connectivity-service.enabled': false,
+  'privacy.reduceTimerPrecision': false, // millisecond timings are the point
+  'webgl.force-enabled': true,
+};
+
+export class Firefox {
+  #id = 0;
+  #waiting = new Map();
+  events = [];
+
+  static async launch() {
+    const f = new Firefox();
+    f.profile = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-firefox-'));
+    fs.writeFileSync(path.join(f.profile, 'user.js'), Object.entries(PREFS).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join('\n'));
+    f.proc = spawn(findFirefox(), ['--headless', '--no-remote', '--profile', f.profile, '--remote-debugging-port', '0'], {
+      stdio: 'ignore',
+      windowsHide: true,
+      env: { ...process.env, MOZ_LAUNCHER_PROCESS: '0', MOZ_CRASHREPORTER_DISABLE: '1' },
+    });
+    f.exited = new Promise((r) => f.proc.once('exit', r));
+    const info = path.join(f.profile, 'WebDriverBiDiServer.json');
+    let port;
+    for (let i = 0; i < 300 && !port; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      try {
+        port = JSON.parse(fs.readFileSync(info, 'utf8')).ws_port;
+      } catch {
+        /* not written yet */
+      }
+    }
+    if (!port) {
+      f.proc.kill();
+      throw new Error('Firefox started but did not open its automation port.');
+    }
+    f.ws = new WebSocket(`ws://127.0.0.1:${port}/session`);
+    await new Promise((resolve, reject) => { f.ws.onopen = resolve; f.ws.onerror = () => reject(new Error('Could not connect to Firefox.')); });
+    f.ws.onmessage = ({ data }) => {
+      const m = JSON.parse(data);
+      if (m.type === 'event') return f.events.push(m);
+      const w = f.#waiting.get(m.id);
+      f.#waiting.delete(m.id);
+      if (m.type === 'error') w?.reject(new Error(`${w.method}: ${m.error}: ${m.message}`));
+      else w?.resolve(m.result);
+    };
+    const s = await f.send('session.new', { capabilities: {} });
+    f.version = `${s.capabilities.browserName} ${s.capabilities.browserVersion}`;
+    await f.send('session.subscribe', { events: ['log.entryAdded'] });
+    return f;
+  }
+
+  send(method, params = {}) {
+    const id = ++this.#id;
+    return new Promise((resolve, reject) => {
+      this.#waiting.set(id, { resolve, reject, method });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  /** A fresh, isolated window: no cache or cookies shared with earlier ones, and never a hidden tab. */
+  async page({ width = 1280, height = 800, cookies = {}, preload, dpr } = {}) {
+    const { userContext } = await this.send('browser.createUserContext');
+    const { context } = await this.send('browsingContext.create', { type: 'window', userContext });
+    const page = new Page(this, context, userContext);
+    await page.resize(width, height, dpr);
+    for (const [name, value] of Object.entries(cookies)) {
+      await this.send('storage.setCookie', {
+        cookie: { name, value: { type: 'string', value }, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'strict' },
+        partition: { type: 'storageKey', userContext },
+      });
+    }
+    if (preload) await this.send('script.addPreloadScript', { functionDeclaration: preload, contexts: [context] });
+    return page;
+  }
+
+  async close() {
+    await this.send('browser.close').catch(() => {});
+    const done = await Promise.race([this.exited.then(() => true), new Promise((r) => setTimeout(() => r(false), 8000))]);
+    if (!done) { this.proc.kill(); await this.exited; }
+    fs.rmSync(this.profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 });
+  }
+}
+
+function plain(v) {
+  if (v.type === 'array') return v.value.map(plain);
+  if (v.type === 'object') return Object.fromEntries(v.value.map(([k, x]) => [k, plain(x)]));
+  if (v.type === 'null' || v.type === 'undefined') return null;
+  return v.value;
+}
+
+export class Page {
+  constructor(browser, context, userContext) {
+    Object.assign(this, { browser, context, userContext });
+  }
+  resize(width, height, dpr) {
+    return this.browser.send('browsingContext.setViewport', { context: this.context, viewport: { width, height }, ...(dpr ? { devicePixelRatio: dpr } : {}) });
+  }
+  goto(url, wait = 'complete') {
+    return this.browser.send('browsingContext.navigate', { context: this.context, url, wait });
+  }
+  reload(ignoreCache = false) {
+    return this.browser.send('browsingContext.reload', { context: this.context, wait: 'complete', ...(ignoreCache ? { ignoreCache } : {}) });
+  }
+  async eval(expression) {
+    const r = await this.browser.send('script.evaluate', { expression, target: { context: this.context }, awaitPromise: true, userActivation: true });
+    if (r.type === 'exception') throw new Error(`In page: ${r.exceptionDetails.text}`);
+    return plain(r.result);
+  }
+  async until(expression, what = expression, ms = 15_000) {
+    const end = Date.now() + ms;
+    for (;;) {
+      if (await this.eval(`!!(${expression})`).catch(() => false)) return;
+      if (Date.now() > end) throw new Error(`Timed out waiting for: ${what}`);
+      await new Promise((r) => setTimeout(r, 40));
+    }
+  }
+  /** A real mouse (or finger) press in the middle of the element. */
+  async click(selector, pointerType = 'mouse') {
+    const p = await this.eval(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(); return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; })()`);
+    if (!p) throw new Error(`Nothing matches ${selector}`);
+    return this.press(p[0], p[1], pointerType);
+  }
+  press(x, y, pointerType = 'mouse') {
+    return this.browser.send('input.performActions', { context: this.context, actions: [{ type: 'pointer', id: `p-${pointerType}`, parameters: { pointerType }, actions: [{ type: 'pointerMove', x, y }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] });
+  }
+  hover(x, y) {
+    return this.browser.send('input.performActions', { context: this.context, actions: [{ type: 'pointer', id: 'p-mouse', parameters: { pointerType: 'mouse' }, actions: [{ type: 'pointerMove', x, y }] }] });
+  }
+  key(value) {
+    return this.browser.send('input.performActions', { context: this.context, actions: [{ type: 'key', id: 'k', actions: [{ type: 'keyDown', value }, { type: 'keyUp', value }] }] });
+  }
+  async screenshot(file, full = false) {
+    const r = await this.browser.send('browsingContext.captureScreenshot', { context: this.context, origin: full ? 'document' : 'viewport' });
+    fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
+  }
+  async close() {
+    await this.browser.send('browsingContext.close', { context: this.context });
+    await this.browser.send('browser.removeUserContext', { userContext: this.userContext }).catch(() => {});
+  }
+}

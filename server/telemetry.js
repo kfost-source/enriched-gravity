@@ -35,35 +35,43 @@ export function ingest(project, values) {
     out[c.key] = v;
     // History: every change of a switch or setpoint, otherwise one sample per 10 s.
     const discrete = c.kind === 'actuator' || c.type === 'boolean';
-    if (!prev || (discrete && prev.v !== v) || t - (L.saved[c.key] || 0) >= 10_000) {
+    // (A clock that was set back must not stop the saving until it has caught up again.)
+    if (!prev || (discrete && prev.v !== v) || t < L.saved[c.key] || t - (L.saved[c.key] || 0) >= 10_000) {
       insertSample.run(project.id, c.key, t, v);
       L.saved[c.key] = t;
     }
   }
-  if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, clock: hubClock(), v: out });
+  if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, clock: hubClock(), sim: !!project.sim?.enabled, v: out });
   return Object.keys(out).length;
 }
 
 /**
- * Which samples of a project came from the source it uses now (simulation or live hardware).
+ * Whether a sample of this project was simulated (true) or came from live hardware (false).
  * project.sourceLog lists the switches as [time, simulated]; before the first one, the other
- * source was in use. A sample from the very moment of a switch could be either: leave it out.
+ * source was in use. A sample from the very moment of a switch could be either: null.
  * Known limit: this goes by the clock, so setting the clock back across a switch mixes the two.
  */
-function fromCurrentSource(project) {
+function wasSimulated(project, ts) {
   const log = project.sourceLog || [];
-  const current = !!project.sim?.enabled;
-  return (ts) => {
-    if (!log.length) return true;
-    let simulated = !log[0][1];
-    for (const [at, sim] of log) {
-      if (ts === at) return false;
-      if (ts < at) break;
-      simulated = sim;
-    }
-    return simulated === current;
-  };
+  if (!log.length) return !!project.sim?.enabled;
+  let simulated = !log[0][1];
+  for (const [at, sim] of log) {
+    if (ts === at) return null;
+    if (ts < at) break;
+    simulated = sim;
+  }
+  return simulated;
 }
+/** Picks the samples of the source in use at the time of this call, even if it is switched later on. */
+export function fromCurrentSource(project) {
+  const current = !!project.sim?.enabled;
+  return (ts) => wasSimulated(project, ts) === current;
+}
+// The same rule for SQL: 1, 0 or NULL.
+db.function('was_simulated', (pid, ts) => {
+  const simulated = wasSimulated(col.projects.get(pid) || {}, ts);
+  return simulated === null ? null : Number(simulated);
+});
 
 export function history(project, channel, minutes) {
   const since = now() - clamp(minutes, 1, 60 * 24 * 30) * 60_000;
@@ -456,13 +464,5 @@ export function startTelemetry() {
     sweepCommands();
     for (const [k, exp] of nonces) if (exp < t) nonces.delete(k);
   }, 1000).unref();
-
-  // Retention: drop samples older than each project's setting.
-  const prune = () => {
-    for (const p of col.projects.all()) {
-      db.prepare('DELETE FROM samples WHERE project = ? AND ts < ?').run(p.id, now() - (p.settings?.retentionDays || 30) * 86_400_000);
-    }
-  };
-  prune();
-  setInterval(prune, 3_600_000).unref();
+  // Old samples are dropped by history.js, after it has summed them up.
 }
