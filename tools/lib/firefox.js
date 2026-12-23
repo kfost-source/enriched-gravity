@@ -90,7 +90,26 @@ export class Firefox {
     const s = await f.send('session.new', { capabilities: {} });
     f.version = `${s.capabilities.browserName} ${s.capabilities.browserVersion}`;
     await f.send('session.subscribe', { events: ['log.entryAdded', ...(watch ? ['network.beforeRequestSent', 'network.responseStarted'] : [])] });
+    f.#keepInSight();
     return f;
+  }
+
+  /**
+   * An extension that comes with other programs on the computer, such as a virus scanner, may open a tab
+   * of its own soon after the start, and on a busy computer much later. In one of our windows it would
+   * hide the page under test, which then stops drawing. So such tabs are closed. Our own pages never have
+   * the default user context. This only reaches the browser started here, over its own connection.
+   */
+  async #keepInSight() {
+    for (; !this.gone; await new Promise((r) => setTimeout(r, 500).unref())) {
+      try {
+        const { contexts } = await this.send('browsingContext.getTree', { maxDepth: 0 });
+        const ours = new Set(contexts.filter((c) => c.userContext !== 'default').map((c) => c.clientWindow));
+        for (const c of contexts) if (c.userContext === 'default' && ours.has(c.clientWindow)) await this.send('browsingContext.close', { context: c.context });
+      } catch {
+        /* the tab is gone already, or the browser has ended */
+      }
+    }
   }
 
   #ask({ method, params: { request, response } }) {

@@ -3,6 +3,7 @@
 import { h, icon, segmented } from '../dom.js';
 import { session } from '../api.js';
 import { MENUS } from '../popup.js';
+import { colorChoices } from './colors.js';
 
 /** The notes for one version. On GitHub a heading such as "1.0.0" has the address "#100". */
 const notesFor = (version) => `https://github.com/kfost-source/enriched-gravity/blob/main/CHANGELOG.md#${version.replace(/[^\w-]/g, '')}`;
@@ -23,7 +24,7 @@ export function appearanceCard(cls = '') {
   draw();
   window.addEventListener('eg:menu', draw);
   return h('section.card.appearance', { class: cls }, h('h2', 'Appearance'), h('p.muted', 'Kept on this device. It applies to the whole app.'),
-    h('h3', 'Colors'), colours,
+    h('h3', 'Dark or light'), colours, colorChoices(),
     h('div.menu-choice', h('h3', 'Menu'), menus),
     h('h3', 'Logo'), logo, h('p.muted.small', 'The name “Enriched Gravity” in the menu. Without it, the menu moves into its place.'));
 }
