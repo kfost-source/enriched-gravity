@@ -2,6 +2,7 @@
 // Ways around the limits and the emergency stop that a review found. Each of them worked once.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { Hub, NodeClient, MINUTE, HOUR, SECOND } from './support/hub.js';
@@ -488,14 +489,17 @@ test('the stop stays unsaved until it really is saved, and a simulated output st
 });
 
 test('one controller cannot keep the others from getting limits', async (t) => {
-  const { owner, put, post, controller } = await setUp(t, { sim: false });
+  const { hub, id, owner, put, post, controller } = await setUp(t, { sim: false });
   const { node } = await controller({ refill: 0 });
   await put({ limits: { refill: { maxOnSec: 60 } } });
-  await node.sync({ values: {}, limits: 2 ** 52 - 1 });
+  await owner.stepUp();
+  const other = await NodeClient.add(hub, owner, id, 'B');
+  const had = setOf(await other.sync({ values: {}, limits: 0 })).revision;
+  for (const far of [2 ** 52 - 1, Number.MAX_SAFE_INTEGER]) assert.equal((await node.sync({ values: {}, limits: far })).status, 200);
   await post('stop');
-  const { revision } = JSON.parse((await node.sync({ values: {}, limits: 0 })).data.limits.set);
-  assert.ok(revision < Date.now() + 400 * 24 * HOUR, String(revision));
-  void owner;
+  const { revision, stop } = setOf(await other.sync({ values: {}, limits: had }));
+  assert.equal(stop, true);
+  assert.ok(revision > had && revision < Date.now() + 400 * 24 * HOUR, String(revision));
 });
 
 /* ---------- found by a third look ---------- */
@@ -693,4 +697,41 @@ test('a waiting "off" follows a new range on a controller that keeps the limits'
   assert.deepEqual(await values(0), [0]);
   assert.equal((await redesign({ valve_open: { min: 5, initial: 5 } })).status, 200);
   assert.deepEqual([await values(0), await values()], [[5], [0]]);
+});
+
+test('the controller program accepts every set the hub sends, whatever was redesigned before a stop', async (t) => {
+  const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys; sys.exit(sys.version_info < (3, 8))']).status === 0);
+  if (!python) return t.skip('Python 3.8 or newer is not available');
+  const sets = [];
+  for (const sim of [true, false]) {
+    const { owner, base, put, post, redesign, controller } = await setUp(t, { sim });
+    const { node } = await controller({ refill: 0 });
+    const keep = async (what, stop) => {
+      const set = setOf(await node.sync({ values: {}, limits: 0 }));
+      assert.equal(set.stop, stop, what);
+      sets.push([`${sim ? 'Simulation' : 'Live'}: ${what}`, set]);
+    };
+    const { channelDefs } = (await owner.call('GET', base)).data.project;
+    const added = [...channelDefs.map((c) => ({ ...c, sim: undefined })), { key: 'air', label: 'Air', kind: 'sensor', type: 'number', unit: 'C', min: 0, max: 40 }];
+    assert.equal((await owner.call('PUT', `${base}/design`, { channels: added })).status, 200);
+    const rule = { ...program(), type: 'rule', sensor: 'air', when: 'above', start: 30, stop: 25, output: 'valve_open', value: 50 };
+    for (const k of ['days', 'from', 'to']) delete rule[k];
+    assert.equal((await put({ programs: [rule], sensors: { air: { maxAgeSec: 60, min: 1, max: 39 } }, limits: { refill: { maxOnSec: 60, interlocks: [{ sensor: 'tank_level', block: 'below', at: 10, clear: 20 }] } } })).status, 200);
+    await keep('as made', false);
+    assert.equal((await redesign({ tank_level: { max: 15 } })).data.error, 'design_conflict', 'the limits would not fit any more');
+    assert.equal((await redesign({ air: { min: 10, max: 20 } })).status, 200);
+    await keep('a smaller range for a sensor', false);
+    assert.equal((await redesign({ air: null })).status, 200);
+    await keep('a sensor removed that only a rule used', false);
+    assert.equal((await redesign({ valve_open: { min: 5, initial: 5 } })).status, 200);
+    await post('stop');
+    await keep('stopped', true);
+    if (sim) continue;
+    await owner.call('PATCH', base, { sim: true });
+    await keep('stopped, back in Simulation', true);
+  }
+  const code = 'import json, sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import eg_node\nfor what, s in json.load(sys.stdin):\n  try: eg_node.check_set(s)\n  except Exception as e: print(what, "->", e)';
+  const { stdout, stderr, status } = spawnSync(python, ['-c', code, path.join(import.meta.dirname, '..', 'hardware')], { input: JSON.stringify(sets), encoding: 'utf8' });
+  assert.deepEqual([status, stdout.trim(), stderr], [0, '', '']);
+  assert.equal(sets.length, 9);
 });

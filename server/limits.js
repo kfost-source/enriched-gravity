@@ -30,8 +30,8 @@ export const newState = () => ({ sensors: {}, outs: {}, locks: {}, rules: {}, ma
 const outOf = (state, key) => (state.outs[key] ||= { sent: null, sentAge: 0, running: false, on: 0, run: 0, off: null, date: '', daily: 0, by: null, ending: false });
 
 export const shape = ({ key, kind, type, min, max }) => ({ key, kind, type, min, max });
-/** What a controller has to know about a project. */
-export const hardwareView = (doc, channels) => ({ timeZone: doc.timeZone, sensors: doc.sensors, limits: doc.limits, channels: Object.fromEntries(channels.filter((c) => c.kind === 'actuator' || doc.sensors[c.key]).map((c) => [c.key, shape(c)])) });
+/** What a controller has to know about a project. A sensor that only a rule used may be gone: naming it would make the whole set invalid. */
+export const hardwareView = (doc, channels) => ({ timeZone: doc.timeZone, sensors: Object.fromEntries(Object.entries(doc.sensors).filter(([key]) => channels.some((c) => c.key === key))), limits: doc.limits, channels: Object.fromEntries(channels.filter((c) => c.kind === 'actuator' || doc.sensors[c.key]).map((c) => [c.key, shape(c)])) });
 
 /** Always a value the output accepts, whatever the document says: a stop must never be refused for its value. */
 export function safeOf(doc, c) {
