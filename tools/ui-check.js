@@ -11,6 +11,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { Hub } from './lib/hub.js';
 import { Firefox } from './lib/firefox.js';
+import { offlineChecks } from './lib/offline-check.js';
 
 const { values: opt } = parseArgs({ options: { shots: { type: 'string' } } });
 if (opt.shots) fs.mkdirSync(opt.shots, { recursive: true });
@@ -163,6 +164,8 @@ try {
     }
     await page.close();
   }))]);
+
+  await offlineChecks(fx, check, opt.shots);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);

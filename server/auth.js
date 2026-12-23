@@ -187,12 +187,13 @@ function str(v, max = 300) {
 
 export function registerAuth(route) {
   route('GET', '/api/state', { auth: 'public' }, (ctx) => {
-    if (!owner()) return { setupRequired: true, authenticated: false };
+    if (!owner()) return { setupRequired: true, authenticated: false, shell: ctx.shell };
     if (!ctx.session) {
       const d = deviceFromCookie(ctx);
       return {
         setupRequired: false,
         authenticated: false,
+        shell: ctx.shell,
         pendingDevice: d?.status === 'pending' && d.expires > now() ? { approvalCode: d.approvalCode, name: d.name } : null,
       };
     }
@@ -206,6 +207,12 @@ export function registerAuth(route) {
       origin: cfg.origin,
       secure: cfg.secure,
       version: cfg.version,
+      // For the copy of the last readings on the device: which sign-in it belongs to, and when that ends.
+      signIn: ctx.session.id,
+      lastUse: ctx.session.lastSeen,
+      idleMs: cfg.sessionIdleMs,
+      endsAt: ctx.session.created + cfg.sessionMaxMs,
+      shell: ctx.shell,
     };
   });
 

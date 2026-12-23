@@ -63,24 +63,39 @@ const TYPES = {
   '.woff2': 'font/woff2',
 };
 const statics = new Map();
+function addStatic(name, buf) {
+  // Compressed once here. Only these fixed public files are: replies that hold private data never are.
+  const gz = /\.(html|css|js|svg|json|webmanifest)$/.test(name) ? zlib.gzipSync(buf, { level: 9 }) : null;
+  statics.set(name, {
+    buf,
+    gz: gz && gz.length < buf.length ? gz : null,
+    type: TYPES[path.extname(name)],
+    etag: `"${sum(buf)}"`,
+  });
+}
+const sum = (buf) => crypto.createHash('sha256').update(buf).digest('base64url').slice(0, 22);
 (function walk(dir, prefix) {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
     if (ent.name.startsWith('.')) continue;
     const full = path.join(dir, ent.name);
     if (ent.isDirectory()) walk(full, `${prefix}${ent.name}/`);
-    else if (ent.isFile() && TYPES[path.extname(ent.name)]) {
-      const buf = fs.readFileSync(full);
-      // Compressed once here. Only these fixed public files are: replies that hold private data never are.
-      const gz = /\.(html|css|js|svg|json|webmanifest)$/.test(ent.name) ? zlib.gzipSync(buf, { level: 9 }) : null;
-      statics.set(`${prefix}${ent.name}`, {
-        buf,
-        gz: gz && gz.length < buf.length ? gz : null,
-        type: TYPES[path.extname(ent.name)],
-        etag: `"${crypto.createHash('sha256').update(buf).digest('base64url').slice(0, 22)}"`,
-      });
-    }
+    else if (ent.isFile() && TYPES[path.extname(ent.name)]) addStatic(`${prefix}${ent.name}`, fs.readFileSync(full));
   }
 })(cfg.publicDir, '/');
+
+// One name for this exact set of files. The page and the offline worker (sw.js) both carry it, so
+// a browser that opened a saved copy of the app can tell when the hub has another version.
+const shell = sum([...statics].map(([name, f]) => name + f.etag).sort().join('\n'));
+const fillIn = (name, from, to) => {
+  const text = statics.get(name).buf.toString('utf8');
+  if (text.split(from).length !== 2) throw new Error(`${name} has no single place for the version of the app`);
+  addStatic(name, Buffer.from(text.replace(from, () => to)));
+};
+fillIn('/index.html', '<html lang="en">', `<html lang="en" data-shell="${shell}">`);
+fillIn('/sw.js', 'const SHELL = null;', `const SHELL = ${JSON.stringify({
+  version: shell,
+  files: Object.fromEntries([...statics].filter(([name]) => name !== '/sw.js').map(([name, f]) => [name === '/index.html' ? '/' : name, f.etag.slice(1, -1)])),
+})};`);
 const SPA_PATHS = new Set(['/', '/oauth/authorize']);
 
 function serveStatic(req, res, pathname) {
@@ -127,7 +142,7 @@ async function handle(req, res) {
   if (!API_PREFIX.test(pathname)) return serveStatic(req, res, pathname);
 
   const ip = S.clientIp(req);
-  const ctx = { req, res, url, query: url.searchParams, params: {}, body: null, raw: null, ip, cookies: S.parseCookies(req) };
+  const ctx = { req, res, url, query: url.searchParams, params: {}, body: null, raw: null, ip, shell, cookies: S.parseCookies(req) };
   try {
     if (!S.rateLimit(`ip:${ip}`, 600, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many requests.');
 

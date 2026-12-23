@@ -66,9 +66,18 @@ const BAR_CSS = `.test-mode-bar { position: sticky; top: 0; z-index: 70; margin:
 @media (max-width: 860px) { .side { height: auto; } }
 `;
 
+const NO_WORKER = `self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil((async () => {
+  for (const k of await caches.keys()) if (k.startsWith('eg-app-')) await caches.delete(k);
+  await self.registration.unregister();
+  for (const c of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) await c.navigate(c.url).catch(() => {});
+})()));
+`;
+
 /** Put the notice into the page itself, so it shows whatever the app is doing. */
 function mark(html) {
   const out = html
+    .replace(/ data-shell="[^"]*"/, '') // without a version the page starts no offline worker
     .replace('</head>', '<link rel="stylesheet" href="/test-mode.css" /></head>')
     .replace('<body>', `<body>${BAR}`)
     .replace('<title>', '<title>[TEST] ');
@@ -99,6 +108,12 @@ async function relay(hub, req, res) {
     return json(res, 400, 'Bad request.');
   }
   if (!ready) return json(res, 503, 'Test mode is still starting. Reload in a moment.');
+  // No offline copy here. If a real hub used this address before, its worker would open the app
+  // without the notice, so it is told to remove itself.
+  if (url.pathname === '/sw.js') {
+    res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(NO_WORKER);
+  }
   if (url.pathname === '/test-mode.css') {
     res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     return res.end(BAR_CSS);

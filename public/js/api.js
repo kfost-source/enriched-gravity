@@ -20,15 +20,18 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => (
 
 async function request(method, path, body, background) {
   const headers = { 'X-EG-Request': 'fetch' };
-  if (background && !touched) headers['X-EG-Background'] = '1';
+  const passive = background && !touched;
+  if (passive) headers['X-EG-Background'] = '1';
   touched = false;
   if (method !== 'GET') headers['Content-Type'] = 'application/json';
   if (session.state?.csrf) headers['X-EG-CSRF'] = session.state.csrf;
   let res;
   try {
-    res = await fetch(path, { method, headers, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}), credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+    // Without a limit, a dead connection can leave a press waiting for minutes and then deliver it.
+    const signal = /\/commands$|^\/api\/state$/.test(path) ? AbortSignal.timeout(10_000) : undefined;
+    res = await fetch(path, { signal, method, headers, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}), credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
   } catch {
-    throw new ApiError(0, 'offline', 'Cannot reach the server.');
+    throw new ApiError(0, 'offline', 'Cannot reach the hub.');
   }
   setHubTime(Date.parse(res.headers.get('date')));
   let data = null;
@@ -37,7 +40,10 @@ async function request(method, path, body, background) {
   } catch {
     /* empty body */
   }
+  // Something in front of the hub answered in its place.
+  if (!data?.error && [502, 503, 504].includes(res.status)) throw new ApiError(0, 'offline', 'Cannot reach the hub.');
   if (!res.ok) throw new ApiError(res.status, data?.error, data?.message);
+  if (!passive) window.dispatchEvent(new Event('eg:used'));
   return data;
 }
 
