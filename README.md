@@ -165,7 +165,7 @@ seconds, carrying readings up and bringing commands back.
    python3 hardware/eg_node.py --env node.env --demo
    ```
 
-3. Fill in `read_sensors()`, `apply_command()` and `fail_safe()` in
+3. Fill in `read_sensors()`, `apply_command()`, `fail_safe()` and `LIMITS` in
    [hardware/eg_node.py](hardware/eg_node.py) for your wiring, then run it without `--demo`.
 4. Switch the project to **Live hardware**.
 
