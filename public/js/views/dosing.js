@@ -173,6 +173,7 @@ export async function dosingTab(body, getProject, values) {
     if (e.type === 'result') return `After mixing: ${read(e.after)}. Before: ${read(e.before)}`;
     if (e.type === 'stopped') return `Stopped: ${e.why}`;
     if (e.type === 'by_hand') return `${label(e.output)} was run by hand`;
+    if (e.type === 'restored') return 'Older data was restored. The amounts for 24 hours count as used up';
     return e.type === 'continued' ? 'You continued' : e.type;
   }
   function draw(all) {

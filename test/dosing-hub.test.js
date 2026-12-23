@@ -5,6 +5,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { carryDosing, pauseDosing } from '../server/dosing-restore.js';
+import { newDosing } from '../server/dosing.js';
+import { migrate } from '../server/migrations.js';
 import { confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
 import { Hub, DAY, HOUR, MINUTE } from './support/hub.js';
 
@@ -374,6 +377,7 @@ test('after a restore, the amounts are those of today, or count as used up', asy
   await restore();
   d = await get();
   assert.deepEqual([d.used.acid.ml, d.used.feed_a.ml, d.enabled], [60, 400, false]);
+  assert.equal(d.log[0].type, 'restored');
   assert.equal(id, P.split('/').at(-1));
 });
 
@@ -406,4 +410,33 @@ test('when the disk is full, a dose is still written down later', async (t) => {
   inDatabase(hub, (db) => db.exec('DROP TRIGGER full'));
   await hub.live(3);
   assert.equal((await get()).log.filter((e) => e.type === 'dose').length, 1);
+});
+
+test('which amounts hold after a restore, with two databases', () => {
+  const plan = { feeds: [] }, dose = { output: 'acid', role: 'acid', wanted: 5, mlPerSec: 0.5, ran: 0, age: 0, told: 0, zero: 0, running: false, seen: false, before: { ph: 7, ec: 1 }, how: null }, line = (ts, type, data = {}) => [ts, type, JSON.stringify(data)];
+  const make = (state, lines) => {
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    db.exec("INSERT INTO docs (col, id, data) VALUES ('projects', 'p', '{}')");
+    db.prepare('INSERT INTO dosing (project, plan, state) VALUES (?, ?, ?)').run('p', JSON.stringify(plan), JSON.stringify({ ...newDosing(), ...state }));
+    for (const l of lines) db.prepare('INSERT INTO dosing_log (project, ts, type, data) VALUES (?, ?, ?, ?)').run('p', ...l);
+    return db;
+  };
+  const used = (here, backup) => {
+    pauseDosing(backup);
+    carryDosing(here, backup, 'x');
+    const lost = JSON.parse(backup.prepare('SELECT state FROM dosing').get()?.state ?? 'null')?.used?.length !== 0;
+    assert.equal(backup.prepare("SELECT count(*) AS n FROM dosing_log WHERE type = 'restored' AND ts > 100").get().n, lost ? 1 : 0);
+    return lost;
+  };
+  const first = line(1, 'continued');
+  assert.equal(used(make({}, [first]), make({}, [first])), false, 'the same');
+  assert.equal(used(make({}, [first, line(2, 'by_hand', { output: 'base' })]), make({}, [first])), false, 'more has happened here');
+  assert.equal(used(make({}, [first]), make({}, [first, line(2, 'dose', dose)])), true, 'the backup knows more');
+  assert.equal(used(make({}, [first]), make({}, [first, line(2, 'restored')])), true, 'its amounts were lost before');
+  const running = { phase: 'dosing', dose };
+  assert.equal(used(make({}, [first, line(2, 'by_hand', { output: 'base' })]), make(running, [first])), true, 'another line is not that dose');
+  assert.equal(used(make({}, [first, line(2, 'dose', { ...dose, ml: 5 })]), make(running, [first])), false, 'that dose was written down');
+  assert.equal(used(make({}, [first]), make({ phase: 'x' }, [first])), true, 'the backup cannot be read');
+  assert.equal(used(new DatabaseSync(':memory:'), make({}, [first])), true, 'nothing is known here');
 });

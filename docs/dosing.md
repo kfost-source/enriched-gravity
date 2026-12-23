@@ -103,7 +103,8 @@ Whenever it stops during a dose, the longest time that `maxOnSec` could allow is
 The owner continues with an authenticator code, and only answers the stop that the page showed. That does not give back any of the amount.
 
 While there is no plan, the pumps of the last one still count, so deleting a plan and making it again gives nothing back. After a restored backup the state of
-today goes on. If there is none, or if the backup is newer than what is on this computer, the amounts count as used up.
+today goes on. If there is none, or if the backup is newer than what is on this computer, the amounts count as used up. That is also so for a backup from here
+that is so old that its last line is not in the log any more, which keeps 2000 lines.
 
 **The amount for 24 hours** is counted in time that the hub measured itself. Setting the clock, another time zone, a restart or Continue changes nothing
 about it. While the hub is off, no time passes for this count, because nobody knows for certain how long that was. So a hub that is off for 8 hours every night

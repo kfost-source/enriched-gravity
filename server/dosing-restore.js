@@ -26,9 +26,17 @@ export function pauseDosing(db) {
 
 /** @param current the database in use until now @param next the one that takes its place, in the file `file` */
 export function carryDosing(current, next, file) {
-  if (!hasTable(current)) return;
+  const kept = hasTable(current) ? carry(current, next, file) : new Set();
+  if (!hasTable(next)) return;
+  // Written down, so that a backup of this is seen to be newer than a copy that does not know it.
+  const add = next.prepare("INSERT INTO dosing_log (project, ts, type, data) VALUES (?, ?, 'restored', '{}')");
+  for (const { project } of next.prepare('SELECT project FROM dosing').all()) if (!kept.has(project)) add.run(project, Date.now());
+}
+/** @returns the projects that go on with the amounts of today */
+function carry(current, next, file) {
+  const kept = new Set();
   const rows = current.prepare('SELECT * FROM dosing').all();
-  if (!rows.length) return;
+  if (!rows.length) return kept;
   if (!hasTable(next)) migrate(next, { backupDir: path.dirname(file) }); // an older backup
   const there = next.prepare("SELECT 1 FROM docs WHERE col = 'projects' AND id = ?"), load = next.prepare('SELECT * FROM dosing WHERE project = ?');
   const save = next.prepare('INSERT OR REPLACE INTO dosing (project, plan, state, enabled, off_reason, previewed) VALUES (?, ?, ?, NULL, ?, NULL)');
@@ -38,9 +46,10 @@ export function carryDosing(current, next, file) {
   const has = current.prepare('SELECT 1 FROM dosing_log WHERE project = ? AND ts = ? AND type = ? AND data = ?');
   const doseOf = (r) => {
     try {
-      return JSON.parse(r.state)?.dose ?? null;
+      const s = JSON.parse(r.state);
+      return s ? s.dose : undefined;
     } catch {
-      return null;
+      return undefined; // nobody can tell
     }
   };
   /** Does today's data go on from the backup? Then it knows of everything that was given up to it. */
@@ -48,7 +57,9 @@ export function carryDosing(current, next, file) {
     const line = newest.get(to.project);
     if (line && !has.get(to.project, line.ts, line.type, line.data)) return false;
     // A dose that was going on in the backup has either been written down here since, or still goes on.
-    return !doseOf(to) || !!doseOf(row) || later.all(to.project, line?.ts ?? -1).length > 0;
+    const was = doseOf(to), same = (x) => x?.output === was.output && JSON.stringify(x.before) === JSON.stringify(was.before);
+    if (was === undefined) return false;
+    return !was || same(doseOf(row)) || later.all(to.project, line?.ts ?? -1).some((r) => r.type === 'dose' && same(JSON.parse(r.data)));
   };
   next.exec('BEGIN');
   try {
@@ -57,6 +68,7 @@ export function carryDosing(current, next, file) {
       const to = load.get(row.project);
       if (to && !follows(row, to)) continue; // the backup is not from here, or newer: its amounts count as used up
       // Without a plan the state is kept all the same: a plan that is saved soon after does not get a new amount.
+      kept.add(row.project);
       save.run(row.project, to?.plan ?? 'null', row.state, to ? 'Older data was restored.' : null);
       for (const r of later.all(row.project, last.get(row.project).ts ?? -1)) add.run(row.project, r.ts, r.type, r.data);
     }
@@ -65,4 +77,5 @@ export function carryDosing(current, next, file) {
     next.exec('ROLLBACK');
     throw e;
   }
+  return kept;
 }
