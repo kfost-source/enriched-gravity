@@ -167,11 +167,19 @@ function targetsOf(project, doc) {
   return out;
 }
 
+/** A valve that says it has closed may go on to report 2 %. */
+const nearly = (c, v, safe) => c.type !== 'boolean' && Math.abs(v - safe) <= (c.max - c.min) / 20;
+
 function readingsOf(project) {
   const t = now(), { acked } = of(project);
   const out = Object.fromEntries(Object.entries(latest(project.id)).map(([k, r]) => [k, { v: r.v, age: t - r.t }]));
   // A controller that confirmed "off" knows better than its last report from before that.
-  for (const [k, x] of Object.entries(acked)) if (x.safe && out[k] && t - x.t < out[k].age) out[k] = { v: x.value, age: t - x.t };
+  for (const [k, x] of Object.entries(acked)) {
+    if (!x.safe || !out[k]) continue;
+    const c = project.channels.find((y) => y.key === k);
+    if (t - x.t < out[k].age) out[k] = { v: x.value, age: t - x.t };
+    else if (c && nearly(c, out[k].v, x.value)) out[k].v = x.value;
+  }
   return out;
 }
 
@@ -415,9 +423,8 @@ const guard = {
     for (const c of project.channels) {
       const v = values[c.key];
       if (c.kind !== 'actuator' || v === undefined) continue;
-      const off = Math.abs(v - safeOf(a.doc, c));
-      // A valve that says it has closed may go on to report 2 %.
-      if (same(c, v, safeOf(a.doc, c)) || (a.acked[c.key]?.safe && c.type !== 'boolean' && off <= (c.max - c.min) / 20)) stopped(a, nameOf(c.key, node));
+      const safe = safeOf(a.doc, c);
+      if (same(c, v, safe) || (a.acked[c.key]?.safe && nearly(c, v, safe))) stopped(a, nameOf(c.key, node));
       else runs(a, c.key, node);
     }
   },

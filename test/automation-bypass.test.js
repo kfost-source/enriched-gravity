@@ -158,12 +158,12 @@ test('hardware that still runs when the owner goes to Simulation is switched off
 });
 
 test('a busy hub still takes the emergency stop and "off" from the owner', async (t) => {
-  const { hub, owner, base, post, command } = await setUp(t);
-  for (let i = 0; i < 620; i += 40) await Promise.all(Array.from({ length: 40 }, () => hub.request('GET', '/api/state')));
+  const { hub, owner, base, post } = await setUp(t);
+  for (let i = 0; i < 620; i += 40) await Promise.all(Array.from({ length: 40 }, () => owner.call('GET', '/api/state')));
   assert.equal((await owner.call('GET', base)).status, 429);
   assert.equal((await post('commands', { channel: 'refill', value: 1 })).status, 429);
   assert.equal((await post('commands', { channel: 'refill', value: 0 })).status, 200);
-  assert.equal((await hub.json('POST', `${base}/stop`, {}, { Origin: hub.origin, 'X-EG-Request': 'fetch' })).status, 429, 'strangers get nowhere');
+  assert.equal((await hub.json('POST', `${base}/stop`, {}, { Origin: hub.origin, 'X-EG-Request': 'fetch' })).status, 401, 'strangers get nowhere');
   assert.equal((await post('stop')).data.stop, true);
 });
 
@@ -443,8 +443,10 @@ test('a dial that never reports its exact lowest value can be started again', as
   await sync();
   hw.valve_open = 2;
   await sync();
+  await sync();
   assert.equal((await command('valve_open', 50)).status, 409);
   await hub.advance(MINUTE);
+  await sync(); // still 2
   await until(async () => (await command('valve_open', 50)).status === 200, 'allowed again');
 });
 

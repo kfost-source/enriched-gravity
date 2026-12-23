@@ -12,7 +12,7 @@ import { col, db } from './store.js';
 import { stopOnSignal } from './shutdown.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
-import { registerAuth, loadSession, initSetup } from './auth.js';
+import { registerAuth, loadSession, allowanceOf, initSetup } from './auth.js';
 import { registerProjects } from './projects.js';
 import { registerTelemetry, startTelemetry } from './telemetry.js';
 import { registerPlants } from './plants.js';
@@ -140,7 +140,8 @@ async function handle(req, res) {
   let match = null;
   const ctx = { req, res, url, query: url.searchParams, params: {}, body: null, raw: null, ip, cookies: S.parseCookies(req) };
   try {
-    const crowded = !S.rateLimit(`ip:${ip}`, 600, 60_000);
+    const allowance = allowanceOf(ctx);
+    const crowded = !!allowance && !S.rateLimit(allowance, 600, 60_000);
     const tooMany = () => new HttpError(429, 'rate_limited', 'Too many requests.');
 
     let pathKnown = false;
@@ -153,7 +154,7 @@ async function handle(req, res) {
       r.keys.forEach((k, i) => (ctx.params[k] = m[i + 1]));
       break;
     }
-    // The emergency stop and switching off still work for the signed-in owner, whoever else keeps the hub busy.
+    // The emergency stop and switching off still work for the signed-in owner, however much was asked of the hub.
     if (crowded && !match?.opts.urgent) throw tooMany();
     ctx.crowded = crowded;
     if (!match) throw new HttpError(pathKnown ? 405 : 404, pathKnown ? 'method_not_allowed' : 'not_found');
@@ -182,12 +183,7 @@ async function handle(req, res) {
       ctx.raw = await S.readBody(req, opts.limit || 64 * 1024);
       const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
       if (type === 'application/json') {
-        try {
-          ctx.body = ctx.raw.length ? JSON.parse(ctx.raw.toString('utf8')) : {};
-        } catch {
-          throw new HttpError(400, 'bad_json');
-        }
-        if (ctx.body === null || typeof ctx.body !== 'object') throw new HttpError(400, 'bad_json');
+        if (!opts.unparsed) ctx.body = S.parseJson(ctx.raw);
       } else if (type === 'application/x-www-form-urlencoded' && opts.form) {
         ctx.body = Object.fromEntries(new URLSearchParams(ctx.raw.toString('utf8')));
       } else if (ctx.raw.length || !opts.emptyOk) {
