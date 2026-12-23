@@ -411,17 +411,17 @@ test('from the app: back up, change everything, restore the downloaded file, and
   assert.deepEqual((await owner.call('GET', '/api/backups')).data.backups, []);
 
   const send = (at, data) => owner.call('POST', '/api/restore/upload', { at, data: data.toString('base64') });
-  assert.equal((await owner.call('POST', '/api/restore', { passphrase: PASS })).data.error, 'no_upload');
+  assert.equal((await owner.call('POST', '/api/restore', { passphrase: PASS, password: PASSWORD })).data.error, 'no_upload');
   const half = Math.floor(file[1].length / 2);
   assert.equal((await send(0, file[1].subarray(0, half))).data.size, half);
   assert.equal((await send(half + 1, file[1].subarray(half + 1))).status, 409, 'a gap');
   assert.equal((await send(half, file[1].subarray(half))).data.size, file[1].length);
 
-  await owner.call('POST', '/api/restore', { passphrase: 'not the passphrase' });
+  await owner.call('POST', '/api/restore', { passphrase: 'not the passphrase', password: PASSWORD });
   const wrong = await job(owner);
   assert.match(wrong.job.error, /passphrase is not right/);
   assert.equal(wrong.ready, null);
-  assert.equal((await owner.call('POST', '/api/restore', { passphrase: PASS })).status, 202, 'without sending the file again');
+  assert.equal((await owner.call('POST', '/api/restore', { passphrase: PASS, password: PASSWORD })).status, 202, 'without sending the file again');
   const { ready } = await job(owner);
   assert.deepEqual([ready.username, ready.photos], ['grower', 1]);
   assert.equal((await owner.call('GET', '/api/projects')).data.projects[0].name, 'Made afterwards', 'nothing changes before the restart');
@@ -441,18 +441,19 @@ test('from the app: a prepared restore can be cancelled, and is forgotten after 
   const { hub, owner } = await Hub.claimed(t);
   await owner.call('POST', '/api/backups', { passphrase: PASS, password: PASSWORD });
   const { backups: [{ id }] } = await job(owner);
-  assert.equal((await owner.call('POST', '/api/restore', { passphrase: PASS, backup: id })).status, 202);
+  assert.equal((await owner.call('POST', '/api/restore', { passphrase: PASS, backup: id })).data.error, 'bad_password');
+  assert.equal((await owner.call('POST', '/api/restore', { passphrase: PASS, password: PASSWORD, backup: id })).status, 202);
   assert.ok((await job(owner)).ready);
   assert.equal((await owner.call('DELETE', '/api/restore')).status, 200);
   assert.equal((await owner.call('GET', '/api/backups')).data.ready, null);
-  for (const bad of ['../../master', `${id}/../x`, 'x', '__proto__']) assert.equal((await owner.call('POST', '/api/restore', { passphrase: PASS, backup: bad })).status, 404, bad);
-  await owner.call('POST', '/api/restore', { passphrase: PASS, backup: id });
+  for (const bad of ['../../master', `${id}/../x`, 'x', '__proto__']) assert.equal((await owner.call('POST', '/api/restore', { passphrase: PASS, password: PASSWORD, backup: bad })).status, 404, bad);
+  await owner.call('POST', '/api/restore', { passphrase: PASS, password: PASSWORD, backup: id });
   assert.ok((await job(owner)).ready);
   await hub.advance(61 * MINUTE);
   for (let i = 0; i < 100 && readyRestore(hub.dataDir); i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal(readyRestore(hub.dataDir), null);
   await owner.stepUp();
-  const tries = await Promise.all(Array.from({ length: 12 }, () => owner.call('POST', '/api/restore', { passphrase: 'a guess at the passphrase' })));
+  const tries = await Promise.all(Array.from({ length: 12 }, () => owner.call('POST', '/api/restore', { passphrase: 'a guess at the passphrase', password: PASSWORD })));
   assert.ok(tries.some((r) => r.status === 429), 'guessing is slowed down');
   await job(owner);
   await hub.restart();
@@ -553,14 +554,14 @@ test('a hub whose master key comes from EG_MASTER_KEY can be backed up and resto
   await owner.call('POST', '/api/backups', { passphrase: PASS, password: PASSWORD });
   const { backups: [{ id, name }], job: { error } } = await job(owner);
   assert.equal(error, undefined);
-  await owner.call('POST', '/api/restore', { passphrase: PASS, backup: id });
+  await owner.call('POST', '/api/restore', { passphrase: PASS, password: PASSWORD, backup: id });
   assert.ok((await job(owner)).ready);
   await hub.restart();
   assert.equal((await owner.signIn(await hub.code())).status, 200);
   assert.equal(fs.existsSync(path.join(hub.dataDir, 'master.key')), false, 'that key stays off this disk');
   // Prepared, then started with another key, or with none: the restore is dropped, the data stays.
   await owner.refresh();
-  await owner.call('POST', '/api/restore', { passphrase: PASS, backup: id });
+  await owner.call('POST', '/api/restore', { passphrase: PASS, password: PASSWORD, backup: id });
   assert.ok((await job(owner)).ready);
   await hub.stop();
   assert.throws(() => finishRestore(hub.dataDir, crypto.randomBytes(32)), /nothing was changed.*EG_MASTER_KEY/);

@@ -202,8 +202,8 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - **Everything is in it**, including the master key, so its passphrase protects as much as your sign-in
   does. The passphrase is never stored, logged or taken from the command line.
 - In the app, making, downloading, deleting and restoring each need a fresh authenticator code and are
-  written to the audit log. Making and downloading need your password as well, so an unlocked browser is
-  not enough to take everything. At most 10 passphrases are tried per minute. The command line needs no code
+  written to the audit log. Making, downloading and restoring need your password as well, so an unlocked
+  browser is not enough to take everything, or to replace it with a backup made by somebody else. At most 10 passphrases are tried per minute. The command line needs no code
   and logs only restores: whoever can run it can already read `data/`.
 - While a backup is made or checked, a copy of its content is in `data/`, with the same owner-only
   permissions. If the hub is cut off in the middle, that copy is removed within two days.

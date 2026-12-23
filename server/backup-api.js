@@ -171,7 +171,8 @@ export function registerBackups(route) {
   });
 
   /** Check a backup and get it ready: one on this hub (`backup`), or else the uploaded one. */
-  route('POST', '/api/restore', { auth: 'sudo' }, (ctx) => {
+  route('POST', '/api/restore', { auth: 'sudo' }, async (ctx) => {
+    await confirmPassword(ctx, ctx.body.password); // a backup brings its own sign-in, so it could replace the owner
     const pass = passphrase(ctx);
     let file;
     if (ctx.body.backup !== undefined) {

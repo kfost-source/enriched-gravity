@@ -62,7 +62,7 @@ export function backupSection() {
     const own = secret('current-password'), one = secret('new-password'), two = secret('new-password');
     const err = h('p.error', { role: 'alert' });
     modal({ title: 'Make a backup', body: h('div.col.gap-lg',
-      field('Your current password', own, 'The one you sign in with.'),
+      field('Current password of this hub', own, 'The one you sign in with.'),
       field('New passphrase for this backup', one, 'At least 12 characters. Four or five unrelated words work well.'), field('The same again', two),
       h('div.notice.warn', icon('alert'), h('div', 'Keep the passphrase somewhere safe, away from this hub. Without it nobody can open the backup, and it cannot be recovered.')), err),
     actions: [{ label: 'Cancel' }, { label: 'Make backup', kind: 'primary', run: async (close) => {
@@ -87,7 +87,7 @@ export function backupSection() {
   const download = (b) => {
     const own = secret('current-password');
     const err = h('p.error', { role: 'alert' });
-    modal({ title: 'Download this backup', body: h('div.col.gap-lg', field('Your current password', own, 'The one you sign in with. A backup holds everything on this hub.'), err),
+    modal({ title: 'Download this backup', body: h('div.col.gap-lg', field('Current password of this hub', own, 'The one you sign in with. A backup holds everything on this hub.'), err),
       actions: [{ label: 'Cancel' }, { label: 'Download', kind: 'primary', run: async (close) => {
         err.textContent = '';
         try {
@@ -112,18 +112,20 @@ export function backupSection() {
   /** b: a backup on this hub, or nothing to choose a file. */
   const restore = (b) => {
     const file = b ? null : h('input.input', { type: 'file', accept: '.egbackup' });
-    const pass = secret('off');
+    const pass = secret('off'), own = secret('current-password');
     const err = h('p.error', { role: 'alert' });
     const progress = h('p.small.muted', { role: 'status' });
     let open = true, working = false, sent = null;
     modal({ title: b ? `Restore the backup of ${dateTime(b.created)}?` : 'Restore from a file', onClose: () => (open = false), body: h('div.col.gap-lg',
       file ? field('Backup file', file, 'Its name ends in .egbackup') : null, field('Passphrase of this backup', pass),
+      field('Current password of this hub', own, 'The one you sign in with now, not the one from the time of the backup.'),
       h('p.small.muted', 'The hub checks the backup first. Nothing changes until you restart the hub, and the current data is kept in a folder of its own.'), progress, err),
     actions: [{ label: 'Cancel' }, { label: 'Check and prepare', kind: 'primary', run: async (close) => {
       if (working) return;
       err.textContent = '';
       if (file && !file.files[0]) return (err.textContent = 'Choose the backup file first.');
       if (!pass.value) return (err.textContent = 'Enter the passphrase of the backup.');
+      if (!own.value) return (err.textContent = 'Enter the current password of this hub.');
       working = true;
       try {
         // A mistyped passphrase does not mean sending it all again.
@@ -131,7 +133,7 @@ export function backupSection() {
         if (!open) return;
         sent = file?.files[0];
         progress.textContent = 'Checking the backup…';
-        await api.post('/api/restore', { passphrase: pass.value, ...(b ? { backup: b.id } : {}) });
+        await api.post('/api/restore', { passphrase: pass.value, password: own.value, ...(b ? { backup: b.id } : {}) });
         await finished();
         close();
       } catch (e) {
