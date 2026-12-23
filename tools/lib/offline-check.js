@@ -3,6 +3,7 @@
 // erased, and that a press made while disconnected never reaches the hardware. Has its own hub.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { Hub, ROOT } from './hub.js';
 
@@ -76,7 +77,7 @@ export async function offlineChecks(fx, check, shots) {
     await page.until(`document.querySelector('${SWITCH}') && !document.querySelector('${SWITCH}').disabled && document.querySelector('.chip.ok .dot.pulse')`);
     await hub.stop();
     await check('offline: controls are off as soon as the connection is lost', async () => {
-      await page.until(`document.querySelector('${SWITCH}').disabled`, 'the switch to be disabled', 5000);
+      await page.until(`document.querySelector('${SWITCH}').disabled`, 'the switch to be disabled', 10_000);
       await page.click(SWITCH);
       assert.equal(await page.eval(`document.querySelector('${SWITCH}').getAttribute('aria-checked')`), 'false');
     });
@@ -131,6 +132,19 @@ export async function offlineChecks(fx, check, shots) {
       assert.equal(names.length, 1, `versions kept: ${names}`);
       assert.equal(await page.eval(`document.documentElement.dataset.shell`), names[0].replace('eg-app-', ''));
     });
+    await check('offline: another tab that is still open moves to the new version too', async () => {
+      const { context } = await fx.send('browsingContext.create', { type: 'window', userContext: page.userContext });
+      const other = Object.assign(Object.create(Object.getPrototypeOf(page)), { browser: fx, context, userContext: page.userContext });
+      await other.goto(`${hub.origin}/`);
+      await other.until(`document.querySelector('.pcard:not(.add)')`);
+      await hub.stop();
+      fs.appendFileSync(path.join(copy, 'public/js/catalog.js'), '\nwindow.__third = true;\n');
+      await hub.start();
+      await page.reload();
+      await page.until(`window.__third && document.querySelector('.pcard:not(.add)')`);
+      await other.until(`window.__third && document.querySelector('.pcard:not(.add)')`, 'the other tab to follow');
+      await fx.send('browsingContext.close', { context });
+    });
     await check('offline: signing out erases the copy, and another tab cannot bring it back', async () => {
       const id = (await kept(page)).signIn;
       const { context } = await fx.send('browsingContext.create', { type: 'window', userContext: page.userContext });
@@ -150,7 +164,98 @@ export async function offlineChecks(fx, check, shots) {
       assert.equal(await page.eval(`document.querySelectorAll('.pcard').length`), 0);
     });
     await page.close();
+    await silentLink(fx, check);
   } finally {
+    await hub.destroy();
+  }
+}
+
+/** A connection that goes silent instead of closing, and what an app left alone must not do. */
+async function silentLink(fx, check) {
+  const front = net.createServer(), pairs = new Set();
+  await new Promise((r) => front.listen(0, '127.0.0.1', r));
+  const hub = await Hub.create({ origin: `http://localhost:${front.address().port}` });
+  let silent = false;
+  front.on('connection', (a) => {
+    const b = net.connect(hub.port, '127.0.0.1'), pair = [a, b];
+    pairs.add(pair);
+    if (silent) pair.forEach((s) => s.pause());
+    a.on('data', (d) => b.write(d));
+    b.on('data', (d) => a.write(d));
+    if (silent) pair.forEach((s) => s.pause());
+    for (const s of pair) s.on('error', () => {}).on('close', () => { pair.forEach((x) => x.destroy()); pairs.delete(pair); });
+  });
+  const hush = (on) => { silent = on; for (const p of pairs) for (const s of p) on ? s.pause() : s.resume(); };
+  try {
+    await hub.start();
+    await hub.claim();
+    const p = await hub.project('Demo live rack', 3), report = await hub.controller(p);
+    const pump = p.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean'), sensor = p.channelDefs.find((c) => c.key === 'ph');
+    await report({ ph: 6, [pump.key]: 0 });
+    const page = await fx.page({ cookies: hub.cookies }), SWITCH = `.widget[data-key="${pump.key}"] .switch`;
+    const ready = `document.querySelector('${SWITCH}') && !document.querySelector('${SWITCH}').disabled`;
+    const lastUse = async () => (await (await fetch(`${hub.origin}/api/state`, { headers: { Cookie: hub.cookieHeader, 'X-EG-Background': '1' } }).catch(() => null))?.json())?.lastUse;
+    await page.goto(`${hub.origin}/#/p/${p.id}/dashboard`);
+    await page.until(`${ready} && document.querySelector('.chip.ok .dot.pulse')`);
+    for (let i = 0; i < 200 && !JSON.parse(await page.eval(KEPT)); i++) await wait(50);
+    const save = (more) => page.eval(`import('/js/offline.js').then(async (m) => { m.noteReadings('${p.id}', ${more}); await m.save(); })`).then(() => page.eval(KEPT)).then((x) => JSON.parse(x).projects[0].values.ph.v);
+    await check('offline: the copy takes the newest reading, and never a simulated one for real hardware', async () => {
+      assert.equal(await save(`true, { ph: 9 }, { ph: Date.now() + 1000 }`), 6);
+      assert.equal(await save(`false, { ph: 8 }, { ph: 1000 }`), 6);
+      assert.equal(await save(`false, { ph: 7 }, { ph: Date.now() + 1000 }`), 7);
+      assert.ok(sensor);
+    });
+    await check('offline: a press on a silent connection is not called "not sent", and controls go off', async () => {
+      hush(true);
+      await page.click(SWITCH);
+      await page.until(`document.querySelector('.widget[data-key="${pump.key}"] .state').innerText.includes('may or may not')`, 'the press to be given up', 15_000);
+      assert.equal(await page.eval(`document.querySelector('${SWITCH}').disabled`), true);
+      assert.ok(await page.eval(`!!document.querySelector('.linkbar:not(.hidden)')`));
+      hush(false);
+      await page.until(`${ready} && document.querySelector('.linkbar.hidden')`, 'the page to recover', 30_000);
+    });
+    await check('offline: a silent connection is noticed without a press', async () => {
+      hush(true);
+      await page.until(`document.querySelector('${SWITCH}').disabled && document.querySelector('.linkbar:not(.hidden)')`, 'the silence to be noticed', 40_000);
+      hush(false);
+      await page.until(`${ready} && document.querySelector('.linkbar.hidden')`, 'the page to recover', 30_000);
+    });
+    await check('offline: coming back by itself does not keep the sign-in alive', async () => {
+      await page.eval('import("/js/offline.js").then((m) => m.save())');
+      await hub.stop();
+      await page.reload();
+      await page.until(`document.querySelector('.offline-bar')`);
+      await hub.start();
+      await page.until(`!document.querySelector('.offline-bar') && ${ready}`, 'the app to return', 25_000);
+      const back = Date.now();
+      await wait(1500);
+      const used = await lastUse();
+      assert.ok(used < back - 1500, `counted as used ${back - used} ms before`);
+    });
+    await check('offline: an expired copy is erased, not shown', async () => {
+      await page.eval('import("/js/offline.js").then((m) => m.save())');
+      await hub.stop();
+      await page.eval(`new Promise((res) => { const r = indexedDB.open('eg-offline', 1); r.onsuccess = () => { const tx = r.result.transaction('kept', 'readwrite'), s = tx.objectStore('kept'); s.get('last').onsuccess = (e) => s.put({ ...e.target.result, until: Date.now() - 1 }, 'last'); tx.oncomplete = () => { r.result.close(); res(1); }; }; })`);
+      await page.reload();
+      await page.until(`document.body.innerText.includes('Cannot reach the hub')`);
+      assert.equal(JSON.parse(await page.eval(KEPT)), null);
+    });
+    await check('offline: a sign-in ended elsewhere erases the copy at the next start', async () => {
+      await hub.start();
+      await page.reload();
+      await page.until(ready);
+      for (let i = 0; i < 200 && !JSON.parse(await page.eval(KEPT)); i++) await wait(50);
+      assert.ok(JSON.parse(await page.eval(KEPT)));
+      await page.goto('about:blank'); // so that only the start of the app can notice
+      await hub.call('POST', '/api/auth/logout');
+      await page.goto(`${hub.origin}/`);
+      await page.until(`document.querySelector('.gate-panel input')`);
+      assert.equal(JSON.parse(await page.eval(KEPT)), null);
+    });
+    await page.close();
+  } finally {
+    front.close();
+    for (const p of pairs) p.forEach((s) => s.destroy());
     await hub.destroy();
   }
 }

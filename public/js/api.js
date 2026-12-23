@@ -16,19 +16,25 @@ export class ApiError extends Error {
 // The hub signs an unattended page out. Refreshes the page makes by itself say so, unless
 // someone has touched it since the last request, so only a person keeps the sign-in alive.
 let touched = false;
+// After the page opened itself again (the hub came back, or the app was updated), nothing counts as
+// use until someone touches it.
+let unattended = sessionStorage.getItem('eg-unattended') === '1';
+sessionStorage.removeItem('eg-unattended');
+export const setUnattended = () => (unattended = true);
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => (touched = true), { capture: true, passive: true });
 
 async function request(method, path, body, background) {
   const headers = { 'X-EG-Request': 'fetch' };
-  const passive = background && !touched;
+  if (touched) unattended = false;
+  const passive = (background || unattended) && !touched;
   if (passive) headers['X-EG-Background'] = '1';
   touched = false;
   if (method !== 'GET') headers['Content-Type'] = 'application/json';
   if (session.state?.csrf) headers['X-EG-CSRF'] = session.state.csrf;
   let res;
   try {
-    // Without a limit, a dead connection can leave a press waiting for minutes and then deliver it.
-    const signal = /\/commands$|^\/api\/state$/.test(path) ? AbortSignal.timeout(10_000) : undefined;
+    // A connection can die without a word. Reads and commands must not wait for it for ever.
+    const signal = method === 'GET' || path.endsWith('/commands') ? AbortSignal.timeout(path === '/api/state' || method !== 'GET' ? 10_000 : 20_000) : undefined;
     res = await fetch(path, { signal, method, headers, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}), credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
   } catch {
     throw new ApiError(0, 'offline', 'Cannot reach the hub.');
@@ -43,6 +49,7 @@ async function request(method, path, body, background) {
   // Something in front of the hub answered in its place.
   if (!data?.error && [502, 503, 504].includes(res.status)) throw new ApiError(0, 'offline', 'Cannot reach the hub.');
   if (!res.ok) throw new ApiError(res.status, data?.error, data?.message);
+  if (data === null) throw new ApiError(0, 'offline', 'The answer from the hub was cut short.');
   if (!passive) window.dispatchEvent(new Event('eg:used'));
   return data;
 }

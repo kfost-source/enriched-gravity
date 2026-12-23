@@ -44,6 +44,22 @@ test('offline worker', async (t) => {
     assert.equal(ask('/api/state', 'GET', 'navigate'), false);
     assert.deepEqual(Object.keys(on).sort(), ['activate', 'fetch', 'install', 'message'], 'no background sync or push');
   });
+  await t.test('it installs one whole version or nothing', async () => {
+    const run = async (wrong) => {
+      const on = {}, put = [], deleted = [];
+      const self = { addEventListener: (k, fn) => (on[k] = fn), location: { origin: hub.origin } };
+      const caches = { open: async () => ({ put: async (k) => put.push(k) }), delete: async (k) => deleted.push(k) };
+      const fetch = async (p) => ({ ok: true, headers: new Map([['etag', p === wrong ? '"other"' : `"${shell.files[p]}-gz"`]]) });
+      vm.runInNewContext(source, { self, URL, Object, Promise, Error, caches, fetch });
+      let work;
+      on.install({ waitUntil: (w) => (work = w) });
+      return { ok: await work.then(() => true, () => false), put, deleted };
+    };
+    const good = await run();
+    assert.deepEqual([good.ok, good.put.length, good.deleted], [true, Object.keys(shell.files).length, []]);
+    const mixed = await run('/js/app.js');
+    assert.deepEqual([mixed.ok, mixed.deleted], [false, [`eg-app-${shell.version}`]]);
+  });
   await t.test('the app can be installed: its icons exist at the sizes it names', async () => {
     const m = await (await get('/manifest.webmanifest')).json();
     for (const icon of m.icons.filter((i) => i.type === 'image/png')) {

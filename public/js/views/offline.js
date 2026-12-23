@@ -2,7 +2,7 @@
 // What the app shows when it opens and the hub cannot be reached: the last readings saved on this
 // device, always marked with their age. Nothing here can send a command.
 import { h, clear, icon, logo, blank, toast, ago, clock, dateTime, hubNow, withUnit } from '../dom.js';
-import { eraseCopy } from '../offline.js';
+import { removeCopy } from '../offline.js';
 import { projectView } from './project.js';
 
 const DAY = 86_400_000;
@@ -53,7 +53,7 @@ export function offlineView(root, copy, retry) {
     drawAge();
   }
   async function forget() {
-    await eraseCopy();
+    await removeCopy();
     projects.length = 0;
     history.replaceState(null, '', '#/');
     route();

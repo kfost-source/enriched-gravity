@@ -306,7 +306,8 @@ export function registerTelemetry(route) {
     res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ sim: !!p.sim?.enabled, values: latest(p.id) })}\n\n`);
     const set = streams.get(p.id) || streams.set(p.id, new Set()).get(p.id);
     set.add(res);
-    const beat = setInterval(() => send(res, ': keep-alive\n\n'), 20_000);
+    // An event, not a comment, so that the page notices when a connection has silently died.
+    const beat = setInterval(() => send(res, 'event: beat\ndata: {}\n\n'), 10_000);
     beat.unref();
     viewers.set(res, { hash: ctx.session.hash, pid: p.id, beat });
     res.on('close', () => closeStream(res));

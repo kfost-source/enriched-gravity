@@ -19,7 +19,7 @@ const TABS = [
 ];
 const KIND_LABEL = { plan: 'Plan', safety: 'Safety', parts: 'Parts', build: 'Build', wiring: 'Wiring', firmware: 'Firmware', connect: 'Connect', test: 'Test' };
 
-const FRESH_MS = 15_000;
+const FRESH_MS = 15_000, SILENT_MS = 25_000;
 let has3d = 'WebGLRenderingContext' in window; // set to false if the 3D view then fails to start
 /** Starting the 3D view takes a moment, so let the browser show the rest of the page first. */
 const afterPaint = () => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))); });
@@ -50,7 +50,14 @@ export function projectView(main, id, firstTab, known, saved = null) {
   let locked = !!saved;
   const setLocked = (on) => { locked = on || !!saved; ctl?.onLock?.(); };
   const widget = (c) => { const w = createWidget(c, command, saved ? null : openChart, !!saved); w.lock(locked); return w; };
-  const command = (key, value) => api.post(`${path}/commands`, { channel: key, value });
+  const command = async (key, value) => {
+    try {
+      return await api.post(`${path}/commands`, { channel: key, value });
+    } catch (e) {
+      if (e.code === 'offline') lost();
+      throw e;
+    }
+  };
   /** Pass on readings that came with an answer instead of the live stream, each with its own time. */
   const sync = () => {
     if (chart && values[chart.key] !== undefined) chart.add(times[chart.key], values[chart.key]);
@@ -582,7 +589,16 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /* ----- first load, and every refresh ----- */
   const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online]) });
-  let es = null, retry = 0;
+  let es = null, retry = 0, heard = 0; // heard: when the live stream last said anything
+  /** The hub is out of reach: say so, switch the controls off, and start over with a new connection. */
+  function lost() {
+    if (!alive) return;
+    es?.close();
+    es = null;
+    setLink(true);
+    setLocked(true);
+    tryAgainSoon();
+  }
   const tryAgainSoon = () => { clearTimeout(retry); retry = setTimeout(() => load(true), 4000); };
   async function load(background = false) {
     const before = shown(), revision = project?.revision;
@@ -620,13 +636,15 @@ export function projectView(main, id, firstTab, known, saved = null) {
   function connect() {
     if (es || !alive) return;
     es = new EventSource(`${path}/stream`);
-    const on = (ev, fn) => es.addEventListener(ev, (e) => { if (!alive) return; try { fn(JSON.parse(e.data)); } catch (err) { console.error(err); } });
+    heard = performance.now();
+    es.addEventListener('beat', () => (heard = performance.now()));
+    const on = (ev, fn) => es.addEventListener(ev, (e) => { if (!alive) return; heard = performance.now(); try { fn(JSON.parse(e.data)); } catch (err) { console.error(err); } });
     on('hello', (d) => {
       if (d.sim !== project.sim) missed = true; // switched while this page was disconnected
       else merge(d.values);
       sync();
       setLink(false);
-      setLocked(false);
+      if (d.sim === project.sim) setLocked(false);
       drawLive();
       // Catch up on anything that changed while the connection was down.
       if (missed) load(true);
@@ -634,6 +652,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
     on('telemetry', ({ t, sim, v }) => {
       if (sim !== project.sim) {
         // The first readings of a new source arrive before this page knows about the switch.
+        // Until it does, a press would go to a source the page does not show.
+        setLocked(true);
         if (!behind) load(true);
         behind = true;
         return;
@@ -655,6 +675,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
     };
   }
   const liveTimer = setInterval(() => {
+    // The hub speaks at least every 10 seconds. A connection can die without the browser noticing.
+    if (es && performance.now() - heard > SILENT_MS) lost();
     drawLive();
     ctl?.onTick?.(hubNow());
     if (project && !saved && !linkLost) noteReadings(id, project.sim, values, times);

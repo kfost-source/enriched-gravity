@@ -80,24 +80,28 @@ The app can open when the hub cannot be reached and show the last known readings
 this only over trusted HTTPS or on the hub's own computer.
 
 - **App files.** The offline worker (`public/sw.js`) keeps the public files of one version of the
-  app. The hub gives it an exact list with checksums. It never handles API, AI, sign-in or live
-  stream requests, so no reply from the hub ends up in its cache.
-- **Saved readings.** The browser keeps, for each project: its name, scale, whether it is
-  simulated, the number of controllers, the twin model with its labels and notes, the channel
+  app. The hub gives it an exact list with checksums. It never handles API, AI, token or live
+  stream requests, so no reply from the hub ends up in its cache. (The page on which you approve an AI
+  connection is one of the app's own files too; its address, with what the AI service put in it, is not kept.)
+- **Saved readings.** The browser keeps, for each project: its id, name, scale, whether it is
+  simulated, how many controllers it has and had online, the twin model with its labels and notes, the channel
   definitions, and the latest value of each channel with its time. It does not keep descriptions,
   briefs, settings, guides, plant records or photos, controller names or keys, tokens, your
-  username, or any sign-in secret.
+  username, or any sign-in secret. Beside them it keeps when they were saved and expire, the clock
+  difference with the hub, and the ids of the last sign-ins on this browser, which open nothing.
 - **When they are erased.** On sign-out (even if the hub cannot be told), when the hub ends the
   sign-in, when someone else signs in, and when the sign-in would have expired from lack of use.
-  "Remove saved readings" on the offline screen erases them at once, and a switch on the Security
-  page stops them from being kept.
+  "Remove saved readings" on the offline screen erases them at once (they are kept again after the
+  hub is back), and a switch on the Security page stops them from being kept.
 - **What this does not protect against.** The copy is not encrypted, so anyone who can use that
   browser profile can read it. Expiry is checked when the app is opened. Revoking a lost device
   cannot erase a copy on it while it is out of reach of the hub.
-- **Hardware commands are never saved up.** Controls are switched off while the hub is out of reach,
-  "off" included. A press is sent once, straight away, and given up after 10 seconds. There is no
-  queue, no retry and no background sending. **If you must stop something while the hub is out of
-  reach, do it at the equipment.**
+- **Hardware commands are never saved up by the app.** Controls are switched off, "off" included, as
+  soon as the app knows the hub is out of reach. When a connection dies without a word, that can take
+  up to half a minute, or 10 seconds after a press. A press is sent once, straight away: no queue, no
+  retry, no background sending. If no answer comes, the app says it does not know whether the press
+  was applied, because a slow network can still deliver what was already on its way. **If you must
+  stop something while the hub is out of reach, do it at the equipment.**
 
 ## Browser surface
 
@@ -222,6 +226,26 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   as soon as no other program has them open. Files the database does not know are left alone, for
   example after restoring an older backup: remove those from `data/photos` by hand.
 
+### Backups
+
+- **Encrypted** with AES-256-GCM under a key made from the passphrase with scrypt (128 MB of memory per
+  guess) and a new random salt for each file. Only the date, the app version and the key settings can
+  be read without the passphrase. A changed, cut or reordered file is refused.
+- **Everything is in it**, including the master key, so its passphrase protects as much as your sign-in
+  does. The passphrase is never stored, logged or taken from the command line.
+- In the app, making, downloading, deleting and restoring each need a fresh authenticator code and are
+  written to the audit log. At most 10 passphrases are tried per minute. The command line needs no code
+  and logs only restores: whoever can run it can already read `data/`.
+- While a backup is made or checked, a copy of its content is in `data/`, with the same owner-only
+  permissions. If the hub is cut off in the middle, that copy is removed within two days.
+- **A restore** is unpacked and checked beside the current data: only file names the app knows, a whole
+  database, a matching key, no newer version. The swap happens before the hub opens anything, and an
+  interrupted one is finished by the next start. The old data is kept, never overwritten.
+- **After a restore**, and after undoing one, all sign-ins and agent connections have ended, so one that was removed since the
+  backup cannot return. Devices in both the backup and the data it replaces keep their current state,
+  so a revoked one stays revoked (not if the replaced database is too damaged to read; the log of the hub says so then). The device used for a restore in the app stays trusted. Controllers,
+  recovery codes and other devices are as they were then: check them.
+
 ### History and downloads
 
 - `/api/projects/<id>/summary` and `/export` only read, and only for the signed-in owner from the
@@ -253,7 +277,8 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - [ ] Use HTTPS with a real certificate, and set `EG_ORIGIN` to the exact public address.
 - [ ] Prefer a private network (WireGuard or similar) if you do not need cloud connectors.
 - [ ] Run the hub as an unprivileged user; keep `data/` readable by that user only.
-- [ ] Back up `data/` (database **and** `master.key`), and keep recovery codes offline.
+- [ ] Make a backup now and then, keep a copy away from the hub, and keep its passphrase and the
+      recovery codes offline.
       Database upgrades leave copies in `data/backups/`. They hold the same hashed and encrypted
       secrets as the database, with the same owner-only permissions, so protect them equally.
 - [ ] Set `EG_TRUST_PROXY=1` only behind your own reverse proxy, and make that proxy overwrite

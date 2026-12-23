@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Application shell and router.
 import { h, clear, icon, logo, toast, errorState, busy } from './dom.js';
-import { api, session, forgetAll } from './api.js';
+import { api, session, forgetAll, setUnattended } from './api.js';
 import { updateApp, savedCopy, eraseCopy, keepCopy } from './offline.js';
 import { homeView } from './views/home.js';
 import { alertsView, needsAttention, words } from './views/alerts.js';
@@ -181,6 +181,7 @@ async function openOffline(mine, e) {
 
 /** `background`: nobody asked for this, so it must not count as use of the sign-in. */
 export async function start(background = false) {
+  if (background) setUnattended();
   const mine = ++run;
   visit++;
   leave();
