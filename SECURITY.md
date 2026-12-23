@@ -14,7 +14,7 @@ example through the repository's private security advisory form), not in a publi
 | Threat | Main defences |
 |---|---|
 | Someone on the internet finds the hub | Nothing useful without signing in; no sign-up; setup closes after the first owner; rate limits; `noindex`. |
-| Stolen or guessed password | Authenticator code required on every sign-in; scrypt password hashing; sign-in rate limits. |
+| Stolen or guessed password | Authenticator code required on every sign-in; scrypt password hashing; sign-in rate limits, with a separate allowance for each trusted browser so that strangers cannot use up yours (behind a proxy, set `EG_TRUST_PROXY=1`, or everybody counts as one address). |
 | Stolen password **and** authenticator code | Trusted-device list: a new browser stays locked out until approved from a device already trusted. |
 | Malicious web page in another tab (CSRF, clickjacking, DNS rebinding) | `SameSite=Strict` cookies, Origin and `Sec-Fetch-Site` checks, a CSRF token header, `Host` allow-list, framing forbidden. |
 | Script injection (XSS), including through AI-written designs | Strict Content-Security-Policy with Trusted Types, no `innerHTML` anywhere, designs are data validated against an allow-list. |
@@ -138,7 +138,7 @@ Strict-Transport-Security: max-age=63072000; includeSubDomains      (over HTTPS)
   nothing to traverse. Request bodies are size-limited and JSON only (plus form encoding on the
   OAuth token endpoint, as the standard requires), with slow-request timeouts.
 - Rate limits apply per address and per action (sign-in, step-up, approval codes, tokens,
-  commands, node sync).
+  agent calls, commands, node sync).
 
 ## AI agents
 
@@ -247,7 +247,8 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - **Everything is in it**, including the master key, so its passphrase protects as much as your sign-in
   does. The passphrase is never stored, logged or taken from the command line.
 - In the app, making, downloading, deleting and restoring each need a fresh authenticator code and are
-  written to the audit log. At most 10 passphrases are tried per minute. The command line needs no code
+  written to the audit log. Making, downloading and restoring need your password as well, so an unlocked
+  browser is not enough to take everything, or to replace it with a backup made by somebody else. At most 10 passphrases are tried per minute. The command line needs no code
   and logs only restores: whoever can run it can already read `data/`.
 - While a backup is made or checked, a copy of its content is in `data/`, with the same owner-only
   permissions. If the hub is cut off in the middle, the next start removes that copy (one from the command
@@ -294,6 +295,7 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   history shows only samples from the source in use.
 - The reference client drops stale commands and never acknowledges a failed one. It calls
   `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.
+  It ends runs that reach their longest time by itself, also without the hub.
 
 ## Before you go online
 

@@ -30,7 +30,10 @@ after(() => {
 });
 
 const routes = new Map();
-const add = (method, pattern, _opts, handler) => routes.set(`${method} ${pattern}`, handler);
+const add = (method, pattern, { before }, handler) => routes.set(`${method} ${pattern}`, (ctx) => {
+  before?.(ctx);
+  return handler(ctx);
+});
 for (const register of [registerProjects, registerTelemetry, registerAuth, registerMcp, registerOAuth]) register(add);
 const response = () => ({ getHeader: () => undefined, setHeader: () => {}, removeHeader: () => {} });
 const call = (key, params = {}, body = {}, more = {}) =>
@@ -515,6 +518,25 @@ test('an "off" survives a visit to the simulation and a new range', () => {
   p.command(5);
   min(0);
   assert.deepEqual(p.sync(), [0]);
+});
+
+test('a new range never turns a waiting "off" into a value that runs something backwards', () => {
+  const range = (min, max) => ({ type: 'number', min, max });
+  const onOff = { type: 'boolean', min: 0, max: 1 };
+  for (const [name, before, after, off] of [
+    ['a minimum that becomes negative', range(0, 100), range(-100, 100), 0],
+    ['a negative minimum that becomes 0', range(-100, 100), range(0, 100), -100],
+    ['a number that becomes on/off', range(-10, 100), onOff, -10],
+    ['an on/off that becomes a number', onOff, range(-50, 50), 0],
+  ]) {
+    const p = setup();
+    p.source(false);
+    const design = (to) => call('PUT /api/projects/:id/design', { id: p.id }, { channels: col.projects.get(p.id).channels.map((c) => (c.key === 'valve_open' ? { ...c, initial: undefined, ...to } : c)) });
+    design(before);
+    p.command(off);
+    design(after);
+    assert.deepEqual(p.sync(), [0], name);
+  }
 });
 
 test('messages without a valid signature do not use up the limit of a controller', () => {

@@ -64,6 +64,7 @@ function vec3(v, where, min, max) {
 const ID_RX = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const KEY_RX = /^[a-z][a-z0-9_]{0,39}$/;
 function ident(v, where, rx = ID_RX) {
+  if (v === 'constructor') fail(where, 'is a reserved word, choose another'); // every object has one already
   if (typeof v !== 'string' || !rx.test(v)) fail(where, rx === KEY_RX ? 'must be a lower_snake_case key (a-z, 0-9, _; max 40)' : 'must be a short lowercase id (a-z, 0-9, _ or -; max 40)');
   return v;
 }

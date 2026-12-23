@@ -46,7 +46,15 @@ navigator.serviceWorker?.addEventListener('controllerchange', async () => {
 export async function updateApp(version) {
   const sw = navigator.serviceWorker;
   if (version === mine) sessionStorage.removeItem('eg-updated');
-  if (!version || !mine || version === mine || !sw?.controller || sessionStorage.getItem('eg-updated') === version) return false;
+  const tried = sessionStorage.getItem('eg-updated');
+  if (!version || !mine || version === mine || tried === version) return false;
+  if (!sw?.controller) {
+    // No worker behind this page (after a hard reload, or where none is allowed): simply open it again, once.
+    if (tried === `${version} plain`) return false;
+    sessionStorage.setItem('eg-updated', `${version} plain`);
+    reopen();
+    return true;
+  }
   sessionStorage.setItem('eg-updated', version); // try once, so a failed update cannot reload for ever
   const changed = new Promise((r) => sw.addEventListener('controllerchange', () => r(true), { once: true }));
   let late = false;
@@ -56,6 +64,7 @@ export async function updateApp(version) {
     const next = reg.waiting || reg.installing;
     if (!next) return true; // another tab has already switched
     if (next.state === 'installing') await new Promise((r) => next.addEventListener('statechange', r, { once: true }));
+    if (next.state === 'redundant') return false; // it could not be installed
     if (late) return false; // this page is in use by now; the new version waits for the next start
     next.postMessage('use-now');
     return changed;
