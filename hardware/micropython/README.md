@@ -17,11 +17,12 @@ set in the hub, and remembers the hub's emergency stop.
 - **It can be up to about 8 seconds late.** The board does one thing at a time, and it also waits for the
   network and for its parts. An output can therefore run a little longer than its limit.
 - **It only keeps limits that fit into its memory.** On a Pico W that should be a project of up to 15 outputs, each
-  with limits and a condition. That is calculated. An answer of that size (10 KB) arrived 50 times out of 50 in the
-  real MicroPython with the memory of a Pico W, but on a computer and with 2 pretend outputs. All outputs of the
-  project count, also those on other controllers. If the limits are too large, or from a newer version of the hub,
-  nothing may be switched on, and the hub shows the reason on the project's Hardware page. What runs already goes on
-  under the limits the board has.
+  with limits and a condition. That is calculated for an emergency stop while all of them run, the longest answer
+  there is. Signed limits of that size (10 KB, more than 30 outputs with simple limits) arrived 50 times out of 50 in
+  the real MicroPython with the memory of a Pico W, but on a computer, with 2 pretend outputs on the board itself, and
+  never on a real board. All outputs of the project count, also those on other controllers. If the limits are too
+  large, or from a newer version of the hub, nothing may be switched on, and the hub shows the reason on the project's
+  Hardware page. What runs already goes on under the limits the board has.
 - **If it cannot save, outputs with a daily limit stay off.** If the board cannot save how long an output ran today,
   an output with a daily limit may not be switched on.
 
