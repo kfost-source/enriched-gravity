@@ -254,8 +254,17 @@ function readTried(open, version) {
   }
 }
 
+/** A design keeps what "off" means for hardware that was connected once, also if the backup does not know of it yet. */
+function carryContact(current, next) {
+  const list = (db, name) => db.prepare('SELECT id, data FROM docs WHERE col = ?').all(name).map((r) => [r.id, parse(r.data)]).filter(([, x]) => x);
+  const met = new Set(list(current, 'nodes').filter(([, n]) => n.lastSeen).map(([, n]) => n.projectId));
+  for (const [id, p] of list(current, 'projects')) if (p.hadController) met.add(id);
+  const put = next.prepare("UPDATE docs SET data = ? WHERE col = 'projects' AND id = ?");
+  for (const [id, p] of list(next, 'projects')) if (met.has(id) && !p.hadController) put.run(JSON.stringify({ ...p, hadController: true }), id);
+}
 /** @param current the database in use until now @param next the one that takes its place, in the file `file` */
 export function carryAutomation(current, next, file) {
+  carryContact(current, next);
   if (!hasTable(current)) return;
   const rows = current.prepare('SELECT * FROM automation').all();
   if (!rows.length) return;
@@ -274,10 +283,8 @@ export function carryAutomation(current, next, file) {
       let state = null;
       try {
         checkSaved(row, was.channels);
-        const met = !!was.hadController || current.prepare("SELECT data FROM docs WHERE col = 'nodes'").all().map((r) => parse(r.data)).some((n) => n?.projectId === row.project && n.lastSeen);
-        if (parse(to.state)) state = JSON.stringify(carried(today, doc, was, will, met));
-        // A design keeps what "off" means for hardware that was connected once, also if the backup does not know of it yet.
-        if (met) next.prepare("UPDATE docs SET data = ? WHERE col = 'projects' AND id = ?").run(JSON.stringify({ ...will, hadController: true }), row.project);
+        const then = parse(to.state);
+        if (then) state = JSON.stringify(carried(today, doc, was, will, then));
       } catch {
         /* damaged */
       }
@@ -297,10 +304,12 @@ export function carryAutomation(current, next, file) {
   }
 }
 
-function carried(today, doc, was, will, met) {
+function carried(today, doc, was, will, then) {
   const state = forget(today), sim = !!will.sim?.enabled;
-  // An output that is younger than the backup is as good as removed.
-  if (met) for (const c of was.channels) if (c.kind === 'actuator' && !will.channels.some((x) => x.key === c.key && x.kind === c.kind)) state.kept[c.key] = { safe: safeOf(doc, c), type: c.type, known: true };
+  // What the hub wrote down goes with the settings. An output that is younger than the backup is as good as removed.
+  const restored = new Set(will.channels.filter((c) => c.kind === 'actuator').map((c) => c.key));
+  state.kept = { ...Object.fromEntries(Object.entries(state.kept).filter(([key]) => !restored.has(key))), ...Object.fromEntries(Object.entries(then.kept || {}).filter(([key]) => restored.has(key))) };
+  if (will.hadController) for (const c of was.channels) if (c.kind === 'actuator' && !restored.has(c.key)) state.kept[c.key] = { safe: safeOf(doc, c), type: c.type, known: true };
   if (sim !== !!was.sim?.enabled) Object.assign(state, { outs: state.parked, parked: notStarted(state.outs), sensors: {}, locks: {} });
   if (!sim) resumeOwed(state);
   if (sim && !was.sim?.enabled) state.held = { live: hardwareView(doc, was.channels) };

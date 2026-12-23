@@ -626,7 +626,7 @@ const isKept = (a, key) => {
 const MAX_KEPT = 300;
 /** Remembers the "off" of an output that goes. If there are too many, the oldest that no hardware can know goes first. */
 function remember(project, a, kept, c) {
-  const known = !project.sim?.enabled || !!a.state.held.live?.channels[c.key] || col.nodes.all().some((n) => n.projectId === project.id && n.channels?.includes(c.key));
+  const known = !!kept[c.key]?.known || !project.sim?.enabled || !!a.state.held.live?.channels[c.key] || col.nodes.all().some((n) => n.projectId === project.id && n.channels?.includes(c.key));
   delete kept[c.key]; // it is the newest now
   kept[c.key] = { safe: safeOf(a.doc, c), type: c.type, known };
   while (Object.keys(kept).length > MAX_KEPT) {
@@ -665,7 +665,8 @@ function keepOffs(project, a, channels, limits) {
     const fits = was.type === c.type ? c.type === 'boolean' || (was.safe >= c.min && was.safe <= c.max) : was.safe === 0 && (c.type === 'boolean' || (c.min <= 0 && c.max >= 0));
     if (!fits) throw wouldMove(c, was);
     if (safeOf({ limits }, c) === was.safe) continue;
-    limits[c.key] = { ...limits[c.key], safe: was.safe };
+    const { safe: _, ...rest } = limits[c.key] || {};
+    limits[c.key] = { safe: was.safe, ...rest }; // in the order of validateAutomation()
     kept[c.key] = { safe: was.safe, type: c.type, known: true };
     if (a.doc.limits[c.key]?.safe !== was.safe) stays.push(`${c.label} (${was.safe})`);
   }

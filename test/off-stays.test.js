@@ -149,6 +149,27 @@ test('what the owner set is the owner\'s, also where the hub had the same value'
   assert.match(await byAgent(motor({ min: 20, max: 50 })), /The owner has set limits/);
 });
 
+test('real hardware is still remembered after its output came back and went again in Simulation', async (t) => {
+  const { owner, base, node, owned, byAgent } = await setUp(t, { sim: false, first: motor({ min: 20 }) });
+  assert.equal(await owned(level), 200);
+  await node.sync({ values: {} });
+  await owner.call('PATCH', base, { sim: true });
+  assert.equal(await byAgent(motor({ min: 20 })), '');
+  assert.equal(await byAgent(level), '');
+  for (let i = 1; i < 7; i++) assert.equal(await byAgent(...Array.from({ length: 75 }, (_, n) => motor({ key: `out_${i}_${n}` }))), '');
+  assert.match(await byAgent(motor({ min: 30 })), /safe value/);
+});
+
+test('a safe value that joins other limits does not make the next small change look like a new setting', async (t) => {
+  const { owner, base, owned, put } = await setUp(t, { first: motor({ min: 20 }) });
+  assert.equal(await put({ motor: { maxOnSec: 600 } }), 200);
+  assert.equal(await owned(motor()), 200);
+  const before = (await owner.call('GET', `${base}/automation`)).data;
+  assert.equal(before.doc.limits.motor.safe, 20);
+  assert.equal(await put(before.doc.limits), 200);
+  assert.equal((await owner.call('GET', `${base}/automation`)).data.base, before.base);
+});
+
 test('the key of a sensor may become an output', async (t) => {
   const { owner, base, owned, put } = await setUp(t, { sim: false });
   assert.equal(await owned(motor(), level), 200);
