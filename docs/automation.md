@@ -227,6 +227,12 @@ If the saved document or its counters are damaged, the project counts as stopped
 lost, these are off or the lowest value. The controller gets no new set and keeps the last good one, with its safe values. The damaged settings stay
 untouched until the owner starts over with empty ones, with an authenticator code. The emergency stop then stays on until the owner releases it.
 
+## After restoring a backup
+
+Limits, schedules and rules are those of the backup, automation is switched off, and timers of outputs set by hand are gone. Three things are
+about today and not about settings, so the backup does not turn them back: an emergency stop, the running times that count toward limits,
+and which real outputs still run. The next set of limits for a controller gets a higher revision than any it had before.
+
 ## What the controller will enforce
 
 The controller gets limits, **never programs**. A controller with a schedule of its own could start something

@@ -1,6 +1,10 @@
 # Instance data: database, master key, setup token. Never commit.
 data/
 
+# Backups: everything above, encrypted
+*.egbackup
+*.egbackup.partial
+
 # Hardware node keys
 node.env
 *.limits.json*
