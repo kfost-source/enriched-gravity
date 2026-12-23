@@ -10,6 +10,7 @@ import { Hub, Browser, ROOT, MINUTE, tempDir, removeDir } from './support/hub.js
 // Endpoints that answer without a signed-in owner. Adding one is a security decision:
 // 'public' is for the sign-in pages, 'open' for machines that prove who they are another way.
 const WITHOUT_SIGN_IN = [
+  'GET /api/online/here/:secret open',
   'GET /.well-known/oauth-authorization-server open',
   'GET /.well-known/oauth-protected-resource open',
   'GET /.well-known/oauth-protected-resource/mcp open',

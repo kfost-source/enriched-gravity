@@ -12,6 +12,7 @@ import { parseArgs } from 'node:util';
 import { Hub } from './lib/hub.js';
 import { Firefox } from './lib/firefox.js';
 import { offlineChecks } from './lib/offline-check.js';
+import { fullChartChecks } from './lib/chart-check.js';
 
 const { values: opt } = parseArgs({ options: { shots: { type: 'string' } } });
 if (opt.shots) fs.mkdirSync(opt.shots, { recursive: true });
@@ -53,8 +54,9 @@ try {
   const P = `#/p/${rack.id}`;
   const SCREENS = [
     ['overview', '#/', '.pcard:not(.add)'], ['twin', P, '.twin-label.placed'], ['dashboard', `${P}/dashboard`, '.widget:not(.stale) .sparkline .line[d]'],
+    ['history', `${P}/history`, '.chart .line[d]'],
     ['guide', `${P}/guide`, '.step'], ['plants', `${P}/plants`, '.btn.primary'], ['hardware', `${P}/hardware`, '.split'], ['project-ai', `${P}/ai`, 'textarea'], ['settings', `${P}/settings`, '.form-grid'],
-    ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['security', '#/security', '.table'],
+    ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['online', '#/online', '.split'], ['security', '#/security', '.table'],
   ];
 
   // Live hardware, played by a pretend controller that reports only when told to.
@@ -220,7 +222,8 @@ try {
     await page.close();
   }))]);
 
-  await offlineChecks(fx, check, opt.shots);
+  // Each has its own hub, and both spend most of their time waiting.
+  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots)]);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);

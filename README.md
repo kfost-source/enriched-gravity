@@ -78,8 +78,9 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | **Overview** | Your projects, plus an empty **+** widget to start a new one. |
 | **New project** | A six-step scale (single control loop → benchtop system → complete machine → room or workshop → building → off-grid home) with rough hardware cost, build time and complexity for each; creative sparks; site, hardware, twin and dashboard settings; open/repairable and safety principles. Everything is written live into a **brief for your AI** you can edit. |
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. |
-| **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, read exact values or view them as a table. Commands are range-checked. |
-| **Plants** (optional) | For projects that grow something. Follow each batch from start to harvest: growth stages with target ranges, a log of water tests, feeding, water changes, harvests and notes, and readings compared with the targets. Add photos, step through them by day and compare two side by side. Metric or US units. **History** keeps hourly and daily averages, lows and highs of every sensor for five years, shows what share of the time a pump or fan was on, and downloads readings, summaries and the log as CSV. |
+| **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, zoom and move with mouse, touch or keyboard, compare with target ranges, see log entries on the time line, read exact values or view them as a table. Commands are range-checked. |
+| **History** | Hourly and daily averages, lows and highs of every sensor for five years, and what share of the time a pump or fan was on. Zoom from a year down to single hours, and download readings, summaries and the log as CSV. |
+| **Plants** (optional) | For projects that grow something. Follow each batch from start to harvest: growth stages with target ranges, a log of water tests, feeding, water changes, harvests and notes, and readings compared with the targets. Add photos, step through them by day and compare two side by side. Metric or US units. |
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude or ChatGPT in a few steps, with per-connection permissions and one-click revoke. |
@@ -211,6 +212,9 @@ anything else: see [hardware/README.md](hardware/README.md).
 
 ## Going online
 
+The hub's own **Going online** page (linked from *AI connection*) goes through this step by step,
+says what being public means, and checks the address afterwards. It changes nothing by itself.
+
 On your own machine the hub listens on `127.0.0.1` over plain HTTP. **It refuses to start on any
 other address without HTTPS.** To reach it from other devices or from Claude or ChatGPT, give
 it a domain name and TLS. Two free ways:
@@ -233,6 +237,10 @@ EG_ORIGIN=https://hub.example.org EG_TRUST_PROXY=1 npm start
 ```bash
 EG_ORIGIN=https://hub.example.org EG_HOST=0.0.0.0 EG_PORT=443 EG_TLS_CERT=/path/fullchain.pem EG_TLS_KEY=/path/privkey.pem npm start
 ```
+
+Once the hub has a new address, it only answers there. Your browser counts as a new device, so have a
+recovery code ready for the first sign-in. Controllers need the new address, and AI apps must be
+connected again.
 
 If you only need your own devices (not Claude or ChatGPT), a private overlay network
 such as WireGuard keeps the hub off the public internet entirely. That is the safest option.
@@ -447,13 +455,14 @@ The goals and the latest numbers are in [docs/performance.md](docs/performance.m
 server/      index.js (router, request pipeline)   security.js (crypto, headers, limits)
              auth.js (owner, devices, sessions)    oauth.js (connector sign-in, tokens)
              agents.js (Claude or ChatGPT?)        mcp.js (agent tools)
+             address.js  online.js (going online: checks the hub's own address)
              schema.js (design validation + agent guide)
              store.js (database)  migrations.js (database upgrades)
              plants.js (batches, stages, grow log)  plants-catalog.js (starting plans)
              photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
              history.js (hourly and daily summaries, CSV downloads)
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
-public/      index.html, sw.js, css/, js/ (dom, api, app, offline, theme, catalog, chart, twin3d, twin2d, widgets, qr, views/)
+public/      index.html, sw.js, css/, js/ (dom, api, app, offline, theme, catalog, chart, zoom, twin3d, twin2d, widgets, qr, views/)
 hardware/    eg_node.py (reference node client), README.md (protocol)
              devices.py, drivers/ (open device interface, see DEVICES.md), micropython/ (ESP32, Pico W)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed-in demo on throwaway data)
