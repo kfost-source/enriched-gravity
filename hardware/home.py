@@ -105,7 +105,13 @@ class Home:
             heard = self.finder.fresh()
         if heard is None:
             return
-        found = self.finder.results(heard)  # without the lock, so that messages go on arriving
+        try:
+            self.offer(self.finder.results(heard))  # without the lock, so that messages go on arriving
+        except Exception:
+            self.finder.news = True  # look at it again
+            raise
+
+    def offer(self, found):
         good = [f for f in found if "problem" not in f and not f["output"] and len(f["name"]) <= 120]
         offered, size = {}, 0
         for f in good:
@@ -143,13 +149,14 @@ class Home:
         if not self.share or not self.mqtt:
             return {}
         now = time.monotonic()
-        if not self.looked or now - self.looked >= LOOK_SECONDS:
+        if not self.looked or not self.offered or now - self.looked >= LOOK_SECONDS:
             self.looked = now
             self.look()
         readings = {}
         listed = [self.public(f) for f in self.offered.values()]
         # An unanswered list waits, so that one that the hub refuses cannot keep the connection down.
-        due = listed != self.confirmed and (self.sent_at is None or now - self.sent_at >= AGAIN_SECONDS)
+        # Just after the start, an empty list only means that the devices have not been heard yet.
+        due = listed != self.confirmed and (listed or self.confirmed) and (self.sent_at is None or now - self.sent_at >= AGAIN_SECONDS)
         self.turn = not (due and self.turn)  # after a list, readings have their turn
         if not self.turn:
             self.sent_at = now
@@ -279,6 +286,8 @@ def start(args):
         if home.share:
             for topic in TOPICS:
                 home.mqtt.subscribe(topic)
+        home.mqtt.wait(5)  # so that the first message to the hub can have the whole list
+        time.sleep(1)
     eg_node.LIMITS.clear()
     if os.path.exists(listed):
         found = approved.connect(listed, os.path.join(HERE, "drivers"))

@@ -558,6 +558,19 @@ class AtHome(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(home.eg_node.NodeError, "cannot reach"):
             node.sync({})
 
+    def test_no_empty_list_at_the_start_but_when_all_are_gone(self):
+        it = home.Home(True, lambda line: None)
+        it.mqtt = eg_topics.Topics(lambda: 0)
+        self.assertEqual(it.outgoing(), {"readings": {}})
+        it.feed("homeassistant/sensor/a/config", b'{"stat_t": "a", "unit_of_meas": "W"}')
+        out = it.outgoing()
+        self.assertEqual(len(out["found"]), 1, "found at once, not at the next look")
+        it.incoming({}, out)
+        it.outgoing()
+        it.feed("homeassistant/sensor/a/config", b"")
+        it.looked = 0
+        self.assertEqual(it.outgoing(), {"found": []})
+
     def test_lists_leave_room_for_readings(self):
         it = self.made()
         kinds = []
@@ -580,6 +593,18 @@ class AtHome(unittest.TestCase):
         it.looked, started = 0, time.perf_counter()
         it.outgoing()
         self.assertLess(time.perf_counter() - started, 0.2, "nothing new, so no work")
+
+    def test_long_names_cost_little(self):
+        parts = {str(i): {"p": "sensor", "stat_t": "s"} for i in range(80)}
+        for more in ({"dev": {"name": "x" * 28_000}}, {"unit_of_meas": "W" * 28_000}, {"pl_avail": "x" * 28_000, "avty_t": "a"}):
+            it = self.made()
+            for i in range(130):
+                it.feed("homeassistant/device/%d/config" % i, json.dumps({"dev": {"name": "x"}, "unit_of_meas": "W", "cmps": parts, **more}).encode())
+            started = time.perf_counter()
+            it.outgoing()
+            self.assertLess(time.perf_counter() - started, 5, list(more))
+        it.feed("homeassistant/%s/config" % ("x" * 5000), b"{}")
+        self.assertFalse([t for t in it.finder.heard if len(t) > 300])
 
     def test_a_lost_list_goes_again(self):
         it = self.made()

@@ -15,6 +15,7 @@ TOPICS = tuple(place + "#" for place in PLACES)
 MOST = 2000                 # descriptions
 LONGEST = 32 * 1024         # bytes in one
 LARGEST = 4 * 1024 * 1024   # bytes in all
+LONGEST_TOPIC = 300         # characters
 LONGEST_TEMPLATE = 300      # characters
 MOST_PARTS = 100            # things one device offers in one description
 BRIDGE_ONLY = {"sensor": 3 * 3600, "binary_sensor": 25 * 3600}  # seconds, see entity()
@@ -46,6 +47,11 @@ def path_of(template):
     if any(not p or "." in p or "=" in p or "#" in p for p in parts):
         raise NotThis("a name in its messages has a sign this program does not know")
     return ".".join(parts)
+
+
+def short(value, most):
+    """For showing it. Cut first: cleaning takes time for each letter."""
+    return clean(str(value)[:most])
 
 
 def word(value):
@@ -92,10 +98,10 @@ def entity(kind, d, device):
     """One thing a device offers, as {type, driver, settings, ...}."""
     name = d.get("name") or (None if "name" in d else d.get("device_class")) or ""
     label = " ".join(str(x) for x in (device, name) if x) or str(d.get("unique_id") or "?")
-    out = {"label": clean(label)[:80], "unit": "", "type": "boolean", "output": kind == "switch"}
+    out = {"label": short(label, 80), "unit": "", "type": "boolean", "output": kind == "switch"}
     try:
         if kind not in ("sensor", "binary_sensor", "switch"):
-            raise NotThis("this program does not know this kind yet: %s" % clean(kind)[:30])
+            raise NotThis("this program does not know this kind yet: %s" % short(kind, 30))
         source, rules = where(d.get("state_topic"), path_of(d.get("value_template"))), online_rules(d)
         # A bridge vouches only for itself, not for the device behind it. So a silent device counts for a limited time.
         bridge = len(rules) == 1 and rules["online"].split("=")[0].split("#")[0].endswith("/bridge/state")
@@ -106,7 +112,7 @@ def entity(kind, d, device):
             unit = d.get("unit_of_measurement")
             if not unit and not d.get("state_class"):
                 raise NotThis("it sends words, not a number")
-            out.update(type="number", unit=clean(unit or "")[:12], driver="mqtt_sensor", point="value", settings=dict(rules, value=source, stale_after=old))
+            out.update(type="number", unit=short(unit or "", 12), driver="mqtt_sensor", point="value", settings=dict(rules, value=source, stale_after=old))
         elif kind == "binary_sensor":
             out.update(driver="mqtt_contact", point="on", settings=dict(rules, value=source, on=word(d.get("payload_on", "ON")), off=word(d.get("payload_off", "OFF")), stale_after=old))
         else:
@@ -121,7 +127,7 @@ def entity(kind, d, device):
         for key, value in out["settings"].items():
             spec = {"type": "integer", "min": 0, "max": 604800} if key == "stale_after" else {"type": "text"}
             if not fits(value, spec):
-                raise NotThis("\"%s\" has letters or a length this program cannot use. Give the device a simpler name" % clean(value)[:60])
+                raise NotThis("\"%s\" has letters or a length this program cannot use. Give the device a simpler name" % short(value, 60))
     except NotThis as e:
         out["problem"] = str(e)
         out.pop("settings", None)
@@ -136,8 +142,8 @@ class Finder:
         """One message. An empty one means that the device was removed. Returns whether it was a description."""
         if not topic.startswith(PLACES) or not topic.endswith(("/config", "/sensors")):
             return False  # some devices send their readings there too
-        if self.heard.get(topic) == payload:
-            return True  # said again
+        if len(topic) > LONGEST_TOPIC or self.heard.get(topic) == payload:
+            return True  # no device has such a name, or it was said again
         self.news = True
         self.size -= len(self.heard.pop(topic, b""))
         if payload and len(payload) <= LONGEST and len(self.heard) < MOST and self.size + len(payload) <= LARGEST:
@@ -165,7 +171,7 @@ class Finder:
                 elif parts[:2] == ["tasmota", "discovery"] and len(parts) == 4:
                     found += self.tasmota(d, heard.get("/".join(parts[:-1] + ["sensors"])))
             except (ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError, NotThis):
-                found.append({"label": clean(topic)[:80], "unit": "", "type": "number", "output": False, "problem": "its description is not in order"})
+                found.append({"label": short(topic, 80), "unit": "", "type": "number", "output": False, "problem": "its description is not in order"})
         out = []
         for item in sorted(found, key=lambda i: ("problem" in i, i["output"], i["label"].lower())):
             key = (item.get("name"), item["output"], item["label"] if "problem" in item else "")
