@@ -19,7 +19,7 @@ import { registerPlants } from './plants.js';
 import { registerPhotos } from './photos.js';
 import { registerHistory, startHistory } from './history.js';
 import { registerHealth } from './health.js';
-import { registerBackups, stopBackups } from './backup-api.js';
+import { registerBackups, startBackups, stopBackups } from './backup-api.js';
 import { registerMcp } from './mcp.js';
 import { registerOAuth } from './oauth.js';
 import { registerAi } from './ai.js';
@@ -229,6 +229,7 @@ server.listen(cfg.port, cfg.host, () => {
   initSetup();
   startTelemetry();
   startHistory();
+  startBackups();
 });
 
 server.on('error', (e) => {

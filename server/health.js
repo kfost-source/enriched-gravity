@@ -1,34 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Is the hub working? For service managers, installers and monitors, which cannot sign in. So the
 // answer is one word: no version, no name, no reason. The reason goes to the log.
+import fs from 'node:fs';
+import path from 'node:path';
+import { cfg } from './config.js';
 import { db } from './store.js';
-import * as S from './security.js';
 import { log } from './log.js';
-import { isStopping } from './shutdown.js';
 
 const KEEP = 5000; // asking more often than this costs nothing
+const file = path.join(cfg.dataDir, 'enriched-gravity.db');
 let last = { at: -Infinity, ok: true };
 
+function tryDatabase() {
+  const disk = fs.statfsSync(cfg.dataDir);
+  if (disk.bavail * disk.bsize < 1024 * 1024) throw new Error('The disk is full.');
+  fs.accessSync(file, fs.constants.W_OK); // on Linux an open file can be deleted
+  // The hub does nothing else while it waits here, so it waits only briefly for the write lock.
+  const { timeout } = db.prepare('PRAGMA busy_timeout').get();
+  db.exec('PRAGMA busy_timeout = 200');
+  try {
+    db.exec('BEGIN IMMEDIATE; ROLLBACK');
+  } finally {
+    db.exec(`PRAGMA busy_timeout = ${timeout}`);
+  }
+}
+
 function check() {
-  const at = performance.now();
-  if (at - last.at < KEEP) return last.ok;
+  if (performance.now() - last.at < KEEP) return last.ok;
   let ok = true;
   try {
-    // Takes the write lock and gives it back: fails when the disk is read-only or the file is gone.
-    db.exec('BEGIN IMMEDIATE; ROLLBACK');
-    db.prepare('SELECT COUNT(*) AS n FROM docs').get();
+    tryDatabase();
   } catch (error) {
     ok = false;
     if (last.ok) log.error('unhealthy', 'The database cannot be used.', { error });
   }
   if (ok && !last.ok) log.info('healthy', 'The database can be used again.');
-  last = { at, ok };
+  last = { at: performance.now(), ok };
   return ok;
 }
 
 export function registerHealth(route) {
-  route('GET', '/api/health', { auth: 'open' }, () => {
-    if (isStopping()) return { __status: 503, status: 'stopping' };
-    return check() ? { status: 'ok' } : { __status: 503, status: 'failing' };
-  });
+  route('GET', '/api/health', { auth: 'open' }, () => (check() ? { status: 'ok' } : { __status: 503, status: 'failing' }));
 }

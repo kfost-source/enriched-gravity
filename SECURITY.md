@@ -197,7 +197,8 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 ### Log and health check
 
 - The log never gets passwords, codes, keys, request contents or full addresses. As a second line of
-  defence, anything shaped like one of the hub's own keys, tokens or codes is blanked, and control
+  defence, anything that looks like one of the hub's own keys, tokens, setup tokens or recovery codes, written
+  the way the hub shows them, is blanked, and control
   characters are removed so that nobody can fake a line.
 - The one exception is the setup token, shown in the terminal until the hub has an owner. With
   `EG_LOG=json` it is left out as well.

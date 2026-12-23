@@ -16,7 +16,7 @@ const SECRETS = [
   /(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/gi, // master key, hashes
   /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, // cookies, controller keys
   /(?<![A-Z0-9-])[A-Z0-9]{5}(-[A-Z0-9]{5}){3}(?![A-Z0-9-])/gi, // setup token
-  /(?<![a-z0-9-])[a-z0-9]{4}(-[a-z0-9]{4}){2}(?![a-z0-9-])/g, // recovery codes
+  /(?<![a-z0-9\\/-])[a-z0-9]{4}(-[a-z0-9]{4}){2}(?![a-z0-9\\/-])/g, // recovery codes (not folder names)
   /(?<![A-Z0-9])[A-Z2-7]{32}(?![A-Z0-9])/g, // authenticator secret
 ];
 /** Blank secrets, and control characters that could fake a line or steer a terminal. */
@@ -28,6 +28,9 @@ export function clean(value) {
 }
 /** What went wrong and where. Other properties of an error are left out: they can hold data. */
 const describe = (e) => clean(e instanceof Error ? e.stack || e.message : e);
+
+// Whoever reads the log may go away. That must not stop the hub.
+for (const s of [process.stdout, process.stderr]) s.on('error', () => {});
 
 function write(level, event, message, { error, ...fields } = {}) {
   const out = level === 'info' ? process.stdout : process.stderr;

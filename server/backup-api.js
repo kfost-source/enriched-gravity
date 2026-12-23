@@ -21,9 +21,13 @@ const RESTORE_WAITS = 60 * 60_000; // forgotten for longer, a later start would 
 const fileOf = (id) => path.join(DIR, backupName(id));
 const ID = /^\d{8}T\d{6}Z$/;
 
-const tidy = () => removeLeftovers(cfg.dataDir).catch(() => {});
-tidy();
-setInterval(tidy, 86_400_000).unref();
+/** Call this once the hub has its port, so that it is the only one on this data. */
+export function startBackups() {
+  const tidy = (how) => removeLeftovers(cfg.dataDir, how).catch(() => {});
+  tidy({ hubStarted: true });
+  setInterval(tidy, 86_400_000).unref();
+}
+const newTag = () => `hub-${crypto.randomBytes(6).toString('hex')}`;
 
 let job = null; // the one that is running, or the last one: { kind, running, id?, error? }
 let upload = null; // { file, size, timer }
@@ -33,11 +37,11 @@ setInterval(() => {
   cancelRestore(cfg.dataDir).then(() => (expires = Infinity), () => {}); // in use: try again
 }, 5000).unref();
 
-let stopWork = () => {};
+let stopWork = async () => {};
 /** The hub is stopping: end what is running and leave no unencrypted copy behind. */
-export function stopBackups() {
-  stopWork();
-  if (upload) fs.rmSync(upload.file, { force: true });
+export async function stopBackups() {
+  if (upload) await fs.promises.rm(upload.file, { force: true, maxRetries: 5 }).catch(() => {});
+  await stopWork();
 }
 
 function start(kind, args, ctx, done) {
@@ -46,19 +50,22 @@ function start(kind, args, ctx, done) {
   const { ip } = ctx;
   const end = (error) => {
     if (!mine.running) return;
-    stopWork = () => {};
+    stopWork = async () => {};
     mine.running = false;
     if (error) {
       mine.error = error;
       audit('owner', `${kind}_failed`, error, ip);
     }
   };
-  const tag = crypto.randomBytes(6).toString('hex');
+  const tag = newTag();
   const worker = new Worker(new URL('./backup-worker.js', import.meta.url), { workerData: { task: kind, args: { ...args, tag, dataDir: cfg.dataDir, app: cfg.version } }, execArgv: ['--disable-warning=ExperimentalWarning'] });
-  stopWork = () => {
-    worker.terminate();
-    const left = [path.join(cfg.dataDir, `${kind}-${tag}.partial`), ...(args.out ? [`${args.out}.partial`] : [])];
-    for (const p of left) fs.rmSync(p, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }); // waits for the thread to let go
+  stopWork = async () => {
+    // The thread first finishes what SQLite is doing. If a very large copy takes longer than this,
+    // the next start of the hub removes it.
+    await Promise.race([worker.terminate(), new Promise((resolve) => setTimeout(resolve, 8000))]);
+    for (const p of [path.join(cfg.dataDir, `${kind}-${tag}.partial`), ...(args.out ? [`${args.out}.partial`] : [])]) {
+      await fs.promises.rm(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch((error) => log.warn('left_behind', `${p} is still in use. The next start removes it.`, { error }));
+    }
   };
   worker.once('message', ({ result, error, forOwner }) => {
     if (error && !forOwner) log.error(`${kind}_failed`, `${kind} failed.`, { error });
@@ -158,7 +165,7 @@ export function registerBackups(route) {
     }
     if (at === 0) {
       dropUpload();
-      upload = { file: path.join(cfg.dataDir, `upload-${crypto.randomBytes(6).toString('hex')}.partial`), size: 0 };
+      upload = { file: path.join(cfg.dataDir, `upload-${newTag()}.partial`), size: 0 };
     }
     if (!upload || at !== upload.size) throw new HttpError(409, 'bad_upload', 'The upload was interrupted. Start it again.');
     clearTimeout(upload.timer);

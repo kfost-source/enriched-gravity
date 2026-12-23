@@ -4,8 +4,6 @@
 import { log } from './log.js';
 
 const PATIENCE = 5000; // for requests that are still running; then they are cut off
-let stopping = false;
-export const isStopping = () => stopping;
 
 /**
  * @param server the HTTP server
@@ -13,11 +11,15 @@ export const isStopping = () => stopping;
  * @param finish last things to do, in order. Each is tried, whatever happens to the others.
  */
 export function stopOnSignal({ server, live, finish }) {
+  let stopping = false;
+  let ending = false;
   let exitCode = 0;
-  const end = () => {
+  const end = async () => {
+    if (ending) return;
+    ending = true;
     for (const fn of finish) {
       try {
-        fn();
+        await fn();
       } catch (error) {
         exitCode = 1;
         log.error('stop_failed', 'Something could not be closed properly.', { error });
@@ -27,7 +29,7 @@ export function stopOnSignal({ server, live, finish }) {
     process.exit(exitCode); // at once: a timer that still fires would find the database closed
   };
   const stop = (signal) => {
-    if (stopping) return end(); // asked twice: do not wait any longer
+    if (stopping) return void end(); // asked twice: do not wait for requests any longer
     stopping = true;
     log.info('stopping', `Stopping (${signal}).`);
     server.close(end);
@@ -35,8 +37,10 @@ export function stopOnSignal({ server, live, finish }) {
     // Browsers keep connections open for the next request. They are closed as they fall idle.
     setInterval(() => server.closeIdleConnections(), 50);
     setTimeout(() => {
-      log.warn('stop_waited', 'Some requests did not finish in time and were cut off.');
+      if (ending) return;
+      log.warn('stop_waited', 'Some connections did not finish in time and were cut off.');
       server.closeAllConnections();
+      end(); // not left to the server, which also waits for connections that never said anything
     }, PATIENCE);
   };
   // SIGHUP and SIGBREAK: the window was closed, on Linux and on Windows.

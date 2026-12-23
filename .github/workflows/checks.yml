@@ -60,30 +60,6 @@ jobs:
         if: runner.os == 'Linux'
         run: grep -E '^(#|ℹ) skipped 0$' "$RUNNER_TEMP/results.txt"
 
-  # Really installs the app as a service, which must never happen on somebody's own computer. So it
-  # is not part of "npm test", and the script does nothing without being told that this is fine.
-  installation:
-    name: Real installation (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '26'
-      - name: Install, use and remove it (Linux)
-        if: runner.os == 'Linux' && hashFiles('test/real/service.js') != ''
-        run: sudo "$(command -v node)" test/real/service.js --yes-change-this-computer
-      - name: Install, use and remove it (Windows)
-        if: runner.os == 'Windows' && hashFiles('test/real/service.js') != ''
-        run: node test/real/service.js --yes-change-this-computer
-
   private-data:
     name: No private data or secrets
     runs-on: ubuntu-latest

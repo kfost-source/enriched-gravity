@@ -49,13 +49,17 @@ function rename(from, to) {
 }
 const scratch = (dataDir, what, tag = crypto.randomBytes(6).toString('hex')) => path.join(dataDir, `${what}-${tag}.partial`);
 
-/** Work that a stop or a power cut interrupted. A day old, because another program may be at work. */
-export async function removeLeftovers(dataDir) {
+/**
+ * Work that a stop or a power cut interrupted. Only when it is a day old, because another program
+ * may be at work. What this hub began (its tag starts with "hub-") cannot still be running when the
+ * hub has just started.
+ */
+export async function removeLeftovers(dataDir, { hubStarted = false } = {}) {
   for (const dir of [dataDir, path.join(dataDir, 'backups')]) {
     for (const name of await fs.promises.readdir(dir).catch(() => [])) {
-      if (!/^(backup|restore|upload)-[0-9a-f]{12}\.partial$|\.egbackup\.partial$/.test(name)) continue;
+      if (!/^(backup|restore|upload)-(hub-)?[0-9a-f]{12}\.partial$|\.egbackup\.partial$/.test(name)) continue;
       const stat = await fs.promises.stat(path.join(dir, name)).catch(() => null);
-      if (stat && Math.abs(Date.now() - stat.mtimeMs) > 86_400_000) await removeLater(path.join(dir, name));
+      if (stat && ((hubStarted && /^[a-z]+-hub-/.test(name)) || Math.abs(Date.now() - stat.mtimeMs) > 86_400_000)) await removeLater(path.join(dir, name));
     }
   }
   if (!readyRestore(dataDir)) await removeLater(path.join(dataDir, READY)); // cancelled, but it was in use

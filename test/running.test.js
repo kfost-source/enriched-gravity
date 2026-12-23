@@ -12,6 +12,12 @@ import { Hub, NodeClient, PASSWORD, ROOT, cleanEnv, freePort, removeDir, tempDir
 
 const rid = (n) => crypto.randomBytes(n).toString('base64url');
 
+/** A signed-in browser that begins to send something and then says no more. */
+function neverEnding(hub, owner) {
+  const headers = { Host: new URL(hub.origin).host, Cookie: owner.cookie, Origin: hub.origin, 'X-EG-Request': 'fetch', 'X-EG-CSRF': owner.csrf, 'Content-Type': 'application/json', 'Content-Length': 100 };
+  http.request({ host: '127.0.0.1', port: hub.port, method: 'POST', path: '/api/projects', agent: false, headers }).on('error', () => {}).write('{');
+}
+
 test('the health check says whether the hub works, and nothing else', async (t) => {
   const { hub } = await Hub.claimed(t);
   const ok = await hub.request('GET', '/api/health');
@@ -23,14 +29,18 @@ test('the health check says whether the hub works, and nothing else', async (t) 
   // Another program holds the database: nothing can be saved.
   const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
   db.exec('BEGIN IMMEDIATE');
-  let bad;
+  let bad, slowest = 0;
   for (let i = 0; i < 150; i++) {
+    const t0 = performance.now();
     bad = await hub.request('GET', '/api/health');
+    slowest = Math.max(slowest, performance.now() - t0);
     if (bad.status !== 200) break;
     await new Promise((r) => setTimeout(r, 100));
   }
+  assert.ok(slowest < 2000, `the hub is not held up (${Math.round(slowest)} ms)`);
   db.exec('ROLLBACK');
   db.close();
+  assert.equal((await hub.request('GET', '/api/health')).status, 503, 'the answer is kept for a few seconds');
   assert.deepEqual([bad.status, bad.text], [503, '{"status":"failing"}']);
   assert.match(hub.log, /The database cannot be used/);
 });
@@ -50,6 +60,10 @@ test('stopping: requests finish, live views end, and everything is in one file',
     req.write(body.slice(0, 10));
     setTimeout(() => req.end(body.slice(10)), 700);
   });
+  // A browser that keeps its connection open for the next request.
+  const agent = new http.Agent({ keepAlive: true });
+  t.after(() => agent.destroy());
+  await new Promise((resolve) => http.get({ host: '127.0.0.1', port: hub.port, path: '/', agent, headers: { Host: new URL(hub.origin).host, Connection: 'keep-alive' } }, (res) => res.resume().on('end', resolve)));
   await new Promise((r) => setTimeout(r, 200));
   const began = Date.now();
   assert.equal(await hub.stopCleanly(), 0);
@@ -75,9 +89,9 @@ test('stopping does not wait for ever, and a backup it interrupts leaves no copy
   const partial = () => fs.readdirSync(hub.dataDir, { recursive: true }).filter((f) => f.includes('.partial'));
   for (let i = 0; i < 200 && !partial().length; i++) await new Promise((r) => setTimeout(r, 5));
   assert.ok(partial().length, 'it is running');
+  await owner.call('POST', '/api/restore/upload', { at: 0, data: 'AAAA' });
   // Somebody who never finishes a request.
-  const req = http.request({ host: '127.0.0.1', port: hub.port, method: 'POST', path: '/api/projects', agent: false, headers: { Host: new URL(hub.origin).host, 'Content-Length': 100 } }).on('error', () => {});
-  req.write('{');
+  neverEnding(hub, owner);
   await new Promise((r) => setTimeout(r, 50));
   const began = Date.now();
   // Asked again after a moment, it does not wait for that request.
@@ -87,6 +101,34 @@ test('stopping does not wait for ever, and a backup it interrupts leaves no copy
   assert.equal(await code, 0, hub.log);
   assert.ok(Date.now() - began < 4500);
   assert.deepEqual(partial(), []);
+});
+
+test('a request that never ends is cut off, and the next start clears up after a hub that was killed', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  neverEnding(hub, owner);
+  await new Promise((r) => setTimeout(r, 100));
+  const began = Date.now();
+  assert.equal(await hub.stopCleanly(), 0);
+  assert.ok(Date.now() - began < 9000);
+  assert.match(hub.log, /cut off/);
+
+  const names = ['backup-hub-0123456789ab.partial', 'upload-hub-0123456789ab.partial', 'backup-0123456789ab.partial'];
+  for (const n of names) fs.writeFileSync(path.join(hub.dataDir, n), 'x');
+  await hub.boot();
+  const left = () => names.filter((n) => fs.existsSync(path.join(hub.dataDir, n)));
+  for (let i = 0; i < 100 && left().length > 1; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(left(), [names[2]], 'the command line may be using its own right now');
+});
+
+test('the hub goes on when nobody reads its log any more', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  hub.proc.stdout.destroy();
+  hub.proc.stderr.destroy();
+  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+  db.exec('ALTER TABLE audit RENAME TO hidden_audit');
+  db.close();
+  for (let i = 0; i < 3; i++) assert.equal((await owner.call('POST', '/api/projects', { name: 'x', tier: 1 })).status, 500);
+  assert.equal((await hub.request('GET', '/api/health')).status, 200);
 });
 
 test('the log holds no secrets, as sentences or as JSON', async (t) => {
@@ -138,6 +180,7 @@ test('secrets that reach the log by mistake are blanked, and nobody can fake a l
     const { log } = await import('./server/log.js');
     const secrets = JSON.parse(process.env.SECRETS);
     for (const s of secrets) { log.info('x', 'value ' + s, { field: s }); log.error('x', 'y', { error: new Error('bad ' + s) }); log.warn('x', s, { header: 'Bearer ' + s }); }
+    log.info('x', 'kept in /opt/farm-data-blue/x');
     log.info('x', 'one\\n[enriched-gravity] faked\\r\\u001b[2J', { name: 'a\\n[enriched-gravity] faked' });
     log.error('x', 'y', { error: Object.assign(new Error('short'), { body: 'private words' }) });`;
   for (const EG_LOG of ['', 'json']) {
@@ -146,6 +189,7 @@ test('secrets that reach the log by mistake are blanked, and nobody can fake a l
     const all = stdout + stderr;
     for (const s of secrets) assert.equal(all.includes(s), false, s);
     assert.equal(all.includes('private words'), false);
+    assert.ok(all.includes('/opt/farm-data-blue/x'), 'folders stay readable');
     assert.doesNotMatch(all, /^\[enriched-gravity\] faked/m);
     assert.doesNotMatch(all, /[\r\u001b]/);
     if (EG_LOG) for (const line of all.trim().split('\n')) JSON.parse(line);
