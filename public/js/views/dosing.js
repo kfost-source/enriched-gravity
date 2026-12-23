@@ -23,11 +23,11 @@ export async function dosingTab(body, getProject, values) {
   const pumps = () => (d.plan ? [...['acid', 'base'].filter((r) => d.plan[r]).map((r) => [pumpName(r), d.plan[r]]), ...d.plan.feeds.map((f, i) => [pumpName('feed', i), f])] : []);
 
   /** Send a request. An answer that a newer one has overtaken is not shown. */
-  async function ask(send, pick = (r) => r) {
+  async function ask(send) {
     const mine = ++asked, r = await send;
     if (mine > answered) {
       answered = mine;
-      take(pick(r));
+      take(r.dosing ?? r);
     }
     return r;
   }
@@ -85,7 +85,7 @@ export async function dosingTab(body, getProject, values) {
         h('p.muted', 'Small pumps keep the pH and EC of a tank in range, one small dose at a time. You need a pH, an EC and a level sensor, a pump that mixes the tank, and one on/off pump for each liquid.'), caution(),
         h('div.mt', h('button.btn.primary', { type: 'button', on: { click: edit } }, 'Make a plan')));
     }
-    const s = d.status, stopped = d.stopped;
+    const s = d.status, { stopped, stopId } = d;
     const next = !d.simulation ? 'This project is on live hardware. Dosing works in Simulation only.' : d.unfit ? d.unfit : !d.previewed ? 'Next: run a preview below. Then you can switch it on.' : 'The preview is done. You can switch it on.';
     return h('section.card', { class: stopped ? 'estop-card' : '' }, h('div.row.between.wrap', h('div.grow',
       h('div.row', h('h2', 'Dosing'), h('span.chip', { class: d.enabled ? 'ok' : '' }, h('span.dot'), d.enabled ? 'On' : 'Off')),
@@ -94,7 +94,7 @@ export async function dosingTab(body, getProject, values) {
       d.unsaved ? h('p.small.warn-text', 'The hub cannot save the state of dosing. Is the disk full?') : null,
       d.offReason && !d.enabled ? h('p.small.faint', `Last switched off: ${d.offReason}`) : null, caution()),
     h('div.row.wrap', stopped ? h('button.btn', { type: 'button', on: { click: async () => {
-      if (await confirmDialog('Continue dosing?', `${stopped} Only continue after you have looked at the tank, the pumps and the probes. The amounts of the last 24 hours still count.`, 'I have looked, continue')) await run('continue', { stopped }, d.enabled ? 'Dosing may go on' : 'Done. Dosing is still off.');
+      if (await confirmDialog('Continue dosing?', `${stopped} Only continue after you have looked at the tank, the pumps and the probes. The amounts of the last 24 hours still count.`, 'I have looked, continue')) await run('continue', { stopId }, d.enabled ? 'Dosing may go on' : 'Done. Dosing is still off.');
     } } }, 'Continue') : null,
     d.enabled ? h('button.btn', { type: 'button', on: { click: () => run('off', {}, 'Dosing is off') } }, 'Switch off')
       : h('button.btn.primary', { type: 'button', disabled: !d.simulation || !d.previewed || !!d.unfit, on: { click: () => run('on', {}, 'Dosing is on') } }, 'Switch on'))));
@@ -129,12 +129,12 @@ export async function dosingTab(body, getProject, values) {
       button.disabled = true;
       button.textContent = 'Simulating…';
       try {
-        await ask(api.post(`${base}/dosing/preview`, {}), (r) => {
-          shown = r.dosing.previewed ? r.preview : null;
-          if (!shown) toast('The plan or its limits changed meanwhile. Run the preview again.', 'bad');
-          return r.dosing;
-        });
-        if (!gone) draw(true);
+        const { preview, dosing } = await ask(api.post(`${base}/dosing/preview`, {}));
+        await refresh(); // other answers may have come while it ran
+        if (gone) return;
+        shown = dosing.previewed && d.previewed && d.base === dosing.base ? preview : null;
+        if (!shown) toast('The plan or its limits changed meanwhile. Run the preview again.', 'bad');
+        draw(true);
       } catch (e) {
         say(e);
         if (!gone) drawPreview();

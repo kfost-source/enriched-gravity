@@ -34,11 +34,28 @@ export function carryDosing(current, next, file) {
   const save = next.prepare('INSERT OR REPLACE INTO dosing (project, plan, state, enabled, off_reason, previewed) VALUES (?, ?, ?, NULL, ?, NULL)');
   const last = next.prepare('SELECT max(ts) AS ts FROM dosing_log WHERE project = ?'), add = next.prepare('INSERT INTO dosing_log (project, ts, type, data) VALUES (?, ?, ?, ?)');
   const later = current.prepare('SELECT ts, type, data FROM dosing_log WHERE project = ? AND ts > ? ORDER BY id');
+  const newest = next.prepare('SELECT ts, type, data FROM dosing_log WHERE project = ? ORDER BY id DESC LIMIT 1');
+  const has = current.prepare('SELECT 1 FROM dosing_log WHERE project = ? AND ts = ? AND type = ? AND data = ?');
+  const doseOf = (r) => {
+    try {
+      return JSON.parse(r.state)?.dose ?? null;
+    } catch {
+      return null;
+    }
+  };
+  /** Does today's data go on from the backup? Then it knows of everything that was given up to it. */
+  const follows = (row, to) => {
+    const line = newest.get(to.project);
+    if (line && !has.get(to.project, line.ts, line.type, line.data)) return false;
+    // A dose that was going on in the backup has either been written down here since, or still goes on.
+    return !doseOf(to) || !!doseOf(row) || later.all(to.project, line?.ts ?? -1).length > 0;
+  };
   next.exec('BEGIN');
   try {
     for (const row of rows) {
       if (!there.get(row.project)) continue; // made after the backup
       const to = load.get(row.project);
+      if (to && !follows(row, to)) continue; // the backup is not from here, or newer: its amounts count as used up
       // Without a plan the state is kept all the same: a plan that is saved soon after does not get a new amount.
       save.run(row.project, to?.plan ?? 'null', row.state, to ? 'Older data was restored.' : null);
       for (const r of later.all(row.project, last.get(row.project).ts ?? -1)) add.run(row.project, r.ts, r.type, r.data);

@@ -531,6 +531,9 @@ const guard = {
 };
 setOutputGuard(guard);
 
+/** Did the owner set limits for this output? */
+export const hasLimits = (project, key) => !!of(project).doc.limits[key];
+
 /** Called before the channels of a project change. Throws if that would get around a limit or a stop. */
 /** During an emergency stop nothing may start, and the design made in Simulation may have other safe values. */
 export function checkSource(project, live) {

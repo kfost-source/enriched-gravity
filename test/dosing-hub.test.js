@@ -134,14 +134,23 @@ test('a restart during a dose stops dosing until the owner continues, and the mo
   assert.match(d.status.text, /restarted/);
   assert.ok(d.used.acid.ml >= 12.5, JSON.stringify(d.used));
   assert.equal(await value('acid'), 0);
+  await hub.live(3); // the limits see that it is off: a jump before that would count as an hour of running
   await hub.advance(HOUR);
   assert.equal((await post('continue')).data.error, 'step_up_required');
   await owner.stepUp();
-  assert.equal((await post('continue', { stopped: 'another reason' })).data.error, 'other_stop');
-  ok(await post('continue', { stopped: d.stopped }));
-  assert.equal((await post('continue', { stopped: d.stopped })).data.error, 'not_stopped');
+  assert.equal((await post('continue', { stopId: 'another one' })).data.error, 'other_stop');
+  assert.ok(!d.log.some((e) => e.type === 'by_hand'), 'nobody ran it by hand');
+  ok(await post('continue', { stopId: d.stopId }));
+  assert.equal((await post('continue', { stopId: d.stopId })).data.error, 'not_stopped');
   assert.notEqual((await get()).status.phase, 'stopped');
   assert.ok((await get()).used.acid.ml >= 12.5);
+  // The same thing again is another stop, which the old answer does not end.
+  await phase('dosing');
+  await hub.restart();
+  const again = await until((x) => x.status?.phase === 'stopped', 'stopped');
+  assert.equal(again.stopped, d.stopped);
+  await owner.stepUp();
+  assert.equal((await post('continue', { stopId: d.stopId })).data.error, 'other_stop');
 });
 
 test('dosing is switched off when something it needs changes, and its pumps have no schedule or rule', async (t) => {
@@ -219,6 +228,9 @@ test('an AI connection cannot run a pump or the mixer with a new design, nor end
     assert.deepEqual([await value('acid'), await value('mixer')], [0, 0]);
   }
   assert.equal((await get()).used.acid.ml, before);
+  const { project } = ok(await owner.call('GET', P)), initial = (key) => project.channelDefs.find((c) => c.key === key).initial;
+  assert.deepEqual([initial('acid'), initial('mixer')], [0, 1], 'not even for the next start');
+  assert.match(JSON.stringify(await redesign({ mixer: { initial: 0 } })), /Only the owner/);
   assert.ok(!(await get()).log.some((e) => e.type === 'by_hand'));
   await owner.stepUp();
   ok(await owner.call('PATCH', P, { sim: false }));
@@ -274,24 +286,25 @@ test('live hardware ends a dose, and Continue is not kept for later', async (t) 
   await phase('dosing');
   await owner.stepUp();
   ok(await owner.call('PATCH', P, { sim: false }));
-  assert.equal((await post('continue', { stopped: 'x' })).data.error, 'simulation_only');
+  assert.equal((await post('continue', { stopId: 'x' })).data.error, 'simulation_only');
   assert.equal((await get()).stopped, null);
   ok(await put({ ...plan, maxDoses: 9 })); // the dose is over, so the plan can be changed
   ok(await owner.call('PATCH', P, { sim: true }));
   await hub.live(3);
   const d = await get();
   assert.equal(d.status.phase, 'stopped');
+  assert.match(d.stopped, /went to live hardware/);
   assert.ok(d.used.acid.ml >= 12.5);
   assert.ok(!d.log.some((e) => e.type === 'continued'));
 
   // A stop that nobody has seen yet: the computer slept, and Continue is the first thing it hears.
-  ok(await post('continue', { stopped: d.stopped }));
+  ok(await post('continue', { stopId: d.stopId }));
   ok(await post('preview'));
   ok(await post('on'));
   await phase('dosing');
   await hub.advance(10 * MINUTE);
   await owner.stepUp();
-  assert.match((await post('continue', { stopped: d.stopped })).data.error, /other_stop/);
+  assert.match((await post('continue', { stopId: d.stopId })).data.error, /other_stop/);
   assert.equal((await get()).status.phase, 'stopped');
 });
 
@@ -362,6 +375,26 @@ test('after a restore, the amounts are those of today, or count as used up', asy
   d = await get();
   assert.deepEqual([d.used.acid.ml, d.used.feed_a.ml, d.enabled], [60, 400, false]);
   assert.equal(id, P.split('/').at(-1));
+});
+
+test('a backup that is newer than the data here counts as used up', async (t) => {
+  const { hub, owner, get, phase } = await setUp(t);
+  const file = path.join(hub.dataDir, 'backups', 'test.egbackup'), passphrase = 'purple tractor seventeen lamps';
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  await hub.live(11);
+  const older = inDatabase(hub, (db) => db.prepare('SELECT state FROM dosing').get().state);
+  await phase('dosing');
+  await phase('mixing');
+  await createBackup({ dataDir: hub.dataDir, out: file, passphrase, app: 'test', N: 1024 });
+  await confirmRestore(hub.dataDir, await prepareRestore({ dataDir: hub.dataDir, file, passphrase }));
+  // Like a second computer with an older copy of the project.
+  await hub.restart(() => inDatabase(hub, (db) => {
+    db.prepare('UPDATE dosing SET state = ?').run(older);
+    db.exec('DELETE FROM dosing_log');
+  }));
+  assert.equal((await owner.signIn(await hub.code())).data.status, 'ok');
+  await owner.refresh();
+  assert.equal((await get()).used.acid.ml, 60);
 });
 
 test('when the disk is full, a dose is still written down later', async (t) => {

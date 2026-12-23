@@ -5,8 +5,8 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
 import { designFor, TIERS } from './templates.js';
-import { checkDesign, checkSource } from './automation.js';
-import { hasDosing } from './dosing-hub.js';
+import { checkDesign, checkSource, hasLimits } from './automation.js';
+import { hasDosing, reliesOn } from './dosing-hub.js';
 import { latest, broadcast, deleteProjectData, forgetProject, redesignSim, switchSource, nodeView, safeValues, hubClock } from './telemetry.js';
 
 const now = S.now;
@@ -141,12 +141,26 @@ export function applyDesign(p, design, actor, ip = '') {
       throw new HttpError(403, 'output_limits', `While AI control is on, or the project uses live hardware, a connection cannot add or remove outputs or change their type, min or max: ${keys.join(', ')}. Ask the owner to make this change, or to switch the project to Simulation, with AI control off, while you redesign.`);
     }
   }
+  const kept = [];
+  if (next.channels && actor !== 'owner') {
+    // What an output starts with in Simulation would switch it at the next start of the hub.
+    for (const c of next.channels) {
+      const old = p.channels.find((x) => x.key === c.key && x.kind === 'actuator');
+      if (!old || c.kind !== 'actuator' || !(hasLimits(p, c.key) || reliesOn(p, c.key))) continue;
+      if (JSON.stringify([c.initial, c.sim]) !== JSON.stringify([old.initial, old.sim])) kept.push(c.key);
+      for (const k of ['initial', 'sim']) {
+        if (old[k] === undefined) delete c[k];
+        else c[k] = old[k];
+      }
+    }
+  }
   if (next.channels) checkDesign(p, next.channels, actor);
   if (!changed.length) throw new HttpError(400, 'invalid_design', 'Nothing to update: send scene, channels or guide.');
   const missing = unboundKeys(next.scene ?? p.scene, next.channels ?? p.channels);
   if (missing.length) warnings = [`The scene binds to channels that are not defined: ${missing.join(', ')}`];
   const before = p.channels;
   next.revision = p.revision + 1;
+  if (kept.length) warnings.push(`These outputs have limits or belong to dosing, so the value they start with was not changed: ${kept.join(', ')}. Only the owner can change it.`);
   next.updated = now();
   if (actor !== 'owner') next.designedBy = actor;
   transaction(() => {

@@ -309,7 +309,7 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
 - **The state is saved before a pump is told to run.** If that fails, there is no dose. When nobody knows how much was given, the most it could be is counted.
 - **AI connections** can read the plan, the state and the log with `get_dosing`. They cannot change the plan, switch it on, continue after a stop, or command
   a pump of the plan, also not where the owner allows AI control. They may switch one off, but never shorten an "off" of the owner.
-- **A new design is no command.** Simulated outputs keep their value when the channels change, and a dosing pump always starts off.
+- **A new design is no command.** Simulated outputs keep their value when the channels change, and a dosing pump always starts off. An agent cannot change what an output with limits, a dosing pump or the mixer starts with.
 
 ## Automation
 

@@ -127,6 +127,7 @@ export const newDosing = () => ({
   away: 0, // ms that dosing was switched off or stopped
   leaving: {}, // pumps that were taken out of the plan while they may have run: ms
   why: null, // of a stop
+  stops: 0, // how many there were, so that Continue answers the right one
 });
 
 const isPair = (v) => Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'number' && Number.isFinite(x));
@@ -170,7 +171,7 @@ function isIntact(s) {
     isObject(s.since) && ['acid', 'base'].every((k) => s.since[k] === null || isAmount(s.since[k])) &&
     Array.isArray(s.used) && s.used.every((e) => isObject(e) && typeof e.output === 'string' && ['acid', 'base', 'feed'].includes(e.role) && isAmount(e.feeds) && [e.ml, e.age, e.span].every(isAmount)) && isAmount(s.feeds) &&
     isObject(s.other) && Object.values(s.other).every((o) => isObject(o) && [o.ms, o.alone, o.grace, o.quiet, o.silent].every(isAmount) && typeof o.seen === 'boolean') &&
-    isAmount(s.away) &&
+    isAmount(s.away) && isAmount(s.stops) &&
     allAmounts(s.leaving)
   );
 }
@@ -246,7 +247,7 @@ export function decide(plan, state, input) {
     if (s.phase === 'stopped') return;
     // Nobody knows how long the pump really ran, so count the longest time that its limits allow.
     if (s.dose) finish('stopped', worstMs({ ...s.dose, doseMl: s.dose.wanted }));
-    Object.assign(s, { phase: 'stopped', why, aim: null });
+    Object.assign(s, { phase: 'stopped', why, aim: null, stops: s.stops + 1 });
     events.push({ type: 'stopped', why, ...values() });
   };
   /** Nobody can say how long a run by hand goes on from here: count the longest time that the limits allow. */
@@ -297,7 +298,7 @@ export function decide(plan, state, input) {
 
   // 2. A break in which nobody watched.
   if (input.restarted || gap || !timed) {
-    if (s.dose) halt(`The hub ${input.restarted ? 'restarted' : 'was not running'} during a dose of ${NAMES[s.dose.role]}. The most that its limits allow is counted as given.`);
+    if (s.dose) halt(`The ${input.restarted === 'live' ? 'project went to live hardware' : input.restarted ? 'hub restarted' : 'hub was not running'} during a dose of ${NAMES[s.dose.role]}. The most that its limits allow is counted as given.`);
     dropRound();
     // A pump that somebody ran by hand may have gone on until its limits ended it.
     for (const p of pumps) {

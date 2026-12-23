@@ -130,7 +130,8 @@ function heldBy(d, plan, { outs, manual }) {
     if (outs[key]?.blocked) blocked[key] = outs[key].blocked;
     if (manual[key]?.value === 0) blocked[key] = manual[key].by === 'agent' ? 'an AI connection switched it off' : BY_OWNER;
     // Told to run, and not by the last wish from here.
-    if ((outs[key]?.sent > 0 && !(d.wish?.[key] > 0)) || manual[key]?.value > 0) byHand[key] = true;
+    const isOurs = d.wish ? d.wish[key] > 0 : d.state?.dose?.output === key; // after a restart, the dose tells
+    if ((outs[key]?.sent > 0 && !isOurs) || manual[key]?.value > 0) byHand[key] = true;
   }
   return { byHand, blocked };
 }
@@ -199,7 +200,7 @@ export function settle(project) {
   if (project.sim?.enabled) return null;
   if (d.enabled) switchOff(project, d, 'The project was switched to live hardware.');
   if (plan && (isDosing(d) || Object.values(d.state?.other || {}).some((o) => o?.ms))) {
-    const r = decide(plan, d.state, { elapsed: 0, now: now(), on: false, restarted: true, readings: {}, calibrated: {} });
+    const r = decide(plan, d.state, { elapsed: 0, now: now(), on: false, restarted: 'live', readings: {}, calibrated: {} });
     d.state = r.state;
     try {
       write(d, r.events);
@@ -231,6 +232,8 @@ export function usesOutput(project, key) {
 }
 /** Is there anything to look after? */
 export const isPresent = (project) => !!project.sim?.enabled && !!countedPlan(of(project));
+/** Does dosing rely on this output, as a pump or as the mixer? */
+export const reliesOn = (project, key) => usesOutput(project, key) || of(project).plan?.mixer === key;
 /** Does the project use dosing at all? Only then its page is shown. */
 export const hasDosing = (project) => !!of(project).plan || of(project).broken;
 /** Is dosing on, so that a person who sets this output does so for a limited time? */
@@ -294,12 +297,14 @@ export async function previewPlan(project, plan, doc, start = {}) {
 
 /* ---------- routes ---------- */
 
+const stopId = (d) => `${d.state.stops} ${d.state.why}`;
+
 /** What the owner and AI connections may see. */
 export function dosingView(project, { log: rows = 60 } = {}) {
   const d = of(project), { plan } = d, used = plan ? usedOf(plan, d.state) : {};
   return {
     plan, enabled: d.enabled && !!project.sim?.enabled, offReason: d.enabled ? null : d.offReason, broken: d.broken, simulation: !!project.sim?.enabled, unsaved: d.unsaved,
-    status: plan ? d.status : null, stopped: plan && project.sim?.enabled && d.state?.phase === 'stopped' ? d.state.why : null, targets: plan ? targetsOf(project, plan) : null,
+    status: plan ? d.status : null, stopId: d.state?.phase === 'stopped' ? stopId(d) : null, stopped: plan && project.sim?.enabled && d.state?.phase === 'stopped' ? d.state.why : null, targets: plan ? targetsOf(project, plan) : null,
     // Of the last 24 hours in which the hub ran. `ml` is never more than `of` when nobody knows how much it was.
     used: plan ? Object.fromEntries(pumpsOf(plan).map((p) => [p.output, { ml: used[p.output] >= 1e6 ? p.dailyMl : Math.round(used[p.output] * 10) / 10, of: p.dailyMl }])) : {},
     calibration: Object.fromEntries(['ph', 'ec'].map((k) => [k, q.calibrated.get(project.id, k) ?? null])),
@@ -387,7 +392,7 @@ export function registerDosing(route, { docOf, stopped, look }) {
     look(project); // what happened since the last look may be another reason to stop
     if (d.state?.phase !== 'stopped') refuse('not_stopped', 'Dosing is not stopped, so there is nothing to continue.');
     // The owner answers the stop that the page showed, not one that came after it.
-    if (ctx.body.stopped !== d.state.why) refuse('other_stop', `Dosing stopped for another reason than the one you saw: ${d.state.why}`);
+    if (ctx.body.stopId !== stopId(d)) refuse('other_stop', `Dosing stopped again after what you saw: ${d.state.why}`);
     audit('owner', 'dosing_continued', `${project.name}: ${d.state.why}`, ctx.ip);
     d.resume = true;
     look(project);
