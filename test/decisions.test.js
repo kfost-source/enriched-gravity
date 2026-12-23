@@ -182,3 +182,19 @@ test('what is refused, and what counts as weaker', () => {
     [doc({ maxOnSec: 100, restSec: 90, interlocks: [lock] }, { sensors: { level: { maxAgeSec: 600 } } }), 1],
   ]) assert.equal(loosened(a, b, channels).length, weak, JSON.stringify(b));
 });
+
+test('a date that was wrong for a while does not use up the daily time for ever', () => {
+  for (const wrong of ['2090-01-01T12:00:00Z', '2026-03-14T12:00:00Z']) {
+    const rig = new Rig({ limits: { pump: { maxDailySec: 60 } } });
+    rig.at(0, { set: { pump: 0 }, clock: wrong });
+    rig.at(1, { send: { pump: 1 }, clock: wrong });
+    rig.at(70, { clock: wrong });
+    assert.equal(rig.refused('pump'), true);
+    rig.at(80, { clock: '2026-03-10T12:00:00Z' });
+    assert.equal(rig.refused('pump'), true, 'setting the clock back frees nothing by itself');
+    rig.at(90, { clock: '2026-03-10T23:59:00Z' });
+    assert.equal(rig.refused('pump'), true);
+    rig.at(100, { clock: '2026-03-11T00:01:00Z' });
+    assert.equal(rig.refused('pump'), false, `the next midnight counts again, after ${wrong}`);
+  }
+});

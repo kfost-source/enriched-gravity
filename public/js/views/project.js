@@ -157,7 +157,10 @@ export function projectView(main, id, firstTab, known, saved = null) {
     if (!p) return;
     const by = p.designedBy?.startsWith('ai:') ? `Designed with ${p.designedBy.slice(3)}` : null; // a project's own design needs no label
     estop?.el.classList.toggle('hidden', !!p.channelDefs && !p.channelDefs.some((c) => c.kind === 'actuator')); // nothing here that it could stop
-    if (!saved) head.append(estop.el);
+    if (!saved) {
+      head.append(estop.el);
+      estop.follow();
+    }
     if (p.scene?.objects.some((o) => o.props?.model === 'ndm-v3')) head.append(h('span.small.faint.at-machine', { 'data-tip': 'The machine decides and doses by itself. The app shows it and can only pass on requests.' }, icon('alert', 14), 'This app cannot stop the machine. Use its red button.'));
     const source = p.sim ? [h('span.dot'), 'Simulation'] : [h('span.dot'), saved ? 'Live hardware' : `Live hardware · ${p.nodesOnline} of ${p.nodes} online`];
     const about = { class: p.sim ? 'sim' : saved ? '' : 'ok', 'data-tip': p.sim ? 'The hub calculates the readings itself. No hardware is connected.' : 'Readings and commands go to and from your own controllers.' };
@@ -857,6 +860,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   }, 4000);
 
   function destroy() {
+    estop?.destroy();
     alive = false;
     es?.close();
     clearTimeout(retry);

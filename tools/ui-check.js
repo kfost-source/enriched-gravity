@@ -270,9 +270,20 @@ try {
   await check('a long press on the emergency stop with a finger stops', async () => {
     const sent = await page.eval(`(async () => { const real = window.fetch, sent = []; window.fetch = async (u, o) => (String(u).endsWith('/stop') ? (sent.push(1), new Response('{"stop":false}')) : real(u, o));
       const b = document.querySelector('.estop button'), at = { bubbles: true, cancelable: true, pointerType: 'touch' };
-      b.dispatchEvent(new PointerEvent('pointerdown', at)); await new Promise((r) => setTimeout(r, 800)); b.dispatchEvent(new PointerEvent('pointerup', at)); b.click();
+      const r = b.getBoundingClientRect(); Object.assign(at, { clientX: r.x + 5, clientY: r.y + 5 });
+      b.dispatchEvent(new PointerEvent('pointerdown', at)); await new Promise((r) => setTimeout(r, 800)); b.dispatchEvent(new PointerEvent('pointerup', at)); // and no click, as on some phones
       await new Promise((r) => setTimeout(r, 200)); window.fetch = real; return sent.length; })()`);
     assert.equal(sent, 1);
+  });
+  await check('the emergency stop stays in sight at the end of a page', async () => {
+    const seen = `(() => { const r = document.querySelector('.estop button').getBoundingClientRect(); return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.estop'); })()`;
+    await page.eval('(scrollTo(0, document.body.scrollHeight), 1)');
+    await wait(200);
+    assert.ok((await page.eval('scrollY')) > 100, 'the page is too short for this check');
+    assert.ok(await page.eval(seen), 'out of sight, or covered');
+    await page.eval('(scrollTo(0, 0), 1)');
+    await wait(200);
+    assert.ok(await page.eval(`${seen} && !document.querySelector('.estop.away')`), 'not back in its place');
   });
   await check('the logo tells what its name stands for, until the next press', async () => {
     const says = `document.querySelector('.tip-box:not(.hidden)')?.innerText.startsWith('Gravity pulls disconnected objects into orbit')`;

@@ -73,7 +73,7 @@ test('only the two requests the hub may ever make are known, and only when they 
   for (const line of ['ec 1 1.95', 'ec 7 1.50', 'ec 9 1.5', 'ec 1 1.5\n', 'sendnow 1', 'sendnow 7', 'wand 0 4', 'reset', 'estop 1', 'zone 1 0', '', 'sendnow 2 ']) assert.equal(m.request(line).ok, false, line);
   assert.deepEqual(m.request('sendnow 2'), { ok: true });
   m.step(40);
-  assert.deepEqual([m.state().state, m.state().zone], ['FILL', 1]);
+  assert.equal(m.state().state, 'FILL');
   assert.equal(m.request('sendnow 2').ok, false, 'the machine is busy');
   assert.deepEqual(calm({ locked: true }).request('ec 1 1.60'), { ok: false, why: 'locked' });
 });
@@ -107,6 +107,19 @@ test('a zone without a sensor kit: 24 L, never less than 12 and never far more t
     before = z.today;
   }
   assert.ok(sent > 6, `${sent} batches`);
+});
+
+test('a requested batch waits for the zones whose tanks the machine can see', () => {
+  const m = calm({ unlinked: [6] }), order = [];
+  while (m.state().state !== 'IDLE') m.step(1);
+  assert.deepEqual(m.request('sendnow 6'), { ok: true });
+  for (let i = 0, was = 'IDLE'; i < 86400 && !order.includes(5); i += 5) {
+    m.step(5);
+    const { state, zone } = m.state();
+    if (state === 'FILL' && was !== 'FILL') order.push(zone);
+    was = state;
+  }
+  assert.ok(order.length > 1 && order.at(-1) === 5, order.join());
 });
 
 test('every reading of the project comes from the machine\'s state', () => {

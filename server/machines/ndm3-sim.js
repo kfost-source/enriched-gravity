@@ -39,7 +39,6 @@ const LATER_TITRATION = [[0, 7.08], [30, 5.83], [90, 5.6], [150, 5.33], [210, 5]
 export function createNdm3({ seconds = 0, unlinked = [], locked = false, random = Math.random } = {}) {
   let t = 0, state = 'IDLE', since = 0, zone = -1, level = REST_KG, ec = WATER.ec, ph = WATER.ph, goal = 0, final = 0, dose = 0;
   let batches = 0, alk = -1, limit = 9, outEc = WATER.ec, outPh = WATER.ph, waterTank = 3.4, inlet = false, titration = FIRST_TITRATION, from = {}, lowSince = null, day = 0;
-  let asked = -1;
   const stock = [...FULL], log = [], wand = { tank: -1, goal: 0, done: 0, why: '' };
   const zones = Array.from({ length: 8 }, (_, i) => {
     const [goalEc, max, tank, cap, full] = ZONES[i] || [1.5, 1.8, 100, 100, 0.62];
@@ -60,17 +59,15 @@ export function createNdm3({ seconds = 0, unlinked = [], locked = false, random 
     for (const [i, z] of zones.entries()) {
       if (!z.on) continue;
       const full = z.litres / z.tank, litres = Math.min(57, z.cap - z.today, Math.max(0, 0.9 - full) * z.tank);
-      // Without a sensor kit it can't see the tank: 24 L, at the owner's request or else every 12 hours at the earliest, after the others.
+      // Without a sensor kit it can't see the tank: 24 L, every 12 hours at the earliest, and always after the zones that it can see.
       // At least 12 L, and at most 6 L more than the zone may have in a day.
       if (!z.link) {
         if (z.today + 12 > z.cap + 6) continue;
-        if (asked === i || (!best && t - z.fed >= 12 * 3600)) best = { i, full: asked === i ? -1 : 1, litres: Math.min(24, z.cap - z.today + 6) };
-        if (asked === i) break;
+        if (!best && t - z.fed >= 12 * 3600) best = { i, full: 1, litres: Math.min(24, z.cap - z.today + 6) };
         continue;
       }
       if (full < 0.7 && litres >= 12 && (!best || full < best.full)) best = { i, full, litres };
     }
-    asked = -1;
     if (!best) return false;
     zone = best.i;
     final = best.litres;
@@ -264,7 +261,7 @@ export function createNdm3({ seconds = 0, unlinked = [], locked = false, random 
       return { ok: true };
     }
     if (z.link || state !== 'IDLE') return refuse('request not allowed');
-    asked = zones.indexOf(z);
+    z.fed = t - 13 * 3600; // like the machine: its turn has come, but it does not jump the queue
     return { ok: true };
   }
 

@@ -57,7 +57,7 @@ function of(project) {
     }
     a = {
       project: project.id, enabled: null, offReason: null, stop: false, previewed: null, setPrint: '', revision: 0, broken: false, ...saved,
-      clock: wallClock(saved.doc.timeZone), last: performance.now(), outputs: {}, faults: {}, asked: {}, acked: {}, gaveUp: {}, told: {}, savedAt: 0, rows: 0, unsaved: false,
+      clock: wallClock(saved.doc.timeZone), last: performance.now(), outputs: {}, faults: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, told: {}, savedAt: 0, rows: 0, unsaved: false,
     };
     loaded.set(project.id, a);
     if (project.sim?.enabled) toRest(project, a); // in case the hub stopped in the middle of a switch
@@ -168,8 +168,9 @@ function targetsOf(project, doc) {
 }
 
 /**
- * A valve that confirmed it has closed may go on to report 2 %. That counts as closed, but not much more than
- * the first such report (`settled`), or a motor that starts again slowly would be missed. Never during a stop.
+ * A valve that confirmed it has closed may go on to report 2 %. That counts as closed if it does so again after
+ * a second "off", and not much more than that (`settled`), or a motor that starts again slowly would be missed.
+ * Never during a stop.
  */
 function settledAt(a, c, v) {
   const x = a.acked[c.key];
@@ -380,6 +381,7 @@ const guard = {
     const a = of(project);
     delete a.acked[c.key];
     if (actor === 'automation') return noteSent(a.state, c.key, value);
+    delete a.near[c.key];
     delete a.gaveUp[c.key];
     // Count up to this moment and again from it, so that short pulses between two rounds count too.
     const count = isActive(a);
@@ -432,7 +434,23 @@ const guard = {
       const v = values[c.key];
       if (c.kind !== 'actuator' || v === undefined) continue;
       const safe = safeOf(a.doc, c), x = a.acked[c.key];
-      if (x?.safe && x.settled === undefined && c.type !== 'boolean' && Math.abs(v - x.value) <= (c.max - c.min) / 20) x.settled = v;
+      if (x?.safe && x.settled === undefined && x.value === safe && c.type !== 'boolean') {
+        const range = c.max - c.min, before = a.near[c.key];
+        if (same(c, v, safe)) {
+          x.settled = v;
+          delete a.near[c.key];
+        } else if (before !== undefined && Math.abs(v - before) <= range / 100) x.settled = v;
+        else if (Math.abs(v - safe) <= range / 20) {
+          // Did it stop there, or did somebody start it again? A second "off" tells them apart.
+          a.near[c.key] = v;
+          if (before !== undefined) x.settled = x.value; // asked twice already: it counts as running
+          else try {
+            queueCommand(project, c.key, safe, 'automation');
+          } catch (e) {
+            warn(c.key, e);
+          }
+        } else delete a.near[c.key]; // it runs, so what it did before says nothing about the next time
+      }
       if (same(c, v, safe) || settledAt(a, c, v)) stopped(a, nameOf(c.key, node));
       else runs(a, c.key, node);
     }
@@ -466,7 +484,7 @@ const guard = {
         endLater(a.state, c.key); // from here on the design counts again, and nobody has set this output since
       }
     }
-    Object.assign(a, { asked: {}, acked: {}, gaveUp: {}, told: {}, outputs: {}, faults: {}, last: performance.now() });
+    Object.assign(a, { asked: {}, acked: {}, near: {}, gaveUp: {}, told: {}, outputs: {}, faults: {}, last: performance.now() });
     look(project, a); // a limit that was used up holds from the first command on
     try {
       if (!a.broken) save(a);
@@ -510,7 +528,6 @@ const guard = {
     }
     return out;
   },
-  safeOf: (project, c) => safeOf(of(project).doc, c),
   stopped: (project) => of(project).stop,
 };
 setOutputGuard(guard);

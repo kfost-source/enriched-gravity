@@ -443,8 +443,8 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
   public HTTPS address), OpenAI's Secure MCP Tunnel, Claude Code itself, always-on agents such as OpenAI's Dots or
   Claude Duet, and in-app brainstorming against the live APIs.
 - Hardware cost ranges and parts lists are rough guides, not quotes.
-- Schedules, rules and limits run on the hub, so they stop when it does; the controller then puts
-  every output in its safe state. Do not let plants depend on them alone. The controller will enforce the limits by itself later.
+- Schedules and rules run on the hub, so they stop when it does; the controller then puts every output in its
+  safe state. Do not let anything important depend on them alone. `eg_node.py` keeps the limits also without the hub.
 - This software is not a safety system. Design the hardware to fail safe on its own.
 
 ## Roadmap
