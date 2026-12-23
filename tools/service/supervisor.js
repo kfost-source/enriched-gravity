@@ -346,7 +346,7 @@ class Hub {
 
   async stop() {
     if (!this.ended && this.proc.connected) this.proc.disconnect(); // preload.js then ends it cleanly, on Windows too
-    await Promise.race([this.gone, sleep(8000)]);
+    await Promise.race([this.gone, sleep(12_000)]); // longer than preload.js allows, and shorter than TimeoutStopSec in linux.js
     if (!this.ended) this.proc.kill('SIGKILL');
     await this.gone;
   }

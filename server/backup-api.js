@@ -14,7 +14,7 @@ import * as S from './security.js';
 import { lived } from './lived.js';
 import { HttpError } from './security.js';
 import { passphraseProblem } from './backup-file.js';
-import { backupName, cancelRestore, idTime, newId, readyRestore, removeLeftovers } from './backup.js';
+import { backupName, cancelRestore, idTime, mayBeReady, newId, readyRestore, removeLeftovers } from './backup.js';
 
 const DIR = path.join(cfg.dataDir, 'backups');
 const PIECE = 2 * 1024 * 1024; // of an upload
@@ -33,11 +33,25 @@ const newTag = () => `hub-${crypto.randomBytes(6).toString('hex')}`;
 
 let job = null; // the one that is running, or the last one: { kind, running, id?, error? }
 let upload = null; // { file, size, timer }
-let expires = readyRestore(cfg.dataDir) ? lived() + RESTORE_WAITS : Infinity; // when a prepared restore is forgotten
+let expires = mayBeReady(cfg.dataDir) ? lived() + RESTORE_WAITS : Infinity; // when a prepared restore is forgotten
 setInterval(() => {
   if (lived() < expires || job?.running) return;
-  cancelRestore(cfg.dataDir).then(() => (expires = Infinity), () => {}); // in use: try again
+  forget().catch(() => {}); // in use: try again
 }, 5000).unref();
+let forgetting = 0;
+async function forget() {
+  const until = expires;
+  forgetting++;
+  expires = Infinity; // first, because the next restore may be ready before this one is gone
+  try {
+    await cancelRestore(cfg.dataDir);
+  } catch (e) {
+    if (expires === Infinity) expires = until;
+    throw e;
+  } finally {
+    forgetting--;
+  }
+}
 
 let stopWork = async () => {};
 /** The hub is stopping: end what is running and leave no unencrypted copy behind. */
@@ -208,6 +222,7 @@ export function registerBackups(route) {
       file = upload.file;
       upload.timer.refresh();
     }
+    if (forgetting) throw new HttpError(409, 'busy', 'The restore before this one is still being removed. Try again in a moment.'); // or it could take the new one with it
     start('restore', { file, passphrase: pass, device: ctx.device.id, masterKey: masterKeyIsFixed ? masterKey : undefined }, ctx, ({ created }) => {
       dropUpload();
       expires = lived() + RESTORE_WAITS;
@@ -217,8 +232,7 @@ export function registerBackups(route) {
   });
   route('DELETE', '/api/restore', { auth: 'sudo', emptyOk: true }, async (ctx) => {
     if (job?.running && job.kind === 'restore') throw new HttpError(409, 'busy', 'A backup is being checked. Wait until it is done.');
-    await cancelRestore(cfg.dataDir);
-    expires = Infinity;
+    await forget();
     audit('owner', 'restore_cancelled', '', ctx.ip);
     return { ok: true };
   });
