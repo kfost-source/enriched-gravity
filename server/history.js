@@ -126,7 +126,7 @@ const round = (v) => Math.round(v * 1e4) / 1e4;
 
 /**
  * `days` calendar days up to and including today. In zones that are half an hour off, such as India,
- * the hour around midnight counts for the day it began in.
+ * the hour around midnight counts for the day it began in. `began` is the first hour of a day that has readings.
  */
 function daily(p, channel, days, zone, simulated) {
   const first = new Date(Date.parse(zone.date(now())) - (days - 1) * DAY).toISOString().slice(0, 10);
@@ -134,7 +134,7 @@ function daily(p, channel, days, zone, simulated) {
   for (const r of hours(p, channel, hourOf(now()) - (days + 1) * DAY, simulated)) {
     const date = zone.date(r.hour), d = byDate.get(date);
     if (date < first) continue;
-    if (!d) byDate.set(date, { date, hour: zone.noon(date), n: r.n, ms: r.ms, sum: r.avg * r.ms, min: r.min, max: r.max });
+    if (!d) byDate.set(date, { date, hour: zone.noon(date), began: r.hour, n: r.n, ms: r.ms, sum: r.avg * r.ms, min: r.min, max: r.max });
     else {
       d.n += r.n;
       d.ms += r.ms;
@@ -219,7 +219,8 @@ export function registerHistory(route) {
     const zone = zoneOf(ctx.query.get('tz'));
     const part = windowOf(ctx.query, 62 * DAY); // always in hours: a zoomed chart asks because days are too coarse
     const rows = part ? hours(p, channel, hourOf(part[0])).filter((r) => r.hour <= part[1]) : by === 'hour' ? hours(p, channel, hourOf(now()) - days * DAY) : daily(p, channel, days, zone);
-    return { channel, by: part ? 'hour' : by, source: sourceName(p), points: rows.map((r) => [r.hour, round(r.avg), r.min, r.max, r.ms]) };
+    const first = rows[0]?.began ?? rows[0]?.hour ?? null; // a day is placed at noon, its readings may begin earlier or later
+    return { channel, by: part ? 'hour' : by, source: sourceName(p), first, points: rows.map((r) => [r.hour, round(r.avg), r.min, r.max, r.ms]) };
   });
 
   route('GET', '/api/projects/:id/export', { auth: 'session' }, async (ctx) => {
