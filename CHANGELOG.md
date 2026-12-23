@@ -2,6 +2,12 @@
 
 The newest changes are at the top. Before you update, read [Updating](README.md#updating).
 
+## Not released yet
+
+### Better
+
+- **Settings** end with the version of the app and a link to what changed in it.
+
 ## 1.0.0
 
 The app grew from a simulated twin into a hub that can look after real systems: it has limits, an emergency stop,
