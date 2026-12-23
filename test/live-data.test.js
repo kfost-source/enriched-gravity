@@ -613,7 +613,7 @@ test('setting the clock of the hub changes nothing about which press came first'
   p.command(0);
   for (const jump of [-1_000, -3_600_000, 3_600_000]) {
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() + jump });
-    assert.throws(() => press(p, 70, 100), overtaken);
+    assert.throws(() => press(p, 70, 5_000), overtaken);
     p.skip(200);
     press(p, 70, 100);
     assert.deepEqual(p.sync(), [70]);
