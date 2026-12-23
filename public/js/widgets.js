@@ -34,13 +34,14 @@ function limitText(ch) {
  * @param ch       channel definition
  * @param command  (key, value) => Promise<{status}>  sends a command (actuators only)
  * @param onOpen   opens the full chart (number sensors only)
+ * @param saved    the value is a saved copy, so it is old however recent it looks
  */
-export function createWidget(ch, command, onOpen) {
+export function createWidget(ch, command, onOpen, saved = false) {
   const valueEl = h('span', '–'), unit = h('small', ch.type === 'boolean' ? '' : ch.unit);
   const state = h('div.state');
   const dot = h('span.dot', { role: 'img', 'aria-label': 'No reading yet', style: { color: 'var(--faint)' } });
   const card = h('div.card.flat.widget.stale', { 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label), dot));
-  let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, pendingUntil = 0;
+  let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, target = null, unsure = false, pendingUntil = 0;
 
   if (ch.kind === 'sensor') {
     if (ch.widget === 'gauge' && ch.type === 'number') {
@@ -57,13 +58,16 @@ export function createWidget(ch, command, onOpen) {
     }
   } else {
     const send = async (value) => {
+      unsure = false;
       state.textContent = 'Sending…';
       pendingUntil = Date.now() + 4000;
       try {
         const r = await command(ch.key, value);
         state.textContent = r.status === 'acked' ? 'Applied' : 'Sent, waiting for the controller…';
       } catch (e) {
-        state.textContent = `Not sent: ${e.message}`;
+        // Without an answer nobody can tell, so do not claim either.
+        state.textContent = e.code === 'offline' ? 'No answer from the hub. This may or may not have been applied.' : `Not sent: ${e.message}`;
+        unsure = e.code === 'offline';
         putBack();
       }
     };
@@ -73,7 +77,7 @@ export function createWidget(ch, command, onOpen) {
     } else {
       const range = h('input.range.plain', { type: 'range', min: ch.min, max: ch.max, step: ch.step, 'aria-label': ch.label });
       apply = h('button.btn.sm.primary', { type: 'button', disabled: true, on: { click: busy(async () => { apply.disabled = true; target.textContent = ''; await send(Number(range.value)); }) } }, 'Apply');
-      const target = h('span.num.small.muted');
+      target = h('span.num.small.muted');
       range.addEventListener('input', () => { target.textContent = `Set to ${withUnit(ch, Number(range.value))}`; apply.disabled = false; pendingUntil = Date.now() + 15000; });
       control = range;
       card.append(h('div.val', valueEl, unit), range, h('div.row.between.wrap', target, apply));
@@ -103,8 +107,8 @@ export function createWidget(ch, command, onOpen) {
   }
   /** Values that have stopped arriving are greyed out, and say how old they are. */
   function freshness(now) {
-    const old = !lastT || now - lastT > STALE_MS;
-    if (old && ch.kind === 'sensor') state.textContent = lastT ? `Last reading ${ago(lastT)}` : 'No reading yet';
+    const old = saved || !lastT || now - lastT > STALE_MS;
+    if (old && (saved || ch.kind === 'sensor')) state.textContent = lastT ? `Last reading ${ago(lastT)}` : 'No reading yet';
     if (old === stale) return;
     stale = old;
     card.classList.toggle('stale', old);
@@ -132,6 +136,17 @@ export function createWidget(ch, command, onOpen) {
       if (ch.kind !== 'actuator') return;
       state.textContent = text;
       if (failed) putBack();
+    },
+    /** While the hub is out of reach a control cannot be used, and a setting not yet applied is dropped. */
+    lock(on) {
+      if (!control || control.disabled === on) return;
+      control.disabled = on;
+      if (on && apply) {
+        apply.disabled = true;
+        target.textContent = '';
+      }
+      if (on) putBack();
+      if (!saved && !unsure) state.textContent = on ? 'Not connected to the hub' : '';
     },
     get time() { return lastT; },
   };

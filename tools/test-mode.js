@@ -67,9 +67,18 @@ const BAR_CSS = `.test-mode-bar { position: sticky; top: 0; z-index: 70; margin:
 @media (max-width: 860px) { .side { height: auto; } }
 `;
 
+const NO_WORKER = `self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil((async () => {
+  for (const k of await caches.keys()) if (k.startsWith('eg-app-')) await caches.delete(k);
+  await self.registration.unregister();
+  for (const c of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) await c.navigate(c.url).catch(() => {});
+})()));
+`;
+
 /** Put the notice into the page itself, so it shows whatever the app is doing. */
 function mark(html) {
   const out = html
+    .replace(/ data-shell="[^"]*"/, '') // without a version the page starts no offline worker
     .replace('</head>', '<link rel="stylesheet" href="/test-mode.css" /></head>')
     .replace('<body>', `<body>${BAR}`)
     .replace('<title>', '<title>[TEST] ');
@@ -83,6 +92,13 @@ const json = (res, status, message) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   res.end(JSON.stringify({ error: 'test_mode', message }));
 };
+
+const fetchJson = (hub, url, headers) => new Promise((resolve, reject) => {
+  http.get({ host: '127.0.0.1', port: hub.port, path: url.pathname + url.search, headers }, (r) => {
+    const parts = [];
+    r.on('data', (c) => parts.push(c)).on('error', reject).on('end', () => { try { resolve({ status: r.statusCode, data: JSON.parse(Buffer.concat(parts).toString('utf8')) }); } catch (e) { reject(e); } });
+  }).on('error', reject);
+});
 
 let ready = false;
 
@@ -100,6 +116,12 @@ async function relay(hub, req, res) {
     return json(res, 400, 'Bad request.');
   }
   if (!ready) return json(res, 503, 'Test mode is still starting. Reload in a moment.');
+  // No offline copy here. If a real hub used this address before, its worker would open the app
+  // without the notice, so it is told to remove itself.
+  if (url.pathname === '/sw.js') {
+    res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(NO_WORKER);
+  }
   if (url.pathname === '/test-mode.css') {
     res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     return res.end(BAR_CSS);
@@ -124,6 +146,20 @@ async function relay(hub, req, res) {
   const { cookie, connection, 'transfer-encoding': _te, 'content-length': _cl, ...headers } = req.headers;
   headers.cookie = hub.cookieHeader;
   if (size) headers['content-length'] = String(size);
+  // A page left open since a real hub used this address knows another sign-in. Told that it has ended,
+  // it starts again, and then gets the page with the notice.
+  const csrf = req.headers['x-eg-csrf'];
+  if (req.method === 'GET' && csrf && csrf !== hub.csrf && url.pathname.startsWith('/api/') && url.pathname !== '/api/state') {
+    res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(JSON.stringify({ error: 'unauthenticated' }));
+  }
+  // A page saved from a real hub at this address compares versions before it draws anything. This is
+  // never its version, so it fetches the app again and gets the page with the notice.
+  if (url.pathname === '/api/state' && req.method === 'GET') {
+    const r = await fetchJson(hub, url, headers);
+    res.writeHead(r.status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(JSON.stringify({ ...r.data, shell: 'test-mode' }));
+  }
   // Anything that could be a page is fetched whole and uncompressed, so the notice can be added.
   if (!/^\/(api|js|css)\//.test(url.pathname)) {
     delete headers['if-none-match'];
