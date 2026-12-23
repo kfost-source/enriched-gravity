@@ -504,6 +504,9 @@ export function nodeView(n) {
   return { id: n.id, name: n.name, created: n.created, lastSeen: n.lastSeen || null, online: online(n), channels: n.channels || [], refusedLimits: n.refusedLimits ?? null };
 }
 
+/** What an open page has to notice at once. Sent when its live stream begins, because it may have missed the message about a change. */
+const facts = (p) => [p.revision, p.updated, safeValues(p), safeUnknown(p), col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView).map((n) => [n.id, n.name, n.online, n.refusedLimits])];
+
 /** What a controller may name as the reason why it cannot keep the limits. */
 const REFUSED_LIMITS = new Set(['too_large', 'not_understood']);
 
@@ -522,7 +525,7 @@ export function registerTelemetry(route) {
     const { res } = ctx;
     ctx.streaming = true;
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ clock: hubClock(), sim: !!p.sim?.enabled, values: latest(p.id) })}\n\n`);
+    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ clock: hubClock(), sim: !!p.sim?.enabled, facts: facts(p), values: latest(p.id) })}\n\n`);
     const set = streams.get(p.id) || streams.set(p.id, new Set()).get(p.id);
     set.add(res);
     // An event, not a comment, so that the page notices when a connection has silently died.
@@ -569,6 +572,7 @@ export function registerTelemetry(route) {
     if (!n) throw new HttpError(404, 'not_found');
     transaction(() => {
       col.nodes.del(n.id);
+      if (n.lastSeen && col.projects.get(n.projectId)) col.projects.update(n.projectId, { hadController: true }); // what "off" means still holds for its hardware
       audit('owner', 'node_removed', `"${n.name}"`, ctx.ip);
     });
     broadcast(n.projectId, 'nodes', {});

@@ -77,7 +77,7 @@ export function alertsView(main, refresh) {
     sig = next;
     const held = document.activeElement?.closest?.('.alert'), label = document.activeElement?.textContent;
     const active = open.filter((a) => !isSnoozed(a)).sort((a, b) => a.simulated - b.simulated || !!a.acked - !!b.acked || b.id - a.id), quiet = open.filter(isSnoozed);
-    clear(now).append(...(active.length ? active.map(card) : [h('div.card', blank({ ic: 'check', title: quiet.length ? 'Everything open is snoozed' : 'No alert is open' }))]));
+    clear(now).append(...(active.length ? [h('h2.sr-only', 'Open'), ...active.map(card)] : [h('div.card', blank({ ic: 'check', title: quiet.length ? 'Everything open is snoozed' : 'No alert is open' }))]));
     clear(later).append(...(quiet.length ? [h('h2.mt-lg', 'Snoozed'), ...quiet.map(card)] : []));
     if (held) {
       const again = main.querySelector(`.alert[data-id="${held.dataset.id}"]`);

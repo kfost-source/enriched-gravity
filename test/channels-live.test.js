@@ -175,6 +175,26 @@ test('a lower range keeps "off" where it is', async (t) => {
   assert.equal(JSON.parse((await sync({ motor: 20 }, { limits: 0 })).limits.set).limits.motor.safe, 20);
 });
 
+test('"off" is still known after an output was removed by hand, and after its controller was deleted', async (t) => {
+  const { owner, base, node, add, edit, remove, sync } = await setUp(t);
+  const pump = { key: 'pump', label: 'Pump', kind: 'actuator', type: 'boolean' };
+  await add({ ...motor, min: 20 });
+  await add(pump);
+  await sync({ motor: 20, pump: 0 });
+  assert.equal(await remove('motor'), 200);
+  const design = async (min) => { const r = await owner.call('PUT', `${base}/design`, { channels: [{ ...motor, min }, pump] }); return r.data.error ?? r.status; };
+  assert.equal(await design(30), 'off_would_move');
+  assert.equal(await design(0), 200);
+  const safe = async () => (await owner.call('GET', `${base}/automation`)).data.outputs.motor.safe;
+  assert.equal(await safe(), 20);
+  await sync({ motor: 20, pump: 0 });
+  await owner.stepUp();
+  assert.equal((await owner.call('DELETE', `/api/nodes/${node.id}`)).status, 200);
+  assert.equal(await edit('motor', { min: 30 }), 'off_would_move');
+  assert.equal(await edit('motor', { min: 10 }), 200);
+  assert.equal(await safe(), 20);
+});
+
 test('in Simulation, a report from before the last "on" took effect does not confirm "off"', async (t) => {
   const { owner, base, add, remove, command, sync } = await setUp(t);
   await add(motor);

@@ -313,6 +313,17 @@ class OnABoard(unittest.TestCase):
         rig.wait(30)
         self.assertFalse(rig.on())
 
+    def test_a_new_safe_value_in_the_hub_moves_nothing_here(self):
+        for limits in ({}, {"maxOnSec": 60}):
+            with self.subTest(limits):
+                def motor(revision, low):
+                    return hub_set({"motor": dict(limits, safe=low)}, revision, channels=[{"key": "motor", "kind": "actuator", "type": "number", "min": low, "max": 100}])
+                rules = eg_limits.Rules(motor(1, 0), None, {"motor": 0}, {"motor": 0})
+                rules.sent("motor", 0)
+                rules = eg_limits.Rules(motor(2, 10), rules, {"motor": 0}, {"motor": 0})
+                due = [rules.step(1000, "2026-03-10", {"motor": (0, 0)}) for _ in range(400)]
+                self.assertEqual((rules.safe, [d for d in due if d]), ({"motor": 0}, []))
+
     def test_a_first_set_also_limits_what_runs_already(self):
         rig = LimitsRig(self.path, PUMP)
         rig.cycle(("pump_on", 1))

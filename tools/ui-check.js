@@ -7,18 +7,19 @@
 //   npm run check:ui -- --shots <folder>  also saves a picture of each screen
 //   npm run check:ui -- --failed <folder> saves a picture of the screen when a check fails
 //   npm run check:ui -- --axe <file>      also runs the accessibility checker axe-core, see test/axe
-// A new screen only has to be added to SCREENS: every check of all screens then includes it.
+// A new screen only has to be added in furnish(): every check of all screens then includes it.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { Hub } from './lib/hub.js';
-import { Firefox, lastUsed } from './lib/firefox.js';
+import { Firefox, asked, lastUsed } from './lib/firefox.js';
 import { accessChecks } from './lib/access-check.js';
 import { offlineChecks } from './lib/offline-check.js';
 import { alertChecks } from './lib/alerts-check.js';
 import { fullChartChecks } from './lib/chart-check.js';
 import { wordsChecks } from './lib/words-check.js';
+import { lateChecks } from './lib/late-check.js';
 import { twinChecks } from './lib/twin-check.js';
 
 const { values: opt } = parseArgs({ options: { shots: { type: 'string' }, failed: { type: 'string' }, axe: { type: 'string' } } });
@@ -31,7 +32,7 @@ const picture = (name, context) => opt.failed && fx && Promise.race([fx.pictures
   .catch((e) => console.log(`      No picture: ${e.message}`));
 const LIMIT_MS = 150_000; // the slowest check waits up to two minutes for the app to recover
 async function check(name, fn) {
-  const used = new Set();
+  const used = new Set(), from = Date.now();
   let timer;
   try {
     await Promise.race([lastUsed.run(used, fn), new Promise((_, no) => { timer = setTimeout(() => no(new Error('No end after 150 seconds.')), LIMIT_MS); })]);
@@ -39,18 +40,53 @@ async function check(name, fn) {
   } catch (e) {
     failed++;
     console.log(`FAIL  ${name}\n      ${says(e).split('\n').slice(0, 6).join('\n      ')}`);
+    const refused = asked.filter((x) => x.status === 429 && x.at >= from).map((x) => x.url);
+    if (refused.length) console.log(`      Meanwhile a test hub refused ${refused.length} requests with 429, too many: ${[...new Set(refused)].slice(0, 3).join(', ')}`);
     if (used.size) await picture(name, [...used].at(-1));
   } finally {
     clearTimeout(timer);
   }
 }
 
+/** An owner and projects for a started hub, and every screen with them: its name, its address and what it shows when it is ready. */
+async function furnish(hub) {
+  await hub.claim();
+  const rack = await hub.project('Pump station', { description: 'Two basins, a pump and its sensors.' });
+  const machine = await hub.project('Nutrient Dosing Machine', { start: 'ndm-v3' });
+  hub.fillHistory(rack, { minutes: 24 * 60, everySec: 60 });
+  const P = `#/p/${rack.id}`;
+  const screens = [
+    ['overview', '#/', '.pcard:not(.add)'], ['twin', P, '.twin-label.placed'], ['dashboard', `${P}/dashboard`, '.widget:not(.stale) .sparkline .line[d]'],
+    ['history', `${P}/history`, '.chart .line[d]'],
+    ['automation', `${P}/automation`, 'main section.card h2 + .chip'], ['guide', `${P}/guide`, '.step'], ['plants', `${P}/plants`, '.btn.primary'], ['hardware', `${P}/hardware`, '.split'], ['project-ai', `${P}/ai`, 'textarea'], ['settings', `${P}/settings`, '.form-grid'],
+    ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['online', '#/online', '.split'], ['security', '#/security', '.table'], ['alerts', '#/alerts', '.alert, .blank'], ['app-settings', '#/settings', '.appearance'],
+    ['machine', `#/p/${machine.id}/dashboard`, 'svg.mimic'], ['machine-twin', `#/p/${machine.id}`, '.twin-label.placed'],
+  ];
+
+  // Live hardware, played by a pretend controller that reports only when told to.
+  const live = await hub.project('Workshop air', { description: 'On live hardware.' });
+  const report = await hub.controller(live);
+  const written = await hub.project('Water tank', { description: 'For trying the forms.' });
+  await hub.call('PATCH', `/api/projects/${written.id}`, { sim: false });
+  return { hub, rack, machine, live, report, written, screens };
+}
+const furnished = async () => {
+  const hub = await Hub.create();
+  try {
+    await hub.start();
+    return await furnish(hub);
+  } catch (e) {
+    await hub.destroy();
+    throw e;
+  }
+};
+
 const hub = await Hub.create();
 let fx;
 try {
   await hub.start();
   const gateOrigin = hub.origin;
-  fx = await Firefox.launch();
+  fx = await Firefox.launch({}, { watch: true });
   console.log(fx.version);
 
   // Signed out first: the setup screen.
@@ -65,25 +101,8 @@ try {
     });
   }
 
-  await hub.claim();
-  const rack = await hub.project('Pump station', { description: 'Two basins, a pump and its sensors.' });
-  const machine = await hub.project('Nutrient Dosing Machine', { start: 'ndm-v3' });
-  hub.fillHistory(rack, { minutes: 24 * 60, everySec: 60 });
-  const P = `#/p/${rack.id}`;
-  const SCREENS = [
-    ['overview', '#/', '.pcard:not(.add)'], ['twin', P, '.twin-label.placed'], ['dashboard', `${P}/dashboard`, '.widget:not(.stale) .sparkline .line[d]'],
-    ['history', `${P}/history`, '.chart .line[d]'],
-    ['automation', `${P}/automation`, 'main section.card h2 + .chip'], ['guide', `${P}/guide`, '.step'], ['plants', `${P}/plants`, '.btn.primary'], ['hardware', `${P}/hardware`, '.split'], ['project-ai', `${P}/ai`, 'textarea'], ['settings', `${P}/settings`, '.form-grid'],
-    ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['online', '#/online', '.split'], ['security', '#/security', '.table'], ['alerts', '#/alerts', '.alert, .blank'], ['app-settings', '#/settings', '.appearance'],
-    ['machine', `#/p/${machine.id}/dashboard`, 'svg.mimic'], ['machine-twin', `#/p/${machine.id}`, '.twin-label.placed'],
-  ];
-
-  // Live hardware, played by a pretend controller that reports only when told to.
-  const live = await hub.project('Workshop air', { description: 'On live hardware.' });
-  const report = await hub.controller(live);
-  const L = `#/p/${live.id}`;
-  const written = await hub.project('Water tank', { description: 'For trying the forms.' });
-  await hub.call('PATCH', `/api/projects/${written.id}`, { sim: false });
+  const { rack, machine, live, report, written, screens: SCREENS } = await furnish(hub);
+  const P = `#/p/${rack.id}`, L = `#/p/${live.id}`;
   const sensor = live.channelDefs.find((c) => c.kind === 'sensor' && c.type === 'number'), pump = live.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean');
   const near = (f) => Math.round(sensor.min + (sensor.max - sensor.min) * f);
   const shownNow = `parseFloat(document.querySelector('.widget[data-key="${sensor.key}"] .val').innerText)`;
@@ -288,10 +307,10 @@ try {
     await page.close();
   }))]);
 
-  await accessChecks({ fx, hub, screens: SCREENS, check, axe: opt.axe });
+  await accessChecks({ fx, furnished, check, axe: opt.axe });
 
   // Each has its own hub, and all spend most of their time waiting.
-  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots), wordsChecks(fx, check, opt.shots)]);
+  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots, opt.axe), wordsChecks(fx, check, opt.shots), lateChecks(fx, check)]);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);
@@ -456,6 +475,20 @@ try {
   });
   const errors = fx.events.filter((e) => e.params.level === 'error').map((e) => e.params.text);
   await check('no errors in the browser console', () => assert.deepEqual(errors.filter((t) => !/p_missing/.test(t)), []));
+
+  await check('no test hub is asked close to the 600 requests a minute that it allows', () => {
+    const last = {}, most = {}; // of the last minute, and the most in any minute, by hub
+    for (const { at, url } of asked) {
+      const { origin } = new URL(url), times = (last[origin] ??= []);
+      times.push(at);
+      while (times[0] <= at - 60_000) times.shift();
+      most[origin] = Math.max(most[origin] ?? 0, times.length);
+    }
+    const busiest = Math.max(...Object.values(most));
+    console.log(`      At most ${busiest} requests in a minute to one hub`);
+    assert.ok(busiest > 50, 'the requests are not counted');
+    assert.ok(busiest <= 500, `${busiest} in a minute: give some checks a hub of their own`);
+  });
 
   await check('losing the hub is explained, and it recovers by itself', async () => {
     await page.eval(`location.hash = '${P}/dashboard'`);

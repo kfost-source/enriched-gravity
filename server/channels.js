@@ -2,11 +2,11 @@
 // Sensors and outputs that the owner adds, changes or removes by hand, without an AI connection and
 // without JSON. Only a signed-in browser gets here. A design replaces the whole list of channels; this
 // changes one in the list as it is now, so two open pages or an AI at work cannot overwrite each other.
-import { col, db, audit, transaction } from './store.js';
+import { col, db, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateChannels } from './schema.js';
-import { checkDesign, followNewSettings, forgetFollow, keepOff, offAfter, programsWith, remembersOutput, whyNotOff } from './automation.js';
+import { checkDesign, forgetFollow, offWouldMove, programsWith, remembersOutput, saveDesign, whyNotOff } from './automation.js';
 import { restValue } from './limits.js';
 import { broadcast, commandWaits, forgetReading, restSimulated } from './telemetry.js';
 import { view } from './projects.js';
@@ -120,14 +120,11 @@ export function registerChannels(route) {
     const why = c.kind === 'actuator' && whyNotOff(p, c);
     if (why) refuse(409, 'output_not_off', why);
   };
-  const save = (p, channels, detail, ip, { follow = [], keep } = {}) => {
-    const write = () => {
+  const save = (p, channels, detail, ip) => {
+    saveDesign(p, checkDesign(p, channels, 'owner'), () => {
       col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
       audit('owner', 'design_updated', `${p.name}: ${detail}`, ip);
-      for (const key of follow) followNewSettings(p, key);
-    };
-    if (keep) keepOff(p, keep.key, keep.safe, write);
-    else transaction(write);
+    });
     broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
   };
   const named = (c) => `${c.kind === 'sensor' ? 'sensor' : 'output'} "${c.label}" (${c.key})`;
@@ -144,9 +141,9 @@ export function registerChannels(route) {
     const c = channels.find((x) => x.key === old.key);
     const range = c.kind === 'actuator' && ['min', 'max', 'step'].some((k) => c[k] !== old[k]);
     if (range) mustBeOff(p, old);
-    const off = range ? offAfter(p, old, c) : {};
-    if (off.why) refuse(409, 'off_would_move', off.why);
-    save(p, channels, `${named(c)} changed`, ctx.ip, { follow: checkDesign(p, channels, 'owner'), ...(off.keep !== undefined && { keep: { key: c.key, safe: off.keep } }) });
+    const moves = range && offWouldMove(p, old, c);
+    if (moves) refuse(409, 'off_would_move', moves);
+    save(p, channels, `${named(c)} changed`, ctx.ip);
     if (range && p.sim?.enabled) restSimulated(p, c);
     return { project: view(p) };
   });
@@ -159,7 +156,6 @@ export function registerChannels(route) {
     const from = p.channels.filter((c) => SOURCES.some((f) => c.sim?.[f] === old.key)).map((c) => c.label);
     if (from.length) refuse(409, 'channel_used', `In Simulation, these are worked out from ${old.label}: ${from.join(', ')}. Remove them first, or ask your AI to change them.`);
     const channels = p.channels.filter((c) => c !== old);
-    checkDesign(p, channels, 'owner');
     save(p, channels, `${named(old)} removed`, ctx.ip);
     forgetFollow(p, old.key);
     forgetReading(p.id, old.key);
@@ -178,13 +174,7 @@ export function registerChannels(route) {
     // Its readings, its running time and an "off" that still waits belong to the one from before.
     if (known.get({ p: p.id, k: c.key }).n || remembersOutput(p, c.key) || commandWaits(p.id, c.key)) refuse(409, 'key_used', `The key "${c.key}" belonged to an earlier sensor or output, and its history is kept. Choose another one.`);
     const channels = [...p.channels, c];
-    checkDesign(p, channels, 'owner');
-    transaction(() => {
-      col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
-      audit('owner', 'design_updated', `${p.name}: ${c.kind === 'sensor' ? 'sensor' : 'output'} "${c.label}" (${c.key}) added`, ctx.ip);
-    });
-    // The simulator goes on as it is, and gives the new one its first value by itself.
-    broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
+    save(p, channels, `${named(c)} added`, ctx.ip); // the simulator goes on as it is, and gives the new one its first value by itself
     return { project: view(p), key: c.key };
   });
 }
