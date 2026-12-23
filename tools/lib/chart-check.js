@@ -11,7 +11,7 @@ const HOUR = 3_600_000, DAY = 24 * HOUR;
 
 /** A made-up rack with 30 days of pH, a year of hours, two batches and a grow log. */
 async function chartProject(hub) {
-  const p = await hub.project('Demo chart rack', 3, 'Made-up example for the charts.');
+  const p = await hub.project('Grow rack', 3, 'Leafy greens and herbs.');
   const ph = p.channelDefs.find((c) => /^ph$/i.test(c.unit));
   const base = `/api/projects/${p.id}`, now = Date.now(), at = (days) => Math.round(now - days * DAY);
   const start = async (plant, name, from, stage, since) => {
@@ -19,9 +19,9 @@ async function chartProject(hub) {
     return stage ? (await hub.call('PATCH', `${base}/batches/${batch.id}`, { stage: batch.stages[stage].id, stageStarted: at(since) })).batch : batch;
   };
   const { catalog } = await hub.call('GET', `${base}/batches`);
-  const basil = await start(catalog.find((x) => /basil/i.test(x.name)).id, 'Demo basil', 26, 1, 6);
-  const lettuce = await start(catalog.find((x) => /lettuce/i.test(x.name)).id, 'Demo lettuce', 20, 1, 3);
-  for (const [days, e] of [[24, { kind: 'feeding', batch: basil.id, product: 'Demo grow A + B', amount: 40, amount_unit: 'ml' }], [15, { kind: 'water_change', batch: null, volume_l: 60, ph: 6 }], [9, { kind: 'reading', batch: basil.id, ph: 6.1, ec: 1.4 }], [2, { kind: 'feeding', batch: lettuce.id, product: 'Demo grow A + B', amount: 25, amount_unit: 'ml', note: 'Half strength' }], [1.98, { kind: 'note', batch: lettuce.id, note: 'New leaves look good' }]]) await hub.call('POST', `${base}/log`, { ts: at(days), ...e });
+  const basil = await start(catalog.find((x) => /basil/i.test(x.name)).id, 'Basil', 26, 1, 6);
+  const lettuce = await start(catalog.find((x) => /lettuce/i.test(x.name)).id, 'Lettuce', 20, 1, 3);
+  for (const [days, e] of [[24, { kind: 'feeding', batch: basil.id, product: 'Grow A + B', amount: 40, amount_unit: 'ml' }], [15, { kind: 'water_change', batch: null, volume_l: 60, ph: 6 }], [9, { kind: 'reading', batch: basil.id, ph: 6.1, ec: 1.4 }], [2, { kind: 'feeding', batch: lettuce.id, product: 'Grow A + B', amount: 25, amount_unit: 'ml', note: 'Half strength' }], [1.98, { kind: 'note', batch: lettuce.id, note: 'New leaves look good' }]]) await hub.call('POST', `${base}/log`, { ts: at(days), ...e });
   const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
   const add = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
   const hour = db.prepare('INSERT OR REPLACE INTO hourly (project, channel, simulated, hour, n, ms, avg, min, max) VALUES (?, ?, 1, ?, 60, 3600000, ?, ?, ?)');
@@ -92,18 +92,45 @@ async function checks(hub, fx, check, shots) {
     assert.equal(all.at(-1)[2], '2', 'the two entries of the same hour share one mark');
     await page.hover(...all.at(-1).slice(0, 2));
     await wait(100);
-    assert.match(await page.eval(`${C}.querySelector('.tip').innerText`), /Feeding[\s\S]*Demo grow A \+ B · 25 ml · Half strength · Demo lettuce[\s\S]*Note[\s\S]*New leaves/);
+    assert.match(await page.eval(`${C}.querySelector('.tip').innerText`), /Feeding[\s\S]*Grow A \+ B · 25 ml · Half strength · Lettuce[\s\S]*Note[\s\S]*New leaves/);
     if (shots) await page.screenshot(path.join(shots, 'chart-30-days.png'));
     await page.eval(`(document.querySelectorAll('.modal details.data')[1].open = true, 1)`);
     await page.until(`document.querySelectorAll('.modal details.data')[1].querySelectorAll('tbody tr').length >= 7`);
     await page.eval(`(document.querySelectorAll('.modal details.data')[1].open = false, 1)`);
   });
+  await check('chart: with very many log entries the older ones appear when zoomed in, and stay out of the full view', async () => {
+    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+    const add = db.prepare("INSERT INTO grow_log (project, batch, ts, kind, product, note) VALUES (?, NULL, ?, 'note', '', 'many')"), now = Date.now();
+    db.exec('BEGIN');
+    for (let i = 0; i < 520; i++) add.run(p.id, now - 3 * DAY - i * 60_000);
+    db.exec('COMMIT');
+    const count = async () => { const t = await page.eval(`document.querySelectorAll('.modal details.data')[1].querySelector('summary').textContent`); return Number(/\((\d+)\)/.exec(t)[1]); };
+    const more = () => page.eval(`/newest 500/.test(document.querySelector('.chart-key').innerText)`);
+    await page.click('.modal .seg button:nth-child(4)');
+    await page.click('.modal .seg button:nth-child(5)');
+    await page.until(`/newest 500/.test(document.querySelector('.chart-key').innerText)`);
+    await settled();
+    assert.equal(await count(), 500);
+    await tool('Zoom in');
+    await tool('Earlier');
+    await tool('Earlier');
+    await settled();
+    assert.ok(await count() >= 2 && await count() < 10, `${await count()} entries in the oldest weeks`);
+    assert.equal(await more(), false);
+    await full();
+    assert.deepEqual([await count(), await more()], [500, true]);
+    db.exec("DELETE FROM grow_log WHERE note = 'many'");
+    db.close();
+    await page.click('.modal .seg button:nth-child(4)');
+    await page.click('.modal .seg button:nth-child(5)');
+    await settled();
+  });
   await check('chart: buttons zoom in and move, finer readings arrive, and one step goes back', async () => {
-    const before = await lineOf();
+    const before = await lineOf(), asked = () => page.eval(`performance.getEntriesByType('resource').filter((e) => /history\\?.*from=/.test(e.name)).length`), had = await asked();
     for (let i = 0; i < 4; i++) await tool('Zoom in');
     await settled();
     assert.match(await where(), /\d/);
-    const [long, near] = [await span(), await page.eval(`performance.getEntriesByType('resource').filter((e) => /history\\?.*from=/.test(e.name)).length`)];
+    const [long, near] = [await span(), (await asked()) - had];
     assert.ok(long > 40 && long < 48, `a 16th of 30 days is 45 hours, not ${long}`);
     assert.equal(near, 1, 'finer readings are asked for once, when the zoom has stopped');
     const there = await where();

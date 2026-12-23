@@ -148,7 +148,8 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   let minutes = start, load = 0, asked = 0, timer = 0, alive = true, focus = null, view = null, state = 'loading', filled = 0;
   let whole = null, part = null; // the readings of the whole period, and finer ones around the window
   let win = null; // the window while zoomed in, or null for the whole period
-  let extra = { marks: [], more: false, targets: [] }, batch = null, clusters = [], failed = false;
+  let extra = { marks: [], more: false, targets: [] }, newest = extra; // newest: what was found for the whole period
+  let batch = null, clusters = [], failed = false;
 
   const grid = s('g'), line = s('path', { class: 'line' }), area = s('path', { class: 'area' }), spread = s('path', { class: 'spread' });
   const band = s('rect', { class: 'band' }), edges = s('path', { class: 'band-edge' });
@@ -202,7 +203,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     clearTimeout(timer);
     state = 'loading';
     focus = win = part = view = null;
-    extra = { ...extra, marks: [], more: false };
+    extra = newest = { ...extra, marks: [], more: false };
     noFigures();
     whole = { series: new Series(minutes * MIN, Math.max(10_000, (minutes * MIN) / 600)), from: -Infinity, to: Infinity, finest: true };
     drawTools();
@@ -223,12 +224,13 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     }
   }
   /** Marks and targets are an extra: without them the chart still shows its readings. */
-  async function loadExtra(from, to) {
-    const mine = load;
+  async function loadExtra(from, to, part) {
+    const mine = load, window = asked;
     try {
       const { loadMarks } = await import('./plants/marks.js');
       const got = await loadMarks(projectId, ch, units, from, to);
-      if (!alive || mine !== load) return;
+      if (!alive || mine !== load || (part && window !== asked)) return;
+      if (!part) newest = got;
       extra = got;
       drawKey();
       redraw();
@@ -252,8 +254,13 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     drawTools(true);
     fillTable();
     fillLog();
+    if (newest.more && win) loadExtra(...win.map(Math.round), true);
+    else if (extra !== newest) {
+      extra = newest;
+      drawKey();
+      redraw();
+    }
     if (!win) return;
-    if (extra.more) loadExtra(...win.map(Math.round));
     if (enough(whole, win) || enough(part, win)) return;
     const half = (win[1] - win[0]) / 2;
     try {
