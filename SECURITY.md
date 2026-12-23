@@ -327,6 +327,7 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   are checked again on delivery: a lowered limit, or AI control switched off, cancels them.
   A browser can also send when a button was pressed, in hub time. The 30 seconds then count from
   the press, and one that arrives later is refused, so a slow network cannot act on it late.
+  A setting that still waits for an earlier one is dropped when the page loses its connection.
   Switching an output off is accepted however late it is, and nothing pressed earlier can undo it.
   It is sent again until the controller confirms it, and for the first 5 minutes no agent can replace it before that.
   After a restart of the hub in between, check the reading of the output: on a full disk, for example, it can get lost.

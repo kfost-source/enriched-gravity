@@ -99,7 +99,11 @@ export async function automationTab(body, getProject, values, onStopChange, pres
     return h('li.auto-out', h('div.grow', h('div.row.wrap', h('b', c.label), chip), h('div.small', why),
       h('div.small.faint', a.broken ? 'Limits unknown' : lines.length ? lines.join(' · ') : 'No limits', L ? ` · Ran ${duration(o.todayMs / 1000)} today` : '')),
     h('div.row.wrap', o.manualLeftMs !== null ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: back to automatic`, on: { click: () => run('automation/manual', { channel: c.key }, 'Automatic again') } }, 'Back to automatic')
-      : o.automatic ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: set by hand`, on: { click: () => manualDialog({ output: c, current: v, save: async (value, minutes) => take(await api.post(`${base}/automation/manual`, { channel: c.key, value, minutes, ...press() })) }) } }, 'By hand') : null,
+      : o.automatic ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: set by hand`, on: { click: () => manualDialog({ output: c, current: v, save: async (value, minutes) => {
+        const pressed = press();
+        if (pressed.pressed === undefined && value !== o.safe) throw new Error('Not sent: still connecting to the hub. Try again in a moment.');
+        take(await api.post(`${base}/automation/manual`, { channel: c.key, value, minutes, ...pressed }));
+      } }) } }, 'By hand') : null,
     a.broken ? null : h('button.btn.sm', { type: 'button', 'aria-label': `Limits for ${c.label}`, on: { click: () => limitsDialog({ output: c, limits: L, channels: channels(), save: (next) => { const limits = { ...a.doc.limits, [c.key]: next }; if (!next) delete limits[c.key]; return save({ limits }, 'Limits saved. They hold from now on.'); } }) } }, 'Limits')));
   }
 
