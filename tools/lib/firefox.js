@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Drives an installed Firefox (open source, MPL-2.0) through WebDriver BiDi, the W3C
 // browser-automation protocol, using only Node built-ins. Headless, with a temporary profile.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -32,6 +33,9 @@ const PREFS = {
   'privacy.reduceTimerPrecision': false, // millisecond timings are the point
   'webgl.force-enabled': true,
 };
+
+/** Run a check inside `lastUsed.run(new Set(), check)`: the last one in the set is the open window it used last. */
+export const lastUsed = new AsyncLocalStorage();
 
 export class Firefox {
   #id = 0;
@@ -72,6 +76,11 @@ export class Firefox {
       if (m.type === 'error') w?.reject(new Error(`${w.method}: ${m.error}: ${m.message}`));
       else w?.resolve(m.result);
     };
+    f.ws.onclose = () => {
+      f.gone = true;
+      for (const w of f.#waiting.values()) w.reject(new Error(`${w.method}: Firefox has ended.`));
+      f.#waiting.clear();
+    };
     const s = await f.send('session.new', { capabilities: {} });
     f.version = `${s.capabilities.browserName} ${s.capabilities.browserVersion}`;
     await f.send('session.subscribe', { events: ['log.entryAdded'] });
@@ -79,7 +88,12 @@ export class Firefox {
   }
 
   send(method, params = {}) {
-    const id = ++this.#id;
+    const id = ++this.#id, used = lastUsed.getStore(), context = params.context ?? params.target?.context;
+    if (used && context) {
+      used.delete(context);
+      if (method !== 'browsingContext.close') used.add(context);
+    }
+    if (this.gone) return Promise.reject(new Error(`${method}: Firefox has ended.`));
     return new Promise((resolve, reject) => {
       this.#waiting.set(id, { resolve, reject, method });
       this.ws.send(JSON.stringify({ id, method, params }));
@@ -102,8 +116,19 @@ export class Firefox {
     return page;
   }
 
+  /** Saves pictures of the given window, or of every one opened with `page()`. For finding out why something failed. */
+  async pictures(folder, name, context) {
+    fs.mkdirSync(folder, { recursive: true });
+    const all = context ? [context] : (await this.send('browsingContext.getTree', { maxDepth: 0 })).contexts.filter((c) => c.userContext !== 'default').map((c) => c.context);
+    for (const [i, c] of all.entries()) {
+      const file = `${name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').slice(0, 80)}${all.length > 1 ? `-${i + 1}` : ''}.png`;
+      // A window may be closed in the meantime. The others still count.
+      await new Page(this, c).screenshot(path.join(folder, file)).catch((e) => { if (context) throw e; });
+    }
+  }
+
   async close() {
-    await this.send('browser.close').catch(() => {});
+    this.send('browser.close').catch(() => {}); // may never be answered
     const done = await Promise.race([this.exited.then(() => true), new Promise((r) => setTimeout(() => r(false), 8000))]);
     if (!done) { this.proc.kill(); await this.exited; }
     fs.rmSync(this.profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 });

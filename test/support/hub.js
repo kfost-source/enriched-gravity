@@ -29,14 +29,19 @@ export const cleanEnv = (extra = {}) => ({
 export const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'eg-test-'));
 export const removeDir = (dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 
-export const freePort = () =>
-  new Promise((resolve, reject) => {
-    const s = net.createServer().on('error', reject);
-    s.listen(0, '127.0.0.1', () => {
-      const { port } = s.address();
-      s.close(() => resolve(port));
+/** Free now, and below the ports that the system hands out by itself: another program could get one of those
+ *  before the hub starts. */
+export async function freePort() {
+  for (let i = 0; i < 100; i++) {
+    const port = crypto.randomInt(11_000, 32_000); // not 10080, which fetch and browsers refuse
+    const free = await new Promise((resolve) => {
+      const s = net.createServer().on('error', () => resolve(false));
+      s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
     });
-  });
+    if (free) return port;
+  }
+  throw new Error('No free port found.');
+}
 
 function totp(secretB32, at) {
   let bits = '';
@@ -185,7 +190,7 @@ export class Hub {
   async claim() {
     const owner = new Browser(this);
     const setupToken = this.setupToken();
-    const begin = await owner.call('POST', '/api/setup/begin', { setupToken, username: 'grower', password: PASSWORD });
+    const begin = await owner.call('POST', '/api/setup/begin', { setupToken, username: 'operator', password: PASSWORD });
     this.secret = begin.data.totpSecret;
     const done = await owner.call('POST', '/api/setup/complete', { setupToken, code: totp(this.secret, this.now()), deviceName: 'First device' });
     if (done.status !== 200) throw new Error(`setup failed: ${done.text}`);
@@ -230,7 +235,7 @@ export class Browser {
     return data;
   }
   signIn(code, extra = {}) {
-    return this.call('POST', '/api/auth/login', { username: 'grower', password: PASSWORD, code, ...extra });
+    return this.call('POST', '/api/auth/login', { username: 'operator', password: PASSWORD, code, ...extra });
   }
   async stepUp() {
     return this.call('POST', '/api/auth/stepup', { code: await this.hub.code() });

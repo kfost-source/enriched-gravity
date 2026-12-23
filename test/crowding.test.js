@@ -18,7 +18,7 @@ function begin(hub, url, headers, body, first = 1) {
 
 test('strangers cannot lock the owner out, and cannot borrow the allowance of a trusted browser', async (t) => {
   const { hub, owner } = await Hub.claimed(t, { EG_TRUST_PROXY: '1' });
-  const guess = (b, i) => b.call('POST', '/api/auth/login', { username: 'grower', password: 'x', code: '000000' }, from(i));
+  const guess = (b, i) => b.call('POST', '/api/auth/login', { username: 'operator', password: 'x', code: '000000' }, from(i));
   const { data } = await owner.call('GET', '/api/security');
   const invented = [{}, { eg_d: data.devices[0].id }, { eg_d: 'x'.repeat(43) }, { eg_d: owner.jar.eg_d.slice(0, -1) }];
   const seen = [];
@@ -100,7 +100,7 @@ test('a revoked browser has no allowance of its own', async (t) => {
   assert.equal((await old.signIn(hub.recovery[0])).data.status, 'ok');
   const { data } = await owner.call('GET', '/api/security');
   await owner.call('POST', `/api/devices/${data.devices.find((d) => !d.current).id}/revoke`, {});
-  const guess = (b, i) => b.call('POST', '/api/auth/login', { username: 'grower', password: 'x', code: '000000' }, from(i));
+  const guess = (b, i) => b.call('POST', '/api/auth/login', { username: 'operator', password: 'x', code: '000000' }, from(i));
   for (let i = 0; i < 120; i++) await guess(new Browser(hub), i);
   assert.equal((await guess(old, 200)).status, 429);
 });

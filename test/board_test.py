@@ -109,14 +109,14 @@ class LinkTest(unittest.TestCase):
                 self.link(hub, lambda: clock[0]).sync({}, [])
 
     def test_only_https_with_a_checked_certificate(self):
-        for url in ("http://farm.example.org", "http://localhost.example.org:80", "ftp://x", "farm.example.org", ""):
+        for url in ("http://hub.example.org", "http://localhost.example.org:80", "ftp://x", "hub.example.org", ""):
             self.assertRaises(eg_board.LinkError, eg_board.Link, url, "n", KEY, b"ca", int)
-        self.assertRaises(eg_board.LinkError, eg_board.Link, "https://farm.example.org", "n", KEY, b"", int)
+        self.assertRaises(eg_board.LinkError, eg_board.Link, "https://hub.example.org", "n", KEY, b"", int)
         with mock.patch.object(ssl.SSLContext, "load_verify_locations") as trusted:
-            link = eg_board.Link("https://farm.example.org:8443/", "n", KEY, b"authority", int)
+            link = eg_board.Link("https://hub.example.org:8443/", "n", KEY, b"authority", int)
         trusted.assert_called_once_with(cadata=b"authority")
         self.assertEqual((link.tls.verify_mode, link.tls.check_hostname), (ssl.CERT_REQUIRED, True))
-        self.assertEqual((link.name, link.port, link.host), ("farm.example.org", 8443, "farm.example.org:8443"))
+        self.assertEqual((link.name, link.port, link.host), ("hub.example.org", 8443, "hub.example.org:8443"))
         wrapped = []
 
         class Tls:
@@ -128,7 +128,7 @@ class LinkTest(unittest.TestCase):
         fake = types.SimpleNamespace(settimeout=lambda s: None, connect=lambda a: None, close=lambda: None)
         with mock.patch.object(eg_board, "socket", types.SimpleNamespace(socket=lambda: fake, getaddrinfo=lambda *a: [(0, 0, 0, "", ("x", 1))], SOCK_STREAM=1)):
             self.assertRaises(eg_board.LinkError, link.sync, {}, [])
-        self.assertEqual(wrapped, ["farm.example.org"], "the name in the certificate is checked")
+        self.assertEqual(wrapped, ["hub.example.org"], "the name in the certificate is checked")
 
 
 class BoardRig(Rig):
@@ -284,6 +284,13 @@ class Loop(unittest.TestCase):
                 off_at = rig.now
         self.assertLessEqual(off_at, 123_000)
         self.assertTrue(rig.controller.is_safe)
+
+    def test_when_the_hub_does_not_know_what_is_safe_the_own_safe_value_counts(self):
+        rig = BoardRig(FAN)
+        rig.sync = lambda values, acks=(), limits=None, refused=None: {"serverTime": rig.now, "commands": [{"id": "x", "channel": "fan_on", "value": 0, "safe": True, "issued": rig.now}]}
+        rig.cycle()
+        self.assertTrue(rig.io.levels[18])
+        self.assertEqual(rig.controller.acks, ["x"])
 
     def test_a_repeated_command_cannot_undo_a_safe_state(self):
         rig = BoardRig(RELAY, FAN, PH)
@@ -612,7 +619,7 @@ class OnTheBoard(unittest.TestCase):
         self.addCleanup(shutil.rmtree, folder)
         shutil.copytree(os.path.join(HARDWARE, "drivers", "relay"), os.path.join(folder, "drivers", "relay"))
         files = {"devices.json": json.dumps({"interface": 1, "devices": [RELAY]}).encode(), "ca.der": b"authority",
-                 "node.env": b"# mine\nEG_URL=https://farm.example.org\r\nEG_NODE_ID=n_test\nEG_NODE_KEY='%s'\nWIFI_SSID=My farm\nWIFI_PASSWORD=a=b\n" % KEY.encode()}
+                 "node.env": b"# mine\nEG_URL=https://hub.example.org\r\nEG_NODE_ID=n_test\nEG_NODE_KEY='%s'\nWIFI_SSID=My shop\nWIFI_PASSWORD=a=b\n" % KEY.encode()}
         files.update(changes)
         for name, content in files.items():
             with open(os.path.join(folder, name), "wb") as fh:
@@ -644,7 +651,7 @@ class OnTheBoard(unittest.TestCase):
         self.assertEqual(self.machine.log[:2], [("watchdog", 8000), (17, "out", None, 0)], "the output is made safe at once, under the watchdog")
         self.assertEqual([v for _, v in seen], [{"pump_on": False}] * 2)
         link = seen[0][0]
-        self.assertEqual((link.name, link.node_id, link.key), ("farm.example.org", "n_test", KEY.encode()))
+        self.assertEqual((link.name, link.node_id, link.key), ("hub.example.org", "n_test", KEY.encode()))
         self.assertAlmostEqual(link.offset, (852_076_800 + 946_684_800) * 1000, delta=1000)
         self.assertGreater(self.machine.fed, 16)
         self.assertNotIn(KEY, log)
@@ -706,7 +713,7 @@ class OnTheBoard(unittest.TestCase):
         self.wlan.isconnected = lambda: False
         log, seen = self.run_main(self.folder(), rounds=20)  # 2 seconds each
         self.assertEqual(seen, [])
-        self.assertEqual(self.wlan.connect.call_args_list, [mock.call("My farm", "a=b")] * 2)
+        self.assertEqual(self.wlan.connect.call_args_list, [mock.call("My shop", "a=b")] * 2)
         self.assertNotIn("a=b", log)
 
 

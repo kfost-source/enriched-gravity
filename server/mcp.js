@@ -61,7 +61,7 @@ const TOOLS = [
     title: 'Replace channels',
     annotations: WRITE,
     scope: 'design',
-    description: 'Replace the project\'s channel list (sensors and actuators, with optional simulation models). Send the complete list. While the owner has AI control on, or the project uses live hardware, actuators cannot be added or removed, and their type, min and max cannot change. See get_design_guide.',
+    description: 'Replace the project\'s channel list (sensors and actuators, with optional simulation models). Send the complete list. While the owner has AI control on, or the project uses live hardware, actuators cannot be added or removed, and their name, type, unit, min, max, step and precision cannot change. See get_design_guide.',
     inputSchema: { type: 'object', properties: { project_id: pid, channels: { type: 'array', items: { type: 'object' } } }, required: ['project_id', 'channels'], additionalProperties: false },
     run: (a, who, ip) => applyDesign(project(a), { channels: a.channels }, who, ip),
   },

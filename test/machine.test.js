@@ -174,6 +174,16 @@ test('the packed 3D model is whole and matches the scene', () => {
     }
   }
   for (const [x, cm] of Object.entries(seen)) for (let z = -18; z < 18; z++) assert.ok(cm.has(z), `the handle at ${x} m has a gap at ${z} cm`);
+  // The stored directions fit the triangles, or the light would fall on the surfaces the wrong way.
+  const v8 = new Int8Array(vertices);
+  let area = 0, wrong = 0;
+  for (const p of Object.values(head.parts)) for (const [base, from, count] of p.ranges) for (let i = from; i < from + count; i += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => base + indices[i + k]), [A, B, C] = [a, b, c].map(at), u = B.map((x, k) => x - A[k]), w = C.map((x, k) => x - A[k]);
+    const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], size = Math.hypot(...n);
+    area += size;
+    if ([a, b, c].some((j) => n[0] * v8[j * 20 + 8] + n[1] * v8[j * 20 + 9] + n[2] * v8[j * 20 + 10] < 0.7 * 127 * size)) wrong += size;
+  }
+  assert.ok(wrong / area < 0.01, `${(100 * wrong / area).toFixed(2)} % of the surface faces another way than it says`);
   assert.match(head.notice, /Kurt Foster.*CERN-OHL-P-2\.0/);
   assert.throws(() => unpackModel(new ArrayBuffer(64)), /not a 3D model/);
 });

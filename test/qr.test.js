@@ -52,7 +52,7 @@ test('symbols are well formed', () => {
 });
 
 test('a real decoder (zbar, when installed) reads back exactly what was encoded', (t) => {
-  const texts = [link('abc'), link('farm.owner_01'), link('x'.repeat(40))];
+  const texts = [link('abc'), link('shop.owner_01'), link('x'.repeat(40))];
   for (let n = 1; n <= 640; n += 41) texts.push(crypto.randomBytes(n).toString('base64url').slice(0, n));
   const symbols = texts.map((text) => qrMatrix(text).modules.map((r) => r.map((v) => (v ? 1 : 0)).join('')));
   const py = `
