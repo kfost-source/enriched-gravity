@@ -201,6 +201,18 @@ test('a live view whose browser has stalled is cut off, and never written to aga
   assert.ok(slow.listenerCount('error') > 0, 'a broken connection is not a crash');
 });
 
+test('every live reading says which source it came from', () => {
+  const p = setup();
+  const view = watch(p.id, signIn());
+  p.source(false);
+  p.sync({ valve_open: 11 });
+  p.source(true);
+  p.command(10);
+  const seen = view.got.filter((x) => x.startsWith('event: telemetry')).map((x) => JSON.parse(x.split('data: ')[1])).map((d) => [d.sim, d.v.valve_open]);
+  assert.deepEqual(seen, [[false, 11], [true, 25], [true, 10]]);
+  view.end();
+});
+
 test('a browser that reconnects is told which source the project uses', () => {
   const p = setup();
   const hello = () => { const v = watch(p.id, signIn()); v.end(); return JSON.parse(v.got[0].split('data: ')[1]).sim; };

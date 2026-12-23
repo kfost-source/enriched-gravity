@@ -37,7 +37,7 @@ export function ingest(project, values) {
       L.saved[c.key] = t;
     }
   }
-  if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, v: out });
+  if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, sim: !!project.sim?.enabled, v: out });
   return Object.keys(out).length;
 }
 

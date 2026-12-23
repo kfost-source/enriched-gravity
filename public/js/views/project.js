@@ -57,6 +57,7 @@ export function projectView(main, id, firstTab, known) {
     if (!alive) return false;
     if (mine < got) return true; // a later answer is already on screen
     got = mine;
+    behind = false;
     const switched = project && next.sim !== project.sim;
     project = next;
     if (switched) {
@@ -73,6 +74,7 @@ export function projectView(main, id, firstTab, known) {
   };
   const reload = async (background) => { if (await fetchProject(background)) { drawHead(); sync(); } };
   const liveDot = h('span.dot'), liveText = h('span'), liveChip = h('span.chip', liveDot, liveText);
+  let behind = false; // the hub uses another data source than this page shows, and a refresh is on its way
   let linkLost = false, missed = false; // missed: something may have changed while the hub was out of reach
   function drawLive() {
     const fresh = !linkLost && hubNow() - lastData < FRESH_MS;
@@ -617,12 +619,18 @@ export function projectView(main, id, firstTab, known) {
       // Catch up on anything that changed while the connection was down.
       if (missed) load(true);
     });
-    on('telemetry', ({ t, v }) => {
+    on('telemetry', ({ t, sim, v }) => {
+      if (sim !== project.sim) {
+        // The first readings of a new source arrive before this page knows about the switch.
+        if (!behind) load(true);
+        behind = true;
+        return;
+      }
       for (const k of Object.keys(v)) { values[k] = v[k]; times[k] = t; if (chart?.key === k) chart.add(t, v[k]); }
       lastData = t;
       ctl?.onValues?.(v, t);
     });
-    const refresh = (then) => async () => { try { const before = project.revision; await reload(true); if (alive) then(project.revision !== before); } catch { /* the next refresh catches up */ } };
+    const refresh = (then) => async () => { try { const before = project.revision; await reload(true); if (alive) then(project.revision !== before); } catch { if (alive) tryAgainSoon(); } };
     on('design', refresh((changed) => ctl?.onDesign?.(changed)));
     on('nodes', refresh(() => ctl?.onNodes?.()));
     on('command', (c) => ctl?.onCommand?.(c));
