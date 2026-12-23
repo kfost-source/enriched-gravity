@@ -740,6 +740,7 @@ class Controller:
         self.others = set()     # outputs of the project that apply_command() does not know
         self.hub, self.hub_text, self.hub_signature = None, "", ""  # the limits set in the hub
         self.distrust = False   # the saved limits were altered or damaged
+        self.taking = False     # a new set is being taken up
         self.broken = -math.inf  # until when nothing may run, because the code that enforces them raised an error
         self.calendar = Calendar()
         self.looked, self.asked, self.saved = now, {}, now
@@ -771,6 +772,7 @@ class Controller:
             raise ValueError("they are for another project")
         if self.hub and data["revision"] <= self.hub.data["revision"]:
             raise ValueError("they are older than the ones in use")
+        self.taking = True  # it is the hub's newest set: from here on, "ignored" would not do
         old, was_safe = self.hub, {channel: self.safe_value(channel) for channel in self.last}
         # The set that begins a stop says what is safe. Until the stop is over, nothing may change that.
         held = (old.safe if old and old.stop else held_safe) if data["stop"] else None
@@ -859,7 +861,7 @@ class Controller:
                 self.calendar.set(reply["day"])
         except Exception as e:
             log(f"[limits] ignored the date from the hub: {why(e)}")
-        old, safe = self.hub, {channel: output.safe for channel, output in self.outputs.items()}
+        self.taking, old, safe = False, self.hub, {channel: output.safe for channel, output in self.outputs.items()}
         try:
             sent = reply.get("limits")
             if not sent:
@@ -867,7 +869,7 @@ class Controller:
             self.accept_limits(sent["set"], sent["signature"])
         except Exception as e:
             log(f"[limits] ignored limits from the hub: {why(e)}")
-            if self.hub is not old:  # it went wrong half way
+            if self.taking:  # it went wrong half way
                 self.hub, self.distrust = old, True
                 for channel, output in self.outputs.items():
                     output.safe = safe[channel]
