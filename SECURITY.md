@@ -215,7 +215,8 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   are superseded by newer commands for the same channel, and are acknowledged by the node. They
   are checked again on delivery: a lowered limit, or AI control switched off, cancels them.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
-  and no commands are sent.
+  and no commands are sent. Switching cancels waiting commands and clears the current values, and
+  history shows only samples from the source in use.
 - The reference client drops stale commands and never acknowledges a failed one. It calls
   `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.
 
@@ -250,5 +251,7 @@ Software cannot make an unsafe build safe. Whatever the hub, an agent or the net
 - Passkeys (WebAuthn) are not implemented yet.
 - Rate limits and replay caches are in memory, sized for a single-owner instance; they reset on
   restart (timestamps still bound replay to a 90-second window).
+- Live and simulated history are told apart by the time of each switch. Moving the hub's clock back
+  across a switch, or switches made before this was recorded, can still mix them.
 - No independent security audit has been done. Read the code, run `npm test`, and report what
   you find.
