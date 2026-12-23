@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Security centre: trusted devices, sessions, recovery codes, password, audit trail.
-import { h, clear, icon, field, toast, modal, confirmDialog, copyText, ago, dateTime } from '../dom.js';
+import { h, clear, icon, skeletonCards, field, toast, modal, confirmDialog, copyText, ago, dateTime } from '../dom.js';
 import { api } from '../api.js';
+import { backupSection } from './backup.js';
 
 export async function securityView(main) {
-  const wrap = h('div');
+  const wrap = h('div', h('div.col.gap-lg', skeletonCards(3)));
   main.append(
     h('header.page-head', h('div', h('span.eyebrow', 'Security'), h('h1', { style: { 'margin-top': '6px' } }, 'Who and what can reach your systems'),
       h('p', 'One owner, an explicit list of trusted devices, and a record of everything that changes access.'))),
-    wrap);
+    wrap, backupSection());
 
-  async function draw() {
-    const d = await api.get('/api/security');
+  async function draw(background = false) {
+    const d = await api.get('/api/security', { background });
+    if (background && inUse()) return;
     const act = (fn) => async () => {
       try {
         const r = await fn();
@@ -115,10 +117,16 @@ export async function securityView(main) {
       h('div.table-wrap', h('table.table', h('thead', h('tr', h('th', 'When'), h('th', 'Who'), h('th', 'Event'), h('th', 'Detail'), h('th', 'Address'))),
         h('tbody', d.audit.map((a) => h('tr', h('td.small', { title: dateTime(a.ts) }, ago(a.ts)), h('td', a.actor), h('td.mono.small', a.action), h('td.small.muted', a.detail), h('td.mono.small.faint', a.ip)))))));
 
+    // Keep the keyboard where it was, if the same button is still in the same place.
+    const all = () => [...wrap.querySelectorAll('button')], was = all(), at = was.indexOf(document.activeElement);
     clear(wrap).append(posture, devices, sessions, creds, audit);
+    const now = all();
+    if (at >= 0 && now.length === was.length && now[at].textContent === was[at].textContent) now[at].focus({ preventScroll: true });
   }
 
+  // Refresh in the background, but never under the owner's hands.
+  const inUse = () => document.hidden || document.querySelector('.overlay') || (wrap.contains(document.activeElement) && document.activeElement.matches('input, textarea, select')) || (wrap.contains(getSelection().anchorNode) && !getSelection().isCollapsed);
   await draw();
-  const timer = setInterval(() => !document.querySelector('.overlay') && draw().catch(() => {}), 15000);
+  const timer = setInterval(() => !inUse() && draw(true).catch(() => {}), 15000);
   return { destroy: () => clearInterval(timer) };
 }

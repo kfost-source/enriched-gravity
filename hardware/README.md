@@ -34,7 +34,7 @@ or Pico W, see [micropython/README.md](micropython/README.md).
    | Function | Your job |
    |---|---|
    | `read_sensors()` | Return `{channel_key: value}` for everything this node measures, including the *actual* state of its actuators. A value can be a function that takes the reading; then one broken sensor does not hide the others. |
-   | `apply_command(channel, value)` | Drive the actuator. Check the value again here: it is the last line of defence. Returning tells the hub "done"; raise `CommandRefused` to decline. |
+   | `apply_command(channel, value)` | Drive the actuator. Check the value again here: it is the last line of defence. Returning tells the hub "done"; raise `CommandRefused` to decline, also for a channel this controller does not have: with several controllers, an "off" can go to all of them. |
    | `fail_safe()` | Put outputs in a safe state (valves closed, pumps off). It must be safe to call at any time, more than once. |
 
    Then say in `LIMITS`, just above them, how long each output may run. An output you do not
@@ -53,7 +53,7 @@ or Pico W, see [micropython/README.md](micropython/README.md).
    | `restSec` | break after which the run time starts over | 60, or `minOffSec` if that is longer |
    | `minOffSec` | shortest time off after any stop | 0 |
    | `safe` | the safe value, always accepted; any other value counts as running | 0 |
-   | `min`, `max` | range of accepted values | only the hub's range applies |
+   | `min`, `max` | range of accepted values. Do not set `min` above the channel's minimum in the hub, or its "off" is refused | only the hub's range applies |
 
 4. Run it for real, ideally as a service that restarts on boot:
 
@@ -75,7 +75,8 @@ and exit; exit code 1 on failure).
 | `apply_command()` raises an error or hangs | Logged, `fail_safe()` runs, and the rest of that batch is dropped. The hub is never told the command was done, so it expires there. While a hung command has not come back, no other is accepted; if it comes through late, `fail_safe()` runs again. |
 | A command for an output's safe value ("off") | Always accepted, whatever else is wrong and however old it is. |
 | 5 failed syncs in a row | `fail_safe()` runs. |
-| `fail_safe()` itself raises an error or hangs | Every output in `LIMITS`, and every other one that was ever commanded, is set to its safe value with `apply_command()`. `fail_safe()` is tried again, after 1 second at first and later every 10. Until it works, outputs only accept their safe value. |
+| The project is switched to Simulation | `fail_safe()` runs, because the hub no longer shows or commands these outputs. |
+| `fail_safe()` itself raises an error or hangs | Every output in `LIMITS` is set to its safe value with `apply_command()`, again and again: after 1 second at first, later every 10. An error in `fail_safe()` also has it tried again. Until it works, outputs only accept their safe value. |
 
 The loop keeps running through all of these. After a fault, outputs stay in their safe state until
 you send a new command, and that is refused while a sensor is still broken. If you take a sensor out
@@ -136,7 +137,7 @@ The key is the `EG_NODE_KEY` string, used as UTF-8 bytes. The timestamp is the e
 }
 ```
 
-- `mode` is `"live"` or `"simulation"`. In simulation the hub ignores readings and sends no commands.
+- `mode` is `"live"` or `"simulation"`. In simulation the hub ignores readings and sends no commands, so put outputs in their safe state when it begins.
 - `commands`: apply each one, then include its `id` in `acks` on the next sync. Drop any command
   where `serverTime - issued` is more than 30 000 ms.
 - With `describe`, a `channels` array of `{key, kind, type, min, max, initial, warnLow, warnHigh}`.

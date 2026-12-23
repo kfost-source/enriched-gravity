@@ -5,18 +5,28 @@ import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { cfg } from './config.js';
+import { log } from './log.js';
+import { col, db } from './store.js';
+import { stopOnSignal } from './shutdown.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { registerAuth, loadSession, initSetup } from './auth.js';
 import { registerProjects } from './projects.js';
 import { registerTelemetry, startTelemetry } from './telemetry.js';
+import { registerPlants } from './plants.js';
+import { registerPhotos } from './photos.js';
+import { registerHistory, startHistory } from './history.js';
+import { registerHealth } from './health.js';
+import { registerBackups, startBackups, stopBackups } from './backup-api.js';
 import { registerMcp } from './mcp.js';
 import { registerOAuth } from './oauth.js';
 import { registerAi } from './ai.js';
 
 /* ---------- routes ---------- */
 
+const live = new Set(); // answers that stay open: the live views
 const routes = [];
 /**
  * auth: 'public'  browser endpoint that works signed-out (same-origin checks apply)
@@ -33,11 +43,16 @@ function route(method, pattern, opts, handler) {
         .replace(/:[a-zA-Z]+/g, (m) => (keys.push(m.slice(1)), '([A-Za-z0-9_-]{1,64})')) +
       '$',
   );
-  routes.push({ method, rx, keys, opts, handler });
+  routes.push({ method, pattern, rx, keys, opts, handler });
 }
 registerAuth(route);
 registerProjects(route);
 registerTelemetry(route);
+registerPlants(route);
+registerPhotos(route);
+registerHistory(route);
+registerHealth(route);
+registerBackups(route);
 registerMcp(route);
 registerOAuth(route);
 registerAi(route);
@@ -63,8 +78,11 @@ const statics = new Map();
     if (ent.isDirectory()) walk(full, `${prefix}${ent.name}/`);
     else if (ent.isFile() && TYPES[path.extname(ent.name)]) {
       const buf = fs.readFileSync(full);
+      // Compressed once here. Only these fixed public files are: replies that hold private data never are.
+      const gz = /\.(html|css|js|svg|json|webmanifest)$/.test(ent.name) ? zlib.gzipSync(buf, { level: 9 }) : null;
       statics.set(`${prefix}${ent.name}`, {
         buf,
+        gz: gz && gz.length < buf.length ? gz : null,
         type: TYPES[path.extname(ent.name)],
         etag: `"${crypto.createHash('sha256').update(buf).digest('base64url').slice(0, 22)}"`,
       });
@@ -77,12 +95,16 @@ function serveStatic(req, res, pathname) {
   const f = statics.get(SPA_PATHS.has(pathname) ? '/index.html' : pathname);
   if (!f) return plain(res, 404, 'Not found');
   if (req.method !== 'GET' && req.method !== 'HEAD') return plain(res, 405, 'Method not allowed');
-  if (req.headers['if-none-match'] === f.etag) {
-    res.writeHead(304, { ETag: f.etag, 'Cache-Control': 'no-cache' });
+  const gz = f.gz && /\bgzip\b(?!\s*;\s*q=0(\.0*)?\s*(,|$))/.test(String(req.headers['accept-encoding'] || ''));
+  const etag = gz ? `${f.etag.slice(0, -1)}-gz"` : f.etag;
+  const headers = { ETag: etag, 'Cache-Control': 'no-cache', ...(f.gz ? { Vary: 'Accept-Encoding' } : {}) };
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, headers);
     return res.end();
   }
-  res.writeHead(200, { 'Content-Type': f.type, 'Content-Length': f.buf.length, ETag: f.etag, 'Cache-Control': 'no-cache' });
-  res.end(req.method === 'HEAD' ? undefined : f.buf);
+  const body = gz ? f.gz : f.buf;
+  res.writeHead(200, { ...headers, 'Content-Type': f.type, 'Content-Length': body.length, ...(gz ? { 'Content-Encoding': 'gzip' } : {}) });
+  res.end(req.method === 'HEAD' ? undefined : body);
 }
 
 function plain(res, status, text) {
@@ -113,11 +135,11 @@ async function handle(req, res) {
   if (!API_PREFIX.test(pathname)) return serveStatic(req, res, pathname);
 
   const ip = S.clientIp(req);
+  let match = null;
   const ctx = { req, res, url, query: url.searchParams, params: {}, body: null, raw: null, ip, cookies: S.parseCookies(req) };
   try {
     if (!S.rateLimit(`ip:${ip}`, 600, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many requests.');
 
-    let match = null;
     let pathKnown = false;
     for (const r of routes) {
       const m = r.rx.exec(pathname);
@@ -139,7 +161,7 @@ async function handle(req, res) {
         if (!cfg.allowedOrigins.has(req.headers.origin)) throw new HttpError(403, 'bad_origin');
         if (req.headers['x-eg-request'] !== 'fetch') throw new HttpError(403, 'csrf');
       }
-      loadSession(ctx);
+      loadSession(ctx, req.headers['x-eg-background'] === '1' || /\/stream$/.test(url.pathname));
       if (opts.auth === 'session' || opts.auth === 'sudo') {
         if (!ctx.session) throw new HttpError(401, 'unauthenticated');
         if (UNSAFE.has(req.method) && !S.safeEqual(req.headers['x-eg-csrf'] || '', ctx.session.csrf)) throw new HttpError(403, 'csrf');
@@ -149,6 +171,7 @@ async function handle(req, res) {
       }
     }
 
+    opts.before?.(ctx); // refuses before the body is taken in
     if (UNSAFE.has(req.method)) {
       ctx.raw = await S.readBody(req, opts.limit || 64 * 1024);
       const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
@@ -164,10 +187,13 @@ async function handle(req, res) {
       } else if (ctx.raw.length || !opts.emptyOk) {
         throw new HttpError(415, 'unsupported_media_type', 'Send application/json.');
       } else ctx.body = {};
+      // The body can take a while to arrive. The sign-in may have ended since it was checked.
+      if (ctx.session && !col.sessions.get(ctx.session.hash)) throw new HttpError(401, 'unauthenticated');
     }
 
     const out = await match.handler(ctx);
-    if (res.writableEnded || ctx.streaming) return;
+    if (ctx.streaming) return void live.add(res.once('close', () => live.delete(res)));
+    if (res.writableEnded) return;
     if (out && (out.__status || out.__headers)) {
       const { __status = 200, __headers, body, ...rest } = out;
       S.sendJson(res, __status, body !== undefined ? body : rest, __headers);
@@ -177,8 +203,10 @@ async function handle(req, res) {
     if (e instanceof HttpError) {
       return S.sendJson(res, e.status, { error: e.code, message: e.message !== e.code ? e.message : undefined }, e.headers);
     }
-    console.error('[enriched-gravity] unhandled error:', e);
-    S.sendJson(res, 500, { error: 'internal_error' });
+    // The route, not the address: an address can hold codes. The number leads the owner to this line.
+    const ref = S.rid(4);
+    log.error('request_failed', 'unhandled error in a request.', { ref, method: req.method, route: match?.pattern, error: e });
+    S.sendJson(res, 500, { error: 'internal_error', message: `Something went wrong in the hub. Its log says more, under ${ref}.` });
   }
 }
 
@@ -199,16 +227,17 @@ server.maxHeadersCount = 64;
 server.on('clientError', (_e, socket) => socket.destroy());
 
 server.listen(cfg.port, cfg.host, () => {
-  console.log(`[enriched-gravity] v${cfg.version} listening on ${cfg.host}:${cfg.port}, serving ${cfg.origin}`);
-  if (!cfg.secure) console.log('[enriched-gravity] loopback development mode (plain HTTP). Use HTTPS for anything reachable from a network.');
+  log.info('listening', `v${cfg.version} listening on ${cfg.host}:${cfg.port}, serving ${cfg.origin}`);
+  if (!cfg.secure) log.info('plain_http', 'loopback development mode (plain HTTP). Use HTTPS for anything reachable from a network.');
   initSetup();
   startTelemetry();
+  startHistory();
+  startBackups();
 });
 
-for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => {
-    server.close(() => process.exit(0));
-    server.closeAllConnections?.();
-    setTimeout(() => process.exit(0), 1500).unref();
-  });
-}
+server.on('error', (e) => {
+  if (e.code !== 'EADDRINUSE') throw e;
+  log.error('port_in_use', `Port ${cfg.port} is already in use, perhaps by a hub that is still running.`);
+  process.exit(1);
+});
+stopOnSignal({ server, live, finish: [stopBackups, () => db.close()] });

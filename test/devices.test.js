@@ -66,7 +66,8 @@ async function obeys(t, command, words) {
     assert.fail(`not seen: ${JSON.stringify(await values())}\n${log}`);
   };
   await until((v) => v.water_temp?.v === 19.5 && v.refill?.v === 0);
-  await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'refill', value: true });
+  const sent = await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'refill', value: true, source: 'live hardware' });
+  assert.equal(sent.status, 200, JSON.stringify(sent.data));
   await until((v) => v.refill?.v === 1);
   assert.match(log, words);
 }

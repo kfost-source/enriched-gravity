@@ -1,21 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Model Context Protocol endpoint (Streamable HTTP, stateless, JSON responses).
-// This is what turns the instance into a connector/plugin for Claude.
+// This is what turns the instance into a connector for Claude and a plugin for
+// ChatGPT. Both get the same tools, permissions and limits.
+import { setImmediate as breathe } from 'node:timers/promises';
+import { log } from './log.js';
 import { cfg } from './config.js';
 import { col, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { authenticateBearer } from './oauth.js';
+import { connectionLabel } from './agents.js';
 import { DESIGN_GUIDE } from './schema.js';
 import { applyDesign, summary, view } from './projects.js';
-import { history, latest, queueCommand } from './telemetry.js';
+import { history, latest, queueCommand, sourceName } from './telemetry.js';
 
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const pid = { type: 'string', description: 'Project id from list_projects.' };
 
+// Hints for the agent's own confirmation prompts: ChatGPT, for one, asks its user before
+// any tool that is not marked read-only. They describe the tools; they enforce nothing.
+const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const WRITE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
+const ACT = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+
 const TOOLS = [
   {
     name: 'get_design_guide',
+    title: 'Read the design guide',
+    annotations: READ,
     scope: 'read',
     description: 'Read this first. Explains how to design for Enriched Gravity: the scene format for the 2D/3D digital twin, channels, simulation models, the build guide, and the security rules.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -23,6 +35,8 @@ const TOOLS = [
   },
   {
     name: 'list_projects',
+    title: 'List projects',
+    annotations: READ,
     scope: 'read',
     description: "List the owner's projects with their scale, data source and build progress.",
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -30,6 +44,8 @@ const TOOLS = [
   },
   {
     name: 'get_project',
+    title: 'Read a project',
+    annotations: READ,
     scope: 'read',
     description: "Get one project in full: the owner's settings and brief, the current scene, channels, build guide, connected hardware nodes and latest readings.",
     inputSchema: { type: 'object', properties: { project_id: pid }, required: ['project_id'], additionalProperties: false },
@@ -40,13 +56,17 @@ const TOOLS = [
   },
   {
     name: 'set_channels',
+    title: 'Replace channels',
+    annotations: WRITE,
     scope: 'design',
-    description: 'Replace the project\'s channel list (sensors and actuators, with optional simulation models). Send the complete list. While the owner has AI control on, actuators cannot be added or removed, and their type, min and max cannot change. See get_design_guide.',
+    description: 'Replace the project\'s channel list (sensors and actuators, with optional simulation models). Send the complete list. While the owner has AI control on, or the project uses live hardware, actuators cannot be added or removed, and their type, min and max cannot change. See get_design_guide.',
     inputSchema: { type: 'object', properties: { project_id: pid, channels: { type: 'array', items: { type: 'object' } } }, required: ['project_id', 'channels'], additionalProperties: false },
     run: (a, who, ip) => applyDesign(project(a), { channels: a.channels }, who, ip),
   },
   {
     name: 'set_scene',
+    title: 'Replace the digital twin',
+    annotations: WRITE,
     scope: 'design',
     description: "Replace the project's digital-twin scene. The owner's browser redraws it immediately. Send the complete scene as declarative JSON. See get_design_guide.",
     inputSchema: { type: 'object', properties: { project_id: pid, scene: { type: 'object' } }, required: ['project_id', 'scene'], additionalProperties: false },
@@ -54,6 +74,8 @@ const TOOLS = [
   },
   {
     name: 'set_build_guide',
+    title: 'Replace the build guide',
+    annotations: WRITE,
     scope: 'design',
     description: "Replace the project's step-by-step build guide (parts, safety, wiring, firmware, connecting the controller, testing). Send the complete guide. See get_design_guide.",
     inputSchema: { type: 'object', properties: { project_id: pid, guide: { type: 'object' } }, required: ['project_id', 'guide'], additionalProperties: false },
@@ -61,6 +83,8 @@ const TOOLS = [
   },
   {
     name: 'get_telemetry',
+    title: 'Read live values',
+    annotations: READ,
     scope: 'read',
     description: 'Latest value of every channel, plus recent history when a channel is named.',
     inputSchema: {
@@ -71,36 +95,44 @@ const TOOLS = [
     },
     run: (a) => {
       const p = project(a);
-      const out = { source: p.sim?.enabled ? 'simulation' : 'live hardware', latest: latest(p.id) };
+      const out = { source: sourceName(p), latest: latest(p.id) };
       if (a.channel) {
-        if (!p.channels.some((c) => c.key === a.channel)) throw new HttpError(404, 'unknown_channel', `No channel called "${a.channel}".`);
-        out.history = history(p, a.channel, Number(a.minutes) || 60);
+        if (!p.channels.some((c) => c.key === a.channel)) throw new HttpError(404, 'unknown_channel', `No channel called "${S.plain(a.channel)}".`);
+        out.history = history(p, a.channel, Number(S.plain(a.minutes)) || 60);
       }
       return out;
     },
   },
   {
     name: 'send_command',
+    title: 'Send a hardware command',
+    annotations: ACT,
     scope: 'control',
-    description: 'Set an actuator channel (for example open a valve to 40 %). Only works when the owner enabled AI control for the project. Values outside the channel limits are refused. Confirm with the owner before actuating real hardware.',
+    description: 'Set an actuator channel (for example open a valve to 40 %). Only works when the owner enabled AI control for the project. Values outside the channel limits are refused. Read get_telemetry first and pass on its source: a command for real hardware is refused without it. Confirm with the owner before actuating real hardware.',
     inputSchema: {
       type: 'object',
-      properties: { project_id: pid, channel: { type: 'string' }, value: { type: ['number', 'boolean'] } },
+      properties: { project_id: pid, channel: { type: 'string' }, value: { type: ['number', 'boolean'] }, source: { type: 'string', enum: ['simulation', 'live hardware'], description: 'What you expect to move, as get_telemetry reported it. The command is refused if the owner has switched since. Only switching off (0, or the minimum) works without it.' } },
       required: ['project_id', 'channel', 'value'],
       additionalProperties: false,
     },
     run: (a, who, ip, tokenId) => {
       const p = project(a);
       if (!p.aiControl) throw new HttpError(403, 'ai_control_disabled', 'The owner has not enabled AI control for this project (project Settings tab).');
-      return queueCommand(p, String(a.channel), a.value, who, ip, tokenId);
+      return queueCommand(p, S.plain(a.channel), a.value, who, ip, tokenId, { source: a.source });
     },
   },
 ];
 
 function project(a) {
-  const p = col.projects.get(String(a?.project_id || ''));
+  const p = col.projects.get(S.plain(a?.project_id));
   if (!p) throw new HttpError(404, 'not_found', 'No such project. Call list_projects.');
   return p;
+}
+
+/** The public description of a tool. securitySchemes is also mirrored in _meta, where typed SDKs keep it. */
+function describe({ name, title, description, inputSchema, annotations, scope }) {
+  const securitySchemes = [{ type: 'oauth2', scopes: scope === 'read' ? ['read'] : ['read', scope] }];
+  return { name, title, description, inputSchema, annotations: { title, ...annotations }, securitySchemes, _meta: { securitySchemes } };
 }
 
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
@@ -110,7 +142,7 @@ function dispatch(msg, token, ip) {
   const { id, method, params } = msg;
   const isNotification = id === undefined || id === null;
   const ok = (result) => (isNotification ? null : { jsonrpc: '2.0', id, result });
-  const who = `ai:${token.name}`;
+  const who = `ai:${connectionLabel(token)}`;
 
   switch (method) {
     case 'initialize':
@@ -124,22 +156,23 @@ function dispatch(msg, token, ip) {
     case 'ping':
       return ok({});
     case 'tools/list':
-      return ok({ tools: TOOLS.filter((t) => token.scopes.includes(t.scope)).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
+      return ok({ tools: TOOLS.filter((t) => token.scopes.includes(t.scope)).map(describe) });
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params?.name);
-      if (!tool) return rpcError(id, -32602, `Unknown tool: ${params?.name}`);
+      if (!tool) return rpcError(id, -32602, `Unknown tool: ${S.plain(params?.name)}`);
       const text = (t, isError = false) => ok({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t) }], isError });
       if (!token.scopes.includes(tool.scope)) {
         return text(`This connection does not have the "${tool.scope}" permission. The owner can grant it in Enriched Gravity under AI connection.`, true);
       }
+      if (!S.rateLimit(`mcp:${token.id}`, 120, 60_000)) return text('rate_limited: At most 120 tool calls a minute. Wait a moment.', true);
       const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
       try {
         const result = tool.run(args, who, ip, token.id);
-        if (tool.scope === 'read') audit(who, `mcp:${tool.name}`, String(args.project_id || ''), ip);
+        if (tool.scope === 'read') audit(who, `mcp:${tool.name}`, S.plain(args.project_id), ip);
         return text(result);
       } catch (e) {
         if (e instanceof HttpError) return text(`${e.code}: ${e.message}`, true);
-        console.error('[enriched-gravity] MCP tool error:', e);
+        log.error('agent_tool_failed', 'MCP tool error.', { tool: tool.name, error: e });
         return text('internal_error', true);
       }
     }
@@ -149,18 +182,33 @@ function dispatch(msg, token, ip) {
 }
 
 export function registerMcp(route) {
-  route('POST', '/mcp', { auth: 'open', limit: 768 * 1024 }, (ctx) => {
+  const before = (ctx) => {
     // Browsers must not be able to reach this endpoint from another site.
     const origin = ctx.req.headers.origin;
     if (origin && !cfg.allowedOrigins.has(origin)) throw new HttpError(403, 'bad_origin');
-    const token = authenticateBearer(ctx);
-    const body = ctx.body;
-    const replies = (Array.isArray(body) ? body.slice(0, 20) : [body]).map((m) => dispatch(m, token, ctx.ip)).filter(Boolean);
-    if (!replies.length) {
+    ctx.token = authenticateBearer(ctx);
+  };
+  route('POST', '/mcp', { auth: 'open', limit: 768 * 1024, before }, (ctx) => {
+    const { body, token } = ctx;
+    const one = (m) => {
+      // Checked each time: the owner may have revoked it since.
+      if (!col.tokens.get(token.id)) throw new HttpError(401, 'unauthorized', 'A valid access token is required.');
+      return dispatch(m, token, ctx.ip);
+    };
+    const answer = (replies) => {
+      if (replies.length) return Array.isArray(body) ? { __status: 200, body: replies } : replies[0];
       ctx.res.writeHead(202, { 'Cache-Control': 'no-store' });
       return ctx.res.end();
-    }
-    return Array.isArray(body) ? { __status: 200, body: replies } : replies[0];
+    };
+    if (!Array.isArray(body)) return answer([one(body)].filter(Boolean));
+    return (async () => {
+      const replies = [];
+      for (const m of body.slice(0, 20)) {
+        replies.push(one(m));
+        await breathe(); // however much an agent asks for, everybody else gets a turn in between
+      }
+      return answer(replies.filter(Boolean));
+    })();
   });
   // No server-initiated stream and no sessions: GET and DELETE are not offered.
   const no = () => {

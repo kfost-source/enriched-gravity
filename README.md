@@ -4,7 +4,7 @@
 
 Enriched Gravity is a self-hosted hub for your own automated systems: anything from one valve
 metering water out of a small tank to an off-grid tiny house with hydroponics, solar, batteries
-and smart-home functions. You describe a project, an AI agent you already use (Claude) designs
+and smart-home functions. You describe a project, an AI agent you already use (Claude or ChatGPT) designs
 it with you, and the hub shows it as a live 2D/3D digital twin with a dashboard and controls:
 first simulated, then driven by your real hardware.
 
@@ -59,23 +59,37 @@ tokens that must not become public:
 npm run check:private
 ```
 
+### Try it without signing in
+
+```bash
+npm run test-mode
+```
+
+Open `http://localhost:8790`. The app is already signed in as a made-up owner with three simulated
+projects, and an amber bar marks every screen as test mode. It is for trying and developing the
+app only: it answers on this computer alone, cannot use live hardware, never reads or changes
+`data/`, and deletes everything when you press Ctrl+C. The normal start always asks for the full sign-in.
+
 ## What you get
 
 | | |
 |---|---|
 | **Overview** | Your projects, plus an empty **+** widget to start a new one. |
-| **New project** | A six-step scale (single control loop → countertop → rack → room → greenhouse → off-grid tiny house) with rough hardware cost, build time and complexity for each; creative sparks; site, hardware, twin and dashboard settings; open/repairable and safety principles. Everything is written live into a **brief for Claude** you can edit. |
+| **New project** | A six-step scale (single control loop → countertop → rack → room → greenhouse → off-grid tiny house) with rough hardware cost, build time and complexity for each; creative sparks; site, hardware, twin and dashboard settings; open/repairable and safety principles. Everything is written live into a **brief for your AI** you can edit. |
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. |
-| **Dashboard** | Gauges, levels, sparklines and controls generated from the project's channels. Commands are range-checked. |
+| **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, read exact values or view them as a table. Commands are range-checked. |
+| **Plants** | Follow each batch from seed to harvest: growth stages with target ranges, a log of water tests, feeding, water changes, harvests and notes, and readings compared with the targets. Add photos, step through them by day and compare two side by side. Metric or US units. **History** keeps hourly and daily averages, lows and highs of every sensor for five years, shows what share of the time a pump or fan was on, and downloads readings, summaries and the log as CSV. |
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
-| **AI connection** | Connect Claude as an MCP connector, with per-connection permissions and one-click revoke. |
+| **AI connection** | Connect Claude or ChatGPT in a few steps, with per-connection permissions and one-click revoke. |
 | **Security** | Posture summary, trusted-device list, active sign-ins, credentials and the audit trail. |
+
+It works on a phone as well as a desktop, and has a dark and a light look (the button next to Sign out).
 
 Every new project starts with a working simulated starter twin for its scale, so there is
 something to explore before any AI or hardware is involved.
 
-## Connecting Claude
+## Connecting your AI
 
 The hub is an [MCP](https://modelcontextprotocol.io) server at `/mcp`. A connected agent gets
 these tools: `get_design_guide`, `list_projects`, `get_project`, `set_channels`, `set_scene`,
@@ -94,18 +108,30 @@ Each connection holds only the permissions you tick:
 > steps) that the hub validates field by field and draws with its own renderer. Unknown fields
 > and types are rejected.
 
-### Claude apps (claude.ai, desktop, mobile) and Claude Duet
+### Claude and ChatGPT
 
-Custom connectors are reached from Anthropic's servers, so the hub needs a public HTTPS address
-first (see [Going online](#going-online)). Then, on the **AI connection** page:
+Both services reach your hub from the internet, so it needs a public HTTPS address first (see
+[Going online](#going-online)). Then, on the **AI connection** page, press **Connect Claude** or
+**Connect ChatGPT**. The hub copies its address (`https://your-host/mcp`), opens a 10-minute
+pairing window for that service only, and shows the steps:
 
-1. Open a 10-minute **pairing window**.
-2. In Claude: Settings → Connectors → Add custom connector, and paste `https://your-host/mcp`.
-3. Claude sends you back to the hub to sign in and choose permissions. Approve.
+| | Claude | ChatGPT |
+|---|---|---|
+| Where | [Connectors](https://claude.ai/customize/connectors) | [Plugins](https://chatgpt.com/plugins), on the web |
+| Add | **Add → Add custom connector**, paste the address, **Continue**, **Add** | **+ → Add custom MCP server**, name it, paste the address as the **Server URL**, choose **OAuth** |
+| Finish | **Connect** | Accept the notice, **Create as a plugin**, then install it |
 
-Claude Duet uses the connectors on your Claude account, so once the connector is added there,
-Duet can use it too. Give a background agent Read (and Design if you want) and leave Control off
-unless you have a specific, supervised use for it.
+Either one sends you back to the hub to choose permissions and approve. The page shows the
+connection as soon as it is made, and the pairing window closes.
+
+- Both get the same tools, permissions and limits. **Control** starts unticked for both.
+- The audit trail and each design show which one acted. A sign-in is labelled "Claude" or "ChatGPT"
+  only when it returns to that service's own published address; anything else is "Other app".
+- ChatGPT asks you before it uses a tool that changes something. Claude has its own tool
+  permissions on the connector's page.
+- Whether you can add a custom server depends on your plan and, at work, on your administrator.
+- After you revoke a connection, press the Connect button again before reconnecting. In ChatGPT
+  you can reuse the plugin you already created.
 
 Sign-in uses OAuth 2.1 with PKCE. New apps can only register while a pairing window is open,
 and nothing is connected until you approve it on a trusted device.
@@ -143,14 +169,14 @@ library only). Add to `claude_desktop_config.json`:
 
 ### Then say
 
-> Use the Enriched Gravity connector. Open my project "…", read the design guide and my brief,
+> Use Enriched Gravity. Open my project "…", read the design guide and my brief,
 > then ask me your questions before you design anything.
 
 The twin, dashboard and build guide update in the open page as the agent works.
 
-### No connector?
+### No connection?
 
-Copy the brief from the project's **Claude** tab into any Claude conversation. The design can be
+Copy the brief from the project's **AI** tab into any Claude or ChatGPT conversation. The design can be
 pasted back as JSON on the same tab and goes through the same validation.
 
 ## Connecting hardware
@@ -177,7 +203,7 @@ anything else: see [hardware/README.md](hardware/README.md).
 ## Going online
 
 On your own machine the hub listens on `127.0.0.1` over plain HTTP. **It refuses to start on any
-other address without HTTPS.** To reach it from other devices or from Claude's connectors, give
+other address without HTTPS.** To reach it from other devices or from Claude or ChatGPT, give
 it a domain name and TLS. Two free ways:
 
 **A reverse proxy that handles certificates** (for example Caddy, which gets Let's Encrypt
@@ -199,7 +225,7 @@ EG_ORIGIN=https://farm.example.org EG_TRUST_PROXY=1 npm start
 EG_ORIGIN=https://farm.example.org EG_HOST=0.0.0.0 EG_PORT=443 EG_TLS_CERT=/path/fullchain.pem EG_TLS_KEY=/path/privkey.pem npm start
 ```
 
-If you only need your own devices (not Claude's cloud connectors), a private overlay network
+If you only need your own devices (not Claude or ChatGPT), a private overlay network
 such as WireGuard keeps the hub off the public internet entirely. That is the safest option.
 
 Before exposing it, read the checklist in [SECURITY.md](SECURITY.md#before-you-go-online).
@@ -220,15 +246,97 @@ All settings are environment variables, read once at start-up.
 | `EG_SESSION_IDLE_MIN` | `480` | Sign-ins end after this much inactivity. |
 | `EG_SESSION_MAX_DAYS` | `14` | Absolute sign-in lifetime. |
 | `EG_STEPUP_MIN` | `10` | How long a fresh authenticator code keeps sensitive actions unlocked (1–60). |
-| `EG_CLAUDE_MODEL` | `claude-opus-5-5` | Model for optional in-app brainstorming. |
+| `EG_LOG` | text | Set to `json` for one JSON object per line, for programs that collect logs. The setup token is then only in its file. |
+| `EG_CLAUDE_MODEL` | `claude-opus-5-5` | Claude model for optional in-app brainstorming. |
+| `EG_OPENAI_API_KEY` | – | Turns on ChatGPT for in-app brainstorming. Read from the environment only; never stored or shown. |
+| `EG_OPENAI_MODEL` | `gpt-6.2-sol` | OpenAI model for in-app brainstorming. |
 
-**Back up `data/`** (the database and `master.key` together). Without the master key the stored
-authenticator secret and node keys cannot be decrypted.
+## Running it as a service
+
+- **Is it working?** `GET /api/health` answers `{"status":"ok"}` with code 200 when the hub can use its
+  database, and code 503 when it cannot. It needs no sign-in and says nothing else. Like
+  every request, it has to be sent to the address in `EG_ORIGIN`; for example, for the default address:
+
+```bash
+curl -f http://localhost:8787/api/health
+```
+
+- **Stopping.** On Ctrl+C or a stop signal, the hub lets running requests finish (up to 5 seconds), ends
+  live views and closes its database. Asked a second time, it no longer waits for
+  requests. Many Windows service tools end a program without asking. No saved data is lost then either.
+- **Log.** The hub writes to the terminal, or wherever your service manager sends that. When the app shows
+  an error with a number, search the log for the number.
+
+## Backup and restore
+
+A backup is one file with everything in it: projects, readings, plants, photos, your sign-in and the
+controller keys. It is encrypted with a passphrase you choose. **Without the passphrase nobody can open
+it, and it cannot be recovered**, so keep it somewhere safe, away from the hub.
+
+**In the app:** open Security, choose *Make a backup*, then *Download* it to another device. The hub keeps
+working meanwhile. To go back, choose *Restore* or *Restore from a file*. The hub checks the backup, and
+puts it in place when you stop the hub and start it again within an hour. Each step asks for the current
+password of the hub you are using, not the one from the backup.
+
+**On the command line:** the hub may be running while you make a backup, but stop it before a restore.
+
+```bash
+npm run backup -- /path/to/usb-stick
+```
+
+```bash
+npm run restore -- /path/to/usb-stick/enriched-gravity-20261223T010203Z.egbackup
+```
+
+Without a path, the backup goes to `data/backups`. Use `restore` as well to move to a new computer: install
+the app there and restore before the first start. For scheduled backups, set `EG_BACKUP_PASSPHRASE`.
+
+Good to know:
+
+- **Nothing is overwritten.** The data from before a restore moves to `data/before-restore-<date>`. Delete
+  that folder yourself when you no longer need it. To undo the last restore, stop the hub and run
+  `npm run restore -- --undo`. Do not move the files by hand: the database is more than one file.
+- Sign in with the password and authenticator from the time of the backup. All sign-ins end, and AI agents
+  have to be connected again. A browser the backup does not know, as on a new computer, has to be
+  approved: enter a recovery code instead of the authenticator code. It has to be one you had at
+  the time of the backup, so keep old codes for as long as you keep the backup. Controllers keep working if they were already set up at that time.
+- Other things you removed after the backup was made come back, such as a controller, a device you removed
+  from the list or a used recovery code. A device you revoked stays revoked, unless the
+  database that is replaced is too damaged to read: then revoke it again. Look through the Security page after a restore.
+- With `EG_MASTER_KEY` set, only backups with the same key can be restored, and the key is not written to
+  disk. The key is inside every backup all the same.
+- Backups are not made by themselves and are never deleted for you.
+
+## Updating
+
+Stop the app, replace its files with the new version (keep your `data/` folder), and start it again:
+
+```bash
+git pull
+```
+
+```bash
+npm start
+```
+
+If the new version stores data differently, it upgrades your database as it starts. It first saves
+a copy of the database in `data/backups/` (the last three are kept; photo files are not copied), then makes every change in one step: either
+all of it works, or your data stays exactly as it was and the app tells you why.
+
+Versions after 0.1.0 refuse to open a database newer than themselves. Version 0.1.0 itself does
+not check, so never start it on an upgraded database without restoring the backup first. To go back,
+stop the app, move `enriched-gravity.db`, `enriched-gravity.db-wal` and `enriched-gravity.db-shm`
+out of `data/`, copy the backup to `data/enriched-gravity.db`, and start the older version.
+Anything recorded since the upgrade is not in that copy.
 
 ## In-app brainstorming (optional)
 
-The connector above is the main way to work with Claude and needs nothing extra. If you would
-also like a chat box on the New project page, give the *server* access to the Claude API:
+The connection above is the main way to work with your AI and needs nothing extra. If you would
+also like a chat box on the New project page, set up one or both services on the *server*. Both
+are off until you do, and both are paid API accounts, separate from a Claude or ChatGPT
+subscription.
+
+**Claude:**
 
 ```bash
 npm install @anthropic-ai/sdk
@@ -245,6 +353,14 @@ never asks for one in the browser. API usage is billed by Anthropic to that acco
 enables Anthropic's server-side refusal fallbacks, so a declined request is retried on a fallback
 model automatically.
 
+**ChatGPT:** set `EG_OPENAI_API_KEY` in the server's environment. There is nothing to install. The
+name is deliberately not `OPENAI_API_KEY`, so a key you set for another tool never turns this on.
+Usage is billed by OpenAI. The request asks OpenAI not to store the conversation for later retrieval
+(`store: false`).
+
+The chat sends what you type and your draft settings to the service you pick. If both are set up,
+switching starts a new chat, so one service never receives what you said to the other.
+
 ## Changing the front end
 
 There is no build step: edit the files in `public/` and restart. Static files are read into an
@@ -253,26 +369,46 @@ The page runs under a strict Content-Security-Policy with Trusted Types: no inli
 styles, no `innerHTML`, no third-party origins. Build DOM with the `h()` helper in
 `public/js/dom.js`.
 
+Two tools help, both using an installed copy of Firefox (open source) and throwaway made-up data:
+
+```bash
+npm run check:ui    # opens every screen at desktop and phone size, dark and light, and tries the main actions
+npm run measure     # start-up time, memory, page weight and response times
+```
+
+The goals and the latest numbers are in [docs/performance.md](docs/performance.md).
+
 ## Project layout
 
 ```
 server/      index.js (router, request pipeline)   security.js (crypto, headers, limits)
              auth.js (owner, devices, sessions)    oauth.js (connector sign-in, tokens)
-             mcp.js (agent tools)                  schema.js (design validation + agent guide)
+             agents.js (Claude or ChatGPT?)        mcp.js (agent tools)
+             schema.js (design validation + agent guide)
+             store.js (database)  migrations.js (database upgrades)
+             plants.js (batches, stages, grow log)  plants-catalog.js (starting plans)
+             photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
+             history.js (hourly and daily summaries, CSV downloads)
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
-public/      index.html, css/, js/ (dom, api, app, catalog, twin3d, twin2d, widgets, qr, views/)
+public/      index.html, css/, js/ (dom, api, app, theme, catalog, chart, twin3d, twin2d, widgets, qr, views/)
 hardware/    eg_node.py (reference node client), README.md (protocol)
              devices.py, drivers/ (open device interface, see DEVICES.md), micropython/ (ESP32, Pico W)
-tools/       mcp-bridge.js (stdio bridge for Claude Desktop)
+tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed-in demo on throwaway data)
+             ui-check.js (tries every screen in Firefox)     measure.js (speed and size)
 test/        smoke.test.js (end-to-end security and behaviour checks)
+             migrations.test.js (updating from 0.1.0 without losing anything)
+             plants.test.js (batches, stages, grow log, photos)
+             history.test.js (summaries and downloads)
+             ai-connections.test.js (Claude and ChatGPT sign-in, limits, labels)
 ```
 
 ## Honest limits
 
 - **Tested here:** the full browser flow, simulator, node client, MCP tools through the bridge,
-  and the OAuth flow against a test client. **Not yet tested:** adding the hub as a custom
-  connector in the real Claude apps or Claude Duet (that needs a public HTTPS address), and
-  in-app brainstorming against the live API.
+  and the sign-in for Claude and ChatGPT against a local test client that follows their published
+  documentation. **Not yet tested:** a connection from the real Claude or ChatGPT (that needs a
+  public HTTPS address), OpenAI's Secure MCP Tunnel, always-on agents such as OpenAI's Dots or
+  Claude Duet, and in-app brainstorming against the live APIs.
 - Hardware cost ranges and starter parts lists are rough guides, not quotes.
 - Control logic (schedules, PID loops, interlocks) belongs on the controller, where it keeps
   working when the network does not. The hub monitors, visualises and sends bounded commands.

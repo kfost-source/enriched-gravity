@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cfg } from './config.js';
+import { log } from './log.js';
 import { col, audit, auditTail, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
@@ -25,7 +26,7 @@ const totpSecret = (o) => S.b32decode(S.unseal(o.totp, 'totp'));
 const SETUP_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const newSetupToken = () => Array.from({ length: 20 }, () => SETUP_ALPHABET[crypto.randomInt(SETUP_ALPHABET.length)]).join('');
 const showSetupToken = (t) => t.match(/.{5}/g).join('-');
-const normSetupToken = (v) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 64);
+const normSetupToken = (v) => S.plain(v).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 64);
 
 /** First run: the instance can only be claimed by whoever can read the server's console or data directory. */
 export function initSetup() {
@@ -42,6 +43,8 @@ export function initSetup() {
   }
   setupToken = saved.length === 20 && [...saved].every((c) => SETUP_ALPHABET.includes(c)) ? saved : newSetupToken();
   fs.writeFileSync(tokenFile, showSetupToken(setupToken) + '\n', { mode: 0o600 });
+  // The token is a secret until somebody uses it. Collected logs are kept, so there it is left out.
+  if (log.json) return log.info('setup', `Open ${cfg.origin} and create the owner account. The setup token is in ${tokenFile}`);
   console.log(
     `\n  ┌─ First-run setup ──────────────────────────────────────────────\n` +
       `  │ Open ${cfg.origin} and create the owner account.\n` +
@@ -127,7 +130,8 @@ function createSession(ctx, device) {
 }
 
 /** Attach ctx.session / ctx.device when the request carries a live session from its own trusted device. */
-export function loadSession(ctx) {
+/** `passive`: the page refreshing itself. It must be signed in, but it does not keep the sign-in alive. */
+export function loadSession(ctx, passive = false) {
   const raw = ctx.cookies[cfg.cookie.session];
   if (!raw) return;
   const s = col.sessions.get(S.sha256(raw));
@@ -145,8 +149,8 @@ export function loadSession(ctx) {
     killSessions((x) => x === s);
     return;
   }
-  s.lastSeen = t;
-  if (t - s.saved > 60_000) {
+  if (!passive) s.lastSeen = t;
+  if (!passive && t - s.saved > 60_000) {
     s.saved = t;
     s.ip = ctx.ip;
     col.sessions.put(s.hash, s);
@@ -172,8 +176,9 @@ setInterval(() => {
 }, 60_000).unref();
 
 function verifyTotp(o, code) {
-  if (!/^\d{6}$/.test(String(code || ''))) return false;
-  const k = S.totpVerify(totpSecret(o), String(code), o.totpLast || 0);
+  code = S.plain(code);
+  if (!/^\d{6}$/.test(code)) return false;
+  const k = S.totpVerify(totpSecret(o), code, o.totpLast || 0);
   if (k === null) return false;
   col.meta.update('owner', { totpLast: k });
   return true;
@@ -182,6 +187,19 @@ function verifyTotp(o, code) {
 function str(v, max = 300) {
   if (typeof v !== 'string' || v.length > max) throw new HttpError(400, 'bad_request');
   return v;
+}
+
+/** For actions where a fresh code is not enough. The code proves the phone, this proves the person. */
+export async function confirmPassword(ctx, given) {
+  if (typeof given !== 'string' || !given || given.length > 256) throw new HttpError(400, 'bad_password', 'Enter your current password.');
+  if (!S.rateLimit(`password:${ctx.session.id}`, 10, 15 * 60_000)) throw new HttpError(429, 'rate_limited', 'Too many attempts. Wait 15 minutes.');
+  const checked = owner().pwHash;
+  if (!(await S.verifyPassword(given, checked)) || owner().pwHash !== checked) { // it may have been changed meanwhile
+    audit('owner', 'password_check_failed', '', ctx.ip);
+    throw new HttpError(400, 'bad_password', 'Current password is not correct.');
+  }
+  // That took a moment. The sign-in may have ended meanwhile.
+  if (!col.sessions.get(ctx.session.hash)) throw new HttpError(401, 'unauthenticated');
 }
 
 export function registerAuth(route) {
@@ -237,7 +255,7 @@ export function registerAuth(route) {
   route('POST', '/api/setup/complete', { auth: 'public' }, (ctx) => {
     checkSetup(ctx);
     if (!pendingSetup || pendingSetup.exp < now()) throw new HttpError(409, 'setup_expired', 'Setup timed out. Start again.');
-    const code = String(ctx.body.code || '');
+    const code = S.plain(ctx.body.code);
     const k = /^\d{6}$/.test(code) ? S.totpVerify(pendingSetup.secret, code, 0) : null;
     if (k === null) throw new HttpError(400, 'bad_code', 'That code did not match. Check the clock on your phone and try the next code.');
     const codes = Array.from({ length: 10 }, S.recoveryCode);
@@ -269,7 +287,12 @@ export function registerAuth(route) {
   route('POST', '/api/auth/login', { auth: 'public' }, async (ctx) => {
     const o = owner();
     if (!o) throw new HttpError(409, 'setup_required');
-    if (!S.rateLimit(`login:${ctx.ip}`, 10, 15 * 60_000) || !S.rateLimit('login:*', 120, 3_600_000)) {
+    // A trusted browser has its own allowance: strangers must not be able to use up the owner's.
+    const known = deviceFromCookie(ctx);
+    const allowed = known?.status === 'trusted'
+      ? S.rateLimit(`login-device:${known.id}`, 10, 15 * 60_000)
+      : S.rateLimit(`login:${ctx.ip}`, 10, 15 * 60_000) && S.rateLimit('login:*', 120, 3_600_000);
+    if (!allowed) {
       // One entry per address, and a few per hour in all, say what is going on. A flood adds no more.
       if (S.rateLimit(`login-note:${ctx.ip}`, 1, 15 * 60_000) && S.rateLimit('login-note:*', 20, 3_600_000)) {
         audit('anonymous', 'login_throttled', 'further attempts are not listed one by one', ctx.ip);
@@ -281,7 +304,8 @@ export function registerAuth(route) {
     const code = str(ctx.body.code, 40).trim();
 
     // Always spend the scrypt work, whatever the username, so timing reveals nothing.
-    const pwOk = await S.verifyPassword(password, o.pwHash);
+    const checked = o.pwHash;
+    const pwOk = (await S.verifyPassword(password, checked)) && o.pwHash === checked; // it may have been changed meanwhile
     const userOk = S.safeEqual(username.trim().toLowerCase(), o.username.toLowerCase());
     let method = null;
     if (pwOk && userOk) {
@@ -354,9 +378,8 @@ export function registerAuth(route) {
   });
 
   route('POST', '/api/auth/stepup', { auth: 'session' }, (ctx) => {
-    // The session was checked before the body arrived; it may have been ended since.
     if (!col.sessions.get(ctx.session.hash)) throw new HttpError(401, 'unauthenticated');
-    if (!S.rateLimit(`stepup:${ctx.ip}`, 10, 15 * 60_000)) throw new HttpError(429, 'rate_limited', 'Too many attempts. Wait 15 minutes.');
+    if (!S.rateLimit(`stepup:${ctx.session.id}`, 10, 15 * 60_000)) throw new HttpError(429, 'rate_limited', 'Too many attempts. Wait 15 minutes.');
     if (!verifyTotp(owner(), ctx.body.code)) {
       audit('owner', 'stepup_failed', '', ctx.ip);
       throw new HttpError(400, 'bad_code', 'That code did not match. Each code works once, so wait for the next one.');
@@ -367,10 +390,13 @@ export function registerAuth(route) {
 
   route('POST', '/api/auth/password', { auth: 'sudo' }, async (ctx) => {
     const o = owner();
-    if (!(await S.verifyPassword(str(ctx.body.current, 256), o.pwHash))) throw new HttpError(400, 'bad_password', 'Current password is not correct.');
+    await confirmPassword(ctx, ctx.body.current);
     const problem = S.passwordProblem(ctx.body.next, o.username);
     if (problem) throw new HttpError(400, 'weak_password', problem);
+    const checked = owner().pwHash;
     const pwHash = await S.hashPassword(ctx.body.next);
+    if (owner().pwHash !== checked) throw new HttpError(409, 'password_changed', 'The password was just changed. Try again.');
+    if (!col.sessions.get(ctx.session.hash)) throw new HttpError(401, 'unauthenticated'); // it may have been ended meanwhile
     transaction(() => {
       col.meta.update('owner', { pwHash });
       killSessions((s) => s.hash !== ctx.session.hash);
@@ -420,7 +446,7 @@ export function registerAuth(route) {
       col.devices.del(d.id);
       throw new HttpError(429, 'rate_limited', 'Too many wrong codes. Sign in on the new device again.');
     }
-    const given = String(ctx.body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const given = S.plain(ctx.body.code).toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!S.safeEqual(given, d.approvalCode.replace('-', ''))) throw new HttpError(400, 'bad_code', 'That is not the code shown on the new device.');
     transaction(() => {
       col.devices.update(d.id, { status: 'trusted', preauthUntil: Math.min(d.expires, now() + 5 * 60_000), approvalCode: null, expires: null });

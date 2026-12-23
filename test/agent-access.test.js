@@ -33,7 +33,7 @@ test('an agent moves hardware only with the permission and the project switch, w
   await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
   const node = await NodeClient.add(hub, owner, id);
   const { token } = await owner.token(['read', 'control']);
-  const send = (value) => hub.tool(token, 'send_command', { project_id: id, channel: 'valve_open', value });
+  const send = (value) => hub.tool(token, 'send_command', { project_id: id, channel: 'valve_open', value, source: 'live hardware' });
 
   assert.match((await send(50)).text, /ai_control_disabled/, 'off by default');
   await hub.advance(11 * MINUTE);
@@ -150,7 +150,7 @@ test('connectors: a grant is what the owner ticked, for that app, for a minute',
 });
 
 test('connectors: renewing keeps the same permissions and ends after 60 unused days', async (t) => {
-  const { hub, owner, code, exchange, refresh, client_id } = await connector(t);
+  const { hub, owner, decide, code, exchange, refresh, client_id } = await connector(t);
   const first = (await exchange(await code({ grant: ['read', 'design'] }))).data;
   await hub.advance(59 * DAY);
   assert.equal((await refresh(first.refresh_token, { client_id: 'egc_other' })).status, 400);
@@ -164,6 +164,8 @@ test('connectors: renewing keeps the same permissions and ends after 60 unused d
 
   await owner.signIn(await hub.code());
   await owner.refresh();
+  assert.equal((await decide()).data.error, 'pairing_required', 'an ended connection needs a new window');
+  await owner.call('POST', '/api/ai/pairing', { open: true });
   const third = (await exchange(await code())).data;
   const { tokens } = (await owner.call('GET', '/api/ai/connections')).data;
   for (const x of tokens) await owner.call('DELETE', `/api/ai/tokens/${x.id}`, {});

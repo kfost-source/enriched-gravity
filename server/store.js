@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Persistence: one SQLite file (Node's built-in driver). Small documents are
 // cached in memory and written through; telemetry samples and the audit log are
-// plain tables. Every statement is parameterised.
+// plain tables. Every statement is parameterised. The tables are defined in migrations.js.
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cfg } from './config.js';
+import { log } from './log.js';
+import { migrate, UpgradeError } from './migrations.js';
 
 const file = path.join(cfg.dataDir, 'enriched-gravity.db');
 export const db = new DatabaseSync(file);
@@ -15,14 +17,17 @@ try {
   /* best effort */
 }
 
-db.exec(`
-  PRAGMA journal_mode = WAL;
-  PRAGMA synchronous = NORMAL;
-  CREATE TABLE IF NOT EXISTS docs (col TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (col, id));
-  CREATE TABLE IF NOT EXISTS samples (project TEXT NOT NULL, channel TEXT NOT NULL, ts INTEGER NOT NULL, value REAL NOT NULL);
-  CREATE INDEX IF NOT EXISTS samples_idx ON samples (project, channel, ts);
-  CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL, ip TEXT NOT NULL);
-`);
+// Upgrades come first: a database from a newer version must be refused before anything writes to it.
+db.exec('PRAGMA busy_timeout = 5000');
+try {
+  const { from, to, backup } = migrate(db, { backupDir: path.join(cfg.dataDir, 'backups') });
+  if (backup) log.info('upgraded', `database upgraded from version ${from} to ${to}. The previous one is saved as ${backup}`);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+} catch (e) {
+  if (!(e instanceof UpgradeError)) throw e;
+  log.error('cannot_start', e.message);
+  process.exit(1);
+}
 
 const putStmt = db.prepare('INSERT INTO docs (col, id, data) VALUES (?, ?, ?) ON CONFLICT (col, id) DO UPDATE SET data = excluded.data');
 const delStmt = db.prepare('DELETE FROM docs WHERE col = ? AND id = ?');

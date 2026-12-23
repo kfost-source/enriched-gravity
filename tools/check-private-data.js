@@ -15,6 +15,7 @@ import fs from 'node:fs';
 const PATHS = [
   [/^data\/|(^|\/)data[^/]*(backup|bak|copy|old)[^/]*\//i, 'the hub data folder'],
   [/\.(db|sqlite3?)(-wal|-shm|-journal)?$|enriched-gravity\.db/i, 'a database'],
+  [/\.egbackup(\.partial)?$/i, 'a backup'],
   [/(^|\/)(\.env[^/]*|[^/]*\.env)(?<!\.example)$/i, 'an .env file'],
   [/\.(key|pem|p12|pfx|jks)$|(^|\/)id_(rsa|ecdsa|ed25519)$|master\.key/i, 'a key or certificate file'],
   [/setup-token[^/]*\.txt/i, 'a setup token'],
@@ -23,6 +24,7 @@ const PATHS = [
 // The secrets this hub makes, in the shapes security.js and auth.js give them, and a few others.
 const CONTENT = [
   [/^SQLite format 3/, 'a database'],
+  [/^EGBACKUP\d/, 'a backup'],
   [/^\s*[0-9a-f]{64}\s*$|master[ _.-]?key\W{1,12}[0-9a-f]{64}(?![0-9a-f])/i, 'a master key'],
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, 'a private key'],
   [/(?<![A-Za-z0-9_-])eg(at|rt)?_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/, 'a hub access token'],

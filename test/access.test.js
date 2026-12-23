@@ -13,6 +13,7 @@ const WITHOUT_SIGN_IN = [
   'GET /.well-known/oauth-authorization-server open',
   'GET /.well-known/oauth-protected-resource open',
   'GET /.well-known/oauth-protected-resource/mcp open',
+  'GET /api/health open',
   'GET /mcp open',
   'DELETE /mcp open',
   'POST /mcp open',
@@ -40,6 +41,12 @@ const NEEDS_FRESH_CODE = [
   'POST /api/projects/:id/nodes',
   'DELETE /api/nodes/:id',
   'DELETE /api/projects/:id',
+  'POST /api/backups',
+  'POST /api/backups/:id/download',
+  'DELETE /api/backups/:id',
+  'POST /api/restore/upload',
+  'POST /api/restore',
+  'DELETE /api/restore',
 ];
 
 const dataDir = tempDir();

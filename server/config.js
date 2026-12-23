@@ -3,6 +3,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { finishRestore, RestoreDropped } from './backup.js';
+import { log } from './log.js';
 
 const env = process.env;
 const root = path.resolve(import.meta.dirname, '..');
@@ -47,27 +49,36 @@ try {
 }
 
 function loadMasterKey() {
-  if (env.EG_MASTER_KEY) {
-    const k = Buffer.from(env.EG_MASTER_KEY, 'hex');
-    if (k.length !== 32) fatal('EG_MASTER_KEY must be 64 hex characters (32 bytes).');
-    return k;
+  const fixed = env.EG_MASTER_KEY ? Buffer.from(env.EG_MASTER_KEY, 'hex') : null;
+  if (fixed && fixed.length !== 32) fatal('EG_MASTER_KEY must be 64 hex characters (32 bytes).');
+  // A backup the owner chose to restore goes in now, before the key is read or the database opened.
+  try {
+    const before = finishRestore(dataDir, fixed);
+    if (before) log.info('restored', `a backup was restored. The data from before is saved in ${before}`);
+  } catch (e) {
+    if (!(e instanceof RestoreDropped)) fatal(`The restore could not be finished. ${e.message}`);
+    log.warn('restore_dropped', e.message);
   }
+  if (fixed) return fixed;
   const file = path.join(dataDir, 'master.key');
   if (fs.existsSync(file)) {
     const k = Buffer.from(fs.readFileSync(file, 'utf8').trim(), 'hex');
     if (k.length !== 32) fatal(`${file} is corrupt (expected 32 bytes of hex).`);
     return k;
   }
+  // A new key cannot open old data. It would only hide what is wrong until somebody signs in.
+  if (fs.existsSync(path.join(dataDir, 'enriched-gravity.db'))) fatal(`The key of this data is missing: there is no ${file}. If the hub got it from EG_MASTER_KEY, set that again. Nothing was changed.`);
   const k = crypto.randomBytes(32);
   fs.writeFileSync(file, k.toString('hex') + '\n', { mode: 0o600 });
   return k;
 }
 
 function fatal(msg) {
-  console.error(`\n[enriched-gravity] ${msg}\n`);
+  log.error('cannot_start', msg);
   process.exit(1);
 }
 
+export const masterKeyIsFixed = Boolean(env.EG_MASTER_KEY);
 export const cfg = Object.freeze({
   version: '0.1.0',
   root,

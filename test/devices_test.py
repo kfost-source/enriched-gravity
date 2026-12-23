@@ -267,6 +267,9 @@ class Rig:
         with contextlib.redirect_stderr(io.StringIO()):
             self.controller.make_safe("starting")
             eg_node.LOGGER.flush()
+            self.controller.cycle()  # from now on the hub knows about the safe state at the start
+            self.controller.faults = {}  # a fault is logged when it is new: for the tests that is the next round
+            eg_node.LOGGER.flush()
 
     def sync(self, values, acks=(), describe=False):
         self.values.append(values)
