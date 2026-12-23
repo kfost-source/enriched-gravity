@@ -170,9 +170,16 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   }
   const offs = lastOffs.get(project.id) || lastOffs.set(project.id, Object.create(null)).get(project.id);
   const created = isOff ? hubClock() : pressTime(pressed, offs[c.key] ?? STARTED); // an "off" from before the start may be forgotten
-  if (!isOff && !S.rateLimit(`cmd:${project.id}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
+  const byAgent = actor.startsWith('ai:');
+  if (byAgent && !isOff) {
+    sweepCommands();
+    if (commands.get(project.id)?.some((x) => x.channel === c.key && !x.by.startsWith('ai:') && (x.status === 'pending' || x.status === 'sent'))) {
+      throw new HttpError(409, 'owner_first', 'The owner has just set this output, and the controller has not confirmed it yet. Look at the new value before you change it.');
+    }
+  }
+  if (!isOff && !S.rateLimit(`cmd:${project.id}:${byAgent ? 'ai' : 'owner'}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
 
-  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, status: 'pending' };
+  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending' };
   audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
   if (isOff) offs[c.key] = created;
 
@@ -215,10 +222,11 @@ export function switchSource(project) {
 }
 
 function sweepCommands() {
-  const t = hubClock();
+  // The hub's clock can stand still while the computer sleeps, so the ordinary one has a say, too.
+  const late = (c) => hubClock() - c.created > COMMAND_TTL || now() - c.wall > COMMAND_TTL;
   for (const [pid, q] of commands) {
     for (const c of q) {
-      if ((c.status === 'pending' || c.status === 'sent') && t - c.created > COMMAND_TTL) expire(pid, c);
+      if ((c.status === 'pending' || c.status === 'sent') && late(c)) expire(pid, c);
     }
     commands.set(pid, q.filter((c) => c.status === 'pending' || c.status === 'sent'));
   }
@@ -305,7 +313,6 @@ function authenticateNode(ctx) {
     throw e;
   };
   if (!node || node.revoked || !/^[A-Za-z0-9_-]{8,64}$/.test(nonce) || !/^[0-9a-f]{64}$/.test(sig)) deny('node_unauthorized');
-  if (!S.rateLimit(`node:${node.id}`, 300, 60_000)) throw new HttpError(429, 'rate_limited');
   const key = S.unseal(node.key, `node:${node.id}`);
   const expected = S.hmacHex(key, `v1:${node.id}:${h['x-eg-timestamp']}:${nonce}:${S.sha256(ctx.raw)}`);
   if (!S.safeEqual(sig, expected)) deny('node_unauthorized');
@@ -313,6 +320,8 @@ function authenticateNode(ctx) {
   if (!Number.isFinite(ts) || Math.abs(now() - ts) > SKEW) deny('clock_skew', { serverTime: now() }, { key, nonce });
   const nk = `${node.id}:${nonce}`;
   if (nonces.has(nk)) deny('replayed');
+  // Only what the controller itself signed counts.
+  if (!S.rateLimit(`node:${node.id}`, 300, 60_000)) throw new HttpError(429, 'rate_limited');
   nonces.set(nk, now() + 2 * SKEW);
   return { node, key, nonce };
 }

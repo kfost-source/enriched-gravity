@@ -42,18 +42,18 @@ function setup() {
   const source = (sim) => call('PATCH /api/projects/:id', { id }, { sim });
   const command = (value) => call('POST /api/projects/:id/commands', { id }, { channel: 'valve_open', value, source: sourceName(col.projects.get(id)) });
   /** One signed sync from the simulated controller. Returns the commands it was given. */
-  const sync = (values = {}) => {
+  const sync = (values = {}, whole = false) => {
     const raw = Buffer.from(JSON.stringify({ values }));
     const [ts, nonce] = [String(Date.now()), S.rid(12)];
     const sig = S.hmacHex(key, `v1:${node.id}:${ts}:${nonce}:${S.sha256(raw)}`);
     let reply;
     const res = { writeHead: () => {}, end: (text) => (reply = JSON.parse(text)) };
     call('POST /api/node/v1/sync', {}, JSON.parse(raw), { raw, res, req: { headers: { 'x-eg-node': node.id, 'x-eg-timestamp': ts, 'x-eg-nonce': nonce, 'x-eg-signature': sig } } });
-    return reply.commands.map((c) => c.value);
+    return whole ? reply : reply.commands.map((c) => c.value);
   };
   const values = () => call('GET /api/projects/:id', { id }).project.values;
   const history = () => call('GET /api/projects/:id/history', { id }, {}, { query: new URLSearchParams('channel=valve_open') }).points.map((p) => p[1]);
-  return { id, source, command, sync, values, history };
+  return { id, node: node.id, source, command, sync, values, history };
 }
 function agent(scopes) {
   const { id, token } = call('POST /api/ai/tokens', {}, { name: 'Agent', scopes });
@@ -337,6 +337,60 @@ test('a waiting command expires on time even if the clock of the hub is set back
   p.skip(31_000);
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() - 3_600_000 });
   assert.deepEqual(p.sync(), []);
+});
+
+test('a command does not outlive a sleep of the hub, during which its own clock stood still', (t) => {
+  const p = later(t);
+  p.command(40);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 3_600_000 });
+  assert.deepEqual(p.sync(), []);
+});
+
+test('the controller is told the true age of a press, whatever the clock of the hub did since', (t) => {
+  const p = later(t);
+  const age = () => { const { serverTime, commands } = p.sync({}, true); return serverTime - commands[0].issued; };
+  press(p, 40, 20_000);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() - 3_600_000 });
+  p.skip(5_000);
+  assert.ok(Math.abs(age() - 25_000) < 1_000);
+  press(p, 50, -200); // the estimate of a browser may be a little ahead
+  assert.ok(age() >= 0);
+});
+
+test('of an "off" and an "on" at the very same moment, "off" wins', (t) => {
+  const p = later(t);
+  t.mock.method(performance, 'now', () => 500_000);
+  press(p, 0, 0);
+  assert.throws(() => press(p, 70, 0), tooLate);
+});
+
+test('what an agent sends never uses up, replaces or undoes what the owner sends', () => {
+  const p = setup();
+  p.source(false);
+  call('PATCH /api/projects/:id', { id: p.id }, { aiControl: true });
+  const a = agent(['read', 'control']);
+  const byAgent = (value) => a.tool('send_command', { project_id: p.id, channel: 'valve_open', value, source: 'live hardware' });
+  p.command(0);
+  assert.throws(() => byAgent(70), /owner_first/);
+  assert.deepEqual(p.sync(), [0], 'the "off" of the owner is still there');
+  assert.throws(() => byAgent(70), /owner_first/, 'it was sent, but nobody has confirmed it yet');
+  p.source(true);
+  p.source(false);
+  p.command(40);
+  byAgent(0);
+  assert.deepEqual(p.sync(), [0], 'an agent may always switch off');
+  assert.throws(() => { for (let i = 0; i < 121; i++) byAgent(i % 2 ? 50 : 60); }, /rate_limited/);
+  p.command(30);
+  p.command(0);
+  assert.deepEqual(p.sync(), [0]);
+});
+
+test('messages without a valid signature do not use up the limit of a controller', () => {
+  const p = setup();
+  p.source(false);
+  for (let i = 0; i < 400; i++) assert.throws(() => call('POST /api/node/v1/sync', {}, {}, { raw: Buffer.from('{}'), req: { headers: { 'x-eg-node': p.node, 'x-eg-timestamp': String(Date.now()), 'x-eg-nonce': S.rid(12), 'x-eg-signature': '0'.repeat(64) } } }), (e) => e.status === 401 || e.status === 429);
+  p.command(40);
+  assert.deepEqual(p.sync(), [40]);
 });
 
 test('a late "off" is always accepted, and an "on" pressed before it cannot undo it', (t) => {
