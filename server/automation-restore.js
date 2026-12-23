@@ -53,7 +53,7 @@ export function keepAutomationSafe(current, next, file) {
     for (const { project } of next.prepare('SELECT project FROM automation').all()) if (projects.has(project) && !rows.has(project)) throw new Error('settings are missing');
   } catch {
     close(db);
-    return keepStops(current, next);
+    return keepStops(current, next, { checked: true });
   }
   try {
     carryAutomation(db, next, file);
@@ -88,9 +88,11 @@ function stopLost(current) {
  * All goes on as before, but what the owner stopped or switched off meanwhile stays so. Where nobody can tell, a
  * project with outputs is stopped. Doing it again changes nothing and returns the same.
  * @param current opens the tried database. It may fail
+ * @param checked settings that cannot be read count as stopped, as in the hub. Not for a version that was only tried:
+ *   it may save them in a form that this file does not know
  * @returns null, or what the owner has to know
  */
-export function keepStops(current, next) {
+export function keepStops(current, next, { checked = false } = {}) {
   if (!hasTable(next)) return stopLost(current);
   const tried = readTried(current, versionOf(next));
   const known = { projects: null, unknown: 0, damaged: 0 };
@@ -113,7 +115,7 @@ export function keepStops(current, next) {
       const was = row || { project: id, doc: EMPTY_DOC, state: JSON.stringify(newState()), enabled: null, off_reason: null, stop: 0, previewed: null, revision: 0 };
       const channels = parse(data)?.channels, hasOutputs = !Array.isArray(channels) || channels.some((c) => c?.kind === 'actuator');
       // Its settings were there before, and are gone although the project is not.
-      const unknown = !tried || (!!row && !now && tried.hasTable && tried.projects.has(id));
+      const unknown = !tried || (!!row && !now && tried.hasTable && tried.projects.has(id)) || (checked && !!now && !isReadable(now, tried.projects.get(id)));
       if (unknown && hasOutputs) known.unknown++;
       const stop = was.stop || (unknown ? hasOutputs : now?.stop) ? 1 : 0;
       // Going back switches schedules off by itself, so there that says nothing about what the owner wants.
@@ -133,16 +135,24 @@ const CANNOT_TELL = 'The newer or tried database cannot be read properly, so nob
 export const DAMAGED = 'Part of the database is damaged, so an emergency stop may be lost. Look at your hardware, and press the emergency stop again where you need it. Then restore a backup.';
 export const isDamage = (e) => [11, 26].includes(e.errcode & 0xff); // SQLITE_CORRUPT, SQLITE_NOTADB
 const versionOf = (db) => db.prepare('PRAGMA user_version').get().user_version;
+function isReadable(row, project) {
+  try {
+    checkSaved(row, parse(project).channels);
+    return true;
+  } catch {
+    return false;
+  }
+}
 /** Null if it cannot be relied on. */
 function readTried(open, version) {
   let db;
   try {
     db = open();
-    const projects = new Set(db.prepare("SELECT id FROM docs WHERE col = 'projects'").all().map((r) => r.id)); // an empty file has no such table
+    const projects = new Map(db.prepare("SELECT id, data FROM docs WHERE col = 'projects'").all().map((r) => [r.id, r.data])); // an empty file has no such table
     // Only a version from before the table can be without it. Otherwise it is damaged, or has another form.
     const isOlder = versionOf(db) < version, has = hasTable(db);
     if (!has && !isOlder) return null;
-    const list = has ? db.prepare('SELECT project, stop, enabled, revision FROM automation').all() : [];
+    const list = has ? db.prepare('SELECT project, doc, state, stop, enabled, revision FROM automation').all() : [];
     if (!list.every((r) => [0, 1].includes(r.stop) && Number.isSafeInteger(r.revision))) return null;
     return { projects, isOlder, hasTable: has, rows: new Map(list.map((r) => [r.project, r])) };
   } catch {

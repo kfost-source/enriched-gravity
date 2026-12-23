@@ -7,6 +7,7 @@
 //   Windows: node test/real/service.js --yes-change-this-computer     (as administrator)
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,6 +22,7 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
 const windows = process.platform === 'win32';
 const { layout } = await import(windows ? '../../tools/service/windows.js' : '../../tools/service/linux.js');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-real-'));
+const FIRST = '27002a4169f5512c45d4327bd3ebf70bb07e0d10'; // the real version 0.1.0, from before there was an installer
 
 // What was printed is also shown on the results page if it fails, because only people who are signed in can see a log.
 let printed = '';
@@ -70,8 +72,8 @@ const notes = () => inDatabase((db) => db.prepare("SELECT detail FROM audit WHER
 const version = () => JSON.parse(fs.readFileSync(path.join(layout.app, 'state.json'), 'utf8')).current;
 
 try {
-  const one = release('one', '1.0.1'), two = release('two', '1.0.2', 1);
-  const broken = release('broken', '1.0.3', 2, (code) => `${code}\nsetTimeout(() => { throw new Error('broken on purpose'); }, 500);\n`);
+  const one = release('one', '0.1.0'), two = release('two', '1.0.0', 1);
+  const broken = release('broken', '1.0.1', 2, (code) => `${code}\nsetTimeout(() => { throw new Error('broken on purpose'); }, 500);\n`);
 
 
   // Folders of somebody else are left alone, whatever is asked.
@@ -143,6 +145,15 @@ try {
   const owner = await hub.claim();
   const signedIn = async () => (await owner.call('GET', '/api/projects')).status === 200;
   assert.ok(await signedIn());
+  // Its code works once, so the next one has to be waited for. This hub has the clock of the computer.
+  hub.advance = (ms) => new Promise((r) => setTimeout(r, ms));
+  const signIn = async (who) => {
+    const r = await who.signIn(await hub.code());
+    assert.equal(r.data?.status, 'ok', r.text);
+    await who.refresh();
+  };
+  const { id: project } = await owner.project();
+  const stops = () => inDatabase((db) => db.prepare('SELECT project FROM automation WHERE stop = 1').all().map((r) => r.project));
 
   // Who runs it, and what may it write?
   if (windows) {
@@ -200,21 +211,29 @@ try {
   }
 
   note('before the update');
+  assert.deepEqual(stops(), []);
   ok(service(two, 'update'));
   await healthy();
-  assert.match(version(), /^1\.0\.2-/);
+  assert.match(version(), /^1\.0\.0-/);
+  assert.match(service(two, 'status').text, /Version: +1\.0\.0-\w+\s+Before: +0\.1\.0-/);
   note('after the update');
+  // Pressed now, so the copy from before the update knows nothing of it.
+  await signIn(owner);
+  assert.equal((await owner.call('POST', `/api/projects/${project}/stop`, {})).status, 200);
+  assert.deepEqual(stops(), [project]);
 
   const r = service(broken, 'update');
   assert.equal(r.code, 1);
   assert.match(r.text, /broken on purpose/);
-  assert.match(version(), /^1\.0\.2-/);
+  assert.match(version(), /^1\.0\.0-/);
   await healthy();
+  assert.deepEqual(stops(), [project], 'a failed update keeps the emergency stop');
   assert.deepEqual(notes(), ['before the update', 'after the update'], 'the data as it was');
 
   ok(service(two, 'back'));
   await healthy();
-  assert.match(version(), /^1\.0\.1-/);
+  assert.match(version(), /^0\.1\.0-/);
+  assert.deepEqual(stops(), [project], 'and so does going back');
   assert.deepEqual(notes(), ['before the update'], 'the database from before the update');
   assert.ok(fs.readdirSync(layout.data).some((f) => f.startsWith('database-set-aside-')));
   ok(service(one, 'stop'));
@@ -235,6 +254,33 @@ try {
   await healthy(false);
   assert.equal(entry.isThere(), false);
   for (const p of [layout.app, layout.data, layout.settings, layout.unit, windows ? null : '/var/lib/private/enriched-gravity']) assert.ok(!p || !fs.lstatSync(p, { throwIfNoEntry: false }), `${p} is gone`);
+
+  // Somebody who has used the very first version by hand, and takes the data along to 1.0.0.
+  const old = path.join(work, 'first'), git = (...args) => execFileSync('git', ['-C', old, ...args], { stdio: 'inherit' });
+  fs.mkdirSync(old);
+  git('init', '-q');
+  git('fetch', '-q', '--depth=1', 'https://github.com/kfost-source/enriched-gravity', FIRST);
+  git('checkout', '-q', 'FETCH_HEAD');
+  assert.match(fs.readFileSync(path.join(old, 'package.json'), 'utf8'), /"version": "0\.1\.0"/);
+  const byHand = spawn(process.execPath, ['server/index.js'], { cwd: old, stdio: 'ignore' });
+  const mine = path.join(old, 'data');
+  for (let i = 0; i < 60 && !(await fetch('http://localhost:8787/').then((r) => r.ok, () => false)); i++) await new Promise((r) => setTimeout(r, 500));
+  hub.dataDir = mine;
+  const user = await hub.claim();
+  const { id: tank } = await user.project();
+  byHand.kill();
+  await once(byHand, 'exit');
+  hub.dataDir = layout.data;
+  fs.cpSync(two, old, { recursive: true }); // the files of 1.0.0 over the old ones
+  assert.match(service(old, 'install').text, /has data of a hub/);
+  ok(service(old, 'install', '--data', mine));
+  await healthy();
+  assert.match(version(), /^1\.0\.0-/);
+  assert.equal(fs.readFileSync(path.join(layout.data, 'master.key'), 'utf8'), fs.readFileSync(path.join(mine, 'master.key'), 'utf8'));
+  await signIn(user);
+  assert.deepEqual((await user.call('GET', '/api/projects')).data.projects.map((p) => p.id), [tank], 'the project of the first version');
+  ok(service(two, 'remove', '--delete-data', '--yes'));
+  assert.ok(fs.existsSync(path.join(mine, 'enriched-gravity.db')), 'the data it came from is left alone');
   console.log('\nAll of it works.');
 } catch (e) {
   if (!windows) console.log(spawnSync('journalctl', ['-u', 'enriched-gravity', '-n', '60', '--no-pager'], { encoding: 'utf8' }).stdout);

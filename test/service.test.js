@@ -1125,7 +1125,7 @@ test('a database from before that is damaged at its beginning does not keep the 
 });
 
 /** Version two runs, and `during` happens to its data. Then the owner goes back. */
-async function goBack(t, during, { old = true } = {}) {
+async function goBack(t, during, { old = true, more = () => {} } = {}) {
   const s = await setUp(t);
   const sql = (fn) => {
     const d = new DatabaseSync(s.at('data', DB));
@@ -1145,6 +1145,7 @@ async function goBack(t, during, { old = true } = {}) {
   sql((d) => {
     d.prepare("INSERT INTO docs VALUES ('projects', 'p', ?)").run(JSON.stringify({ id: 'p', sim: { enabled: true }, channels: [{ key: 'pump', kind: 'actuator', type: 'boolean', min: 0, max: 1, label: 'Pump', unit: '' }] }));
     if (old) fill(d);
+    more(d);
   });
   s.add('two', { schema: 2 });
   s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'two' } });
@@ -1156,7 +1157,8 @@ async function goBack(t, during, { old = true } = {}) {
   s.state({ current: 'two', change: { id: 'c3', from: 'two', to: 'one', restore: 'c2' } });
   const log = await s.runUntil(/version one works/);
   await s.runUntil(() => s.report().done?.id === 'c3');
-  return { log, done: s.report().done, row: old ? sql((d) => d.prepare('SELECT stop, enabled FROM automation').get()) : null };
+  const stops = old && Object.fromEntries(sql((d) => d.prepare('SELECT project, stop FROM automation').all()).map((x) => [x.project, x.stop]));
+  return { log, done: s.report().done, stops, row: old ? sql((d) => d.prepare('SELECT stop, enabled FROM automation').get()) : null };
 }
 
 test('going back works with damaged automation settings, and then everything with outputs is stopped', async (t) => {
@@ -1184,6 +1186,18 @@ test('going back works with damaged automation settings, and then everything wit
   }
   r = await goBack(t, () => {});
   assert.deepEqual([r.row.stop, r.row.enabled, r.done.reason], [0, null, undefined]);
+  // Both at once: the settings of one project are gone, and those of another cannot be read. A third is as it should be.
+  const others = (d) => {
+    for (const id of ['q', 'r']) {
+      d.prepare("INSERT INTO docs SELECT col, ?, replace(data, '\"id\":\"p\"', ?) FROM docs WHERE col = 'projects' AND id = 'p'").run(id, `"id":"${id}"`);
+      d.prepare("INSERT INTO automation SELECT ?, doc, state, enabled, off_reason, stop, previewed, set_print, revision FROM automation WHERE project = 'p'").run(id);
+    }
+  };
+  for (const damage of ["doc = '{}'", "state = 'x'"]) {
+    r = await goBack(t, (d) => d.exec(`DELETE FROM automation WHERE project = 'p'; UPDATE automation SET ${damage} WHERE project = 'q'`), { more: others });
+    assert.deepEqual(r.stops, { p: 1, q: 1, r: 0 }, damage);
+    assert.match(r.done.reason.join(), /is on now/);
+  }
 });
 
 test('what the owner is told is true after a failed way back, and nothing from before is forgotten', async (t) => {
