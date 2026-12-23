@@ -167,9 +167,12 @@ async function checks(hub, fx, check, shots) {
   });
   await check('chart: buttons zoom in and move, finer readings arrive, and one step goes back', async () => {
     const before = await lineOf(), asked = () => page.eval(`performance.getEntriesByType('resource').filter((e) => /history\\?.*from=/.test(e.name)).length`), had = await asked();
-    for (let i = 0; i < 4; i++) await tool('Zoom in');
+    // Pressed within the page, because on a slow computer the chart can come to rest between two presses from outside.
+    await page.eval(`(() => { for (let i = 0; i < 4; i++) document.querySelector('.chart-tools [aria-label="Zoom in"]').click(); return 1; })()`);
     await settled();
-    assert.match(await where(), /\d/);
+    await page.until(`/\\d/.test(document.querySelector('.chart-where').innerText)`, 'the time shown');
+    for (const end = Date.now() + 15_000; (await asked()) === had && Date.now() < end;) await wait(50);
+    await wait(300); // time for a second request, which must not come
     const [long, near] = [await span(), (await asked()) - had];
     assert.ok(long > 40 && long < 48, `a 16th of 30 days is 45 hours, not ${long}`);
     assert.equal(near, 1, 'finer readings are asked for once, when the zoom has stopped');
@@ -182,14 +185,14 @@ async function checks(hub, fx, check, shots) {
     assert.match(await page.eval(`document.querySelector('.chart-stats').innerText`), /7\.9/);
   });
   await check('chart: mouse wheel, double-click and drag', async () => {
+    await full(); // whatever the check before this one left
     const [x, y, w, height] = await box(), mid = [Math.round(x + w / 2), Math.round(y + height / 2)];
     const wheel = (ctrl) => act([{ type: 'key', id: 'k', actions: ctrl ? [{ type: 'keyDown', value: '\uE009' }, { type: 'pause' }, { type: 'keyUp', value: '\uE009' }] : [{ type: 'pause' }, { type: 'pause' }, { type: 'pause' }] }, { type: 'wheel', id: 'w', actions: [{ type: 'pause' }, { type: 'scroll', x: mid[0], y: mid[1], deltaX: 0, deltaY: -120 }, { type: 'pause' }] }]);
     await wheel(false);
     await wait(100);
     assert.equal(await zoomed(), false, 'the wheel alone belongs to the page');
     await wheel(true);
-    await wait(100);
-    assert.equal(await zoomed(), true, 'Ctrl + wheel');
+    await page.until(`${C}.querySelector('svg').classList.contains('zoomed')`, 'Ctrl + wheel to zoom');
     await full();
     await act([{ type: 'pointer', id: 'p-mouse', parameters: { pointerType: 'mouse' }, actions: [{ type: 'pointerMove', x: mid[0], y: mid[1] }, ...[1, 2].flatMap(() => [{ type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }])] }]);
     await settled();
@@ -201,6 +204,7 @@ async function checks(hub, fx, check, shots) {
     await full();
   });
   await check('chart: two fingers zoom, one finger moves', async () => {
+    await full();
     const [x, y, w, height] = await box(), cy = Math.round(y + height / 2), cx = Math.round(x + w / 2);
     const finger = (id, from, to) => ({ type: 'pointer', id, parameters: { pointerType: 'touch' }, actions: [{ type: 'pointerMove', x: from, y: cy }, { type: 'pointerDown', button: 0 }, ...[1, 2, 3, 4].map((i) => ({ type: 'pointerMove', x: Math.round(from + ((to - from) * i) / 4), y: cy, duration: 30 })), { type: 'pointerUp', button: 0 }] });
     await act([finger('f1', cx - 40, cx - 160), finger('f2', cx + 40, cx + 160)]);
@@ -255,11 +259,12 @@ async function checks(hub, fx, check, shots) {
     await page.until(`${C}.querySelector('.spread')?.getAttribute('d')`);
     await settled();
     if (shots) await page.screenshot(path.join(shots, 'chart-year.png'));
+    const asked = `performance.getEntriesByType('resource').filter((e) => /summary\\?.*from=/.test(e.name)).length`, had = await page.eval(asked); // the page may have asked when it opened
     for (let i = 0; i < 5; i++) await tool('Zoom in');
     await settled();
-    assert.ok(await page.eval(`performance.getEntriesByType('resource').some((e) => /summary\\?.*from=/.test(e.name))`), 'hours were not asked for');
-    const n = (await lineOf()).split('L').length;
-    assert.ok(n > 200, `11 days have 274 hours, not ${n}`);
+    assert.equal(await zoomed(), true);
+    await page.until(`${asked} > ${had}`, 'hours to be asked for');
+    await page.until(`${C}.querySelector('.line').getAttribute('d').split('L').length > 200`, 'the 274 hours of 11 days');
     await full();
   });
   await page.close();
