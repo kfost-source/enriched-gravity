@@ -45,7 +45,13 @@ def code_problems(source, imports=()):
 
 def local_modules(drivers):
     """For check_imports(): would Python find this module in the controller's folder or the drivers' folder?"""
-    folders = [os.path.normcase(os.path.realpath(f)) for f in (os.path.dirname(os.path.abspath(__file__)), drivers)]
+    def forms(path):  # as it is written, and where links lead
+        return {os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.realpath(path))}
+
+    def within(path, folder):
+        return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+    folders = forms(os.path.dirname(os.path.abspath(__file__))) | forms(drivers)
 
     def is_local(module):
         try:
@@ -54,9 +60,10 @@ def local_modules(drivers):
             return True  # unclear, so no
         if spec is None:
             return False  # not on this computer: perhaps it is meant for a board
-        places = list(spec.submodule_search_locations or []) + ([spec.origin] if spec.has_location else [])
-        places = [os.path.normcase(os.path.realpath(p)) for p in places]
-        return any(p == f or p.startswith(f.rstrip(os.sep) + os.sep) for p in places for f in folders)
+        packages = set().union(*map(forms, spec.submodule_search_locations or []))
+        places = packages | (forms(spec.origin) if spec.has_location else set())
+        # A package around these folders leads to them as well: outer.hardware.drivers.x
+        return any(within(p, f) for p in places for f in folders) or any(within(f, p) for p in packages for f in folders)
 
     return is_local
 
@@ -78,7 +85,7 @@ def load_fake(source, name, imports=()):
         raise DeviceError("%s/fake.py: %s" % (name, "; ".join(problems)))
     space = {"__name__": "fake_" + name}
     try:
-        exec(compile(source, name + "/fake.py", "exec"), space)
+        exec(compile(source.decode(), name + "/fake.py", "exec"), space)  # as text: what was checked is what runs
         return space["Fake"]
     except Exception as e:
         raise DeviceError("%s/fake.py does not load: %r" % (name, e))

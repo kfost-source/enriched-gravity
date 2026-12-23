@@ -172,13 +172,14 @@ def command_approve(args):
     record = {"interface": INTERFACE, "devices": fingerprint(config_raw), "drivers": {n: f for n, (_, f) in sorted(shown.items())}, "fakes": fakes}
     path = approval_path(args.config)
     try:
-        os.unlink(path + ".new")  # left by an approval that was cut off
-    except FileNotFoundError:
-        pass
-    # A new file, never one or a link that somebody put there meanwhile.
-    with open(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(record, indent=2) + "\n")
-    os.replace(path + ".new", path)
+        if os.path.lexists(path + ".new"):
+            os.unlink(path + ".new")  # left by an approval that was cut off
+        # A new file, never one or a link that somebody put there meanwhile.
+        with open(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(record, indent=2) + "\n")
+        os.replace(path + ".new", path)
+    except OSError as e:
+        raise DeviceError("cannot write %s: %s" % (path, e.strerror))
     print("Approved: " + path)
     return 0
 

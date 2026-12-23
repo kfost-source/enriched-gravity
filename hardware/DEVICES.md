@@ -67,7 +67,8 @@ files it needs changes by one byte, the controller refuses to start until you ap
 **Approval is a decision, not a cage.** An approved driver runs with the same rights as the
 controller program. The automatic check refuses drivers that import or call things a driver does
 not need, which catches mistakes and makes surprises visible, but it cannot stop code that is
-written to hide. Read `driver.py` before you approve it. Run the controller as a user with no other rights.
+written to hide. Read `driver.py` before you approve it. Run the controller as a user with no other rights,
+and approve as that same user: nobody else can read `approved.json`.
 `test` runs `driver.py` and `fake.py` without asking for an approval, so read both before you test a driver from somebody else.
 
 ## Write a driver
@@ -104,7 +105,7 @@ Copy `hardware/drivers/template`, rename the folder, and edit its three files. T
 | `summary` | Optional: what it is for and what it needs, in a sentence or two. |
 | `uses` | The hardware access it needs: `gpio`, `pulses`, `i2c`, `onewire`. It gets nothing else. |
 | `shares_address` | Optional: `true` if several devices with this driver may use one I2C address, such as the inputs of one converter. Otherwise that is refused. |
-| `imports` | Optional: Python modules it needs besides `math`, `struct` and `binascii`. The owner is warned about each one, because it means the driver can do more than talk to its device, and changes to that module are not noticed. A driver cannot import files from the `hardware` folder or the drivers' folder: put everything in `driver.py`. |
+| `imports` | Optional: Python modules it needs besides `math`, `struct` and `binascii`. The owner is warned about each one, because it means the driver can do more than talk to its device, and changes to that module are not noticed. Files from the `hardware` folder or the drivers' folder are refused: put everything in `driver.py`. A module that loads others by name, such as `importlib`, can still reach them, so be wary of one. |
 | `points` | What it reads (`"kind": "sensor"`) and controls (`"kind": "actuator"`). `type` is `number` (then `min` and `max` are required) or `boolean`. `label` and `unit` are optional. |
 | `safe` | Required for each actuator: the value that is safe, or `{"setting": "name"}` when the owner chooses it. |
 | `settings` | `type` is `integer`, `number`, `boolean` or `text`. Numbers take `min` and `max`; a text can list its `choices`. A setting without a `default` must be filled in. |

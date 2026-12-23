@@ -48,7 +48,7 @@ class Folder(unittest.TestCase):
     """A temporary folder with a copy of the drivers."""
 
     def setUp(self):
-        self.dir = tempfile.mkdtemp(prefix="eg-devices-")
+        self.dir = tempfile.mkdtemp(prefix="eg_devices_")
         self.addCleanup(shutil.rmtree, self.dir)
         self.drivers = os.path.join(self.dir, "drivers")
         shutil.copytree(DRIVERS, self.drivers, ignore=shutil.ignore_patterns("__pycache__"))
@@ -257,7 +257,8 @@ class Approval(Folder):
         original = eg_check.read_files(os.path.join(self.drivers, "relay"), "driver.json", "driver.py")
         base = os.path.basename(self.drivers)
         # The folder with the drivers can be reached in two ways: through the controller's folder, or by itself.
-        for module, more in (("drivers.relay.extra", []), ("eg_node", []), ("devices", []), ("micropython.eg_board", []), ("%s.evil.extra" % base, [self.dir]), ("evil.extra", [self.drivers])):
+        for module, more in (("drivers.relay.extra", []), ("eg_node", []), ("devices", []), ("micropython.eg_board", []), ("%s.evil.extra" % base, [self.dir]), ("evil.extra", [self.drivers]),
+                             ("%s.%s.evil.extra" % (os.path.basename(self.dir), base), [os.path.dirname(self.dir)])):
             with self.subTest(module), mock.patch.object(sys, "path", more + sys.path):
                 for name, content in zip(("driver.json", "driver.py"), original):
                     with open(os.path.join(self.drivers, "relay", name), "wb") as fh:
@@ -279,6 +280,23 @@ class Approval(Folder):
         self.assertFalse(os.path.exists(ran))
         for module in (".x", "x..y", "", "a b", "x;y", "1x"):
             self.assertRaises(DeviceError, eg_devices.check_declaration, dict(declaration("relay"), imports=[module]), "relay")
+
+    @unittest.skipIf(os.name == "nt", "links need special rights on Windows")
+    def test_a_link_does_not_hide_that_a_file_is_beside_the_drivers(self):
+        outside = os.path.join(self.dir, "outside.py")
+        with open(outside, "w"):
+            pass
+        os.symlink(outside, os.path.join(self.drivers, "linked.py"))
+        with mock.patch.object(sys, "path", [self.drivers] + sys.path):
+            self.assertTrue(eg_check.local_modules(self.drivers)("linked"))
+        with mock.patch.object(sys, "path", [self.dir] + sys.path):
+            self.assertFalse(eg_check.local_modules(self.drivers)("outside"), "modules from elsewhere are the owner's choice")
+
+    def test_a_fake_runs_as_it_was_checked(self):
+        ran = os.path.join(self.dir, "ran")
+        source = "# coding: utf-7\n# note +AAo-import os; os.mkdir(%r)\nclass Fake:\n    pass\n" % ran
+        self.assertEqual(eg_check.load_fake(source.encode(), "relay").__name__, "Fake")
+        self.assertFalse(os.path.exists(ran))
 
     def test_a_changed_fake_does_not_run_either(self):
         self.write(RELAY)

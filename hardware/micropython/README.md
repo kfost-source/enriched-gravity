@@ -54,9 +54,9 @@ your devices nor the watchdog, so there is time to copy. Copy `approved.json` ba
   press Ctrl+C. During a restart, pins float for a moment: fit a resistor that keeps the load off.
 - **Run times can overrun.** `maxOnSec` is checked between steps, so an output can run some seconds
   longer, at most about as long as the watchdog waits. If switching off fails, the board tries again about every second (after up
-  to 5 seconds if it is waiting for the network) and restarts after 15 seconds. **If the part never answers, the output stays on**:
+  to 5 seconds if it is waiting for the network) and restarts after 15 seconds. It keeps restarting for as long as that lasts. **If the part never answers, the output stays on**:
   no program can change that, so a pump that must not run for long needs a timer or float switch of its own.
-- **A press may have to be repeated.** A command given before the board started, or before it finished making outputs safe, is
+- **A press may have to be repeated.** A command given before the board started, before it finished making outputs safe, or within a few seconds after, is
   ignored, so that it cannot undo the safe state. Only a command to the safe value is always obeyed.
 - **A hanging part stops everything on that board**, also switching off another output, until the watchdog restarts it.
 - **Messages appear a little later**, because the board prints only when nothing waits to be switched off. If there
