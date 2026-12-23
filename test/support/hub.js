@@ -29,14 +29,19 @@ export const cleanEnv = (extra = {}) => ({
 export const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'eg-test-'));
 export const removeDir = (dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 
-export const freePort = () =>
-  new Promise((resolve, reject) => {
-    const s = net.createServer().on('error', reject);
-    s.listen(0, '127.0.0.1', () => {
-      const { port } = s.address();
-      s.close(() => resolve(port));
+/** Free now, and below the ports that the system hands out by itself: another program could get one of those
+ *  before the hub starts. */
+export async function freePort() {
+  for (let i = 0; i < 100; i++) {
+    const port = crypto.randomInt(10_000, 32_000);
+    const free = await new Promise((resolve) => {
+      const s = net.createServer().on('error', () => resolve(false));
+      s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
     });
-  });
+    if (free) return port;
+  }
+  throw new Error('No free port found.');
+}
 
 function totp(secretB32, at) {
   let bits = '';
