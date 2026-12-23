@@ -170,8 +170,8 @@ For an output without a switched-on program there is no timer: it keeps the valu
 
 Any signed-in browser can press it, without a code. It works with or without automation. It
 
-- sends every output its safe value, again and again until the hardware reports it. In Simulation, real controllers are told to switch off
-  what they report as on;
+- sends every output its safe value, again and again until the hardware reports it. In Simulation, real controllers are told to put
+  what they report as running back to the safe value it had in Live hardware;
 - ends all manual overrides and refuses every command that would make something run;
 - switches automation off.
 
@@ -216,8 +216,11 @@ stays in the document, switched off, until the owner deletes or repairs it.
 
 When a project goes from Live hardware to Simulation, outputs that still run are told to go to their safe value, until their controller
 reports or confirms it, also after a restart of the hub. This is the safe value that held at the switch: nothing that is designed or set in
-Simulation reaches the hardware. An output "runs" as long as its controller has not said otherwise. If that controller is deleted
-from the project, the hub forgets about it.
+Simulation reaches the hardware. For the same reason controllers keep the set of limits from Live hardware meanwhile, and one that was never
+Live gets a set without channels and limits, so that only the emergency stop counts. An output "runs" as long as its controller has not said
+otherwise. The hub forgets about it if that controller is deleted from the project, or was told to switch it off ten times and has never confirmed
+anything about it. Back in Live hardware, what still runs is switched off by the design that holds then. This switch is refused during an
+emergency stop.
 
 Simulation and Live hardware have their own running times. Going back and forth neither uses up nor refreshes a limit.
 

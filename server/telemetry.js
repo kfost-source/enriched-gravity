@@ -146,7 +146,7 @@ function tryWrite(fn) {
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 /** automation.js checks every command here, and once more just before it is delivered. */
-let guard = { isSafe: (_project, c, value) => value === (c.type === 'boolean' ? 0 : c.min), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holder: () => undefined, rest: () => [], switched: () => {}, limitsFor: () => null, safeOf: () => 0, stopped: () => false };
+let guard = { isSafe: (_project, c, value) => value === (c.type === 'boolean' ? 0 : c.min), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, safeOf: () => 0, stopped: () => false };
 export const setOutputGuard = (g) => (guard = g);
 
 const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must never fire later
@@ -468,10 +468,14 @@ export function registerTelemetry(route) {
       const siblings = col.nodes.all().filter((n) => n.projectId === project.id);
       for (const c of commands.get(project.id) || []) {
         if (c.status !== 'pending') continue;
-        const owner = siblings.find((n) => (n.channels || []).includes(c.channel)) || siblings.find((n) => n.id === guard.holder(project, c.channel));
-        // An output that no controller reports, for example because reading it failed: switching off goes to all of them.
-        const all = c.safe && !owner && siblings.length > 1;
-        if (all ? c.given?.has(node.id) : owner ? owner.id !== node.id : siblings.length > 1) continue;
+        // Switching off goes to every controller that runs this output. If none is known to have it, for example
+        // because reading it failed, it goes to all of them.
+        const holders = guard.holders(project, c.channel);
+        const owner = siblings.find((n) => (n.channels || []).includes(c.channel)) || siblings.find((n) => holders.includes(n.id));
+        const to = [...new Set([...holders, ...(owner ? [owner.id] : [])])];
+        const all = c.safe && siblings.length > 1 && to.length !== 1;
+        if (c.given?.has(node.id)) continue; // once is enough: automation.js repeats it if it must
+        if (all ? to.length && !to.includes(node.id) : c.safe && to.length ? to[0] !== node.id : owner ? owner.id !== node.id : siblings.length > 1) continue;
         if (!stillAllowed(project, c)) {
           expire(project.id, c);
           continue;
@@ -495,7 +499,13 @@ export function registerTelemetry(route) {
     // A controller that keeps the limits itself says which revision it has. The set has a signature of
     // its own, over the exact text, so that the controller can still check it after a restart.
     if (Number.isSafeInteger(body.limits) && body.limits >= 0) {
-      const { set, day } = guard.limitsFor(project, body.limits) || {};
+      let news = null;
+      try {
+        news = guard.limitsFor(project, body.limits);
+      } catch (e) {
+        console.error(`[enriched-gravity] limits: ${e.message}`); // must never cost the commands in this reply
+      }
+      const { set, day } = news || {};
       if (day) reply.day = day;
       if (set) {
         const text = JSON.stringify(set);

@@ -248,8 +248,8 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   runs, or if the limits would no longer fit. Any other redesign of a channel in use switches automation off.
 - **The emergency stop** needs no code to press, survives a restart, and starts nothing when released. If it cannot be
   saved, for example on a full disk, it holds all the same, the page says so, and the hub keeps trying to save it.
-- **Commands to switch off** are repeated until the hardware reports the value, or confirms it if it reports none. Only the controller
-  that has the output counts. If none is known to have it, all of the project's controllers are told. On a full disk, readings
+- **Commands to switch off** are repeated until the hardware reports the value, or confirms it if it reports none. Every controller
+  that ran the output has to say so. If none is known to have it, all of the project's controllers are told. On a full disk, readings
   and commands go on without being written down.
 - **Settings that cannot be read** stop the project: only safe values are accepted, and controllers keep the last limits they have. The damaged
   settings are not overwritten until the owner starts over, with an authenticator code.
@@ -281,9 +281,9 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   that still believes it is playing with the simulation cannot move anything real. Switching off
   always works.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
-  and nothing done in Simulation reaches the hardware. The only commands sent put outputs that still ran back to the safe
-  value that held when the project left Live hardware, whatever is designed or set since, and, during an emergency stop,
-  switch off what a controller reports as on. Switching cancels waiting commands and clears the current values, and
+  and nothing designed or set in Simulation reaches the hardware. Controllers keep the limits and safe values that held when
+  the project left Live hardware, and get only the emergency stop if it was never Live. The only commands sent put outputs that
+  still run back to those safe values. Going to Live hardware is refused during an emergency stop. Switching cancels waiting commands and clears the current values, and
   history shows only samples from the source in use.
 - The reference client drops stale commands and never acknowledges a failed one. It calls
   `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.

@@ -5,7 +5,7 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
 import { starterFor, TIERS } from './templates.js';
-import { checkDesign } from './automation.js';
+import { checkDesign, checkSource } from './automation.js';
 import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView } from './telemetry.js';
 
 const now = S.now;
@@ -220,6 +220,7 @@ export function registerProjects(route) {
     if (b.brief !== undefined) next.brief = S.cleanText(b.brief, 12_000, '');
     if (b.settings !== undefined) next.settings = validateSettings(b.settings, p.settings);
     if (b.sim !== undefined && !!b.sim !== !!p.sim?.enabled) {
+      checkSource(p, b.sim !== true);
       next.sim = { enabled: b.sim === true };
       next.sourceLog = [...(p.sourceLog || []), [now(), next.sim.enabled]].slice(-1000); // tells live history from simulated
       events.push(['data_source', next.sim.enabled ? 'simulation' : 'live hardware']);

@@ -5,7 +5,7 @@ import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { broadcast, latest, queueCommand, setOutputGuard, simulate } from './telemetry.js';
-import { endManual, newState, noteSent, refusal, safeOf, same, scheduled, setManual, step, takeOver, wallClock } from './limits.js';
+import { endLater, endManual, hardwareView, newState, noteSent, refusal, safeOf, same, scheduled, setManual, step, takeOver, wallClock } from './limits.js';
 import { EMPTY, Refused, channelPrint, designConflict, loosened, otherSafe, validateAutomation } from './automation-format.js';
 
 const now = S.now;
@@ -34,9 +34,9 @@ const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 function read(project) {
   const r = q.load.get(project.id);
   if (!r) return { doc: structuredClone(EMPTY), state: newState() };
-  const doc = JSON.parse(r.doc), state = JSON.parse(r.state);
+  const doc = JSON.parse(r.doc), saved = JSON.parse(r.state), state = isObject(saved) ? { ...newState(), ...saved } : null;
   if (!isObject(doc) || !isObject(doc.sensors) || !isObject(doc.limits) || !Array.isArray(doc.programs) || !doc.programs.every(isObject)) throw new Error('the settings are incomplete');
-  if (!isObject(state) || !Object.keys(newState()).every((k) => isObject(state[k]) && Object.values(state[k]).every((v) => v !== null))) throw new Error('the running times are incomplete');
+  if (!isObject(state) || !Object.keys(newState()).every((k) => isObject(state[k]) && Object.values(state[k]).every((v) => (['rules', 'locks'].includes(k) ? v !== null : isObject(v))))) throw new Error('the running times are incomplete');
   // Limits always fit the channels, because a redesign that breaks them is refused.
   validateAutomation({ ...doc, programs: [] }, project.channels, doc);
   return { doc, state, enabled: r.enabled, offReason: r.off_reason, stop: !!r.stop, previewed: r.previewed, setPrint: r.set_print, revision: r.revision };
@@ -55,9 +55,10 @@ function of(project) {
     }
     a = {
       project: project.id, enabled: null, offReason: null, stop: false, previewed: null, setPrint: '', revision: 0, broken: false, ...saved,
-      clock: wallClock(saved.doc.timeZone), last: performance.now(), outputs: {}, faults: {}, asked: {}, acked: {}, told: {}, savedAt: 0, rows: 0, unsaved: false,
+      clock: wallClock(saved.doc.timeZone), last: performance.now(), outputs: {}, faults: {}, asked: {}, acked: {}, gaveUp: {}, told: {}, savedAt: 0, rows: 0, unsaved: false,
     };
     loaded.set(project.id, a);
+    if (project.sim?.enabled) toRest(project, a); // in case the hub stopped in the middle of a switch
   }
   return a;
 }
@@ -91,17 +92,39 @@ const docPrint = (doc) => S.sha256(JSON.stringify(doc));
 
 /* ---------- what the controller gets ---------- */
 
+/**
+ * The settings that hold for real hardware. In Simulation those are the ones from when the project left
+ * Live hardware, because a controller works out its safe values from them. Null if it was never Live.
+ */
+function forHardware(project, a) {
+  if (!project.sim?.enabled) return hardwareView(a.doc, project.channels);
+  return a.state.held.live || null;
+}
+
 /** The limits as one complete set. Its revision goes up whenever anything in it changes. */
 export function limitSet(project) {
   const a = of(project);
-  const set = {
-    version: 1, project: project.id, stop: a.stop, timeZone: a.doc.timeZone,
-    channels: project.channels.filter((c) => c.kind === 'actuator' || a.doc.sensors[c.key]).map(({ key, kind, type, min, max }) => ({ key, kind, type, min, max })),
-    sensors: a.doc.sensors, limits: a.doc.limits,
-  };
+  const { timeZone, sensors, limits, channels } = structuredClone(forHardware(project, a) || { timeZone: a.doc.timeZone, sensors: {}, limits: {}, channels: {} });
+  // An output that still has to go back to rest, and is no longer in the design, must be known to its controller until then.
+  for (const { key, rest } of Object.values(a.state.real)) {
+    if (!rest || channels[key]) continue;
+    channels[key] = { key, kind: 'actuator', type: rest.type, min: rest.min, max: rest.max };
+    limits[key] = { safe: rest.value };
+  }
+  const set = { version: 1, project: project.id, stop: a.stop, timeZone, channels: Object.values(channels), sensors, limits };
   const setPrint = S.sha256(JSON.stringify(set));
-  if (setPrint !== a.setPrint) change(a, { setPrint, revision: Math.max(a.revision + 1, now()) });
+  if (setPrint !== a.setPrint) renumber(a, { setPrint, revision: Math.max(a.revision + 1, now()) });
   return { ...set, revision: a.revision };
+}
+
+/** A set has to reach its controller also when its number cannot be saved now, or a full disk would hold up a stop. */
+function renumber(a, next) {
+  try {
+    change(a, next);
+  } catch (e) {
+    Object.assign(a, next, { unsaved: true }); // numbers follow the clock, so a restart does not give this one again
+    warn('could not save the number of a set of limits', e);
+  }
 }
 
 /** For a controller that has revision `held`: the set if it needs one, and the local day, for daily limits. */
@@ -111,7 +134,7 @@ function limitsFor(project, held) {
   let set = limitSet(project);
   // The hub was restored from an older backup: what it has now must count as newer than what it sent then.
   if (held > set.revision && held < now() + MAX_AHEAD) {
-    change(a, { revision: Math.max(held + 1, now()) });
+    renumber(a, { revision: Math.max(held + 1, now()) });
     set = { ...set, revision: a.revision };
   }
   const { date, sec } = a.clock(now());
@@ -177,6 +200,14 @@ function tick(project) {
     }
   }
   if (!isActive(a)) {
+    if (a.savedAt === -Infinity && !a.broken && !a.unsaved) {
+      try {
+        save(a);
+      } catch (e) {
+        a.unsaved = true;
+        warn('could not save which outputs have stopped', e);
+      }
+    }
     a.last = performance.now();
     a.outputs = {};
     return;
@@ -200,9 +231,13 @@ function tick(project) {
     const first = sent !== o.value;
     // Said again until the hardware reports it. An output that is never reported needs a confirmation instead.
     const since = seen && seen.age <= a.state.outs[c.key].sentAge + 50; // reported after it was told
-    const done = fresh ? same(c, seen.v, o.value) && (since || a.stop) : a.acked[c.key]?.value === o.value && !a.stop;
-    if (done && !first && o.by === 'idle' && !programmed(project, a, c.key)) takeOver(a.state, c.key); // nothing left to do
-    if (first ? !(fresh && sent === null && same(c, seen.v, o.value)) : asked >= RESEND_MS && !done) {
+    // The last report may come from one of two controllers, while the other one still runs the output.
+    const elsewhere = !project.sim?.enabled && o.value === safeOf(a.doc, c) && realOf(a, c.key).length > 0;
+    const done = fresh ? same(c, seen.v, o.value) && (since || a.stop) && !elsewhere : a.acked[c.key]?.value === o.value && !a.stop;
+    // An "off" from a person ends with a confirmation, whatever is reported after it. One from a limit goes by the reports.
+    const enough = done || (o.by === 'idle' && ((a.state.outs[c.key].once && a.acked[c.key]?.value === o.value) || a.gaveUp[c.key]));
+    if (enough && !first && o.by === 'idle' && !programmed(project, a, c.key)) takeOver(a.state, c.key); // nothing left to do
+    if (first ? !(fresh && sent === null && same(c, seen.v, o.value)) : asked >= RESEND_MS && !enough) {
       a.asked[c.key] = t;
       try {
         queueCommand(project, c.key, o.value, 'automation');
@@ -238,15 +273,47 @@ function switchOff(project, a, reason, actor, ip = '') {
 const programmed = (project, a, key) => !!a.enabled && !!project.sim?.enabled && a.doc.programs.some((p) => p.on && p.output === key);
 let manualMs = MANUAL_MS; // set for the length of one call by the route below
 
-/** Real outputs that run, as far as the hub knows: { key: { node, rest } }. Without its controller, an entry means nothing. */
-function realOf(a) {
-  for (const [key, x] of Object.entries(a.state.real)) if (!col.nodes.get(x.node)) delete a.state.real[key];
-  return a.state.real;
+/**
+ * Real outputs that run, as far as the hub knows: one entry for each controller and output, saved.
+ *   { key, node, unsure, offs, rest }
+ * unsure: it was told to run, but never confirmed it. offs: how often it was told to stop since.
+ * rest: what it has to go back to, with the shape the output had, when the project is no longer Live.
+ */
+const nameOf = (key, node) => `${node} ${key}`;
+const dirty = (a) => (a.savedAt = -Infinity); // save at the next look, not some time later
+function realOf(a, key) {
+  for (const [name, x] of Object.entries(a.state.real)) if (!col.nodes.get(x.node)) stopped(a, name); // its controller was deleted
+  return Object.values(a.state.real).filter((x) => key === undefined || x.key === key);
 }
-function runs(a, key, node) {
-  if (a.state.real[key]?.node !== node) a.savedAt = -Infinity; // save it at the next look, not some time later
-  a.state.real[key] = { node };
+function runs(a, key, node, unsure = false) {
+  const x = a.state.real[nameOf(key, node)];
+  if (x && (!x.unsure || unsure)) return;
+  a.state.real[nameOf(key, node)] = { ...x, key, node, unsure };
+  dirty(a);
 }
+function stopped(a, name) {
+  if (!a.state.real[name]) return;
+  delete a.state.real[name];
+  dirty(a);
+}
+/** Told to stop once more. A controller that never confirms anything about an output does not have it. */
+const MAX_OFFS = 10;
+function toldOff(a, key, node) {
+  const x = a.state.real[nameOf(key, node)];
+  if (!x) return;
+  x.offs = (x.offs || 0) + 1;
+  if (!x.unsure || x.offs < MAX_OFFS) return;
+  stopped(a, nameOf(key, node));
+  a.gaveUp[key] = true;
+}
+/** Decide what outputs that run go back to, by the settings that hold now. Nothing tried out in Simulation later changes it. */
+function toRest(project, a) {
+  for (const x of realOf(a)) {
+    const c = project.channels.find((y) => y.key === x.key && y.kind === 'actuator');
+    if (c) x.rest ||= { value: safeOf(a.doc, c), type: c.type, min: c.min, max: c.max };
+  }
+}
+const isReading = (v) => typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
 
 const guard = {
   limitsFor,
@@ -260,6 +327,7 @@ const guard = {
     const a = of(project);
     delete a.acked[c.key];
     if (actor === 'automation') return noteSent(a.state, c.key, value);
+    delete a.gaveUp[c.key];
     // Count up to this moment and again from it, so that short pulses between two rounds count too.
     const count = isActive(a);
     if (count) look(project, a);
@@ -270,33 +338,44 @@ const guard = {
     } else {
       takeOver(a.state, c.key);
       // Said again until it is done: the one reply that carries it can get lost.
-      if (!project.sim?.enabled && value === safeOf(a.doc, c)) a.state.outs[c.key].ending = true;
+      if (!project.sim?.enabled && value === safeOf(a.doc, c)) {
+        Object.assign(a.state.outs[c.key], { ending: true, once: true });
+        a.asked[c.key] = performance.now();
+      }
     }
     if (count) look(project, a);
   },
   /** A controller was given this command. */
   delivered(project, c, value, node) {
-    if (value !== safeOf(of(project).doc, c)) runs(of(project), c.key, node);
+    const a = of(project);
+    if (value === safeOf(a.doc, c)) return toldOff(a, c.key, node);
+    const x = a.state.real[nameOf(c.key, node)];
+    if (x) Object.assign(x, { offs: 0, rest: undefined });
+    runs(a, c.key, node, true);
   },
-  /** A controller says it carried out a command. False if another one has the output. */
+  /** A controller says it carried out a command. False while another one may still run the output. */
   acked(project, key, value, node) {
-    const a = of(project), c = project.channels.find((x) => x.key === key), safe = !!c && value === safeOf(a.doc, c), real = realOf(a)[key];
-    if (real && real.node !== node) return false;
+    const a = of(project), c = project.channels.find((x) => x.key === key), safe = !!c && value === safeOf(a.doc, c);
+    if (safe) stopped(a, nameOf(key, node));
+    else runs(a, key, node);
+    if (realOf(a, key).some((x) => x.node !== node)) return false;
     a.acked[key] = { value, safe, t: now() };
-    if (safe) delete a.state.real[key];
     return true;
   },
   /** Readings of live hardware that were just accepted, before this sync's commands. */
   reported(project, values, node) {
     const a = of(project);
     for (const c of project.channels) {
-      if (c.kind !== 'actuator' || values[c.key] === undefined) continue;
-      if (!same(c, values[c.key], safeOf(a.doc, c))) runs(a, c.key, node);
-      else if (a.state.real[c.key]?.node === node) delete a.state.real[c.key];
+      const v = values[c.key];
+      if (c.kind !== 'actuator' || v === undefined) continue;
+      const off = Math.abs(v - safeOf(a.doc, c));
+      // A valve that says it has closed may go on to report 2 %.
+      if (same(c, v, safeOf(a.doc, c)) || (a.acked[c.key]?.safe && c.type !== 'boolean' && off <= (c.max - c.min) / 20)) stopped(a, nameOf(c.key, node));
+      else runs(a, c.key, node);
     }
   },
-  /** The controller that last ran this output, if it still belongs to the project. */
-  holder: (project, key) => realOf(of(project))[key]?.node,
+  /** The controllers that last ran this output, if they still belong to the project. */
+  holders: (project, key) => realOf(of(project), key).map((x) => x.node),
   /**
    * The project went to its other source. Timers, programs and readings of one mean nothing to the other,
    * and running times are kept apart, so that neither uses up or refreshes the limits of the other.
@@ -312,15 +391,19 @@ const guard = {
     }
     const { real, parked, outs } = a.state;
     for (const o of Object.values(outs)) Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
-    for (const [key, x] of Object.entries(realOf(a))) {
-      const c = project.channels.find((y) => y.key === key);
-      // What it has to go back to is decided now, by the settings that held for the hardware. Whatever is
-      // tried out in Simulation later, by the owner or an agent, never reaches it.
-      if (sim) x.rest ||= { value: safeOf(a.doc, c), type: c.type, min: c.min, max: c.max };
-      else if (c?.kind === 'actuator' && x.rest && x.rest.type === c.type && x.rest.min === c.min && x.rest.max === c.max) delete x.rest;
-    }
     a.state = { ...newState(), real, outs: parked, parked: outs };
-    Object.assign(a, { asked: {}, acked: {}, told: {}, outputs: {}, faults: {}, last: performance.now() });
+    if (sim) {
+      a.state.held = { live: hardwareView(a.doc, project.channels) };
+      toRest(project, a);
+    } else {
+      for (const x of realOf(a)) {
+        const c = project.channels.find((y) => y.key === x.key && y.kind === 'actuator');
+        if (!c) continue; // not in the design any more: it goes on by `rest`
+        delete x.rest;
+        endLater(a.state, c.key); // from here on the design counts again, and nobody has set this output since
+      }
+    }
+    Object.assign(a, { asked: {}, acked: {}, gaveUp: {}, told: {}, outputs: {}, faults: {}, last: performance.now() });
     look(project, a); // a limit that was used up holds from the first command on
     try {
       if (!a.broken) save(a);
@@ -335,17 +418,22 @@ const guard = {
    */
   rest(project, values, acks, node) {
     const a = of(project), out = [], id = (key) => `rest:${node}:${key}`;
-    for (const [key, x] of Object.entries(realOf(a))) {
-      if (x.node !== node || !x.rest) continue;
-      const v = Number(values[key]);
-      if (acks.includes(id(key)) || (['number', 'boolean'].includes(typeof values[key]) && same(x.rest, v, x.rest.value))) delete a.state.real[key];
-      else out.push({ id: id(key), channel: key, value: x.rest.value, issued: now() });
+    const tell = (key, value) => out.push({ id: id(key), channel: key, value, issued: now() });
+    for (const { key, rest, ...x } of realOf(a)) {
+      if (x.node !== node || !rest) continue;
+      const v = values[key];
+      if (acks.includes(id(key)) || (isReading(v) && same(rest, Number(v), rest.value))) stopped(a, nameOf(key, node));
+      else {
+        tell(key, rest.value);
+        toldOff(a, key, node);
+      }
     }
-    // The emergency stop also reaches what somebody switched on at the device itself. Only "off" is safe to send there.
+    // The emergency stop also reaches what somebody switched on at the device itself.
     if (a.stop && project.sim?.enabled) {
-      for (const c of project.channels) {
-        const v = Number(values[c.key]);
-        if (c.kind === 'actuator' && !a.state.real[c.key] && ['number', 'boolean'].includes(typeof values[c.key]) && Number.isFinite(v) && v !== 0 && safeOf(a.doc, c) === 0 && !same(c, v, 0)) out.push({ id: id(c.key), channel: c.key, value: 0, issued: now() });
+      const live = forHardware(project, a);
+      for (const c of live ? Object.values(live.channels) : project.channels) {
+        const v = values[c.key], safe = live ? safeOf(live, c) : 0; // never Live: nobody has said yet what is safe, but off
+        if (c.kind === 'actuator' && isReading(v) && !same(c, Number(v), safe) && !out.some((x) => x.channel === c.key)) tell(c.key, safe);
       }
     }
     return out;
@@ -356,15 +444,20 @@ const guard = {
 setOutputGuard(guard);
 
 /** Called before the channels of a project change. Throws if that would get around a limit or a stop. */
+/** During an emergency stop nothing may start, and the design made in Simulation may have other safe values. */
+export function checkSource(project, live) {
+  if (live && of(project).stop) throw new HttpError(409, 'stopped', 'Release the emergency stop before you switch to live hardware. Automation stays off.');
+}
+
 export function checkDesign(project, channels, actor) {
   const a = of(project), agent = actor !== 'owner', live = !project.sim?.enabled;
   const why = designConflict(a.doc, project.channels, channels, { agent, stop: a.stop, live });
   if (why) throw new HttpError(agent ? 403 : 409, 'design_conflict', why);
   if (!live) return; // real outputs that still run are remembered with what they need, whatever the design says now
-  const next = new Map(channels.map((c) => [c.key, c])), real = realOf(a);
+  const next = new Map(channels.map((c) => [c.key, c]));
   const on = project.channels.filter((c) => {
     const b = next.get(c.key);
-    return c.kind === 'actuator' && real[c.key] && (b?.kind !== c.kind || b.type !== c.type || b.min !== c.min || b.max !== c.max);
+    return c.kind === 'actuator' && realOf(a, c.key).length && (b?.kind !== c.kind || b.type !== c.type || b.min !== c.min || b.max !== c.max);
   });
   if (on.length) throw new HttpError(409, 'output_running', `Switch these off first, because the hub could not do it afterwards: ${on.map((c) => c.label).join(', ')}. If their controller no longer exists, delete it on the Hardware tab.`);
 }

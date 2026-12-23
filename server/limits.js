@@ -26,8 +26,12 @@ export function wallClock(timeZone) {
   };
 }
 
-export const newState = () => ({ sensors: {}, outs: {}, locks: {}, rules: {}, manual: {}, parked: {}, real: {} }); // the last two belong to automation.js
+export const newState = () => ({ sensors: {}, outs: {}, locks: {}, rules: {}, manual: {}, parked: {}, real: {}, held: {} }); // the last three belong to automation.js
 const outOf = (state, key) => (state.outs[key] ||= { sent: null, sentAge: 0, running: false, on: 0, run: 0, off: null, date: '', daily: 0, by: null, ending: false });
+
+const shape = ({ key, kind, type, min, max }) => ({ key, kind, type, min, max });
+/** What a controller has to know about a project. */
+export const hardwareView = (doc, channels) => ({ timeZone: doc.timeZone, sensors: doc.sensors, limits: doc.limits, channels: Object.fromEntries(channels.filter((c) => c.kind === 'actuator' || doc.sensors[c.key]).map((c) => [c.key, shape(c)])) });
 
 /** Always a value the output accepts, whatever the document says: a stop must never be refused for its value. */
 export function safeOf(doc, c) {
@@ -233,5 +237,7 @@ export function refusal(doc, c, state, value, stop) {
 
 /** Forget that a limit or a program ended this output: somebody has set it since. */
 export function takeOver(state, key) {
-  Object.assign(outOf(state, key), { ending: false, by: null });
+  Object.assign(outOf(state, key), { ending: false, by: null, once: false });
 }
+/** Put it back to its safe value, unless somebody sets it first. */
+export const endLater = (state, key) => (outOf(state, key).ending = true);

@@ -495,3 +495,158 @@ test('one controller cannot keep the others from getting limits', async (t) => {
   assert.ok(revision < Date.now() + 400 * 24 * HOUR, String(revision));
   void owner;
 });
+
+/* ---------- found by a third look ---------- */
+
+const setOf = (reply) => JSON.parse(reply.data.limits.set);
+
+test('a controller never gets safe values that were designed or set in Simulation', async (t) => {
+  const { owner, base, put, post, redesign, command, controller } = await setUp(t);
+  const { node, hw, sync } = await controller({ valve_open: 0, refill: 0 });
+  const { token } = await owner.token(['read', 'design']);
+  const trick = { refill: { type: 'number', min: 1, max: 2, initial: 1 }, valve_open: { min: 60, initial: 60 } };
+  assert.equal((await redesign(trick, token)).isError, false);
+  await post('stop');
+  let set = setOf(await node.sync({ values: {}, limits: 0 }));
+  assert.deepEqual([set.stop, set.channels, set.limits], [true, [], {}], 'never Live: only the stop');
+  assert.equal((await owner.call('PATCH', base, { sim: false })).data.error, 'stopped', 'and these cannot become the safe values of a stopped project');
+  await owner.stepUp();
+  await post('stop/release');
+  await redesign({ refill: { type: 'boolean', min: 0, max: 1, initial: 0 }, valve_open: { min: 0, initial: 0 } });
+  await owner.call('PATCH', base, { sim: false });
+  await sync();
+  await command('valve_open', 80);
+  await sync();
+  await sync();
+  await owner.call('PATCH', base, { sim: true });
+  assert.equal((await redesign({ valve_open: { min: 60, initial: 60 } }, token)).isError, false);
+  await owner.stepUp();
+  await put({ limits: { refill: { safe: 1 } } });
+  await post('stop');
+  set = setOf(await node.sync({ values: { valve_open: 80 }, limits: 0 }));
+  assert.deepEqual([set.stop, set.limits, set.channels.find((c) => c.key === 'valve_open').min], [true, {}, 0], 'as it was in Live');
+  assert.deepEqual(told(await sync()), [['valve_open', 0]]);
+  hw.valve_open = 80; // switched on at the device, during the stop
+  hw.refill = 1;
+  assert.deepEqual(told(await sync()).sort(), [['refill', 0], ['valve_open', 0]]);
+});
+
+test('on a full disk, the stop also reaches a controller that keeps limits', async (t) => {
+  const { hub, put, post, command, controller } = await setUp(t, { sim: false });
+  const { node, sync } = await controller({ refill: 0 });
+  await put({ limits: { refill: { maxOnSec: 600 } } });
+  const { revision } = setOf(await node.sync({ values: { refill: 0 }, limits: 0 }));
+  await command('refill', 1);
+  await sync();
+  await sync();
+  inDatabase(hub, (db) => ['i:INSERT', 'u:UPDATE'].forEach((x) => db.exec(`CREATE TRIGGER full_${x[0]} BEFORE ${x.slice(2)} ON automation ${FULL}`)));
+  assert.equal((await post('stop')).data.unsaved, true);
+  await wait(1200);
+  const reply = await node.sync({ values: { refill: 1 }, limits: revision });
+  assert.equal(reply.status, 200);
+  assert.ok(told(reply.data.commands).some(([k, v]) => k === 'refill' && v === 0));
+  assert.equal(setOf(reply).stop, true);
+  const again = setOf(await node.sync({ values: { refill: 0 }, limits: revision })).revision;
+  assert.equal(again, setOf(reply).revision, 'one number for one set');
+});
+
+test('an output that was running goes to rest after a change in Simulation, also back in Live', async (t) => {
+  const { hub, owner, base, redesign, command, controller, until } = await setUp(t, { sim: false });
+  const { node, hw, sync } = await controller({ valve_open: 0 });
+  const toSim = async () => {
+    await command('valve_open', 50);
+    await sync();
+    await sync();
+    assert.equal(hw.valve_open, 50);
+    await owner.call('PATCH', base, { sim: true });
+    await sync({ obey: false }); // lost
+  };
+  await toSim();
+  await redesign({ valve_open: { max: 90 } });
+  await owner.call('PATCH', base, { sim: false });
+  await until(async () => (await sync(), hw.valve_open === 0), 'at rest in Live');
+  await sync();
+  await toSim();
+  await redesign({ valve_open: null });
+  await owner.call('PATCH', base, { sim: false });
+  const set = setOf(await node.sync({ values: {}, limits: 0 }));
+  assert.deepEqual([set.channels.some((c) => c.key === 'valve_open'), set.limits.valve_open], [true, { safe: 0 }], 'its controller still accepts the command');
+  assert.deepEqual(told(await sync()), [['valve_open', 0]]);
+  assert.deepEqual(await sync(), []);
+  assert.equal(setOf(await node.sync({ values: {}, limits: 0 })).channels.some((c) => c.key === 'valve_open'), false);
+  void hub;
+});
+
+test('an "off" ends: with a confirmation, or when the controller does not know the output', async (t) => {
+  const { hub, command, controller, redesign } = await setUp(t, { sim: false });
+  const { hw, sync } = await controller({ valve_open: 0 });
+  const rounds = async (n, fn) => {
+    let count = 0;
+    for (let i = 0; i < n; i++) {
+      count += (await fn()).length;
+      await hub.advance(11 * SECOND);
+      await wait(1100);
+    }
+    return count;
+  };
+  await command('valve_open', 50);
+  await sync();
+  await sync();
+  await command('valve_open', 0);
+  const [off] = await sync();
+  hw.valve_open = 2;
+  await sync({ acks: [off.id] });
+  assert.equal(await rounds(3, sync), 0, 'closed, although it reports 2 %');
+  assert.equal((await redesign({ valve_open: { max: 90 } })).status, 200);
+
+  await command('refill', 1); // this controller refuses it, and neither reports nor confirms it
+  await sync({ obey: false });
+  await command('refill', 0);
+  const count = await rounds(14, () => sync({ obey: false }));
+  assert.ok(count >= 5 && count <= 12, `told ${count} times`);
+  assert.equal((await redesign({ refill: null, valve_open: { max: 90 } })).status, 200);
+});
+
+test('every controller that runs an output is told to stop, and a finished one is not told again after a restart', async (t) => {
+  const { hub, owner, base, command, controller, until } = await setUp(t, { sim: false });
+  const a = await controller({ refill: 0 }, 'A'), b = await controller({ refill: 0 }, 'B');
+  const both = async () => [told(await a.sync()), told(await b.sync())];
+  a.hw.refill = b.hw.refill = 1;
+  await both();
+  await command('refill', 0);
+  await until(async () => (await both(), !a.hw.refill && !b.hw.refill), 'both off in Live');
+  await both();
+  await wait(1200); // this "off" is finished
+  a.hw.refill = b.hw.refill = 1;
+  await both();
+  assert.deepEqual([a.hw.refill, b.hw.refill], [1, 1]);
+  await owner.call('PATCH', base, { sim: true });
+  assert.deepEqual(await both(), [[['refill', 0]], [['refill', 0]]]);
+  await both();
+  await wait(1500);
+  a.hw.refill = 1; // at the device
+  assert.deepEqual(await both(), [[], []]);
+  await hub.restart();
+  assert.deepEqual(await both(), [[], []]);
+});
+
+test('saved states of an earlier version are read, and damaged ones stop the project', async (t) => {
+  const { hub, owner, put, get } = await setUp(t);
+  await put({ limits: { refill: { maxOnSec: 60 } } });
+  const change = (fn) => hub.restart(() => inDatabase(hub, (db) => {
+    const state = JSON.parse(db.prepare('SELECT state FROM automation').get().state);
+    fn(state);
+    db.prepare('UPDATE automation SET state = ?').run(JSON.stringify(state));
+  }));
+  await change((s) => ['real', 'parked', 'held'].forEach((k) => delete s[k]));
+  await owner.refresh();
+  assert.deepEqual([(await get()).broken, (await get()).stop], [false, false]);
+  for (const bad of [(s) => (s.outs = { refill: 5 }), (s) => (s.real = { x: 1 }), (s) => (s.manual = { refill: 'on' })]) {
+    await change((s) => {
+      Object.assign(s, { outs: {}, real: {}, manual: {} });
+      bad(s);
+    });
+    await owner.refresh();
+    assert.deepEqual([(await get()).broken, (await get()).stop], [true, true]);
+  }
+});
