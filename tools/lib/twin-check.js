@@ -74,6 +74,7 @@ export async function twinChecks(fx, hub, machine, check) {
       const values = Object.fromEntries(project.channelDefs.map((c) => [c.key, c.type === 'boolean' ? true : c.max])); // everything flows
       const moved = structuredClone(project.scene);
       moved.objects.find((o) => o.props?.part === 'front_door').position[2] += 0.5;
+      await Promise.all([450, 600].map((weight) => document.fonts.load(weight + " 20px 'DM Sans'")));
       /** A view that only draws when it is told to, always with the same version of the model. */
       const view = async (scene) => {
         const host = document.createElement('div');
@@ -85,8 +86,10 @@ export async function twinChecks(fx, hub, machine, check) {
         show(scene);
         const have = twin.versions.get('ndm-v3');
         twin.getModel('ndm-v3', 'light'); // a quick device may start with the fine one
-        while (!have.light) await new Promise((r) => setTimeout(r, 50));
+        while (!have.light || !twin.paint) await new Promise((r) => setTimeout(r, 50));
         twin.gone = true;
+        twin.newValues = true;
+        twin.paint(1e9); // the machine's own screen, at the same moment in every view
         const whole = () => { twin.models.set('ndm-v3', have.light); twin.draw(1, true); };
         const over = () => {
           if (!twin.overlay(2)) throw new Error('no picture was kept');
