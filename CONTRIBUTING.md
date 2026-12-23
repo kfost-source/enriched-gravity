@@ -22,7 +22,7 @@ address it prints, and start it again after a change. [docs/architecture.md](doc
 - **Fail safe.** When something goes wrong, an output goes off, not on.
 - Write for people who grow plants: short, plain sentences, and what to do next.
 - A released database upgrade is never edited. Add a new one.
-- Each source file starts with the line `SPDX-License-Identifier: AGPL-3.0-or-later`.
+- Each JavaScript, CSS and Python file has the line `SPDX-License-Identifier: AGPL-3.0-or-later` at its top.
 
 ## Checks
 
@@ -50,6 +50,8 @@ When you change a screen, and have Firefox installed, this opens every screen on
 ```bash
 npm run check:ui
 ```
+
+Test a driver with `python3 hardware/devices.py test NAME`, which uses a fake device.
 
 Tests start a real hub on a free port with its own temporary folder; `test/support/hub.js` has the
 helpers. A test should fail without your change: try that once.

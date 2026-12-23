@@ -10,7 +10,8 @@
 
 Measured on 23 December 2026 (UTC) on a Windows 11 PC (Intel Core Ultra 5 225F, 16 GB, Node 26.15.1, Firefox 162.0.2).
 Five runs each, back to back; the middle result, with the slowest in brackets. "Before" is version
-0.1.0 as first published (commit 27002a4).
+0.1.0 as first published (commit 27002a4). "After" was measured before the app could open without the hub:
+the download of the app's files in the background, for that purpose, is not included.
 
 | | Before | After |
 |---|---|---|

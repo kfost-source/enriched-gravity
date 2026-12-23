@@ -399,7 +399,7 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
              history.js (hourly and daily summaries, CSV downloads)
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
-public/      index.html, css/, js/ (dom, api, app, theme, catalog, chart, twin3d, twin2d, widgets, qr, views/)
+public/      index.html, sw.js, css/, js/ (dom, api, app, offline, theme, catalog, chart, twin3d, twin2d, widgets, qr, views/)
 hardware/    eg_node.py (reference node client), README.md (protocol)
              devices.py, drivers/ (open device interface, see DEVICES.md), micropython/ (ESP32, Pico W)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed-in demo on throwaway data)
@@ -429,7 +429,6 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
 - Passkeys (WebAuthn) as a second factor
 - Trying the device drivers and the MicroPython client on real hardware
 - Rules and schedules that sync to controllers
-- Data export (CSV) and long-term history roll-ups
 
 ## License
 

@@ -16,7 +16,9 @@ is in the [README](../README.md#project-layout), and the security rules are in
   the AI agents and the controllers, and runs the simulator.
 - **The page** (`public/`) is plain JavaScript modules, sent as they are. There is no build step.
 - **A controller** (`hardware/`) calls the hub every few seconds. The hub never calls a controller, so
-  nothing on the farm's network has to be reachable.
+  nothing on the farm's network has to be reachable. `devices.py` runs drivers that you approved on the
+  controller, and `micropython/` does the same on small boards. The hub never sends code. See
+  [DEVICES.md](../hardware/DEVICES.md).
 
 ## The way of a request
 
@@ -24,7 +26,9 @@ is in the [README](../README.md#project-layout), and the security rules are in
 
 1. Is the `Host` one of ours? If not, it stops here.
 2. A path outside the API is a file from `public/`. The list of files is read once at start-up.
-3. Limit the number of requests, per sign-in for the owner and per address for others, then find the route.
+3. Limit the number of requests: per sign-in or trusted browser for the owner, per address for others, with
+   agents counted apart. The health check and controller messages are not limited here; accepted
+   controller messages have a limit of their own. Then find the route.
 4. For the browser: same origin, the app's own header, sign-in, CSRF token and, where the route asks
    for it, a fresh authenticator code.
 5. Run the route's `before`, if it has one, which can refuse from the headers alone. Then read the body, up
@@ -39,11 +43,11 @@ A route says who may use it:
 | `'session'` | The signed-in owner. Use this unless there is a reason not to. |
 | `'sudo'` | The owner, with an authenticator code entered in the last minutes. For anything that changes who or what gets in. |
 | `'public'` | The app's own page before the sign-in. |
-| `'open'` | Anyone. The handler checks by itself: agents with a token, controllers with a signature. |
+| `'open'` | Anyone. The handler checks agents' tokens and controllers' signatures itself; the health check and sign-in addresses reveal nothing private. |
 
 `test/access.test.js` holds the list of all routes that work without a sign-in or need a fresh code,
-so a route cannot become open by accident. A few routes ask for the code only in some cases, inside the
-handler, such as switching on AI control.
+so a route cannot become open by accident. One route asks for the code only in one case, inside the
+handler: switching on AI control.
 
 ## Data
 
@@ -60,18 +64,22 @@ able to read again. A new kind of file in the data folder has to be added to the
 ## Readings and commands
 
 A project is either **simulated** or **live**, and the two never mix: switching cancels the
-commands that are waiting. The project remembers when it was switched, and that tells which source a single
+commands that are waiting, except an "off" on its way to real hardware. The project remembers when it was switched, and that tells which source a single
 reading came from, so read the table `samples` only through `fromCurrentSource()` or `was_simulated()`.
-Hourly summaries store the source themselves. `server/telemetry.js` handles both.
+Hourly summaries store the source themselves. `server/telemetry.js` handles readings and commands,
+`server/history.js` the summaries.
 
 A command from the owner or an agent goes through one function, `queueCommand`. It checks the channel,
-its minimum and maximum, that the sender knows whether the project is live, and how many were sent. An
+its minimum and maximum, that the sender knows whether the project is live, and how many were sent. A
+command names the source it is meant for, and one for live hardware is refused without it. The page also
+sends when the button was pressed, in the hub's time; a press older than 30 seconds, or older than a newer
+one, is refused. "Off" is always accepted. An
 agent cannot replace a command of the owner that is still on its way. It does **not** check whether AI
 control is on: whoever calls it for an agent has to do that first, as `send_command` in `server/mcp.js` does.
 
 The controller collects the command with its next signed message and confirms it. A command that is not
 collected in time expires. **Switching off is different:** an "off" (the channel's lowest value) is not
-counted, and is sent again until the controller confirms it. On delivery the limits and AI control are
+counted, and is sent again until the controller confirms it, for up to 5 minutes after it was first sent. On delivery the limits and AI control are
 checked once more. The controller client checks the signature and the age, and has run limits of its own; your
 `apply_command()` should check the range again.
 
@@ -90,3 +98,6 @@ itself. Nothing an agent sends is ever run, or put into the page as HTML.
   with `import()` when they are opened.
 - A live view is one long answer from the hub (`/api/projects/:id/stream`), which ends when the
   sign-in ends.
+- `public/sw.js` keeps one complete version of the app's public files, so the app opens without the hub. It
+  never handles API requests. The hub fills in its file list and version at start-up. `public/js/offline.js` keeps the
+  last known readings; `pick` lists what may be saved. Controls stay off without the hub, and no press is saved for later.
