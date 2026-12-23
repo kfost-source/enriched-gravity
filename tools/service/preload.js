@@ -7,7 +7,7 @@ if (isMainThread && process.send) {
   if (!process.connected) process.exit(0); // it ended before this began, and older versions of Node.js do not say so again
   process.once('disconnect', () => {
     if (!process.emit('SIGTERM', 'SIGTERM')) process.exit(0); // the hub's own way to stop, if it is ready for it
-    setTimeout(() => process.exit(0), 7000).unref();
+    setTimeout(() => process.exit(0), 11_000).unref(); // the hub itself waits up to 5 s for requests and 3 s for deletions
   });
   process.channel.unref();
 }

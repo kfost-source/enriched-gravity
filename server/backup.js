@@ -64,11 +64,50 @@ export async function removeLeftovers(dataDir, { hubStarted = false } = {}) {
       if (stat && ((hubStarted && /^[a-z]+-hub-/.test(name)) || Math.abs(Date.now() - stat.mtimeMs) > 86_400_000)) await removeLater(path.join(dir, name));
     }
   }
-  if (!readyRestore(dataDir)) await removeLater(path.join(dataDir, READY)); // cancelled, but it was in use
+  await removeCancelled(dataDir); // it was in use
   for (const name of await fs.promises.readdir(dataDir)) if (name.startsWith('restore-in-') && isEmptied(path.join(dataDir, name))) await removeLater(path.join(dataDir, name));
 }
 /** Delete without holding up the hub. */
-const removeLater = (p) => fs.promises.rm(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {});
+const removing = new Set();
+const removeLater = (p) => {
+  const done = fs.promises.rm(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {}).finally(() => removing.delete(done));
+  removing.add(done);
+  return done;
+};
+/** Wait until what was thrown away is gone, but no longer than this. */
+export const removalsEnded = (ms) => Promise.race([Promise.all(removing), new Promise((r) => setTimeout(r, ms).unref())]);
+
+/** Is there a restore in this folder that nobody cancelled? One that cannot be read just now may be. */
+function wanted(folder) {
+  try {
+    return !!JSON.parse(fs.readFileSync(path.join(folder, 'info.json'), 'utf8'));
+  } catch (e) {
+    return e.code !== 'ENOENT' && !(e instanceof SyntaxError);
+  }
+}
+/**
+ * Delete a cancelled restore. It gets another name first: nothing is ever deleted under the name
+ * restore-ready, because the next one may be put there at any time. If that happens at the very last
+ * moment, it goes back. One that is in use stays until the next clean-up.
+ */
+async function removeCancelled(dataDir) {
+  const ready = path.join(dataDir, READY), old = scratch(dataDir, 'restore', `hub-${crypto.randomBytes(6).toString('hex')}`);
+  for (let tries = 10; !wanted(ready); tries--) {
+    try {
+      fs.renameSync(ready, old);
+    } catch (e) {
+      if (!tries || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) return; // most often there is none
+      await new Promise((r) => setTimeout(r, 100));
+      continue;
+    }
+    if (!wanted(old)) return removeLater(old);
+    try {
+      return rename(old, ready);
+    } catch (error) {
+      return log.error('restore_lost', 'A backup that was ready to be restored could not be kept. Choose it again. Nothing else was changed.', { error });
+    }
+  }
+}
 
 function needRoom(dir, bytes) {
   const disk = fs.statfsSync(dir);
@@ -277,12 +316,12 @@ export function readyRestore(dataDir) {
     return null;
   }
 }
+/** Is there anything under its name, even if it cannot be read just now? */
+export const mayBeReady = (dataDir) => fs.existsSync(path.join(dataDir, READY));
 /** Without info.json it is not a restore any more, even if the rest is in use and stays for now. */
 export async function cancelRestore(dataDir) {
   await fs.promises.rm(path.join(dataDir, READY, 'info.json'), { force: true, maxRetries: 10, retryDelay: 100 });
-  const old = scratch(dataDir, 'restore');
-  const moved = await fs.promises.rename(path.join(dataDir, READY), old).then(() => true, () => false);
-  const gone = removeLater(moved ? old : path.join(dataDir, READY));
+  const gone = removeCancelled(dataDir);
   await Promise.race([gone, new Promise((r) => setTimeout(r, 1000).unref())]); // many photos take longer: that goes on by itself
 }
 
