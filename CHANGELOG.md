@@ -2,6 +2,14 @@
 
 The newest changes are at the top. Before you update, read [Updating](README.md#updating).
 
+## Not released yet
+
+### New
+
+- **Your own colors:** choose the accent, "on and good", background, cards and text under **Settings**, for the dark and the light look separately.
+  All text stays readable, dashboards and the twin keep their own colors, and warnings, alarms and the emergency stop stay yellow and red.
+  The choice is kept on each device.
+
 ## 1.0.0
 
 The app grew from a simulated twin into a hub that can look after real systems: it has limits, an emergency stop,
