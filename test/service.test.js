@@ -11,6 +11,7 @@ import { PassThrough } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { MIGRATIONS } from '../server/migrations.js';
 import { ServiceError, askToDelete, makeActions, makeInstaller, readSource } from '../tools/service.js';
 import * as linux from '../tools/service/linux.js';
 import * as windows from '../tools/service/windows.js';
@@ -18,6 +19,7 @@ import { readSettings } from '../tools/service/supervisor.js';
 import { ROOT, cleanEnv, freePort, removeDir, tempDir } from './support/hub.js';
 
 const DB = 'enriched-gravity.db';
+const SHARED = ['automation-restore.js', 'limits.js', 'migrations.js'];
 
 // Like the hub: refuses a newer database, saves a copy before an upgrade, uses WAL mode.
 const app = ({ schema, after = '' }) => `
@@ -47,6 +49,9 @@ async function setUp(t) {
   const at = (...p) => path.join(dir, ...p);
   for (const d of ['app/service', 'data']) fs.mkdirSync(at(d), { recursive: true });
   for (const f of ['supervisor.js', 'preload.js']) fs.copyFileSync(path.join(ROOT, 'tools/service', f), at('app/service', f));
+  fs.mkdirSync(at('server')); // where supervisor.js finds what it shares with the hub
+  for (const f of SHARED) fs.copyFileSync(path.join(ROOT, 'server', f), at('server', f));
+  fs.writeFileSync(at('package.json'), '{"type":"module"}');
   fs.writeFileSync(at('app/service/package.json'), '{"type":"module"}');
   fs.writeFileSync(at('hub.env'), `EG_PORT=${await freePort()}\n`);
   // A power cut just before the n-th time that a file gets its final name.
@@ -276,7 +281,7 @@ async function computer(t) {
     fs.writeFileSync(path.join(from, 'server/index.js'), app(options));
     fs.writeFileSync(path.join(from, 'server/secret.env'), 'EG_KEY=1');
     for (const f of ['supervisor.js', 'preload.js']) fs.copyFileSync(path.join(ROOT, 'tools/service', f), path.join(from, 'tools/service', f));
-    for (const f of ['backup.js', 'backup-file.js', 'log.js', 'migrations.js']) fs.copyFileSync(path.join(ROOT, 'server', f), path.join(from, 'server', f));
+    for (const f of ['backup.js', 'backup-file.js', 'log.js', ...SHARED]) fs.copyFileSync(path.join(ROOT, 'server', f), path.join(from, 'server', f));
     return from;
   };
   const using = (source, { dry = false } = {}) => makeInstaller({ sys, act: makeActions({ dry, say: (x) => said.push(x) }), say: (x) => said.push(x), source, patience: 30_000 });
@@ -933,6 +938,39 @@ test('going back ends the sign-ins and connections from before, and keeps the br
   s.state({ current: 'two', change: { id: 'c3', from: 'two', to: 'one', restore: 'c2' } });
   await s.runUntil(/version one works/);
   assert.deepEqual(sql('SELECT col, id, data FROM docs ORDER BY col, id'), ['devices,lost,revoked', 'devices,new,trusted', 'projects,p,kept']);
+});
+
+test('going back keeps an emergency stop, and leaves schedules and rules off', async (t) => {
+  const s = await setUp(t);
+  const table = MIGRATIONS.find((m) => m.name === 'schedules, rules and limits');
+  const sql = (fn) => {
+    const d = new DatabaseSync(s.at('data', DB));
+    try {
+      return fn(d);
+    } finally {
+      d.close();
+    }
+  };
+  s.add('one', { schema: 1, after: 'db.exec("CREATE TABLE IF NOT EXISTS docs (col TEXT, id TEXT, data TEXT)");' });
+  s.state({ current: null, change: { id: 'c1', from: null, to: 'one' } });
+  await s.runUntil(/version one works/);
+  sql((d) => {
+    table.up(d);
+    for (const id of ['p', 'q']) {
+      d.prepare("INSERT INTO docs VALUES ('projects', ?, ?)").run(id, JSON.stringify({ id, sim: { enabled: true }, channels: [] }));
+      d.prepare("INSERT INTO automation VALUES (?, ?, ?, 'on', NULL, 0, 'seen', '', 3)").run(id, '{"version":1,"timeZone":"UTC","sensors":{},"limits":{},"programs":[]}', '{"outs":{},"parked":{},"real":{},"manual":{},"rules":{},"sensors":{},"locks":{}}');
+    }
+  });
+  s.add('two', { schema: 2 });
+  s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'two' } });
+  await s.runUntil(/version two works/);
+  sql((d) => d.exec("UPDATE automation SET stop = 1, enabled = NULL, revision = 9 WHERE project = 'p'"));
+  s.state({ current: 'two', change: { id: 'c3', from: 'two', to: 'one', restore: 'c2' } });
+  await s.runUntil(/version one works/);
+  assert.equal(s.notes().schema, 1);
+  assert.deepEqual(sql((d) => d.prepare('SELECT project, stop, enabled, revision FROM automation ORDER BY project').all()).map((r) => ({ ...r })), [
+    { project: 'p', stop: 1, enabled: null, revision: 9 }, { project: 'q', stop: 0, enabled: null, revision: 3 },
+  ]);
 });
 
 test('taking data along that was cut off starts over, and links are refused', async (t) => {

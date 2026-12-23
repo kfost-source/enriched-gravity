@@ -594,7 +594,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
       settings();
       checkSpace();
       say(`Going back to ${previous.version}`);
-      if (copy) say('That version cannot read the newer database, so the copy from before the update is put in place. What was recorded since then is kept in a folder "database-set-aside-…" but is no longer shown. Your password and authenticator are the ones from before the update, and AI agents have to be connected again.');
+      if (copy) say('That version cannot read the newer database, so the copy from before the update is put in place. What was recorded since then is kept in a folder "database-set-aside-…" but is no longer shown. Your password and authenticator are the ones from before the update, and AI agents have to be connected again. Schedules and rules are off until you switch them on again.');
       return change(state, { to: previous.version, back: true, ...(copy ? { restore: previous.change } : {}) });
     },
 

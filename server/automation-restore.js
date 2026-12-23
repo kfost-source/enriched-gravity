@@ -33,6 +33,16 @@ export function pauseAutomation(db) {
   }
 }
 
+/**
+ * For going back to an earlier version of the app, with its database. That version may be older than this file, so
+ * its database is not upgraded: one without automation has nothing that could switch by itself.
+ */
+export function keepAutomationSafe(current, next, file) {
+  if (!hasTable(next)) return;
+  pauseAutomation(next);
+  carryAutomation(current, next, file);
+}
+
 /** @param current the database in use until now @param next the one that takes its place, in the file `file` */
 export function carryAutomation(current, next, file) {
   if (!hasTable(current)) return;

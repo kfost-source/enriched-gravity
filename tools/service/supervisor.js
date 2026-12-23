@@ -23,6 +23,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
+import { keepAutomationSafe } from '../../server/automation-restore.js';
 
 const DB = 'enriched-gravity.db';
 const DB_FILES = [DB, `${DB}-wal`, `${DB}-shm`, `${DB}-journal`];
@@ -120,6 +121,7 @@ function keyOf(data, own) {
 /**
  * A database copy from before an update also has the sign-ins and connections from then. They end, so
  * that nothing the owner has ended since comes back to life. Which browsers are trusted stays as it is now.
+ * So does an emergency stop, and schedules and rules wait until the owner switches them on again.
  */
 function endOldAccess(current, copy) {
   const to = new DatabaseSync(copy);
@@ -132,6 +134,7 @@ function endOldAccess(current, copy) {
       to.exec("BEGIN; DELETE FROM docs WHERE col IN ('sessions', 'tokens', 'devices')");
       for (const d of devices) put.run(d.id, d.data);
       to.exec('COMMIT');
+      keepAutomationSafe(from, to, copy);
     } finally {
       from.close();
     }
