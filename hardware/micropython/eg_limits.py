@@ -210,6 +210,8 @@ class Rules:
             running = said_on or sent_on and (not fresh or reading[1] >= o["sent_age"] or o["sent_age"] < TRUST_SENT)
             if date > o["date"]:
                 o["date"], o["daily"] = date, 0
+            elif date and o["date"] > next_day(next_day(date)):
+                o["date"] = date  # the hub's clock was wrong for a while. The next midnight must count again
             # The time since the last look belongs to what the output was doing then.
             if o["running"]:
                 o["run"] += elapsed
@@ -285,7 +287,7 @@ class Calendar:
     def set(self, day):
         date, left = day["date"], number(day["left"], 0, 100000)
         parts = date.split("-")
-        if [len(p) for p in parts] != [4, 2, 2] or not all(c in "0123456789" for p in parts for c in p) or not ("01" <= parts[1] <= "12" and "01" <= parts[2] <= "31"):
+        if not "2000" <= date < "3000" or [len(p) for p in parts] != [4, 2, 2] or not all(c in "0123456789" for p in parts for c in p) or not ("01" <= parts[1] <= "12" and "01" <= parts[2] <= "31"):
             raise NotUnderstood("the date is not valid")
         self.date, self.midnight = date, self.clock_ms() + int(left * 1000)
 
@@ -531,7 +533,7 @@ class Limits:
             why = self.rules.refusal(channel, value)
             if not why and self.retry_at is not None and "maxDailySec" in self.rules.limits.get(channel, ()):
                 why = "this board cannot save how long it ran today"
-            if why or any(k != "safe" for k in self.rules.limits.get(channel, ())):  # with limits, its conditions say what it depends on
+            if why or self.rules.limits.get(channel, {}).get("interlocks"):  # these say which sensors it depends on
                 return why
         return "nothing may run while a sensor is broken" if broken else None
 

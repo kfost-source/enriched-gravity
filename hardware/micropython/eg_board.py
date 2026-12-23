@@ -35,6 +35,7 @@ LARGEST_REPLY = 36 * 1024  # what the hub may send, on a board with room for it
 SMALL_REPLY = 10 * 1024    # on one without, such as a Pico W. Enough for a stop with 15 outputs, each with limits and a condition
 ROOM = 320 * 1024          # with less memory than this in all, it is one without
 SAVE_ANYWAY_MS = 5000
+CALM_MS = 30000
 RESEND_MS = 10000         # how long before an output that must be off is told again
 
 
@@ -251,8 +252,10 @@ class Board:
         self.asked = {}         # output -> when it was last told to go off because of a limit from the hub
         self.acks, self.faults = [], {}
         self.failed_syncs = self.interventions = 0
+        self.switched = {}  # output -> the number of the last intervention. None: the last one for all
         self.short = 0  # syncs in a row that ran out of memory
         self.is_safe = False
+        self.broken = None        # when enforcing the hub's limits last raised an error. Nothing may run for a while then
         self.tried = None         # when the last attempt to make safe ended
         self.unsafe_since = None  # since when that has been failing
         # When outputs were last made safe. A command that was given before that must not undo it.
@@ -287,13 +290,23 @@ class Board:
             if output.overdue(self.clock_ms()):
                 log("[limits] %s reached its longest run time" % channel)
                 self.interventions += 1
+                self.switched[channel] = self.interventions
                 switched = self.switch_off(channel, output)
                 output.safe_at = self.clock_ms()
                 if not switched:
                     failed = True  # and go on with the others
                     output.stop(self.clock_ms())
                     output.unsure = True
-        for channel, reason in self.hub.step(self.readings, self.last).items():
+        try:
+            due = self.hub.step(self.readings, self.last)
+            if self.broken is not None and self.clock_ms() - self.broken >= CALM_MS:
+                self.broken = None
+        except Exception as e:  # whatever goes wrong in there, outputs must end up safe
+            due, first, self.broken = {}, self.broken is None, self.clock_ms()
+            if first:
+                log("[limits] the hub's limits cannot be enforced, so nothing may run: %r" % e)
+                self.make_safe("an error in the limits")
+        for channel, reason in due.items():
             now, output, reading = self.clock_ms(), self.outputs[channel], self.readings.get(channel)
             if self.last.get(channel) == output.safe and self.hub.is_there(channel, reading, output.safe):
                 continue
@@ -302,6 +315,7 @@ class Board:
             self.asked[channel] = now
             log("[limits] switching %s to its safe value: %s" % (channel, reason))
             self.interventions += 1
+            self.switched[channel] = self.interventions
             if not self.switch_off(channel, output):
                 failed = True
             output.safe_at = self.clock_ms()
@@ -331,6 +345,7 @@ class Board:
 
     def make_safe(self, reason):
         self.interventions += 1
+        self.switched = {None: self.interventions}
         self.safe_at = self.clock_ms()
         self.acks = []
         self.is_safe = False
@@ -406,7 +421,7 @@ class Board:
                 if output is None or value != output.safe:  # nothing may hold up an "off"
                     if self.simulation:
                         raise Refused("the project is in Simulation mode")
-                    if self.interventions != known or not self.is_safe:
+                    if max(self.switched.get(None, 0), self.switched.get(channel, 0)) > known or not self.is_safe:
                         raise Refused("it was sent before the hub could know that outputs were made safe")
                     # A slow reply grows old on its way, too.
                     if age + self.clock_ms() - self.synced > COMMAND_MAX_AGE_MS:
@@ -436,7 +451,7 @@ class Board:
             self.is_off(channel, output)
             self.hub.sent(channel, value, True)
             return
-        why = self.hub.refusal(channel, value, bool(self.faults))
+        why = "the hub's limits cannot be enforced" if self.broken is not None else self.hub.refusal(channel, value, bool(self.faults))
         if why:
             raise Refused(why)
         before = (output.used, output.on_since)

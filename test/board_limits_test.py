@@ -31,6 +31,7 @@ CHANNELS = [{"key": "pump_on", "kind": "actuator", "type": "boolean", "min": 0, 
             {"key": "far_away", "kind": "actuator", "type": "number", "min": 0, "max": 100},
             {"key": "ph", "kind": "sensor", "type": "number", "min": 0, "max": 14},
             {"key": "level", "kind": "sensor", "type": "number", "min": 0, "max": 100}]
+WATER = {"id": "water", "driver": "ds18b20", "settings": {"serial": "28-0123456789ab"}, "channels": {"temperature": "water_temp"}}
 ACID = {"sensor": "ph", "block": "below", "at": 5, "clear": 5.5}
 DAY = {"date": "2026-03-10", "left": 40_000}
 
@@ -104,7 +105,10 @@ class SameDecisions(unittest.TestCase):
         limits = {"pump": {"interlocks": [{"sensor": "leak", "block": "above", "at": 80, "clear": 70}]},
                   "vent": {"interlocks": [{"sensor": "level", "block": "off"}]}}
         data = hub_set(limits, channels=channels, sensors={})
-        for scale, rules in ((1000, from_nothing(data)), (1, eg_node.HubLimits(data))):
+        clients = [(1000, from_nothing(data))]
+        if hasattr(eg_node, "HubLimits"):  # the tests under MicroPython have no Python client
+            clients.append((1, eg_node.HubLimits(data)))
+        for scale, rules in clients:
             for _ in range(3):
                 rules.step(60 * scale, "2026-03-10", {"leak": (0, 0), "level": (50, 0)})
             for key in ("pump", "vent"):
@@ -271,9 +275,9 @@ class OnABoard(unittest.TestCase):
         self.assertFalse(rig.on())
 
     def test_a_broken_sensor_matters_only_to_outputs_that_depend_on_it_or_say_nothing(self):
-        for limits, runs in (({"pump_on": {"maxOnSec": 500}}, True), ({"pump_on": {"interlocks": [ACID]}}, False), ({"pump_on": {"safe": 0}}, False), ({}, False)):
+        for limits, runs in (({"pump_on": {"maxOnSec": 500}}, False), ({"pump_on": {"interlocks": [ACID]}}, False), ({"pump_on": {"interlocks": [dict(ACID, sensor="water_temp")]}}, True), ({"pump_on": {"safe": 0}}, False), ({}, False)):
             with self.subTest(limits):
-                rig = self.rig(PUMP, PH, limits=limits, revision=100 + len(str(limits)))
+                rig = self.rig(PUMP, PH, WATER, limits=limits, revision=100 + len(str(limits)), channels=CHANNELS + [{"key": "water_temp", "kind": "sensor", "type": "number", "min": 0, "max": 50}])
                 rig.io.parts.clear()
                 rig.wait(3)
                 rig.cycle(("pump_on", 1))
@@ -428,11 +432,61 @@ class OnABoard(unittest.TestCase):
         self.assertTrue(rig.on())
 
     def test_a_board_with_little_memory_takes_only_answers_that_fit(self):
+        if hasattr(eg_board.gc, "mem_free"):  # the real MicroPython, whose gc module cannot be changed
+            small = eg_board.gc.mem_free() + eg_board.gc.mem_alloc() < eg_board.ROOM
+            self.assertEqual(eg_board.Link("http://localhost:1", "n", "k", None, lambda: 0).largest, eg_board.SMALL_REPLY if small else eg_board.LARGEST_REPLY)
+            return
         for free, largest in ((100_000, eg_board.SMALL_REPLY), (400_000, eg_board.LARGEST_REPLY)):
             with mock.patch.object(eg_board.gc, "mem_free", lambda free=free: free, create=True), \
                     mock.patch.object(eg_board.gc, "mem_alloc", lambda: 80_000, create=True):
                 link = eg_board.Link("http://localhost:1", "n", "k", None, lambda: 0)
             self.assertEqual(link.largest, largest)
+
+    def test_a_date_that_cannot_be_right_changes_nothing(self):
+        rig = self.rig(PUMP, limits={"pump_on": {"maxDailySec": 50}})
+        held = rig.controller.hub.calendar.today()
+        for day in ({"date": "9999-12-31", "left": 1}, {"date": "0001-01-01", "left": 1}, {"date": "2026-03-11", "left": -1}, {"date": "2026-03-11", "left": 1e300}, {"date": 5, "left": 5}, None, 7, {}):
+            rig.extra = [{"day": day}]
+            rig.cycle()
+            self.assertIn("ignored the date", rig.log)
+            self.assertEqual(rig.controller.hub.calendar.today(), held)
+
+    def test_a_limit_on_one_output_does_not_hold_up_a_command_for_another(self):
+        rig = self.rig(PUMP, FAN, limits={"pump_on": {"maxOnSec": 60}})
+        rig.cycle(("pump_on", 1))
+        rig.now += 58_000
+        rig.slow = 3_000  # the pump's time runs out while the reply is on its way
+        rig.cycle(("fan_on", 0), ("pump_on", 1))
+        self.assertEqual((rig.on(), rig.on(18)), (False, False), rig.log)
+
+    def test_an_error_in_the_limits_themselves_makes_safe_and_the_board_goes_on(self):
+        rig = self.rig(PUMP)
+        rig.cycle(("pump_on", 1))
+        self.assertTrue(rig.on())
+        with mock.patch.object(eg_limits.Rules, "step", side_effect=ValueError("simulated")):
+            rig.wait(1)
+            self.assertFalse(rig.on())
+            before = rig.controller.interventions
+            for _ in range(5):
+                rig.wait(1, ("pump_on", 1))
+                self.assertFalse(rig.on())
+            self.assertEqual(rig.controller.interventions, before, "it does not go on making safe")
+        rig.wait(5)
+        rig.wait(1, ("pump_on", 1))
+        self.assertFalse(rig.on(), "not at once: the error may come back")
+        rig.wait(30)
+        rig.wait(1, ("pump_on", 1))
+        self.assertTrue(rig.on())
+
+    def test_a_date_far_ahead_does_not_use_up_a_day_for_good(self):
+        rules = eg_limits.Rules(hub_set({"pump_on": {"maxDailySec": 20}}), None, {"pump_on": 0}, {"pump_on": 0})
+        rules.sent("pump_on", 1)
+        used = []
+        for date in ("2099-12-31", "2099-12-31", "2026-03-10", "2026-03-11"):
+            rules.step(10_000, date, {})
+            used.append(rules.state["pump_on"]["daily"])
+            rules.sent("pump_on", 1 if date[:4] == "2099" else 0)
+        self.assertEqual(used, [0, 10_000, 20_000, 10_000], "kept until midnight, then it starts over")
 
     def test_no_memory_for_the_set_itself(self):
         rig = self.rig(PUMP)
