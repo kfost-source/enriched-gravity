@@ -129,6 +129,24 @@ function createSession(ctx, device) {
   return s;
 }
 
+/**
+ * Whose allowance a request counts against. Many can share one address: agents and controllers at
+ * home, or everybody behind a proxy. None of them may use up what the owner needs to switch
+ * something off, or what a controller needs to receive it. Only a secret cookie earns the owner's
+ * own; anything else counts for its address. Null: not counted here.
+ */
+export function allowanceOf(ctx) {
+  const s = ctx.cookies[cfg.cookie.session] && col.sessions.get(S.sha256(ctx.cookies[cfg.cookie.session]));
+  if (s) return `session:${s.id}`;
+  const d = deviceFromCookie(ctx);
+  if (d?.status === 'trusted') return `device:${d.id}`;
+  const path = ctx.url.pathname;
+  // A controller is limited once its signature is checked. Refusing a wrong one, or saying that the
+  // hub is well, costs about as much as sending a file of the app, which is not limited either.
+  if (path === '/api/node/v1/sync' || path === '/api/health') return null;
+  return `ip:${/^\/(mcp|oauth|\.well-known)(\/|$)/.test(path) ? 'agents' : ''}:${ctx.ip}`;
+}
+
 /** Attach ctx.session / ctx.device when the request carries a live session from its own trusted device. */
 /** `passive`: the page refreshing itself. It must be signed in, but it does not keep the sign-in alive. */
 export function loadSession(ctx, passive = false) {
