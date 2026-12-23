@@ -313,7 +313,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   /* ================= Full chart of one sensor ================= */
   let chart = null;
   function openChart(ch) {
-    const c = createChart(id, ch);
+    const c = createChart(id, ch, { units: project.settings.units });
     modal({ title: ch.label, wide: true, body: h('div.mt', c.el), actions: [{ label: 'Close' }], onClose: () => { c.destroy(); chart = null; } });
     chart = c;
   }

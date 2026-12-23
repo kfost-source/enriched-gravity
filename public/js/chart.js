@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Live charts. Each one is drawn once; new readings only change the attributes of the
 // existing SVG shapes, at most once per frame, so nothing else on the page is redrawn.
-import { h, s, blank, errorState, segmented, fmtValue, withUnit, hubNow, ago } from './dom.js';
+import { h, s, icon, blank, errorState, segmented, select, fmtValue, withUnit, hubNow, ago } from './dom.js';
 import { api } from './api.js';
+import { gestures, panBy, zoomBy } from './zoom.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const MIN = 60_000;
@@ -28,13 +29,16 @@ export class Series {
     const all = [...history, ...this.points].sort((a, b) => a[0] - b[0]);
     this.points = all.filter((p, i) => i === all.length - 1 || all[i + 1][0] - p[0] >= Math.min(1000, this.step));
   }
-  /** Pieces with no long silence inside: a gap is several times longer than the usual wait between readings. */
-  pieces(from) {
+  /**
+   * Pieces with no long silence inside: a gap is several times longer than the usual wait between
+   * readings. The nearest reading on either side comes along, so that the line runs to the edge.
+   */
+  pieces(from, to = Infinity) {
     const waits = this.points.slice(1).map((p, i) => p[0] - this.points[i][0]).sort((a, b) => a - b);
-    const out = [], gap = Math.max(2.5 * MIN, this.step * 5, (waits[waits.length >> 1] || 0) * 3);
+    const out = [], gap = this.gap ?? Math.max(2.5 * MIN, this.step * 5, (waits[waits.length >> 1] || 0) * 3);
     let cur = null, prev = 0;
-    for (const p of this.points) {
-      if (p[0] < from) continue;
+    for (const [i, p] of this.points.entries()) {
+      if (this.points[i + 1]?.[0] < from || this.points[i - 1]?.[0] > to) continue;
       if (!cur || p[0] - prev > gap) out.push((cur = []));
       cur.push(p);
       prev = p[0];
@@ -43,10 +47,10 @@ export class Series {
   }
 }
 
-/** A value range that shows real change without blowing sensor noise up into mountains. */
-function domain(points, ch) {
+/** A value range that shows real change without blowing sensor noise up into mountains. `also` stays in sight too. */
+function domain(points, ch, also) {
   let lo = Infinity, hi = -Infinity;
-  for (const [, v] of points) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  for (const [, v, low = v, high = v] of also ? [...points, [0, also[0]], [0, also[1]]] : points) { if (low < lo) lo = low; if (high > hi) hi = high; }
   if (lo > hi) return null;
   const least = Math.max((ch.max - ch.min) * 0.04, 10 ** -(ch.precision ?? 1) * 4) || 1;
   const pad = Math.max((hi - lo) * 0.12, (least - (hi - lo)) / 2);
@@ -96,8 +100,10 @@ export function sparkline(ch, onOpen) {
 
 /* ---------- full chart ---------- */
 
+const HOUR = 60 * MIN, DAY = 24 * HOUR;
 const RANGES = [[60, '1 hour'], [360, '6 hours'], [1440, '24 hours'], [10080, '7 days'], [43200, '30 days']];
-const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 7200].map((m) => m * MIN);
+const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 7200, 20160, 43200, 86400].map((m) => m * MIN);
+const LANE = 26; // room above the readings for the marks of log entries
 
 function niceTicks(lo, hi, n) {
   const raw = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((k) => k >= raw);
@@ -105,40 +111,104 @@ function niceTicks(lo, hi, n) {
   for (let i = Math.ceil(lo / step); i * step <= hi + step * 1e-6; i++) out.push(i * step || 0); // never "-0"
   return { ticks: out, digits: Math.max(0, Math.ceil(-Math.log10(step) - 1e-9) + (step / mag === 2.5 ? 1 : 0)) };
 }
-const timeText = (t, minutes) => new Date(t).toLocaleString(undefined, minutes > 1440 ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
-const fullTime = (t) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+/** Hours, and a date where a day begins. When clocks change, a day begins an hour off the grid. */
+function timeText(t, step) {
+  const d = new Date(step >= DAY ? t + 90 * MIN : t);
+  return d.toLocaleString(undefined, step >= DAY || !(d.getHours() || d.getMinutes()) ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
+}
+const TIME = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+const timeOf = { day: (t) => new Date(t).toLocaleDateString(undefined, { dateStyle: 'medium' }), hour: (t) => new Date(t).toLocaleString(undefined, TIME) };
+const fullTime = (t) => new Date(t).toLocaleString(undefined, { ...TIME, second: '2-digit' });
+const spanText = (a, b) => new Intl.DateTimeFormat(undefined, b - a > 3 * DAY ? { month: 'short', day: 'numeric', year: 'numeric' } : TIME).formatRange(a, b);
 
-/** One sensor over time, with a range picker, readings under the pointer, a summary and a table. */
-export function createChart(projectId, ch) {
-  let minutes = 60, series = null, load = 0, alive = true, focus = null, view = null, state = 'loading', filled = 0;
-  const grid = s('g'), line = s('path', { class: 'line' }), area = s('path', { class: 'area' });
+/** Each reading counts once; a sum over an hour or a day counts for the time it covers. */
+function average(list) {
+  let sum = 0, all = 0;
+  for (const p of list) { const w = p[4] ?? 1; sum += p[1] * w; all += w; }
+  return all ? sum / all : null;
+}
+
+/**
+ * One sensor over time, with a range picker, zoom, readings under the pointer, a summary and a table.
+ * A point is [time, value], or [time, average, lowest, highest, milliseconds covered] from the long-term history.
+ * @param ranges  [[minutes, name], ...]; the first is shown unless `start` says otherwise
+ * @param summary use the long-term history (hours and days) in place of single readings
+ * @param onRange called with the minutes of a newly chosen range
+ * @param units   'metric' or 'imperial', for the log entries
+ */
+export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][0], summary = false, units, onRange } = {}) {
+  // An on/off channel is summed up as the share of time it was on.
+  const share = summary && ch.type === 'boolean';
+  if (share) ch = { ...ch, type: 'number', unit: '% of the time', min: 0, max: 100, precision: 1, warnLow: undefined, warnHigh: undefined };
+  const least = summary ? 12 * HOUR : 5 * MIN;
+  let minutes = start, load = 0, asked = 0, timer = 0, alive = true, focus = null, view = null, state = 'loading', filled = 0;
+  let whole = null, part = null; // the readings of the whole period, and finer ones around the window
+  let win = null; // the window while zoomed in, or null for the whole period
+  let extra = { marks: [], more: false, targets: [] }, batch = null, clusters = [], failed = false;
+
+  const grid = s('g'), line = s('path', { class: 'line' }), area = s('path', { class: 'area' }), spread = s('path', { class: 'spread' });
+  const band = s('rect', { class: 'band' }), edges = s('path', { class: 'band-edge' });
+  const inside = s('svg', {}, band, edges, area, spread, line); // cuts off what lies outside the window
   const limits = [['warnLow', 'Low limit'], ['warnHigh', 'High limit']].map(([k, name]) => ({ v: ch[k], name, path: s('path', { class: 'limit' }), text: s('text', { class: 'limit-text', 'text-anchor': 'end' }) }));
-  const cross = s('path', { class: 'cross' }), mark = s('circle', { class: 'mark', r: 5 });
-  const svg = s('svg', { role: 'img', tabindex: 0 }, grid, area, limits.map((l) => [l.path, l.text]), line, cross, mark);
-  const tipValue = h('b'), tipTime = h('span'), tip = h('div.tip.hidden', { role: 'status' }, tipValue, tipTime);
+  const cross = s('path', { class: 'cross' }), mark = s('circle', { class: 'mark', r: 5 }), entries = s('g'), none = s('text', { 'text-anchor': 'middle' });
+  const svg = s('svg', { role: 'img', tabindex: 0 }, grid, inside, limits.map((l) => [l.path, l.text]), cross, mark, entries, none);
+  const tipValue = h('b'), tipTime = h('span'), tipMarks = h('div'), tip = h('div.tip.hidden', { role: 'status' }, tipValue, tipTime, tipMarks);
   const cover = h('div.skel', { 'aria-hidden': 'true' });
   const plot = h('div.chart', svg, tip, cover);
   const stat = (label) => { const dd = h('dd', '–'), dt = h('dt', label); return { dd, dt, el: h('div', dt, dd) }; };
-  const st = { now: stat('Now'), lo: stat('Lowest'), avg: stat('Average'), hi: stat('Highest') };
-  const rows = h('tbody');
-  const table = h('details.data', { on: { toggle: () => fillTable() } }, h('summary', 'Show the readings as a table'), h('div.table-wrap.chart-table.mt', h('table.table', h('thead', h('tr', h('th', 'Time'), h('th', ch.unit ? `${ch.label} (${ch.unit})` : ch.label))), rows)));
-  const el = h('div', h('div.row.wrap', segmented(RANGES.map(([m, l]) => [String(m), l]), '60', (v) => { minutes = Number(v); open(); })), h('div.mt', plot), h('dl.chart-stats', Object.values(st).map((x) => x.el)), table);
+  const st = { now: stat('Now'), lo: stat('Lowest'), avg: stat(share ? 'On' : 'Average'), hi: stat('Highest') };
+  const stats = share ? [st.avg] : summary ? [st.lo, st.avg, st.hi] : Object.values(st);
+  const rows = h('tbody'), headings = h('tr');
+  const table = h('details.data', { on: { toggle: () => fillTable() } }, h('summary', 'Show the readings as a table'), h('div.table-wrap.chart-table.mt', h('table.table', h('thead', headings), rows)));
+  const logRows = h('tbody'), logTitle = h('summary', 'Show the log entries of this time');
+  const log = h('details.data', { on: { toggle: () => fillLog() } }, logTitle, h('div.table-wrap.chart-table.mt', h('table.table', h('thead', h('tr', h('th', 'Time'), h('th', 'Entry'), h('th', 'Details'))), logRows)));
+  const key = h('div.chart-key');
+
+  const act = (fn) => () => { if (view) setWindow(fn(view.win, view.whole)); };
+  const button = (ic, label, fn) => h('button.btn.sm.ghost', { type: 'button', title: label, 'aria-label': label, on: { click: act(fn) } }, icon(ic, 16));
+  const step = (dir) => (w, all) => panBy(w, all, dir * (w[1] - w[0]) * 0.5);
+  const [back, on, out, closer] = [button('back', 'Earlier', step(-1)), button('arrow', 'Later', step(1)), button('minus', 'Zoom out', (w, all) => zoomBy(w, all, 2, least)), button('plus', 'Zoom in', (w, all) => zoomBy(w, all, 0.5, least, focus ?? undefined))];
+  const full = h('button.btn.sm', { type: 'button', on: { click: act(() => null) } }, 'Full view');
+  const where = h('span.small.muted', { role: 'status' });
+  const el = h('div', h('div.row.wrap.between', segmented(ranges.map(([m, l]) => [String(m), l]), String(start), (v) => { minutes = Number(v); onRange?.(minutes); open(); }), h('div.row.chart-tools', { role: 'group', 'aria-label': 'Zoom' }, back, on, out, closer, full)),
+    h('div.chart-where', where), plot, key, h('dl.chart-stats', { class: `n${stats.length}` }, stats.map((x) => x.el)), table, log);
 
   const noFigures = () => { for (const x of Object.values(st)) x.dd.textContent = '–'; st.now.dt.textContent = 'Now'; };
   const show = (node) => { plot.querySelectorAll('.blank').forEach((n) => n.remove()); cover.classList.toggle('hidden', node !== cover); if (node && node !== cover) plot.append(node); svg.classList.toggle('hidden', !!node && node !== cover); };
 
+  /* ---------- loading ---------- */
+
+  /** Readings of the whole period, or of a window. `finest`: asking for less time would show nothing new. */
+  async function read(from, to) {
+    const base = `/api/projects/${projectId}`, q = `channel=${encodeURIComponent(ch.key)}`, some = from === undefined ? '' : `&from=${from}&to=${to}`;
+    const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
+    const r = await api.get(summary ? `${base}/summary?${q}&tz=${tz}${some || `&days=${minutes / 1440}&by=${minutes <= 10080 ? 'hour' : 'day'}`}` : `${base}/history?${q}${some || `&minutes=${minutes}`}`);
+    const long = some ? to - from : minutes * MIN;
+    const series = new Series(some ? Infinity : minutes * MIN, Math.max(10_000, long / (some ? 1200 : 600)));
+    if (summary) series.gap = 1.6 * (r.by === 'day' ? DAY : HOUR);
+    series.merge(share ? r.points.map(([t, v, , , ms]) => [t, v * 100, v * 100, v * 100, ms]) : r.points);
+    return { series, means: r.means?.map(([t, v, n]) => [t, v, , , n]), by: r.by, from: some ? from : -Infinity, to: some ? to : Infinity, piece: r.means ? long / (some ? 600 : 300) : 0, finest: summary ? r.by === 'hour' : !r.means };
+  }
+  const covers = (set, [a, b]) => !!set && set.from <= a && set.to >= b;
+  const enough = (set, w) => covers(set, w) && (set.finest || (summary ? w[1] - w[0] > 30 * DAY : set.piece <= (w[1] - w[0]) / 200));
+
   async function open() {
     const mine = ++load;
+    asked++;
+    clearTimeout(timer);
     state = 'loading';
-    focus = null;
-    view = null;
+    focus = win = part = view = null;
+    extra = { ...extra, marks: [], more: false };
     noFigures();
-    series = new Series(minutes * MIN, Math.max(10_000, (minutes * MIN) / 600));
+    whole = { series: new Series(minutes * MIN, Math.max(10_000, (minutes * MIN) / 600)), from: -Infinity, to: Infinity, finest: true };
+    drawTools();
     show(cover);
+    loadExtra(hubNow() - minutes * MIN, hubNow() + 5 * MIN);
     try {
-      const { points } = await api.get(`/api/projects/${projectId}/history?channel=${encodeURIComponent(ch.key)}&minutes=${minutes}`);
+      const got = await read();
       if (!alive || mine !== load) return;
-      series.merge(points);
+      if (!summary) got.series.merge(whole.series.points); // what arrived live meanwhile
+      whole = got;
       state = 'ready';
       redraw();
       fillTable();
@@ -148,86 +218,218 @@ export function createChart(projectId, ch) {
       show(errorState(e, open));
     }
   }
+  /** Marks and targets are an extra: without them the chart still shows its readings. */
+  async function loadExtra(from, to) {
+    const mine = load;
+    try {
+      const { loadMarks } = await import('./plants/marks.js');
+      const got = await loadMarks(projectId, ch, units, from, to);
+      if (!alive || mine !== load) return;
+      extra = got;
+      drawKey();
+      redraw();
+    } catch { /* stays as it was */ }
+  }
+
+  /* ---------- zoom ---------- */
+
+  function setWindow(next) {
+    win = next;
+    if (view) view.win = win ?? view.whole; // the next step may come before the next frame
+    drawTools();
+    redraw();
+    clearTimeout(timer);
+    timer = setTimeout(settle, 180);
+  }
+  /** The window has stopped moving: say where it is, and get finer readings if there are any. */
+  async function settle() {
+    const mine = ++asked;
+    failed = false;
+    drawTools(true);
+    fillTable();
+    fillLog();
+    if (!win) return;
+    if (extra.more) loadExtra(...win.map(Math.round));
+    if (enough(whole, win) || enough(part, win)) return;
+    const half = (win[1] - win[0]) / 2;
+    try {
+      const got = await read(Math.round(win[0] - half), Math.round(win[1] + half));
+      if (!alive || mine !== asked) return;
+      if (!summary) for (const p of whole.series.points) if (p[0] > (got.series.points.at(-1)?.[0] ?? got.to)) got.series.add(...p); // arrived live meanwhile
+      part = got;
+    } catch {
+      if (!alive || mine !== asked) return;
+      failed = true;
+    }
+    drawTools(true);
+    redraw();
+    fillTable();
+  }
+  function drawTools(settled) {
+    for (const b of [back, on, out, full]) b.setAttribute('aria-disabled', String(!win));
+    if (settled || !win) where.textContent = !win ? 'Drag to move and pinch, double-click or Ctrl + scroll to zoom.' : `${spanText(...win)}${failed ? '. Finer readings could not be loaded.' : ''}`;
+    svg.classList.toggle('zoomed', !!win);
+  }
+
+  /* ---------- drawing ---------- */
+
+  const target = () => extra.targets.find((t) => t.id === batch) ?? extra.targets[0];
+  function drawKey() {
+    const t = target(), unit = ch.unit && ch.unit !== 'pH' ? ` ${ch.unit}` : '';
+    const from = (x) => `${x.name}, ${x.stage}`;
+    key.replaceChildren(...[
+      summary && !share && h('span', h('i.spread'), 'Lowest to highest'),
+      t && h('span', h('i.band'), `Target ${t.range[0]} to ${t.range[1]}${unit}`, extra.targets.length > 1 ? select(extra.targets.map((x) => [x.id, from(x)]), t.id, (v) => { batch = v; redraw(); drawKey(); key.querySelector('select').focus(); }) : h('span.faint', from(t))),
+      extra.more && h('span', 'Only the newest 500 log entries are marked. Zoom in to see older ones.'),
+    ].filter(Boolean));
+    key.querySelector('select')?.setAttribute('aria-label', 'Whose target to show');
+  }
 
   const redraw = perFrame(plot, () => {
     if (state !== 'ready') return;
-    const W = plot.clientWidth, H = plot.clientHeight, p = series.points;
-    const end = Math.max(p.at(-1)?.[0] ?? 0, hubNow() - 15_000), from = end - minutes * MIN;
-    const shown = p.filter((q) => q[0] >= from);
-    if (!shown.length) view = null, noFigures();
-    if (!shown.length) return show(blank({ ic: 'chart', title: 'No readings in this period', text: 'Readings appear here as soon as they arrive. Try a longer period to see older ones.' }));
+    const W = plot.clientWidth, H = plot.clientHeight, all = whole.series.points;
+    const end = Math.max(all.at(-1)?.[0] ?? 0, hubNow() - 15_000), period = [end - minutes * MIN, end];
+    if (!all.some((q) => q[0] >= period[0])) {
+      view = null;
+      noFigures();
+      return show(blank({ ic: 'chart', title: 'No readings in this period', text: 'Readings appear here as soon as they arrive. Try a longer period to see older ones.' }));
+    }
     show(null);
-    const d = domain(shown, ch), { ticks, digits } = niceTicks(d[0], d[1], H < 260 ? 4 : 5);
+    const [from, to] = win ?? period, set = win && covers(part, win) ? part : whole;
+    const shown = set.series.points.filter((q) => q[0] >= from && q[0] <= to);
+    const t = target(), aim = t && t.since < to ? t.range : null;
+    const d = domain(shown.length ? shown : all, ch, aim), { ticks, digits } = niceTicks(d[0], d[1], H < 260 ? 4 : 5);
     const labels = ticks.map((v) => v.toFixed(digits));
-    const L = Math.max(...labels.map((x) => x.length)) * 7 + 12, R = W - 10, T = 12, B = H - 26;
-    const x = (t) => L + ((t - from) / (end - from)) * (R - L), y = (v) => B - ((v - d[0]) / (d[1] - d[0])) * (B - T);
+    const L = Math.max(...labels.map((x) => x.length)) * 7 + 12, R = W - 10, T = extra.marks.length ? LANE + 6 : 12, B = H - 26;
+    const x = (at) => L + ((at - from) / (to - from)) * (R - L), y = (v) => B - ((v - d[0]) / (d[1] - d[0])) * (B - T);
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    for (const [k, v] of Object.entries({ x: L, y: 0, width: R - L, height: H, viewBox: `${L} 0 ${R - L} ${H}` })) inside.setAttribute(k, v);
 
-    const step = STEPS.find((k) => ((R - L) * k) / (minutes * MIN) >= 74) || STEPS.at(-1);
-    const zone = new Date(end).getTimezoneOffset() * MIN, times = [];
-    for (let t = Math.ceil((from - zone) / step) * step + zone; t <= end; t += step) times.push(t);
+    const every = STEPS.find((k) => ((R - L) * k) / (to - from) >= 74) || STEPS.at(-1);
+    const zone = new Date(to).getTimezoneOffset() * MIN, times = [];
+    for (let at = Math.ceil((from - zone) / every) * every + zone; at <= to; at += every) times.push(at);
     grid.replaceChildren(
       ...ticks.flatMap((v, i) => [s('path', { class: 'gridline', d: `M${L} ${y(v).toFixed(1)}H${R}` }), s('text', { x: L - 8, y: y(v) + 4, 'text-anchor': 'end' }, labels[i])]),
-      ...times.filter((t) => x(t) > L + 14 && x(t) < R - 14).map((t) => s('text', { x: x(t), y: H - 6, 'text-anchor': 'middle' }, timeText(t, minutes))));
-    const [l, a] = shapes(series.pieces(from), x, y, B);
-    line.setAttribute('d', l);
-    area.setAttribute('d', a);
-    for (const m of limits) {
-      const on = m.v !== undefined && m.v > d[0] && m.v < d[1];
-      m.path.setAttribute('d', on ? `M${L} ${y(m.v).toFixed(1)}H${R}` : '');
-      m.text.textContent = on ? `${m.name} ${fmtValue(ch, m.v)}` : '';
-      if (on) { m.text.setAttribute('x', R - 4); m.text.setAttribute('y', y(m.v) + (y(m.v) < T + 16 ? 14 : -5)); }
+      ...times.filter((at) => x(at) > L + 14 && x(at) < R - 14).map((at) => s('text', { x: x(at), y: H - 6, 'text-anchor': 'middle' }, timeText(at, every))));
+
+    if (aim) {
+      const x0 = Math.max(L, x(t.since)), [low, high] = aim.map(y);
+      for (const [k, v] of Object.entries({ x: x0, y: high, width: R - x0, height: Math.max(1, low - high) })) band.setAttribute(k, v.toFixed(1));
+      edges.setAttribute('d', `M${x0.toFixed(1)} ${high.toFixed(1)}H${R}M${x0.toFixed(1)} ${low.toFixed(1)}H${R}`);
     }
-    view = { x, y, from, end, L, R, T, B, W, shown };
-    const vs = shown.map((q) => q[1]);
-    {
-      const lo = Math.min(...vs), hi = Math.max(...vs);
-      const last = shown.at(-1)[0];
-      st.now.dt.textContent = hubNow() - last < MIN ? 'Now' : `Latest, ${ago(last)}`;
-      st.now.dd.textContent = withUnit(ch, vs.at(-1));
+    band.classList.toggle('hidden', !aim);
+    edges.classList.toggle('hidden', !aim);
+    const pieces = set.series.pieces(from, to), [l, a] = shapes(pieces, x, y, B);
+    line.setAttribute('d', l);
+    area.setAttribute('d', aim || summary ? '' : a);
+    spread.setAttribute('d', summary && !share ? pieces.filter((p) => p.length > 1).map((p) => `M${p.map((q) => `${x(q[0]).toFixed(1)} ${y(q[3]).toFixed(1)}`).join('L')}L${[...p].reverse().map((q) => `${x(q[0]).toFixed(1)} ${y(q[2]).toFixed(1)}`).join('L')}Z`).join('') : '');
+    for (const m of limits) {
+      const seen = m.v !== undefined && m.v > d[0] && m.v < d[1];
+      m.path.setAttribute('d', seen ? `M${L} ${y(m.v).toFixed(1)}H${R}` : '');
+      m.text.textContent = seen ? `${m.name} ${fmtValue(ch, m.v)}` : '';
+      if (seen) { m.text.setAttribute('x', R - 4); m.text.setAttribute('y', y(m.v) + (y(m.v) < T + 16 ? 14 : -5)); }
+    }
+    none.textContent = shown.length ? '' : covers(part, [from, to]) || failed ? 'No readings here' : 'Loading…';
+    none.setAttribute('x', (L + R) / 2);
+    none.setAttribute('y', (T + B) / 2);
+    view = { x, y, win: [from, to], whole: period, left: L, right: R, T, B, W, shown, by: set.by };
+    drawMarks();
+    if (shown.length) {
+      let lo = Infinity, hi = -Infinity;
+      for (const p of shown) { lo = Math.min(lo, p[2] ?? p[1]); hi = Math.max(hi, p[3] ?? p[1]); }
+      const last = all.at(-1);
+      st.now.dt.textContent = hubNow() - last[0] < MIN ? 'Now' : `Latest, ${ago(last[0])}`;
+      st.now.dd.textContent = withUnit(ch, last[1]);
       st.lo.dd.textContent = withUnit(ch, lo);
-      st.avg.dd.textContent = withUnit(ch, vs.reduce((n, v) => n + v, 0) / vs.length);
+      st.avg.dd.textContent = withUnit(ch, average(set.means?.filter((q) => q[0] >= from && q[0] <= to) ?? []) ?? average(shown));
       st.hi.dd.textContent = withUnit(ch, hi);
-      svg.setAttribute('aria-label', `${ch.label}, last ${RANGES.find(([m]) => m === minutes)[1]}: from ${withUnit(ch, lo)} to ${withUnit(ch, hi)}. Use the left and right arrow keys to read values.`);
+      svg.setAttribute('aria-label', `${ch.label}, ${win ? spanText(from, to) : `last ${ranges.find(([m]) => m === minutes)[1]}`}: ${share ? `on ${st.avg.dd.textContent}` : `from ${withUnit(ch, lo)} to ${withUnit(ch, hi)}`}. Use the left and right arrow keys to read values, plus and minus to zoom, Page Up and Page Down to move, and 0 for the full view.`);
+    } else {
+      noFigures();
+      svg.setAttribute('aria-label', `${ch.label}, ${spanText(from, to)}: no readings. Press 0 for the full view.`);
     }
     drawFocus();
     if (table.open && Date.now() - filled > 10_000 && getSelection().isCollapsed) fillTable();
   });
 
+  /** Log entries as small signs above the readings. Those too close together share one, with their number. */
+  function drawMarks() {
+    const { x, win: [from, to] } = view;
+    clusters = [];
+    for (const m of extra.marks) {
+      if (m.t < from || m.t > to) continue;
+      const at = x(m.t), last = clusters.at(-1);
+      if (last && at - last.x < 22) last.list.push(m);
+      else clusters.push({ x: at, list: [m] });
+    }
+    entries.replaceChildren(...clusters.map((c) => {
+      const one = c.list.length === 1 && icon(c.list[0].icon, 12);
+      if (one) { one.setAttribute('x', -6); one.setAttribute('y', -6); }
+      return s('g', { class: 'entry', transform: `translate(${c.x.toFixed(1)} ${LANE / 2})` }, s('circle', { r: 10 }), one || s('text', { y: 4, 'text-anchor': 'middle' }, c.list.length > 99 ? '99+' : c.list.length));
+    }));
+    logTitle.textContent = `Show the log entries of this time (${clusters.reduce((n, c) => n + c.list.length, 0)})`;
+  }
+
   /** `focus` is a moment in time, so the reading stays put while the chart moves on. */
   function drawFocus() {
-    const p = focus !== null && view?.shown.length ? view.shown.reduce((a, b) => (Math.abs(b[0] - focus) < Math.abs(a[0] - focus) ? b : a)) : null;
-    tip.classList.toggle('hidden', !p);
+    const inView = focus !== null && view && focus >= view.win[0] && focus <= view.win[1];
+    const p = inView && view.shown.length ? view.shown.reduce((a, b) => (Math.abs(b[0] - focus) < Math.abs(a[0] - focus) ? b : a)) : null;
+    const fx = inView ? view.x(focus) : 0, off = (c) => Math.abs(c.x - fx);
+    const near = inView && clusters.length ? clusters.reduce((a, b) => (off(b) < off(a) ? b : a)) : null, c = near && off(near) <= 12 ? near : null;
+    entries.childNodes.forEach((n, i) => n.classList.toggle('on', clusters[i] === c));
+    tip.classList.toggle('hidden', !p && !c);
     mark.classList.toggle('hidden', !p);
-    cross.setAttribute('d', p ? `M${view.x(p[0]).toFixed(1)} ${view.T}V${view.B}` : '');
-    if (!p) return;
-    const px = view.x(p[0]), py = view.y(p[1]);
-    mark.setAttribute('cx', px);
-    mark.setAttribute('cy', py);
-    tipValue.textContent = withUnit(ch, p[1]);
-    tipTime.textContent = fullTime(p[0]);
+    cross.setAttribute('d', p || c ? `M${(p ? view.x(p[0]) : c.x).toFixed(1)} ${view.T}V${view.B}` : '');
+    if (!p && !c) return;
+    const px = p ? view.x(p[0]) : c.x, py = p ? view.y(p[1]) : view.T;
+    if (p) {
+      mark.setAttribute('cx', px);
+      mark.setAttribute('cy', py);
+    }
+    tipValue.textContent = p ? `${withUnit(ch, p[1])}${p.length > 2 && !share ? ` (${fmtValue(ch, p[2])} to ${fmtValue(ch, p[3])})` : ''}` : '';
+    tipTime.textContent = p ? (timeOf[view.by] ?? fullTime)(p[0]) : '';
+    tipMarks.replaceChildren(...(c ? [...c.list.slice(0, 3).map((m) => h('div', h('b', m.name), `${timeOf.hour(m.t)}${m.text ? ` · ${m.text.length > 120 ? `${m.text.slice(0, 118)}…` : m.text}` : ''}`)), c.list.length > 3 ? h('div', `and ${c.list.length - 3} more`) : ''] : []));
     const w = tip.offsetWidth, left = px + w + 16 > view.W ? px - w - 12 : px + 12;
-    tip.style.setProperty('transform', `translate(${Math.round(clamp(left, 0, view.W - w))}px, ${Math.round(clamp(py - 54, 0, view.B - 50))}px)`);
+    tip.style.setProperty('transform', `translate(${Math.round(clamp(left, 0, Math.max(0, view.W - w)))}px, ${Math.round(clamp(py - 54, c ? LANE : 0, Math.max(c ? LANE : 0, view.B - tip.offsetHeight)))}px)`);
   }
-  const pointAt = (e) => { if (!view) return; const r = svg.getBoundingClientRect(); focus = view.from + clamp((e.clientX - r.left - view.L) / (view.R - view.L), 0, 1) * (view.end - view.from); drawFocus(); };
+  const busy = gestures(svg, { now: () => view, set: setWindow, least });
+  const pointAt = (e) => {
+    if (!view) return;
+    focus = busy() ? null : view.win[0] + clamp((e.clientX - svg.getBoundingClientRect().left - view.left) / (view.right - view.left), 0, 1) * (view.win[1] - view.win[0]);
+    drawFocus();
+  };
   svg.addEventListener('pointermove', pointAt);
   svg.addEventListener('pointerdown', pointAt);
   svg.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { focus = null; drawFocus(); } });
   svg.addEventListener('blur', () => { focus = null; drawFocus(); });
   svg.addEventListener('keydown', (e) => {
-    const dir = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-    if (!dir || !view?.shown.length) return;
+    if (!view || e.ctrlKey || e.metaKey || e.altKey) return;
+    const { win: w, whole: all, shown: p } = view;
+    const zoom = { '+': 0.5, '=': 0.5, '-': 2 }[e.key], page = { PageUp: -1, PageDown: 1 }[e.key], dir = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (zoom) setWindow(zoomBy(w, all, zoom, least, focus ?? undefined));
+    else if (e.key === '0' && win) setWindow(null);
+    else if (page && win) setWindow(step(page)(w, all));
+    else if (dir && p.length) {
+      const at = focus === null ? (dir < 0 ? p.length : -1) : p.reduce((b, q, i) => (Math.abs(q[0] - focus) < Math.abs(p[b][0] - focus) ? i : b), 0);
+      const to = at + dir * (e.shiftKey ? 10 : 1);
+      if (win && (to < 0 || to >= p.length)) setWindow(panBy(w, all, dir * (w[1] - w[0]) * 0.25)); // reading on past the edge
+      focus = p[clamp(to, 0, p.length - 1)][0];
+      drawFocus();
+    } else if (dir && win) setWindow(panBy(w, all, dir * (w[1] - w[0]) * 0.25));
+    else return;
     e.preventDefault();
-    const p = view.shown, at = focus === null ? (dir < 0 ? p.length : -1) : p.reduce((b, q, i) => (Math.abs(q[0] - focus) < Math.abs(p[b][0] - focus) ? i : b), 0);
-    focus = p[clamp(at + dir * (e.shiftKey ? 10 : 1), 0, p.length - 1)][0];
-    drawFocus();
   });
 
   function fillTable() {
-    if (!table.open || state !== 'ready') return;
+    if (!table.open || state !== 'ready' || !view) return;
     filled = Date.now();
-    const p = series.points, every = Math.ceil(p.length / 100);
-    rows.replaceChildren(...p.filter((_, i) => (p.length - 1 - i) % every === 0).reverse().map(([t, v]) => h('tr', h('td', fullTime(t)), h('td.num', fmtValue(ch, v)))));
+    const many = summary && !share, unit = ch.unit ? ` (${ch.unit})` : '';
+    headings.replaceChildren(...['Time', ...(many ? [`Average${unit}`, 'Lowest', 'Highest'] : [`${ch.label}${unit}`])].map((t) => h('th', { scope: 'col' }, t)));
+    const p = view.shown, every = summary ? 1 : Math.ceil(p.length / 100);
+    rows.replaceChildren(...p.filter((_, i) => (p.length - 1 - i) % every === 0).reverse().map((q) => h('tr', h('td', (timeOf[view.by] ?? fullTime)(q[0])), (many ? q.slice(1, 4) : [q[1]]).map((v) => h('td.num', fmtValue(ch, v))))));
+  }
+  function fillLog() {
+    if (log.open) logRows.replaceChildren(...clusters.flatMap((c) => c.list).reverse().map((m) => h('tr', h('td', timeOf.hour(m.t)), h('td', m.name), h('td', m.text))));
   }
 
   const ro = new ResizeObserver(() => redraw());
@@ -236,8 +438,15 @@ export function createChart(projectId, ch) {
   return {
     el,
     key: ch.key,
-    add(t, v) { series.add(t, v); redraw(); },
+    add(t, v) {
+      for (const set of [whole, part]) {
+        if (!set || t > set.to) continue;
+        set.series.add(t, v);
+        set.means?.push([t, v]);
+      }
+      redraw();
+    },
     restart: open,
-    destroy() { alive = false; ro.disconnect(); },
+    destroy() { alive = false; clearTimeout(timer); ro.disconnect(); },
   };
 }
