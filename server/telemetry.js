@@ -58,7 +58,11 @@ function wasSimulated(project, ts) {
   }
   return simulated;
 }
-export const fromCurrentSource = (project) => (ts) => wasSimulated(project, ts) === !!project.sim?.enabled;
+/** Picks the samples of the source in use at the time of this call, even if it is switched later on. */
+export function fromCurrentSource(project) {
+  const current = !!project.sim?.enabled;
+  return (ts) => wasSimulated(project, ts) === current;
+}
 // The same rule for SQL: 1, 0 or NULL.
 db.function('was_simulated', (pid, ts) => {
   const simulated = wasSimulated(col.projects.get(pid) || {}, ts);

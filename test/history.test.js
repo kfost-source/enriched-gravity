@@ -202,6 +202,7 @@ test('simulated and live readings are summed up apart, and only the source in us
   edit({ sourceLog: [[hour + HOUR / 2, false], [thisHour - 2 * HOUR, true]], sim: { enabled: true }, channels: old.project.channels.map((c) => ({ ...c, sim: undefined })) });
   await start();
   assert.deepEqual((await shown())[0], [hour, 90, 90, 90]);
+  assert.match((await get(`${P()}/export?what=daily&tz=UTC`)).headers.get('content-disposition'), /-daily-simulated-/);
   assert.ok((await shown()).every((p) => p[0] !== hour + HOUR), 'no live reading among the simulated ones');
 });
 
