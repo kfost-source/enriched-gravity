@@ -342,7 +342,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       };
       for (let i = 0; i < 4; i++) next();
     };
-    if (!saved) loadHistory();
+    if (!saved) loadHistory(true); // a redraw may come from elsewhere; opening the tab is a touch, which counts
     return {
       onDesign: () => { if (JSON.stringify(project.channelDefs) !== channels) drawTab(); else drawNoData(); },
       onNodes: drawNoData,

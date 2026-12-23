@@ -4,6 +4,9 @@
 import { h, modal, setHubTime } from './dom.js';
 
 export const session = { state: null };
+let answered = 0;
+/** When the hub last answered this page. */
+export const answeredAt = () => answered;
 
 export class ApiError extends Error {
   constructor(status, code, message) {
@@ -39,6 +42,7 @@ async function request(method, path, body, background) {
   } catch {
     throw new ApiError(0, 'offline', 'Cannot reach the hub.');
   }
+  answered = Date.now();
   setHubTime(Date.parse(res.headers.get('date')));
   let data = null;
   try {

@@ -232,6 +232,17 @@ async function silentLink(fx, check) {
       const used = await lastUse();
       assert.ok(used < back - 1500, `counted as used ${back - used} ms before`);
     });
+    await check('offline: a removed copy stays away until the hub has answered again', async () => {
+      const last = (then) => page.eval(`import('/js/offline.js').then((m) => ${then})`).then(() => page.eval(KEPT)).then(JSON.parse);
+      assert.ok(await last('m.save()'));
+      await hub.stop();
+      assert.equal(await last('m.removeCopy().then(m.save)'), null);
+      await hub.start();
+      await page.reload();
+      await page.until(ready);
+      for (let i = 0; i < 200 && !JSON.parse(await page.eval(KEPT)); i++) await wait(50);
+      assert.ok(JSON.parse(await page.eval(KEPT)));
+    });
     await check('offline: an expired copy is erased, not shown', async () => {
       await page.eval('import("/js/offline.js").then((m) => m.save())');
       await hub.stop();
