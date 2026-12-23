@@ -39,15 +39,18 @@ const own = (o, k) => (o && typeof o === 'object' && Object.hasOwn(o, k) ? o[k] 
 /** What walks through a value and collects the readings in it. */
 function collector() {
   const out = new Map();
+  // Asked before anything is done with a name. A long one would otherwise cost its length again for every value below it.
+  const full = (name) => name.length > MAX_NAME || out.size >= MAX_FIELDS;
   const put = (name, v, unit) => {
+    if (full(name)) return;
     const clean = cleanText(name, MAX_NAME);
-    if (!clean || name.length > MAX_NAME || TIME.test(clean) || out.size >= MAX_FIELDS) return;
+    if (!clean || TIME.test(clean)) return;
     const r = readingOf(v);
     if (r) out.set(clean, { ...r, ...(unit && { unit }) });
   };
   const walk = (v, name = '', depth = 0) => {
     if (v === null || typeof v !== 'object') return put(name || 'value', v);
-    if (depth > MAX_DEPTH) return;
+    if (depth > MAX_DEPTH || full(name)) return;
     const at = (k) => (name ? `${name}.${k}` : String(k));
     if (Array.isArray(v)) {
       v.slice(0, MAX_FIELDS).forEach((x, i) => {

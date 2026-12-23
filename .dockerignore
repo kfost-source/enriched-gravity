@@ -4,6 +4,8 @@
 !public
 !tools
 !hardware
+hardware/devices.json
+hardware/node.env
 !deploy/health.js
 !package.json
 !README.md

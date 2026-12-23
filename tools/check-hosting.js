@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Starts the hub the way docs/hosting.md does, in containers and with HTTPS on this computer, and checks
-// what a visitor, equipment and the owner would notice. Then it removes everything again. Needs Docker, and
-// ports 80 and 443 free.   node tools/check-hosting.js
+// what a visitor, equipment and the owner would notice. Then it removes everything again. Needs Docker.
+//   node tools/check-hosting.js
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import https from 'node:https';
 import path from 'node:path';
-import { totp } from './lib/hub.js';
+import { freePort, totp } from './lib/hub.js';
 
 const deploy = path.resolve(import.meta.dirname, '../deploy');
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { cwd: path.dirname(deploy), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1e8, ...opts });
 if (fs.existsSync(path.join(deploy, '.env'))) throw new Error('There is a deploy/.env, so this may be a hub in use. Run the check in a fresh copy of the project.');
 process.env.COMPOSE_PROJECT_NAME = 'enriched-gravity-check'; // its own containers and data
+// Ports 80 and 443 may be in use where this runs. In the containers everything is as usual.
+const port = await freePort();
+process.env.EG_CHECK_HTTPS = String(port);
+process.env.EG_CHECK_HTTP = String(await freePort());
 process.env.BUILDKIT_PROGRESS = 'plain';
 const compose = (...args) => run('docker', ['compose', '--file', 'deploy/compose.yaml', ...args]);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -22,7 +26,7 @@ let ca, cookies = {}, csrf;
 function ask(method, url, { body, type = 'application/json', headers = {}, host = 'localhost' } = {}) {
   const sent = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body);
   return new Promise((resolve, reject) => {
-    const req = https.request({ host: '127.0.0.1', servername: 'localhost', port: 443, method, path: url, ca, agent: false, timeout: 15_000, headers: { Host: host, ...(sent !== undefined && { 'Content-Type': type, 'Content-Length': Buffer.byteLength(sent) }), ...headers } }, (r) => {
+    const req = https.request({ host: '127.0.0.1', servername: 'localhost', port, method, path: url, ca, agent: false, timeout: 15_000, headers: { Host: host, ...(sent !== undefined && { 'Content-Type': type, 'Content-Length': Buffer.byteLength(sent) }), ...headers } }, (r) => {
       const parts = [];
       r.on('data', (c) => parts.push(c)).on('error', reject).on('end', () => resolve({ status: r.statusCode, headers: r.headers, data: Buffer.concat(parts) }));
     });

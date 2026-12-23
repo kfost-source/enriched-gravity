@@ -28,7 +28,11 @@ services:
     image: caddy:2-alpine
     environment:
       EG_DOMAIN: ${EG_DOMAIN}
-    ports: ['80:80', '443:443', '443:443/udp']
+    # Leave these as they are: a certificate needs ports 80 and 443. Only tools/check-hosting.js uses others.
+    ports:
+      - ${EG_CHECK_HTTP:-80}:80
+      - ${EG_CHECK_HTTPS:-443}:443
+      - ${EG_CHECK_HTTPS:-443}:443/udp
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - certificates:/data

@@ -92,7 +92,8 @@ function fromNode(node, project, body) {
     const fields = [...list].map(([name, f]) => { const was = old.get(name); return was?.channel ? { ...was, ...f, type: was.type } : { ...was, ...f }; });
     // What was picked stays in the list while it is away.
     for (const [name, f] of old) if (f.channel && !list.has(name)) fields.unshift(f);
-    fields.splice(MAX_FIELDS);
+    // Too many: those go that nobody picked, the last ones first.
+    for (let i = fields.length - 1; i >= 0 && fields.length > MAX_FIELDS; i--) if (!fields[i].channel) fields.splice(i, 1);
     if (!link || JSON.stringify(fields) !== JSON.stringify(link.fields)) {
       const id = link?.id ?? `l_${S.rid(9)}`;
       link = col.links.put(id, { id, node: node.id, projectId: project.id, name: node.name, connector: 'program', created: now(), lastSeen: null, ...link, fields });

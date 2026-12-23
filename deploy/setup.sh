@@ -40,7 +40,7 @@ umask 077
 { grep -v -e '^EG_DOMAIN=' -e '^EG_IPV6=' .env 2>/dev/null || true; printf 'EG_DOMAIN=%s\nEG_IPV6=%s\n' "$name" "$ipv6"; } > .env.new
 mv .env.new .env
 
-docker compose up --detach --build --wait --wait-timeout 180 || stop 'It did not start. The messages are in: docker compose --file deploy/compose.yaml logs'
+docker compose up --detach --build --wait --wait-timeout 180 || stop 'It did not start. If port 80 or 443 is in use, another web server is running here: stop that first. Other messages are in: docker compose --file deploy/compose.yaml logs'
 
 say ''
 say "The hub is running: https://$name"

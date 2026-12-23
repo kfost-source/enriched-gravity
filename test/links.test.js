@@ -165,6 +165,37 @@ test('equipment that speaks once an hour is not called silent, and is once it st
   assert.deepEqual(await alerts(), ['offline'], 'one alert, not one for each sensor');
 });
 
+test('the time to read a message grows with its size only, whatever the names in it', () => {
+  const long = 'x'.repeat(400_000), numbers = '1,'.repeat(100_000).slice(0, -1), many = Array.from({ length: 50_000 }, (_, i) => `"${i}":1`).join(',');
+  const none = new URLSearchParams();
+  for (const [what, text, count] of [
+    ['a long name around a list', `{"${long}":[${numbers}]}`, 0],
+    ['a long name around many', `{"${long}":{${many}}}`, 0],
+    ['a long name around lists in lists', `{"${long}":[${Array(200).fill(`[${Array(200).fill(1)}]`)}]}`, 0],
+    ['a long title around many', `[{"name":"${long}","value":1},{"${long}":{${many}}}]`, 0],
+    ['many short names', `{${many}}`, 200],
+    ['a form', `${long}=1&${Array.from({ length: 50_000 }, (_, i) => `n${i}=1`).join('&')}`, 200],
+    ['one deep down', '{"a":'.repeat(3000) + '1' + '}'.repeat(3000), 0],
+  ]) {
+    const from = performance.now();
+    assert.equal(flatten(Buffer.from(text), none).size, count, what);
+    assert.ok(performance.now() - from < 3000, `${what} took ${Math.round(performance.now() - from)} ms`); // far more than it needs anywhere
+  }
+});
+
+test('a picked reading stays picked while others take up the list', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const { id } = await owner.project();
+  const node = await NodeClient.add(hub, owner, id, 'Home program');
+  const named = (names) => names.map((name) => ({ name, type: 'number' })), names = Array.from({ length: 199 }, (_, i) => `n${i}`);
+  await node.sync({ values: {}, found: named(['away', ...names]) });
+  const [l] = (await owner.call('GET', `/api/projects/${id}/links`)).data.links;
+  assert.equal((await owner.call('POST', `/api/links/${l.id}/fields`, { add: [{ name: 'away' }, { name: 'n198' }] })).status, 200);
+  const { data } = await node.sync({ values: {}, found: named(['new', ...names]) });
+  assert.deepEqual(data.picked.sort(), ['away', 'n198']);
+  assert.equal((await owner.call('GET', `/api/projects/${id}/links`)).data.links[0].fields.length, 200);
+});
+
 test('a controller names what it has found, and sends readings only for what the owner picks', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const { id } = await owner.project();
