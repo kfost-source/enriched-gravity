@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Live and simulated data never mix, live views end with the sign-in that opened them, and
+// strangers cannot push the owner's history out of the audit log.
+// Runs in this process with a simulated controller.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-test-'));
+process.env.EG_DATA_DIR = dataDir;
+process.env.EG_ORIGIN = '';
+process.env.EG_SCRYPT_N = '16384';
+const store = await import('../server/store.js');
+const { col, db, audit, auditTail } = store;
+const S = await import('../server/security.js');
+const { cfg } = await import('../server/config.js');
+const { registerProjects } = await import('../server/projects.js');
+const { registerTelemetry } = await import('../server/telemetry.js');
+const { registerAuth, loadSession } = await import('../server/auth.js');
+const { registerMcp } = await import('../server/mcp.js');
+const { registerOAuth } = await import('../server/oauth.js');
+
+after(() => {
+  db.close(); // Windows cannot delete an open database
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+const routes = new Map();
+const add = (method, pattern, _opts, handler) => routes.set(`${method} ${pattern}`, handler);
+for (const register of [registerProjects, registerTelemetry, registerAuth, registerMcp, registerOAuth]) register(add);
+const response = () => ({ getHeader: () => undefined, setHeader: () => {}, removeHeader: () => {} });
+const call = (key, params = {}, body = {}, more = {}) =>
+  routes.get(key)({ params, body, session: { hash: 'h_owner', sudoUntil: Infinity }, device: { id: 'd_owner', name: 'PC' }, cookies: {}, req: { headers: {} }, res: response(), ip: '', query: new URLSearchParams(), ...more });
+
+function setup() {
+  const { id } = call('POST /api/projects', {}, { name: 'Tank', tier: 1 }).project;
+  const { node, key } = call('POST /api/projects/:id/nodes', { id });
+  const source = (sim) => call('PATCH /api/projects/:id', { id }, { sim });
+  const command = (value) => call('POST /api/projects/:id/commands', { id }, { channel: 'valve_open', value });
+  /** One signed sync from the simulated controller. Returns the commands it was given. */
+  const sync = (values = {}) => {
+    const raw = Buffer.from(JSON.stringify({ values }));
+    const [ts, nonce] = [String(Date.now()), S.rid(12)];
+    const sig = S.hmacHex(key, `v1:${node.id}:${ts}:${nonce}:${S.sha256(raw)}`);
+    let reply;
+    const res = { writeHead: () => {}, end: (text) => (reply = JSON.parse(text)) };
+    call('POST /api/node/v1/sync', {}, JSON.parse(raw), { raw, res, req: { headers: { 'x-eg-node': node.id, 'x-eg-timestamp': ts, 'x-eg-nonce': nonce, 'x-eg-signature': sig } } });
+    return reply.commands.map((c) => c.value);
+  };
+  const values = () => call('GET /api/projects/:id', { id }).project.values;
+  const history = () => call('GET /api/projects/:id/history', { id }, {}, { query: new URLSearchParams('channel=valve_open') }).points.map((p) => p[1]);
+  return { id, source, command, sync, values, history };
+}
+function agent(scopes) {
+  const { id, token } = call('POST /api/ai/tokens', {}, { name: 'Agent', scopes });
+  const tool = (name, args) => JSON.parse(call('POST /mcp', {}, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, { req: { headers: { authorization: `Bearer ${token}` } } }).result.content[0].text);
+  return { id, tool };
+}
+
+test('a command from before a switch to simulation never reaches the hardware', () => {
+  const p = setup();
+  p.source(false);
+  p.command(70);
+  p.source(true);
+  p.source(false);
+  assert.deepEqual(p.sync(), []);
+  p.command(30);
+  assert.deepEqual(p.sync(), [30], 'new commands do');
+});
+
+test("removing an agent cancels its waiting commands, and nobody else's", () => {
+  const p = setup();
+  p.source(false);
+  call('PATCH /api/projects/:id', { id: p.id }, { aiControl: true });
+  const a = agent(['read', 'control']);
+  assert.equal(a.tool('send_command', { project_id: p.id, channel: 'valve_open', value: 77 }).status, 'pending');
+  call('DELETE /api/ai/tokens/:id', { id: a.id });
+  assert.deepEqual(p.sync(), []);
+  p.command(20);
+  agent(['read']);
+  assert.deepEqual(p.sync(), [20]);
+});
+
+test('simulated values are never presented as live readings, nor the reverse', async () => {
+  const p = setup();
+  const a = agent(['read']);
+  const seen = () => a.tool('get_telemetry', { project_id: p.id, channel: 'valve_open' });
+  p.command(60);
+  assert.deepEqual(p.history(), [60]);
+  await sleep(5);
+  p.source(false);
+  assert.deepEqual([p.values(), p.history()], [{}, []]);
+  assert.deepEqual([seen().source, seen().latest, seen().history], ['live hardware', {}, []]);
+  await sleep(5);
+  p.sync({ valve_open: 11 });
+  assert.equal(p.values().valve_open.v, 11);
+  assert.deepEqual(p.history(), [11]);
+  await sleep(5);
+  p.source(true);
+  assert.equal(p.values().valve_open.v, 25, 'the simulator starts afresh, at once');
+  await sleep(5);
+  p.command(65);
+  const simulated = p.history();
+  assert.deepEqual([simulated[0], simulated.at(-1), simulated.includes(11)], [60, 65, false], 'each source keeps its own history');
+  await sleep(5);
+  p.source(false);
+  assert.deepEqual(p.history(), [11]);
+});
+
+test('a project that was never switched keeps all of its history', () => {
+  const p = setup();
+  p.command(60);
+  p.command(61);
+  assert.deepEqual(p.history(), [60, 61]);
+  call('PATCH /api/projects/:id', { id: p.id }, { sim: true, name: 'Renamed' });
+  assert.deepEqual(p.history(), [60, 61], 'an unchanged setting is not a switch');
+});
+
+/* ----- live views ----- */
+
+let count = 0;
+function signIn() {
+  const n = ++count;
+  col.devices.put(`d_${n}`, { id: `d_${n}`, name: 'Phone', status: 'trusted', tokenHash: S.sha256(`dev${n}`) });
+  const session = { id: `s_${n}`, hash: S.sha256(`ses${n}`), deviceId: `d_${n}`, created: Date.now(), lastSeen: Date.now(), saved: Date.now(), sudoUntil: Infinity };
+  col.sessions.put(session.hash, session);
+  return { n, session, device: col.devices.get(`d_${n}`), cookies: { [cfg.cookie.session]: `ses${n}`, [cfg.cookie.device]: `dev${n}` } };
+}
+function watch(id, { session }) {
+  const res = new EventEmitter();
+  Object.assign(res, { got: [], ended: false, writeHead: () => {}, write: (x) => res.got.push(x), end: () => { res.ended = true; res.emit('close'); } });
+  call('GET /api/projects/:id/stream', { id }, {}, { session, res });
+  return res;
+}
+
+test('a live view closes at once when its sign-in ends, however it ends', async (t) => {
+  const p = setup();
+  const password = 'correct horse battery staple 42';
+  col.meta.put('owner', { username: 'kurt', pwHash: await S.hashPassword(password), recovery: [] });
+  const me = signIn();
+  const mine = watch(p.id, me);
+  const endings = {
+    'sign-out': (s) => call('POST /api/auth/logout', {}, {}, s),
+    'session ended from another device': (s) => call('DELETE /api/sessions/:id', { id: s.session.id }, {}, me),
+    'device revoked': (s) => call('POST /api/devices/:id/revoke', { id: s.device.id }, {}, me),
+    'password changed': () => call('POST /api/auth/password', {}, { current: password, next: 'another long passphrase 77' }, me),
+    'signed in again on the same device': (s) => {
+      col.devices.update(s.device.id, { preauthUntil: Date.now() + 60_000 });
+      return call('POST /api/auth/continue', {}, {}, s);
+    },
+    'sign-in found to be expired': (s) => {
+      s.session.lastSeen = 0;
+      loadSession({ cookies: s.cookies });
+    },
+  };
+  for (const [name, end] of Object.entries(endings)) {
+    await t.test(name, async () => {
+      const other = signIn();
+      const view = watch(p.id, other);
+      p.command(10);
+      assert.match(view.got.at(-1), /valve_open/);
+      await end(other);
+      assert.equal(view.ended, true);
+      const before = view.got.length;
+      p.command(20);
+      assert.equal(view.got.length, before, 'nothing more is sent');
+    });
+  }
+  assert.equal(mine.ended, false, 'other live views stay open');
+  mine.end();
+});
+
+test('a live view whose browser has stalled is cut off, and never written to again', () => {
+  const p = setup();
+  const stalled = () => {
+    const s = signIn();
+    const res = watch(p.id, s);
+    // As a real response behaves: it ends only when the browser has read everything, and a
+    // write after end() is an error that would stop the hub.
+    let ended = false;
+    res.end = () => (ended = true);
+    res.destroy = () => (res.destroyed = true);
+    res.write = (x) => { assert.ok(!ended && !res.destroyed, 'write after end'); res.got.push(x); };
+    return [res, s];
+  };
+  const [revoked, s] = stalled();
+  revoked.writableNeedDrain = true;
+  call('POST /api/devices/:id/revoke', { id: s.device.id });
+  assert.ok(revoked.destroyed, 'nothing still buffered may reach it');
+  p.command(30);
+
+  const [slow] = stalled();
+  slow.writableLength = 5_000_000;
+  p.command(31);
+  p.command(32);
+  assert.ok(slow.destroyed, 'nor may it use up memory for ever');
+  assert.ok(slow.listenerCount('error') > 0, 'a broken connection is not a crash');
+});
+
+test('every live reading says which source it came from', () => {
+  const p = setup();
+  const view = watch(p.id, signIn());
+  p.source(false);
+  p.sync({ valve_open: 11 });
+  p.source(true);
+  p.command(10);
+  const seen = view.got.filter((x) => x.startsWith('event: telemetry')).map((x) => JSON.parse(x.split('data: ')[1])).map((d) => [d.sim, d.v.valve_open]);
+  assert.deepEqual(seen, [[false, 11], [true, 25], [true, 10]]);
+  view.end();
+});
+
+test('a browser that reconnects is told which source the project uses', () => {
+  const p = setup();
+  const hello = () => { const v = watch(p.id, signIn()); v.end(); return JSON.parse(v.got[0].split('data: ')[1]).sim; };
+  assert.equal(hello(), true);
+  p.source(false);
+  assert.equal(hello(), false);
+});
+
+test('a sign-in that could not be saved leaves the browser trusted', async () => {
+  const password = 'correct horse battery staple 42';
+  col.meta.put('owner', { username: 'kurt', pwHash: await S.hashPassword(password), recovery: [S.sha256(S.normalizeRecovery('AAAA-BBBB-CCCC'))] });
+  const s = signIn();
+  db.exec("CREATE TEMP TRIGGER broken BEFORE DELETE ON docs WHEN OLD.col = 'sessions' BEGIN SELECT RAISE(ABORT, 'simulated disk error'); END");
+  await assert.rejects(async () => call('POST /api/auth/login', {}, { username: 'kurt', password, code: 'AAAA-BBBB-CCCC' }, s), /simulated disk error/);
+  db.exec('DROP TRIGGER broken');
+  assert.equal(col.devices.get(s.device.id).tokenHash, S.sha256(s.cookies[cfg.cookie.device]), 'its cookie still works');
+  assert.ok(col.sessions.get(s.session.hash));
+});
+
+/* ----- audit log ----- */
+
+test('a flood of sign-in attempts does not flood the audit log', async () => {
+  const attempt = (ip) => assert.rejects(async () => call('POST /api/auth/login', {}, { username: 'kurt', password: 'wrong', code: '1' }, { ip }));
+  const rows = () => db.prepare("SELECT COUNT(*) AS n FROM audit WHERE action = 'login_throttled'").get().n;
+  for (let i = 0; i < 60; i++) await attempt('10.0.0.1');
+  assert.equal(rows(), 1, 'one entry says that it is happening');
+  for (let i = 0; i < 600; i++) await attempt(`10.0.${i >> 8}.${i & 255}`);
+  assert.ok(rows() <= 20, `many addresses: ${rows()}`);
+});
+
+test("strangers and agents cannot push out the owner's history", () => {
+  audit('owner', 'marker', 'must survive');
+  audit('ai:Agent', 'output_limits_refused', 'must survive too');
+  db.exec('BEGIN');
+  for (let i = 0; i < 45_000; i++) audit(i % 2 ? 'anonymous' : 'ai:Agent', i % 2 ? 'noise' : 'mcp:get_telemetry');
+  db.exec('COMMIT');
+  assert.ok(auditTail(150).some((a) => a.action === 'marker' || a.actor === 'owner'), 'recent owner activity stays visible');
+  store.pruneAudit();
+  const kept = (action) => db.prepare('SELECT COUNT(*) AS n FROM audit WHERE action = ?').get(action).n;
+  assert.equal(kept('marker'), 1);
+  assert.equal(kept('output_limits_refused'), 1, 'an agent cannot hide what it did behind a flood of reads');
+  db.exec('BEGIN');
+  for (let i = 0; i < 25_000; i++) audit('anonymous', 'noise');
+  db.exec('COMMIT');
+  store.pruneAudit();
+  assert.ok(db.prepare('SELECT COUNT(*) AS n FROM audit').get().n < 30_000, 'and the log stays bounded');
+  const tail = auditTail(150);
+  assert.ok(tail.length <= 150 && tail.every((a, i) => !i || a.ts <= tail[i - 1].ts), 'newest first');
+});

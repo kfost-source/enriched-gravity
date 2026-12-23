@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// AI connection: make this hub a connector (MCP server) for Claude, and the
-// consent screen a Claude connector lands on when it asks for access.
-import { h, clear, icon, skeletonCards, logo, field, toast, modal, confirmDialog, copyText, segmented, ago, dateTime } from '../dom.js';
+// AI connection: connect Claude or ChatGPT to this hub (an MCP server), and the
+// consent screen they land on when they ask for access.
+import { h, clear, icon, skeletonCards, logo, field, toast, modal, confirmDialog, copyText, segmented, ago, dateTime, hubNow } from '../dom.js';
 import { api, session } from '../api.js';
 
 const SCOPE_INFO = {
@@ -18,66 +18,125 @@ function scopePicker(initial, locked = ['read']) {
   return { el, get: () => [...picked] };
 }
 
+// The two services an owner can connect in one go. Steps follow each service's own
+// documentation; the addresses are the pages where a connection is added.
+const SERVICES = {
+  claude: {
+    name: 'Claude', open: 'https://claude.ai/customize/connectors', openLabel: 'Open Claude',
+    steps: ['In Claude, choose Add, then Add custom connector.', 'Paste the address, then press Continue and Add.', 'Press Connect. You come back here to approve.'],
+  },
+  chatgpt: {
+    name: 'ChatGPT', open: 'https://chatgpt.com/plugins', openLabel: 'Open ChatGPT',
+    steps: ['In ChatGPT on the web, press +, then Add custom MCP server.', 'Name it Enriched Gravity, paste the address as the Server URL and choose OAuth.', 'Accept the notice, press Create as a plugin, then install it. You come back here to approve.'],
+  },
+};
+const cancelled = (e) => { if (e.code !== 'cancelled') toast(e.message, 'bad'); };
+
 export async function aiView(main) {
   const wrap = h('div', h('div.col.gap-lg', skeletonCards(3)));
   main.append(
-    h('header.page-head', h('div', h('span.eyebrow', 'AI connection'), h('h1', { style: { 'margin-top': '6px' } }, 'Use this hub as a connector for Claude'),
-      h('p', 'Enriched Gravity speaks the Model Context Protocol (MCP). Connect your own Claude and it can read your briefs, model your systems as live digital twins and write your build guides. The hub is free; you only pay for the AI you choose to connect.'))),
+    h('header.page-head', h('div', h('span.eyebrow', 'AI connection'), h('h1', { style: { 'margin-top': '6px' } }, 'Connect your AI'),
+      h('p', 'Use the Claude or ChatGPT account you already have. It can read your briefs, model your systems as live digital twins and write your build guides. Both get the same tools and the same limits.'))),
     wrap);
-  let which = 'claude';
-  let pairTimer = null;
+  let which = 'code';
+  let moreOpen = false;
+  let timer = null;
+  let gone = false;
 
   async function draw() {
     const [c, assistant] = await Promise.all([api.get('/api/ai/connections'), api.get('/api/ai/assistant')]);
-    clearInterval(pairTimer);
-
-    /* ----- how to connect ----- */
-    const guide = h('div');
+    if (gone) return;
+    clearInterval(timer);
+    const open = c.pairingUntil > hubNow();
     const copyRow = (text) => h('div.row.top', h('pre.codeblock.grow', text), h('button.btn.sm', { type: 'button', 'aria-label': 'Copy', on: { click: () => copyText(text) } }, icon('copy', 14)));
-    const pairing = () => {
-      const left = h('span.num');
-      const open = c.pairingUntil > Date.now();
-      const tick = () => { const sLeft = Math.max(0, Math.round((c.pairingUntil - Date.now()) / 1000)); left.textContent = `${Math.floor(sLeft / 60)}:${String(sLeft % 60).padStart(2, '0')}`; if (!sLeft && open) draw(); };
-      if (open) { tick(); pairTimer = setInterval(tick, 1000); }
-      return open
-        ? h('div.notice.ok', icon('lock'), h('div.grow', h('b', 'Pairing window open '), left, h('div.small.muted', 'New apps can register now. You will still approve the connection yourself.')),
-          h('button.btn.sm', { type: 'button', on: { click: async () => { await api.post('/api/ai/pairing', { open: false }); draw(); } } }, 'Close'))
-        : h('button.btn.primary', { type: 'button', on: { click: async () => { try { await api.post('/api/ai/pairing', { open: true }); draw(); } catch (e) { if (e.code !== 'cancelled') toast(e.message, 'bad'); } } } }, icon('lock', 15), 'Open a 10-minute pairing window');
+    const left = h('span.num');
+
+    const pair = (agent) => async () => {
+      try {
+        await api.post('/api/ai/pairing', { open: true, agent });
+        if (agent) await copyText(c.mcpUrl, 'Address copied');
+        await draw();
+      } catch (e) {
+        cancelled(e);
+      }
     };
-    const reach = c.reachable ? null : h('div.notice.warn', icon('alert'), h('span', 'This instance is running on localhost, which Claude’s servers cannot reach. Connectors in the Claude apps need the hub on a public HTTPS address (see README → “Going online”). Claude Code and the local bridge on this same machine work now.'));
+    const stop = async () => {
+      try {
+        await api.post('/api/ai/pairing', { open: false });
+        await draw();
+      } catch (e) {
+        cancelled(e);
+      }
+    };
+
+    /* While a window is open: count down, and notice the new connection without a reload. */
+    if (open) {
+      const known = new Set(c.tokens.map((t) => t.id));
+      const tick = () => { const s = Math.max(0, Math.round((c.pairingUntil - hubNow()) / 1000)); left.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+      let n = 0;
+      tick();
+      timer = setInterval(async () => {
+        tick();
+        if (++n % 3 || document.querySelector('.overlay')) return;
+        const next = await api.get('/api/ai/connections', { background: true }).catch(() => null);
+        if (gone || !next) return;
+        const added = next.tokens.find((t) => !known.has(t.id));
+        if (added) toast(`${added.label} is connected`, 'ok');
+        if (added || !next.pairingUntil) {
+          clearInterval(timer);
+          draw().catch(cancelled);
+        }
+      }, 1000);
+    }
+
+    /* ----- Claude and ChatGPT ----- */
+    const service = (id) => {
+      const v = SERVICES[id];
+      const mine = c.tokens.filter((t) => t.agent === id);
+      const waiting = open && c.pairingAgent === id;
+      const steps = h('ol.muted', { style: { margin: 0, 'padding-left': '18px' } }, v.steps.map((t) => h('li', t)));
+      return h('section.card', h('div.row.between', h('h2', v.name), mine.length ? h('span.chip.ok', icon('check', 13), 'Connected') : waiting ? h('span.chip.aqua', 'Waiting') : null),
+        h('div.col.gap-lg.mt', waiting
+          ? [steps, copyRow(c.mcpUrl),
+            h('div.row.wrap', h('a.btn.primary', { href: v.open, target: '_blank', rel: 'noopener noreferrer' }, icon('arrow', 15), v.openLabel), h('button.btn', { type: 'button', on: { click: stop } }, 'Cancel')),
+            h('p.hint', `Waiting for ${v.name}. This page updates by itself. Time left: `, left)]
+          : [h('p.muted', mine.length ? `${v.name} can reach this hub. Its permissions are listed below.` : `Three short steps in ${v.name}, then one approval here.`),
+            h('div.row.wrap', h('button.btn', { type: 'button', class: mine.length ? '' : 'primary', disabled: !c.reachable, on: { click: pair(id) } }, icon('spark', 15), mine.length ? `Connect ${v.name} again` : `Connect ${v.name}`))]));
+    };
+    const reach = c.reachable ? null : h('div.notice.warn', { style: { 'margin-bottom': '16px' } }, icon('alert'), h('span', 'This hub is only on this computer (localhost), and Claude and ChatGPT connect from the internet. Give it a public HTTPS address first: see “Going online” in the README. Programs on this computer can connect now, under “Other ways to connect”.'));
+
+    /* ----- everything else ----- */
+    const guide = h('div.mt-lg');
     const panels = {
-      claude: () => h('div.col.gap-lg', reach,
-        h('ol.muted', { style: { margin: 0, 'padding-left': '18px' } },
-          h('li', 'Open a pairing window below.'),
-          h('li', 'In Claude, go to Settings → Connectors → Add custom connector and paste the address below.'),
-          h('li', 'Claude sends you back here to sign in and choose what it may do. Approve, and it is connected.')),
-        copyRow(c.mcpUrl), pairing(),
-        h('p.hint', 'Sign-in uses OAuth 2.1 with PKCE. Claude never sees your password or authenticator code, and you can revoke it below at any time.')),
-      duet: () => h('div.col.gap-lg', reach,
-        h('p.muted', 'Claude Duet uses the connectors on your Claude account. Add Enriched Gravity as a custom connector in Claude (the “Claude apps” tab here) and Duet can use it too: check in on a reservoir, summarise yesterday’s energy use, or draft the next build step.'),
-        h('div.notice', icon('shield'), h('span', 'Duet works in the background. Give its connection Read (and Design if you want), and leave Control off unless you have a specific, supervised use for it.')),
-        copyRow(c.mcpUrl), pairing()),
       code: () => h('div.col.gap-lg',
         h('p.muted', 'Create an access token below, then register the hub with Claude Code. The token goes in an environment variable so it never lands in your shell history.'),
         copyRow(`export EG_TOKEN='paste-token-here'\nclaude mcp add --transport http enriched-gravity ${c.mcpUrl} --header "Authorization: Bearer $EG_TOKEN"`),
-        h('p.hint', 'Claude Code can also sign in with the same OAuth flow as the Claude apps: open a pairing window, add the server without the header, then run /mcp.')),
+        h('p.hint', 'Claude Code can also sign in without a token: open a pairing window under “Another app”, add the server without the header, then run /mcp.')),
       desktop: () => h('div.col.gap-lg',
         h('p.muted', 'For Claude Desktop on the same machine or network, use the bundled bridge: a tiny local program (Node standard library only) that relays MCP over stdio to this hub with an access token. Add to claude_desktop_config.json:'),
         copyRow(JSON.stringify({ mcpServers: { 'enriched-gravity': { command: 'node', args: ['/path/to/enriched-gravity/tools/mcp-bridge.js'], env: { EG_URL: session.state.origin, EG_TOKEN: 'paste-token-here' } } } }, null, 2)),
         h('p.hint', 'The bridge refuses plain HTTP except to localhost.')),
+      other: () => h('div.col.gap-lg',
+        h('p.muted', 'Any app that speaks the Model Context Protocol can connect, with an access token or by signing in. To let one sign in, open a pairing window and give it this address:'),
+        copyRow(c.mcpUrl),
+        open && !c.pairingAgent
+          ? h('div.notice.ok', icon('lock'), h('div.grow', h('b', 'Pairing window open '), left, h('div.small.muted', 'Any app can register now. You still approve the connection yourself.')), h('button.btn.sm', { type: 'button', on: { click: stop } }, 'Close'))
+          : h('div', h('button.btn', { type: 'button', on: { click: pair() } }, icon('lock', 15), 'Open a 10-minute pairing window'))),
     };
-    const tabs = segmented([['claude', 'Claude apps'], ['duet', 'Claude Duet'], ['code', 'Claude Code'], ['desktop', 'Desktop bridge']], which, (v) => { which = v; clearInterval(pairTimer); clear(guide).append(panels[v]()); });
+    const tabs = segmented([['code', 'Claude Code'], ['desktop', 'Claude Desktop bridge'], ['other', 'Another app']], which, (v) => { which = v; clear(guide).append(panels[v]()); });
     guide.append(panels[which]());
+    const more = h('details.card.mt', { open: moreOpen, on: { toggle: (e) => { moreOpen = e.target.open; } } }, h('summary', h('b', 'Other ways to connect')), h('div.mt', tabs), guide);
 
     /* ----- connections ----- */
     const create = () => {
       const name = h('input.input', { maxlength: 60, placeholder: 'e.g. Claude Code on my laptop' });
+      const agent = h('select.input', [['', 'Something else'], ['claude', 'Claude'], ['chatgpt', 'ChatGPT']].map(([v, l]) => h('option', { value: v }, l)));
       const scopes = scopePicker(['read', 'design']);
       const days = h('select.input', [['90', '90 days'], ['30', '30 days'], ['365', '1 year'], ['0', 'No expiry']].map(([v, l]) => h('option', { value: v }, l)));
-      modal({ title: 'Create access token', body: h('div.col.gap-lg', field('Name', name), h('div', h('span.eyebrow', 'Permissions'), h('div.mt', scopes.el)), field('Expires after', days)),
+      modal({ title: 'Create access token', body: h('div.col.gap-lg', field('Name', name), field('Which AI will use it?', agent, 'Only a label, for the audit trail.'), h('div', h('span.eyebrow', 'Permissions'), h('div.mt', scopes.el)), field('Expires after', days)),
         actions: [{ label: 'Cancel' }, { label: 'Create token', kind: 'primary', run: async (close) => {
           try {
-            const r = await api.post('/api/ai/tokens', { name: name.value, scopes: scopes.get(), days: Number(days.value) });
+            const r = await api.post('/api/ai/tokens', { name: name.value, agent: agent.value || undefined, scopes: scopes.get(), days: Number(days.value) });
             close();
             modal({ title: 'Access token (shown once)', body: h('div.col.gap-lg', h('div.secret', r.token),
               h('button.btn', { type: 'button', on: { click: () => copyText(r.token, 'Token copied') } }, icon('copy', 15), 'Copy token'),
@@ -89,7 +148,7 @@ export async function aiView(main) {
         } }] });
     };
     const revoke = async (t) => {
-      if (!(await confirmDialog(`Revoke “${t.name}”?`, 'It loses access immediately.', 'Revoke'))) return;
+      if (!(await confirmDialog(`Revoke “${t.label}”?`, 'It loses access immediately.', 'Revoke'))) return;
       try {
         await api.del(`/api/ai/tokens/${t.id}`);
         draw();
@@ -102,7 +161,7 @@ export async function aiView(main) {
         h('button.btn', { type: 'button', on: { click: create } }, icon('key', 15), 'Create access token')),
       c.tokens.length
         ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Type'), h('th', 'Permissions'), h('th', 'Last used'), h('th', 'Expires'), h('th'))),
-          h('tbody', c.tokens.map((t) => h('tr', h('td', h('b', t.name)), h('td', t.kind === 'oauth' ? 'Connector (OAuth)' : 'Access token'),
+          h('tbody', c.tokens.map((t) => h('tr', h('td', h('b', t.label)), h('td', t.kind === 'oauth' ? 'Signed in' : 'Access token'),
             h('td', h('div.row.wrap', t.scopes.map((sc) => h('span.chip', { class: sc === 'control' ? 'warn' : sc === 'design' ? 'aqua' : '' }, SCOPE_INFO[sc][0])))),
             h('td', ago(t.lastUsed)), h('td', t.expires ? dateTime(t.expires) : 'Never'),
             h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => revoke(t) } }, 'Revoke')))))))
@@ -121,18 +180,18 @@ export async function aiView(main) {
 
     const brainstorm = h('section.card.mt', h('div.row.between.wrap.top', h('div.grow', h('span.eyebrow', 'Optional'), h('h2', { style: { 'margin-top': '6px' } }, 'In-app brainstorming'),
       h('p.muted', { style: { 'margin-top': '6px', 'max-width': '64em' } }, assistant.available
-        ? `Enabled: the “Brainstorm with Claude” panel on the New project page calls ${assistant.model} from this server, using credentials that live only in the server’s environment.`
-        : 'Off. To chat with Claude while drafting a project, install the official SDK on the server (npm install @anthropic-ai/sdk) and give the server credentials. The hub never stores an API key and never asks for one in the browser.')),
-      h('span.chip', { class: assistant.available ? 'ok' : '' }, assistant.available ? 'Enabled' : 'Not installed')));
+        ? `On: the brainstorm panel on the New project page calls ${assistant.providers.map((p) => `${p.name} (${p.model})`).join(' or ')} from this server, using credentials that live only on the server.`
+        : 'Off. To chat with Claude or ChatGPT while drafting a project, set one up on the server (README → “In-app brainstorming”). This uses a paid API account, separate from your Claude or ChatGPT subscription. The hub never stores an API key and never asks for one in the browser.')),
+      h('span.chip', { class: assistant.available ? 'ok' : '' }, assistant.available ? 'On' : 'Off')));
 
-    clear(wrap).append(h('section.card', h('div.row.between.wrap', h('div', h('span.eyebrow', 'Connect'), h('h2', { style: { 'margin-top': '6px' } }, 'Choose your Claude')), tabs), h('div.mt-lg', guide)), list, rules, brainstorm);
+    clear(wrap).append(...[reach, h('div.split', service('claude'), service('chatgpt')), list, more, rules, brainstorm].filter(Boolean));
   }
 
   await draw();
-  return { destroy: () => clearInterval(pairTimer) };
+  return { destroy: () => { gone = true; clearInterval(timer); } };
 }
 
-/** Shown at /oauth/authorize when a Claude connector asks for access. */
+/** Shown at /oauth/authorize when Claude, ChatGPT or another app asks for access. */
 export async function consentView() {
   const q = Object.fromEntries(new URLSearchParams(location.search));
   const card = h('div.card', { style: { width: 'min(560px, 100%)' } });
@@ -158,9 +217,11 @@ export async function consentView() {
   };
   card.append(head,
     h('span.eyebrow', 'Connection request'),
-    h('h2', { style: { 'margin-top': '6px' } }, `Allow “${info.client.name}” to connect?`),
+    h('h2', { style: { 'margin-top': '6px' } }, info.client.agent ? `Allow ${info.client.name} to connect?` : 'Allow another app to connect?'),
     h('p.muted.mt', 'It will return to ', h('b.mono', info.client.redirectHost), `. Signed in as ${session.state.username}.`),
-    h('div.notice.mt', icon('shield'), h('span', 'Only approve if you started this from your own Claude just now. You can revoke it any time under AI connection.')),
+    info.client.agent
+      ? h('div.notice.mt', icon('shield'), h('span', `This goes to ${info.client.name}. Only approve if you started it from your own ${info.client.name} account just now. You can revoke it any time under AI connection.`))
+      : h('div.notice.warn.mt', icon('alert'), h('span', `It calls itself “${info.client.name}”, but it is not Claude or ChatGPT on the web. Only approve if you started this yourself, just now, from a program you trust.`)),
     h('div.mt-lg', h('span.eyebrow', 'It may'), h('div.mt', scopes.el)),
     err,
     h('div.row.between.mt-lg', h('button.btn', { type: 'button', on: { click: decide(false) } }, 'Deny'), h('button.btn.primary', { type: 'button', on: { click: decide(true) } }, icon('check', 16), 'Approve connection')));

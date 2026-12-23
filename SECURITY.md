@@ -124,10 +124,36 @@ is exactly the kind of feature that had to change. Instead:
 - OAuth client registration is closed except during a 10-minute pairing window that you open,
   redirect addresses must be HTTPS (or loopback), PKCE (S256) is mandatory, authorization codes
   are single-use, and consent happens on a trusted device after a step-up. The consent screen
-  leaves Control unticked even if the app asked for it.
+  leaves Control unticked even if the app asked for it, and the hub never suggests it.
+- **Claude and ChatGPT get the same tools, permissions and limits.** A pairing window opened with
+  *Connect Claude* or *Connect ChatGPT* accepts only that service's published return address; the
+  general window (*Another app*) accepts any. An app that is not connected can neither register
+  nor ask for your approval outside a matching window. Every window closes after the first
+  completed connection.
+- **Names are not trusted.** A sign-in is labelled "Claude" or "ChatGPT" (consent screen, audit
+  trail, designs) only when its return address is exactly the one that service documents
+  (`server/agents.js`). Any other sign-in is recorded as "Other app: ...". The label shows which
+  *service* receives access, not whose account there: approve only what you started yourself.
+- **Grants are bound to this hub.** A `resource` parameter naming any other address is refused at
+  consent, at the token endpoint and on refresh (RFC 8707), and sign-ins stop working if the hub's
+  address changes. (Access tokens you create by hand are not tied to an address.) Every answer to an app names the hub as issuer (`iss`, RFC 9207), so an app
+  connected to several servers cannot be tricked into sending a code to the wrong one.
+- Revoking ends access at once, including an approval the app has not used yet. The app's registration (an id, a name and a return address; no
+  secret) is kept for 90 days so ChatGPT can come back without being set up again, but coming
+  back needs a new pairing window and your approval, exactly like a new app.
+- The hub does not fetch client ID metadata documents. Both services also support registration,
+  and this way an unauthenticated request can never make the hub call another server.
+- Tools carry read-only or destructive hints and the permissions they need, so the agent's own app
+  can ask you before a change. These hints are advice to the app; the hub enforces the permissions
+  itself on every call.
 - `send_command` needs the `control` scope **and** the project's *Let AI agents send commands*
   switch, which is off by default and needs a step-up to turn on. Values outside a channel's
   range are refused.
+- **In-app brainstorming** is off by default for both services and has no tools: it cannot read or
+  change projects or hardware. It runs only for the signed-in owner, 40 messages an hour. The key
+  (`EG_OPENAI_API_KEY`, or the Anthropic credentials) is read from the server's environment, and
+  is never stored, logged or sent to the browser. What you type and your draft go to the service
+  you pick, and nowhere else.
 - Agents cannot read passwords, authenticator secrets, device tokens or node keys through any
   tool, and the design guide tells them never to ask you for one.
 - Text from an agent (labels, notes, guide steps) is displayed to you; treat it like any text
@@ -209,7 +235,8 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   are superseded by newer commands for the same channel, and are acknowledged by the node. They
   are checked again on delivery: a lowered limit, or AI control switched off, cancels them.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
-  and no commands are sent.
+  and no commands are sent. Switching cancels waiting commands and clears the current values, and
+  history shows only samples from the source in use.
 - The reference client drops stale commands and never acknowledges a failed one. It calls
   `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.
 
@@ -245,5 +272,8 @@ Software cannot make an unsafe build safe. Whatever the hub, an agent or the net
 - Passkeys (WebAuthn) are not implemented yet.
 - Rate limits and replay caches are in memory, sized for a single-owner instance; they reset on
   restart (timestamps still bound replay to a 90-second window).
+- Live and simulated history are told apart by the time of each switch. Moving the hub's clock back
+  across a switch, or switches made before this was recorded, can still mix them. Hourly summaries
+  keep such a mix for as long as they last, up to five years.
 - No independent security audit has been done. Read the code, run `npm test`, and report what
   you find.

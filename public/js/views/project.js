@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// One project: digital twin, live dashboard, build guide, hardware, Claude, settings.
+// One project: digital twin, live dashboard, build guide, hardware, AI, settings.
 import { h, clear, icon, field, toast, modal, confirmDialog, copyText, segmented, toggle, ago, clock, withUnit, money, blank, errorState, skeletonCards, loadingNote, busy, hubNow } from '../dom.js';
 import { api, session, remembered } from '../api.js';
 import { Twin2D } from '../twin2d.js';
@@ -13,7 +13,7 @@ const TABS = [
   ['plants', 'leaf', 'Plants'],
   ['guide', 'list', 'Build guide'],
   ['hardware', 'chip', 'Hardware'],
-  ['claude', 'spark', 'Claude'],
+  ['ai', 'spark', 'AI'],
   ['settings', 'cog', 'Settings'],
 ];
 const KIND_LABEL = { plan: 'Plan', safety: 'Safety', parts: 'Parts', build: 'Build', wiring: 'Wiring', firmware: 'Firmware', connect: 'Connect', test: 'Test' };
@@ -57,12 +57,24 @@ export function projectView(main, id, firstTab, known) {
     if (!alive) return false;
     if (mine < got) return true; // a later answer is already on screen
     got = mine;
+    behind = false;
+    const switched = project && next.sim !== project.sim;
     project = next;
+    if (switched) {
+      // Simulated values must not stay on screen as live readings, or the other way round.
+      for (const k of Object.keys(values)) { delete values[k]; delete times[k]; }
+      lastData = 0;
+    }
     merge(project.values);
+    if (switched) {
+      chart?.restart();
+      ctl?.onSource?.();
+    }
     return true;
   };
   const reload = async (background) => { if (await fetchProject(background)) { drawHead(); sync(); } };
   const liveDot = h('span.dot'), liveText = h('span'), liveChip = h('span.chip', liveDot, liveText);
+  let behind = false; // the hub uses another data source than this page shows, and a refresh is on its way
   let linkLost = false, missed = false; // missed: something may have changed while the hub was out of reach
   function drawLive() {
     const fresh = !linkLost && hubNow() - lastData < FRESH_MS;
@@ -263,6 +275,7 @@ export function projectView(main, id, firstTab, known) {
         drawLiveCard();
         toast('The twin was updated', 'ok');
       },
+      onSource: drawTab,
       onTick: (now) => selWidgets.forEach((w) => w.tick(now)),
       destroy() { open = false; twin?.destroy(); },
     };
@@ -281,7 +294,7 @@ export function projectView(main, id, firstTab, known) {
     const widgets = new Map();
     const groups = new Map();
     for (const c of project.channelDefs) (groups.get(c.group) || groups.set(c.group, []).get(c.group)).push(c);
-    if (!project.channelDefs.length) body.append(h('div.card', blank({ ic: 'gauge', title: 'Nothing to show yet', text: 'This project has no sensors or controls. Ask Claude to add them, or paste a design on the Claude tab.', action: h('a.btn', { href: `#/p/${id}/claude` }, 'Go to the Claude tab') })));
+    if (!project.channelDefs.length) body.append(h('div.card', blank({ ic: 'gauge', title: 'Nothing to show yet', text: 'This project has no sensors or controls. Ask your AI to add them, or paste a design on the AI tab.', action: h('a.btn', { href: `#/p/${id}/ai` }, 'Go to the AI tab') })));
     const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but no controller is online. ', h('a', { href: `#/p/${id}/hardware` }, 'Connect a controller or switch to simulation →')));
     const drawNoData = () => noData.classList.toggle('hidden', !!project.sim || project.nodesOnline > 0);
     drawNoData();
@@ -318,6 +331,7 @@ export function projectView(main, id, firstTab, known) {
     return {
       onDesign: () => { if (JSON.stringify(project.channelDefs) !== channels) drawTab(); else drawNoData(); },
       onNodes: drawNoData,
+      onSource: drawTab,
       onBack: () => loadHistory(true),
       onSync: () => { for (const [k, w] of widgets) if (times[k] > w.time) w.update(values[k], times[k]); },
       onTick: (now) => widgets.forEach((w) => w.tick(now)),
@@ -325,7 +339,7 @@ export function projectView(main, id, firstTab, known) {
         for (const [k, val] of Object.entries(v)) widgets.get(k)?.update(val, t);
       },
       onCommand(c) {
-        const text = { sent: 'Delivered to the controller…', acked: 'Applied', expired: 'Not delivered: the controller did not check in within 30 s', superseded: '' }[c.status];
+        const text = { sent: 'Delivered to the controller…', acked: 'Applied', expired: 'Not delivered: cancelled, or the controller did not check in within 30 s', superseded: '' }[c.status];
         if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired');
       },
       destroy: () => (open = false),
@@ -339,7 +353,7 @@ export function projectView(main, id, firstTab, known) {
       .then((c) => { inner = c; if (gone) c?.destroy?.(); })
       .catch((e) => gone || toast(e.message, 'bad'));
     const readings = () => inner?.onValues?.();
-    return { onValues: readings, onSync: readings, destroy() { gone = true; inner?.destroy?.(); } };
+    return { onValues: readings, onSync: readings, onSource: () => inner?.onSource?.(), destroy() { gone = true; inner?.destroy?.(); } };
   }
 
   /* ================= Build guide ================= */
@@ -378,7 +392,7 @@ export function projectView(main, id, firstTab, known) {
             total ? h('tr', h('td', h('b', 'Estimated total')), h('td'), h('td.num', h('b', money(total, project.settings.currency)))) : null))) : null));
       body.append(row);
     });
-    if (!g.steps.length) body.append(h('div.card.mt', blank({ ic: 'list', title: 'No steps yet', text: 'Ask Claude to write the build guide for this project.', action: h('a.btn', { href: `#/p/${id}/claude` }, 'Go to the Claude tab') })));
+    if (!g.steps.length) body.append(h('div.card.mt', blank({ ic: 'list', title: 'No steps yet', text: 'Ask your AI to write the build guide for this project.', action: h('a.btn', { href: `#/p/${id}/ai` }, 'Go to the AI tab') })));
     refresh();
     return { onDesign: drawTab };
   }
@@ -452,29 +466,29 @@ export function projectView(main, id, firstTab, known) {
     return { onDesign: drawTab, onNodes: drawTab };
   }
 
-  /* ================= Claude ================= */
-  function claudeTab() {
+  /* ================= AI ================= */
+  function aiTab() {
     const brief = h('textarea.input.mono', { rows: 18, spellcheck: 'false', maxlength: 12000, value: project.brief, placeholder: 'Nothing written yet. Describe the space, the plants, the parts you have and what matters most to you.' });
-    const prompt = `Use the Enriched Gravity connector. Open my project "${project.name}" (id ${project.id}), read the design guide and my brief, then ask me your questions before you design anything.`;
+    const prompt = `Use Enriched Gravity. Open my project "${project.name}" (id ${project.id}), read the design guide and my brief, then ask me your questions before you design anything.`;
     const importBox = h('textarea.input.mono', { rows: 10, spellcheck: 'false', placeholder: '{ "channels": [...], "scene": {...}, "guide": {...} }' });
     const importErr = h('p.error', { role: 'alert' });
     const exportJson = () => JSON.stringify({ channels: project.channelDefs, scene: project.scene, guide: project.guide }, null, 2);
     body.append(h('div.split',
-      h('section.card', h('div.row.between.wrap', h('div', h('span.eyebrow', 'Brief'), h('h2', { style: { 'margin-top': '6px' } }, 'What Claude reads first')),
+      h('section.card', h('div.row.between.wrap', h('div', h('span.eyebrow', 'Brief'), h('h2', { style: { 'margin-top': '6px' } }, 'What your AI reads first')),
         h('div.row', h('button.btn.sm', { type: 'button', on: { click: () => copyText(brief.value, 'Brief copied') } }, icon('copy', 14), 'Copy'),
           h('button.btn.sm.primary', { type: 'button', on: { click: busy(async () => { try { await form.save(() => api.patch(path, { brief: brief.value })); toast('Brief saved', 'ok'); } catch (e) { toast(`Not saved: ${e.message}`, 'bad'); } }) } }, 'Save'))),
         h('div.mt', brief)),
       h('div.col.gap-lg',
-        h('section.card', h('span.eyebrow', 'With the connector'), h('h2', { style: { margin: '6px 0 10px' } }, 'Design it with Claude'),
+        h('section.card', h('span.eyebrow', 'With a connection'), h('h2', { style: { margin: '6px 0 10px' } }, 'Design it with Claude or ChatGPT'),
           h('ol.muted', { style: { margin: 0, 'padding-left': '18px' } },
-            h('li', h('a', { href: '#/ai' }, 'Connect Claude'), ' to this hub (once).'),
+            h('li', h('a', { href: '#/ai' }, 'Connect Claude or ChatGPT'), ' to this hub (once).'),
             h('li', 'Start a conversation with the prompt below.'),
-            h('li', 'Watch the Twin tab: the model, dashboard and build guide update here as Claude works.')),
+            h('li', 'Watch the Twin tab: the model, dashboard and build guide update here as it works.')),
           h('pre.codeblock.mt', prompt),
           h('button.btn.sm.mt', { type: 'button', on: { click: () => copyText(prompt, 'Prompt copied') } }, icon('copy', 14), 'Copy prompt'),
-          h('p.hint.mt', 'Claude can only send validated design data (shapes, channels, steps). It cannot run code here, and it cannot control hardware unless you allow that in Settings.')),
-        h('section.card', h('span.eyebrow', 'Without the connector'), h('h2', { style: { margin: '6px 0 10px' } }, 'Import or export a design'),
-          h('p.muted', 'Paste JSON that Claude wrote in a normal chat. It passes the same checks as the connector before anything changes.'),
+          h('p.hint.mt', 'A connected AI can only send validated design data (shapes, channels, steps). It cannot run code here, and it cannot control hardware unless you allow that in Settings.')),
+        h('section.card', h('span.eyebrow', 'Without a connection'), h('h2', { style: { margin: '6px 0 10px' } }, 'Import or export a design'),
+          h('p.muted', 'Paste JSON that an AI wrote in a normal chat. It passes the same checks as a connected AI before anything changes.'),
           h('div.mt', importBox), importErr,
           h('div.row.wrap', h('button.btn.primary', { type: 'button', on: { click: busy(async () => {
             importErr.textContent = '';
@@ -555,7 +569,7 @@ export function projectView(main, id, firstTab, known) {
     return { onDesign() { aiSwitch.setAttribute('aria-checked', String(!!project.aiControl)); form.check(); } };
   }
 
-  const VIEWS = { twin: twinTab, dashboard: dashboardTab, plants: plantsTab, guide: guideTab, hardware: hardwareTab, claude: claudeTab, settings: settingsTab };
+  const VIEWS = { twin: twinTab, dashboard: dashboardTab, plants: plantsTab, guide: guideTab, hardware: hardwareTab, ai: aiTab, settings: settingsTab };
 
   /* ----- first load, and every refresh ----- */
   const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online]) });
@@ -597,19 +611,26 @@ export function projectView(main, id, firstTab, known) {
     es = new EventSource(`${path}/stream`);
     const on = (ev, fn) => es.addEventListener(ev, (e) => { if (!alive) return; try { fn(JSON.parse(e.data)); } catch (err) { console.error(err); } });
     on('hello', (d) => {
-      merge(d.values);
+      if (d.sim !== project.sim) missed = true; // switched while this page was disconnected
+      else merge(d.values);
       sync();
       setLink(false);
       drawLive();
       // Catch up on anything that changed while the connection was down.
       if (missed) load(true);
     });
-    on('telemetry', ({ t, v }) => {
+    on('telemetry', ({ t, sim, v }) => {
+      if (sim !== project.sim) {
+        // The first readings of a new source arrive before this page knows about the switch.
+        if (!behind) load(true);
+        behind = true;
+        return;
+      }
       for (const k of Object.keys(v)) { values[k] = v[k]; times[k] = t; if (chart?.key === k) chart.add(t, v[k]); }
       lastData = t;
       ctl?.onValues?.(v, t);
     });
-    const refresh = (then) => async () => { try { const before = project.revision; await reload(true); if (alive) then(project.revision !== before); } catch { /* the next refresh catches up */ } };
+    const refresh = (then) => async () => { try { const before = project.revision; await reload(true); if (alive) then(project.revision !== before); } catch { if (alive) tryAgainSoon(); } };
     on('design', refresh((changed) => ctl?.onDesign?.(changed)));
     on('nodes', refresh(() => ctl?.onNodes?.()));
     on('command', (c) => ctl?.onCommand?.(c));

@@ -69,9 +69,9 @@ export function homeView(main, projects) {
     const n = conn?.tokens.length;
     st.ai.set(conn ? n : '–');
     aiText.textContent = n
-      ? `${count(n, 'connection')} can reach your projects. Claude reads your brief, models the digital twin and writes the build guide. Everything it sends is checked data, never code.`
-      : 'Connect Claude (or Claude Duet) to brainstorm, model your system as a live digital twin and get a step-by-step hardware guide. You choose exactly what it may read, design or control.';
-    clear(aiLink).append(icon('spark', 16), n ? 'Manage connections' : 'Connect Claude');
+      ? `${count(n, 'connection')} can reach your projects. Your AI reads the brief, models the digital twin and writes the build guide. Everything it sends is checked data, never code.`
+      : 'Connect the AI you already use to brainstorm, model your system as a live digital twin and get a step-by-step hardware guide. You choose exactly what it may read, design or control.';
+    clear(aiLink).append(icon('spark', 16), n ? 'Manage connections' : 'Connect your AI');
   }
 
   main.append(
@@ -82,7 +82,7 @@ export function homeView(main, projects) {
     grid,
     h('section.card.mt-lg',
       h('div.row.between.wrap.top',
-        h('div.grow', h('span.eyebrow', 'AI connection'), h('h2', { style: { 'margin-top': '6px' } }, 'Use this hub as a connector for Claude'), aiText), aiLink)));
+        h('div.grow', h('span.eyebrow', 'AI connection'), h('h2', { style: { 'margin-top': '6px' } }, 'Work with Claude or ChatGPT'), aiText), aiLink)));
   draw(projects);
   drawAi(remembered('/api/ai/connections'));
   api.get('/api/ai/connections').then((c) => alive && drawAi(c)).catch(() => {});

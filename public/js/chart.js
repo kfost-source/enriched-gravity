@@ -237,6 +237,7 @@ export function createChart(projectId, ch) {
     el,
     key: ch.key,
     add(t, v) { series.add(t, v); redraw(); },
+    restart: open,
     destroy() { alive = false; ro.disconnect(); },
   };
 }

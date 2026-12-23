@@ -40,7 +40,8 @@ export async function plantsTab(body, getProject, values, times) {
   let older = 0; // extra pages of the log that are open
 
   const fresh = (c) => values[c.key] !== undefined && hubNow() - (times[c.key] || 0) < 60_000;
-  const sensors = () => Object.fromEntries(['ph', 'ec', 'water_temp'].flatMap((k) => {
+  /** What can be copied into the log: simulated values must never end up there as a real water test. */
+  const sensors = () => getProject().sim ? {} : Object.fromEntries(['ph', 'ec', 'water_temp'].flatMap((k) => {
     const c = sensorFor(k, getProject().channelDefs);
     return c && fresh(c) ? [[k, values[c.key]]] : [];
   }));
@@ -272,6 +273,7 @@ export async function plantsTab(body, getProject, values, times) {
   if (!gone) await show();
   return {
     onValues: () => live?.(),
+    onSource: show, // the page names the source, and its readings came from the old one
     destroy() {
       gone = true;
       clearInterval(timer);
