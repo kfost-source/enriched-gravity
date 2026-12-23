@@ -259,9 +259,11 @@ async function checks(hub, fx, check, shots) {
     await page.until(`${C}.querySelector('.spread')?.getAttribute('d')`);
     await settled();
     if (shots) await page.screenshot(path.join(shots, 'chart-year.png'));
+    const asked = `performance.getEntriesByType('resource').filter((e) => /summary\\?.*from=/.test(e.name)).length`, had = await page.eval(asked); // the page may have asked when it opened
     for (let i = 0; i < 5; i++) await tool('Zoom in');
     await settled();
-    await page.until(`performance.getEntriesByType('resource').some((e) => /summary\\?.*from=/.test(e.name))`, 'hours to be asked for');
+    assert.equal(await zoomed(), true);
+    await page.until(`${asked} > ${had}`, 'hours to be asked for');
     await page.until(`${C}.querySelector('.line').getAttribute('d').split('L').length > 200`, 'the 274 hours of 11 days');
     await full();
   });

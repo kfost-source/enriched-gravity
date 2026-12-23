@@ -343,6 +343,35 @@ try {
     await page.until(`document.querySelector('.twin-label.placed')`, 'a picture after it was hidden');
     await page.close();
   });
+  await check('the dashboard of the machine fits and stays readable at every common width, whatever the menu', async () => {
+    await Promise.all(['full', 'icons', 'tabs'].map(async (menu) => {
+      const page = await fx.page({ width: 1024, height: 800, cookies: hub.cookies, preload: `() => { try { localStorage.setItem('eg-menu', '${menu}'); } catch {} }` });
+      await page.goto(`${hub.origin}/#/p/${machine.id}/dashboard`);
+      await page.until(`document.querySelector('svg.mimic')`);
+      const same = await page.eval(`(() => { const [a, b] = ['wide', 'narrow'].map((k) => [...document.querySelectorAll('svg.mimic.' + k + ' .device')].map((e) => e.dataset.tag).join()); return a.length > 100 && a === b; })()`);
+      assert.ok(same, 'the two drawings of the flow show different devices');
+      for (const width of [390, 768, 1024, 1152, 1280, 1366, 1440, 1536, 1920]) {
+        await page.resize(width, 800);
+        await page.until(`innerWidth === ${width}`);
+        const { shown, cut, says, smallest, tiles, broken } = await page.eval(`(() => {
+          document.querySelectorAll('.hmi .stat .value')[1].firstChild.textContent = '18.88'; // a long reading
+          const flows = [...document.querySelectorAll('svg.mimic')].filter((e) => e.getBoundingClientRect().width), svg = flows[0], scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+          const all = [...document.querySelectorAll('.hmi .stat:not(.wide)')], line = (e) => parseFloat(getComputedStyle(e).lineHeight);
+          return { shown: flows.length, cut: svg.getBoundingClientRect().width - svg.parentNode.clientWidth, says: document.querySelector('.flow-more').offsetHeight > 0,
+            smallest: Math.min(...[...svg.querySelectorAll('text')].map((e) => parseFloat(getComputedStyle(e).fontSize))) * scale,
+            tiles: new Set(all.map((e) => [Math.round(e.getBoundingClientRect().width), e.offsetHeight].join('x'))).size,
+            broken: all.filter((e) => e.scrollWidth > e.clientWidth || e.querySelector('.value').offsetHeight > line(e.querySelector('.value')) * 1.5).map((e) => e.innerText) };
+        })()`);
+        const where = `${width} px, menu "${menu}"`;
+        assert.equal(shown, 1, `${where}: drawings of the flow`);
+        assert.ok(smallest > 10.9, `${where}: words of ${smallest.toFixed(1)} px in the process flow`);
+        assert.equal(says, cut >= 1, `${where}: ${Math.round(cut)} px of the flow are out of sight, and the sign for it is ${says ? '' : 'not '}there`);
+        if (width >= 1280) assert.ok(!says, `${where}: the flow does not fit`);
+        assert.deepEqual([tiles, broken], [1, []], `${where}: uneven tiles or a broken reading`);
+      }
+      await page.close();
+    }));
+  });
   await check('the menu can be open, icons only or tabs on top, and is remembered', async () => {
     const shape = () => page.eval(`(() => { const r = document.querySelector('.side').getBoundingClientRect(); return [Math.round(r.width), r.height < 60, document.documentElement.scrollWidth <= innerWidth]; })()`);
     const choose = async (mode) => { await page.click('.side-foot .drop > button'); await page.click(`.side-foot [data-menu-mode="${mode}"]`); await wait(80); };
