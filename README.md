@@ -87,6 +87,12 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 
 It works on a phone as well as a desktop, and has a dark and a light look (the button next to Sign out).
 
+**Install it and open it anywhere.** Use your browser's "Install app" or "Add to Home Screen" to give it
+its own icon. If the hub cannot be reached, the app still opens and shows the last known readings,
+marked with their age. Controls stay off until the hub is back, and the app never saves up a press to
+send later. This needs a trusted HTTPS address (or the hub's own computer), and you can turn off
+the saved readings on the Security page. [What is kept, and when it is erased](SECURITY.md#opening-without-the-hub).
+
 Every new project starts with a working simulated starter twin for its scale, so there is
 something to explore before any AI or hardware is involved.
 
@@ -244,9 +250,26 @@ All settings are environment variables, read once at start-up.
 | `EG_SESSION_IDLE_MIN` | `480` | Sign-ins end after this much inactivity. |
 | `EG_SESSION_MAX_DAYS` | `14` | Absolute sign-in lifetime. |
 | `EG_STEPUP_MIN` | `10` | How long a fresh authenticator code keeps sensitive actions unlocked (1–60). |
+| `EG_LOG` | text | Set to `json` for one JSON object per line, for programs that collect logs. The setup token is then only in its file. |
 | `EG_CLAUDE_MODEL` | `claude-opus-5-5` | Claude model for optional in-app brainstorming. |
 | `EG_OPENAI_API_KEY` | – | Turns on ChatGPT for in-app brainstorming. Read from the environment only; never stored or shown. |
 | `EG_OPENAI_MODEL` | `gpt-6.2-sol` | OpenAI model for in-app brainstorming. |
+
+## Running it as a service
+
+- **Is it working?** `GET /api/health` answers `{"status":"ok"}` with code 200 when the hub can use its
+  database, and code 503 when it cannot. It needs no sign-in and says nothing else. Like
+  every request, it has to be sent to the address in `EG_ORIGIN`; for example, for the default address:
+
+```bash
+curl -f http://localhost:8787/api/health
+```
+
+- **Stopping.** On Ctrl+C or a stop signal, the hub lets running requests finish (up to 5 seconds), ends
+  live views and closes its database. Asked a second time, it no longer waits for
+  requests. Many Windows service tools end a program without asking. No saved data is lost then either.
+- **Log.** The hub writes to the terminal, or wherever your service manager sends that. When the app shows
+  an error with a number, search the log for the number.
 
 ## Backup and restore
 
@@ -256,7 +279,8 @@ it, and it cannot be recovered**, so keep it somewhere safe, away from the hub.
 
 **In the app:** open Security, choose *Make a backup*, then *Download* it to another device. The hub keeps
 working meanwhile. To go back, choose *Restore* or *Restore from a file*. The hub checks the backup, and
-puts it in place when you stop the hub and start it again within an hour.
+puts it in place when you stop the hub and start it again within an hour. Each step asks for the current
+password of the hub you are using, not the one from the backup.
 
 **On the command line:** the hub may be running while you make a backup, but stop it before a restore.
 
@@ -281,7 +305,8 @@ Good to know:
   approved: enter a recovery code instead of the authenticator code. It has to be one you had at
   the time of the backup, so keep old codes for as long as you keep the backup. Controllers keep working if they were already set up at that time.
 - Other things you removed after the backup was made come back, such as a controller, a device you removed
-  from the list or a used recovery code. A device you revoked stays revoked. Look through the Security page after a restore.
+  from the list or a used recovery code. A device you revoked stays revoked, unless the
+  database that is replaced is too damaged to read: then revoke it again. Look through the Security page after a restore.
 - Automation is off after a restore. Check your limits, run a preview and switch it on yourself. An emergency stop stays on until you release it.
 - With `EG_MASTER_KEY` set, only backups with the same key can be restored, and the key is not written to
   disk. The key is inside every backup all the same.

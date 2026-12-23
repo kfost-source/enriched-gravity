@@ -31,7 +31,7 @@ small on purpose so it can be ported to any microcontroller.
    | Function | Your job |
    |---|---|
    | `read_sensors()` | Return `{channel_key: value}` for everything this node measures, including the *actual* state of its actuators. A value can be a function that takes the reading; then one broken sensor does not hide the others. |
-   | `apply_command(channel, value)` | Drive the actuator. Check the value again here: it is the last line of defence. Returning tells the hub "done"; raise `CommandRefused` to decline. |
+   | `apply_command(channel, value)` | Drive the actuator. Check the value again here: it is the last line of defence. Returning tells the hub "done"; raise `CommandRefused` to decline, also for a channel this controller does not have: with several controllers, an "off" can go to all of them. |
    | `fail_safe()` | Put outputs in a safe state (valves closed, pumps off). It must be safe to call at any time, more than once. |
 
    Then say in `LIMITS`, just above them, how long each output may run. An output you do not
@@ -50,11 +50,14 @@ small on purpose so it can be ported to any microcontroller.
    | `restSec` | break after which the run time starts over | 60, or `minOffSec` if that is longer |
    | `minOffSec` | shortest time off after any stop | 0 |
    | `safe` | the safe value, always accepted; any other value counts as running | 0 |
-   | `min`, `max` | range of accepted values | only the hub's range applies |
+   | `min`, `max` | range of accepted values. They must include the safe value the hub shows for the output, or its "off" is refused | only the hub's range applies |
 
    Limits you set in the hub are kept here as well, with its signature, in `NODE_ID.limits.json` next to
    the `--env` file (or `--limits-file PATH`). They hold without the hub and over a restart. Where both have a limit, the
-   stricter one wins. An output with a `maxOnSec` in the hub does not need an entry in `LIMITS`.
+   stricter one wins, and a safe value from the hub outside your `min` and `max` is not used. An output with
+   a `maxOnSec` in the hub does not need an entry in `LIMITS`.
+
+   If you set no safe value in the hub, it uses off, or the value in the range closest to 0: 0 for -100 to 100, 20 for 20 to 100.
 
 4. Run it for real, ideally as a service that restarts on boot:
 
@@ -70,7 +73,7 @@ and exit; exit code 1 on failure).
 | Event | Response |
 |---|---|
 | Start (even with broken settings), and stop (Ctrl+C, `SIGTERM` from a service manager, closed terminal) | `fail_safe()` runs. A second Ctrl+C cannot interrupt it. |
-| A sensor raises an error, returns something that is not a number, or does not answer within 10 seconds | Logged and left out; the other readings are still sent. `fail_safe()` runs once, when the fault appears. While any sensor is broken, outputs only accept their safe value, except those with an entry under limits in the hub: there the conditions you set decide. |
+| A sensor raises an error, returns something that is not a number, or does not answer within 10 seconds | Logged and left out; the other readings are still sent. `fail_safe()` runs once, when the fault appears. While any sensor is broken, outputs only accept their safe value, except those that have more than a safe value under limits in the hub: there the conditions you set decide. |
 | An output reaches `maxOnSec`, whether or not the hub can be reached | It is switched to its safe value. If that fails or takes over 3 seconds, `fail_safe()` runs. Sending "on" again, a short break or a restart does not give it more time. |
 | An emergency stop in the hub | Every output goes to its safe value and stays there, also after a restart, until the hub sends a newer set of limits without it. |
 | The saved limits were altered or damaged | Outputs only accept their safe value until the hub has sent the limits again. |
@@ -78,7 +81,8 @@ and exit; exit code 1 on failure).
 | `apply_command()` raises an error or hangs | Logged, `fail_safe()` runs, and the rest of that batch is dropped. The hub is never told the command was done, so it expires there. While a hung command has not come back, no other is accepted; if it comes through late, `fail_safe()` runs again. |
 | A command for an output's safe value ("off") | Always accepted, whatever else is wrong and however old it is. |
 | 5 failed syncs in a row | `fail_safe()` runs. |
-| `fail_safe()` itself raises an error or hangs | Every output in `LIMITS`, and every other one that was ever commanded, is set to its safe value with `apply_command()`. `fail_safe()` is tried again, after 1 second at first and later every 10. Until it works, outputs only accept their safe value. |
+| The project is switched to Simulation | `fail_safe()` runs, because the hub no longer shows or commands these outputs. |
+| `fail_safe()` itself raises an error or hangs | Every output in `LIMITS` is set to its safe value with `apply_command()`, again and again: after 1 second at first, later every 10. An error in `fail_safe()` also has it tried again. Until it works, outputs only accept their safe value. |
 
 The loop keeps running through all of these. After a fault, outputs stay in their safe state until
 you send a new command, and that is refused while a sensor is still broken. If you take a sensor out
@@ -140,9 +144,10 @@ The key is the `EG_NODE_KEY` string, used as UTF-8 bytes. The timestamp is the e
 }
 ```
 
-- `mode` is `"live"` or `"simulation"`. In simulation the hub ignores readings, and the only commands it sends put outputs that ran in live mode back to their safe value, and switch off what runs during an emergency stop. Their ids start with `rest:`; acknowledge them like any other.
+- `mode` is `"live"` or `"simulation"`. In simulation the hub ignores readings, so put outputs in their safe state when it begins. The only commands it sends then put outputs that ran in live mode, or run during an emergency stop, back to the safe value they had in live mode (0 if the project was never live). Their ids start with `rest:`; acknowledge them like any other.
 - `commands`: apply each one, then include its `id` in `acks` on the next sync. Drop any command
-  where `serverTime - issued` is more than 30 000 ms.
+  where `serverTime - issued` is more than 30 000 ms, except one that sets an output to its safe value: always apply that.
+  An "off" is repeated until you confirm it. If you send `limits`, its `issued` stays the time it was first given. Otherwise it is always new.
 - With `limits`, `day`: `{ "date": "2026-03-10", "left": 3600 }`, the date in the project's time zone and the
   seconds until midnight there. If the node's revision is not the current one, also
   `limits`: `{ "set": "…", "signature": "…" }`. Act on it before any command in the same reply. `set` is JSON text, described in

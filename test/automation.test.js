@@ -200,7 +200,7 @@ test('only the signed-in owner reaches it, and a deleted project leaves nothing 
 });
 
 test('the set for the controller: complete, and its revision only goes up', async (t) => {
-  const { hub, id, put, owner } = await setUp(t);
+  const { hub, id, put, owner } = await setUp(t, { sim: false });
   await put({ limits: { refill: { maxOnSec: 60, interlocks: [{ sensor: 'tank_level', block: 'below', at: 10, clear: 20 }] } } });
   const url = (f) => new URL(`../server/${f}`, import.meta.url).href;
   // Nothing sends the set yet, so ask the module, in a process of its own on the stopped hub's data.

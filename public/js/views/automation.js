@@ -68,7 +68,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
     }
     const programs = a.doc.programs.filter((p) => p.on);
     const text = a.enabled ? 'Your schedules and rules are running, in Simulation.'
-      : !a.simulation ? 'Schedules and rules only run in Simulation for now. Live hardware follows once the controller can enforce the limits by itself. Limits and the emergency stop already work.'
+      : !a.simulation ? 'Schedules and rules only run in Simulation for now. Live hardware follows once the controller can enforce the limits by itself. The hub already applies limits and the emergency stop.'
         : !programs.length ? 'Add a schedule or a rule to begin. Nothing runs until you switch it on.'
           : !a.previewed ? 'Next: run a preview below to see what would happen. Then you can switch it on.'
             : 'The preview is done. You can switch it on.';
@@ -76,7 +76,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
       ? h('button.btn', { type: 'button', on: { click: () => run('automation/off', {}, 'Automation is off') } }, 'Switch off')
       : h('button.btn.primary', { type: 'button', disabled: !a.simulation || !a.previewed || !programs.length, on: { click: () => run('automation/on', {}, 'Automation is on') } }, 'Switch on');
     return h('section.card', h('div.row.between.wrap', h('div.grow', h('div.row', h('h2', 'Automation'), h('span.chip', { class: a.enabled ? 'ok' : '' }, h('span.dot'), a.enabled ? 'On' : 'Off')),
-      h('p.muted', text), a.offReason && !a.enabled ? h('p.small.faint', `Last switched off: ${a.offReason}`) : null), button));
+      h('p.muted', text), a.unprotected.length && Object.keys(a.doc.limits).length ? h('p.small.warn-text', `Not confirmed by: ${a.unprotected.join(', ')}. These controllers may not enforce the hub's limits by themselves. The limits count there only while the hub is connected.`) : null, a.offReason && !a.enabled ? h('p.small.faint', `Last switched off: ${a.offReason}`) : null), button));
   }
 
   function outputRow(c) {

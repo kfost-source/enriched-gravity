@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Worker } from 'node:worker_threads';
+import { confirmPassword } from './auth.js';
 import { cfg, masterKey, masterKeyIsFixed } from './config.js';
+import { log } from './log.js';
 import { audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
@@ -20,9 +22,13 @@ const RESTORE_WAITS = 60 * 60_000; // forgotten for longer, a later start would 
 const fileOf = (id) => path.join(DIR, backupName(id));
 const ID = /^\d{8}T\d{6}Z$/;
 
-const tidy = () => removeLeftovers(cfg.dataDir).catch(() => {});
-tidy();
-setInterval(tidy, 86_400_000).unref();
+/** Call this once the hub has its port, so that it is the only one on this data. */
+export function startBackups() {
+  const tidy = (how) => removeLeftovers(cfg.dataDir, how).catch(() => {});
+  tidy({ hubStarted: true });
+  setInterval(tidy, 86_400_000).unref();
+}
+const newTag = () => `hub-${crypto.randomBytes(6).toString('hex')}`;
 
 let job = null; // the one that is running, or the last one: { kind, running, id?, error? }
 let upload = null; // { file, size, timer }
@@ -32,27 +38,44 @@ setInterval(() => {
   cancelRestore(cfg.dataDir).then(() => (expires = Infinity), () => {}); // in use: try again
 }, 5000).unref();
 
+let stopWork = async () => {};
+/** The hub is stopping: end what is running and leave no unencrypted copy behind. */
+export async function stopBackups() {
+  if (upload) await fs.promises.rm(upload.file, { force: true, maxRetries: 5 }).catch(() => {});
+  await stopWork();
+}
+
 function start(kind, args, ctx, done) {
   if (job?.running) throw new HttpError(409, 'busy', job.kind === 'backup' ? 'A backup is being made. Wait until it is done.' : 'A backup is being checked. Wait until it is done.');
   const mine = (job = { kind, running: true, id: args.id });
   const { ip } = ctx;
   const end = (error) => {
     if (!mine.running) return;
+    stopWork = async () => {};
     mine.running = false;
     if (error) {
       mine.error = error;
       audit('owner', `${kind}_failed`, error, ip);
     }
   };
-  const worker = new Worker(new URL('./backup-worker.js', import.meta.url), { workerData: { task: kind, args: { ...args, dataDir: cfg.dataDir, app: cfg.version } }, execArgv: ['--disable-warning=ExperimentalWarning'] });
+  const tag = newTag();
+  const worker = new Worker(new URL('./backup-worker.js', import.meta.url), { workerData: { task: kind, args: { ...args, tag, dataDir: cfg.dataDir, app: cfg.version } }, execArgv: ['--disable-warning=ExperimentalWarning'] });
+  stopWork = async () => {
+    // The thread first finishes what SQLite is doing. If a very large copy takes longer than this,
+    // the next start of the hub removes it.
+    await Promise.race([worker.terminate(), new Promise((resolve) => setTimeout(resolve, 8000))]);
+    for (const p of [path.join(cfg.dataDir, `${kind}-${tag}.partial`), ...(args.out ? [`${args.out}.partial`] : [])]) {
+      await fs.promises.rm(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch((error) => log.warn('left_behind', `${p} is still in use. The next start removes it.`, { error }));
+    }
+  };
   worker.once('message', ({ result, error, forOwner }) => {
-    if (error && !forOwner) console.error(`[enriched-gravity] ${kind} failed:`, error);
+    if (error && !forOwner) log.error(`${kind}_failed`, `${kind} failed.`, { error });
     if (error) return end(forOwner ? error : `It did not work: ${error}`);
     try {
       done(result);
       end();
     } catch (e) {
-      console.error(`[enriched-gravity] ${kind} failed:`, e);
+      log.error(`${kind}_failed`, `${kind} failed.`, { error: e });
       end('It did not work. The log of the hub says why.');
     }
   });
@@ -100,23 +123,34 @@ export function registerBackups(route) {
     return { backups: list(), job, ready: ready && { created: ready.created, username: ready.username, photos: ready.photos } };
   });
 
-  route('POST', '/api/backups', { auth: 'sudo' }, (ctx) => {
+  route('POST', '/api/backups', { auth: 'sudo' }, async (ctx) => {
     const problem = passphraseProblem(ctx.body.passphrase);
     if (problem) throw new HttpError(400, 'weak_passphrase', problem);
+    await confirmPassword(ctx, ctx.body.password);
     const pass = passphrase(ctx);
     fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
     const id = newId();
-    start('backup', { id, out: fileOf(id), passphrase: pass, masterKey, N: cfg.scryptN }, ctx, ({ missing }) => {
+    start('backup', { id, out: fileOf(id), passphrase: pass, masterKey }, ctx, ({ missing }) => {
       if (missing) job.note = `${missing} photo${missing === 1 ? ' is' : 's are'} not in it, because the file${missing === 1 ? ' was' : 's were'} missing from data/photos.`;
       audit('owner', 'backup_created', backupName(id), ctx.ip);
     });
     return { __status: 202, job };
   });
 
-  // The page asks this first, so that the question for a fresh code comes before the download.
-  route('GET', '/api/backups/:id', { auth: 'sudo' }, (ctx) => ({ backup: known(ctx) }));
-  route('GET', '/api/backups/:id/file', { auth: 'sudo' }, async (ctx) => {
+  // A download is an ordinary link, which cannot carry a password. So the password comes first, and
+  // allows this sign-in to fetch this one backup for a few minutes. The link itself asks for no fresh
+  // code: that was checked with the password, and could run out just before the click.
+  const mayFetch = new Map(); // `${session} ${backup}` -> until
+  route('POST', '/api/backups/:id/download', { auth: 'sudo' }, async (ctx) => {
     const b = known(ctx);
+    await confirmPassword(ctx, ctx.body.password);
+    for (const [k, until] of mayFetch) if (until < S.now()) mayFetch.delete(k);
+    mayFetch.set(`${ctx.session.id} ${b.id}`, S.now() + 5 * 60_000);
+    return { backup: b };
+  });
+  route('GET', '/api/backups/:id/file', { auth: 'session' }, async (ctx) => {
+    const b = known(ctx);
+    if (!(mayFetch.get(`${ctx.session.id} ${b.id}`) > S.now())) throw new HttpError(403, 'password_required', 'Press Download on the Security page and enter your password first.');
     audit('owner', 'backup_downloaded', b.name, ctx.ip);
     ctx.res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': b.bytes, 'Content-Disposition': `attachment; filename="${b.name}"`, 'Cache-Control': 'no-store' });
     await pipeline(fs.createReadStream(fileOf(b.id)), ctx.res);
@@ -143,7 +177,7 @@ export function registerBackups(route) {
     }
     if (at === 0) {
       dropUpload();
-      upload = { file: path.join(cfg.dataDir, `upload-${crypto.randomBytes(6).toString('hex')}.partial`), size: 0 };
+      upload = { file: path.join(cfg.dataDir, `upload-${newTag()}.partial`), size: 0 };
     }
     if (!upload || at !== upload.size) throw new HttpError(409, 'bad_upload', 'The upload was interrupted. Start it again.');
     clearTimeout(upload.timer);
@@ -160,11 +194,12 @@ export function registerBackups(route) {
   });
 
   /** Check a backup and get it ready: one on this hub (`backup`), or else the uploaded one. */
-  route('POST', '/api/restore', { auth: 'sudo' }, (ctx) => {
+  route('POST', '/api/restore', { auth: 'sudo' }, async (ctx) => {
+    await confirmPassword(ctx, ctx.body.password); // a backup brings its own sign-in, so it could replace the owner
     const pass = passphrase(ctx);
     let file;
     if (ctx.body.backup !== undefined) {
-      const b = info(String(ctx.body.backup));
+      const b = info(S.plain(ctx.body.backup));
       if (!b) throw new HttpError(404, 'not_found', 'That backup is not there any more.');
       file = fileOf(b.id);
     } else {

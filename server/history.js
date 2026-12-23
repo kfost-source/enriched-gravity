@@ -3,6 +3,7 @@
 // each finished hour is summed up in one small row that is kept for years. Days are put together
 // from hours when asked for, so they follow the time zone of whoever is looking.
 // Simulated and live readings are summed up apart, and only those of the source in use are shown.
+import { log } from './log.js';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setImmediate as breathe } from 'node:timers/promises';
@@ -243,7 +244,7 @@ export function startHistory() {
       await sumUpHours(again);
       again = undefined;
     } catch (e) {
-      console.error('[enriched-gravity] could not sum up history:', e.message);
+      log.error('history_failed', 'could not sum up history.', { error: e });
     }
     busy = false;
   };

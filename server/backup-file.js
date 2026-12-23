@@ -18,7 +18,8 @@ const MAGIC = Buffer.from('EGBACKUP1\n');
 const CHUNK = 64 * 1024;
 const TAG = 16;
 const MAX_HEADER = 4096;
-const MAX_N = 1 << 20; // 1 GB of memory; a file asking for more is not one of ours
+export const COST = 1 << 17; // 128 MB of memory for each guess, whatever the hub uses for its sign-in
+const MAX_N = 1 << 18; // a file asking for more is not one of ours, and could take a small computer down
 
 /** A problem the owner has to act on. The message is written for them. */
 export class BackupError extends Error {}
@@ -93,7 +94,7 @@ async function* pack(entries) {
  * Write a new backup file. It must not exist yet.
  * @param entries (async) iterable of { name, data: Buffer } or { name, file: path }
  */
-export async function writeBackupFile(out, passphrase, entries, { created, app, N = 1 << 17 }) {
+export async function writeBackupFile(out, passphrase, entries, { created, app, N = COST }) {
   const salt = crypto.randomBytes(16);
   const key = await deriveKey(passphrase, salt, N);
   const json = Buffer.from(JSON.stringify({ created, app, kdf: { N, salt: salt.toString('base64url') } }));

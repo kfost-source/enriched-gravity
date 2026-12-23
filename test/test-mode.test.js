@@ -51,6 +51,15 @@ test('test mode opens signed in, on throwaway simulated data, and says so', asyn
   assert.equal(st.data.authenticated, true);
   assert.equal(st.data.username, 'demo-grower');
 
+  // A real hub at this address may have left its offline worker, which would show the app unmarked.
+  assert.doesNotMatch(page.text, /data-shell/, 'the page starts no worker of its own');
+  const worker = (await call(tm.port, 'GET', '/sw.js')).text;
+  assert.match(worker, /registration\.unregister\(\)/);
+  assert.doesNotMatch(worker, /addEventListener\('fetch'/);
+  assert.equal(st.data.shell, 'test-mode', 'never the version of a saved page');
+  assert.equal((await call(tm.port, 'GET', '/api/projects', { headers: { 'X-EG-CSRF': 'of-a-real-hub' } })).status, 401, 'a page left open must start again');
+  assert.equal((await call(tm.port, 'GET', '/api/projects', { headers: { 'X-EG-CSRF': st.data.csrf } })).status, 200);
+
   const { projects } = (await call(tm.port, 'GET', '/api/projects')).data;
   assert.equal(projects.length, 3);
   assert.ok(projects.every((p) => p.sim && !p.nodes));
@@ -70,6 +79,7 @@ test('test mode opens signed in, on throwaway simulated data, and says so', asyn
     assert.equal((await send('POST', `/x/../api/projects/${id}/nodes`, { name: 'x' })).data.error, 'test_mode');
     assert.equal((await send('POST', '/api/node/v1/sync', {})).data.error, 'test_mode');
     assert.equal((await send('POST', '/api/ai/brainstorm', { messages: [] })).data.error, 'test_mode');
+    assert.equal((await send('POST', '/api/backups', {})).data.error, 'test_mode');
     assert.equal((await send('POST', '/api/auth/logout')).data.error, 'test_mode');
     // Addresses that two programs could read differently never reach the hub.
     for (const prefix of ['//y//x', '/.//x', '//x', `http://localhost:${tm.port}//x`, 'http://x', '/\\x', '/\\/x']) {

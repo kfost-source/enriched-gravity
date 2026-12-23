@@ -29,7 +29,7 @@ test('a controller gets the limits once, signed for it alone, and again when any
   await put({ valve_open: { maxOnSec: 60 } }, { timeZone: 'Asia/Tokyo' });
   const { limits, day } = await ask(0);
   const set = JSON.parse(limits.set);
-  assert.deepEqual([set.version, set.project, set.stop, set.limits.valve_open], [1, id, false, { maxOnSec: 60 }]);
+  assert.deepEqual([set.version, set.project, set.stop, set.limits.valve_open], [1, id, false, { maxOnSec: 60, safe: 0 }]);
   assert.equal(limits.signature, crypto.createHmac('sha256', node.key).update(`v1:limits:${node.id}:${sha256(limits.set)}`).digest('hex'));
   assert.equal(day.date, new Intl.DateTimeFormat('sv', { timeZone: 'Asia/Tokyo' }).format(hub.now()));
   assert.ok(day.left > 0 && day.left <= 86_400);
@@ -52,7 +52,7 @@ test('after an older backup was restored, its limits still count as newer', asyn
   const later = revision + 1_000_000; // what the controller got from the hub before the restore
   const again = JSON.parse((await ask(later)).limits.set);
   assert.ok(again.revision > later);
-  assert.deepEqual(again.limits, { valve_open: { maxOnSec: 60 } });
+  assert.deepEqual(again.limits, { valve_open: { maxOnSec: 60, safe: 0 }, refill: { safe: 0 } });
   assert.equal((await ask(again.revision)).limits, undefined, 'settled');
 });
 
@@ -62,6 +62,19 @@ test('for an output whose safe value is not 0, a late press to that value is the
   const press = async (value) => (await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value, pressed: 1, source: 'live hardware' })).status;
   assert.deepEqual([await press(0), await press(100)], [409, 200]);
   assert.deepEqual((await node.sync({ values: {} })).data.commands.map((c) => c.value), [100]);
+});
+
+test('a design made in Simulation never reaches the controller', async (t) => {
+  const { owner, id, node, put } = await setUp(t);
+  await put({ valve_open: { maxOnSec: 600 } });
+  const held = async (limits) => (await node.sync({ values: {}, limits })).data;
+  const live = JSON.parse((await held(0)).limits.set);
+  await owner.call('PATCH', `/api/projects/${id}`, { sim: true });
+  await put({ valve_open: { maxOnSec: 600, safe: 100 } });
+  assert.equal((await held(live.revision)).limits, undefined);
+  assert.deepEqual(JSON.parse((await held(0)).limits.set), live, 'one that lost its set gets the one from before again');
+  await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
+  assert.equal(JSON.parse((await held(live.revision)).limits.set).limits.valve_open.safe, 100, 'once it is live again, it does');
 });
 
 test('the hardware client enforces a limit set in the hub after the hub is gone', { timeout: 60_000 }, async (t) => {

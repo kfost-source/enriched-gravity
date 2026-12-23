@@ -152,3 +152,27 @@ test('hardware that runs is put to rest when the restored project uses Simulatio
   assert.deepEqual([c?.channel, c?.value, more.length], ['refill', 0, 0]);
   assert.deepEqual((await node.sync({ values: { refill: 0 } })).data.commands, []);
 });
+
+test('a running output goes to the safe value of the restored design in Live', async (t) => {
+  const { hub, owner, base, post, backup, restore } = await setUp(t, { sim: false });
+  await owner.stepUp();
+  const node = await NodeClient.add(hub, owner, base.split('/').at(-1));
+  const design = async (min) => {
+    const { channelDefs } = (await owner.call('GET', base)).data.project;
+    assert.equal((await owner.call('PUT', `${base}/design`, { channels: channelDefs.map((c) => ({ ...c, sim: undefined, ...(c.key === 'valve_open' && { min, initial: min }) })) })).status, 200);
+  };
+  await design(20);
+  await backup();
+  await design(0);
+  await node.sync({ values: { valve_open: 0 } });
+  await post('commands', { channel: 'valve_open', value: 50, source: LIVE });
+  await node.sync({ values: { valve_open: 0 } });
+  await node.sync({ values: { valve_open: 50 } });
+  await restore();
+  let got = [];
+  for (let i = 0; i < 40 && !got.length; i++) {
+    await wait(100);
+    got = (await node.sync({ values: { valve_open: 50 } })).data.commands;
+  }
+  assert.deepEqual(got.map((c) => [c.channel, c.value]), [['valve_open', 20]]);
+});

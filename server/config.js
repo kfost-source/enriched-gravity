@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { finishRestore, RestoreDropped } from './backup.js';
+import { log } from './log.js';
 
 const env = process.env;
 const root = path.resolve(import.meta.dirname, '..');
@@ -53,10 +54,10 @@ function loadMasterKey() {
   // A backup the owner chose to restore goes in now, before the key is read or the database opened.
   try {
     const before = finishRestore(dataDir, fixed);
-    if (before) console.log(`[enriched-gravity] a backup was restored. The data from before is saved in ${before}`);
+    if (before) log.info('restored', `a backup was restored. The data from before is saved in ${before}`);
   } catch (e) {
     if (!(e instanceof RestoreDropped)) fatal(`The restore could not be finished. ${e.message}`);
-    console.error(`[enriched-gravity] ${e.message}`);
+    log.warn('restore_dropped', e.message);
   }
   if (fixed) return fixed;
   const file = path.join(dataDir, 'master.key');
@@ -73,7 +74,7 @@ function loadMasterKey() {
 }
 
 function fatal(msg) {
-  console.error(`\n[enriched-gravity] ${msg}\n`);
+  log.error('cannot_start', msg);
   process.exit(1);
 }
 

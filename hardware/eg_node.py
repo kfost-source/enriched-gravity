@@ -147,6 +147,10 @@ class Node:
         expected = self._sign(f"v1:limits:{self.node_id}:{hashlib.sha256(text.encode()).hexdigest()}")
         return hmac.compare_digest(str(signature).encode(), expected.encode())
 
+    def sign_kept(self, text, signature):
+        """For what this program saves next to a set of limits. The hub never sees it."""
+        return self._sign(f"v1:kept:{signature}:{hashlib.sha256(text.encode()).hexdigest()}")
+
     def sync(self, values, acks=(), describe=False, limits=None, _retry=True):
         message = {"values": values, "acks": list(acks)}
         if limits is not None:
@@ -249,7 +253,7 @@ class Demo:
     def fail_safe(self):
         for key, c in (self.channels or {}).items():
             if c.get("kind") == "actuator":
-                self.state[key] = False if c.get("type") == "boolean" else c.get("min", 0)
+                self.state[key] = False if c.get("type") == "boolean" else rest_value(c)
 
 
 class Stop(BaseException):
@@ -278,14 +282,15 @@ class Logger:
                 message.set()
                 continue
             try:
-                print(message, file=getattr(sys, stream), flush=True)
+                # In one piece with its line end, or a print() in another thread can land in the same line.
+                print(f"{message}\n", end="", file=getattr(sys, stream), flush=True)
             except Exception:
                 pass
 
     def flush(self, seconds=1):
         written = threading.Event()
         self.write(written, None)
-        written.wait(seconds)
+        return written.wait(seconds)
 
 
 LOGGER = Logger()
@@ -380,6 +385,7 @@ class Output:
         # An earlier run of this program may have used it all, so begin with the break.
         self.used = 0 if self.max_on == math.inf else self.max_on
         self.on_since, self.off_since = None, now
+        self.unsure = False     # told to stop, but not confirmed: it may still be running
 
     @property
     def deadline(self):
@@ -402,10 +408,14 @@ class Output:
                 self.used = 0
             self.on_since = now
 
-    def stop(self, now):
+    def stop(self, now, sure):
+        """The break begins once it is sure. Until then, the time still counts as run time."""
         if self.on_since is not None:
             self.used += now - self.on_since
-            self.on_since, self.off_since = None, now
+            self.on_since, self.off_since, self.unsure = None, now, True
+        if self.unsure:
+            self.used += now - self.off_since
+            self.off_since, self.unsure = now, not sure
 
 
 def check_limits(limits):
@@ -486,9 +496,15 @@ def check_set(data):
     return data
 
 
+def rest_value(channel):
+    """"Off" when no safe value is given: the value closest to 0. The lowest one could run a motor backwards."""
+    return 0 if channel.get("type") == "boolean" else min(channel.get("max", 100), max(channel.get("min", 0), 0))
+
+
 class HubLimits:
     """The limits set in the hub, enforced here. Specification: docs/automation.md. This decides
-    exactly like server/limits.js (without its programs): both must pass test/limits-cases.json."""
+    like server/limits.js (without its programs): both must pass test/limits-cases.json. It is
+    stricter in one way: maxOnSec also holds if the hardware always reports that the output is off."""
 
     SETTLE = 30      # seconds a sensor must be good for after a fault
     TRUST_SENT = 30  # how long a command counts as running although the hardware says otherwise
@@ -497,15 +513,19 @@ class HubLimits:
         self.data, self.limits, self.stop = data, data["limits"], data["stop"]
         self.channels = {c["key"]: c for c in data["channels"]}
         self.outputs = {k: c for k, c in self.channels.items() if c["kind"] == "actuator"}
-        self.safe = {k: self.limits.get(k, {}).get("safe", 0 if c["type"] == "boolean" else c["min"]) for k, c in self.outputs.items()}
+        self.safe = {k: self.limits.get(k, {}).get("safe", rest_value(c)) for k, c in self.outputs.items()}
         self.safe.update({k: v for k, v in (own_safe or {}).items() if k in self.outputs})
         self.sensors, self.locks = (before.sensors if before else {}), {}
-        self.state = {}
-        for key in self.outputs:
-            fresh = {"sent": None, "sent_age": 0, "running": False, "run": 0, "off": None, "date": "", "daily": 0, "blocked": None, "ending": False}
-            if after_restart:
-                fresh.update(run=math.inf, off=0)  # it may have run until just now, so begin with the break
-            self.state[key] = before.state.get(key, fresh) if before else fresh
+        # An output that is missing from a set may come back in a later one: its times still count.
+        self.gone = {**before.gone, **before.state} if before else {}
+        self.state = {key: self.gone.pop(key, None) or self.fresh(after_restart) for key in self.outputs}
+
+    @staticmethod
+    def fresh(after_restart):
+        o = {"sent": None, "sent_age": 0, "ordered": False, "told": 0, "still": 0, "running": False, "run": 0, "off": None, "date": "", "daily": 0, "blocked": None, "ending": False}
+        if after_restart:
+            o.update(run=math.inf, off=0)  # it may have run until just now, so begin with the break
+        return o
 
     def same(self, key, a, b):
         c = self.outputs[key]
@@ -586,6 +606,17 @@ class HubLimits:
             if running != o["running"]:
                 o["off"] = 0
             o["running"] = running
+            # The reading may be wrong, so the time since it was told to run has a say, too.
+            if o["ordered"]:
+                o.update(told=o["told"] + elapsed, still=0)
+            else:
+                o["still"] += elapsed
+                if o["still"] >= max(rules.get("restSec", 60), rules.get("minOffSec", 0)):
+                    o["told"] = 0
+            o["ordered"] = sent_on
+            overdue = sent_on and o["told"] >= rules.get("maxOnSec", math.inf)
+            if overdue:
+                o.update(run=math.inf, off=0)
 
             blocked = self.interlocked(key, readings, trouble)  # always, to keep its memory up to date
             if self.stop:
@@ -599,7 +630,7 @@ class HubLimits:
             elif not running and o["off"] is not None and o["off"] < rules.get("minOffSec", 0):
                 blocked = "it has only just stopped"
             o["blocked"] = blocked
-            if blocked and (self.stop or running):
+            if blocked and (self.stop or running or overdue):
                 o["ending"] = not self.stop
                 result[key] = blocked
             elif o["ending"]:
@@ -618,9 +649,11 @@ class HubLimits:
         c = self.outputs.get(key)
         if not c:
             return "it is not an output of this project"
+        if value == self.safe[key]:
+            return None
         if not c["min"] <= value <= c["max"] or (c["type"] == "boolean" and value not in (0, 1)):
             return f"{value} is outside its range in the hub"
-        return None if value == self.safe[key] else self.state[key]["blocked"]
+        return self.state[key]["blocked"]
 
     @property
     def watching(self):
@@ -651,8 +684,8 @@ class Calendar:
 class SwitchOff:
     """An output on its way to its safe value."""
 
-    def __init__(self, value, now, alone):
-        self.value, self.asked = value, now
+    def __init__(self, value, now, alone, tries=1):
+        self.value, self.asked, self.tries = value, now, tries
         self.alone = alone      # False: one of all outputs, because fail_safe() did not work
         self.job = self.started = None
         self.late = False       # it hangs
@@ -671,25 +704,29 @@ class Controller:
         self.acks = []          # commands applied since the last successful sync
         self.faults = {}        # sensor -> error, for faults that are still present
         self.failed_syncs = 0
+        self.simulation = False  # the hub shows a simulation: nobody is watching these outputs
         self.is_safe = True     # False while fail_safe() is owed and has not succeeded yet
         self.stopping = False
         self.finishing = False  # on the way out: a stop signal has nothing left to interrupt
         now = time.monotonic()  # a clock that nobody can set
         self.outputs = {channel: Output(rules, now) for channel, rules in (limits or {}).items()}
         self.interventions = 0  # how often outputs were switched by this program itself
+        self.known = 0          # the same, when the hub was last asked for commands
         self.hardware, self.network, self.disk = Helper(), Helper(), Helper()
         self.lost = []          # syncs that never came back
         self.commands = []      # apply_command() calls that have not come back
         self.current = None     # the one that is being waited for
         self.offs = {}          # channel -> SwitchOff
-        self.used = set()       # every output ever commanded
-        self.safe_job = self.safe_started = None
-        self.safe_asked = self.safe_next = now
+        self.safe_job = None
+        self.safe_asked = self.safe_next = now  # when it was asked for, and when to look at it again
         self.safe_again = False   # asked for again while it was running
         self.safe_failed = False  # it did not work the last time
         self.failures = 0
         self.hung = {}          # sensor -> its call that has not come back
         self.readings = {}      # channel -> (value, when), as last read
+        self.last = {}          # channel -> the value it was last set to
+        self.mine = set()       # channels that this controller has reported or carried out a command for
+        self.others = set()     # outputs of the project that apply_command() does not know
         self.hub, self.hub_text, self.hub_signature = None, "", ""  # the limits set in the hub
         self.distrust = False   # the saved limits were altered or damaged
         self.calendar = Calendar()
@@ -709,11 +746,11 @@ class Controller:
         return self.hub.safe.get(channel, 0) if self.hub else 0
 
     def known_outputs(self):
-        return {*self.outputs, *self.used, *(self.hub.outputs if self.hub else ())}
+        return {*self.outputs, *(self.hub.outputs if self.hub else ())}
 
     # -- limits set in the hub ----------------------------------------------- #
 
-    def accept_limits(self, text, signature, after_restart=False):
+    def accept_limits(self, text, signature, after_restart=False, held_safe=None):
         """Use this set if the hub signed it for this node, it is newer, and all of it is understood."""
         if not isinstance(text, str) or not self.node.signed_limits(text, signature):
             raise ValueError("the signature is not the hub's")
@@ -722,12 +759,31 @@ class Controller:
             raise ValueError("they are for another project")
         if self.hub and data["revision"] <= self.hub.data["revision"]:
             raise ValueError("they are older than the ones in use")
-        own_safe = {k: o.own_safe for k, o in self.outputs.items() if o.own_safe is not None}
-        self.hub = HubLimits(data, self.hub, after_restart or self.hub is None, own_safe)
+        old = self.hub
+        # During a stop, nothing may change which value is safe. After it, the new ones count.
+        held = (old.safe if old else held_safe) if data["stop"] else None
+        self.hub = HubLimits(data, old, after_restart or old is None, held)
+        for channel in old.outputs if old else ():
+            if channel not in self.hub.outputs and old.state[channel]["sent"] not in (None, old.safe[channel]):
+                self.switch_off(channel, old.safe[channel], "the hub no longer knows this output")
         self.hub_text, self.hub_signature, self.distrust = text, signature, False
         for channel, output in self.outputs.items():
-            if output.own_safe is None:
-                output.safe = self.hub.safe.get(channel, 0)
+            safe = self.hub.safe.get(channel, output.safe) if output.own_safe is None else output.own_safe
+            if not output.min <= safe <= output.max:
+                log(f"[limits] {channel}: the safe value from the hub, {safe}, is outside this controller's own limits, so 0 is used")
+                safe = 0
+            if channel in self.hub.safe:
+                self.hub.safe[channel] = safe
+            if safe != output.safe:
+                output.safe = safe
+                # What was off may count as running now, and the other way round.
+                if self.last.get(channel, safe) == safe:
+                    output.stop(time.monotonic(), True)
+                else:
+                    output.start(time.monotonic())
+        for channel in self.hub.outputs:
+            if channel in self.last:
+                self.hub.sent(channel, self.last[channel])
 
     def load_limits(self):
         if not self.limits_file:
@@ -735,10 +791,13 @@ class Controller:
         try:
             with open(self.limits_file, encoding="utf-8") as fh:
                 saved = json.load(fh)
-            self.accept_limits(saved["limits"], saved["signature"], after_restart=True)
-            for key, (date, daily) in saved["used"].items():
-                if key in self.hub.state:
-                    self.hub.state[key].update(date=str(date), daily=float(daily))
+            if not hmac.compare_digest(str(saved["keptSignature"]).encode(), self.node.sign_kept(saved["kept"], saved["signature"]).encode()):
+                raise ValueError("the running times were altered")
+            kept = json.loads(saved["kept"])
+            self.accept_limits(saved["limits"], saved["signature"], after_restart=True, held_safe=kept["safe"])
+            for key, (date, daily) in kept["used"].items():
+                state = self.hub.state.get(key) or self.hub.gone.setdefault(key, self.hub.fresh(True))
+                state.update(date=date, daily=daily)
         except FileNotFoundError:
             pass  # none yet
         except Exception as e:
@@ -750,8 +809,10 @@ class Controller:
         if not self.limits_file or not self.hub or self.disk.busy:
             return  # enforce_hub_limits() comes back to it
         self.saved, self.unsaved = time.monotonic(), False
-        used = {k: [o["date"], o["daily"]] for k, o in self.hub.state.items() if o["daily"]}
-        self.disk.submit(Job(self.write_limits, {"limits": self.hub_text, "signature": self.hub_signature, "used": used}))
+        used = {k: [o["date"], o["daily"]] for k, o in {**self.hub.gone, **self.hub.state}.items() if o["daily"]}
+        kept = json.dumps({"used": used, "safe": self.hub.safe if self.hub.stop else {}})
+        self.disk.submit(Job(self.write_limits, {"limits": self.hub_text, "signature": self.hub_signature,
+                                                 "kept": kept, "keptSignature": self.node.sign_kept(kept, self.hub_signature)}))
 
     def write_limits(self, content):
         new = self.limits_file + ".new"
@@ -776,7 +837,7 @@ class Controller:
         except Exception as e:
             log(f"[limits] ignored limits from the hub: {why(e)}")
             return
-        log(f"[limits] the hub's limits are in force ({len(self.hub.limits)} outputs)")
+        log(f"[limits] the hub's limits are in force ({len(self.hub.outputs)} outputs)")
         self.unsaved = True
         self.save_limits()
         if self.hub.stop:
@@ -796,7 +857,7 @@ class Controller:
             missing = self.hub.stop if reading is None else not self.hub.same(channel, reading[0], safe)
             if channel in self.offs:
                 continue  # on its way
-            if first or (missing and now - self.asked.get(channel, -math.inf) >= RESEND_SECONDS):
+            if (first or missing) and now - self.asked.get(channel, -math.inf) >= RESEND_SECONDS:
                 self.asked[channel] = now
                 self.switch_off(channel, safe, reason)
         stopped = any(not self.hub.state[k]["running"] for k in ran)
@@ -846,23 +907,40 @@ class Controller:
         self.enforce_hub_limits()
         for job in [job for job in self.commands if job.done.is_set() and job is not self.current]:
             self.commands.remove(job)
-            self.want_safe("a command that had hung came through after all")
+            self.undo(job.channel, job.value, "a command that had hung came through after all")
         self.watch_offs()
         self.watch_fail_safe()
 
     def switch_off(self, channel, value, reason):
         self.interventions += 1
-        log(f"[limits] switching {channel} to its safe value: {reason}")
-        self.note(channel, value)  # before it happens: it may not go on even if switching it off fails
+        if channel not in self.others:
+            log(f"[limits] switching {channel} to its safe value: {reason}")
+        self.note(channel, value, sure=False)  # before it happens: it may not go on even if switching it off fails
         self.offs[channel] = SwitchOff(value, time.monotonic(), alone=True)
 
-    def note(self, channel, value):
-        """Remember what an output was set to."""
-        output = self.outputs.get(channel)
-        if output:
-            (output.stop if value == output.safe else output.start)(time.monotonic())
+    def undo(self, channel, value, reason):
+        """This output may have just gone on. fail_safe() alone will not do: it could hang."""
+        self.offs[channel] = SwitchOff(self.safe_value(channel), time.monotonic(), alone=True)
+        if channel in self.outputs:
+            self.outputs[channel].unsure = True
+        self.last[channel] = value
         if self.hub:
             self.hub.sent(channel, value)
+        self.want_safe(reason)
+
+    def note(self, channel, value, sure=True):
+        """Remember what an output was set to."""
+        output = self.outputs.get(channel)
+        if output and value == output.safe:
+            output.stop(time.monotonic(), sure)
+        elif output:
+            output.start(time.monotonic())
+        if value != self.safe_value(channel):
+            self.asked.pop(channel, None)
+        if sure:  # until then, it goes on counting as running
+            self.last[channel] = value
+            if self.hub:
+                self.hub.sent(channel, value)
 
     def watch_offs(self):
         for channel, off in list(self.offs.items()):
@@ -874,6 +952,13 @@ class Controller:
             elif off.job.done.is_set():
                 del self.offs[channel]
                 problem = off.job.error and why(off.job.error)
+                if isinstance(off.job.error, CommandRefused) and channel not in self.mine and channel not in self.outputs:
+                    problem = None  # it is still told again, but this is no reason for fail_safe()
+                    if channel not in self.others:
+                        self.others.add(channel)
+                        log(f"[limits] apply_command() does not know {channel}: it must belong to another controller")
+                elif not problem:
+                    self.note(channel, off.value)
             elif now - off.started >= SWITCH_OFF_SECONDS and not off.late:
                 off.late, problem = True, "it does not answer"
             if problem:
@@ -889,8 +974,6 @@ class Controller:
         now = time.monotonic()
         if self.safe_job:
             self.safe_again = True  # it may already be past the output that matters now
-            if self.safe_failed:
-                self.switch_all_off()
         elif self.is_safe or self.safe_next > now:
             self.safe_asked = self.safe_next = now
         if not self.safe_job:
@@ -904,22 +987,21 @@ class Controller:
         if job is None:
             job = Job(self.safe)
             if now >= self.safe_next and self.begin(job, self.safe_asked):
-                self.safe_job, self.safe_started, self.safe_again = job, now, False
+                self.safe_job, self.safe_again, self.safe_next = job, False, now + HANG_SECONDS
         elif job.done.is_set():
             self.safe_job, again = None, self.safe_again
-            if job.error is not None and not isinstance(job.error, Exception):
-                raise job.error  # such as sys.exit() in there
             if job.error is not None:
                 problem = why(job.error)
-            elif again or self.safe_failed:
+            elif again:
                 self.safe_asked = self.safe_next = now
                 self.safe_failed = False
             else:
                 for channel in self.known_outputs():
                     self.note(channel, self.safe_value(channel))
-                self.is_safe, self.failures = True, 0
-        elif now - self.safe_started >= HANG_SECONDS and not self.safe_failed:
+                self.is_safe, self.safe_failed, self.failures = True, False, 0
+        elif now >= self.safe_next:
             problem = "it does not answer"
+            self.safe_again = True  # it may finish later, but then it proves nothing
             self.retire(job)
         if problem:
             self.safe_failed = True
@@ -932,10 +1014,11 @@ class Controller:
         return any(job.queued for job in self.commands)
 
     def switch_all_off(self):
-        """fail_safe() does not work, so try every output by itself."""
+        """fail_safe() does not work, so try every output by itself. Repeated for as long as that lasts."""
         for channel in self.known_outputs():
-            if channel not in self.offs:
-                self.offs[channel] = SwitchOff(self.safe_value(channel), time.monotonic(), alone=False)
+            old = self.offs.get(channel)
+            if not old or (old.late and old.tries < 5):  # each one that hangs keeps a thread
+                self.offs[channel] = SwitchOff(self.safe_value(channel), time.monotonic(), alone=False, tries=old.tries + 1 if old else 1)
 
     def settled(self):
         """Everything has been tried: outputs are safe, or it is clear that this did not work."""
@@ -981,7 +1064,7 @@ class Controller:
 
     def drive(self, channel, value):
         job = self.current = Job(self.apply, channel, value)
-        self.used.add(channel)
+        job.channel, job.value = channel, value
         self.commands.append(job)
         try:
             self.call(job, HANG_SECONDS)
@@ -1026,6 +1109,8 @@ class Controller:
                 if not isinstance(key, str) or not usable(value):
                     raise ValueError("the reading is not a finite number or True/False")
                 values[key] = value
+                self.mine.add(key)
+                self.others.discard(key)
                 self.readings[key] = (value, time.monotonic())
             except Exception as e:
                 self.readings.pop(key, None)
@@ -1052,7 +1137,6 @@ class Controller:
     def cycle(self):
         """One round: read, sync, apply. Returns True if all of it worked."""
         values, faults = self.read_all()
-        new = [k for k in faults if k not in self.faults]
         for key in self.faults:
             if key not in faults:
                 log(f"[node] sensor working again: {key}")
@@ -1075,12 +1159,14 @@ class Controller:
         self.failed_syncs = 0
         if want_channels and "channels" in reply:
             self.demo.describe(reply["channels"])
-        if reply.get("mode") == "simulation":
+        was, self.simulation = self.simulation, reply.get("mode") == "simulation"
+        if self.simulation and not was:
             log("[node] the project is in Simulation mode: readings are ignored until you switch it to Live hardware")
+            self.make_safe("the project was switched to Simulation")
         self.take_limits(reply)
-        # Do not act on commands sent before the hub could know of a fault or an intervention.
-        hold = bool(new) or self.interventions != interventions
-        return self.apply_all(reply, hold) and not faults
+        # These commands may be from before anything that happened since the last sync.
+        known, self.known = self.known, interventions
+        return self.apply_all(reply, known) and not faults
 
     def check_command(self, channel, value):
         if not usable(value):
@@ -1098,14 +1184,14 @@ class Controller:
             raise CommandRefused("it is still being switched off")
         if self.distrust:
             raise CommandRefused("the saved limits were damaged and the hub has not sent them again")
-        rules = self.hub.limits.get(channel) if self.hub else None
-        if self.faults and rules is None:  # with limits in the hub, its interlocks say what it depends on
+        rules = self.hub.limits.get(channel, {}) if self.hub else {}
+        if self.faults and not rules.keys() - {"safe"}:  # with limits in the hub, its interlocks say what it depends on
             raise CommandRefused(f"no output may run while a sensor is broken ({', '.join(self.faults)})")
         if output and output.stated:
             reason = output.refuse_to_run(time.monotonic())
             if reason:
                 raise CommandRefused(reason)
-        elif not self.demo and "maxOnSec" not in (rules or {}):
+        elif not self.demo and "maxOnSec" not in rules:
             raise CommandRefused("LIMITS does not say how long it may run (maxOnSec, or None for no limit)")
 
     def carry_out(self, channel, value):
@@ -1113,7 +1199,7 @@ class Controller:
         self.check_command(channel, value)
         output, interventions = self.outputs.get(channel), self.interventions
         state = self.hub.state[channel] if self.hub else {}
-        before = (dict(vars(output)) if output else {}, dict(state))
+        before, last = (dict(vars(output)) if output else {}, dict(state)), self.last.get(channel)
         safe = self.safe_value(channel)
         if value != safe:
             self.note(channel, value)  # from before the switch, so that a slow one counts too
@@ -1121,27 +1207,34 @@ class Controller:
             state["ending"] = False
         try:
             self.drive(channel, value)
+            self.mine.add(channel)
+            self.others.discard(channel)
         except CommandRefused:
             if self.interventions == interventions:  # nothing happened, so it does not count
                 if output:
                     vars(output).update(before[0])
                 state.update({k: before[1][k] for k in ("sent", "sent_age", "ending") if state})
+                self.last.pop(channel, None)
+                if last is not None:
+                    self.last[channel] = last
             raise
         if value == safe:
             self.note(channel, value)
         elif self.interventions != interventions:
-            self.make_safe("a command was still going on when outputs were switched off")
+            self.undo(channel, value, "a command was still going on when outputs were switched off")
+            self.settle()
             return False
         return True
 
-    def apply_all(self, reply, hold):
+    def apply_all(self, reply, known):
+        """`known`: how many interventions whoever sent these commands could know of."""
         for cmd in reply.get("commands", []):
             self.check_stop()
             try:
                 cid, channel, value = cmd["id"], cmd["channel"], cmd["value"]
                 if usable(value) and value == self.safe_value(channel):
                     pass  # nothing may hold up an "off"
-                elif hold or not self.is_safe:
+                elif self.interventions != known or not self.is_safe:
                     log(f"[node] ignored command for {channel}: outputs were just put in their safe state")
                     continue
                 elif any(job.running for job in self.commands):
@@ -1174,6 +1267,7 @@ class Controller:
             for number in stop_signals():
                 signal.signal(number, self.stop)
             self.make_safe("starting")
+            self.known = self.interventions
             while not self.stopping:
                 try:
                     ok = self.cycle()
@@ -1191,6 +1285,8 @@ class Controller:
                 code = 0
         except (Stop, KeyboardInterrupt):
             code = 0
+        except SystemExit as e:  # called in one of the hardware functions
+            code = e.code if isinstance(e.code, int) else int(e.code is not None)
         finally:
             self.finishing = True
             if not self.finish():
@@ -1203,20 +1299,26 @@ class Controller:
             signal.signal(number, signal.SIG_IGN)
         self.finishing, self.current = True, None
         self.want_safe("stopping")
-        end, tick = time.monotonic() + HANG_SECONDS + SWITCH_OFF_SECONDS, threading.Event()
-        # A command that is still going on could switch something on: outlast it, then once more.
+        patience, tick = HANG_SECONDS + SWITCH_OFF_SECONDS, threading.Event()
+        end = time.monotonic() + patience
+
         def done():
             # (Not job.running: one that has just come back has yet to be undone, by enforce().)
             return self.settled() and not self.unfinished() and (self.is_safe or self.failures >= 3)
 
-        while time.monotonic() < end and not done():
+        # A command that is still going on could switch something on: outlast it, then undo it.
+        while not done() and (time.monotonic() < end or any(job.done.is_set() for job in self.commands)):
+            before = len(self.commands)
             self.breathe(end, tick, done)
+            if len(self.commands) < before:
+                end = time.monotonic() + patience
         safe = self.is_safe and not self.unfinished()
         if not safe:
             log("[fail-safe] OUTPUTS MAY STILL BE ON. Check the hardware now.")
+        self.enforce_hub_limits()  # count up to this moment
         if self.disk.busy:
             self.disk.last.done.wait(2)
-        if self.unsaved:
+        if self.unsaved or (self.hub and any(o["daily"] for o in self.hub.state.values())):
             self.save_limits()
             self.disk.last and self.disk.last.done.wait(2)
         LOGGER.flush()
@@ -1254,7 +1356,10 @@ def main():
         sys.exit(f"Cannot start: {why(e)}")
 
     log(f"[node] {node.node_id} -> {node.endpoint} every {args.interval:g} s" + (" (demo data)" if demo else ""), "stdout")
-    return Controller(node, *hardware, demo=demo, limits=limits, limits_file=limits_file).run(args.interval, args.once)
+    code = Controller(node, *hardware, demo=demo, limits=limits, limits_file=limits_file).run(args.interval, args.once)
+    if not LOGGER.flush():
+        os._exit(code)  # nobody reads the log, and an ordinary exit would wait for that
+    return code
 
 
 if __name__ == "__main__":

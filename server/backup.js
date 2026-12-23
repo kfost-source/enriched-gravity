@@ -13,6 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { BackupError, readBackupFile, writeBackupFile } from './backup-file.js';
 import { carryAutomation, pauseAutomation } from './automation-restore.js';
+import { log } from './log.js';
 import { MIGRATIONS } from './migrations.js';
 
 export { BackupError };
@@ -47,15 +48,19 @@ function rename(from, to) {
     }
   }
 }
-const scratch = (dataDir, what) => path.join(dataDir, `${what}-${crypto.randomBytes(6).toString('hex')}.partial`);
+const scratch = (dataDir, what, tag = crypto.randomBytes(6).toString('hex')) => path.join(dataDir, `${what}-${tag}.partial`);
 
-/** Work that a stop or a power cut interrupted. A day old, because another program may be at work. */
-export async function removeLeftovers(dataDir) {
+/**
+ * Work that a stop or a power cut interrupted. Only when it is a day old, because another program
+ * may be at work. What this hub began (its tag starts with "hub-") cannot still be running when the
+ * hub has just started.
+ */
+export async function removeLeftovers(dataDir, { hubStarted = false } = {}) {
   for (const dir of [dataDir, path.join(dataDir, 'backups')]) {
     for (const name of await fs.promises.readdir(dir).catch(() => [])) {
-      if (!/^(backup|restore|upload)-[0-9a-f]{12}\.partial$|\.egbackup\.partial$/.test(name)) continue;
+      if (!/^(backup|restore|upload)-(hub-)?[0-9a-f]{12}\.partial$|\.egbackup\.partial$/.test(name)) continue;
       const stat = await fs.promises.stat(path.join(dir, name)).catch(() => null);
-      if (stat && Math.abs(Date.now() - stat.mtimeMs) > 86_400_000) await removeLater(path.join(dir, name));
+      if (stat && ((hubStarted && /^[a-z]+-hub-/.test(name)) || Math.abs(Date.now() - stat.mtimeMs) > 86_400_000)) await removeLater(path.join(dir, name));
     }
   }
   if (!readyRestore(dataDir)) await removeLater(path.join(dataDir, READY)); // cancelled, but it was in use
@@ -105,6 +110,14 @@ function checkDatabase(db, key, { mayBeNew = false } = {}) {
   return owner.username;
 }
 
+/** Photos are found by their id. One that is a path could reach files outside the data folder. */
+function checkPhotoNames(db) {
+  for (const table of ['photos', 'photo_trash']) {
+    if (!db.prepare('SELECT 1 FROM sqlite_schema WHERE name = ?').get(table)) continue; // from before there were photos
+    for (const { id } of db.prepare(`SELECT id FROM ${table}`).iterate()) if (!/^ph_[A-Za-z0-9_-]{1,60}$/.test(id)) throw new BackupError('This backup holds a photo with a name the app never gives.');
+  }
+}
+
 /** Sign-ins and agent connections that were ended since must not come back to life with old data. */
 function endAccess(db, action, detail) {
   db.exec("PRAGMA synchronous = FULL; BEGIN; DELETE FROM docs WHERE col IN ('sessions', 'tokens')");
@@ -117,10 +130,11 @@ function endAccess(db, action, detail) {
 
 /**
  * Save everything in `dataDir` to the new file `out`. The hub may be running.
+ * @param tag names the temporary folder, for somebody who may have to clean up after this
  * @param masterKey 32 bytes, when it is not in the data folder (EG_MASTER_KEY)
  * @returns {{ bytes: number, photos: number, missing: number }}
  */
-export async function createBackup({ dataDir, out, passphrase, masterKey, app, N }) {
+export async function createBackup({ dataDir, out, passphrase, masterKey, app, N, tag }) {
   const source = path.join(dataDir, DB);
   if (!fs.existsSync(source)) throw new BackupError(`There is no database in ${dataDir}.`);
   if (fs.existsSync(out)) throw new BackupError(`${out} already exists.`);
@@ -128,7 +142,7 @@ export async function createBackup({ dataDir, out, passphrase, masterKey, app, N
   if (!masterKey && !fs.existsSync(keyFile)) throw new BackupError(`There is no master.key in ${dataDir}. If the hub gets its key from EG_MASTER_KEY, set that here too.`);
   const key = masterKey || Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'hex');
 
-  const work = scratch(dataDir, 'backup');
+  const work = scratch(dataDir, 'backup', tag);
   const partial = `${out}.partial`;
   let ours = false;
   try {
@@ -194,8 +208,8 @@ export async function createBackup({ dataDir, out, passphrase, masterKey, app, N
  * @param device id of the trusted device the owner is using, which stays trusted
  * @returns {{ folder: string, created: number, app: string, username: string, photos: number }}
  */
-export async function prepareRestore({ dataDir, file, passphrase, masterKey, device }) {
-  const work = scratch(dataDir, 'restore');
+export async function prepareRestore({ dataDir, file, passphrase, masterKey, device, tag }) {
+  const work = scratch(dataDir, 'restore', tag);
   try {
     fs.mkdirSync(path.join(work, 'photos'), { recursive: true, mode: 0o700 });
     let photos = 0;
@@ -217,6 +231,7 @@ export async function prepareRestore({ dataDir, file, passphrase, masterKey, dev
       const { user_version: version } = db.prepare('PRAGMA user_version').get();
       if (version > MIGRATIONS.length) throw new BackupError('This backup was made by a newer version of Enriched Gravity. Update the app first.');
       username = checkDatabase(db, key);
+      checkPhotoNames(db);
       endAccess(db, 'backup_restored', `backup of ${new Date(created).toISOString()}`);
     } finally {
       db.close();
@@ -308,7 +323,6 @@ export function undoRestore(dataDir, name, masterKey) {
   return alone(dataDir, () => {
     if (interrupted(dataDir)) throw new BackupError('Another restore was interrupted. Start the hub once to finish it, then stop it and try again.');
     mustBeStopped(dataDir);
-    fs.rmSync(path.join(dataDir, READY, 'info.json'), { force: true }); // or the next start would undo this
     const keyFile = path.join(dataDir, name, 'master.key');
     if (!masterKey && !fs.existsSync(keyFile)) throw new BackupError('That data needs the key the hub had in EG_MASTER_KEY then. Set it again, for the hub too. Nothing was changed.');
     const db = new DatabaseSync(path.join(dataDir, name, DB));
@@ -318,6 +332,8 @@ export function undoRestore(dataDir, name, masterKey) {
     } finally {
       db.close();
     }
+    fs.rmSync(path.join(dataDir, READY, 'info.json'), { force: true }); // or the next start would undo this
+    syncDir(path.join(dataDir, READY));
     return swap(dataDir, name);
   });
 }
@@ -422,7 +438,7 @@ function carryDevices(current, next, inUse) {
     for (const d of all) if (d.id === inUse || known.get(d.id)) put.run(d.id, d.data);
     to.exec('COMMIT');
   } catch (e) {
-    console.error(`[enriched-gravity] The trusted devices could not be taken over (${e.message}). If your browser has to be approved, sign in with a recovery code from the time of the backup.`);
+    log.warn('devices_not_kept', `The trusted devices could not be taken over (${e.message}). If your browser has to be approved, sign in with a recovery code from the time of the backup. A device you revoked since then is trusted again: open Security and revoke it once more.`);
   } finally {
     from?.close();
     to?.close();
@@ -439,25 +455,30 @@ function carryStops(current, next) {
     to.exec('PRAGMA synchronous = FULL');
     carryAutomation(from, to, next);
   } catch (e) {
-    console.error(`[enriched-gravity] Whether an emergency stop was on could not be taken over (${e.message}). Automation is off. Check your hardware before you use it.`);
+    log.error('stop_not_kept', `Whether an emergency stop was on could not be taken over (${e.message}). Automation is off. Check your hardware before you use it.`);
   } finally {
     from?.close();
     to?.close();
   }
 }
 
-/** Refuse while another program has the database open. It would go on writing to the old one. */
+/**
+ * Refuse while another program has the database open. It would go on writing to the old one.
+ * @returns {boolean} false when the database is too damaged to tell
+ */
 export function mustBeStopped(dataDir) {
   const file = path.join(dataDir, DB);
-  if (!fs.existsSync(file)) return;
+  if (!fs.existsSync(file)) return true;
   let db;
   try {
     db = new DatabaseSync(file);
     // Leaving WAL mode only works for the last one to have the file open.
     db.exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = DELETE; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT');
+    return true;
   } catch (e) {
     if (isBusy(e)) throw new BackupError('The hub is still running, or another program has its database open. Stop it first. Nothing was changed.');
     /* damaged: that may be why somebody restores a backup, so it is moved aside as it is */
+    return false;
   } finally {
     db?.close();
   }

@@ -5,8 +5,8 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
 import { starterFor, TIERS } from './templates.js';
-import { checkDesign } from './automation.js';
-import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView } from './telemetry.js';
+import { checkDesign, checkSource } from './automation.js';
+import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView, safeValues } from './telemetry.js';
 
 const now = S.now;
 
@@ -89,6 +89,7 @@ export function view(p) {
     revision: p.revision,
     scene: p.scene,
     channelDefs: p.channels,
+    safe: safeValues(p),
     guide: p.guide,
     nodeList: col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView),
     values: latest(p.id),
@@ -130,11 +131,12 @@ export function applyDesign(p, design, actor, ip = '') {
   // With AI control on, the owner has allowed agents to drive these outputs within these limits.
   // An agent must not extend that permission. Nor may it narrow a limit or remove an output:
   // it could switch a pump on and then leave the owner no valid value to switch it off with.
-  if (next.channels && p.aiControl && actor !== 'owner') {
+  // The same goes for live hardware without AI control: what may be running needs its "off".
+  if (next.channels && (p.aiControl || !p.sim?.enabled) && actor !== 'owner') {
     const keys = changedOutputs(p.channels, next.channels);
     if (keys.length) {
       audit(actor, 'output_limits_refused', `${p.name}: ${keys.join(', ')}`, ip);
-      throw new HttpError(403, 'output_limits', `While AI control is on, a connection cannot add or remove outputs or change their type, min or max: ${keys.join(', ')}. Ask the owner to make this change, or to switch AI control off in the project Settings tab while you redesign.`);
+      throw new HttpError(403, 'output_limits', `While AI control is on, or the project uses live hardware, a connection cannot add or remove outputs or change their type, min or max: ${keys.join(', ')}. Ask the owner to make this change, or to switch the project to Simulation, with AI control off, while you redesign.`);
     }
   }
   if (next.channels) checkDesign(p, next.channels, actor);
@@ -169,7 +171,7 @@ export function registerProjects(route) {
     const b = ctx.body;
     const name = S.cleanText(b.name, 80);
     if (!name) throw new HttpError(400, 'bad_name', 'Give the project a name.');
-    const tier = Number(b.tier);
+    const tier = Number(S.plain(b.tier));
     if (!Number.isInteger(tier) || tier < 1 || tier > 6) throw new HttpError(400, 'bad_tier');
     const starter = starterFor(tier);
     const p = {
@@ -220,6 +222,7 @@ export function registerProjects(route) {
     if (b.brief !== undefined) next.brief = S.cleanText(b.brief, 12_000, '');
     if (b.settings !== undefined) next.settings = validateSettings(b.settings, p.settings);
     if (b.sim !== undefined && !!b.sim !== !!p.sim?.enabled) {
+      checkSource(p, b.sim !== true);
       next.sim = { enabled: b.sim === true };
       next.sourceLog = [...(p.sourceLog || []), [now(), next.sim.enabled]].slice(-1000); // tells live history from simulated
       events.push(['data_source', next.sim.enabled ? 'simulation' : 'live hardware']);

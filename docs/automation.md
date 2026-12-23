@@ -37,7 +37,9 @@ A project has one automation document:
 ## Words
 
 - **Safe value**: what an output is set to when nothing may run. If not given, it is off for an
-  on/off output and the lowest allowed value for any other. A vent that must stay open has the safe value 100.
+  on/off output and the allowed value closest to 0 for any other: 0 for a range of -100 to 100,
+  20 for 20 to 100, and -20 for -100 to -20. A heater that is set from -5 to 20 degrees rests at 0, so set -5 if
+  that is meant. A vent that must stay open has the safe value 100.
   It cannot be changed while the emergency stop is on.
 - **Running**: the output has any value other than its safe value.
 
@@ -72,7 +74,7 @@ interlock that depends on it blocks.
 
 | Field | Meaning | Allowed | If left out |
 |---|---|---|---|
-| `safe` | the safe value | within the channel's `min` and `max` | off, or the lowest value |
+| `safe` | the safe value | within the channel's `min` and `max` | off, or the value closest to 0 |
 | `maxOnSec` | longest running time between two full breaks | 1 to 86 400 | no limit |
 | `restSec` | how long it must be off, without a pause in between, before `maxOnSec` starts over | 1 to 86 400 | 60, and at least `minOffSec` |
 | `maxDailySec` | total running time per day | 1 to 86 400 | no limit |
@@ -170,8 +172,8 @@ For an output without a switched-on program there is no timer: it keeps the valu
 
 Any signed-in browser can press it, without a code. It works with or without automation. It
 
-- sends every output its safe value, again and again until the hardware reports it. In Simulation, real controllers are told to switch off
-  what they report as on;
+- sends every output its safe value, again and again until the hardware reports it. In Simulation, real controllers are told to put
+  what they report as running back to the safe value it had in Live hardware, or to 0 if the project was never Live;
 - ends all manual overrides and refuses every command that would make something run;
 - switches automation off.
 
@@ -214,17 +216,23 @@ Everything here works through the project's channels, so a redesign must not be 
 A change to an output means adding or removing it, or another type, `min` or `max`. A program whose channel is gone or no longer fits
 stays in the document, switched off, until the owner deletes or repairs it.
 
+After going back to Live hardware with a changed range, check the readings of the outputs: an "off" that still waited is dropped if it
+is no longer the safe value.
+
 When a project goes from Live hardware to Simulation, outputs that still run are told to go to their safe value, until their controller
 reports or confirms it, also after a restart of the hub. This is the safe value that held at the switch: nothing that is designed or set in
-Simulation reaches the hardware. An output "runs" as long as its controller has not said otherwise. If that controller is deleted
-from the project, the hub forgets about it.
+Simulation reaches the hardware. For the same reason controllers keep the set of limits from Live hardware meanwhile, and one that was never
+Live gets a set in which the safe value of every output is 0, so that only the emergency stop counts. An output "runs" as long as its controller has not said
+otherwise. The hub forgets about it if that controller is deleted from the project, or was told to switch it off sixty times and has never confirmed
+anything about it. Back in Live hardware, what still runs is switched off by the design that holds then. This switch is refused during an
+emergency stop.
 
 Simulation and Live hardware have their own running times. Going back and forth neither uses up nor refreshes a limit.
 
 ## Settings that cannot be read
 
 If the saved document or its counters are damaged, the project counts as stopped: only safe values are accepted, and because the saved ones are
-lost, these are off or the lowest value. The controller gets no new set and keeps the last good one, with its safe values. The damaged settings stay
+lost, these are off or the value closest to 0. The controller gets no new set and keeps the last good one, with its safe values. The damaged settings stay
 untouched until the owner starts over with empty ones, with an authenticator code. The emergency stop then stays on until the owner releases it.
 
 ## After restoring a backup
@@ -244,6 +252,11 @@ going, such as the circulation pump of a system whose roots dry out quickly, giv
 hub is away, a sensor fails or the emergency stop is pressed, and no limit switches it off, because for such an output "running" means
 *not* being at its safe value. Protect that pump in hardware, for example with a float switch in its power line.
 
+**Controllers that cannot do this:** a controller says which revision of the limits it keeps, each time it reports. One that names none, or an older one,
+does not count as protected. That is so for older versions of `eg_node.py` and for the client for small boards, which only enforces the limits in its own
+devices file. For these the hub applies the limits as long as it is connected, the Automation page names them, and programs may never be
+switched on in Live hardware.
+
 **A possible later step:** programs the owner marks `"offline": true`, such as short watering pulses, could go on without the hub.
 For it: roots can dry out within hours, and a hub can be away for days. Against it: the controller could start something while
 nobody can see or stop it. This will be decided once the controller enforces the limits. Until then, `offline` is
@@ -260,23 +273,31 @@ The hub sends one complete set:
   "timeZone": "Europe/Berlin",
   "channels": [ { "key": "pump", "kind": "actuator", "type": "boolean", "min": 0, "max": 1 } ],
   "sensors": { "res_level": { "maxAgeSec": 60, "min": 1, "max": 100 } },
-  "limits": { "pump": { "maxOnSec": 900, "restSec": 300 } }
+  "limits": { "pump": { "maxOnSec": 900, "restSec": 300, "safe": 0 } }
 }
 ```
 
 - `channels` lists every output of the project and every sensor under `sensors`. The controller needs them to refuse a value out of range
-  and to work out a safe value that is not given.
+  and to tell when an output is close enough to its safe value.
+- `limits` has an entry with `safe` for every output, also for one without limits, so that no controller has to work it out. In a set
+  without it, it is off or the value closest to 0.
 - `revision` only goes up, whenever anything else in the set changes. It is the time of the change in milliseconds, or one more than
   the last one if that is higher, so that it also goes up after an older backup was restored. Removing all limits is a new
-  set with empty `limits` and a higher revision.
+  set in which every output has only `safe`, with a higher revision.
 - The controller keeps the set together with the hub's signature. It refuses a set that is older, altered, for
   another project, in an unknown version, or has unknown fields, and goes on with the one it has.
 - `stop` is the emergency stop. The controller remembers it across its own restart. Only a newer signed set releases it.
-- Limits written into the controller's own program hold as well. The stricter one wins.
+  While it is on, the controller keeps the safe values from before, whatever a new set says. The new ones count once it is released.
+- When `safe` changes, an output that is not at the new value counts as running from then on, so a limit can move it there soon after.
+- Limits written into the controller's own program hold as well. The stricter one wins. A `safe` outside the controller's own range is
+  not used.
+- On the controller, `maxOnSec` also holds if the output always reports that it is off: the time since the command to run counts.
+- The controller saves the time used today when a run ends, when it stops, and once a minute during a run. A crash can forget the rest.
+- An interlock needs a sensor of the same controller. For one that another controller reads, the output stays at its safe value.
 - A controller that reports a revision more than a year ahead of the hub's clock is not followed.
 - The date for `maxDailySec` comes from the hub's signed time.
-- An output without an entry in `limits` accepts only its safe value while any sensor of that controller is broken. An output with
-  an entry follows its interlocks. Until the controller supports interlocks, every output follows the stricter rule.
+- An output whose entry in `limits` has nothing but `safe` accepts only its safe value while any sensor of that controller is broken. Any other
+  output follows its interlocks. Until the controller supports interlocks, every output follows the stricter rule.
 
 The decision is one function without side effects, in `server/limits.js`. The cases in `test/limits-cases.json` describe it as data
 (settings, a series of readings and commands, expected values), so that the Python version is checked against the very same cases.

@@ -85,13 +85,6 @@ export function icon(name, size = 18) {
     s('path', { d: ICONS[name] || ICONS.grid }));
 }
 
-export function logo(size = 26) {
-  return s('svg', { width: size, height: size, viewBox: '0 0 32 32', 'aria-hidden': 'true' },
-    s('ellipse', { cx: 16, cy: 16, rx: 13, ry: 5.5, fill: 'none', stroke: '#36c5d6', 'stroke-width': 1.3, transform: 'rotate(-24 16 16)', opacity: 0.85 }),
-    s('path', { d: 'M16 5c5 4 7 8 7 11.5a7 7 0 0 1-14 0C9 13 11 9 16 5z', fill: '#3ddc97' }),
-    s('path', { d: 'M16 12v11.5', stroke: '#070b0a', 'stroke-width': 1.6, 'stroke-linecap': 'round' }));
-}
-
 /* ---------- toasts and modals ---------- */
 
 let toastHost;

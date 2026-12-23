@@ -2,7 +2,7 @@
 // What a restored backup may do to automation: nothing by itself. Settings come from the backup.
 // An emergency stop, running times and what real hardware is doing are facts of today, so they stay.
 import path from 'node:path';
-import { newState, safeOf } from './limits.js';
+import { endLater, hardwareView, newState, safeOf } from './limits.js';
 import { migrate } from './migrations.js';
 
 const hasTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'automation'").get();
@@ -17,7 +17,7 @@ const parse = (text) => {
 /** Nobody asked for these today: timers of controls set by hand, and what rules were in the middle of. */
 const forget = (state) => ({ ...newState(), ...state, manual: {}, rules: {} });
 const notStarted = (outs) => {
-  for (const o of Object.values(outs)) Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
+  for (const o of Object.values(outs)) if (o && typeof o === 'object') Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
   return outs;
 };
 
@@ -49,9 +49,15 @@ export function carryAutomation(current, next, file) {
     if (!will) continue; // made after the backup
     const doc = parse(row.doc), today = parse(row.state);
     const to = load.get(row.project) || { project: row.project, doc: '{"version":1,"timeZone":"UTC","sensors":{},"limits":{},"programs":[]}', state: JSON.stringify(newState()), off_reason: null, previewed: null, revision: 0 };
+    let state = null;
+    try {
+      if (doc && today && was && parse(to.state)) state = JSON.stringify(carried(today, doc, was, will));
+    } catch {
+      /* damaged */
+    }
     // A row that cannot be read counts as stopped, here as in the hub.
-    const { set_print: _, enabled: __, ...values } = { ...to, stop: row.stop || to.stop || !doc || !today ? 1 : 0, revision: Math.max(row.revision, to.revision) };
-    if (doc && today && was && parse(to.state)) values.state = JSON.stringify(carried(today, doc, was, will));
+    const { set_print: _, enabled: __, ...values } = { ...to, stop: row.stop || to.stop || !state ? 1 : 0, revision: Math.max(row.revision, to.revision) };
+    if (state) values.state = state;
     save.run(values);
   }
   next.exec('COMMIT');
@@ -60,10 +66,16 @@ export function carryAutomation(current, next, file) {
 function carried(today, doc, was, will) {
   const state = forget(today), sim = !!will.sim?.enabled;
   if (sim !== !!was.sim?.enabled) Object.assign(state, { outs: state.parked, parked: notStarted(state.outs), sensors: {}, locks: {} });
-  for (const [key, x] of Object.entries(state.real)) {
-    const c = was.channels.find((y) => y.key === key), n = will.channels.find((y) => y.key === key);
+  if (sim && !was.sim?.enabled) state.held = { live: hardwareView(doc, was.channels) };
+  for (const x of Object.values(state.real)) {
+    const c = was.channels.find((y) => y.key === x.key), n = will.channels.find((y) => y.key === x.key);
+    if (!sim && n?.kind === 'actuator') {
+      delete x.rest;
+      endLater(state, x.key); // to the safe value of the restored design, which its controller is about to get
+      continue;
+    }
     // The restored project may not know this output, or look at the simulator. It still has to go back to rest.
-    if (!x.rest && c && (sim || n?.kind !== c.kind || n.type !== c.type || n.min !== c.min || n.max !== c.max)) x.rest = { value: safeOf({ limits: {}, ...doc }, c), type: c.type, min: c.min, max: c.max };
+    if (!x.rest && c) x.rest = { value: safeOf(doc, c), type: c.type, min: c.min, max: c.max };
   }
   return state;
 }

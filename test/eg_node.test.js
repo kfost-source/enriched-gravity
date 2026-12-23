@@ -10,5 +10,6 @@ test('hardware client: safe on faults, refusals, outages and stops (simulated)',
   if (!python) return t.skip('Python 3.8 or newer is not available');
   const run = spawnSync(python, [path.join(import.meta.dirname, 'eg_node_test.py')], { encoding: 'utf8', timeout: 120_000 });
   assert.equal(run.status, 0, run.stderr || String(run.error));
+  assert.match(run.stderr, /^OK/m, 'the tests ran to their end');
   t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
 });
