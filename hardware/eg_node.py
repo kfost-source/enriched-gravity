@@ -422,7 +422,7 @@ def check_set(data):
     fields(data, parts, parts)
     if type(data["version"]) is not int or data["version"] != 1:
         raise ValueError(f"unknown version {str(data['version'])[:20]}")
-    if not isinstance(data["project"], str) or type(data["stop"]) is not bool or type(data["revision"]) is not int or data["revision"] < 1:
+    if not isinstance(data["project"], str) or type(data["stop"]) is not bool or type(data["revision"]) is not int or not 1 <= data["revision"] <= 2 ** 52:
         raise ValueError("project, stop or revision is not valid")
     channels = {}
     for c in data["channels"]:

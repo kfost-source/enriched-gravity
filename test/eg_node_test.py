@@ -703,6 +703,7 @@ class FromTheHub(unittest.TestCase):
             "limit of a sensor": signed(hub_set({"level": {"maxOnSec": 5}}, revision=9)),
             "not a number": signed(hub_set({"pump": {"maxOnSec": "5"}}, revision=9)),
             "no dead band": signed(hub_set({"pump": {"interlocks": [{**LOW, "clear": 15}]}}, revision=9)),
+            "a revision that nothing could follow": signed(hub_set(revision=2 ** 53 - 1)),
             "nonsense": {"set": 5, "signature": None},
         }
         for name, sent in bad.items():
