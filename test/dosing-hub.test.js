@@ -379,6 +379,13 @@ test('after a restore, the amounts are those of today, or count as used up', asy
   assert.deepEqual([d.used.acid.ml, d.used.feed_a.ml, d.enabled], [60, 400, false]);
   assert.equal(d.log[0].type, 'restored');
   assert.equal(id, P.split('/').at(-1));
+
+  // On a new computer there is no data from today at all.
+  await confirmRestore(hub.dataDir, await prepareRestore({ dataDir: hub.dataDir, file, passphrase }));
+  await hub.restart(() => {
+    for (const end of ['', '-wal', '-shm']) fs.rmSync(path.join(hub.dataDir, `enriched-gravity.db${end}`), { force: true });
+  });
+  assert.equal(inDatabase(hub, (db) => db.prepare('SELECT type FROM dosing_log ORDER BY id DESC').get().type), 'restored');
 });
 
 test('a backup that is newer than the data here counts as used up', async (t) => {
@@ -456,6 +463,22 @@ test('which amounts hold after a restore, with two databases', () => {
     const [on, ml] = swap(null, make({}, [first]), undone);
     assert.ok(on === null && ml > 1000, 'nobody can tell');
   }
-  const older = new DatabaseSync(':memory:');
-  assert.deepEqual(swap({ prepare: (q) => older.prepare(q), exec() {}, close() {} }, given(), true), ['x', 7], 'the version that was tried could not dose');
+  // Of any version, damaged or empty: never an error, because then no version would start.
+  const other = (change) => {
+    const db = given();
+    db.exec(change);
+    return db;
+  };
+  assert.deepEqual(swap(other('DROP TABLE dosing; PRAGMA user_version = 1'), given(), true, { on: null }), ['x', 7], 'the version that was tried could not dose');
+  for (const db of [other('DROP TABLE dosing_log'), other('DROP TABLE dosing'), other('ALTER TABLE dosing RENAME COLUMN state TO other'), new DatabaseSync(':memory:')]) {
+    const [on, ml] = swap(db, make({}, [first]), true, { on: null });
+    assert.ok(on === null && ml > 1000, 'nobody can tell');
+  }
+  assert.ok(swap(other("UPDATE dosing_log SET data = 'x' WHERE type = 'dose'"), make(running, [first]), true)[1] > 1000, 'a line that cannot be read');
+  assert.equal(swap(other("UPDATE dosing SET plan = '{}'"), make({}, [first]), true)[0], null, 'another plan does not go on by itself');
+  // Again, as after a power cut.
+  const back = make({}, [first]), tried = given(), close = tried.close.bind(tried);
+  tried.close = () => {};
+  assert.deepEqual(swap(tried, back, true), swap(tried, back, true));
+  close();
 });

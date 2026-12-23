@@ -76,6 +76,7 @@ const TYPES = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8', // the font's licence
 };
 const statics = new Map();
 function addStatic(name, buf) {
@@ -109,7 +110,7 @@ const fillIn = (name, from, to) => {
 fillIn('/index.html', '<html lang="en">', `<html lang="en" data-shell="${shell}">`);
 fillIn('/sw.js', 'const SHELL = null;', `const SHELL = ${JSON.stringify({
   version: shell,
-  files: Object.fromEntries([...statics].filter(([name]) => name !== '/sw.js' && !name.startsWith('/models/')) // a model is large and loaded only with its 3D view
+  files: Object.fromEntries([...statics].filter(([name]) => name !== '/sw.js' && !name.startsWith('/models/') && !name.endsWith('.txt')) // a model is large and loaded only with its 3D view
     .map(([name, f]) => [name === '/index.html' ? '/' : name, f.etag.slice(1, -1)])),
 })};`);
 const SPA_PATHS = new Set(['/', '/oauth/authorize']);

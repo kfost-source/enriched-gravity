@@ -117,7 +117,7 @@ export function validateScene(input) {
     const g = obj(s.ground, 'scene.ground', ['size', 'grid']);
     out.ground = { size: num(g.size, 'scene.ground.size', 0.5, 2000, 6), grid: bool(g.grid, 'scene.ground.grid', true) };
   }
-  const ids = new Set();
+  const ids = new Set(), parts = new Set();
   out.objects = arr(s.objects ?? [], 'scene.objects', 300).map((raw, i) => {
     const w = `scene.objects[${i}]`;
     const o = obj(raw, w, ['id', 'type', 'label', 'info', 'position', 'size', 'rotation', 'color', 'opacity', 'bind', 'props']);
@@ -143,6 +143,11 @@ export function validateScene(input) {
       });
     }
     if (type === 'model' && !Object.hasOwn(MODELS[props?.model] || {}, props?.part)) fail(`${w}.props`, 'needs "model" and the name of one of its parts as "part"');
+    if (type === 'model') { // a detailed part has many triangles, so each is drawn once
+      const name = `${props.model}/${props.part}`;
+      if (parts.has(name)) fail(`${w}.props.part`, `"${props.part}" is used twice`);
+      parts.add(name);
+    }
     return prune({
       id,
       type,

@@ -30,7 +30,8 @@ A zone without a sensor kit gets 24 L: by itself every 12 hours at the earliest,
 answer. So the app also asks the owner to confirm that the tank has room for a whole batch.
 
 The machine **remembers** `sendnow`. In its simulator, with an overdue calibration, nothing happened for two hours, and the batch came as soon as the
-calibration was renewed. That is why no message may be open, why it must have waited for a minute (some messages come late), and why the app tells the owner that a request it sent cannot be taken back.
+calibration was renewed. That is why no message may be open, why it must have waited for a minute (some messages come late), and why the app tells the owner that a request it sent cannot be taken back. The request also does not jump the
+queue: zones whose tanks the machine can see and that need water go first.
 
 Neither is sent if the machine's state is older than 10 seconds (its own `age` and the time since it was read), within 10 minutes of the last request, while the app's emergency stop is on, or while the machine has a critical
 alarm or says that a recipe has changed by itself. The owner confirms each request. The machine checks it again and may refuse

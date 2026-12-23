@@ -8,6 +8,7 @@ import path from 'node:path';
 import { createNdm3 } from '../server/machines/ndm3-sim.js';
 import { NDM3_SIGNALS, ndm3Project, readNdm3 } from '../server/machines/ndm3.js';
 import { NDM3_PARTS } from '../server/machines/ndm3-parts.js';
+import { validateScene } from '../server/schema.js';
 import { DEVICES } from '../public/js/ndm3.js';
 import { unpackModel } from '../public/js/models.js';
 
@@ -72,9 +73,23 @@ test('only the two requests the hub may ever make are known, and only when they 
   for (const line of ['ec 1 1.95', 'ec 7 1.50', 'ec 9 1.5', 'ec 1 1.5\n', 'sendnow 1', 'sendnow 7', 'wand 0 4', 'reset', 'estop 1', 'zone 1 0', '', 'sendnow 2 ']) assert.equal(m.request(line).ok, false, line);
   assert.deepEqual(m.request('sendnow 2'), { ok: true });
   m.step(40);
-  assert.deepEqual([m.state().state, m.state().zone], ['FILL', 1]);
+  assert.equal(m.state().state, 'FILL');
   assert.equal(m.request('sendnow 2').ok, false, 'the machine is busy');
   assert.deepEqual(calm({ locked: true }).request('ec 1 1.60'), { ok: false, why: 'locked' });
+});
+
+test('a zone without a sensor kit gets 24 L every 12 hours at the earliest, and never an empty batch', () => {
+  const m = calm({ unlinked: [2, 4] }), got = []; // zone 2 may have only 20 L a day
+  for (let minute = 0, last = 0; minute < 60 * 60; minute++) {
+    m.step(60);
+    const { zones } = m.state();
+    assert.ok(Object.values(m.state()).every((v) => typeof v !== 'number' || Number.isFinite(v)), `a broken number after ${minute} minutes`);
+    if (zones[3].today > last) got.push([minute / 60, zones[3].today - last]);
+    last = zones[3].today;
+    assert.ok(zones[1].today <= 26, 'more than 6 L over its daily amount');
+  }
+  assert.ok(got.length >= 3, 'it was forgotten');
+  assert.ok(got.every(([at, litres], i) => litres === 24 && at - (i ? got[i - 1][0] : 0) >= 12), JSON.stringify(got));
 });
 
 test('a zone without a sensor kit: 24 L, never less than 12 and never far more than its daily amount', () => {
@@ -92,6 +107,19 @@ test('a zone without a sensor kit: 24 L, never less than 12 and never far more t
     before = z.today;
   }
   assert.ok(sent > 6, `${sent} batches`);
+});
+
+test('a requested batch waits for the zones whose tanks the machine can see', () => {
+  const m = calm({ unlinked: [6] }), order = [];
+  while (m.state().state !== 'IDLE') m.step(1);
+  assert.deepEqual(m.request('sendnow 6'), { ok: true });
+  for (let i = 0, was = 'IDLE'; i < 86400 && !order.includes(5); i += 5) {
+    m.step(5);
+    const { state, zone } = m.state();
+    if (state === 'FILL' && was !== 'FILL') order.push(zone);
+    was = state;
+  }
+  assert.ok(order.length > 1 && order.at(-1) === 5, order.join());
 });
 
 test('every reading of the project comes from the machine\'s state', () => {
@@ -121,6 +149,12 @@ test('screen, 3D model and signal list speak of the same devices', () => {
   for (const o of scene.objects) for (const k of Object.values(o.bind || {})) if (k !== 'alarm_level' && k !== 'box_temp' && k !== 'supply_volts') assert.ok(shown.has(k), `${o.id} follows ${k}, which the screen does not show`);
 });
 
+test('a design may use each detailed part once', () => {
+  const part = (id) => ({ id, type: 'model', position: [0, 0, 0], size: [1, 1, 1], props: { model: 'ndm-v3', part: 'cart' } });
+  assert.equal(validateScene({ objects: [part('a')], links: [] }).objects.length, 1);
+  assert.throws(() => validateScene({ objects: [part('a'), part('b')], links: [] }), /used twice/);
+});
+
 test('the packed 3D model is whole and matches the scene', () => {
   const b = fs.readFileSync(path.join(root, 'public/models/ndm-v3.bin'));
   const { head, vertices, indices } = unpackModel(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
@@ -128,6 +162,18 @@ test('the packed 3D model is whole and matches the scene', () => {
   assert.equal(indices.length, head.indices);
   assert.equal(vertices.byteLength, head.vertices * 20);
   for (const p of Object.values(head.parts)) for (const [, from, count] of p.ranges) assert.ok(count % 3 === 0 && from + count <= head.indices);
+  // Parts that are covered in the middle, such as the tube under the grip of a handle, are there from end to end.
+  const v16 = new Uint16Array(vertices), at = (i) => [0, 1, 2].map((k) => head.lo[k] + (v16[i * 10 + k] / 16383) * (head.hi[k] - head.lo[k]));
+  const seen = { '-0.425': new Set(), 0.471: new Set() }; // centimetres of tube that have a surface
+  for (const p of Object.values(head.parts)) for (const [base, from, count] of p.ranges) for (let i = from; i < from + count; i += 3) {
+    const t = [0, 1, 2].map((k) => at(base + indices[i + k]));
+    for (const x of Object.keys(seen)) {
+      if (!t.every((c) => Math.hypot(c[0] - x, c[1] - 1.064) < 0.0135)) continue;
+      const z = t.map((c) => c[2] * 100);
+      for (let cm = Math.floor(Math.min(...z)); cm < Math.max(...z); cm++) seen[x].add(cm);
+    }
+  }
+  for (const [x, cm] of Object.entries(seen)) for (let z = -18; z < 18; z++) assert.ok(cm.has(z), `the handle at ${x} m has a gap at ${z} cm`);
   assert.match(head.notice, /Kurt Foster.*CERN-OHL-P-2\.0/);
   assert.throws(() => unpackModel(new ArrayBuffer(64)), /not a 3D model/);
 });

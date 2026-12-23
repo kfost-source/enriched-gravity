@@ -23,7 +23,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { DAMAGED, isDamage, keepAutomationSafe, keepStops } from '../../server/automation-restore.js';
+import { DAMAGED, isLasting, keepAutomationSafe, keepStops } from '../../server/automation-restore.js';
 import { keepDosed } from '../../server/dosing-restore.js';
 
 const DB = 'enriched-gravity.db';
@@ -162,7 +162,7 @@ function keepOwnersStops(tried, back) {
     keepDosed(() => patient(tried, { readOnly: true }), to, { undone: true });
     return news;
   } catch (e) {
-    if (!isDamage(e)) throw e;
+    if (!isLasting(e)) throw e;
     return DAMAGED; // trying again would not help
   } finally {
     to.close();

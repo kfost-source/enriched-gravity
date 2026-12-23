@@ -286,6 +286,9 @@ export const stageOf = (v) => STAGES.findIndex((x) => x.includes(STATES[v.batch_
 /* ---------- the dashboard ---------- */
 
 /** Whether a project is this machine: its own model, and the readings this screen needs. */
+const SHOWN = new Set([...DEVICES.flatMap((d) => d.keys), 'batch_step', 'batch_zone', 'batch_volume', 'batches_sent', 'alarm', 'alarm_level', 'outlet_ec_stop', ...ZONES.flatMap((name, i) => (name ? ['ec', 'goal', 'today', 'tank'].map((k) => `zone_${i + 1}_${k}`) : []))]);
+/** Whether the control screen has a place for this signal. */
+export const onScreen = (key) => SHOWN.has(key);
 export const isNdm3 = (project) => project.scene.objects.some((o) => o.type === 'model' && o.props?.model === 'ndm-v3') && ['batch_step', 'batch_zone', 'tank_m_level', 'outlet_ec'].every((k) => project.channelDefs.some((c) => c.key === k));
 
 /**

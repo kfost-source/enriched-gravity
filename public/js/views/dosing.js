@@ -53,7 +53,7 @@ export async function dosingTab(body, getProject, values) {
     try {
       const a = await api.get(`${base}/automation`), from = d.base;
       const open = batches.filter((b) => b.finished === null);
-      if (!open.length) return toast('Add a batch on the Plants tab first. Its pH and EC ranges are the targets.', 'bad');
+      if (!open.length) return toast('Add a batch under "Plant records" first. Its pH and EC ranges are the targets.', 'bad');
       planDialog({ plan: d.plan, channels: getProject().channelDefs, batches: open, limits: a.doc.limits, save: async (plan, limits) => {
         const doc = { ...a.doc, limits: { ...a.doc.limits, ...limits } };
         if (JSON.stringify(doc) !== JSON.stringify(a.doc)) {
@@ -82,7 +82,8 @@ export async function dosingTab(body, getProject, values) {
   function status() {
     if (!d.plan) {
       return h('section.card', h('h2', 'Dosing'), d.broken ? h('p.warn-text', 'The saved plan cannot be read, so nothing is dosed. Make a new one, or restore a backup.') : null,
-        h('p.muted', 'Small pumps keep the pH and EC of a tank in range, one small dose at a time. You need a pH, an EC and a level sensor, a pump that mixes the tank, and one on/off pump for each liquid.'), caution(),
+        h('p.muted', 'Small pumps keep the pH and EC of a tank in range, one small dose at a time. You need a pH, an EC and a level sensor, a pump that mixes the tank, and one on/off pump for each liquid.'),
+        batches.some((b) => b.finished === null) ? null : h('p', 'The wanted ranges come from a batch. ', h('a', { href: `#/p/${project.id}/plants` }, 'Add one under "Plant records"'), ' first.'), caution(),
         h('div.mt', h('button.btn.primary', { type: 'button', on: { click: edit } }, 'Make a plan')));
     }
     const s = d.status, { stopped, stopId } = d;

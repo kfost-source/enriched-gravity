@@ -105,7 +105,8 @@ The owner continues with an authenticator code, and only answers the stop that t
 While there is no plan, the pumps of the last one still count, so deleting a plan and making it again gives nothing back. After a restored backup the state of
 today goes on. If there is none, or if the backup is newer than what is on this computer, the amounts count as used up. That is also so for a backup from here
 that is so old that its last line is not in the log any more, which keeps 2000 lines. The same holds for going back to an
-earlier version of the app, and for an update that did not work.
+earlier version of the app, and for an update that did not work. The exception is a version from before dosing: it keeps nothing of it. After the next
+update the plan has to be made, calibrated and previewed again, and the amounts begin at 0.
 
 **The amount for 24 hours** is counted in time that the hub measured itself. Setting the clock, another time zone, a restart or Continue changes nothing
 about it. While the hub is off, no time passes for this count, because nobody knows for certain how long that was. So a hub that is off for 8 hours every night

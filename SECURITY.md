@@ -62,7 +62,7 @@ device, physical access to controllers, and denial of service at the network lev
 `npm run test-mode` opens the app without a sign-in, for development. The server contains no
 bypass, so no setting, header or address can switch one on in the normal start. Test mode is a
 separate program (`tools/test-mode.js`) that starts the ordinary server on an empty temporary
-folder, completes the ordinary setup itself, and relays the browser to it as that made-up owner.
+folder, completes the ordinary setup itself, and relays the browser to it as that temporary owner.
 
 - It listens on `127.0.0.1` only and refuses to start when any hub setting (address, HTTPS, proxy,
   data folder, key) or `NODE_ENV=production` is present.
@@ -70,7 +70,7 @@ folder, completes the ordinary setup itself, and relays the browser to it as tha
 - Live hardware, node keys and paid AI requests are refused.
 - It drops browser cookies in both directions, so a real hub's sign-in on the same computer is
   neither read nor replaced.
-- Its data is deleted when it closes. If it is killed instead, an `eg-throwaway-…` folder of made-up
+- Its data is deleted when it closes. If it is killed instead, an `eg-throwaway-…` folder of simulated
   data stays in the system's temporary folder and can be deleted.
 - Any program running on the same computer can open it. Do not enter anything real in it.
 

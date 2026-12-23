@@ -33,7 +33,7 @@ export function ingest(project, values, out = {}) {
     if (typeof v === 'boolean') v = v ? 1 : 0;
     if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > 1e9) continue;
     if (c.type === 'boolean') v = v ? 1 : 0;
-    v = Math.round(v * 1e4) / 1e4;
+    v = c.labels ? Math.round(v) : Math.round(v * 1e4) / 1e4; // names belong to whole numbers
     const prev = L.values[c.key];
     L.values[c.key] = { v, t };
     out[c.key] = v;

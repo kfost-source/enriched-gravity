@@ -40,7 +40,7 @@ const nameInput = (p, placeholder) => h('input.input', { maxlength: 60, value: p
 
 export function scheduleDialog({ program: p, outputs, limits, save }) {
   let output = outputs.find((c) => c.key === p?.output) || outputs[0];
-  const name = nameInput(p, 'e.g. Water the trays');
+  const name = nameInput(p, 'e.g. Run the circulation pump');
   const valueBox = h('div');
   let value;
   const safe = (c) => limits[c.key]?.safe ?? restValue(c);
@@ -85,7 +85,7 @@ function measureOf(c) {
 
 export function ruleDialog({ program: p, outputs, sensors, limits, batches, save }) {
   let output = outputs.find((c) => c.key === p?.output) || outputs[0], sensor = sensors.find((c) => c.key === p?.sensor) || sensors[0];
-  const name = nameInput(p, 'e.g. Cool the rack');
+  const name = nameInput(p, 'e.g. Cool the workshop');
   const valueBox = h('div'), condition = h('div.col.gap-lg');
   const safe = (c) => limits[c.key]?.safe ?? restValue(c);
   let value, when, getCondition;

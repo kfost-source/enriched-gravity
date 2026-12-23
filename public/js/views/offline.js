@@ -3,6 +3,7 @@
 // device, always marked with their age. Nothing here can send a command.
 import { h, clear, icon, blank, toast, ago, clock, dateTime, hubNow, withUnit } from '../dom.js';
 import { removeCopy } from '../offline.js';
+import { brand } from '../popup.js';
 import { projectView } from './project.js';
 
 const DAY = 86_400_000;
@@ -74,7 +75,7 @@ export function offlineView(root, copy, retry) {
   // A page left open must not outlive the sign-in its readings belong to.
   const ticking = setInterval(() => { if (Date.now() < copy.until) return drawAge(); clearInterval(ticking); if (projects.length) forget(); }, 10_000);
 
-  clear(root).append(h('div.shell.offline', h('aside.side', h('a.brand', { href: '#/' }, 'Enriched Gravity'), nav), main));
+  clear(root).append(h('div.shell.offline', h('aside.side', brand(), nav), main));
   main.append(bar, page);
   route();
   timer = setTimeout(attempt, delay);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Projects: settings, the brief, and the design documents (scene, channels, guide).
-import { col, audit, transaction } from './store.js';
+import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
@@ -10,6 +10,7 @@ import { hasDosing, reliesOn } from './dosing-hub.js';
 import { latest, broadcast, deleteProjectData, forgetProject, redesignSim, switchSource, nodeView, safeValues, hubClock } from './telemetry.js';
 
 const now = S.now;
+const hasPlants = db.prepare('SELECT EXISTS (SELECT 1 FROM batches WHERE project = ?) OR EXISTS (SELECT 1 FROM grow_log WHERE project = ?) AS n');
 
 const ENUMS = {
   environment: ['indoor', 'greenhouse', 'outdoor', 'mixed'],
@@ -92,6 +93,7 @@ export function view(p) {
     channelDefs: p.channels,
     safe: safeValues(p),
     dosing: hasDosing(p),
+    plantRecords: !!hasPlants.get(p.id, p.id).n,
     guide: p.guide,
     nodeList: col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView),
     values: latest(p.id),

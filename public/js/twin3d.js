@@ -312,9 +312,10 @@ function vessel(g, o, w, hh, d, x) {
 }
 
 export class Twin3D {
-  constructor(host, { onSelect } = {}) {
+  constructor(host, { onSelect, onMissing } = {}) {
     this.host = host;
     this.onSelect = onSelect;
+    this.onMissing = onMissing;
     this.canvas = h('canvas', { tabindex: 0, 'aria-label': 'Interactive 3D model. Drag to orbit, scroll to zoom, arrow keys to rotate.' });
     this.labels = h('div.twin-labels');
     const gl = (this.gl = this.canvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'low-power' }));
@@ -378,7 +379,11 @@ export class Twin3D {
       this.models.set(name, { head, vb, ib });
       this.dirty = true;
       if (head.display) this.needScreen(name);
-    }).catch(() => {});
+    }).catch(() => {
+      if (this.gone) return;
+      this.models.delete(name); // tried again the next time the design is drawn
+      this.onMissing?.();
+    });
   }
 
   /** The machine's own touchscreen shows its control screen, painted from the same readings as the dashboard. */
@@ -612,6 +617,7 @@ export class Twin3D {
     };
     on(cv, 'pointerup', up);
     on(cv, 'pointercancel', up);
+    on(cv, 'pointerleave', () => { if (this.hovered) { this.hovered = null; this.updateLabelText(); this.dirty = true; } });
     on(cv, 'contextmenu', (e) => e.preventDefault());
     on(cv, 'wheel', (e) => { e.preventDefault(); this.zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
     on(cv, 'keydown', (e) => {
@@ -822,7 +828,9 @@ export class Twin3D {
         const sx = ((vp[0] * w[0] + vp[4] * w[1] + vp[8] * w[2] + vp[12]) / cw * 0.5 + 0.5) * this.w;
         const sy = (0.5 - (vp[1] * w[0] + vp[5] * w[1] + vp[9] * w[2] + vp[13]) / cw * 0.5) * this.h;
         const show = cw > 0 && sx > -40 && sx < this.w + 40 && sy > 0 && sy < this.h + 20;
-        if (show && this.shown(o) && !el.classList.contains('quiet')) spots.push({ el, x: sx, y: sy - 12, half: el.textContent.length * 3.2 + 11, rank: (o.id === this.selected || o.id === this.hovered ? 0 : el.lastChild.textContent ? 1e6 : 2e6) + cw });
+        // Close up, names of parts behind the one looked at would only cover it.
+        const behind = this.cam.dist < this.home.dist * 0.7 && cw > this.cam.dist * 1.12 && o.id !== this.selected && o.id !== this.hovered;
+        if (show && !behind && this.shown(o) && !el.classList.contains('quiet')) spots.push({ el, x: sx, y: sy - 12, half: el.textContent.length * 3.2 + 11, rank: (o.id === this.selected || o.id === this.hovered ? 0 : el.lastChild.textContent ? 1e6 : 2e6) + cw });
         else el.classList.remove('placed');
       }
       spots.sort((a, b) => a.rank - b.rank);

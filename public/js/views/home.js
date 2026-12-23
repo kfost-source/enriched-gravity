@@ -52,7 +52,7 @@ export function homeView(main, projects) {
     st.projects.set(list.length);
     st.nodes.set(list.reduce((n, p) => n + p.nodesOnline, 0), nodes ? `of ${nodes}` : '');
     st.sim.set(list.filter((p) => p.sim).length);
-    machine.classList.toggle('hidden', list.some((p) => p.name === MACHINE.name) || list.length > 2);
+    machine.classList.toggle('hidden', list.some((p) => p.name === MACHINE.name));
     addTitle.textContent = list.length ? 'New project' : 'Create your first project';
     const order = list.map((p) => {
       const sig = JSON.stringify([p, ago(p.updated)]), old = cards.get(p.id);
