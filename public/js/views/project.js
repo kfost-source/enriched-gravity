@@ -3,7 +3,7 @@
 import { h, clear, icon, field, toast, modal, confirmDialog, copyText, segmented, toggle, ago, clock, withUnit, money, blank, errorState, skeletonCards, loadingNote, busy, hubNow } from '../dom.js';
 import { api, session, remembered } from '../api.js';
 import { Twin2D } from '../twin2d.js';
-import { createWidget, safeValue } from '../widgets.js';
+import { createWidget, safeValue, OWN_SAFE } from '../widgets.js';
 import { createChart } from '../chart.js';
 import { settingsForm } from '../catalog.js';
 import { stopButton } from '../automation/stop.js';
@@ -64,7 +64,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   let locked = !!saved;
   let losses = 0; // counted here, because a press can outlive the card it was made on
   const setLocked = (on) => { if (on && !locked) losses++; locked = on || !!saved; ctl?.onLock?.(); };
-  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses, off: () => offValue(c) }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
+  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses, off: () => offValue(c), safeUnknown: () => !!project.safeUnknown }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
   // The hub's own clock minus this page's stopwatch, as [when heard, difference]; empty until the hub has
   // said. A message that came late makes the difference too small, so the largest of the last minute counts.
   let clocks = [], lastPress = 0;
@@ -466,9 +466,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
       },
       onCommand(c) {
         const def = project.channelDefs.find((x) => x.key === c.channel), off = !!def && c.value === offValue(def);
-        const text = { sent: 'Delivered to the controller…', acked: 'Applied', superseded: '',
+        const text = { sent: 'Delivered to the controller…', acked: off && project.safeUnknown ? OWN_SAFE : 'Applied', superseded: '',
           expired: off ? 'The controller never confirmed this. Check at the equipment that it is off.' : 'Not confirmed: cancelled, or the controller did not check in or did not carry it out' }[c.status];
-        if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired');
+        if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' && text !== OWN_SAFE ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired');
       },
       destroy: () => (open = false),
     };

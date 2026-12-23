@@ -7,6 +7,7 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 import { broadcast, latest, noPressBefore, queueCommand, setOutputGuard, simulate } from './telemetry.js';
 import { endLater, endManual, hardwareView, newState, noteSent, oweOff, oweRest, refusal, resumeOwed, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
+import { uptime } from './clock.js';
 import { EMPTY, Refused, channelPrint, designConflict, loosened, otherSafe, validateAutomation } from './automation-format.js';
 
 const now = S.now;
@@ -57,7 +58,7 @@ function of(project) {
     }
     a = {
       project: project.id, enabled: null, offReason: null, stop: false, previewed: null, setPrint: '', revision: 0, broken: false, ...saved,
-      clock: wallClock(saved.doc.timeZone), last: performance.now(), outputs: {}, faults: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, savedAt: 0, rows: 0, unsaved: false,
+      clock: wallClock(saved.doc.timeZone), last: uptime(), outputs: {}, faults: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, savedAt: 0, rows: 0, unsaved: false,
     };
     loaded.set(project.id, a);
     if (project.sim?.enabled) toRest(project, a); // in case the hub stopped in the middle of a switch
@@ -70,7 +71,7 @@ const unreadable = () => new HttpError(409, 'automation_unreadable', 'The saved 
 function save(a) {
   if (a.broken) throw unreadable();
   q.save.run({ project: a.project, doc: JSON.stringify(a.doc), state: JSON.stringify(a.state), enabled: a.enabled, offReason: a.offReason, stop: a.stop ? 1 : 0, previewed: a.previewed, setPrint: a.setPrint, revision: a.revision });
-  a.savedAt = performance.now();
+  a.savedAt = uptime();
   a.unsaved = false;
 }
 
@@ -227,11 +228,11 @@ const isActive = (a) => a.stop || a.enabled || Object.keys(a.doc.limits).length 
 
 /** Bring counters, timers and decisions up to this moment. */
 function look(project, a) {
-  const t = performance.now(), elapsed = t - a.last;
+  const t = uptime(), elapsed = t - a.last;
   a.last = t;
   const on = !!a.enabled && !whyNot(project, a);
-  const readings = readingsOf(project);
-  return { t, readings, r: step(a.doc, project.channels, a.state, { elapsed, at: a.clock(now()), readings, stop: a.stop, programsOn: on, targets: on ? targetsOf(project, a.doc) : {} }) };
+  const readings = readingsOf(project), at = a.clock(now());
+  return { t, readings, r: step(a.doc, project.channels, a.state, { elapsed, at, today: at.sec * 1000, readings, stop: a.stop, programsOn: on, targets: on ? targetsOf(project, a.doc) : {} }) };
 }
 
 function tick(project) {
@@ -261,7 +262,7 @@ function tick(project) {
         warn('could not save which outputs have stopped', e);
       }
     }
-    a.last = performance.now();
+    a.last = uptime();
     a.outputs = {};
     return;
   }
@@ -408,7 +409,7 @@ const guard = {
     // Count up to this moment and again from it, so that short pulses between two rounds count too.
     const count = isActive(a);
     if (count) look(project, a);
-    else a.last = performance.now(); // or a report from just before this counts as one from after it
+    else a.last = uptime(); // or a report from just before this counts as one from after it
     noteSent(a.state, c.key, value);
     if (programmed(project, a, c.key)) {
       setManual(a.state, c.key, value, manualMs);
@@ -421,7 +422,7 @@ const guard = {
       // Said again until it is done: the one reply that carries it can get lost.
       if (live && off) {
         Object.assign(a.state.outs[c.key], { ending: true, once: true, ...(forOwner && { owed: true }) });
-        a.asked[c.key] = performance.now();
+        a.asked[c.key] = uptime();
       }
       if (live && (off || wasEnding || a.savedAt === -Infinity)) {
         try {
@@ -515,7 +516,7 @@ const guard = {
         oweRest(a.state, c.key); // from here on the design counts again, and nobody has set this output since
       }
     }
-    Object.assign(a, { asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, outputs: {}, faults: {}, last: performance.now() });
+    Object.assign(a, { asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, outputs: {}, faults: {}, last: uptime() });
     look(project, a); // a limit that was used up holds from the first command on
     try {
       if (!a.broken) save(a);
@@ -853,6 +854,7 @@ export function registerAutomation(route) {
     const project = get(ctx), a = of(project);
     if (!a.broken) throw new HttpError(409, 'not_broken', 'The settings can be read, so there is nothing to start over.');
     change(a, { broken: false, offReason: 'The saved settings could not be read.' }, () => audit('owner', 'automation_reset', project.name, ctx.ip));
+    broadcast(project.id, 'design', { revision: project.revision, by: 'owner' }); // the hub knows again what "off" is
     broadcast(project.id, 'automation', { stop: a.stop });
     return view(project);
   });

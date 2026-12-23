@@ -7,12 +7,9 @@ import { log } from './log.js';
 import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
+import { hubClock, STARTED } from './clock.js';
 
 const now = S.now;
-const STARTED = now();
-/** Like now(), but nobody can set it. Browsers get it as `clock`, to say when a button was pressed. */
-export const hubClock = () => Math.round(STARTED + performance.now() - BOOT);
-const BOOT = performance.now();
 /** What a project's readings come from and its commands go to. Commands name it too. */
 export const sourceName = (project) => (project.sim?.enabled ? 'simulation' : 'live hardware');
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -191,6 +188,8 @@ function tryWrite(fn) {
 /** automation.js checks every command here, and once more just before it is delivered. */
 let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, offConfirmed: () => {}, owed: () => false, unreadable: () => false, safeOf: (_project, c) => restValue(c), stopped: () => false };
 export const setOutputGuard = (g) => (guard = g);
+/** The settings cannot be read, so only the controllers know what is safe for real hardware. */
+export const safeUnknown = (project) => !project.sim?.enabled && guard.unreadable(project);
 /** What "off" means for each output: { channel: value }. */
 export const safeValues = (project) => Object.fromEntries(project.channels.filter((c) => c.kind === 'actuator').map((c) => [c.key, guard.safeOf(project, c)]));
 
@@ -322,7 +321,7 @@ export function switchSource(project) {
 }
 
 function sweepCommands() {
-  // The hub's clock can stand still while the computer sleeps, so the ordinary one has a say, too.
+  // The ordinary clock has a say, too, in case a sleep of the computer went unnoticed.
   const t = hubClock();
   for (const [pid, q] of commands) {
     if (!col.projects.get(pid)) {
@@ -330,10 +329,22 @@ function sweepCommands() {
       continue;
     }
     const late = (x) => (x.off ? t - (x.sentAt ?? t) > CONFIRM_TTL : t - x.created > COMMAND_TTL || now() - x.wall > COMMAND_TTL);
+    const again = [];
     for (const c of q) {
-      if (waiting(c) && late(c)) expire(pid, c);
+      if (!waiting(c) || !late(c)) continue;
+      expire(pid, c);
+      if (c.off && guard.owed(col.projects.get(pid), c.channel)) again.push(c);
     }
     commands.set(pid, q.filter(waiting));
+    // What the owner switched off goes on without a gap: a controller may ask at this very moment.
+    for (const c of again) {
+      try {
+        const project = col.projects.get(pid);
+        queueCommand(project, c.channel, guard.safeOf(project, project.channels.find((x) => x.key === c.channel)), 'automation');
+      } catch {
+        /* the automation tries again within a second */
+      }
+    }
   }
 }
 
@@ -644,7 +655,7 @@ export function registerTelemetry(route) {
         const sent = closest ? clamp(0, Math.min(c.value, value), Math.max(c.value, value)) : value;
         // Older programs drop whatever is over 30 seconds old, so an "off" always looks new to them. One that keeps the limits
         // takes its safe value at any age. It gets the real one: by its own limits, an air pump may be safe when it is on.
-        // hubClock() can stand still while the computer sleeps. The controller must not take an old command for a new one.
+        // The ordinary clock has a say, too, in case a sleep of the computer went unnoticed. The controller must not take an old command for a new one.
         const age = Math.max(hubClock() - c.created, t - c.wall);
         commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: c.off && node.limits === null ? t : t - age, ...(c.off && guard.unreadable(project) && { safe: true }) });
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });

@@ -98,7 +98,8 @@ interlock that depends on it blocks.
   emergency stop. A **command** has to be exactly the safe value.
 - The break and `minOffSec` begin when the output has really stopped.
 - Commands from people and agents count from the moment they are given, so pulses shorter than a second add up as well.
-- `maxOnSec`, `restSec`, `minOnSec`, `minOffSec` and the age of readings use a clock that nobody can set.
+- `maxOnSec`, `restSec`, `minOnSec`, `minOffSec` and the age of readings use a clock that nobody can set. If the hub's computer
+  sleeps, that time counts too, as if the output went on doing what it did; of a night asleep, only the part since midnight counts for the new day.
   Only `maxDailySec` and schedules use the date and time. A day is over once the date is later than any seen
   before, so setting the clock back does not free anything. If the clock was more than two days ahead for a while, the time used
   still counts, and the next midnight ends the day as usual.

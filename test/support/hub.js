@@ -128,6 +128,22 @@ export class Hub {
     await done;
   }
 
+  /** The hub's computer sleeps, on a system whose stopwatch stands still meanwhile. */
+  async sleep(ms) {
+    this.offset += ms;
+    const done = once(this.proc, 'message');
+    this.proc.send({ sleep: ms });
+    await done;
+  }
+
+  /** Somebody changes the date and time of the hub's computer. */
+  async setClock(ms) {
+    this.offset += ms;
+    const done = once(this.proc, 'message');
+    this.proc.send({ setClock: ms });
+    await done;
+  }
+
   /** Let seconds pass one by one: the hub does all that it does in each of them. */
   async live(seconds) {
     this.offset += seconds * 1000;
