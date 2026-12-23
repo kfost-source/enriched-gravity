@@ -75,7 +75,7 @@ function needRoom(dir, bytes) {
 }
 
 /** Keep finished work through a power cut. Folders cannot be opened for this on Windows. */
-function syncDir(dir) {
+export function syncDir(dir) {
   try {
     const fd = fs.openSync(dir, 'r');
     try {

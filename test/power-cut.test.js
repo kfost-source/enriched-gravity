@@ -30,7 +30,7 @@ async function setUp(t) {
   return { hub, owner, id, base: `/api/projects/${id}`, read, during, holds };
 }
 const PROGRAM = { id: 'fill', name: 'Fill', on: true, output: 'refill', value: 1, type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00' };
-const isDispensable = ({ sql, values }) => /^INSERT INTO samples /.test(sql) || (/^INSERT INTO audit /.test(sql) && /^mcp:/.test(values[2])) || (/^UPDATE alerts SET value/.test(sql));
+const isDispensable = ({ sql, values }) => /^INSERT INTO samples /.test(sql) || (/^INSERT INTO audit /.test(sql) && /^mcp:/.test(values[2])) || /^UPDATE alerts SET value/.test(sql) || /INTO hourly /.test(sql) || (/^INSERT INTO docs /.test(sql) && values[0] === 'nodes');
 
 test('what is confirmed about outputs waits for the disk', async (t) => {
   const { hub, owner, id, base, read, holds } = await setUp(t);
@@ -52,7 +52,8 @@ test('what is confirmed about outputs waits for the disk', async (t) => {
   await holds('its release', /emergency_stop_released/, () => post('stop/release'));
 
   await holds('live hardware', /INTO docs.*sim/s, () => owner.call('PATCH', base, { sim: false }));
-  const node = await NodeClient.add(hub, owner, id);
+  let node;
+  await holds('a new controller', /node_created/, async () => { node = await NodeClient.add(hub, owner, id); });
   await post('commands', { channel: 'refill', value: 1, source: 'live hardware' });
   await node.sync({ values: { refill: 1 } });
   await holds('an "off" that is not confirmed', /INTO automation .*owed\W+true/s, () => post('commands', { channel: 'refill', value: 0, source: 'live hardware' }));
@@ -98,4 +99,23 @@ test('the emergency stop and "off" reach the outputs before anything is saved', 
       assert.equal((await post('stop/release')).status, 200);
     }
   }
+});
+
+test('with several projects, every output is switched off before the first wait for the disk', async (t) => {
+  const { hub, owner, during } = await setUp(t);
+  const ids = [];
+  for (let i = 0; i < 4; i++) ids.push((await owner.project()).id);
+  await owner.stepUp();
+  for (const id of ids) {
+    const url = `/api/projects/${id}/automation`, { doc, base } = (await owner.call('GET', url)).data;
+    assert.equal((await owner.call('PUT', url, { base, doc: { ...doc, limits: { refill: { maxOnSec: 20 } } } })).status, 200);
+  }
+  for (const id of ids) await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'refill', value: 1, source: 'simulation' });
+  await hub.live(15);
+  await hub.advance(10_000); // over in all of them at once
+  const list = await during(() => hub.live(1)), isOff = (c) => /INTO samples .*"refill",\d+,0\]/s.test(c.text) && ids.some((id) => c.text.includes(id));
+  assert.equal(list.filter(isOff).length, 4);
+  const waits = list.map((c) => c.waits);
+  assert.ok(list.findLastIndex(isOff) < waits.indexOf(true), 'all off first');
+  assert.equal(waits.filter(Boolean).length, 1, 'and one wait for all of them');
 });

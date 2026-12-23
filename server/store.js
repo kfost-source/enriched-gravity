@@ -23,7 +23,7 @@ try {
   const { from, to, backup } = migrate(db, { backupDir: path.join(cfg.dataDir, 'backups') });
   if (backup) log.info('upgraded', `database upgraded from version ${from} to ${to}. The previous one is saved as ${backup}`);
   // FULL: whatever the hub has saved is on the disk before it goes on, so a power cut does not take it back. See dispensable().
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;'); // fullfsync: only macOS knows it, and only waits with it
 } catch (e) {
   if (!(e instanceof UpgradeError)) throw e;
   log.error('cannot_start', e.message);
