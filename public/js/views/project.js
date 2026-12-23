@@ -93,7 +93,14 @@ export function projectView(main, id, firstTab, known, saved = null) {
   let asked = 0, got = 0;
   const fetchProject = async (background) => {
     const mine = ++asked;
-    const answer = await api.get(path, { background }), next = answer.project;
+    let answer;
+    try {
+      answer = await api.get(path, { background });
+    } catch (e) {
+      if (e.code === 'offline' && mine < got) return false; // a newer request has been answered since: this one was lost with an old connection
+      throw e;
+    }
+    const next = answer.project;
     if (!alive) return false;
     hearClock(answer); // also without a live stream
     if (mine < got) return true; // a later answer is already on screen
@@ -699,6 +706,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     on('beat', hearClock);
     on('hello', (d) => {
       hearClock(d);
+      sure();
       if (d.sim !== project.sim) missed = true; // switched while this page was disconnected
       else merge(d.values);
       sync();
