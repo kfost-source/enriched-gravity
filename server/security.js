@@ -141,6 +141,16 @@ export const normalizeRecovery = (s) => String(s).toLowerCase().replace(/[^a-z0-
 
 /* ---------- fixed-window rate limiting ---------- */
 
+/** The body of a request, as an object or a list. */
+export function parseJson(raw) {
+  let body = null;
+  try {
+    body = raw.length ? JSON.parse(raw.toString('utf8')) : {};
+  } catch {}
+  if (body === null || typeof body !== 'object') throw new HttpError(400, 'bad_json');
+  return body;
+}
+
 const buckets = new Map();
 export function rateLimit(key, max, windowMs) {
   const t = now();
