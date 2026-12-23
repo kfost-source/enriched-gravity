@@ -122,7 +122,21 @@ export function closeEndedStreams() {
 const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must never fire later
 const commands = new Map(); // projectId -> [cmd]
 
-export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null) {
+/**
+ * When a button was pressed, in hub time. The browser works it out from the last time the hub
+ * told it (`t` in "hello" and "telemetry") plus what its own stopwatch measured since, so a wrong
+ * clock on the phone does not matter. Any delay in between makes a press look older, never newer.
+ */
+function pressTime(pressed) {
+  if (pressed === undefined) return now();
+  if (!Number.isFinite(pressed)) throw new HttpError(400, 'bad_value', 'The time of the press must be a number.');
+  const age = now() - pressed;
+  if (age > COMMAND_TTL || age < -2_000) throw new HttpError(409, 'too_late', 'This press reached the hub too late, so nothing was changed. Try again.');
+  return Math.min(pressed, now());
+}
+
+export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, pressed = undefined) {
+  const created = pressTime(pressed);
   const c = project.channels.find((x) => x.key === channelKey);
   if (!c) throw new HttpError(404, 'unknown_channel', `No channel called "${channelKey}".`);
   if (c.kind !== 'actuator') throw new HttpError(400, 'not_an_actuator', `"${channelKey}" is a sensor and cannot be commanded.`);
@@ -132,7 +146,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (value < c.min || value > c.max) throw new HttpError(400, 'out_of_range', `${c.label} accepts ${c.min} to ${c.max} ${c.unit}.`.trim());
   if (!S.rateLimit(`cmd:${project.id}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
 
-  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created: now(), status: 'pending' };
+  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, status: 'pending' };
   audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
 
   if (project.sim?.enabled) {
@@ -295,7 +309,7 @@ export function registerTelemetry(route) {
     const { res } = ctx;
     ctx.streaming = true;
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ sim: !!p.sim?.enabled, values: latest(p.id) })}\n\n`);
+    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ t: now(), sim: !!p.sim?.enabled, values: latest(p.id) })}\n\n`);
     const set = streams.get(p.id) || streams.set(p.id, new Set()).get(p.id);
     set.add(res);
     const beat = setInterval(() => send(res, ': keep-alive\n\n'), 20_000);
@@ -314,7 +328,7 @@ export function registerTelemetry(route) {
 
   route('POST', '/api/projects/:id/commands', { auth: 'session' }, (ctx) => {
     const p = projectOf(ctx);
-    return queueCommand(p, String(ctx.body.channel || ''), ctx.body.value, 'owner', ctx.ip);
+    return queueCommand(p, String(ctx.body.channel || ''), ctx.body.value, 'owner', ctx.ip, null, ctx.body.pressed);
   });
 
   route('POST', '/api/projects/:id/nodes', { auth: 'sudo' }, (ctx) => {

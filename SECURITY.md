@@ -133,6 +133,8 @@ is exactly the kind of feature that had to change. Instead:
 - **Commands** are limited to the channel's min/max, expire after 30 seconds if not delivered,
   are superseded by newer commands for the same channel, and are acknowledged by the node. They
   are checked again on delivery: a lowered limit, or AI control switched off, cancels them.
+  A browser can also send when a button was pressed, in hub time. The 30 seconds then count from
+  the press, and one that arrives later is refused, so a slow network cannot act on it late.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
   and no commands are sent. Switching cancels waiting commands and clears the current values, and
   history shows only samples from the source in use.
