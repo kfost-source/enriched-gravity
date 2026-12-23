@@ -323,6 +323,8 @@ If you have used the hub before, stop it and add `--data data` to take a copy of
   stop is on in every project with outputs. A version from before schedules and limits has no emergency stop at all, so there it cannot stay on: "back" says so.
 - **If an update does not work**, everything goes on as before it. But an emergency stop that you pressed while it was tried stays on, and schedules and rules
   that were off by then stay off. If that cannot be read any more, the emergency stop is on in every project with outputs. The installer, its `status` and the log say so.
+  **Then look at the emergency stop of each project yourself**, also after going back. One that the hub could not save, for example because the disk was full, is not kept.
+  An "off" that you gave by hand to an output with a schedule or rule meanwhile is not kept either: there the schedule goes on.
 - **Room on the disk.** An update and going back need twice the size of the database, and 100 MB more. They do not begin without it.
 - **If an update is interrupted**, for example by a power cut, the computer finishes or undoes it when the hub starts again. `status` tells you which version runs.
 - For backups and restores on the command line, name the data folder: `EG_DATA_DIR=/var/lib/enriched-gravity`, with administrator rights.

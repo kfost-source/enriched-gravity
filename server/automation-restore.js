@@ -3,7 +3,7 @@
 // An emergency stop, running times and what real hardware is doing are facts of today, so they stay.
 import path from 'node:path';
 import { checkSaved } from './automation-format.js';
-import { endLater, hardwareView, newState, oweRest, resumeOwed, safeOf } from './limits.js';
+import { endLater, hardwareView, newState, oweOff, oweRest, resumeOwed, safeOf } from './limits.js';
 import { migrate } from './migrations.js';
 
 const hasTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'automation'").get();
@@ -55,7 +55,7 @@ export function keepAutomationSafe(current, next, file) {
     db = current();
     // Can it be read, and is everything there? A problem with `next` is another matter.
     const rows = new Set(db.prepare('SELECT * FROM automation').all().map((r) => r.project));
-    const projects = new Set(db.prepare("SELECT id FROM docs WHERE col = 'projects'").all().map((r) => r.id));
+    const projects = new Set(db.prepare("SELECT id, data FROM docs WHERE col = 'projects'").all().map((r) => r.id));
     for (const { project } of next.prepare('SELECT project FROM automation').all()) if (projects.has(project) && !rows.has(project)) throw new Error('settings are missing');
   } catch {
     close(db);
@@ -119,14 +119,15 @@ export function keepStops(current, next) {
       const was = row || { project: id, doc: EMPTY_DOC, state: JSON.stringify(newState()), enabled: null, off_reason: null, stop: 0, previewed: null, revision: 0 };
       const channels = parse(data)?.channels, hasOutputs = !Array.isArray(channels) || channels.some((c) => c?.kind === 'actuator');
       // Its settings were there before, and are gone although the project is not.
-      const unknown = !tried || (!!row && !now && tried.hasTable && tried.projects.has(id));
-      if (unknown && hasOutputs) known.unknown++;
-      const stop = was.stop || (unknown ? hasOutputs : now?.stop) ? 1 : 0;
+      const unknown = !tried || (!!row && !now && tried.hasTable && tried.projects.has(id)) || (!!now && !isReadable(now, tried.projects.get(id))); // the hub counts such a project as stopped, and saves no press then
+      if (unknown && hasOutputs && !now?.stop) known.unknown++;
+      const stop = was.stop || now?.stop || (unknown && hasOutputs) ? 1 : 0;
       // Going back switches schedules off by itself, so there that says nothing about what the owner wants.
       const off = stop || (!unknown && !tried.isOlder && !now?.enabled);
-      if (stop === was.stop && !(off && was.enabled)) return;
+      const state = unknown ? was.state : keepOffs(was, now, parse(data), parse(tried.projects.get(id)));
+      if (stop === was.stop && state === was.state && !(off && was.enabled)) return;
       const reason = !off || !was.enabled ? was.off_reason : unknown ? 'Nobody can tell what was stopped while another version was tried.' : 'It was off, or stopped, when the other version was given up.';
-      const { set_print: _, ...values } = { ...was, stop, enabled: off ? null : was.enabled, off_reason: reason, revision: Math.max(was.revision, now?.revision ?? 0) };
+      const { set_print: _, ...values } = { ...was, state, stop, enabled: off ? null : was.enabled, off_reason: reason, revision: Math.max(was.revision, now?.revision ?? 0) };
       save.run(values);
     });
   }
@@ -139,17 +140,68 @@ const CANNOT_TELL = 'The newer or tried database cannot be read properly, so nob
 export const DAMAGED = 'Part of the database is damaged, so an emergency stop may be lost. Look at your hardware, and press the emergency stop again where you need it. Then restore a backup.';
 export const isDamage = (e) => [11, 26].includes(e.errcode & 0xff); // SQLITE_CORRUPT, SQLITE_NOTADB
 const versionOf = (db) => db.prepare('PRAGMA user_version').get().user_version;
+/**
+ * What the owner switched off meanwhile, and no controller has confirmed, is still to be done. What was still to be
+ * done before, and has been confirmed or taken back since, is not. An older version may not know of this, or save it in
+ * another way: then all stays as it was.
+ * @param was, now the rows of the project before and after, `now` may be missing @param project, tried its two designs
+ * @returns the state for the project as it was before, as text
+ */
+function keepOffs(was, now, project, tried) {
+  const state = parse(was.state), then = parse(now?.state), doc = parse(was.doc), thenDoc = parse(now?.doc);
+  if (!state || !then || !doc || !thenDoc || !Array.isArray(project?.channels) || !Array.isArray(tried?.channels)) return was.state;
+  // The outputs of real hardware are parked while a project is in Simulation.
+  const live = (x, p) => (p.sim?.enabled ? x.parked : x.outs), isMap = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  const outs = live(state, project), seen = live(then, tried);
+  if (!isMap(outs) || !isMap(seen)) return was.state;
+  const output = (p, key) => p.channels.find((c) => c?.key === key && c.kind === 'actuator');
+  let news = false;
+  for (const [key, o] of Object.entries(seen)) {
+    const c = output(project, key), d = output(tried, key), before = outs[key];
+    let same = false;
+    try {
+      same = !!c && !!d && safeOf(doc, c) === safeOf(thenDoc, d); // "off" is the safe value, and it must mean the same in both
+    } catch {
+      /* settings in a form that is not known */
+    }
+    if (!same) continue;
+    // Without "once" it is not the owner's, but hardware that going back would have put to rest.
+    if (o?.owed === true && o.once === true && before?.owed !== true) oweOff({ outs }, key);
+    else if (o?.owed === false && before?.owed === true) Object.assign(before, { owed: false, once: false, ending: false });
+    else continue;
+    news = true;
+  }
+  return news ? JSON.stringify(state) : was.state;
+}
+function isReadable(row, project) {
+  try {
+    checkSaved(row, parse(project).channels);
+    return true;
+  } catch {
+    return false;
+  }
+}
 /** Null if it cannot be relied on. */
 function readTried(open, version) {
   let db;
   try {
     db = open();
-    const projects = new Set(db.prepare("SELECT id FROM docs WHERE col = 'projects'").all().map((r) => r.id)); // an empty file has no such table
+    const projects = new Map(db.prepare("SELECT id FROM docs WHERE col = 'projects'").all().map((r) => [r.id, null])); // an empty file has no such table
     // Only a version from before the table can be without it. Otherwise it is damaged, or has another form.
     const isOlder = versionOf(db) < version, has = hasTable(db);
     if (!has && !isOlder) return null;
     const list = has ? db.prepare('SELECT project, stop, enabled, revision FROM automation').all() : [];
     if (!list.every((r) => [0, 1].includes(r.stop) && Number.isSafeInteger(r.revision))) return null;
+    // One by one: what cannot be read says nothing about the other projects.
+    const more = (sql, id) => {
+      try {
+        return db.prepare(sql).get(id);
+      } catch {
+        return undefined;
+      }
+    };
+    for (const id of projects.keys()) projects.set(id, more("SELECT data FROM docs WHERE col = 'projects' AND id = ?", id)?.data);
+    for (const r of list) Object.assign(r, more('SELECT doc, state FROM automation WHERE project = ?', r.project));
     return { projects, isOlder, hasTable: has, rows: new Map(list.map((r) => [r.project, r])) };
   } catch {
     return null;
