@@ -9,7 +9,7 @@ async function live(t) {
   const { id } = await owner.project();
   await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
   const node = await NodeClient.add(hub, owner, id);
-  const command = (channel, value) => owner.call('POST', `/api/projects/${id}/commands`, { channel, value });
+  const command = (channel, value, source = 'live hardware') => owner.call('POST', `/api/projects/${id}/commands`, { channel, value, source });
   const values = async () => (await owner.call('GET', `/api/projects/${id}`)).data.project.values;
   return { hub, owner, id, node, command, values };
 }
@@ -127,7 +127,7 @@ test('in simulation, readings from hardware are ignored and it gets no commands'
   await owner.call('PATCH', `/api/projects/${id}`, { sim: true });
   const r = await node.sync({ values: { tank_level: 1 } });
   assert.deepEqual([r.data.mode, r.data.accepted, r.data.commands], ['simulation', 0, []]);
-  assert.equal((await command('valve_open', 80)).data.status, 'acked', 'the simulator took it');
+  assert.equal((await command('valve_open', 80, 'simulation')).data.status, 'acked', 'the simulator took it');
   assert.notEqual((await values()).tank_level.v, 1);
 });
 

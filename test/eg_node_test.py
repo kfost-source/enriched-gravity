@@ -10,6 +10,8 @@ import os
 import signal
 import subprocess
 import sys
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -21,6 +23,10 @@ T0 = 1_800_000_000_000
 ENV = {"EG_URL": "http://localhost:1", "EG_NODE_ID": "n_test", "EG_NODE_KEY": "simulated-key"}
 
 
+UNLIMITED = {"pump": {"maxOnSec": None}, "valve": {"maxOnSec": None}}
+real_clock, real_sleep = time.monotonic, time.sleep
+
+
 def command(cid, value=1, channel="pump", age=0):
     return {"id": cid, "channel": channel, "value": value, "issued": T0 - age}
 
@@ -29,7 +35,8 @@ class Rig:
     """A simulated pump, simulated sensors and a scripted hub. Each entry of `hub` is the
     list of commands one sync returns, or an exception that sync raises."""
 
-    def __init__(self, hub=(), read=None, apply=None, safe=None, argv=(), cycles=None):
+    def __init__(self, hub=(), read=None, apply=None, safe=None, argv=(), cycles=None,
+                 limits=UNLIMITED, hang=2):
         self.hub, self.argv = list(hub), list(argv)
         self.cycles = cycles or max(1, len(self.hub))
         self.pump = 1          # as if left running by an earlier crash
@@ -38,6 +45,19 @@ class Rig:
         self._read = read or (lambda rig: {"pump": rig.pump})
         self._apply, self._safe = apply, safe
         self.sleeps = 0
+        self.limits, self.hang = limits, hang
+        self.simulated = ()    # the syncs, counted from 1, that find the project in Simulation
+        self.skipped = 0       # seconds slept through at once
+        self.pump_log = []     # (time, value) of every change that reached the pump
+
+    def clock(self):
+        return real_clock() + self.skipped
+
+    def note(self):
+        self.pump_log.append((round(self.clock() - self.started), self.pump))
+
+    def turned_on(self):
+        return [(channel, value) for channel, value in self.applied if value]
 
     def read(self):
         return self._read(self)
@@ -47,6 +67,7 @@ class Rig:
         if self._apply:
             self._apply(self, channel, value)
         self.pump = value
+        self.note()
         self.applied.append((channel, value))
 
     def safe(self):
@@ -55,6 +76,7 @@ class Rig:
         if self._safe:
             self._safe(self)
         self.pump = 0
+        self.note()
 
     def sync(self, _node, values, acks=(), describe=False, _retry=True):
         self.values.append(dict(values))
@@ -63,24 +85,32 @@ class Rig:
         step = self.hub[len(self.values) - 1] if len(self.values) <= len(self.hub) else []
         if isinstance(step, BaseException):
             raise step
-        return {"serverTime": T0, "mode": "live", "commands": step}
+        mode = "simulation" if len(self.values) in self.simulated else "live"
+        return {"serverTime": T0, "mode": mode, "commands": step}
 
-    def sleep(self, _seconds):
-        self.sleeps += 1
-        if self.sleeps >= self.cycles:
+    def sleep(self, seconds):
+        real_sleep(0.0005 if seconds < 0.1 else 0)  # the helper threads must get their turn
+        self.skipped += seconds
+        if len(self.values) >= self.cycles:
             raise KeyboardInterrupt
+        self.sleeps += 1
 
     def run(self):
         out = io.StringIO()
         names = [n for n in ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, n)]
         before = {n: signal.getsignal(getattr(signal, n)) for n in names}
         rig = self
+        self.started = self.clock()
         try:
             with mock.patch.object(eg_node, "read_sensors", self.read), \
                  mock.patch.object(eg_node, "apply_command", self.apply), \
                  mock.patch.object(eg_node, "fail_safe", self.safe), \
                  mock.patch.object(eg_node.Node, "sync", lambda node, *a, **k: rig.sync(node, *a, **k)), \
                  mock.patch.object(eg_node.time, "sleep", self.sleep), \
+                 mock.patch.object(eg_node.time, "monotonic", self.clock), \
+                 mock.patch.object(eg_node, "LIMITS", self.limits), \
+                 mock.patch.object(eg_node.os, "_exit", lambda code: None), \
+                 mock.patch.multiple(eg_node, HANG_SECONDS=self.hang, RETRY_SECONDS=0.1, GRACE_SECONDS=self.hang / 5, SWITCH_OFF_SECONDS=self.hang / 2), \
                  mock.patch.object(sys, "argv", ["eg_node.py", *self.argv]), \
                  mock.patch.dict(os.environ, ENV), \
                  contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
@@ -125,12 +155,14 @@ class SensorFailures(unittest.TestCase):
         rig = Rig(hub=[[]], read=lambda rig: {"level": 1, "door": True, **bad}).run()
         self.assertEqual(rig.values, [{"level": 1, "door": True}])
 
-    def test_a_lasting_fault_acts_and_logs_once_and_later_commands_still_work(self):
-        read = lambda rig: {"level": boom}  # noqa: E731
-        rig = Rig(hub=[[], [], [command("c1")], []], read=read).run()
-        self.assertEqual(rig.log.count("simulated I/O error"), 1)
-        self.assertEqual(rig.applied, [("pump", 1)])
-        self.assertEqual(rig.acks[3], ["c1"])
+    def test_while_a_sensor_stays_broken_outputs_only_accept_their_safe_value(self):
+        read = lambda rig: {"level": boom if len(rig.values) < 4 else 50}  # noqa: E731
+        batch = lambda n: [command(f"on{n}"), command(f"off{n}", 0)]  # noqa: E731
+        rig = Rig(hub=[[], [], batch(1), [], [command("on2")], []], read=read).run()
+        self.assertEqual(rig.log.count("simulated I/O error"), 1, "logged once")
+        self.assertEqual(rig.safe_calls, 3, "start, fault, stop")
+        self.assertEqual(rig.applied, [("pump", 0), ("pump", 1)])
+        self.assertEqual((rig.acks[3], rig.acks[5]), (["off1"], ["on2"]), "works again with the sensor")
 
     def test_a_command_arriving_with_a_new_fault_does_not_undo_the_safe_state(self):
         rig = Rig(hub=[[command("c1")], []], read=lambda rig: {"level": boom}).run()
@@ -204,7 +236,7 @@ class FailSafeItself(unittest.TestCase):
                 raise OSError("simulated stuck relay")
 
         rig = Rig(hub=[[command("c1")], [command("c2")], []], safe=stuck).run()
-        self.assertEqual(rig.applied, [("pump", 1)])
+        self.assertEqual(rig.turned_on(), [("pump", 1)])
         self.assertEqual(rig.acks, [[], [], ["c2"]])
         self.assertIn("simulated stuck relay", rig.log)
 
@@ -343,9 +375,603 @@ class Stopping(unittest.TestCase):
 
     def test_exit_from_sensor_code_still_leaves_outputs_safe(self):
         rig = Rig(hub=[[]], read=lambda rig: sys.exit(3))
-        with self.assertRaises(SystemExit):
+        self.assertEqual((rig.run().code, rig.pump), (3, 0))
+
+
+PUMP = {"pump": {"maxOnSec": 100, "restSec": 50}}
+REST = 25  # cycles of 2 s until the break that follows every start is over
+
+
+class RunTime(unittest.TestCase):
+    def runs(self, rig):
+        """(from, to) of each time the pump ran."""
+        out, on = [], None
+        for t, value in rig.pump_log:
+            if value and on is None:
+                on = t
+            elif not value and on is not None:
+                out.append((on, t))
+                on = None
+        return out
+
+    def test_the_run_ends_by_itself_even_when_on_is_sent_again_and_again(self):
+        rig = Rig(hub=[[command(f"c{n}")] for n in range(140)], limits=PUMP).run()
+        first, second = self.runs(rig)[:2]
+        self.assertAlmostEqual(first[1] - first[0], 100, delta=2)
+        self.assertAlmostEqual(second[0] - first[1], 50, delta=4, msg="after its break")
+
+    def test_the_run_ends_while_the_hub_is_down(self):
+        down = eg_node.NodeError("cannot reach the hub")
+        rig = Rig(hub=[[]] * REST + [[command("c1")]] + [down] * 4, argv=["--interval", "60"], limits=PUMP).run()
+        start, end = self.runs(rig)[0]
+        self.assertAlmostEqual(end - start, 100, delta=2)
+        self.assertIn("longest run time", rig.log)
+
+    def test_the_run_ends_while_the_hub_keeps_us_waiting(self):
+        rig = Rig(hub=[[]] * REST + [[command("c1")], []], limits={"pump": {"maxOnSec": 3, "restSec": 50}})
+        real = rig.sync
+
+        def slow(*args, **kwargs):
+            if rig.applied:
+                for _ in range(100):  # until the pump is off, or 5 s
+                    if not rig.pump:
+                        break
+                    threading.Event().wait(0.05)
+                rig.off_during_sync = not rig.pump
+            return real(*args, **kwargs)
+
+        rig.sync = slow
+        rig.run()
+        self.assertTrue(rig.off_during_sync)
+
+    def test_short_breaks_do_not_get_around_the_limit(self):
+        hub = [[]] * REST + [[command(f"c{n}", 0 if n % 20 == 19 else 1)] for n in range(70)]
+        rig = Rig(hub=hub, limits=PUMP).run()
+        on = [end - start for start, end in self.runs(rig)]
+        self.assertGreater(len(on), 2)
+        self.assertLessEqual(sum(on[:3]), 102)
+        self.assertIn("run time is used up", rig.log)
+
+    def test_a_restart_does_not_give_new_run_time(self):
+        rig = Rig(hub=[[command("c1")]] * 3, limits=PUMP).run()
+        self.assertEqual(rig.applied, [])
+
+    def test_off_is_always_allowed(self):
+        rig = Rig(hub=[[command("c1", 0)], []], limits=PUMP).run()
+        self.assertEqual(rig.acks[1], ["c1"])
+
+    def test_only_the_output_whose_time_is_up_is_switched(self):
+        limits = {**PUMP, "valve": {"maxOnSec": None}}
+        hub = [[]] * REST + [[command("c1"), command("c2", channel="valve")]] + [[]] * 55
+        rig = Rig(hub=hub, limits=limits).run()
+        self.assertEqual(rig.applied, [("pump", 1), ("valve", 1), ("pump", 0)])
+        self.assertEqual(rig.safe_calls, 2, "start and stop")
+
+    def test_an_output_that_does_not_switch_off_brings_everything_to_the_safe_state(self):
+        def stuck(_rig, _channel, value):
+            if value == 0:
+                raise OSError("simulated stuck relay")
+
+        rig = Rig(hub=[[]] * REST + [[command("c1")]] + [[]] * 55, apply=stuck, limits=PUMP).run()
+        self.assertEqual((rig.safe_calls, len(self.runs(rig))), (3, 1))
+        self.assertAlmostEqual(self.runs(rig)[0][1] - self.runs(rig)[0][0], 100, delta=2)
+
+    def test_a_refused_start_does_not_restart_the_break(self):
+        def refuse(rig, _channel, _value):
+            if len(rig.values) < REST + 3:
+                raise eg_node.CommandRefused("not yet")
+
+        rig = Rig(hub=[[command("c")]] * (REST + 6), apply=refuse, limits=PUMP).run()
+        self.assertEqual(rig.applied[:1], [("pump", 1)])
+
+    def test_another_safe_value(self):
+        limits = {"pump": {"safe": 1, "maxOnSec": 100, "restSec": 50}}  # may be off for 100 s at most
+        rig = Rig(hub=[[]] * REST + [[command("c1", 0)]] + [[]] * 55, limits=limits).run()
+        self.assertEqual(rig.applied, [("pump", 0), ("pump", 1)])
+
+    def test_minimum_off_time(self):
+        limits = {"pump": {"maxOnSec": None, "minOffSec": 20}}
+        rig = Rig(hub=[[command("c", n % 2)] for n in range(40)], limits=limits).run()
+        runs = self.runs(rig)
+        self.assertGreater(len(runs), 1)
+        for (_, end), (start, _) in zip(runs, runs[1:]):
+            self.assertGreaterEqual(start - end, 19)
+
+
+class OwnLimits(unittest.TestCase):
+    def test_what_the_controller_refuses_by_itself(self):
+        limits = {"pump": {"min": 0, "max": 50, "maxOnSec": None}, "valve": {"max": 9}}
+        bad = [command("a", 51), command("b", -1), command("c", float("nan")), command("d", "1"), command("e", 10 ** 400),
+               command("f", 1, "valve"), command("g", 1, "heater")]
+        rig = Rig(hub=[bad + [command("ok", 50), command("off", 0, "valve")], []], limits=limits).run()
+        self.assertEqual(rig.applied, [("pump", 50), ("valve", 0)])
+        self.assertEqual(rig.acks[1], ["ok", "off"])
+        self.assertIn("LIMITS does not say how long", rig.log)
+
+    def test_a_mistyped_limit_stops_the_program_with_outputs_safe(self):
+        for bad in ({"maxOnSecs": 5}, {"maxOnSec": 0}, {"maxOnSec": "60"}, {"maxOnSec": True}, {"maxOnSec": 1.5}, {"min": 5},
+                    {"safe": 3, "max": 2}, {"restSec": 9}, {"maxOnSec": 9, "restSec": 5, "minOffSec": 6}, {"max": float("nan")}):
+            with self.subTest(bad):
+                rig = Rig(limits={"pump": bad})
+                with self.assertRaises(SystemExit) as stopped:
+                    rig.run()
+                self.assertIn("LIMITS for pump", str(stopped.exception))
+                self.assertEqual((rig.pump, rig.values), (0, []))
+
+
+class Hanging(unittest.TestCase):
+    """Calls that do not come back. `free` lets them go in the end."""
+
+    def setUp(self):
+        self.free = threading.Event()
+        self.addCleanup(self.free.set)
+
+    def test_a_hung_sensor_is_a_fault_and_does_not_stop_the_others(self):
+        calls = []
+
+        def hang():
+            calls.append(1)
+            self.free.wait(20)
+            return 1
+
+        rig = Rig(hub=[[command("c1")], [command("c2")], []], read=lambda rig: {"temp": hang, "ph": lambda: 6.1}, hang=0.3).run()
+        self.assertEqual(rig.values, [{"ph": 6.1}] * 3)
+        self.assertEqual(len(calls), 1, "not called again while it hangs")
+        self.assertEqual((rig.applied, rig.pump, rig.code), ([], 0, 0))
+        self.assertIn("sensor fault: temp: Hung", rig.log)
+
+    def test_a_hung_sensor_that_comes_back_is_used_again(self):
+        def hang():
+            self.free.wait(20)
+            return 1
+
+        def read(rig):
+            if len(rig.values) == 2:
+                self.free.set()
+            return {"temp": hang}
+
+        rig = Rig(hub=[[]] * 5, read=read, hang=0.3).run()
+        self.assertEqual((rig.values[0], rig.values[-1]), ({}, {"temp": 1}))
+
+    def test_a_run_ends_while_a_sensor_hangs(self):
+        def hang():
+            self.free.wait(20)
+
+        rig = Rig(hub=[[]] * REST + [[command("c1")], []], read=lambda rig: {"t": hang if rig.applied else 1}, hang=5,
+                  limits={"pump": {"maxOnSec": 3, "restSec": 50}}).run()
+        self.assertEqual(rig.applied[1], ("pump", 0), "switched off on time, before the sensor counts as hung")
+
+    def test_a_hung_command_goes_safe_and_is_undone_if_it_comes_through_late(self):
+        def hang(rig, _channel, _value):
+            self.free.wait(20)
+
+        def read(rig):
+            if len(rig.values) == 3:
+                self.free.set()
+                threading.Event().wait(0.1)
+            return {"pump": rig.pump}
+
+        rig = Rig(hub=[[command("c1")], [command("c2")], [], [], []], apply=hang, read=read, hang=0.3).run()
+        self.assertEqual(rig.turned_on(), [("pump", 1)], "c1 came through late, c2 was never tried")
+        self.assertEqual((rig.values[-1], rig.acks), ({"pump": 0}, [[]] * 5))
+        self.assertIn("came through after all", rig.log)
+
+    def test_stopping_waits_for_a_command_and_undoes_it(self):
+        def slow(_rig, _channel, _value):
+            signal.raise_signal(signal.SIGINT)
+            threading.Event().wait(0.8)  # longer than the grace
+
+        rig = Rig(hub=[[command("c1")]], apply=slow, hang=2).run()
+        self.assertEqual((rig.turned_on(), rig.pump, rig.code), ([("pump", 1)], 0, 0))
+
+    def test_exit_code_reports_a_command_that_still_hangs(self):
+        rig = Rig(hub=[[command("c1")]], apply=lambda *_: self.free.wait(20), hang=0.3).run()
+        self.assertEqual(rig.code, 1)
+        self.assertIn("MAY STILL BE ON", rig.log)
+
+    def test_a_hung_fail_safe_does_not_stop_the_program_or_let_commands_through(self):
+        rig = Rig(hub=[[command("c1")], [command("c2")]], safe=lambda _rig: self.free.wait(20), hang=0.2).run()
+        self.assertEqual((len(rig.values), rig.turned_on(), rig.safe_calls, rig.code), (2, [], 1, 1))
+
+    def test_a_hub_that_never_answers_counts_as_unreachable(self):
+        rig = Rig(hub=[[]] * 3)
+        rig.sync = lambda *a, **k: rig.values.append({}) or self.free.wait(20)
+        with mock.patch.object(eg_node, "SYNC_SECONDS", 0.2):
+            real, sleeps = rig.sleep, []
+
+            def sleep(seconds):
+                sleeps.append(seconds)
+                rig.skipped += seconds
+                if len(sleeps) > 90:
+                    raise KeyboardInterrupt
+
+            rig.sleep = sleep
             rig.run()
-        self.assertEqual(rig.pump, 0)
+        self.assertLessEqual(len(rig.values), 6, "calls do not pile up")
+        self.assertIn("the hub is unreachable", rig.log)
+
+
+class WhenSwitchingOffGoesWrong(unittest.TestCase):
+    """More than one thing fails at once. `on` holds what each simulated output is set to."""
+
+    def setUp(self):
+        self.free = threading.Event()
+        self.addCleanup(self.free.set)
+        self.on = {}
+
+    def rig(self, dead=(), **more):
+        """Setting a `dead` output to 0 hangs or raises an error."""
+        def apply(_rig, channel, value):
+            if value == 0 and channel in dead:
+                dead[channel]()
+            self.on[channel] = value
+
+        return Rig(apply=apply, **more)
+
+    def hang(self, *_):
+        self.free.wait(20)
+
+    def both(self, a, b):
+        return {"pump": {"maxOnSec": a, "restSec": 50}, "valve": {"maxOnSec": b, "restSec": 50}}
+
+    def test_one_output_and_fail_safe_hang_and_the_other_output_still_stops_on_time(self):
+        seen = []
+        rig = self.rig(dead={"pump": self.hang}, limits=self.both(4, 6), hang=1.5, cycles=REST + 9,
+                       safe=lambda rig: self.on and self.hang(), read=lambda rig: seen.append((rig.clock(), dict(self.on))) or {},
+                       hub=[[]] * REST + [[command("c1"), command("c2", channel="valve")]]).run()
+        start = next(t for t, on in seen if on.get("valve"))
+        end = next(t for t, on in seen if on.get("valve") == 0)
+        self.assertLess(end - start, 11)
+        self.assertEqual(self.on, {"pump": 1, "valve": 0}, "only the dead one is left")
+        self.assertEqual(rig.code, 1)
+
+    def test_when_fail_safe_fails_every_output_is_tried_by_itself(self):
+        for how in (boom, self.hang):
+            with self.subTest(how):
+                self.on.clear()
+                rig = self.rig(hub=[[command("c1"), command("c2", channel="valve")]], safe=lambda rig: self.on and how(), hang=0.4,
+                               dead={"valve": boom}).run()
+                self.assertEqual((self.on, rig.code), ({"pump": 0, "valve": 1}, 1))
+                self.assertIn("could not switch valve", rig.log)
+                self.assertIn("MAY STILL BE ON", rig.log)
+
+    def test_off_goes_through_while_fail_safe_does_not_work(self):
+        rig = self.rig(hub=[[command("on"), command("off", 0)], []], safe=boom, hang=0.4).run()
+        self.assertEqual((rig.turned_on(), rig.acks[1]), ([], ["off"]))
+
+    def test_off_is_not_lost_when_another_limit_steps_in_during_the_same_sync(self):
+        rig = self.rig(limits=self.both(3, 90), cycles=REST + 3,
+                       hub=[[]] * REST + [[command("c1"), command("c2", channel="valve")], [command("off", 0, "valve")], []])
+        real = rig.sync
+
+        def slow(*args, **kwargs):
+            if len(rig.values) == REST + 1:
+                for _ in range(100):  # until the limit has stepped in
+                    if self.on.get("pump") == 0:
+                        break
+                    threading.Event().wait(0.05)
+            return real(*args, **kwargs)
+
+        rig.sync = slow
+        rig.run()
+        self.assertIn(("valve", 0), rig.applied)
+        self.assertEqual(rig.acks[REST + 2], ["off"])
+
+    def test_a_failed_switch_off_is_tried_again_between_two_syncs(self):
+        fails = []
+
+        def safe(rig):
+            if rig.applied and len(fails) < 2:
+                fails.append(1)
+                boom()
+
+        seen = []
+        rig = self.rig(limits=PUMP, hub=[[]] * 3 + [[command("c1")]], cycles=5, argv=["--interval", "400"], safe=safe,
+                       dead={"pump": lambda: seen.append(rig.clock()) or boom()})
+        rig.run()
+        off = [t for t, v in rig.pump_log if not v and v is not True and t > 1200]
+        self.assertAlmostEqual(off[0] - 1200, 101, delta=4)
+
+    def test_the_safe_state_does_not_wait_for_every_hung_sensor(self):
+        when = []
+        sensors = {name: self.hang for name in "abcd"}
+        rig = self.rig(hub=[[]], read=lambda rig: when.append(rig.clock()) or sensors, hang=0.6, safe=lambda rig: when.append(rig.clock()))
+        rig.run()
+        self.assertLess(when[2] - when[1], 1.1, "one hung call, not four")
+
+    def test_a_log_nobody_reads_does_not_hold_up_a_limit(self):
+        free = self.free
+
+        class Stuck(io.StringIO):
+            def write(self, text):
+                free.wait(20)
+
+        rig = Rig(hub=[[]] * REST + [[command("c1")]] + [[]] * 55, limits=PUMP)
+        logger = eg_node.Logger()
+        with mock.patch.object(eg_node, "LOGGER", logger), mock.patch.object(contextlib, "redirect_stderr", lambda _out: contextlib.redirect_stdout(Stuck())):
+            logger.write("stuck", "stdout")
+            real, logger.write = logger.write, lambda message, stream: real(message, "stdout" if stream else None)
+            rig.run()
+        self.assertEqual(rig.applied, [("pump", 1), ("pump", 0)])
+
+    def test_a_command_grows_old_while_a_slow_reply_is_on_its_way(self):
+        rig = Rig(hub=[[command("on", age=29_000), command("off", 0, age=29_000)], []])
+        real = rig.sync
+
+        def slow(*args, **kwargs):
+            rig.skipped += 5
+            return real(*args, **kwargs)
+
+        rig.sync = slow
+        rig.run()
+        self.assertEqual((rig.applied, rig.acks[1]), ([("pump", 0)], ["off"]))
+
+    def test_an_on_that_lands_late_is_switched_off_by_itself_while_fail_safe_hangs(self):
+        """Once while the program runs on, once while it is stopping."""
+        for cycles in (3, 1):
+            with self.subTest(cycles=cycles):
+                self.on.clear()
+                landed, tries = [], []
+
+                def apply(_rig, channel, value):
+                    if value:
+                        self.free.wait(0.7)
+                        landed.append(1)
+                    self.on[channel] = value
+
+                def safe(_rig):
+                    tries.append(1)
+                    if landed:
+                        self.hang()
+
+                rig = Rig(hub=[[command("c1")]], cycles=cycles, apply=apply, safe=safe, hang=0.5).run()
+                self.assertEqual((landed, self.on["pump"], rig.code), ([1], 0, 1))
+
+    def test_an_on_that_lands_when_patience_runs_out_is_still_undone(self):
+        clock, land = [0.0], threading.Event()
+        controller = eg_node.Controller(None, dict, lambda c, v: (v and land.wait(20), self.on.update({c: v})), lambda: None, limits=UNLIMITED)
+        job = eg_node.Job(controller.apply, "pump", 1)
+        job.channel = "pump"
+        controller.commands.append(job)
+        controller.hardware.submit(job)
+        controller.retire(job)
+
+        def breathe(end, event, until, real=controller.breathe):
+            real(end, event, until)
+            if controller.is_safe and controller.commands and not land.is_set():
+                clock[0] = 1000  # patience is over, and only now it lands
+                land.set()
+                job.done.wait(5)
+
+        controller.breathe = breathe
+        with mock.patch.object(eg_node.time, "monotonic", lambda: real_clock() + clock[0]), mock.patch.object(eg_node, "log", lambda *_: None):
+            self.assertTrue(controller.finish())
+        self.assertEqual(self.on, {"pump": 0})
+
+    def test_a_failed_switch_off_is_repeated_while_fail_safe_hangs(self):
+        tries = []
+
+        def glitch():
+            tries.append(1)
+            if len(tries) < 4:
+                boom()
+
+        rig = self.rig(limits=PUMP, hub=[[]] * REST + [[command("c1")]], cycles=REST + 60, hang=0.3, dead={"pump": glitch}, safe=lambda rig: self.on and self.hang())
+        rig.run()
+        self.assertEqual((self.on, rig.code), ({"pump": 0}, 1))
+
+    def test_exit_in_fail_safe_is_a_failure_like_any_other(self):
+        rig = self.rig(hub=[[command("c1")]], safe=lambda rig: self.on and sys.exit()).run()
+        self.assertEqual((self.on["pump"], rig.code), (0, 1))
+        self.assertIn("MAY STILL BE ON", rig.log)
+
+    def test_a_switch_off_that_hung_is_tried_again_while_fail_safe_does_not_work(self):
+        calls = []
+
+        def apply(channel, value):
+            if channel == "pump":
+                calls.append(1)
+                if len(calls) < 3:
+                    self.hang()
+            self.on[channel] = value
+
+        controller = self.controller(apply, boom)
+        with mock.patch.multiple(eg_node, SWITCH_OFF_SECONDS=0.1, GRACE_SECONDS=0.02, RETRY_SECONDS=0.05):
+            controller.want_safe("test")
+            until = real_clock() + 5
+            while self.on.get("pump") != 0 and real_clock() < until:
+                controller.breathe()
+        self.assertEqual(self.on.get("pump"), 0)
+
+    def test_run_time_and_break_when_an_on_lands_after_the_limit(self):
+        """What may have been on all along counts as run time, and the break begins when it is off."""
+        controller = self.controller(lambda *_: None, self.hang)  # only the output's own "off" works
+        output = controller.outputs["pump"] = eg_node.Output({"maxOnSec": 100, "restSec": 50}, time.monotonic() - 60)
+        output.used = 0
+        job = eg_node.Job(controller.apply, "pump", 1)
+        job.channel = "pump"
+        controller.commands.append(job)
+        controller.hardware.submit(job)
+        job.done.wait(5)
+        while controller.commands or controller.offs:
+            controller.breathe()
+        self.assertGreaterEqual(output.used, 60)
+        self.assertLess(time.monotonic() - output.off_since, 5)
+
+    def test_a_slow_second_try_gets_its_full_time(self):
+        calls = []
+
+        def safe():
+            calls.append(1)
+            if len(calls) == 1:
+                boom()
+            self.free.wait(0.4)
+
+        controller = self.controller(lambda *_: None, safe)
+        with mock.patch.object(eg_node, "RETRY_SECONDS", 0.05):
+            self.assertTrue(controller.finish())
+        self.assertEqual(controller.failures, 0)
+        self.assertEqual(len(calls), 2)
+
+    def test_three_tries_on_the_way_out(self):
+        fails = [1, 1]
+        rig = self.rig(hub=[[command("c1")]], safe=lambda rig: self.on and fails and (fails.pop(), boom())).run()
+        self.assertEqual((fails, rig.code), ([], 0))
+
+    def test_a_late_fail_safe_does_not_count_as_the_safe_state(self):
+        """It may have done its work before whatever came next, so it runs once more."""
+        calls = []
+
+        def safe(_rig):
+            calls.append(1)
+            if len(calls) == 1:
+                self.free.wait(0.6)
+
+        rig = Rig(hub=[[command("c1")]] * 15, safe=safe, hang=0.4, cycles=15)
+        seen, real = [], rig.apply
+        rig.apply = lambda channel, value: (seen.append((value, len(calls))), real(channel, value))
+        rig.sleep = lambda seconds, real=rig.sleep: (real_sleep(0.02), real(seconds))
+        rig.run()
+        self.assertTrue(all(n >= 2 for value, n in seen if value), seen)
+        self.assertTrue(any(value for value, _n in seen), "commands work again")
+
+    def controller(self, apply, safe):
+        """One that is driven step by step."""
+        quiet = mock.patch.object(eg_node, "log", lambda *_: None)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        controller = eg_node.Controller(None, dict, apply, safe, limits=UNLIMITED)
+        controller.synced = time.monotonic()
+        return controller
+
+    def test_fail_safe_runs_again_if_asked_again_while_it_runs(self):
+        past, go_on, calls = threading.Event(), threading.Event(), []
+
+        def safe():
+            self.on["pump"] = 0
+            calls.append(1)
+            past.set()
+            go_on.wait(5)
+
+        controller = self.controller(None, safe)
+        controller.want_safe("first")
+        controller.enforce()
+        past.wait(5)
+        self.on["pump"] = 1  # behind its back
+        controller.want_safe("second")
+        go_on.set()
+        self.assertTrue(controller.settle())
+        self.assertEqual((self.on, len(calls)), ({"pump": 0}, 2))
+
+    def test_an_intervention_during_a_batch_or_since_the_sync_stops_every_on(self):
+        def apply(channel, value):
+            self.on[channel] = value
+            if channel == "valve" and value == 0:
+                controller.interventions += 1  # as when a limit steps in meanwhile
+
+        controller = self.controller(apply, lambda: None)
+        batch = {"serverTime": T0, "commands": [command("a"), command("b", 0, "valve"), command("c", channel="valve")]}
+        controller.apply_all(batch, controller.interventions)
+        self.assertEqual((self.on, controller.acks), ({"pump": 1, "valve": 0}, ["a", "b"]))
+        self.on.clear()
+        controller.apply_all({"serverTime": T0, "commands": [command("d"), command("e", 0, "valve")]}, controller.interventions - 1)
+        self.assertEqual(self.on, {"valve": 0})
+
+    def test_an_on_from_before_a_limit_stepped_in_during_the_pause_is_not_carried_out(self):
+        rig = Rig(hub=[[]] * REST + [[command("a", channel="pump")], [command("b", channel="valve")], [command("c", channel="valve")], []],
+                  limits={"pump": {"maxOnSec": 1, "restSec": 50}, "valve": {"maxOnSec": None}}).run()
+        self.assertEqual(rig.applied, [("pump", 1), ("pump", 0), ("valve", 1)])
+        self.assertEqual(rig.acks[-1], ["c"], "the next one works")
+
+    def test_the_break_begins_when_the_output_is_really_off(self):
+        """Switching off keeps failing for more than 50 s after the limit. The break of 50 s must not be over by then."""
+        rig = self.rig(limits=PUMP, hub=[[]] * REST + [[command("c1")]] + [[command(f"r{i}")] for i in range(130)], hang=0.3,
+                       safe=lambda rig: self.on and rig.clock() - rig.started < 215 and boom(),
+                       dead={"pump": lambda: rig.clock() - rig.started < 215 and boom()})
+        rig.run()
+        offs = [t for t, v in rig.pump_log if not v and t > 60]
+        ons = [t for t, v in rig.pump_log if v and t > offs[0]]
+        self.assertGreaterEqual(offs[0], 214)
+        self.assertGreaterEqual(ons[0] - offs[0], 49)
+        self.assertLess(ons[0] - offs[0], 60)
+
+    def test_an_on_overtaken_by_an_intervention_is_undone(self):
+        def apply(channel, value):
+            self.on[channel] = value
+            if value:
+                controller.interventions += 1
+
+        controller = self.controller(apply, lambda: None)
+        self.assertFalse(controller.carry_out("pump", 1))
+        self.assertEqual((self.on, controller.is_safe), ({"pump": 0}, True))
+
+    def test_on_is_refused_while_the_switch_off_still_hangs(self):
+        controller = self.controller(lambda channel, value: value == 0 and self.hang(), lambda: None)
+        with mock.patch.object(eg_node, "SWITCH_OFF_SECONDS", 0.05):
+            controller.switch_off("pump", 0, "test")
+            self.assertTrue(controller.settle())
+        with self.assertRaises(eg_node.CommandRefused):
+            controller.check_command("pump", 1)
+        controller.check_command("valve", 1)
+
+    def test_a_switch_off_gives_a_call_that_is_going_on_a_moment_to_finish(self):
+        busy, most = [], []
+
+        def apply(channel, value):
+            busy.append(1)
+            most.append(len(busy))
+            self.free.wait(0.15)
+            busy.pop()
+            self.on[channel] = value
+
+        controller = self.controller(apply, lambda: None)
+        for channel in ("pump", "valve"):
+            controller.switch_off(channel, 0, "test")
+        controller.settle()
+        self.assertEqual((self.on, max(most)), ({"pump": 0, "valve": 0}, 1), "never two at once")
+
+    def test_a_blocked_log_neither_grows_nor_waits_nor_keeps_the_program_from_ending(self):
+        free = self.free
+
+        class Stuck(io.StringIO):
+            def write(self, text):
+                free.wait(20)
+
+        logger, began = eg_node.Logger(), real_clock()
+        with contextlib.redirect_stderr(Stuck()):
+            for _ in range(3000):
+                logger.write("x", "stderr")
+            self.assertLessEqual(logger.lines.qsize(), 1000)
+            self.assertFalse(logger.flush(0.1))
+        self.assertLess(real_clock() - began, 5)
+        code = ("import sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, sys.argv.pop())\nimport eg_node\n"
+                "eg_node.fail_safe = lambda: None\neg_node.read_sensors = lambda: {}\n"
+                "eg_node.Node.sync = lambda *a, **k: {'serverTime': 0, 'commands': []}\n"
+                "for _ in range(300): eg_node.log('x' * 5000)\n"
+                "sys.exit(eg_node.main())\n")
+        folder = os.path.dirname(os.path.abspath(eg_node.__file__))
+        child = subprocess.Popen([sys.executable, "-c", code, "--once", folder], env={**os.environ, **ENV}, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        try:
+            self.assertEqual(child.wait(20), 0)
+        finally:
+            child.kill()
+            child.stderr.close()
+
+    def test_outputs_go_off_when_the_project_is_switched_to_simulation(self):
+        """The hub cannot switch them off any more."""
+        rig = Rig(hub=[[command("c1")], [], [], [], [command("c2")], []])
+        rig.simulated = (3, 4)
+        rig.run()
+        self.assertEqual([v["pump"] for v in rig.values], [0, 1, 1, 0, 0, 1])
+        self.assertEqual(rig.safe_calls, 3, "at the start, once at the switch, at the end")
+
+    def test_a_stop_signal_at_any_moment_leaves_outputs_safe(self):
+        """The signal only sets a flag: it must never leave a lock behind or raise an error by itself."""
+        controller = eg_node.Controller(None, dict, boom, lambda: None)
+        self.assertIsNone(controller.stop(signal.SIGINT))
+        self.assertTrue(controller.stopping)
+        with self.assertRaises(eg_node.Stop):
+            controller.breathe()
 
 
 class DemoMode(unittest.TestCase):

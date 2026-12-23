@@ -14,7 +14,7 @@ example through the repository's private security advisory form), not in a publi
 | Threat | Main defences |
 |---|---|
 | Someone on the internet finds the hub | Nothing useful without signing in; no sign-up; setup closes after the first owner; rate limits; `noindex`. |
-| Stolen or guessed password | Authenticator code required on every sign-in; scrypt password hashing; sign-in rate limits. |
+| Stolen or guessed password | Authenticator code required on every sign-in; scrypt password hashing; sign-in rate limits, with a separate allowance for each trusted browser so that strangers cannot use up yours (behind a proxy, set `EG_TRUST_PROXY=1`, or everybody counts as one address). |
 | Stolen password **and** authenticator code | Trusted-device list: a new browser stays locked out until approved from a device already trusted. |
 | Malicious web page in another tab (CSRF, clickjacking, DNS rebinding) | `SameSite=Strict` cookies, Origin and `Sec-Fetch-Site` checks, a CSRF token header, `Host` allow-list, framing forbidden. |
 | Script injection (XSS), including through AI-written designs | Strict Content-Security-Policy with Trusted Types, no `innerHTML` anywhere, designs are data validated against an allow-list. |
@@ -103,8 +103,12 @@ Strict-Transport-Security: max-age=63072000; includeSubDomains      (over HTTPS)
 - Static files are served from an exact allow-list built at start-up, so path traversal has
   nothing to traverse. Request bodies are size-limited and JSON only (plus form encoding on the
   OAuth token endpoint, as the standard requires), with slow-request timeouts.
-- Rate limits apply per address and per action (sign-in, step-up, approval codes, tokens,
-  commands, node sync).
+- Requests are limited per sign-in or trusted browser for the owner, and per address for everybody
+  else, with agents counted apart. So neither an agent nor a stranger can use up the allowance you need
+  to switch something off, even from the same address. Only a browser that is not trusted yet shares it.
+  Controllers are limited one by one, after their signature is checked. The health check is not limited.
+- Further rate limits apply per address and per action (sign-in, step-up, approval codes, tokens,
+  agent calls, commands, node sync).
 
 ## AI agents
 
@@ -158,10 +162,10 @@ is exactly the kind of feature that had to change. Instead:
   tool, and the design guide tells them never to ask you for one.
 - Text from an agent (labels, notes, guide steps) is displayed to you; treat it like any text
   written by a third party.
-- **An agent cannot change what an output allows while AI control is on.** It cannot add or remove
+- **An agent cannot change what an output allows while AI control is on, or while the project uses live hardware.** It cannot add or remove
   an output or change its type, min or max, so it can neither widen a limit nor take away your way
-  to switch something off. Only the owner can, directly or by switching AI control off for a
-  redesign. Switching it back on needs an authenticator code and accepts the limits as they are
+  to switch something off. Only the owner can, directly or by switching to Simulation, with AI
+  control off, for a redesign. Switching it back on needs an authenticator code and accepts the limits as they are
   then, so the app lists them first.
 
 ## Plant tracking
@@ -213,7 +217,8 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - **Everything is in it**, including the master key, so its passphrase protects as much as your sign-in
   does. The passphrase is never stored, logged or taken from the command line.
 - In the app, making, downloading, deleting and restoring each need a fresh authenticator code and are
-  written to the audit log. At most 10 passphrases are tried per minute. The command line needs no code
+  written to the audit log. Making, downloading and restoring need your password as well, so an unlocked
+  browser is not enough to take everything, or to replace it with a backup made by somebody else. At most 10 passphrases are tried per minute. The command line needs no code
   and logs only restores: whoever can run it can already read `data/`.
 - While a backup is made or checked, a copy of its content is in `data/`, with the same owner-only
   permissions. If the hub is cut off in the middle, the next start removes that copy (one from the command
@@ -243,14 +248,24 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   one-time nonce and the body hash. The hub rejects bad signatures, timestamps more than 90
   seconds off and repeated nonces. Each reply is signed over the request nonce and the reply
   body, so a node can tell a real hub from an impostor even if TLS is misconfigured.
-- **Commands** are limited to the channel's min/max, expire after 30 seconds if not delivered,
+- **Commands** are limited to the channel's min/max, expire after 30 seconds if not delivered (an "off" does not),
   are superseded by newer commands for the same channel, and are acknowledged by the node. They
   are checked again on delivery: a lowered limit, or AI control switched off, cancels them.
+  A browser can also send when a button was pressed, in hub time. The 30 seconds then count from
+  the press, and one that arrives later is refused, so a slow network cannot act on it late.
+  Switching an output off is accepted however late it is, and nothing pressed earlier can undo it.
+  It is sent again until the controller confirms it, and no agent can replace it before that.
+  Only a restart of the hub in between loses it, so check the reading of the output after one.
+- **Each command says whether it is meant for the simulation or for live hardware.** If the owner has
+  switched since, or a command for live hardware does not say so, it is refused. A page or an AI
+  that still believes it is playing with the simulation cannot move anything real. Switching off
+  always works.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
   and no commands are sent. Switching cancels waiting commands and clears the current values, and
   history shows only samples from the source in use.
 - The reference client drops stale commands and never acknowledges a failed one. It calls
   `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.
+  It ends runs that reach their longest time by itself, also without the hub.
 
 ## Before you go online
 
