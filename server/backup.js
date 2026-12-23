@@ -58,9 +58,10 @@ export async function removeLeftovers(dataDir) {
     }
   }
   if (!readyRestore(dataDir)) await removeLater(path.join(dataDir, READY)); // cancelled, but it was in use
+  for (const name of await fs.promises.readdir(dataDir)) if (name.startsWith('restore-in-') && isEmptied(path.join(dataDir, name))) await removeLater(path.join(dataDir, name));
 }
 /** Delete without holding up the hub. */
-const removeLater = (p) => fs.promises.rm(p, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {});
+const removeLater = (p) => fs.promises.rm(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {});
 
 function needRoom(dir, bytes) {
   const disk = fs.statfsSync(dir);
@@ -82,10 +83,11 @@ function syncDir(dir) {
 }
 
 /** Check that a database is whole and that this key opens it. Returns the owner's name. */
-function checkDatabase(db, key) {
+function checkDatabase(db, key, { mayBeNew = false } = {}) {
   const { quick_check: found } = db.prepare('PRAGMA quick_check(1)').get();
   if (found !== 'ok') throw new BackupError(`The database is damaged (${found}).`);
   const row = db.prepare("SELECT data FROM docs WHERE col = 'meta' AND id = 'owner'").get();
+  if (!row && mayBeNew) return null;
   if (!row) throw new BackupError('There is no owner account in this data yet, so there is nothing to back up.');
   const owner = JSON.parse(row.data);
   try {
@@ -100,6 +102,13 @@ function checkDatabase(db, key) {
     throw new BackupError('The master key does not belong to this database.');
   }
   return owner.username;
+}
+
+/** Sign-ins and agent connections that were ended since must not come back to life with old data. */
+function endAccess(db, action, detail) {
+  db.exec("PRAGMA synchronous = FULL; BEGIN; DELETE FROM docs WHERE col IN ('sessions', 'tokens')");
+  db.prepare("INSERT INTO audit (ts, actor, action, detail, ip) VALUES (?, 'system', ?, ?, '')").run(Date.now(), action, detail);
+  db.exec('COMMIT');
 }
 
 /* ---------- backup ---------- */
@@ -206,10 +215,7 @@ export async function prepareRestore({ dataDir, file, passphrase, masterKey, dev
       const { user_version: version } = db.prepare('PRAGMA user_version').get();
       if (version > MIGRATIONS.length) throw new BackupError('This backup was made by a newer version of Enriched Gravity. Update the app first.');
       username = checkDatabase(db, key);
-      // Sign-ins and agent connections that were ended after the backup must not come back to life.
-      db.exec("PRAGMA synchronous = FULL; BEGIN; DELETE FROM docs WHERE col IN ('sessions', 'tokens')");
-      db.prepare("INSERT INTO audit (ts, actor, action, detail, ip) VALUES (?, 'system', 'backup_restored', ?, '')").run(Date.now(), `backup of ${new Date(created).toISOString()}`);
-      db.exec('COMMIT');
+      endAccess(db, 'backup_restored', `backup of ${new Date(created).toISOString()}`);
     } finally {
       db.close();
     }
@@ -229,7 +235,10 @@ export const dropPrepared = ({ folder }) => removeLater(folder);
 export async function confirmRestore(dataDir, { folder }) {
   await cancelRestore(dataDir);
   const ready = path.join(dataDir, READY);
-  if (fs.existsSync(ready)) throw new BackupError(`${ready} is in use by another program. Close it and try again.`);
+  if (fs.existsSync(ready)) {
+    await removeLater(folder);
+    throw new BackupError(`${ready} is in use by another program. Close it and try again.`);
+  }
   rename(folder, ready);
   syncDir(dataDir);
 }
@@ -252,7 +261,10 @@ export function readyRestore(dataDir) {
 /** Without info.json it is not a restore any more, even if the rest is in use and stays for now. */
 export async function cancelRestore(dataDir) {
   await fs.promises.rm(path.join(dataDir, READY, 'info.json'), { force: true, maxRetries: 10, retryDelay: 100 });
-  await removeLater(path.join(dataDir, READY));
+  const old = scratch(dataDir, 'restore');
+  const moved = await fs.promises.rename(path.join(dataDir, READY), old).then(() => true, () => false);
+  const gone = removeLater(moved ? old : path.join(dataDir, READY));
+  await Promise.race([gone, new Promise((r) => setTimeout(r, 1000).unref())]); // many photos take longer: that goes on by itself
 }
 
 /* ---------- restore, step 2: swap, with no hub running ---------- */
@@ -289,16 +301,28 @@ export function finishRestore(dataDir, masterKey, { onlyInterrupted = false } = 
 }
 
 /** Go back to the data a restore moved aside. The current data is moved aside in its place. */
-export function undoRestore(dataDir, name) {
+export function undoRestore(dataDir, name, masterKey) {
   if (!/^before-restore-\d{8}T\d{6}Z$/.test(name) || !fs.existsSync(path.join(dataDir, name, DB))) throw new BackupError(`There is no data from before a restore in ${path.join(dataDir, name)}.`);
   return alone(dataDir, () => {
     if (interrupted(dataDir)) throw new BackupError('Another restore was interrupted. Start the hub once to finish it, then stop it and try again.');
+    mustBeStopped(dataDir);
+    fs.rmSync(path.join(dataDir, READY, 'info.json'), { force: true }); // or the next start would undo this
+    const keyFile = path.join(dataDir, name, 'master.key');
+    if (!masterKey && !fs.existsSync(keyFile)) throw new BackupError('That data needs the key the hub had in EG_MASTER_KEY then. Set it again, for the hub too. Nothing was changed.');
+    const db = new DatabaseSync(path.join(dataDir, name, DB));
+    try {
+      checkDatabase(db, masterKey || Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'hex'), { mayBeNew: true });
+      endAccess(db, 'restore_undone', name);
+    } finally {
+      db.close();
+    }
     return swap(dataDir, name);
   });
 }
 export const keptData = (dataDir) => fs.readdirSync(dataDir).filter((n) => /^before-restore-\d{8}T\d{6}Z$/.test(n)).sort();
 
-const interrupted = (dataDir) => fs.readdirSync(dataDir).find((n) => /^restore-(out|in)-\d{8}T\d{6}Z$/.test(n));
+const isEmptied = (folder) => !LIVE.some((name) => fs.existsSync(path.join(folder, name)));
+const interrupted = (dataDir) => fs.readdirSync(dataDir).find((n) => /^restore-(out|in)-\d{8}T\d{6}Z$/.test(n) && !(n.startsWith('restore-in') && isEmptied(path.join(dataDir, n))));
 
 /** One program at a time. The lock is SQLite's, so it ends with the program, however that ends. */
 function alone(dataDir, fn) {
@@ -332,7 +356,12 @@ function swap(dataDir, step) {
     // Always later than the ones before, also when the clock was set back: undo takes the last one.
     const last = idTime(keptData(dataDir).at(-1)?.split('-').pop() ?? '') || 0;
     step = `restore-out-${newId(Math.max(Date.now(), last + 1000))}`;
-    rename(path.join(dataDir, origin), path.join(dataDir, step));
+    try {
+      rename(path.join(dataDir, origin), path.join(dataDir, step));
+    } catch (e) {
+      if (origin === READY) fs.rmSync(path.join(dataDir, READY, 'info.json'), { force: true });
+      throw new RestoreDropped(`The restore was dropped and nothing was changed, because ${path.join(dataDir, origin)} is in use: ${e.message}`, { cause: e });
+    }
   }
   const id = step.split('-').pop();
   const keep = path.join(dataDir, `before-restore-${id}`);
@@ -389,8 +418,8 @@ function carryDevices(current, next, inUse) {
     to.exec('PRAGMA synchronous = FULL; BEGIN');
     for (const d of all) if (d.id === inUse || known.get(d.id)) put.run(d.id, d.data);
     to.exec('COMMIT');
-  } catch {
-    /* one of them is damaged: a recovery code still lets the owner in */
+  } catch (e) {
+    console.error(`[enriched-gravity] The trusted devices could not be taken over (${e.message}). If your browser has to be approved, sign in with a recovery code from the time of the backup.`);
   } finally {
     from?.close();
     to?.close();

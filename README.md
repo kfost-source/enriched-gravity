@@ -263,7 +263,8 @@ Good to know:
   `npm run restore -- --undo`. Do not move the files by hand: the database is more than one file.
 - Sign in with the password and authenticator from the time of the backup. All sign-ins end, and AI agents
   have to be connected again. A browser the backup does not know, as on a new computer, has to be
-  approved: enter one of your recovery codes instead of the authenticator code. Controllers keep working if they were already set up at that time.
+  approved: enter a recovery code instead of the authenticator code. It has to be one you had at
+  the time of the backup, so keep old codes for as long as you keep the backup. Controllers keep working if they were already set up at that time.
 - Other things you removed after the backup was made come back, such as a controller, a device you removed
   from the list or a used recovery code. A device you revoked stays revoked. Look through the Security page after a restore.
 - With `EG_MASTER_KEY` set, only backups with the same key can be restored, and the key is not written to

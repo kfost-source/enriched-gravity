@@ -102,7 +102,7 @@ async function restore() {
   console.log(`Restored into ${dataDir}.`);
   if (kept) report(kept, key);
   console.log('Start the hub and sign in with the password and authenticator from the time of the backup.');
-  console.log('If this browser has to be approved first, enter a recovery code instead of the authenticator code. AI agents have to be connected again.');
+  console.log('If this browser has to be approved first, enter a recovery code from the time of the backup instead of the authenticator code. AI agents have to be connected again.');
 }
 
 async function confirm(question) {
@@ -120,8 +120,8 @@ async function undo() {
   if (!last) throw new BackupError(`There is no data from before a restore in ${dataDir}.`);
   mustBeStopped(dataDir);
   await confirm(`Go back to the data that was set aside in ${last}? The current data is kept in a folder of its own.`);
-  const kept = undoRestore(dataDir, last);
-  console.log(`The data from ${last} is in use again.`);
+  const kept = undoRestore(dataDir, last, masterKey());
+  console.log(`The data from ${last} is in use again. All sign-ins have ended, and AI agents have to be connected again.`);
   report(kept, masterKey());
 }
 

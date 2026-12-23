@@ -114,7 +114,7 @@ test('a restore that is interrupted anywhere is finished by the next start, with
   const owner = (dir) => query(dir, "SELECT data FROM docs WHERE id = 'owner'")[0].data;
   const rename = fs.renameSync;
   let interrupted = 0;
-  for (let stopAt = 1; ; stopAt++) {
+  for (let stopAt = 2; ; stopAt++) { // (at the first one nothing has moved: that is tested below)
     const dir = await setUp();
     const current = { owner: owner(dir), key: fs.readFileSync(path.join(dir, 'master.key'), 'utf8') };
     let calls = 0;
@@ -143,7 +143,7 @@ test('a restore that is interrupted anywhere is finished by the next start, with
     assert.equal(finishRestore(dir), null, 'only once');
     if (done) break;
   }
-  assert.ok(interrupted >= 8, `${interrupted} places`);
+  assert.ok(interrupted >= 7, `${interrupted} places`);
 });
 
 test('data that cannot be moved stops the restore, not the hub', async (t) => {
@@ -155,7 +155,7 @@ test('data that cannot be moved stops the restore, not the hub', async (t) => {
   exec(dir, 'PRAGMA journal_mode = DELETE'); // one file, so that it can be compared
   const before = snapshot(dir);
   const rename = fs.renameSync;
-  for (const stuck of ['photos', 'master.key']) {
+  for (const stuck of ['photos', 'master.key', 'restore-ready']) {
     await restoreAtNextStart({ dataDir: dir, file, passphrase: PASS });
     const m = t.mock.method(fs, 'renameSync', (a, b) => {
       if (a === path.join(dir, stuck)) throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
@@ -167,6 +167,21 @@ test('data that cannot be moved stops the restore, not the hub', async (t) => {
     await removeLeftovers(dir);
     assert.deepEqual(snapshot(dir), before);
   }
+});
+
+test('what is left of a finished restore is not taken for an unfinished one', async (t) => {
+  const from = folder(t), dir = folder(t);
+  createV010(from);
+  createV010(dir);
+  const file = await backupOf(from, path.join(from, 'b.egbackup'));
+  fs.mkdirSync(path.join(dir, 'restore-in-20260101T000000Z'));
+  fs.writeFileSync(path.join(dir, 'restore-in-20260101T000000Z/info.json'), '{}');
+  assert.equal(finishRestore(dir), null);
+  await restoreAtNextStart({ dataDir: dir, file, passphrase: PASS });
+  assert.ok(finishRestore(dir));
+  assert.equal(readyRestore(dir), null);
+  await removeLeftovers(dir);
+  assert.equal(list(dir).some((f) => f.startsWith('restore-')), false);
 });
 
 test('undoing a restore brings the data from before back, and can itself be undone', async (t) => {
@@ -181,7 +196,13 @@ test('undoing a restore brings the data from before back, and can itself be undo
   assert.notEqual(restored, mine);
   // A hub that was cut off leaves its last changes in files next to the database.
   for (const end of ['-wal', '-shm']) fs.writeFileSync(path.join(dir, `${DB}${end}`), '');
+  exec(path.join(dir, kept), "INSERT INTO docs VALUES ('tokens', 't', '{}')");
+  await restoreAtNextStart({ dataDir: dir, file: path.join(from, 'b.egbackup'), passphrase: PASS });
+  assert.throws(() => undoRestore(dir, kept, crypto.randomBytes(32)), /does not belong/);
   const second = path.basename(undoRestore(dir, kept));
+  assert.deepEqual(query(dir, "SELECT id FROM docs WHERE col IN ('tokens', 'sessions')"), [], 'old access does not come back');
+  assert.equal(finishRestore(dir), null, 'a restore that was waiting does not reverse the undo');
+  await removeLeftovers(dir);
   assert.equal(owner(), mine);
   assert.deepEqual(list(dir), [second, DB, 'master.key'].sort());
   undoRestore(dir, second);

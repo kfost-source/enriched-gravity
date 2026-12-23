@@ -26,7 +26,7 @@ setInterval(tidy, 86_400_000).unref();
 
 let job = null; // the one that is running, or the last one: { kind, running, id?, error? }
 let upload = null; // { file, size, timer }
-let expires = Infinity; // when a prepared restore is forgotten
+let expires = readyRestore(cfg.dataDir) ? S.now() + RESTORE_WAITS : Infinity; // when a prepared restore is forgotten
 setInterval(() => {
   if (S.now() < expires || job?.running) return;
   cancelRestore(cfg.dataDir).then(() => (expires = Infinity), () => {}); // in use: try again
