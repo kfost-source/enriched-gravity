@@ -134,6 +134,20 @@ test('a project that was never switched keeps all of its history', async () => {
   assert.deepEqual(await p.history(), [60, 61], 'an unchanged setting is not a switch');
 });
 
+test('a source that is switched while a long chart is being read does not get into it', async () => {
+  const p = setup(), a = agent(['read']);
+  p.command(60);
+  await sleep(5);
+  const charts = [
+    call('GET /api/projects/:id/history', { id: p.id }, {}, { query: new URLSearchParams('channel=valve_open&minutes=43200') }).then((r) => [r.source, r.points]),
+    a.tool('get_telemetry', { project_id: p.id, channel: 'valve_open', minutes: 43_200 }).then((r) => [r.source, r.history]),
+  ];
+  p.source(false);
+  p.sync({ valve_open: 11 });
+  for (const [source, points] of await Promise.all(charts)) assert.deepEqual([source, points.map((x) => x[1])], ['simulation', [60]]);
+  assert.deepEqual(await p.history(), [11]);
+});
+
 /* ----- live views ----- */
 
 let count = 0;
