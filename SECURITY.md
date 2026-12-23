@@ -226,6 +226,26 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   as soon as no other program has them open. Files the database does not know are left alone, for
   example after restoring an older backup: remove those from `data/photos` by hand.
 
+### Backups
+
+- **Encrypted** with AES-256-GCM under a key made from the passphrase with scrypt (128 MB of memory per
+  guess) and a new random salt for each file. Only the date, the app version and the key settings can
+  be read without the passphrase. A changed, cut or reordered file is refused.
+- **Everything is in it**, including the master key, so its passphrase protects as much as your sign-in
+  does. The passphrase is never stored, logged or taken from the command line.
+- In the app, making, downloading, deleting and restoring each need a fresh authenticator code and are
+  written to the audit log. At most 10 passphrases are tried per minute. The command line needs no code
+  and logs only restores: whoever can run it can already read `data/`.
+- While a backup is made or checked, a copy of its content is in `data/`, with the same owner-only
+  permissions. If the hub is cut off in the middle, that copy is removed within two days.
+- **A restore** is unpacked and checked beside the current data: only file names the app knows, a whole
+  database, a matching key, no newer version. The swap happens before the hub opens anything, and an
+  interrupted one is finished by the next start. The old data is kept, never overwritten.
+- **After a restore**, and after undoing one, all sign-ins and agent connections have ended, so one that was removed since the
+  backup cannot return. Devices in both the backup and the data it replaces keep their current state,
+  so a revoked one stays revoked (not if the replaced database is too damaged to read; the log of the hub says so then). The device used for a restore in the app stays trusted. Controllers,
+  recovery codes and other devices are as they were then: check them.
+
 ### History and downloads
 
 - `/api/projects/<id>/summary` and `/export` only read, and only for the signed-in owner from the
@@ -257,7 +277,8 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - [ ] Use HTTPS with a real certificate, and set `EG_ORIGIN` to the exact public address.
 - [ ] Prefer a private network (WireGuard or similar) if you do not need cloud connectors.
 - [ ] Run the hub as an unprivileged user; keep `data/` readable by that user only.
-- [ ] Back up `data/` (database **and** `master.key`), and keep recovery codes offline.
+- [ ] Make a backup now and then, keep a copy away from the hub, and keep its passphrase and the
+      recovery codes offline.
       Database upgrades leave copies in `data/backups/`. They hold the same hashed and encrypted
       secrets as the database, with the same owner-only permissions, so protect them equally.
 - [ ] Set `EG_TRUST_PROXY=1` only behind your own reverse proxy, and make that proxy overwrite

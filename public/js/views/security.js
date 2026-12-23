@@ -3,6 +3,7 @@
 import { h, clear, icon, skeletonCards, field, toast, modal, confirmDialog, copyText, toggle, ago, dateTime } from '../dom.js';
 import { api } from '../api.js';
 import { keeping, setKeeping } from '../offline.js';
+import { backupSection } from './backup.js';
 
 export async function securityView(main) {
   const wrap = h('div', h('div.col.gap-lg', skeletonCards(3)));
@@ -12,7 +13,7 @@ export async function securityView(main) {
     wrap,
     h('section.card.mt', h('div.row.between.top',
       h('div.grow', h('h2', 'Keep the last readings on this device'),
-        h('p.muted', { style: { 'margin-top': '6px' } }, 'Lets this browser show the last known readings when the hub cannot be reached. It keeps project names, the model and the latest value of each channel, not briefs, plant records, keys or anything about sign-in. They are removed when you sign out. Anyone who can use this browser profile could read them, so turn this off on a shared computer.')),
+        h('p.muted', { style: { 'margin-top': '6px' } }, 'Lets this browser show the last known readings when the hub cannot be reached. It keeps project names, the model and the latest value of each channel, not briefs, plant records, keys or passwords. They are removed when you sign out. Anyone who can use this browser profile could read them, so turn this off on a shared computer.')),
       toggle(keeping(), async (on, btn) => {
         try {
           await setKeeping(on);
@@ -20,7 +21,8 @@ export async function securityView(main) {
         } catch {
           toast('This browser did not allow the change.', 'bad');
         }
-      }, 'Keep the last readings on this device'))));
+      }, 'Keep the last readings on this device'))),
+    backupSection());
 
   async function draw(background = false) {
     const d = await api.get('/api/security', { background });

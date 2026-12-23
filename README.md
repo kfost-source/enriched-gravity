@@ -253,8 +253,44 @@ All settings are environment variables, read once at start-up.
 | `EG_OPENAI_API_KEY` | – | Turns on ChatGPT for in-app brainstorming. Read from the environment only; never stored or shown. |
 | `EG_OPENAI_MODEL` | `gpt-6.2-sol` | OpenAI model for in-app brainstorming. |
 
-**Back up `data/`** (the database, `master.key` and the `photos` folder together). Without the master key the stored
-authenticator secret and node keys cannot be decrypted.
+## Backup and restore
+
+A backup is one file with everything in it: projects, readings, plants, photos, your sign-in and the
+controller keys. It is encrypted with a passphrase you choose. **Without the passphrase nobody can open
+it, and it cannot be recovered**, so keep it somewhere safe, away from the hub.
+
+**In the app:** open Security, choose *Make a backup*, then *Download* it to another device. The hub keeps
+working meanwhile. To go back, choose *Restore* or *Restore from a file*. The hub checks the backup, and
+puts it in place when you stop the hub and start it again within an hour.
+
+**On the command line:** the hub may be running while you make a backup, but stop it before a restore.
+
+```bash
+npm run backup -- /path/to/usb-stick
+```
+
+```bash
+npm run restore -- /path/to/usb-stick/enriched-gravity-20261223T010203Z.egbackup
+```
+
+Without a path, the backup goes to `data/backups`. Use `restore` as well to move to a new computer: install
+the app there and restore before the first start. For scheduled backups, set `EG_BACKUP_PASSPHRASE`.
+
+Good to know:
+
+- **Nothing is overwritten.** The data from before a restore moves to `data/before-restore-<date>`. Delete
+  that folder yourself when you no longer need it. To undo the last restore, stop the hub and run
+  `npm run restore -- --undo`. Do not move the files by hand: the database is more than one file.
+- Sign in with the password and authenticator from the time of the backup. All sign-ins end, and AI agents
+  have to be connected again. A browser the backup does not know, as on a new computer, has to be
+  approved: enter a recovery code instead of the authenticator code. It has to be one you had at
+  the time of the backup, so keep old codes for as long as you keep the backup. Controllers keep working if they were already set up at that time.
+- Other things you removed after the backup was made come back, such as a controller, a device you removed
+  from the list or a used recovery code. A device you revoked stays revoked, unless the
+  database that is replaced is too damaged to read: then revoke it again. Look through the Security page after a restore.
+- With `EG_MASTER_KEY` set, only backups with the same key can be restored, and the key is not written to
+  disk. The key is inside every backup all the same.
+- Backups are not made by themselves and are never deleted for you.
 
 ## Updating
 
