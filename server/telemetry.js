@@ -206,14 +206,15 @@ const commands = new Map(); // projectId -> [cmd]
  * clock on the phone does not matter. Any delay in between makes a press look older, never newer.
  * The safe value is accepted however late it is, and nothing pressed before it arrived can undo it.
  * Any other press only counts if the owner has not made a newer one that was accepted already.
+ * too_late: the page may have the time wrong, and asks for it again. overtaken: its time is right, something else came first.
  */
 function pressTime(pressed, lastOff, lastPress) {
   if (pressed === undefined) return hubClock();
   if (!Number.isFinite(pressed)) throw new HttpError(400, 'bad_value', 'The time of the press must be a number.');
   const age = hubClock() - pressed;
-  const refuse = (why) => { throw new HttpError(409, 'too_late', why); };
+  const refuse = (why, code = 'overtaken') => { throw new HttpError(409, code, why); };
   // Nor from before the start: an "off" since then may be forgotten.
-  if (age > COMMAND_TTL || age < -250 || pressed <= STARTED) refuse('This press reached the hub too late, so nothing was changed. Try again.');
+  if (age > COMMAND_TTL || age < -250 || pressed <= STARTED) refuse('This press reached the hub too late, so nothing was changed. Try again.', 'too_late');
   if (pressed <= lastOff) refuse('An "off" reached the hub after this was pressed, so it stays off. Press again to change it.');
   if (pressed < lastPress) refuse('A newer press reached the hub before this one, so this one changed nothing.');
   return Math.min(pressed, hubClock());
@@ -650,7 +651,7 @@ export function registerTelemetry(route) {
     }
 
     const reply = { ok: true, serverTime: t, mode: project.sim?.enabled ? 'simulation' : 'live', accepted, commands: commandsOut };
-    // On request, tell the node which channels its project defines (used by the client's --demo link test).
+    // On request, tell the node which channels its project defines (used by the client's --simulate link test).
     if (body.describe === true) reply.channels = project.channels.map((c) => ({ key: c.key, kind: c.kind, type: c.type, min: c.min, max: c.max, initial: c.initial, warnLow: c.warnLow, warnHigh: c.warnHigh }));
     // A controller that keeps the limits itself says which revision it has. The set has a signature of
     // its own, over the exact text, so that the controller can still check it after a restart.

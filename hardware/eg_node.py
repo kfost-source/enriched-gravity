@@ -225,7 +225,7 @@ class Demo:
                 ok_lo = lo if c.get("warnLow") is None else c["warnLow"]
                 ok_hi = hi if c.get("warnHigh") is None else c["warnHigh"]
                 self.state[key] = float(start) if start is not None else (ok_lo + ok_hi) / 2
-        log(f"[demo] simulating {len(self.channels)} channels: {', '.join(self.channels)}", "stdout")
+        log(f"[simulated] simulating {len(self.channels)} channels: {', '.join(self.channels)}", "stdout")
 
     def read(self):
         for key, c in (self.channels or {}).items():
@@ -249,7 +249,7 @@ class Demo:
         elif not (c.get("min", 0) <= value <= c.get("max", 100)):
             raise CommandRefused(f"value {value} is out of range")
         self.state[channel] = value
-        log(f"[demo] {channel} -> {value}", "stdout")
+        log(f"[simulated] {channel} -> {value}", "stdout")
 
     def fail_safe(self):
         for key, c in (self.channels or {}).items():

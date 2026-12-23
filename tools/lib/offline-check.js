@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { Hub, ROOT } from './hub.js';
+import { Hub, OWNER, ROOT } from './hub.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const KEPT = `new Promise((res) => { const r = indexedDB.open('eg-offline', 1); r.onupgradeneeded = () => r.result.createObjectStore('kept'); r.onsuccess = () => { const g = r.result.transaction('kept').objectStore('kept').get('last'); g.onsuccess = () => { r.result.close(); res(JSON.stringify(g.result ?? null)); }; }; })`;
@@ -44,7 +44,7 @@ export async function offlineChecks(fx, check, shots) {
       const allowed = ['channelDefs', 'id', 'name', 'nodes', 'nodesOnline', 'scene', 'sim', 'tier', 'tierName', 'values'];
       for (const p of k.projects) assert.deepEqual(Object.keys(p).sort(), allowed);
       assert.doesNotMatch(text, /SECRET-/);
-      for (const secret of [hub.csrf, 'demo-grower', ...Object.values(hub.cookies)]) assert.ok(!text.includes(secret), 'a secret was saved');
+      for (const secret of [hub.csrf, OWNER, ...Object.values(hub.cookies)]) assert.ok(!text.includes(secret), 'a secret was saved');
       assert.equal(k.projects.find((p) => p.id === live.id).values[sensor.key].v, value);
       assert.ok(k.until > k.saved && k.until - k.saved <= 8 * 3_600_000 + 5000, 'kept longer than the sign-in');
     });
@@ -280,7 +280,8 @@ async function silentLink(fx, check) {
       await report({ ph: 6, [pump.key]: 0 });
     });
     const light = p.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'number'), CARD = `.widget[data-key="${light.key}"]`;
-    const set = (v) => page.eval(`(() => { const c = document.querySelector('${CARD}'), r = c.querySelector('input'); r.value = ${v}; r.dispatchEvent(new Event('input')); c.querySelector('button').click(); return 1; })()`);
+    const setting = (v) => `(() => { const c = document.querySelector('${CARD}'), r = c.querySelector('input'); r.value = ${v}; r.dispatchEvent(new Event('input')); c.querySelector('button').click(); return 1; })()`;
+    const set = (v) => page.eval(setting(v));
     const says = () => page.eval(`document.querySelector('${CARD} .state').innerText`);
     const level = (f) => Math.round(light.min + (light.max - light.min) * f);
     let shown = light.min; // what the pretend controller has set
@@ -326,12 +327,66 @@ async function silentLink(fx, check) {
     await check('presses: after the computer slept, one refused setting is enough to get going again', async () => {
       // The stream has died without a word, and the stopwatch stood still for a minute.
       for (const x of pairs) if (x.live) for (const s of x) s.pause();
-      await page.eval(`(() => { const real = performance.now.bind(performance); performance.now = () => real() - 60_000; return 1; })()`);
-      await set(level(0.3));
-      await page.until(`document.querySelector('${CARD} .state').innerText.includes('too late')`);
+      // In one go with the press: an answer still under way would tell the page the right time in between.
+      await page.eval(`(() => { const real = performance.now.bind(performance); performance.now = () => real() - 60_000; })(), ${setting(level(0.3))}`);
+      await page.until(`document.querySelector('${CARD} .state').innerText.includes('too late')`).catch(async (e) => { throw new Error(`${e.message}: ${await says()}`); });
       await wait(1500);
       await set(level(0.2));
       assert.equal(await told(), level(0.2), await says());
+    });
+    /** Requests for the project wait until `answer` or `fail`; everything else goes through. */
+    const holdBack = () => page.eval(`(() => { window.__real = window.fetch; window.__held = []; window.fetch = (u, o) => (/\\/api\\/projects\\/[^/?]+$/.test(String(u)) && (o?.method ?? 'GET') === 'GET' ? new Promise((res, rej) => __held.push({ answer: () => res(__real(u, o)), fail: () => rej(new TypeError('connection lost')) })) : __real(u, o)); return 1; })()`);
+    const letGo = () => page.eval('(window.fetch = __real, __held.forEach((x) => x.answer()), 1)');
+    const off = `document.querySelector('${SWITCH}').disabled`;
+    const recovered = () => page.until(`${ready} && document.querySelector('.linkbar.hidden')`, 'the page to recover', 40_000);
+    await check('presses: a setting that an "off" has overtaken does not make the page forget the time', async () => {
+      await recovered();
+      await holdBack();
+      // The setting is under way for a second. Meanwhile somebody switches the output off.
+      await page.eval(`(() => { const held = window.fetch; let first = true; window.fetch = async (u, o) => { if (String(u).endsWith('/commands') && first) { first = false; await new Promise((r) => setTimeout(r, 1000)); } return held(u, o); }; return 1; })()`);
+      await set(level(0.5));
+      await wait(300);
+      await hub.call('POST', `/api/projects/${p.id}/commands`, { channel: light.key, value: light.min });
+      await page.until(`document.querySelector('${CARD} .state').innerText.includes('"off" reached')`);
+      assert.equal(await told(), light.min);
+      await set(level(0.6));
+      let now = light.min; // "off" is repeated until the next setting takes its place
+      for (let i = 0; i < 20 && now === light.min; i++) { await wait(100); now = await told(500); }
+      const said = await says();
+      await letGo();
+      assert.equal(now, level(0.6), said);
+    });
+    await check('presses: when the hub falls silent after refusing a late one, controls go off soon', async () => {
+      await recovered();
+      await holdBack();
+      await page.eval(`(() => { const held = window.fetch; window.fetch = (u, o) => (String(u).endsWith('/commands') ? Promise.resolve(new Response('{"error":"too_late","message":"This press reached the hub too late."}', { status: 409, headers: { date: new Date().toUTCString() } })) : held(u, o)); return 1; })()`);
+      await set(level(0.4));
+      await page.until(`${off} && document.querySelector('.linkbar:not(.hidden)')`, 'the controls to be switched off', 4000);
+      await letGo();
+      await recovered();
+      assert.match(await says(), /too late/, 'what became of the press was wiped off when the hub came back');
+    });
+    await check('presses: a request lost with an old connection does not switch the controls off again', async () => {
+      await holdBack();
+      cut('work');
+      await page.until('__held.length === 1', 'the question to the hub');
+      await page.eval('(window.fetch = __real, 1)'); // the next ones are answered
+      await recovered();
+      await wait(500);
+      await page.eval(`(() => { window.__locked = 0; new MutationObserver(() => { if (${off}) __locked++; }).observe(document.querySelector('${SWITCH}'), { attributes: true }); __held[0].fail(); return 1; })()`);
+      await wait(700);
+      assert.equal(await page.eval('__locked'), 0, 'the switch was disabled');
+    });
+    await check('presses: a second loss right after the first switches the controls off as well', async () => {
+      await holdBack();
+      cut('work');
+      await page.until(off, 'the first loss', 4000);
+      await page.until(`!${off}`, 'the live stream to return', 10_000);
+      cut('hang');
+      await page.until(off, 'the second loss', 4000);
+      await letGo();
+      cut('work');
+      await recovered();
     });
     await check('presses: settings also work when the hub refuses another live stream', async () => {
       const before = fx.events.length;

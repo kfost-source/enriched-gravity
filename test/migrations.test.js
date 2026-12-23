@@ -289,3 +289,16 @@ test('upgrades must be numbered without gaps', () => {
   assert.throws(() => migrate(db, { migrations: [MIGRATIONS[0], { ...two, version: 3 }] }), /numbered/);
   db.close();
 });
+
+test('alerts: only one open per problem, and they go with their project', () => {
+  const db = new DatabaseSync(':memory:');
+  for (const m of MIGRATIONS) m.up(db);
+  const add = (cleared) => db.prepare("INSERT INTO alerts (project, kind, subject, simulated, label, unit, opened, cleared) VALUES ('p', 'high', 'ph', 0, 'pH', '', 1, ?)").run(cleared);
+  add(2);
+  add(3);
+  add(null);
+  assert.throws(() => add(null), /UNIQUE/);
+  db.exec("INSERT INTO docs VALUES ('projects', 'p', '{}'); DELETE FROM docs WHERE col = 'projects' AND id = 'p'");
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM alerts').get().n, 0);
+  db.close();
+});

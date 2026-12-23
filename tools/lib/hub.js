@@ -14,6 +14,8 @@ import { createNdm3 } from '../../server/machines/ndm3-sim.js';
 import { STATION } from './designs.js';
 
 export const ROOT = path.resolve(import.meta.dirname, '../..');
+/** The name the owner of a test hub signs in with. */
+export const OWNER = 'operator';
 
 export const freePort = () =>
   new Promise((resolve, reject) => {
@@ -118,7 +120,7 @@ export class Hub {
   /** Create the owner and return the signed-in state. */
   async claim() {
     const setupToken = fs.readFileSync(path.join(this.dataDir, 'setup-token.txt'), 'utf8').trim();
-    const r = await this.call('POST', '/api/setup/begin', { setupToken, username: 'operator', password: crypto.randomBytes(18).toString('base64url') });
+    const r = await this.call('POST', '/api/setup/begin', { setupToken, username: OWNER, password: crypto.randomBytes(18).toString('base64url') });
     this.secret = r.totpSecret;
     await this.call('POST', '/api/setup/complete', { setupToken, code: totp(this.secret), deviceName: 'This computer' });
     this.confirmed = Date.now();
