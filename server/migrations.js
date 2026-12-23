@@ -84,6 +84,26 @@ export const MIGRATIONS = [
       END;
     `),
   },
+  {
+    version: 5,
+    name: 'schedules, rules and limits',
+    up: (db) => db.exec(`
+      -- enabled and previewed hold a fingerprint of the settings they were given for.
+      CREATE TABLE automation (
+        project TEXT PRIMARY KEY, doc TEXT NOT NULL, state TEXT NOT NULL, enabled TEXT, off_reason TEXT, stop INTEGER NOT NULL,
+        previewed TEXT, set_print TEXT NOT NULL, revision INTEGER NOT NULL
+      ) WITHOUT ROWID;
+      CREATE TABLE automation_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, ts INTEGER NOT NULL,
+        output TEXT NOT NULL, value REAL NOT NULL, cause TEXT NOT NULL, reason TEXT NOT NULL
+      );
+      CREATE INDEX automation_log_idx ON automation_log (project, id);
+      CREATE TRIGGER project_deleted_automation AFTER DELETE ON docs WHEN OLD.col = 'projects' BEGIN
+        DELETE FROM automation WHERE project = OLD.id;
+        DELETE FROM automation_log WHERE project = OLD.id;
+      END;
+    `),
+  },
 ];
 
 const KEEP_BACKUPS = 3;

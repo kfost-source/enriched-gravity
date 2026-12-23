@@ -59,6 +59,8 @@
       { "at": 0, "set": { "leak": 0 }, "send": { "pump": 1 }, "expect": { "pump": null } }, { "at": 1, "set": { "leak": 1 }, "expect": { "pump": 0 } }, { "at": 5, "set": { "leak": 0 }, "refused": { "pump": false } } ] },
     { "name": "a safe value that is not the lowest one", "limits": { "vent": { "safe": 100, "maxOnSec": 60 } }, "steps": [
       { "at": 0, "send": { "vent": 0 }, "expect": { "vent": null } }, { "at": 1 }, { "at": 62, "expect": { "vent": 100 } } ] },
+    { "name": "a small command is still a command to run", "follow": false, "limits": { "vent": { "maxOnSec": 60 } }, "steps": [
+      { "at": 0, "send": { "vent": 0.5 } }, { "at": 1 }, { "at": 62, "expect": { "vent": 0 } } ] },
     { "name": "emergency stop", "limits": { "vent": { "safe": 100 } }, "steps": [
       { "at": 0, "send": { "pump": 1, "vent": 40 } }, { "at": 1, "stop": true, "expect": { "pump": 0, "vent": 100 }, "refused": { "pump": true, "vent": true } },
       { "at": 9000, "stop": true, "expect": { "pump": 0, "vent": 100 } }, { "at": 9001, "refused": { "pump": false } } ] }

@@ -120,6 +120,10 @@ export function closeEndedStreams() {
 
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
+/** automation.js checks every command here, and once more just before it is delivered. */
+let guard = { isSafe: () => false, refuse: () => null, sent: () => {} };
+export const setOutputGuard = (g) => (guard = g);
+
 const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must never fire later
 const commands = new Map(); // projectId -> [cmd]
 
@@ -131,10 +135,14 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new HttpError(400, 'bad_value', 'Value must be a number or true/false.');
   if (c.type === 'boolean' && value !== 0 && value !== 1) throw new HttpError(400, 'bad_value', 'This channel is on/off.');
   if (value < c.min || value > c.max) throw new HttpError(400, 'out_of_range', `${c.label} accepts ${c.min} to ${c.max} ${c.unit}.`.trim());
-  if (!S.rateLimit(`cmd:${project.id}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
+  const blocked = guard.refuse(project, c, value);
+  if (blocked) throw new HttpError(409, 'output_blocked', `${c.label} may not run now: ${blocked}.`);
+  // Nothing may hold up a command that makes an output safe.
+  if (actor !== 'automation' && !guard.isSafe(project, c, value) && !S.rateLimit(`cmd:${project.id}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
 
   const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created: now(), status: 'pending' };
-  audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
+  if (actor !== 'automation') audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip); // automation keeps its own log
+  guard.sent(project, c, value, actor);
 
   if (project.sim?.enabled) {
     simOf(project).vals[c.key] = value;
@@ -156,6 +164,7 @@ function stillAllowed(project, cmd) {
   if (c?.kind !== 'actuator' || cmd.value < c.min || cmd.value > c.max) return false;
   if (c.type === 'boolean' && cmd.value !== 0 && cmd.value !== 1) return false;
   if (cmd.tokenId && !col.tokens.get(cmd.tokenId)) return false;
+  if (guard.refuse(project, c, cmd.value)) return false;
   return project.aiControl || !cmd.by.startsWith('ai:');
 }
 
@@ -204,19 +213,24 @@ function simOf(project) {
 
 function simStep(project, dt) {
   const st = simOf(project);
-  const by = new Map(project.channels.map((c) => [c.key, c]));
-  for (const k of Object.keys(st.vals)) if (!by.has(k)) delete st.vals[k];
+  for (const k of Object.keys(st.vals)) if (!project.channels.some((c) => c.key === k)) delete st.vals[k];
+  simulate(project.channels, st.vals, { t: (now() - st.t0) / 1000, dt });
+  ingest(project, st.vals);
+}
+
+/** Move simulated values on by `dt` seconds. Changes `vals` and nothing else, so a preview can use it too. */
+export function simulate(channels, vals, { t, dt, random = Math.random }) {
+  const by = new Map(channels.map((c) => [c.key, c]));
   const frac = (key) => {
     const c = by.get(key);
     if (!c) return 0;
-    return c.type === 'boolean' ? (st.vals[key] ? 1 : 0) : clamp((st.vals[key] - c.min) / (c.max - c.min), 0, 1);
+    return c.type === 'boolean' ? (vals[key] ? 1 : 0) : clamp((vals[key] - c.min) / (c.max - c.min), 0, 1);
   };
-  const rnd = () => Math.random() - 0.5;
-  const t = (now() - st.t0) / 1000;
-  for (const c of project.channels) {
+  const rnd = () => random() - 0.5;
+  for (const c of channels) {
     if (c.kind === 'actuator') continue;
     const s = c.sim || { model: 'noise', base: (c.min + c.max) / 2, amplitude: (c.max - c.min) * 0.03 };
-    let v = st.vals[c.key];
+    let v = vals[c.key];
     if (s.model === 'constant') v = s.value ?? v;
     else if (s.model === 'noise') {
       const a = s.amplitude ?? 1;
@@ -226,13 +240,12 @@ function simStep(project, dt) {
     } else if (s.model === 'tank') {
       v += dt * ((s.inflow || 0) - (s.leak || 0) + (s.fillBy ? (s.fillRate || 0) * frac(s.fillBy) : 0) - (s.drainBy ? (s.drainRate || 0) * frac(s.drainBy) : 0));
     } else if (s.model === 'follow') {
-      const src = st.vals[s.source] ?? 0;
+      const src = vals[s.source] ?? 0;
       const target = (s.offset || 0) + (s.requires && frac(s.requires) <= 0.001 ? 0 : (s.gain ?? 1) * src);
       v += (target - v) * (s.lag ? 1 - Math.exp(-dt / s.lag) : 1) + rnd() * (s.noise || 0);
     }
-    st.vals[c.key] = c.type === 'boolean' ? (v ? 1 : 0) : clamp(v, c.min, c.max);
+    vals[c.key] = c.type === 'boolean' ? (v ? 1 : 0) : clamp(v, c.min, c.max);
   }
-  ingest(project, st.vals);
 }
 
 function trySimStep(project, dt) {

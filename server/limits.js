@@ -29,7 +29,7 @@ export const newState = () => ({ sensors: {}, outs: {}, locks: {}, rules: {}, ma
 const outOf = (state, key) => (state.outs[key] ||= { sent: null, sentAge: 0, running: false, on: 0, run: 0, off: null, date: '', daily: 0, by: null, ending: false });
 
 export const safeOf = (doc, c) => doc.limits[c.key]?.safe ?? (c.type === 'boolean' ? 0 : c.min);
-/** Hardware rarely reports a dial back exactly: within 1 % of its range counts as the same. */
+/** Only for what hardware reports, never for what is commanded: within 1 % of its range counts as the same. */
 export const same = (c, a, b) => (c.type === 'boolean' ? !!a === !!b : Math.abs(a - b) <= (c.max - c.min) / 100);
 
 /** A person, an agent or a program set this output. */
@@ -134,7 +134,7 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     // How long it has been running, by what was sent or what the hardware reports.
     const r = readings[key], fresh = r && r.age >= 0 && r.age <= (doc.sensors[key]?.maxAgeSec ?? 60) * 1000;
     o.sentAge += dt;
-    const sentOn = o.sent !== null && !same(c, o.sent, safe), saidOn = !!r && !same(c, r.v, safe);
+    const sentOn = o.sent !== null && o.sent !== safe, saidOn = !!r && !same(c, r.v, safe);
     const running = saidOn || (sentOn && (!fresh || o.sentAge < TRUST_SENT_MS));
     if (at.date > o.date) Object.assign(o, { date: at.date, daily: 0 });
     // The time since the last look belongs to what the output was doing then.
@@ -162,7 +162,7 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     const m = state.manual[key];
     if (m) {
       m.left -= dt;
-      if (m.left <= 0 || (blocked && !same(c, m.value, safe))) delete state.manual[key];
+      if (m.left <= 0 || (blocked && m.value !== safe)) delete state.manual[key];
     }
 
     // Every program is asked every time, so that rules keep their memory.
@@ -203,7 +203,7 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
 
 /** Why a person or an agent may not set this output to `value` now, or null. Uses the last step. */
 export function refusal(doc, c, state, value, stop) {
-  if (same(c, value, safeOf(doc, c))) return null;
+  if (value === safeOf(doc, c)) return null;
   if (stop) return 'emergency stop';
   return outOf(state, c.key).blocked || null;
 }

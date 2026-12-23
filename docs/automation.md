@@ -89,8 +89,8 @@ interlock that depends on it blocks.
 - An output counts as running if the hardware **reports** that it runs, so a relay that sticks uses up its
   limit instead of hiding from it. It also counts for the first 30 seconds after a command to run, and for as
   long as that command stands without a fresh report.
-- A number output counts as being at its safe value within 1 % of its range, because hardware rarely
-  reports a dial back exactly.
+- A number output that **reports** a value within 1 % of its range from the safe value counts as being there, because hardware rarely
+  reports a dial back exactly. A **command** has to be exactly the safe value.
 - The break and `minOffSec` begin when the output has really stopped.
 - `maxOnSec`, `restSec`, `minOnSec`, `minOffSec` and the age of readings use a clock that nobody can set.
   Only `maxDailySec` and schedules use the date and time. A day is over once the date is later than any seen
@@ -113,7 +113,7 @@ interlock may name another output, for example "no heater unless the pump runs",
 ## Programs
 
 Common fields: `id` (`a-z`, `0-9`, `-`, `_`, up to 40 characters), `name` (up to 60 characters),
-`on`, `output`, and `value`, which must be within the channel's limits and not the safe value.
+`on`, `output`, and `value`, which must be within the channel's range and more than 1 % of that range away from the safe value.
 
 **A schedule** (`"type": "schedule"`) wants its output to run
 
