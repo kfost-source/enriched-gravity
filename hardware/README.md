@@ -84,9 +84,15 @@ and exit; exit code 1 on failure).
 | A command beyond `LIMITS` or the hub's limits | Refused, and never reported as done. |
 | `apply_command()` raises an error or hangs | Logged, `fail_safe()` runs, and the rest of that batch is dropped. The hub is never told the command was done, so it expires there. While a hung command has not come back, no other is accepted; if it comes through late, `fail_safe()` runs again. |
 | A command for an output's safe value ("off") | Always accepted, whatever else is wrong and however old it is. |
-| 5 failed syncs in a row | `fail_safe()` runs. |
+| 5 failed syncs in a row | `fail_safe()` runs. How long that takes depends on how the hub went away, see below. |
 | The project is switched to Simulation | `fail_safe()` runs, because the hub no longer shows or commands these outputs. |
 | `fail_safe()` itself raises an error or hangs | Every output in `LIMITS` is set to its safe value with `apply_command()`, again and again: after 1 second at first, later every 10. An error in `fail_safe()` also has it tried again. Until it works, outputs only accept their safe value. |
+
+**Outputs do not go safe at once when the hub disappears.** With the usual 2 seconds between syncs, expect about 10 seconds if the
+hub has stopped but its computer still answers. If the controller runs on Windows, it is about 20 seconds, because each refused connection takes 2 seconds there. If nothing
+answers at all (power cut at the hub, a cable pulled out), it takes about a minute, and up to 2½ minutes if a connection hangs in the worst way.
+A longer `--interval` adds 5 times the difference. The outputs' own limits (`maxOnSec`) keep working all that time, so
+set them to what your system can stand.
 
 The loop keeps running through all of these. After a fault, outputs stay in their safe state until
 you send a new command, and that is refused while a sensor is still broken. If you take a sensor out

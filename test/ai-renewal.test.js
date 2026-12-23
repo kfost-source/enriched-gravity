@@ -63,7 +63,8 @@ const TOO_FAR = {
     return renew(lost);
   },
   'after the clock was set back': async ({ hub, old, renew }) => {
-    await hub.advance(-10 * SECOND);
+    await hub.setClock(-600 * SECOND);
+    await hub.advance(61 * SECOND); // more than the minute allowed, although the date says less
     return renew(old);
   },
   'after the new access was renewed in turn': async ({ old, lost, renew }) => {

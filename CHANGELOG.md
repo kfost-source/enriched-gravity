@@ -56,6 +56,8 @@ Tested with simulated hardware only.
 ### Safer
 
 - Controllers stay connected when the hub's clock is corrected.
+- Sign-ins, codes and connections end after the time they were given, also when the hub's clock is set back.
+- Old history is not deleted while the date of the hub is in doubt. After two weeks or more, the hub asks you under **Alerts**.
 - Restarting the hub no longer forgets the last few seconds of running time, also after a crash or a power cut.
 - The controller client now also runs your safe-state step when a sensor or a command fails, and at start and
   stop. After a power cut it cannot, so the wiring has to be safe by itself.

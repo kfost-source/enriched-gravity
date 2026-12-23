@@ -112,6 +112,27 @@ export async function alertChecks(fx, check, shots) {
       }
       await page.close();
     }
+
+    // The hub was off for two months, or its date is wrong. Only the owner can say.
+    await hub.stop();
+    const later = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+    later.prepare("UPDATE docs SET data = json_set(data, '$.trusted', ?1, '$.date', ?1) WHERE col = 'meta' AND id = 'clock'").run(Date.now() - 60 * 24 * H);
+    later.close();
+    await hub.start();
+    for (const [size, width, height] of [['phone', 390, 844], ['desktop', 1280, 800]]) {
+      const page = await fx.page({ width, height, cookies: hub.cookies });
+      await page.goto(`${hub.origin}/#/alerts`);
+      await check(`alerts: a doubtful date asks the owner, ${size}`, async () => {
+        await page.until(`document.querySelector('.alert[data-id="date"] button')?.innerText === 'The date is right'`);
+        assert.ok(await page.eval('document.documentElement.scrollWidth <= innerWidth'), 'scrolls sideways');
+        if (shots) await page.screenshot(path.join(shots, `${size}-alert-date.png`));
+        if (size !== 'desktop') return;
+        await page.click('.alert[data-id="date"] button');
+        await page.until(`!document.querySelector('.alert[data-id="date"]') && document.querySelectorAll('.alert').length === 3`);
+      });
+      await page.close();
+    }
+
     // On this hub, because it ends the sign-in.
     await check('no old project name stays in the window title or for a screen reader', async () => {
       const page = await fx.page({ cookies: hub.cookies });
