@@ -310,6 +310,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .shell { display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: 100vh; }
 .side { position: sticky; top: var(--bar); height: calc(100vh - var(--bar)); display: flex; flex-direction: column; gap: 6px; padding: 24px 12px 18px; border-right: 1px solid var(--line); background: var(--glass); overflow-y: auto; }
 .side .brand { padding: 4px 14px 26px; }
+[data-logo='hidden'] .side .brand { display: none; } /* the menu moves into its place */
 .nav { display: flex; flex-direction: column; gap: 4px; }
 .nav a { display: flex; align-items: center; gap: 14px; height: 46px; padding: 0 14px; border-radius: 12px; color: var(--text-2); font-weight: 500; text-decoration: none; }
 .nav a .icon { color: var(--muted); }
@@ -341,7 +342,8 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
   [data-menu='icons'] .shell:not(.offline) .side-foot .btn { flex: none; width: 38px; height: 34px; padding: 0; }
 
   /* Tabs on top, like in a web browser: the open one runs into the page below it. */
-  [data-menu='tabs'] { --strip: 46px; --tab: clamp(138px, calc((100vw - 331px) / var(--tabs, 6)), 200px); } /* every tab is this wide; --tabs is their number */
+  [data-menu='tabs'] { --strip: 46px; --tab: clamp(138px, calc((100vw - 436px) / var(--tabs, 6)), 200px); } /* every tab is this wide; --tabs is their number */
+  [data-menu='tabs'][data-logo='hidden'] { --tab: clamp(138px, calc((100vw - 252px) / var(--tabs, 6)), 200px); }
   [data-menu='tabs'] .shell:not(.offline) { display: block; }
   [data-menu='tabs'] .shell:not(.offline) .side { z-index: 30; height: var(--strip); flex-direction: row; align-items: flex-end; gap: 0; padding: 0 12px; border: 0; background: var(--strip-back); overflow: visible; }
   [data-menu='tabs'] .shell:not(.offline) .main { margin: 0 auto; }
@@ -350,7 +352,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
   [data-menu='tabs'] .shell:not(.offline) .nav { flex-direction: row; gap: 0; min-width: 0; }
   [data-menu='tabs'] .shell:not(.offline) .nav.primary { flex: none; }
   [data-menu='tabs'] .shell:not(.offline) .nav.projects { flex: 1 1 0; margin-left: -9px; padding-left: 9px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  [data-menu='tabs'] .shell:not(.offline) .nav a { position: relative; flex: 0 0 var(--tab); min-width: 0; height: 42px; justify-content: center; gap: 7px; padding: 0 5px 4px; border-radius: 10px 10px 0 0; font-size: 13px; font-weight: 500; white-space: nowrap; color: var(--muted); }
+  [data-menu='tabs'] .shell:not(.offline) .nav a { position: relative; flex: none; width: var(--tab); min-width: 0; height: 42px; justify-content: center; gap: 7px; padding: 0 5px 4px; border-radius: 10px 10px 0 0; font-size: 13px; font-weight: 500; white-space: nowrap; color: var(--muted); }
   [data-menu='tabs'] .shell:not(.offline) .nav a .icon { width: 17px; height: 17px; }
   [data-menu='tabs'] .shell:not(.offline) .nav a::after { content: ''; position: absolute; right: 0; top: 11px; width: 1px; height: 16px; background: var(--line-3); opacity: 0.6; }
   [data-menu='tabs'] .shell:not(.offline) .nav a:hover { color: var(--text); background: var(--shine); }
@@ -362,7 +364,8 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
   [data-menu='tabs'] .shell:not(.offline) .side-foot .btn { flex: none; width: 36px; padding: 0; }
 }
 @media (min-width: 861px) and (max-width: 1240px) { /* all names stay readable: without the icons, and with the short logo */
-  [data-menu='tabs'] { --tab: clamp(98px, calc((100vw - 240px) / var(--tabs, 6)), 150px); }
+  [data-menu='tabs'] { --tab: clamp(98px, calc((100vw - 345px) / var(--tabs, 6)), 150px); }
+  [data-menu='tabs'][data-logo='hidden'] { --tab: clamp(98px, calc((100vw - 303px) / var(--tabs, 6)), 150px); }
   [data-menu='tabs'] .shell:not(.offline) .nav.primary a .icon { display: none; }
   [data-menu='tabs'] .shell:not(.offline) .brand .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   [data-menu='tabs'] .shell:not(.offline) .brand .short { display: block; }
@@ -423,6 +426,7 @@ button.brand:hover { color: var(--text-2); }
 [data-tip] { -webkit-touch-callout: none; }
 
 /* ---------- settings of the app ---------- */
+.appearance .seg + .small { margin-top: 9px; }
 .appearance h3 { margin: 18px 0 9px; color: var(--muted); font-size: 13px; font-weight: 550; }
 .choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .choice { display: grid; justify-items: start; align-content: start; gap: 5px; padding: 14px 16px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--panel-2); text-align: left; cursor: pointer; }
@@ -650,6 +654,7 @@ details.data summary { cursor: pointer; color: var(--muted); }
   /* Brand and account on top, main sections in a labelled bar within thumb reach. */
   .side { position: static; height: auto; flex-direction: row; align-items: center; padding: 8px 14px; border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
   .side .brand { padding: 6px 0; font-size: 11px; letter-spacing: 0.12em; }
+  [data-logo='hidden'] .side .nav.alerts { margin: 0 auto 0 -11px; } /* into the logo's place */
   .side .eyebrow, .nav.projects, .side-foot .who { display: none; }
   .side-foot { margin: 0 0 0 auto; padding: 0; border: 0; flex-direction: row; }
   .nav.primary { position: fixed; z-index: 40; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line-2); }

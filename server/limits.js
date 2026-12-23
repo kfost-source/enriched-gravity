@@ -66,6 +66,7 @@ export function endManual(state, but = () => false) {
   }
 }
 
+export const JUST_STOPPED = 'it has only just stopped'; // an ordinary pause, not worth an alert
 const secs = (n) => (n === undefined ? Infinity : n * 1000);
 const restMs = (L) => Math.max(L?.restSec ?? 60, L?.minOffSec ?? 0) * 1000;
 
@@ -185,7 +186,7 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
       if (lock) return lock;
       if (L && o.daily >= secs(L.maxDailySec)) return 'its running time for today is used up';
       if (L && o.run >= secs(L.maxOnSec)) return 'it has run for as long as it may and takes a break';
-      if (!running && o.off !== null && o.off < (L?.minOffSec ?? 0) * 1000) return 'it has only just stopped';
+      if (!running && o.off !== null && o.off < (L?.minOffSec ?? 0) * 1000) return JUST_STOPPED;
       return null;
     }
     o.blocked = blocked;
@@ -242,7 +243,7 @@ export function refusal(doc, c, state, value, stop) {
   const L = doc.limits[c.key], o = outOf(state, c.key);
   if (!L) return null;
   // Switched off a moment ago, and the hardware has not even reported it yet.
-  if (L.minOffSec && o.running && o.sent === safeOf(doc, c) && o.sentAge < TRUST_SENT_MS) return 'it has only just stopped';
+  if (L.minOffSec && o.running && o.sent === safeOf(doc, c) && o.sentAge < TRUST_SENT_MS) return JUST_STOPPED;
   return o.blocked || null;
 }
 

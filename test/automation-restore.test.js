@@ -94,7 +94,7 @@ test('an emergency stop stays on, whether it is in the backup, in the current da
 test('an emergency stop survives a backup from before there was automation, and unreadable settings', async (t) => {
   const { hub, get, post, backup, restore } = await setUp(t);
   await hub.restart(async () => {
-    inDatabase(hub, (db) => db.exec('DROP TRIGGER project_deleted_dosing; DROP TABLE dosing; DROP TABLE dosing_log; DROP TABLE calibrations; DROP TRIGGER project_deleted_automation; DROP TABLE automation; DROP TABLE automation_log; PRAGMA user_version = 4'));
+    inDatabase(hub, (db) => db.exec('DROP TRIGGER project_deleted_dosing; DROP TABLE dosing; DROP TABLE dosing_log; DROP TABLE calibrations; DROP TRIGGER project_deleted_alerts; DROP TABLE alerts; DROP TRIGGER project_deleted_automation; DROP TABLE automation; DROP TABLE automation_log; PRAGMA user_version = 4'));
     await backup();
   });
   await post('stop');
