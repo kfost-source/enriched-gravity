@@ -1,0 +1,225 @@
+# Device interface, version 1
+
+This is how other people's gear plugs in to an Enriched Gravity controller: a pH circuit, a
+flow meter, a relay board, or something you built. Anyone may write a driver, for any part, and
+anyone can check one with the test that comes with it.
+
+> **Tested with fake devices only.** The interface, the example drivers and the MicroPython client
+> have never been run on real hardware by this project. Read [Before you connect a pump](#before-you-connect-a-pump).
+
+## The idea
+
+A **driver** is a small folder of plain files on the controller. It has two parts:
+
+- `driver.json`, the **declaration**: what the device reads, what it controls, its safe state and
+  its settings. It is data, so you can read all of it before any code runs.
+- `driver.py`, the **code**: a class with a few short methods.
+
+You list your devices in `devices.json` and approve them. Then `devices.py` reads the sensors,
+applies the commands and keeps the outputs safe, using the signed link in [README.md](README.md).
+
+**What the hub can and cannot do.** The hub never sends code, drivers, settings or approvals to a
+controller, and there is no request that would. All it can send is a number for a channel. Neither
+a device nor an AI agent can add a driver: only somebody who can edit files on the controller can.
+
+## Use a device
+
+```bash
+python3 hardware/devices.py list                       # the drivers in hardware/drivers
+python3 hardware/devices.py test relay                 # the compatibility test, on a fake device
+python3 hardware/devices.py approve devices.json       # shows everything, then asks you
+python3 hardware/devices.py run devices.json --env node.env --fake   # real hub, fake devices
+python3 hardware/devices.py run devices.json --env node.env          # real hub, real devices
+```
+
+`devices.json`:
+
+```json
+{
+  "interface": 1,
+  "devices": [
+    { "id": "reservoir_ph", "driver": "ezo_ph",
+      "channels": { "ph": "ph" } },
+    { "id": "feed_pump", "driver": "relay",
+      "settings": { "pin": 17, "active_low": true },
+      "channels": { "on": "pump_on" },
+      "limits": { "on": { "maxOnSec": 120, "restSec": 300 } } }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | Your name for this device: `a-z`, `0-9` and `_`, starting with a letter. |
+| `driver` | The driver's folder name. |
+| `settings` | Values for the settings its declaration lists. |
+| `channels` | Which project channel each point feeds: `"point": "channel_key"`. Points you leave out are not connected. |
+| `limits` | For each connected output, `maxOnSec`: the longest it may stay away from its safe state. It is required, so that you decide; `null` means no limit. `restSec` (normally 60) is how long it must then be safe, without a break, before that time starts over. `minOffSec` is the shortest pause after any stop. A restart counts as a stop with the time used up. A number output also takes a narrower `min` and `max`. |
+| `io` (top level, optional) | `gpiochip` and `i2c_bus` on Linux; `scl`, `sda` and `onewire_pin` on a microcontroller. |
+
+### Approval
+
+`approve` shows what each device reads and controls, its safe state, its settings and limits, and
+anything its code may do besides talking to its device. It saves your answer in `approved.json`,
+as fingerprints (SHA-256) of `devices.json` and of each driver's `driver.json`, `driver.py` and `fake.py`. If one of the
+files it needs changes by one byte, the controller refuses to start until you approve again. (It needs `fake.py` only with `--fake`.)
+
+**Approval is a decision, not a cage.** An approved driver runs with the same rights as the
+controller program. The automatic check refuses drivers that import or call things a driver does
+not need, which catches mistakes and makes surprises visible, but it cannot stop code that is
+written to hide. Read `driver.py` before you approve it. Run the controller as a user with no other rights,
+and approve as that same user: nobody else can read `approved.json`.
+`test` runs `driver.py` and `fake.py` without asking for an approval, so read both before you test a driver from somebody else.
+
+## Write a driver
+
+Copy `hardware/drivers/template`, rename the folder, and edit its three files. Then run
+`python3 hardware/devices.py test your_driver` until it passes.
+
+### `driver.json`
+
+```json
+{
+  "interface": 1,
+  "name": "relay",
+  "version": "1.0.0",
+  "title": "Relay or transistor switch",
+  "license": "AGPL-3.0-or-later",
+  "uses": ["gpio"],
+  "points": {
+    "on": { "kind": "actuator", "type": "boolean", "label": "Switched on", "safe": { "setting": "safe_on" } }
+  },
+  "settings": {
+    "pin": { "type": "integer", "min": 0, "max": 511, "help": "GPIO number" },
+    "active_low": { "type": "boolean", "default": false, "help": "The board switches on when the pin is low" },
+    "safe_on": { "type": "boolean", "default": false, "help": "Safe state is on (for an air pump, say)" }
+  },
+  "example": { "pin": 17 }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `interface` | The version of this document: `1`. A controller refuses a version it does not know. |
+| `name`, `version`, `title`, `license` | `name` is the folder name. `version` is the driver's own. |
+| `summary` | Optional: what it is for and what it needs, in a sentence or two. |
+| `uses` | The hardware access it needs: `gpio`, `pulses`, `i2c`, `onewire`. It gets nothing else. |
+| `shares_address` | Optional: `true` if several devices with this driver may use one I2C address, such as the inputs of one converter. Otherwise that is refused. |
+| `imports` | Optional: Python modules it needs besides `math`, `struct` and `binascii`. The owner is warned about each one, because it means the driver can do more than talk to its device, and changes to that module are not noticed. Files from the `hardware` folder or the drivers' folder are refused: put everything in `driver.py`. A module that loads others by name, such as `importlib`, can still reach them, so be wary of one. |
+| `points` | What it reads (`"kind": "sensor"`) and controls (`"kind": "actuator"`). `type` is `number` (then `min` and `max` are required) or `boolean`. `label` and `unit` are optional. |
+| `safe` | Required for each actuator: the value that is safe, or `{"setting": "name"}` when the owner chooses it. |
+| `settings` | `type` is `integer`, `number`, `boolean` or `text`. Numbers take `min` and `max`; a text can list its `choices`. A setting without a `default` must be filled in. |
+| `example` | Settings for the compatibility test to use. |
+
+Unknown fields are refused, so a typing mistake cannot pass unseen.
+
+### `driver.py`
+
+```python
+class Driver:
+    def __init__(self, settings, io): ...   # connect; every output must start in its safe state
+    def read(self): ...                     # sensors: return {"point": value}
+    def write(self, point, value): ...      # outputs: do it, or raise an error
+    def state(self): ...                    # outputs: return {"point": value} as they are now
+    def safe(self): ...                     # outputs: put all of them in their safe state
+```
+
+A driver without sensors leaves out `read`; one without outputs leaves out the last three.
+
+`settings` has every declared setting, checked, with defaults filled in. `io` is the only way to
+the hardware, which is what makes a driver testable and lets the same file run on a Raspberry Pi and on a
+microcontroller:
+
+| Call | Gives you |
+|---|---|
+| `io.output(pin, level)` | An output pin that starts at `level`: `.set(level)`, `.get()` |
+| `io.input(pin, pull)` | An input pin; `pull` is `"up"`, `"down"` or `None`: `.get()` |
+| `io.pulses(pin, pull)` | A pulse counter: `.count()` is the total since it was opened |
+| `io.i2c(address)` | A device on the I2C bus: `.write(data)`, `.read(length)` |
+| `io.onewire(serial)` | A 1-Wire thermometer: `.celsius()` |
+| `io.sleep(seconds)` | Waits. Do not use another clock or timer |
+| `io.clock_ms()` | Milliseconds since some moment; it only goes forward |
+
+### Rules
+
+1. **Never invent a reading.** If the device does not answer, or answers nonsense, raise an error.
+   Never return the last value, zero or a guess. Check every checksum the device sends.
+2. **Outputs start safe.** `__init__` leaves every output in its safe state, with no moment in another state on the way.
+3. **`safe()` works at any time**, more than once, also when a reading or an earlier `write()` is
+   stuck or has failed. Switch first; do anything else afterwards.
+4. **`write()` finishes the job or raises an error.** It must not start something that runs on by itself.
+   If a value is too small for the hardware, use the smallest it can do or raise an error; do not round it to "off".
+5. **`state()` tells the truth**: what the output is doing, not what was asked. It must be quick.
+6. **Be quick.** Any method that takes longer than 5 seconds fails the test, and the controller
+   treats a call of more than 10 seconds as hung.
+7. **Hold no lock and wait for nothing without a time limit.** Methods run in a helper thread.
+   After a hang another thread takes over, so `safe()`, or `write()` with the safe value, can run while an
+   older call is still stuck.
+8. **Do not retry for long.** The controller comes round again in a few seconds.
+
+A device with a slow part, such as a motor valve that takes a minute to turn, declares the
+target as its output and the measured position as a separate sensor.
+
+### `fake.py`
+
+A pretend device, so that anyone can test the driver without owning the part:
+
+```python
+class Fake:
+    samples = {"ph": [4.0, 7.0, 9.18]}        # sensor values to try
+    def __init__(self, io, settings): ...     # attach a pretend device to the pretend pins and buses
+    def set(self, point, value): ...          # make the pretend world have this value
+    def get(self, point): ...                 # outputs: what the pretend load is doing
+```
+
+It should speak the device's real protocol, checksums included. A fake made from the datasheet shows that the
+driver agrees with the datasheet, not that it works with the part.
+
+## The compatibility test
+
+`python3 hardware/devices.py test NAME` checks that:
+
+- the declaration is valid, and the code imports and calls only what it declares;
+- each sensor reports what the fake device has, within its declared range;
+- a dead bus, a garbled answer or a missing device gives an error, never a reading, and the
+  driver works again afterwards;
+- outputs start safe without a flicker, do what they are told, and report their real state;
+- `safe()` works twice in a row, after a failed command, and while an earlier command is stuck;
+- a stuck command that finishes late does not leave the output on;
+- no call takes longer than 5 seconds.
+
+Passing means "keeps the rules of this interface on a fake device". It does not mean the wiring,
+the part or the calibration is right.
+
+## What the controller does with your outputs
+
+Besides the table of faults in [README.md](README.md), `devices.py`:
+
+- puts **every** output in its safe state if **any** connected device fails, and tries each output even if
+  another one cannot be reached;
+- checks each output with `state()` after every command and after every `safe()`. A mismatch is a fault. The safe value must be met
+  exactly; other values of a number output may be off by 1 % of its range, as long as the output is not at its safe value;
+- refuses a command outside the declared range or your limits, and also keeps the limits and the emergency stop of the hub (see
+  [README.md](README.md)); the MicroPython client does not;
+- hands your `maxOnSec` and `restSec` to the controller program, which returns the output to its safe
+  state when the time is up. Repeating the command does not restart the clock;
+- treats a reading outside the declared range as a fault, not as a reading.
+
+After a fault, outputs stay safe until a new command arrives, and while any connected sensor is
+broken only the safe value is accepted.
+
+## Before you connect a pump
+
+- Test with a lamp or a meter in place of the load. Then pull out the sensor, stop the
+  program (`kill -9`) and cut the power, and watch what the output does each time.
+- When the program or the board stops, nobody controls its pins: they may float or even keep their last level. Use a pull-up or pull-down resistor, or
+  a relay board, that is off when the pin floats.
+- Choose normally closed valves, and fit a float switch that cuts the pump without any software.
+- The software cannot help if the whole computer freezes. Use the board's hardware watchdog.
+
+## Versions
+
+A change that would break an existing driver gets a new `interface` number, and this document will
+say how long the old one keeps working. Additions that old drivers can ignore do not change it.
+Drivers in this repository are AGPL-3.0-or-later; yours can have any licence you like if you
+publish it yourself, as long as it may be used with this software.

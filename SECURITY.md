@@ -348,6 +348,12 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   node. The client keeps it with the signature, checks it again after a restart, and refuses a set that is older, altered,
   for another node or project, or not fully understood. If the saved set is damaged, nothing may run until the
   hub has sent it again. Whoever can read the node key can also forge a set.
+- **Device drivers are installed on the controller by hand**, never through the hub: there is no
+  request that sends code, settings or approvals to a controller. `devices.py run` and the
+  MicroPython client run a driver only after you approve it, and a changed file ends the approval.
+  `devices.py test` runs a driver's code on a fake device without an approval. Changes to other
+  Python modules that a driver uses are not noticed; `approve` names them. No driver is
+  confined, so read it before you test or approve it: see [hardware/DEVICES.md](hardware/DEVICES.md).
 
 ## Before you go online
 

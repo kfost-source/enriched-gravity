@@ -1,0 +1,16 @@
+{
+  "interface": 1,
+  "name": "ds18b20",
+  "version": "1.0.0",
+  "title": "Water temperature: DS18B20 probe",
+  "license": "AGPL-3.0-or-later",
+  "summary": "On the 1-Wire bus. On a Raspberry Pi, switch on the 1-Wire interface first.",
+  "uses": ["onewire"],
+  "points": {
+    "temperature": {"kind": "sensor", "type": "number", "label": "Water temperature", "unit": "°C", "min": -55, "max": 125}
+  },
+  "settings": {
+    "serial": {"type": "text", "help": "The probe's serial number, such as 28-0123456789ab"}
+  },
+  "example": {"serial": "28-0123456789ab"}
+}
