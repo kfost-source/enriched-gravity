@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // One project: digital twin, live dashboard, build guide, hardware, Claude, settings.
-import { h, clear, icon, field, toast, modal, confirmDialog, copyText, segmented, toggle, ago, clock, withUnit, money, blank, errorState, skeletonCards, loadingNote, busy } from '../dom.js';
+import { h, clear, icon, field, toast, modal, confirmDialog, copyText, segmented, toggle, ago, clock, withUnit, money, blank, errorState, skeletonCards, loadingNote, busy, hubNow } from '../dom.js';
 import { api, session, remembered } from '../api.js';
 import { Twin2D } from '../twin2d.js';
 import { createWidget } from '../widgets.js';
@@ -44,23 +44,33 @@ export function projectView(main, id, firstTab, known) {
   main.append(head, linkBar, tabsEl, body);
 
   const command = (key, value) => api.post(`${path}/commands`, { channel: key, value });
-  const fetchProject = async () => {
-    const next = (await api.get(path)).project;
+  /** Pass on readings that came with an answer instead of the live stream, each with its own time. */
+  const sync = () => {
+    if (chart && values[chart.key] !== undefined) chart.add(times[chart.key], values[chart.key]);
+    ctl?.onSync?.();
+  };
+  let asked = 0, got = 0;
+  const fetchProject = async (background) => {
+    const mine = ++asked;
+    const next = (await api.get(path, { background })).project;
     if (!alive) return false;
+    if (mine < got) return true; // a later answer is already on screen
+    got = mine;
     project = next;
     merge(project.values);
     return true;
   };
-  const reload = async () => { if (await fetchProject()) drawHead(); };
+  const reload = async (background) => { if (await fetchProject(background)) { drawHead(); sync(); } };
   const liveDot = h('span.dot'), liveText = h('span'), liveChip = h('span.chip', liveDot, liveText);
-  let linkLost = false;
+  let linkLost = false, missed = false; // missed: something may have changed while the hub was out of reach
   function drawLive() {
-    const fresh = !linkLost && Date.now() - lastData < FRESH_MS;
+    const fresh = !linkLost && hubNow() - lastData < FRESH_MS;
     liveDot.classList.toggle('pulse', fresh);
     liveText.textContent = linkLost ? 'Not connected' : fresh ? 'Receiving data' : lastData ? `Last data ${ago(lastData)}` : 'No data yet';
     liveChip.className = `chip ${fresh ? 'ok' : 'warn'}`;
   }
   function setLink(lost) {
+    if (lost) missed = true;
     if (lost === linkLost) return;
     linkLost = lost;
     linkBar.classList.toggle('hidden', !lost);
@@ -88,8 +98,40 @@ export function projectView(main, id, firstTab, known) {
       if (on) tabsEl.scrollLeft = a.offsetLeft - tabsEl.offsetLeft - (tabsEl.clientWidth - a.offsetWidth) / 2;
     }
   }
+  let touched = false; // whether a form on the open tab has been used since it was drawn
+  for (const ev of ['input', 'change', 'click', 'focusin']) body.addEventListener(ev, () => (touched = true));
+  /**
+   * Forms are never redrawn under the owner's hands. `fields` returns what the form was filled from:
+   * when that changes elsewhere, an unused form is refreshed and a used one says so.
+   */
+  function keepForm(fields) {
+    let drawn = JSON.stringify(fields()), saving = false;
+    const note = h('div.notice.warn.hidden', { role: 'status', style: { 'margin-bottom': '16px' } }, icon('alert'),
+      h('div.grow', h('b', 'This project was changed somewhere else. '), 'Your unsaved text is still here. Saving replaces the other change.'),
+      h('button.btn.sm', { type: 'button', on: { click: drawTab } }, 'Discard mine, show the latest'));
+    body.prepend(note);
+    return {
+      check() {
+        if (saving || JSON.stringify(fields()) === drawn) return;
+        if (touched) note.classList.remove('hidden');
+        else drawTab();
+      },
+      async save(send) {
+        saving = true;
+        try {
+          await send();
+          await reload().catch(() => {});
+          drawn = JSON.stringify(fields());
+          note.classList.add('hidden');
+        } finally {
+          saving = false;
+        }
+      },
+    };
+  }
   function drawTab() {
     const y = window.scrollY;
+    touched = false;
     ctl?.destroy?.();
     ctl = null;
     clear(body);
@@ -146,7 +188,7 @@ export function projectView(main, id, firstTab, known) {
       if (next !== '3d') twin.plane = next;
       twin.setScene(project.scene, project.channelDefs);
       lastExtent = extentKey(project.scene);
-      twin.setValues(values, Date.now() - lastData < FRESH_MS);
+      twin.setValues(values, hubNow() - lastData < FRESH_MS);
       twin.setLabels(labels);
       twin.select(selected);
     }
@@ -199,6 +241,11 @@ export function projectView(main, id, firstTab, known) {
     drawLiveCard();
 
     return {
+      onSync() {
+        twin?.setValues(values, hubNow() - lastData < FRESH_MS);
+        for (const w of selWidgets) if (times[w.key] > w.time) w.update(values[w.key], times[w.key]);
+        for (const [k, [c, dd]] of liveRows) dd.textContent = withUnit(c, values[k]);
+      },
       onValues(v, t) {
         twin?.setValues(values, true);
         for (const w of selWidgets) if (v[w.key] !== undefined) w.update(v[w.key], t);
@@ -234,9 +281,10 @@ export function projectView(main, id, firstTab, known) {
     const groups = new Map();
     for (const c of project.channelDefs) (groups.get(c.group) || groups.set(c.group, []).get(c.group)).push(c);
     if (!project.channelDefs.length) body.append(h('div.card', blank({ ic: 'gauge', title: 'Nothing to show yet', text: 'This project has no sensors or controls. Ask Claude to add them, or paste a design on the Claude tab.', action: h('a.btn', { href: `#/p/${id}/claude` }, 'Go to the Claude tab') })));
-    if (!project.sim && !project.nodesOnline) {
-      body.append(h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but no controller is online. ', h('a', { href: `#/p/${id}/hardware` }, 'Connect a controller or switch to simulation →'))));
-    }
+    const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but no controller is online. ', h('a', { href: `#/p/${id}/hardware` }, 'Connect a controller or switch to simulation →')));
+    const drawNoData = () => noData.classList.toggle('hidden', !!project.sim || project.nodesOnline > 0);
+    drawNoData();
+    body.append(noData);
     for (const [group, chans] of groups) {
       const grid = h('div.widgets');
       for (const c of chans) {
@@ -250,13 +298,13 @@ export function projectView(main, id, firstTab, known) {
     let open = true;
     const channels = JSON.stringify(project.channelDefs);
     /** A few at a time: quick on a slow connection without crowding out commands. */
-    const loadHistory = () => {
+    const loadHistory = (background) => {
       const todo = project.channelDefs.filter((c) => c.type === 'number' && c.kind === 'sensor');
       const next = async () => {
         while (open && todo.length) {
           const c = todo.shift();
           try {
-            const r = await api.get(`${path}/history?channel=${encodeURIComponent(c.key)}&minutes=30`);
+            const r = await api.get(`${path}/history?channel=${encodeURIComponent(c.key)}&minutes=30`, { background });
             if (open) widgets.get(c.key)?.history(r.points);
           } catch {
             /* the chart fills from live readings instead */
@@ -267,16 +315,17 @@ export function projectView(main, id, firstTab, known) {
     };
     loadHistory();
     return {
-      onDesign: () => { if (JSON.stringify(project.channelDefs) !== channels) drawTab(); },
-      onNodes: () => { if (!project.sim) drawTab(); },
-      onBack: loadHistory,
+      onDesign: () => { if (JSON.stringify(project.channelDefs) !== channels) drawTab(); else drawNoData(); },
+      onNodes: drawNoData,
+      onBack: () => loadHistory(true),
+      onSync: () => { for (const [k, w] of widgets) if (times[k] > w.time) w.update(values[k], times[k]); },
       onTick: (now) => widgets.forEach((w) => w.tick(now)),
       onValues(v, t) {
         for (const [k, val] of Object.entries(v)) widgets.get(k)?.update(val, t);
       },
       onCommand(c) {
         const text = { sent: 'Delivered to the controller…', acked: 'Applied', expired: 'Not delivered: the controller did not check in within 30 s', superseded: '' }[c.status];
-        if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' ? `Applied by ${c.by.replace(/^ai:/, '')}` : text);
+        if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired');
       },
       destroy: () => (open = false),
     };
@@ -330,10 +379,12 @@ export function projectView(main, id, firstTab, known) {
         await api.patch(`/api/projects/${id}`, { sim: v === 'sim' });
         toast(v === 'sim' ? 'Running on the built-in simulation' : 'Listening for live hardware', 'ok');
       } catch (e) {
-        toast(e.message, 'bad');
+        source.set(project.sim ? 'sim' : 'live');
+        toast(`Not changed: ${e.message}`, 'bad');
       }
       window.dispatchEvent(new Event('eg:projects-changed'));
     };
+    const source = segmented([['sim', 'Simulation'], ['live', 'Live hardware']], project.sim ? 'sim' : 'live', setSource);
     const addNode = () => {
       const name = h('input.input', { maxlength: 60, placeholder: 'e.g. Rack controller (ESP32)' });
       modal({ title: 'Add a hardware node', body: field('Name', name, 'One node per controller board.'), actions: [{ label: 'Cancel' }, { label: 'Create key', kind: 'primary', run: async (close) => {
@@ -367,7 +418,7 @@ export function projectView(main, id, firstTab, known) {
     body.append(
       h('div.split',
         h('section.card', h('span.eyebrow', 'Data source'), h('h2', { style: { margin: '6px 0 10px' } }, 'Simulation or live hardware'),
-          segmented([['sim', 'Simulation'], ['live', 'Live hardware']], project.sim ? 'sim' : 'live', setSource),
+          source,
           h('p.muted.mt', project.sim
             ? 'The hub is running the simulation models defined for each channel, so the twin and dashboard behave like the real system before you build it. Commands act on the simulation.'
             : 'The dashboard shows what your controllers report, and commands are queued for them. Simulation is off, so nothing here is made up.'),
@@ -400,7 +451,7 @@ export function projectView(main, id, firstTab, known) {
     body.append(h('div.split',
       h('section.card', h('div.row.between.wrap', h('div', h('span.eyebrow', 'Brief'), h('h2', { style: { 'margin-top': '6px' } }, 'What Claude reads first')),
         h('div.row', h('button.btn.sm', { type: 'button', on: { click: () => copyText(brief.value, 'Brief copied') } }, icon('copy', 14), 'Copy'),
-          h('button.btn.sm.primary', { type: 'button', on: { click: busy(async () => { try { await api.patch(path, { brief: brief.value }); toast('Brief saved', 'ok'); } catch (e) { toast(`Not saved: ${e.message}`, 'bad'); } }) } }, 'Save'))),
+          h('button.btn.sm.primary', { type: 'button', on: { click: busy(async () => { try { await form.save(() => api.patch(path, { brief: brief.value })); toast('Brief saved', 'ok'); } catch (e) { toast(`Not saved: ${e.message}`, 'bad'); } }) } }, 'Save'))),
         h('div.mt', brief)),
       h('div.col.gap-lg',
         h('section.card', h('span.eyebrow', 'With the connector'), h('h2', { style: { margin: '6px 0 10px' } }, 'Design it with Claude'),
@@ -433,7 +484,8 @@ export function projectView(main, id, firstTab, known) {
             }
           }) } }, 'Validate and apply'),
           h('button.btn', { type: 'button', on: { click: () => copyText(exportJson(), 'Design JSON copied') } }, icon('copy', 15), 'Copy current design'))))));
-    return {};
+    const form = keepForm(() => [project.brief, project.name]);
+    return { onDesign: form.check };
   }
 
   /* ================= Settings ================= */
@@ -444,7 +496,7 @@ export function projectView(main, id, firstTab, known) {
     const desc = h('textarea.input', { rows: 3, maxlength: 600, value: project.description });
     const save = async () => {
       try {
-        await api.patch(`/api/projects/${id}`, { name: name.value, description: desc.value, settings: draft });
+        await form.save(() => api.patch(path, { name: name.value, description: desc.value, settings: draft }));
         window.dispatchEvent(new Event('eg:projects-changed'));
         toast('Settings saved', 'ok');
       } catch (e) {
@@ -479,7 +531,8 @@ export function projectView(main, id, firstTab, known) {
         h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Off by default. When on, a connection that also holds the “control” permission can set this project’s actuators within their limits. Every command is recorded in the audit log. Turning this on asks for your authenticator code.')), aiSwitch)),
       h('section.card.mt', { style: { 'border-color': 'rgba(255,107,107,0.3)' } }, h('div.row.between.wrap', h('div', h('h2', 'Delete project'), h('p.muted', { style: { 'margin-top': '6px' } }, 'Removes the twin, history and node keys from this hub.')),
         h('button.btn.danger', { type: 'button', on: { click: remove } }, icon('trash', 15), 'Delete'))));
-    return {};
+    const form = keepForm(() => [project.name, project.description, project.settings]);
+    return { onDesign() { aiSwitch.setAttribute('aria-checked', String(!!project.aiControl)); form.check(); } };
   }
 
   const VIEWS = { twin: twinTab, dashboard: dashboardTab, guide: guideTab, hardware: hardwareTab, claude: claudeTab, settings: settingsTab };
@@ -487,11 +540,11 @@ export function projectView(main, id, firstTab, known) {
   /* ----- first load, and every refresh ----- */
   const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online]) });
   let es = null, retry = 0;
-  const tryAgainSoon = () => { clearTimeout(retry); retry = setTimeout(load, 4000); };
-  async function load() {
-    const before = shown();
+  const tryAgainSoon = () => { clearTimeout(retry); retry = setTimeout(() => load(true), 4000); };
+  async function load(background = false) {
+    const before = shown(), revision = project?.revision;
     try {
-      if (!(await fetchProject())) return;
+      if (!(await fetchProject(background))) return;
     } catch (e) {
       if (!alive || e.code === 'unauthenticated') return;
       if (e.status === 404) {
@@ -504,7 +557,17 @@ export function projectView(main, id, firstTab, known) {
       return;
     }
     drawHead();
-    if (shown() !== before) drawTab();
+    if (!before) drawTab();
+    else if (shown() !== before) {
+      ctl?.onDesign?.(project.revision !== revision);
+      ctl?.onNodes?.();
+    }
+    sync();
+    if (es?.readyState === EventSource.OPEN) {
+      setLink(false);
+      if (missed) ctl?.onBack?.();
+      missed = false;
+    }
     connect();
   }
 
@@ -515,18 +578,18 @@ export function projectView(main, id, firstTab, known) {
     const on = (ev, fn) => es.addEventListener(ev, (e) => { if (!alive) return; try { fn(JSON.parse(e.data)); } catch (err) { console.error(err); } });
     on('hello', (d) => {
       merge(d.values);
-      const back = linkLost;
+      sync();
       setLink(false);
       drawLive();
       // Catch up on anything that changed while the connection was down.
-      if (back) load().then(() => ctl?.onBack?.());
+      if (missed) load(true);
     });
     on('telemetry', ({ t, v }) => {
       for (const k of Object.keys(v)) { values[k] = v[k]; times[k] = t; if (chart?.key === k) chart.add(t, v[k]); }
       lastData = t;
       ctl?.onValues?.(v, t);
     });
-    const refresh = (then) => async () => { try { const before = project.revision; await reload(); if (alive) then(project.revision !== before); } catch { /* the next refresh catches up */ } };
+    const refresh = (then) => async () => { try { const before = project.revision; await reload(true); if (alive) then(project.revision !== before); } catch { /* the next refresh catches up */ } };
     on('design', refresh((changed) => ctl?.onDesign?.(changed)));
     on('nodes', refresh(() => ctl?.onNodes?.()));
     on('command', (c) => ctl?.onCommand?.(c));
@@ -536,7 +599,7 @@ export function projectView(main, id, firstTab, known) {
       if (es?.readyState === EventSource.CLOSED) { es = null; tryAgainSoon(); }
     };
   }
-  const liveTimer = setInterval(() => { drawLive(); ctl?.onTick?.(Date.now()); }, 4000);
+  const liveTimer = setInterval(() => { drawLive(); ctl?.onTick?.(hubNow()); }, 4000);
 
   function destroy() {
     alive = false;

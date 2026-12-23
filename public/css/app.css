@@ -423,7 +423,7 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .spark-btn .range-text { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 11.5px; color: var(--faint); }
 .spark-btn:hover .range-text { color: var(--text); }
 .chart { position: relative; height: min(46vh, 340px); min-height: 220px; }
-.chart svg { display: block; width: 100%; height: 100%; outline-offset: 2px; touch-action: pan-y; }
+.chart > svg { display: block; width: 100%; height: 100%; outline-offset: 2px; touch-action: pan-y; }
 .chart .gridline { stroke: var(--line); stroke-width: 1; }
 .chart text { font-family: var(--sans); font-size: 11.5px; fill: var(--muted); font-variant-numeric: tabular-nums; }
 .chart text.limit-text { fill: var(--amber); }

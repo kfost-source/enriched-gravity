@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Live charts. Each one is drawn once; new readings only change the attributes of the
 // existing SVG shapes, at most once per frame, so nothing else on the page is redrawn.
-import { h, s, blank, errorState, segmented, fmtValue, withUnit } from './dom.js';
+import { h, s, blank, errorState, segmented, fmtValue, withUnit, hubNow, ago } from './dom.js';
 import { api } from './api.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -28,9 +28,10 @@ export class Series {
     const all = [...history, ...this.points].sort((a, b) => a[0] - b[0]);
     this.points = all.filter((p, i) => i === all.length - 1 || all[i + 1][0] - p[0] >= Math.min(1000, this.step));
   }
-  /** Pieces with no long silence inside: a gap in the data is drawn as a gap. */
+  /** Pieces with no long silence inside: a gap is several times longer than the usual wait between readings. */
   pieces(from) {
-    const out = [], gap = Math.max(2.5 * MIN, this.step * 5);
+    const waits = this.points.slice(1).map((p, i) => p[0] - this.points[i][0]).sort((a, b) => a - b);
+    const out = [], gap = Math.max(2.5 * MIN, this.step * 5, (waits[waits.length >> 1] || 0) * 3);
     let cur = null, prev = 0;
     for (const p of this.points) {
       if (p[0] < from) continue;
@@ -56,7 +57,7 @@ function shapes(pieces, x, y, floor) {
   let line = '', area = '';
   for (const piece of pieces) {
     const pts = piece.map(([t, v]) => `${x(t).toFixed(1)} ${y(v).toFixed(1)}`);
-    line += `M${pts.join('L')}`;
+    line += `M${pts.join('L')}${pts.length > 1 ? '' : 'h0.01'}`; // a lone reading shows as a dot
     if (pts.length > 1) area += `M${x(piece[0][0]).toFixed(1)} ${floor}L${pts.join('L')}L${x(piece.at(-1)[0]).toFixed(1)} ${floor}Z`;
   }
   return [line, area];
@@ -80,7 +81,7 @@ export function sparkline(ch, onOpen) {
   const series = new Series(SPARK_MINUTES * MIN, 10_000);
   const redraw = perFrame(el, () => {
     const p = series.points;
-    if (p.length < 2) return;
+    if (!p.length) return;
     const end = p.at(-1)[0], from = end - SPARK_MINUTES * MIN, d = domain(p, ch);
     const y = (v) => 28 - ((v - d[0]) / (d[1] - d[0])) * 26;
     const [l, a] = shapes(series.pieces(from), (t) => ((t - from) / (SPARK_MINUTES * MIN)) * 100, y, 30);
@@ -88,7 +89,7 @@ export function sparkline(ch, onOpen) {
     area.setAttribute('d', a);
     for (const [node, v] of [[low, ch.warnLow], [high, ch.warnHigh]]) node.setAttribute('d', v > d[0] && v < d[1] ? `M0 ${y(v).toFixed(1)}H100` : '');
     const vs = p.map((q) => q[1]), lo = fmtValue(ch, Math.min(...vs)), hi = fmtValue(ch, Math.max(...vs));
-    text.textContent = lo === hi ? `Steady at ${lo} ${ch.unit}` : `${lo} to ${hi} ${ch.unit}`;
+    text.textContent = p.length === 1 ? 'One reading so far' : lo === hi ? `Steady at ${lo} ${ch.unit}` : `${lo} to ${hi} ${ch.unit}`;
   });
   return { el, add(t, v) { series.add(t, v); redraw(); }, history(points) { series.merge(points); redraw(); } };
 }
@@ -101,7 +102,7 @@ const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 7200].ma
 function niceTicks(lo, hi, n) {
   const raw = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((k) => k >= raw);
   const out = [];
-  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-6; v += step) out.push(v);
+  for (let i = Math.ceil(lo / step); i * step <= hi + step * 1e-6; i++) out.push(i * step || 0); // never "-0"
   return { ticks: out, digits: Math.max(0, Math.ceil(-Math.log10(step) - 1e-9) + (step / mag === 2.5 ? 1 : 0)) };
 }
 const timeText = (t, minutes) => new Date(t).toLocaleString(undefined, minutes > 1440 ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
@@ -109,7 +110,7 @@ const fullTime = (t) => new Date(t).toLocaleString(undefined, { month: 'short', 
 
 /** One sensor over time, with a range picker, readings under the pointer, a summary and a table. */
 export function createChart(projectId, ch) {
-  let minutes = 60, series = null, load = 0, alive = true, focus = null, view = null, state = 'loading';
+  let minutes = 60, series = null, load = 0, alive = true, focus = null, view = null, state = 'loading', filled = 0;
   const grid = s('g'), line = s('path', { class: 'line' }), area = s('path', { class: 'area' });
   const limits = [['warnLow', 'Low limit'], ['warnHigh', 'High limit']].map(([k, name]) => ({ v: ch[k], name, path: s('path', { class: 'limit' }), text: s('text', { class: 'limit-text', 'text-anchor': 'end' }) }));
   const cross = s('path', { class: 'cross' }), mark = s('circle', { class: 'mark', r: 5 });
@@ -117,18 +118,21 @@ export function createChart(projectId, ch) {
   const tipValue = h('b'), tipTime = h('span'), tip = h('div.tip.hidden', { role: 'status' }, tipValue, tipTime);
   const cover = h('div.skel', { 'aria-hidden': 'true' });
   const plot = h('div.chart', svg, tip, cover);
-  const stat = (label) => { const dd = h('dd', '–'); return { dd, el: h('div', h('dt', label), dd) }; };
+  const stat = (label) => { const dd = h('dd', '–'), dt = h('dt', label); return { dd, dt, el: h('div', dt, dd) }; };
   const st = { now: stat('Now'), lo: stat('Lowest'), avg: stat('Average'), hi: stat('Highest') };
   const rows = h('tbody');
   const table = h('details.data', { on: { toggle: () => fillTable() } }, h('summary', 'Show the readings as a table'), h('div.table-wrap.chart-table.mt', h('table.table', h('thead', h('tr', h('th', 'Time'), h('th', ch.unit ? `${ch.label} (${ch.unit})` : ch.label))), rows)));
   const el = h('div', h('div.row.wrap', segmented(RANGES.map(([m, l]) => [String(m), l]), '60', (v) => { minutes = Number(v); open(); })), h('div.mt', plot), h('dl.chart-stats', Object.values(st).map((x) => x.el)), table);
 
+  const noFigures = () => { for (const x of Object.values(st)) x.dd.textContent = '–'; st.now.dt.textContent = 'Now'; };
   const show = (node) => { plot.querySelectorAll('.blank').forEach((n) => n.remove()); cover.classList.toggle('hidden', node !== cover); if (node && node !== cover) plot.append(node); svg.classList.toggle('hidden', !!node && node !== cover); };
 
   async function open() {
     const mine = ++load;
     state = 'loading';
     focus = null;
+    view = null;
+    noFigures();
     series = new Series(minutes * MIN, Math.max(10_000, (minutes * MIN) / 600));
     show(cover);
     try {
@@ -148,11 +152,12 @@ export function createChart(projectId, ch) {
   const redraw = perFrame(plot, () => {
     if (state !== 'ready') return;
     const W = plot.clientWidth, H = plot.clientHeight, p = series.points;
-    if (p.length < 2) return show(blank({ ic: 'chart', title: 'No readings in this period', text: 'Readings appear here as soon as they arrive. Try a longer period to see older ones.' }));
-    show(null);
-    const end = Math.max(p.at(-1)[0], Date.now() - 15_000), from = end - minutes * MIN;
+    const end = Math.max(p.at(-1)?.[0] ?? 0, hubNow() - 15_000), from = end - minutes * MIN;
     const shown = p.filter((q) => q[0] >= from);
-    const d = domain(shown.length ? shown : p, ch), { ticks, digits } = niceTicks(d[0], d[1], H < 260 ? 4 : 5);
+    if (!shown.length) view = null, noFigures();
+    if (!shown.length) return show(blank({ ic: 'chart', title: 'No readings in this period', text: 'Readings appear here as soon as they arrive. Try a longer period to see older ones.' }));
+    show(null);
+    const d = domain(shown, ch), { ticks, digits } = niceTicks(d[0], d[1], H < 260 ? 4 : 5);
     const labels = ticks.map((v) => v.toFixed(digits));
     const L = Math.max(...labels.map((x) => x.length)) * 7 + 12, R = W - 10, T = 12, B = H - 26;
     const x = (t) => L + ((t - from) / (end - from)) * (R - L), y = (v) => B - ((v - d[0]) / (d[1] - d[0])) * (B - T);
@@ -175,8 +180,10 @@ export function createChart(projectId, ch) {
     }
     view = { x, y, from, end, L, R, T, B, W, shown };
     const vs = shown.map((q) => q[1]);
-    if (vs.length) {
+    {
       const lo = Math.min(...vs), hi = Math.max(...vs);
+      const last = shown.at(-1)[0];
+      st.now.dt.textContent = hubNow() - last < MIN ? 'Now' : `Latest, ${ago(last)}`;
       st.now.dd.textContent = withUnit(ch, vs.at(-1));
       st.lo.dd.textContent = withUnit(ch, lo);
       st.avg.dd.textContent = withUnit(ch, vs.reduce((n, v) => n + v, 0) / vs.length);
@@ -184,6 +191,7 @@ export function createChart(projectId, ch) {
       svg.setAttribute('aria-label', `${ch.label}, last ${RANGES.find(([m]) => m === minutes)[1]}: from ${withUnit(ch, lo)} to ${withUnit(ch, hi)}. Use the left and right arrow keys to read values.`);
     }
     drawFocus();
+    if (table.open && Date.now() - filled > 10_000 && getSelection().isCollapsed) fillTable();
   });
 
   /** `focus` is a moment in time, so the reading stays put while the chart moves on. */
@@ -217,6 +225,7 @@ export function createChart(projectId, ch) {
 
   function fillTable() {
     if (!table.open || state !== 'ready') return;
+    filled = Date.now();
     const p = series.points, every = Math.ceil(p.length / 100);
     rows.replaceChildren(...p.filter((_, i) => (p.length - 1 - i) % every === 0).reverse().map(([t, v]) => h('tr', h('td', fullTime(t)), h('td.num', fmtValue(ch, v)))));
   }

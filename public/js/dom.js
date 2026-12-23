@@ -204,9 +204,17 @@ export function segmented(options, value, onChange) {
 
 /* ---------- formatting ---------- */
 
+// Readings carry the hub's time. This device's clock may differ, so ages are worked out on the hub's.
+let clockGap = 0;
+export function setHubTime(t) {
+  const gap = t + 500 - Date.now(); // the header is in whole seconds
+  if (Math.abs(gap - clockGap) > 2000) clockGap = Math.abs(gap) > 2000 ? gap : 0;
+}
+export const hubNow = () => Date.now() + clockGap;
+
 export function ago(ts) {
   if (!ts) return 'never';
-  const sec = Math.max(0, (Date.now() - ts) / 1000);
+  const sec = Math.max(0, (hubNow() - ts) / 1000);
   if (sec < 10) return 'just now';
   if (sec < 60) return `${Math.floor(sec)} seconds ago`;
   if (sec < 3600) return `${Math.floor(sec / 60)} min ago`;

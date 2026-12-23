@@ -20,9 +20,9 @@ let visit = 0; // counts navigations, so a slow screen cannot appear over a newe
 let run = 0; // counts (re)starts, for the same reason
 let projects = [];
 
-async function refreshProjects() {
+async function refreshProjects(background = false) {
   const mine = run;
-  const list = (await api.get('/api/projects')).projects;
+  const list = (await api.get('/api/projects', { background })).projects;
   if (mine !== run) return projects;
   projects = list;
   drawProjectNav();
@@ -189,5 +189,5 @@ window.addEventListener('eg:signed-out', () => {
   start();
 });
 // Keep project status (online, offline, updated) current without a reload.
-setInterval(() => { if (session.state?.authenticated && !document.hidden && projectNavEl?.isConnected) refreshProjects().catch(() => {}); }, 15_000);
+setInterval(() => { if (session.state?.authenticated && !document.hidden && projectNavEl?.isConnected) refreshProjects(true).catch(() => {}); }, 15_000);
 start();

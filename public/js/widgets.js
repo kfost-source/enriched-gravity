@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Dashboard widgets: one card per channel. Sensors show a value with a trend;
 // actuators add a control that sends a bounded command to the hub.
-import { h, s, toggle, busy, fmtValue, withUnit, ago } from './dom.js';
+import { h, s, toggle, busy, fmtValue, withUnit, ago, hubNow } from './dom.js';
 import { sparkline } from './chart.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -39,8 +39,8 @@ export function createWidget(ch, command, onOpen) {
   const valueEl = h('span', '–'), unit = h('small', ch.type === 'boolean' ? '' : ch.unit);
   const state = h('div.state');
   const dot = h('span.dot', { role: 'img', 'aria-label': 'No reading yet', style: { color: 'var(--faint)' } });
-  const card = h('div.card.flat.widget.stale', { 'data-key': ch.key }, h('div.head', h('span', { title: ch.label }, ch.label), dot));
-  let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, pendingUntil = 0;
+  const card = h('div.card.flat.widget.stale', { 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label), dot));
+  let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, pendingUntil = 0;
 
   if (ch.kind === 'sensor') {
     if (ch.widget === 'gauge' && ch.type === 'number') {
@@ -64,8 +64,7 @@ export function createWidget(ch, command, onOpen) {
         state.textContent = r.status === 'acked' ? 'Applied' : 'Sent, waiting for the controller…';
       } catch (e) {
         state.textContent = `Not sent: ${e.message}`;
-        pendingUntil = 0;
-        if (last !== null) show(last);
+        putBack();
       }
     };
     if (ch.type === 'boolean') {
@@ -73,7 +72,7 @@ export function createWidget(ch, command, onOpen) {
       card.append(h('div.body', control, h('div.val', valueEl)));
     } else {
       const range = h('input.range.plain', { type: 'range', min: ch.min, max: ch.max, step: ch.step, 'aria-label': ch.label });
-      const apply = h('button.btn.sm.primary', { type: 'button', disabled: true, on: { click: busy(async () => { apply.disabled = true; target.textContent = ''; await send(Number(range.value)); }) } }, 'Apply');
+      apply = h('button.btn.sm.primary', { type: 'button', disabled: true, on: { click: busy(async () => { apply.disabled = true; target.textContent = ''; await send(Number(range.value)); }) } }, 'Apply');
       const target = h('span.num.small.muted');
       range.addEventListener('input', () => { target.textContent = `Set to ${withUnit(ch, Number(range.value))}`; apply.disabled = false; pendingUntil = Date.now() + 15000; });
       control = range;
@@ -82,6 +81,13 @@ export function createWidget(ch, command, onOpen) {
     card.append(state);
   }
 
+  /** A command that never took effect must not leave the control looking as if it had. */
+  function putBack() {
+    if (ch.type !== 'boolean' && !apply.disabled) return; // a new setting is already being chosen
+    pendingUntil = 0;
+    if (last !== null) show(last);
+    else if (ch.type === 'boolean') control.setAttribute('aria-checked', 'false');
+  }
   function show(v) {
     valueEl.textContent = fmtValue(ch, v);
     viz?.set(v);
@@ -112,9 +118,9 @@ export function createWidget(ch, command, onOpen) {
     update(v, t) {
       last = v;
       lastT = t;
-      freshness(Date.now());
+      freshness(hubNow());
       show(v);
-      if (stale) freshness(Date.now());
+      if (stale) freshness(hubNow());
       spark?.add(t, v);
     },
     history(points) {
@@ -122,8 +128,11 @@ export function createWidget(ch, command, onOpen) {
     },
     /** Called on a timer. */
     tick: freshness,
-    note(text) {
-      if (ch.kind === 'actuator') state.textContent = text;
+    note(text, failed) {
+      if (ch.kind !== 'actuator') return;
+      state.textContent = text;
+      if (failed) putBack();
     },
+    get time() { return lastT; },
   };
 }

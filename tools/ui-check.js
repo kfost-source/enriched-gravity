@@ -56,7 +56,96 @@ try {
     ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.seg'], ['security', '#/security', '.table'],
   ];
 
-  await Promise.all([['desktop', 1280, 800], ['phone', 390, 844]].flatMap(([size, width, height]) => ['dark', 'light'].map(async (theme) => {
+  // Live hardware, played by a pretend controller that reports only when told to.
+  const live = await hub.project('Demo live rack', 3, 'Made-up example on live hardware.');
+  const report = await hub.controller(live);
+  const L = `#/p/${live.id}`;
+  const written = await hub.project('Demo written rack', 3, 'Made-up example for trying the forms.');
+  await hub.call('PATCH', `/api/projects/${written.id}`, { sim: false });
+  const sensor = live.channelDefs.find((c) => c.kind === 'sensor' && c.type === 'number'), pump = live.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean');
+  const near = (f) => Math.round(sensor.min + (sensor.max - sensor.min) * f);
+  const shownNow = `parseFloat(document.querySelector('.widget[data-key="${sensor.key}"] .val').innerText)`;
+  async function liveChecks() {
+    const page = await fx.page({ cookies: hub.cookies });
+    const go = (hash, ready) => page.eval(`location.hash = ${JSON.stringify(hash)}`).then(() => page.until(`document.querySelector(${JSON.stringify(ready)})`));
+    await report({ [sensor.key]: near(0.4), [pump.key]: 0 });
+    await page.goto(`${hub.origin}/${L}/dashboard`);
+    await check('reopening a dashboard shows the newest reading, not the remembered one', async () => {
+      await page.until(`${shownNow} === ${near(0.4)}`, 'the first reading');
+      await go('#/', '.pcard:not(.add)');
+      await report({ [sensor.key]: near(0.6), [pump.key]: 1 });
+      await go(`${L}/dashboard`, '.widget .val');
+      await page.until(`${shownNow} === ${near(0.6)}`, 'the newer reading', 3000);
+      assert.equal(await page.eval(`document.querySelector('.widget[data-key="${pump.key}"] .switch').getAttribute('aria-checked')`), 'true');
+    });
+    await check('a command that is not delivered puts the switch back', async () => {
+      await page.click(`.widget[data-key="${pump.key}"] .switch`);
+      await page.until(`document.querySelector('.widget[data-key="${pump.key}"] .state').innerText.startsWith('Not delivered')`, 'the hub to give up', 45_000);
+      assert.equal(await page.eval(`document.querySelector('.widget[data-key="${pump.key}"] .switch').getAttribute('aria-checked')`), 'true');
+    });
+    await page.close();
+  }
+  async function formChecks() {
+    const page = await fx.page({ cookies: hub.cookies });
+    const guide = written.guide.steps[0].id;
+    await page.goto(`${hub.origin}/#/p/${written.id}/claude`);
+    await page.until(`document.querySelector('textarea')`);
+    await check('unsaved text survives changes made elsewhere', async () => {
+      await page.eval(`(() => { const t = document.querySelector('textarea'); t.focus(); t.value = 'my unsaved words'; t.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
+      await hub.call('POST', `/api/projects/${written.id}/steps/${guide}`, { done: true });
+      await wait(600);
+      assert.equal(await page.eval(`document.querySelector('textarea').value`), 'my unsaved words');
+      assert.equal(await page.eval(`!!document.querySelector('main .notice.warn:not(.hidden):not(.linkbar)')`), false, 'warned about an unrelated change');
+      await hub.call('PATCH', `/api/projects/${written.id}`, { brief: 'written on another device' });
+      await page.until(`document.querySelector('main').innerText.includes('changed somewhere else')`);
+      assert.equal(await page.eval(`document.querySelector('textarea').value`), 'my unsaved words');
+      await page.eval(`[...document.querySelectorAll('main .notice button')].find((b) => b.innerText.includes('latest')).click()`);
+      await page.until(`document.querySelector('textarea').value === 'written on another device'`);
+    });
+    await check('saving a brief does not warn about itself', async () => {
+      await page.eval(`(() => { const t = document.querySelector('textarea'); t.value = 'saved words'; t.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
+      await page.click('main .btn.primary');
+      await page.until(`document.querySelector('.toast')?.innerText.includes('Brief saved')`);
+      await wait(600);
+      assert.equal(await page.eval(`document.querySelector('main').innerText.includes('changed somewhere else')`), false);
+      assert.equal(await page.eval(`document.querySelector('textarea').value`), 'saved words');
+    });
+    await check('a refused data source change is not shown as done', async () => {
+      await page.click('.tabs a[data-tab="hardware"]');
+      await page.until(`document.querySelector('main .seg')`);
+      await page.eval(`(() => { window.__fetch = fetch; window.fetch = (u, o) => (o?.method === 'PATCH' ? Promise.reject(new TypeError('blocked')) : __fetch(u, o)); return 1; })()`);
+      await page.click('main .seg button[data-v="sim"]');
+      await page.until(`document.querySelector('main .seg button[data-v="live"]').getAttribute('aria-pressed') === 'true' && document.querySelector('.toast.bad, .toast')?.innerText.includes('Not changed')`);
+    });
+    await page.close();
+  }
+  async function chartChecks() {
+    const page = await fx.page({ cookies: hub.cookies });
+    await page.goto(`${hub.origin}/`);
+    // The chart is given made-up answers directly, so odd shapes of data can be tried.
+    const draw = (points, more = '') => page.eval(`(async () => {
+      const { createChart } = await import('/js/chart.js'), { api } = await import('/js/api.js');
+      const now = Date.now(); api.get = async (p) => { const m = Number(/minutes=(\\d+)/.exec(p)[1]); return { points: (${points})(now).filter((q) => q[0] > now - m * 60000) }; };
+      document.querySelector('#t')?.remove(); const box = document.createElement('div'); box.id = 't'; box.style.width = '600px'; document.body.prepend(box);
+      const c = createChart('p', { key: 'k', label: 'K', unit: 'pH', type: 'number', min: 0, max: 14, precision: 1 }); box.append(c.el);
+      const settle = () => new Promise((r) => setTimeout(r, 250)); await settle(); ${more}
+      const out = { line: box.querySelector('.line').getAttribute('d') || '', text: box.innerText, icon: box.querySelector('.blank svg')?.getBoundingClientRect().width || 0 }; c.destroy(); box.remove(); return out; })()`);
+    await check('charts cope with one reading, slow readings and none', async () => {
+      const one = await draw('(n) => [[n - 60000, 6]]');
+      assert.match(one.line, /^M[\d.]+ [\d.]+h0\.01$/);
+      const slow = await draw('(n) => Array.from({ length: 15 }, (_, i) => [n - (15 - i) * 180000, 6 + i / 10])');
+      assert.equal(slow.line.split('L').length, 15, 'readings three minutes apart are joined');
+      const old = await draw('(n) => [[n - 7200000, 5], [n - 7100000, 7]]');
+      assert.match(old.text, /No readings in this period/);
+      assert.doesNotMatch(old.text, /\d pH/);
+      assert.ok(old.icon > 0 && old.icon < 60, `icon is ${old.icon} px wide`);
+      const day = await draw('(n) => [[n - 7200000, 5], [n - 7100000, 7]]', `box.querySelectorAll('.seg button')[2].click(); await settle();`);
+      assert.match(day.text, /Latest, 1 hour ago/);
+    });
+    await page.close();
+  }
+
+  await Promise.all([liveChecks(), formChecks(), chartChecks(), ...[['desktop', 1280, 800], ['phone', 390, 844]].flatMap(([size, width, height]) => ['dark', 'light'].map(async (theme) => {
     const page = await fx.page({ width, height, cookies: hub.cookies, preload: `() => { try { localStorage.setItem('eg-theme', '${theme}'); } catch {} }` });
     await page.goto(`${hub.origin}/`);
     for (const [name, hash, ready] of SCREENS) {
@@ -73,7 +162,7 @@ try {
       });
     }
     await page.close();
-  })));
+  }))]);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);
