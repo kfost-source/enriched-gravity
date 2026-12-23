@@ -106,7 +106,8 @@ async function setUp(t) {
       if (!wanted.test) poll = setInterval(() => wanted() && resolve(), 50);
     });
     const gone = once(proc, 'exit');
-    await Promise.race([seen, gone, new Promise((resolve) => setTimeout(resolve, 20_000).unref())]);
+    // This only ends a test that went wrong. A busy computer may need long for an outcome, and that is no mistake.
+    await Promise.race([seen, gone, new Promise((resolve) => setTimeout(resolve, 90_000).unref())]);
     if (proc.connected) proc.disconnect();
     // It has to end by itself. A test that waits for ever would not say what went wrong.
     const stuck = setTimeout(() => {
