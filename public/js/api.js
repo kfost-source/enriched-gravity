@@ -47,7 +47,17 @@ export async function api(method, path, body) {
     throw e;
   }
 }
-api.get = (p) => api('GET', p);
+// The last answer to each read, kept in memory only so a screen can open at once and then refresh.
+// It is emptied when the owner signs out and is never written to the device.
+const seen = new Map();
+export const remembered = (path) => seen.get(path);
+export const forgetAll = () => seen.clear();
+api.get = async (p) => {
+  const who = session.state?.csrf;
+  const data = await api('GET', p);
+  if (who && who === session.state?.csrf && !p.includes('/history')) seen.set(p, data);
+  return data;
+};
 api.post = (p, b) => api('POST', p, b);
 api.patch = (p, b) => api('PATCH', p, b);
 api.put = (p, b) => api('PUT', p, b);

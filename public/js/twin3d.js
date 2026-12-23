@@ -118,7 +118,7 @@ varying vec3 vN; varying vec3 vW;
 void main() { vec4 w = uM * vec4(aPos, 1.0); vW = w.xyz; vN = uN * aNor; gl_Position = uVP * w; }`;
 const FS = `
 precision mediump float;
-uniform vec4 uColor; uniform float uEmit; uniform vec3 uEye; uniform vec3 uFog; uniform vec2 uFogRange;
+uniform vec4 uColor; uniform float uEmit; uniform vec3 uEye; uniform vec3 uFog; uniform vec3 uRim; uniform vec2 uFogRange;
 varying vec3 vN; varying vec3 vW;
 void main() {
   vec3 n = normalize(vN);
@@ -129,7 +129,7 @@ void main() {
   float sky = 0.5 + 0.5 * n.y;
   vec3 lit = uColor.rgb * (0.22 + 0.26 * sky + 0.72 * key + 0.16 * fill);
   float rim = pow(1.0 - max(dot(n, view), 0.0), 3.0);
-  lit += rim * vec3(0.10, 0.30, 0.24);
+  lit += rim * uRim;
   vec3 col = mix(lit, uColor.rgb, uEmit);
   float fog = smoothstep(uFogRange.x, uFogRange.y, length(uEye - vW));
   gl_FragColor = vec4(mix(col, uFog, fog * (1.0 - uEmit * 0.6)), uColor.a);
@@ -250,24 +250,17 @@ function vessel(g, o, w, hh, d, x) {
 }
 
 export class Twin3D {
-  static supported() {
-    try {
-      return !!document.createElement('canvas').getContext('webgl');
-    } catch {
-      return false;
-    }
-  }
-
   constructor(host, { onSelect } = {}) {
     this.host = host;
     this.onSelect = onSelect;
     this.canvas = h('canvas', { tabindex: 0, 'aria-label': 'Interactive 3D model. Drag to orbit, scroll to zoom, arrow keys to rotate.' });
     this.labels = h('div.twin-labels');
-    host.append(this.canvas, this.labels);
     const gl = (this.gl = this.canvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'low-power' }));
-    this.prog = this.program(VS, FS, ['uVP', 'uM', 'uN', 'uColor', 'uEmit', 'uEye', 'uFog', 'uFogRange']);
+    if (!gl) throw new Error('This browser cannot show 3D.');
+    this.prog = this.program(VS, FS, ['uVP', 'uM', 'uN', 'uColor', 'uEmit', 'uEye', 'uFog', 'uRim', 'uFogRange']);
     this.lprog = this.program(LVS, LFS, ['uVP', 'uM', 'uColor']);
     this.geo = { box: this.mesh(boxGeo()), cyl: this.mesh(cylGeo()), sph: this.mesh(sphereGeo()) };
+    host.append(this.canvas, this.labels);
     this.edgeBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.edgeBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(EDGES), gl.STATIC_DRAW);
@@ -290,10 +283,18 @@ export class Twin3D {
     this.reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.dirty = true;
     this.visible = true;
+    this.readTheme();
     this.bind();
     this.resize();
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
+  }
+
+  /** Background, grid and outline colours come from the page's light or dark look. */
+  readTheme() {
+    const css = getComputedStyle(document.documentElement), pick = (name) => hex(css.getPropertyValue(name).trim());
+    this.look = { bg: pick('--twin-bg'), grid: pick('--twin-grid'), hover: pick('--aqua'), chosen: pick('--accent'), rim: document.documentElement.dataset.theme === 'light' ? [0, 0, 0] : [0.1, 0.3, 0.24] };
+    this.dirty = true;
   }
 
   program(vs, fs, uniforms) {
@@ -488,6 +489,7 @@ export class Twin3D {
       e.preventDefault();
       this.dirty = true;
     });
+    on(window, 'eg:theme', () => this.readTheme());
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(this.host);
     this.io = new IntersectionObserver(([en]) => (this.visible = en.isIntersecting));
@@ -559,7 +561,7 @@ export class Twin3D {
     const gl = this.gl, { prog, lprog } = this;
     if (!this.w) return;
     const { eye, vp } = this.view();
-    const fog = [0.027, 0.047, 0.043];
+    const { look } = this, fog = look.bg;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.clearColor(...fog, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -605,17 +607,17 @@ export class Twin3D {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.gridBuf);
       gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
       gl.uniformMatrix4fv(lprog.u.uM, false, ident);
-      gl.uniform4f(lprog.u.uColor, 0.11, 0.2, 0.175, 1);
+      gl.uniform4f(lprog.u.uColor, ...look.grid, 1);
       gl.drawArrays(gl.LINES, 0, this.gridCount);
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, this.edgeBuf);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-    for (const [id, col] of [[this.hovered, [0.21, 0.77, 0.84, 1]], [this.selected, [0.24, 0.86, 0.59, 1]]]) {
+    for (const [id, col] of [[this.hovered, look.hover], [this.selected, look.chosen]]) {
       const it = id && this.items.find((i) => i.o.id === id);
       if (!it) continue;
       const s = it.o.size.map((v) => v * 1.06 + 0.02);
       gl.uniformMatrix4fv(lprog.u.uM, false, this.model(add(it.pos, app3(it.R, [0, it.o.size[1] / 2, 0])), it.R, s));
-      gl.uniform4f(lprog.u.uColor, ...col);
+      gl.uniform4f(lprog.u.uColor, ...col, 1);
       gl.drawArrays(gl.LINES, 0, 24);
     }
 
@@ -625,6 +627,7 @@ export class Twin3D {
     gl.uniformMatrix4fv(prog.u.uVP, false, vp);
     gl.uniform3f(prog.u.uEye, ...eye);
     gl.uniform3f(prog.u.uFog, ...fog);
+    gl.uniform3f(prog.u.uRim, ...look.rim);
     gl.uniform2f(prog.u.uFogRange, this.cam.dist * 1.6 + this.bounds.radius, this.cam.dist * 6 + this.bounds.radius * 6);
     let bound = null;
     const drawPiece = (p) => {
@@ -653,7 +656,9 @@ export class Twin3D {
     gl.depthMask(true);
 
     // Labels are ordinary DOM text positioned over the canvas.
+    // Where two would overlap, the selected part wins, then parts with a live value, then the nearest.
     if (this.showLabels) {
+      const spots = [], taken = [];
       for (const { o, pos, R } of this.items) {
         const el = this.labelEls.get(o.id);
         if (!el) continue;
@@ -662,8 +667,17 @@ export class Twin3D {
         const sx = ((vp[0] * w[0] + vp[4] * w[1] + vp[8] * w[2] + vp[12]) / cw * 0.5 + 0.5) * this.w;
         const sy = (0.5 - (vp[1] * w[0] + vp[5] * w[1] + vp[9] * w[2] + vp[13]) / cw * 0.5) * this.h;
         const show = cw > 0 && sx > -40 && sx < this.w + 40 && sy > 0 && sy < this.h + 20;
-        el.style.setProperty('display', show ? '' : 'none');
-        if (show) el.style.setProperty('transform', `translate(${Math.round(sx)}px, ${Math.round(sy - 12)}px) translate(-50%, -100%)`);
+        if (show) spots.push({ el, x: sx, y: sy - 12, half: el.textContent.length * 3.2 + 11, rank: (o.id === this.selected ? 0 : el.lastChild.textContent ? 1e6 : 2e6) + cw });
+        else el.classList.remove('placed');
+      }
+      spots.sort((a, b) => a.rank - b.rank);
+      for (const p of spots) {
+        const underTools = p.y < 80 && p.x - p.half < 370;
+        const free = !underTools && !taken.some((q) => Math.abs(p.x - q.x) < p.half + q.half && Math.abs(p.y - q.y) < 23);
+        p.el.classList.toggle('placed', free);
+        if (!free) continue;
+        taken.push(p);
+        p.el.style.setProperty('transform', `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px) translate(-50%, -100%)`);
       }
     }
   }

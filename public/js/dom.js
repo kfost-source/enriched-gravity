@@ -73,6 +73,11 @@ const ICONS = {
   play: 'M7 5l12 7-12 7z',
   wave: 'M3 12c2-4 4-4 6 0s4 4 6 0 4-4 6 0',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8',
+  moon: 'M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z',
+  auto: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18M12 7h5.5M12 11h8.5M12 15h7.5',
+  chart: 'M4 4v16h16M8 15l4-5 3 3 5-7',
+  offline: 'M3 3l18 18M5 12.5a10 10 0 0 1 4-2.6M8.5 16a5 5 0 0 1 6-.8M2 9a15 15 0 0 1 4.5-3M11 5a15 15 0 0 1 11 4M15 10.3a10 10 0 0 1 4 2.2M12 20h.01',
   refresh: 'M4 12a8 8 0 0 1 14-5.3L20 5v5h-5M20 12a8 8 0 0 1-14 5.3L4 19v-5h5',
 };
 export function icon(name, size = 18) {
@@ -142,6 +147,40 @@ export async function copyText(text, what = 'Copied') {
   }
 }
 
+/* ---------- loading, empty and error states ---------- */
+
+const bar = (width, height, top = 0) => h('span.skel', { style: { width, height: `${height}px`, 'margin-top': `${top}px` } });
+/** Grey stand-ins with the size of the cards that are on their way. */
+export const skeletonCards = (n, cls = '') => Array.from({ length: n }, () => h('div.card.flat.skeleton', { class: cls, 'aria-hidden': 'true' }, bar('45%', 12), bar('65%', 26, 8), bar('100%', 34, 14)));
+export const loadingNote = (text) => h('p.sr-only', { role: 'status' }, text);
+
+/** What to show instead of content: nothing here yet, or something went wrong. */
+export function blank({ ic = 'leaf', title, text, action, role }) {
+  return h('div.blank', { role }, icon(ic, 26), h('h2', title), text ? h('p', text) : null, action);
+}
+export function errorState(e, retry) {
+  const offline = e.code === 'offline';
+  return blank({
+    ic: offline ? 'offline' : 'alert', role: 'alert',
+    title: offline ? 'Cannot reach the hub' : 'This did not load',
+    text: offline ? 'Check that the hub is running and that this device is connected to it.' : e.message,
+    action: retry ? h('button.btn', { type: 'button', on: { click: retry } }, icon('refresh', 15), 'Try again') : null,
+  });
+}
+/** Wrap a button's work so it reacts at once and cannot be pressed twice. */
+export const busy = (fn) => async (e) => {
+  const b = e.currentTarget;
+  if (b.classList.contains('busy')) return;
+  b.classList.add('busy');
+  b.setAttribute('aria-busy', 'true');
+  try {
+    await fn(e);
+  } finally {
+    b.classList.remove('busy');
+    b.removeAttribute('aria-busy');
+  }
+};
+
 /* ---------- form bits ---------- */
 
 export function field(label, control, hint) {
@@ -169,10 +208,10 @@ export function ago(ts) {
   if (!ts) return 'never';
   const sec = Math.max(0, (Date.now() - ts) / 1000);
   if (sec < 10) return 'just now';
-  if (sec < 60) return `${Math.floor(sec)} s ago`;
+  if (sec < 60) return `${Math.floor(sec)} seconds ago`;
   if (sec < 3600) return `${Math.floor(sec / 60)} min ago`;
-  if (sec < 86400) return `${Math.floor(sec / 3600)} h ago`;
-  return `${Math.floor(sec / 86400)} d ago`;
+  const n = Math.floor(sec < 86400 ? sec / 3600 : sec / 86400);
+  return `${n} ${sec < 86400 ? 'hour' : 'day'}${n === 1 ? '' : 's'} ago`;
 }
 export const dateTime = (ts) => new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 export function fmtValue(ch, v) {
@@ -180,6 +219,9 @@ export function fmtValue(ch, v) {
   if (ch.type === 'boolean') return v ? 'On' : 'Off';
   return Number(v).toFixed(ch.precision ?? 1);
 }
+/** A reading with its unit, ready for a sentence: "5.9 pH", "On", "No reading". */
+export const withUnit = (ch, v) => (v === undefined || v === null ? 'No reading' : `${fmtValue(ch, v)}${ch.type !== 'boolean' && ch.unit ? ` ${ch.unit}` : ''}`);
+export const clock = (ts) => new Date(ts).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
 export const money = (n, currency = 'USD') => {
   try {
     return new Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: 0 }).format(n);

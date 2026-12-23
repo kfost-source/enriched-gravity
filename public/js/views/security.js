@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Security centre: trusted devices, sessions, recovery codes, password, audit trail.
-import { h, clear, icon, field, toast, modal, confirmDialog, copyText, ago, dateTime } from '../dom.js';
+import { h, clear, icon, skeletonCards, field, toast, modal, confirmDialog, copyText, ago, dateTime } from '../dom.js';
 import { api } from '../api.js';
 
 export async function securityView(main) {
-  const wrap = h('div');
+  const wrap = h('div', h('div.col.gap-lg', skeletonCards(3)));
   main.append(
     h('header.page-head', h('div', h('span.eyebrow', 'Security'), h('h1', { style: { 'margin-top': '6px' } }, 'Who and what can reach your systems'),
       h('p', 'One owner, an explicit list of trusted devices, and a record of everything that changes access.'))),
@@ -119,6 +119,8 @@ export async function securityView(main) {
   }
 
   await draw();
-  const timer = setInterval(() => !document.querySelector('.overlay') && draw().catch(() => {}), 15000);
+  // Refresh in the background, but never under the owner's hands.
+  const inUse = () => document.hidden || document.querySelector('.overlay') || wrap.contains(document.activeElement) || (wrap.contains(getSelection().anchorNode) && !getSelection().isCollapsed);
+  const timer = setInterval(() => !inUse() && draw().catch(() => {}), 15000);
   return { destroy: () => clearInterval(timer) };
 }

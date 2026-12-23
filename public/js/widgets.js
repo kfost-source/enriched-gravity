@@ -1,26 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Dashboard widgets: one card per channel. Sensors show a value with a trend;
 // actuators add a control that sends a bounded command to the hub.
-import { h, s, toggle, fmtValue } from './dom.js';
+import { h, s, toggle, busy, fmtValue, withUnit, ago } from './dom.js';
+import { sparkline } from './chart.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-
-function sparkline() {
-  const line = s('polyline', { fill: 'none', stroke: '#3ddc97', 'stroke-width': 1.6, 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke' });
-  const area = s('polygon', { fill: '#3ddc97', 'fill-opacity': 0.09 });
-  const el = s('svg', { class: 'sparkline', viewBox: '0 0 100 30', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, area, line);
-  return {
-    el,
-    draw(points) {
-      if (points.length < 2) return;
-      const vs = points.map((p) => p[1]), lo = Math.min(...vs), hi = Math.max(...vs), span = hi - lo || 1;
-      const t0 = points[0][0], dt = points.at(-1)[0] - t0 || 1;
-      const pts = points.map(([t, v]) => `${(((t - t0) / dt) * 100).toFixed(1)},${(27 - ((v - lo) / span) * 24).toFixed(1)}`).join(' ');
-      line.setAttribute('points', pts);
-      area.setAttribute('points', `0,30 ${pts} 100,30`);
-    },
-  };
-}
+const STALE_MS = 20_000;
 
 function gauge(ch) {
   // 240° arc, r = 40, centred at (50, 50).
@@ -30,22 +15,32 @@ function gauge(ch) {
     const [x0, y0] = pt(START), [x1, y1] = pt(START + SWEEP * f);
     return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${R} ${R} 0 ${SWEEP * f > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
   };
-  const fg = s('path', { fill: 'none', stroke: '#3ddc97', 'stroke-width': 7, 'stroke-linecap': 'round' });
-  const el = s('svg', { viewBox: '0 0 100 84', width: 104, height: 87, 'aria-hidden': 'true' }, s('path', { d: arc(1), fill: 'none', stroke: '#2a3f38', 'stroke-width': 7, 'stroke-linecap': 'round' }), fg);
+  const fg = s('path', { class: 'fg' });
+  const el = s('svg', { class: 'gauge', viewBox: '0 0 100 84', width: 104, height: 87, 'aria-hidden': 'true' }, s('path', { d: arc(1) }), fg);
   return { el, set: (v) => fg.setAttribute('d', arc(clamp((v - ch.min) / (ch.max - ch.min), 0.001, 1))) };
+}
+
+/** The range a sensor should stay in, in words. */
+function limitText(ch) {
+  const { warnLow: lo, warnHigh: hi, unit = '' } = ch;
+  if (ch.type !== 'number') return '';
+  if (lo !== undefined && hi !== undefined) return `Should stay between ${lo} and ${hi} ${unit}`.trim();
+  if (lo !== undefined) return `Should stay above ${lo} ${unit}`.trim();
+  if (hi !== undefined) return `Should stay below ${hi} ${unit}`.trim();
+  return '';
 }
 
 /**
  * @param ch       channel definition
  * @param command  (key, value) => Promise<{status}>  sends a command (actuators only)
+ * @param onOpen   opens the full chart (number sensors only)
  */
-export function createWidget(ch, command) {
+export function createWidget(ch, command, onOpen) {
   const valueEl = h('span', '–'), unit = h('small', ch.type === 'boolean' ? '' : ch.unit);
   const state = h('div.state');
-  const dot = h('span.dot', { style: { color: 'var(--faint)' } });
-  const card = h('div.card.flat.widget', { 'data-key': ch.key }, h('div.head', h('span', { title: ch.key }, ch.label), dot));
-  const points = [];
-  let last = null, spark = null, viz = null, level = null, control = null, pendingUntil = 0;
+  const dot = h('span.dot', { role: 'img', 'aria-label': 'No reading yet', style: { color: 'var(--faint)' } });
+  const card = h('div.card.flat.widget.stale', { 'data-key': ch.key }, h('div.head', h('span', { title: ch.label }, ch.label), dot));
+  let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, pendingUntil = 0;
 
   if (ch.kind === 'sensor') {
     if (ch.widget === 'gauge' && ch.type === 'number') {
@@ -55,11 +50,11 @@ export function createWidget(ch, command) {
       level = h('i');
       card.append(h('div.body', h('div.levelbar', level), h('div.val', valueEl, unit)));
     } else card.append(h('div.val', valueEl, unit));
-    if (ch.type === 'number') {
-      spark = sparkline();
+    card.append(state);
+    if (ch.type === 'number' && onOpen) {
+      spark = sparkline(ch, () => onOpen(ch));
       card.append(spark.el);
     }
-    card.append(state);
   } else {
     const send = async (value) => {
       state.textContent = 'Sending…';
@@ -68,7 +63,7 @@ export function createWidget(ch, command) {
         const r = await command(ch.key, value);
         state.textContent = r.status === 'acked' ? 'Applied' : 'Sent, waiting for the controller…';
       } catch (e) {
-        state.textContent = e.message;
+        state.textContent = `Not sent: ${e.message}`;
         pendingUntil = 0;
         if (last !== null) show(last);
       }
@@ -78,12 +73,11 @@ export function createWidget(ch, command) {
       card.append(h('div.body', control, h('div.val', valueEl)));
     } else {
       const range = h('input.range.plain', { type: 'range', min: ch.min, max: ch.max, step: ch.step, 'aria-label': ch.label });
-      const apply = h('button.btn.sm.primary', { type: 'button', disabled: true }, 'Apply');
+      const apply = h('button.btn.sm.primary', { type: 'button', disabled: true, on: { click: busy(async () => { apply.disabled = true; target.textContent = ''; await send(Number(range.value)); }) } }, 'Apply');
       const target = h('span.num.small.muted');
-      range.addEventListener('input', () => { target.textContent = `→ ${fmtValue(ch, Number(range.value))} ${ch.unit}`; apply.disabled = false; pendingUntil = Date.now() + 15000; });
-      apply.addEventListener('click', () => { apply.disabled = true; target.textContent = ''; send(Number(range.value)); });
+      range.addEventListener('input', () => { target.textContent = `Set to ${withUnit(ch, Number(range.value))}`; apply.disabled = false; pendingUntil = Date.now() + 15000; });
       control = range;
-      card.append(h('div.val', valueEl, unit), range, h('div.row.between', target, apply));
+      card.append(h('div.val', valueEl, unit), range, h('div.row.between.wrap', target, apply));
     }
     card.append(state);
   }
@@ -97,9 +91,19 @@ export function createWidget(ch, command) {
       if (ch.type === 'boolean') control.setAttribute('aria-checked', String(!!v));
       else control.value = v;
     }
-    const warn = (ch.warnLow !== undefined && v < ch.warnLow) || (ch.warnHigh !== undefined && v > ch.warnHigh);
+    const low = ch.warnLow !== undefined && v < ch.warnLow, warn = low || (ch.warnHigh !== undefined && v > ch.warnHigh);
     card.classList.toggle('warn', warn);
-    if (ch.kind === 'sensor') state.textContent = warn ? (v < ch.warnLow ? `Below ${ch.warnLow} ${ch.unit}` : `Above ${ch.warnHigh} ${ch.unit}`) : '';
+    if (ch.kind === 'sensor' && !stale) state.textContent = warn ? (low ? `Too low: under ${ch.warnLow} ${ch.unit}` : `Too high: over ${ch.warnHigh} ${ch.unit}`) : limitText(ch);
+  }
+  /** Values that have stopped arriving are greyed out, and say how old they are. */
+  function freshness(now) {
+    const old = !lastT || now - lastT > STALE_MS;
+    if (old && ch.kind === 'sensor') state.textContent = lastT ? `Last reading ${ago(lastT)}` : 'No reading yet';
+    if (old === stale) return;
+    stale = old;
+    card.classList.toggle('stale', old);
+    dot.style.setProperty('color', old ? 'var(--faint)' : 'var(--accent)');
+    dot.setAttribute('aria-label', old ? 'No recent reading' : 'Receiving readings');
   }
 
   return {
@@ -107,27 +111,17 @@ export function createWidget(ch, command) {
     key: ch.key,
     update(v, t) {
       last = v;
-      this.t = t;
+      lastT = t;
+      freshness(Date.now());
       show(v);
-      card.classList.remove('stale');
-      dot.style.setProperty('color', '#3ddc97');
-      if (spark) {
-        points.push([t, v]);
-        if (points.length > 240) points.shift();
-        spark.draw(points);
-      }
+      if (stale) freshness(Date.now());
+      spark?.add(t, v);
     },
-    history(hist) {
-      if (!spark) return;
-      points.unshift(...hist.filter(([t]) => !points.length || t < points[0][0]));
-      spark.draw(points);
+    history(points) {
+      spark?.history(points);
     },
-    /** Called on a timer: grey out values that have stopped arriving. */
-    tick(now) {
-      const stale = !this.t || now - this.t > 20000;
-      card.classList.toggle('stale', stale);
-      if (stale) dot.style.setProperty('color', 'var(--faint)');
-    },
+    /** Called on a timer. */
+    tick: freshness,
     note(text) {
       if (ch.kind === 'actuator') state.textContent = text;
     },
