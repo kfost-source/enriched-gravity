@@ -58,6 +58,8 @@ const cases = {
   'data/notes.txt': 'anything',
   'data-backup/notes.txt': 'x',
   'hub.zip': 'x',
+  'hub.egbackup': 'x',
+  'renamed-backup.bin': 'EGBACKUP1\nrest',
   'backup/hub.db': 'x',
   'backup/hub.sqlite3-wal': 'x',
   'enriched-gravity.db.old': 'x',

@@ -14,6 +14,8 @@
     "check:ui": "node --disable-warning=ExperimentalWarning tools/ui-check.js",
     "measure": "node --disable-warning=ExperimentalWarning tools/measure.js",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\"",
+    "backup": "node --disable-warning=ExperimentalWarning tools/backup.js backup",
+    "restore": "node --disable-warning=ExperimentalWarning tools/backup.js restore",
     "check:private": "node tools/check-private-data.js"
   }
 }

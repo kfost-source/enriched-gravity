@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { finishRestore } from './backup.js';
 
 const env = process.env;
 const root = path.resolve(import.meta.dirname, '..');
@@ -47,11 +48,16 @@ try {
 }
 
 function loadMasterKey() {
-  if (env.EG_MASTER_KEY) {
-    const k = Buffer.from(env.EG_MASTER_KEY, 'hex');
-    if (k.length !== 32) fatal('EG_MASTER_KEY must be 64 hex characters (32 bytes).');
-    return k;
+  const fixed = env.EG_MASTER_KEY ? Buffer.from(env.EG_MASTER_KEY, 'hex') : null;
+  if (fixed && fixed.length !== 32) fatal('EG_MASTER_KEY must be 64 hex characters (32 bytes).');
+  // A backup the owner chose to restore goes in now, before the key is read or the database opened.
+  try {
+    const before = finishRestore(dataDir, fixed);
+    if (before) console.log(`[enriched-gravity] a backup was restored. The data from before is saved in ${before}`);
+  } catch (e) {
+    fatal(`The restore could not be finished: ${e.message}`);
   }
+  if (fixed) return fixed;
   const file = path.join(dataDir, 'master.key');
   if (fs.existsSync(file)) {
     const k = Buffer.from(fs.readFileSync(file, 'utf8').trim(), 'hex');
@@ -68,6 +74,7 @@ function fatal(msg) {
   process.exit(1);
 }
 
+export const masterKeyIsFixed = Boolean(env.EG_MASTER_KEY);
 export const cfg = Object.freeze({
   version: '0.1.0',
   root,
