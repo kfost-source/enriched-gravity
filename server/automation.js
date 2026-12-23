@@ -190,6 +190,7 @@ let manualMs = MANUAL_MS; // set for the length of one call by the route below
 setOutputGuard({
   limitsFor,
   isSafe: (project, c, value) => value === safeOf(of(project).doc, c),
+  safeOf: (project, c) => safeOf(of(project).doc, c),
   /** Why this output may not be set to this value now, or null. */
   refuse(project, c, value) {
     const a = of(project);

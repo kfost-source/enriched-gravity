@@ -498,8 +498,12 @@ test('an "off" survives a visit to the simulation and a new range', () => {
   p.source(false);
   assert.deepEqual(p.sync(), [0]);
   const { channels } = col.projects.get(p.id);
-  call('PUT /api/projects/:id/design', { id: p.id }, { channels: channels.map((c) => (c.key === 'valve_open' ? { ...c, min: 5 } : c)) });
-  assert.deepEqual(p.sync(), [5], 'the lowest value there is now');
+  const min = (n) => call('PUT /api/projects/:id/design', { id: p.id }, { channels: channels.map((c) => (c.key === 'valve_open' ? { ...c, min: n } : c)) });
+  min(5);
+  assert.deepEqual(p.sync(), [0], 'not 5, which could mean "run" to the controller');
+  p.command(5);
+  min(0);
+  assert.deepEqual(p.sync(), [0]);
 });
 
 test('messages without a valid signature do not use up the limit of a controller', () => {

@@ -136,7 +136,7 @@ export function closeEndedStreams() {
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 /** automation.js checks every command here, and once more just before it is delivered. */
-let guard = { isSafe: (_project, c, value) => value === (c.type === 'boolean' ? 0 : c.min), refuse: () => null, sent: () => {}, limitsFor: () => null };
+let guard = { isSafe: (_project, c, value) => value === (c.type === 'boolean' ? 0 : c.min), refuse: () => null, sent: () => {}, limitsFor: () => null, safeOf: (_project, c) => (c.type === 'boolean' ? 0 : c.min) };
 export const setOutputGuard = (g) => (guard = g);
 
 const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must never fire later
@@ -491,9 +491,10 @@ export function registerTelemetry(route) {
         c.status = 'sent';
         c.sentAt ??= hubClock();
         c.nodes.add(node.id);
-        // The range may have changed since an "off" was given.
+        // The minimum may have changed since an "off" was given. The lower one is off for the controller as well.
         const def = project.channels.find((x) => x.key === c.channel);
-        const value = clamp(c.value, def.min, def.max);
+        const safe = guard.safeOf(project, def);
+        const value = !c.off ? c.value : safe === def.min ? Math.min(c.value, safe) : safe;
         commandsOut.push({ id: c.id, channel: c.channel, value, issued: t - (hubClock() - c.created) });
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
