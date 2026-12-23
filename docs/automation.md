@@ -37,7 +37,9 @@ A project has one automation document:
 ## Words
 
 - **Safe value**: what an output is set to when nothing may run. If not given, it is off for an
-  on/off output and the lowest allowed value for any other. A vent that must stay open has the safe value 100.
+  on/off output and the allowed value closest to 0 for any other: 0 for a range of -100 to 100,
+  20 for 20 to 100, and -20 for -100 to -20. A heater that is set from -5 to 20 degrees rests at 0, so set -5 if
+  that is meant. A vent that must stay open has the safe value 100.
   It cannot be changed while the emergency stop is on.
 - **Running**: the output has any value other than its safe value.
 
@@ -72,7 +74,7 @@ interlock that depends on it blocks.
 
 | Field | Meaning | Allowed | If left out |
 |---|---|---|---|
-| `safe` | the safe value | within the channel's `min` and `max` | off, or the lowest value |
+| `safe` | the safe value | within the channel's `min` and `max` | off, or the value closest to 0 |
 | `maxOnSec` | longest running time between two full breaks | 1 to 86 400 | no limit |
 | `restSec` | how long it must be off, without a pause in between, before `maxOnSec` starts over | 1 to 86 400 | 60, and at least `minOffSec` |
 | `maxDailySec` | total running time per day | 1 to 86 400 | no limit |
@@ -227,7 +229,7 @@ Simulation and Live hardware have their own running times. Going back and forth 
 ## Settings that cannot be read
 
 If the saved document or its counters are damaged, the project counts as stopped: only safe values are accepted, and because the saved ones are
-lost, these are off or the lowest value. The controller gets no new set and keeps the last good one, with its safe values. The damaged settings stay
+lost, these are off or the value closest to 0. The controller gets no new set and keeps the last good one, with its safe values. The damaged settings stay
 untouched until the owner starts over with empty ones, with an authenticator code. The emergency stop then stays on until the owner releases it.
 
 ## After restoring a backup
@@ -268,15 +270,17 @@ The hub sends one complete set:
   "timeZone": "Europe/Berlin",
   "channels": [ { "key": "pump", "kind": "actuator", "type": "boolean", "min": 0, "max": 1 } ],
   "sensors": { "res_level": { "maxAgeSec": 60, "min": 1, "max": 100 } },
-  "limits": { "pump": { "maxOnSec": 900, "restSec": 300 } }
+  "limits": { "pump": { "maxOnSec": 900, "restSec": 300, "safe": 0 } }
 }
 ```
 
 - `channels` lists every output of the project and every sensor under `sensors`. The controller needs them to refuse a value out of range
-  and to work out a safe value that is not given.
+  and to tell when an output is close enough to its safe value.
+- `limits` has an entry with `safe` for every output, also for one without limits, so that no controller has to work it out. In a set
+  without it, it is off or the value closest to 0.
 - `revision` only goes up, whenever anything else in the set changes. It is the time of the change in milliseconds, or one more than
   the last one if that is higher, so that it also goes up after an older backup was restored. Removing all limits is a new
-  set with empty `limits` and a higher revision.
+  set in which every output has only `safe`, with a higher revision.
 - The controller keeps the set together with the hub's signature. It refuses a set that is older, altered, for
   another project, in an unknown version, or has unknown fields, and goes on with the one it has.
 - `stop` is the emergency stop. The controller remembers it across its own restart. Only a newer signed set releases it.
@@ -289,8 +293,8 @@ The hub sends one complete set:
 - An interlock needs a sensor of the same controller. For one that another controller reads, the output stays at its safe value.
 - A controller that reports a revision more than a year ahead of the hub's clock is not followed.
 - The date for `maxDailySec` comes from the hub's signed time.
-- An output without an entry in `limits` accepts only its safe value while any sensor of that controller is broken. An output with
-  an entry follows its interlocks. Until the controller supports interlocks, every output follows the stricter rule.
+- An output whose entry in `limits` has nothing but `safe` accepts only its safe value while any sensor of that controller is broken. Any other
+  output follows its interlocks. Until the controller supports interlocks, every output follows the stricter rule.
 
 The decision is one function without side effects, in `server/limits.js`. The cases in `test/limits-cases.json` describe it as data
 (settings, a series of readings and commands, expected values), so that the Python version is checked against the very same cases.

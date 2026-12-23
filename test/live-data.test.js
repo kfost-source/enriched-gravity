@@ -516,8 +516,9 @@ test('a new range never turns a waiting "off" into a value that runs something b
   const onOff = { type: 'boolean', min: 0, max: 1 };
   for (const [name, before, after, off] of [
     ['a minimum that becomes negative', range(0, 100), range(-100, 100), 0],
-    ['a negative minimum that becomes 0', range(-100, 100), range(0, 100), -100],
-    ['a number that becomes on/off', range(-10, 100), onOff, -10],
+    ['a negative minimum that becomes 0', range(-100, 100), range(0, 100), 0],
+    ['a range below 0 that becomes one above it', range(-100, -20), range(0, 100), -20],
+    ['a number that becomes on/off', range(-10, 100), onOff, 0],
     ['an on/off that becomes a number', onOff, range(-50, 50), 0],
   ]) {
     const p = setup();

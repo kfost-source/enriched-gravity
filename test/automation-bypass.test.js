@@ -531,7 +531,7 @@ test('a controller never gets safe values that were designed or set in Simulatio
   await put({ limits: { refill: { safe: 1 } } });
   await post('stop');
   set = setOf(await node.sync({ values: { valve_open: 80 }, limits: 0 }));
-  assert.deepEqual([set.stop, set.limits, set.channels.find((c) => c.key === 'valve_open').min], [true, {}, 0], 'as it was in Live');
+  assert.deepEqual([set.stop, set.limits, set.channels.find((c) => c.key === 'valve_open').min], [true, { refill: { safe: 0 }, valve_open: { safe: 0 } }, 0], 'as it was in Live');
   assert.deepEqual(told(await sync()), [['valve_open', 0]]);
   hw.valve_open = 80; // switched on at the device, during the stop
   hw.refill = 1;
@@ -747,4 +747,31 @@ test('a waiting "off" of a reversible output stays at its safe value of 0, whate
   assert.deepEqual([await values(0), await values()], [[0], [0]]);
   assert.equal((await redesign({ valve_open: { min: -50 } })).status, 200);
   assert.deepEqual([await values(0), await values()], [[0], [0]]);
+});
+
+test('without a safe value, "off" and the emergency stop mean the value closest to 0', async (t) => {
+  for (const [min, max, off] of [[-100, 100, 0], [-100, -20, -20], [0, 100, 0], [20, 100, 20]]) {
+    const what = `${min} to ${max}`, far = off === max ? min : max;
+    const { command, controller, redesign, post, value, owner, base } = await setUp(t);
+    assert.equal((await redesign({ valve_open: { min, max, initial: far } })).status, 200);
+    assert.equal((await command('valve_open', far)).status, 200);
+    await post('stop');
+    assert.equal(await value('valve_open'), off, `simulated, ${what}`);
+    await owner.stepUp();
+    await post('stop/release');
+    await owner.call('PATCH', base, { sim: false });
+    const old = await controller({ valve_open: far }), { node } = await controller({}, 'keeps the limits');
+    assert.equal((await command('valve_open', off)).status, 200);
+    assert.deepEqual((await old.sync()).map((c) => c.value), [off], what);
+    assert.equal((await command('valve_open', far)).status, 200);
+    await old.sync();
+    await old.sync();
+    const { limits, channels } = setOf(await node.sync({ values: {}, limits: 0 }));
+    for (const c of channels.filter((x) => x.kind === 'actuator')) assert.equal(limits[c.key].safe, c.key === 'valve_open' ? off : 0, `${c.key} says what is safe`);
+    await post('stop');
+    assert.equal(setOf(await node.sync({ values: {}, limits: 0 })).limits.valve_open.safe, off);
+    await old.sync();
+    assert.equal(old.hw.valve_open, off, `stopped, ${what}`);
+    if (min !== off) assert.equal((await command('valve_open', min)).data.error, 'output_blocked', `the lowest value is not off, ${what}`);
+  }
 });

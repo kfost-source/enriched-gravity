@@ -122,6 +122,8 @@ export function limitSet(project) {
     channels[key] = { key, kind: 'actuator', type: rest.type, min: rest.min, max: rest.max };
     limits[key] = { safe: rest.value };
   }
+  // A controller never has to work out what "off" is: every output has its safe value in the set.
+  for (const c of Object.values(channels)) if (c.kind === 'actuator') limits[c.key] = { ...limits[c.key], safe: safeOf({ limits }, c) };
   const set = { version: 1, project: project.id, stop: a.stop, timeZone, channels: Object.values(channels), sensors, limits };
   const setPrint = S.sha256(JSON.stringify(set));
   if (setPrint !== a.setPrint) renumber(a, { setPrint, revision: Math.max(a.revision + 1, now()) });

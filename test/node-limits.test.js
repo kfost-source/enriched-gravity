@@ -29,7 +29,7 @@ test('a controller gets the limits once, signed for it alone, and again when any
   await put({ valve_open: { maxOnSec: 60 } }, { timeZone: 'Asia/Tokyo' });
   const { limits, day } = await ask(0);
   const set = JSON.parse(limits.set);
-  assert.deepEqual([set.version, set.project, set.stop, set.limits.valve_open], [1, id, false, { maxOnSec: 60 }]);
+  assert.deepEqual([set.version, set.project, set.stop, set.limits.valve_open], [1, id, false, { maxOnSec: 60, safe: 0 }]);
   assert.equal(limits.signature, crypto.createHmac('sha256', node.key).update(`v1:limits:${node.id}:${sha256(limits.set)}`).digest('hex'));
   assert.equal(day.date, new Intl.DateTimeFormat('sv', { timeZone: 'Asia/Tokyo' }).format(hub.now()));
   assert.ok(day.left > 0 && day.left <= 86_400);
@@ -52,7 +52,7 @@ test('after an older backup was restored, its limits still count as newer', asyn
   const later = revision + 1_000_000; // what the controller got from the hub before the restore
   const again = JSON.parse((await ask(later)).limits.set);
   assert.ok(again.revision > later);
-  assert.deepEqual(again.limits, { valve_open: { maxOnSec: 60 } });
+  assert.deepEqual(again.limits, { valve_open: { maxOnSec: 60, safe: 0 }, refill: { safe: 0 } });
   assert.equal((await ask(again.revision)).limits, undefined, 'settled');
 });
 

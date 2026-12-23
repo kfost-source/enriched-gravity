@@ -50,12 +50,14 @@ small on purpose so it can be ported to any microcontroller.
    | `restSec` | break after which the run time starts over | 60, or `minOffSec` if that is longer |
    | `minOffSec` | shortest time off after any stop | 0 |
    | `safe` | the safe value, always accepted; any other value counts as running | 0 |
-   | `min`, `max` | range of accepted values. Do not set `min` above the channel's minimum in the hub, or its "off" is refused | only the hub's range applies |
+   | `min`, `max` | range of accepted values. They must include the safe value the hub shows for the output, or its "off" is refused | only the hub's range applies |
 
    Limits you set in the hub are kept here as well, with its signature, in `NODE_ID.limits.json` next to
    the `--env` file (or `--limits-file PATH`). They hold without the hub and over a restart. Where both have a limit, the
    stricter one wins, and a safe value from the hub outside your `min` and `max` is not used. An output with
    a `maxOnSec` in the hub does not need an entry in `LIMITS`.
+
+   If you set no safe value in the hub, it uses off, or the value in the range closest to 0: 0 for -100 to 100, 20 for 20 to 100.
 
 4. Run it for real, ideally as a service that restarts on boot:
 
@@ -71,7 +73,7 @@ and exit; exit code 1 on failure).
 | Event | Response |
 |---|---|
 | Start (even with broken settings), and stop (Ctrl+C, `SIGTERM` from a service manager, closed terminal) | `fail_safe()` runs. A second Ctrl+C cannot interrupt it. |
-| A sensor raises an error, returns something that is not a number, or does not answer within 10 seconds | Logged and left out; the other readings are still sent. `fail_safe()` runs once, when the fault appears. While any sensor is broken, outputs only accept their safe value, except those with an entry under limits in the hub: there the conditions you set decide. |
+| A sensor raises an error, returns something that is not a number, or does not answer within 10 seconds | Logged and left out; the other readings are still sent. `fail_safe()` runs once, when the fault appears. While any sensor is broken, outputs only accept their safe value, except those that have more than a safe value under limits in the hub: there the conditions you set decide. |
 | An output reaches `maxOnSec`, whether or not the hub can be reached | It is switched to its safe value. If that fails or takes over 3 seconds, `fail_safe()` runs. Sending "on" again, a short break or a restart does not give it more time. |
 | An emergency stop in the hub | Every output goes to its safe value and stays there, also after a restart, until the hub sends a newer set of limits without it. |
 | The saved limits were altered or damaged | Outputs only accept their safe value until the hub has sent the limits again. |

@@ -253,7 +253,7 @@ class Demo:
     def fail_safe(self):
         for key, c in (self.channels or {}).items():
             if c.get("kind") == "actuator":
-                self.state[key] = False if c.get("type") == "boolean" else c.get("min", 0)
+                self.state[key] = False if c.get("type") == "boolean" else rest_value(c)
 
 
 class Stop(BaseException):
@@ -496,6 +496,11 @@ def check_set(data):
     return data
 
 
+def rest_value(channel):
+    """"Off" when no safe value is given: the value closest to 0. The lowest one could run a motor backwards."""
+    return 0 if channel.get("type") == "boolean" else min(channel.get("max", 100), max(channel.get("min", 0), 0))
+
+
 class HubLimits:
     """The limits set in the hub, enforced here. Specification: docs/automation.md. This decides
     like server/limits.js (without its programs): both must pass test/limits-cases.json. It is
@@ -508,7 +513,7 @@ class HubLimits:
         self.data, self.limits, self.stop = data, data["limits"], data["stop"]
         self.channels = {c["key"]: c for c in data["channels"]}
         self.outputs = {k: c for k, c in self.channels.items() if c["kind"] == "actuator"}
-        self.safe = {k: self.limits.get(k, {}).get("safe", 0 if c["type"] == "boolean" else c["min"]) for k, c in self.outputs.items()}
+        self.safe = {k: self.limits.get(k, {}).get("safe", rest_value(c)) for k, c in self.outputs.items()}
         self.safe.update({k: v for k, v in (own_safe or {}).items() if k in self.outputs})
         self.sensors, self.locks = (before.sensors if before else {}), {}
         # An output that is missing from a set may come back in a later one: its times still count.
@@ -832,7 +837,7 @@ class Controller:
         except Exception as e:
             log(f"[limits] ignored limits from the hub: {why(e)}")
             return
-        log(f"[limits] the hub's limits are in force ({len(self.hub.limits)} outputs)")
+        log(f"[limits] the hub's limits are in force ({len(self.hub.outputs)} outputs)")
         self.unsaved = True
         self.save_limits()
         if self.hub.stop:
@@ -1179,14 +1184,14 @@ class Controller:
             raise CommandRefused("it is still being switched off")
         if self.distrust:
             raise CommandRefused("the saved limits were damaged and the hub has not sent them again")
-        rules = self.hub.limits.get(channel) if self.hub else None
-        if self.faults and rules is None:  # with limits in the hub, its interlocks say what it depends on
+        rules = self.hub.limits.get(channel, {}) if self.hub else {}
+        if self.faults and not rules.keys() - {"safe"}:  # with limits in the hub, its interlocks say what it depends on
             raise CommandRefused(f"no output may run while a sensor is broken ({', '.join(self.faults)})")
         if output and output.stated:
             reason = output.refuse_to_run(time.monotonic())
             if reason:
                 raise CommandRefused(reason)
-        elif not self.demo and "maxOnSec" not in (rules or {}):
+        elif not self.demo and "maxOnSec" not in rules:
             raise CommandRefused("LIMITS does not say how long it may run (maxOnSec, or None for no limit)")
 
     def carry_out(self, channel, value):

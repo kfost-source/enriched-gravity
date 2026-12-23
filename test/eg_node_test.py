@@ -813,6 +813,32 @@ class FromTheHub(unittest.TestCase):
         rig = self.rig([[]] * 6).run()
         self.assertEqual((rig.held[0], rig.turned_on()), (0, []), "an altered file is not used")
 
+    def test_without_a_safe_value_off_is_the_value_closest_to_0(self):
+        for low, high, off in ((-100, 100, 0), (-100, -20, -20), (0, 100, 0), (20, 100, 20)):
+            with self.subTest(f"{low} to {high}"):
+                channels = [CHANNELS[0], {**CHANNELS[1], "min": low, "max": high}]
+                far = low if off != low else high
+                on = [command("c1", far, "vent")]
+                old = {0: {"limits": signed(hub_set(channels=channels))}}  # one that does not say what is safe
+                limits = {"vent": {"maxOnSec": 10, "restSec": 10}}
+                rig = self.rig([[]] * REST + [on] + [[]] * 20, old, limits=limits).run()
+                self.assertEqual(rig.applied[:2], [("vent", far), ("vent", off)], "its own limit")
+                stop = {1: {"limits": signed(hub_set({"vent": {"safe": off}, "pump": {"safe": 0}}, revision=6, stop=True, channels=channels))}}
+                rig = self.rig([[]] * 4, stop, limits=limits).run()
+                self.assertEqual(rig.held[0], 5, "the saved set still works")
+                self.assertEqual({v for c, v in rig.applied if c == "vent"}, {off}, "emergency stop")
+                os.remove(self.file)
+                demo = eg_node.Demo()
+                demo.describe(channels)
+                demo.apply("vent", far)
+                demo.fail_safe()
+                self.assertEqual(demo.state["vent"], off)
+
+    def test_a_safe_value_alone_does_not_let_an_output_run_with_a_broken_sensor(self):
+        read = lambda rig: {"level": boom}  # noqa: E731
+        rig = self.rig([[], [command("c1")], []], {0: {"limits": signed(hub_set({"pump": {"safe": 0}}))}}, read=read).run()
+        self.assertEqual(self.started(rig), [])
+
     def test_after_a_stop_the_safe_value_of_the_hub_counts(self):
         open_ = {"vent": {"safe": 100}}
         rig = self.rig([[]] * 4 + [[command("off", 100, "vent")], []], self.sets((0, {}, {}), (1, open_, {"stop": True}), (3, open_, {"stop": False})),

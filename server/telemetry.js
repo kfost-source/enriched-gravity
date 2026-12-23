@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Live data: signed ingest from hardware nodes, the built-in simulator, command
 // queueing with hard limits and expiry, history, and the browser event stream.
+import { restValue } from './limits.js';
 import { log } from './log.js';
 import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
@@ -147,7 +148,7 @@ function tryWrite(fn) {
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 /** automation.js checks every command here, and once more just before it is delivered. */
-let guard = { isSafe: (_project, c, value) => value === (c.type === 'boolean' ? 0 : c.min), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, safeOf: (_project, c) => (c.type === 'boolean' ? 0 : c.min), stopped: () => false };
+let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, safeOf: (_project, c) => restValue(c), stopped: () => false };
 export const setOutputGuard = (g) => (guard = g);
 
 const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must never fire later
@@ -534,11 +535,11 @@ export function registerTelemetry(route) {
         const value = valueOf(c);
         const def = project.channels.find((x) => x.key === c.channel);
         guard.delivered(project, def, value, node.id, c.id);
-        // The minimum may have changed since an "off" was given. Of the values from the old one to the new one, send
-        // the one closest to 0: a higher one, or a negative one, could mean "run" to the controller. One that keeps
-        // the limits gets the safe value that holds now, because it refuses what is outside the range in its set.
-        const closest = c.off && value === def.min && node.limits === null;
-        const sent = closest ? clamp(0, Math.min(c.value, def.min), Math.max(c.value, def.min)) : value;
+        // The range may have changed since an "off" was given. Of the values from the old "off" to the new one, send the
+        // one closest to 0: any other could mean "run" to the controller. One that keeps the limits gets the safe value
+        // that holds now, because it refuses what is outside the range in its set.
+        const closest = c.off && value === restValue(def) && node.limits === null;
+        const sent = closest ? clamp(0, Math.min(c.value, value), Math.max(c.value, value)) : value;
         commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: t - (hubClock() - c.created) });
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }

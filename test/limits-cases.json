@@ -5,7 +5,10 @@
     { "key": "temp", "label": "Air temperature", "kind": "sensor", "type": "number", "unit": "°C", "min": 0, "max": 50 },
     { "key": "leak", "label": "Leak detector", "kind": "sensor", "type": "boolean", "unit": "", "min": 0, "max": 1 },
     { "key": "pump", "label": "Pump", "kind": "actuator", "type": "boolean", "unit": "", "min": 0, "max": 1 },
-    { "key": "vent", "label": "Vent", "kind": "actuator", "type": "number", "unit": "%", "min": 0, "max": 100 }
+    { "key": "vent", "label": "Vent", "kind": "actuator", "type": "number", "unit": "%", "min": 0, "max": 100 },
+    { "key": "motor", "label": "Curtain motor", "kind": "actuator", "type": "number", "unit": "%", "min": -100, "max": 100 },
+    { "key": "drain", "label": "Drain", "kind": "actuator", "type": "number", "unit": "%", "min": -100, "max": -20 },
+    { "key": "lamp", "label": "Lamp", "kind": "actuator", "type": "number", "unit": "%", "min": 20, "max": 100 }
   ],
   "cases": [
     { "name": "no limits: an output is left alone", "limits": {}, "steps": [
@@ -66,6 +69,10 @@
       { "at": 0, "send": { "vent": 0.5 } }, { "at": 1 }, { "at": 62, "expect": { "vent": 0 } } ] },
     { "name": "emergency stop", "limits": { "vent": { "safe": 100 } }, "steps": [
       { "at": 0, "send": { "pump": 1, "vent": 40 } }, { "at": 1, "stop": true, "expect": { "pump": 0, "vent": 100 }, "refused": { "pump": true, "vent": true } },
-      { "at": 9000, "stop": true, "expect": { "pump": 0, "vent": 100 } }, { "at": 9001, "refused": { "pump": false } } ] }
+      { "at": 9000, "stop": true, "expect": { "pump": 0, "vent": 100 } }, { "at": 9001, "refused": { "pump": false } } ] },
+    { "name": "without a safe value, off is the value closest to 0", "limits": { "motor": { "maxOnSec": 60 } }, "steps": [
+      { "at": 0, "send": { "motor": -100, "drain": -90, "lamp": 80, "vent": 40 }, "expect": { "motor": null } },
+      { "at": 61, "expect": { "motor": 0, "drain": null, "lamp": null, "vent": null } },
+      { "at": 62, "stop": true, "expect": { "motor": 0, "drain": -20, "lamp": 20, "vent": 0, "pump": 0 } } ] }
   ]
 }

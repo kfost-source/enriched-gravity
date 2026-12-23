@@ -4,6 +4,8 @@ import { h, clear, field, icon, segmented, select } from '../dom.js';
 import { formDialog, number, read } from '../plants/forms.js';
 import { amount, dayNames } from './words.js';
 
+/** "Off" when no safe value is set, as in server/limits.js: the value closest to 0. */
+const restValue = (c) => (c.type === 'boolean' ? 0 : Math.min(c.max, Math.max(c.min, 0)));
 const UNITS = [[1, 'seconds'], [60, 'minutes'], [3600, 'hours']];
 /** A length of time: a number and its unit. `get()` gives seconds, or undefined when left empty. */
 function duration(label, sec, hint) {
@@ -41,7 +43,7 @@ export function scheduleDialog({ program: p, outputs, limits, save }) {
   const name = nameInput(p, 'e.g. Water the trays');
   const valueBox = h('div');
   let value;
-  const safe = (c) => limits[c.key]?.safe ?? (c.type === 'boolean' ? 0 : c.min);
+  const safe = (c) => limits[c.key]?.safe ?? restValue(c);
   const drawValue = (v) => clear(valueBox).append((value = valueInput(output, v ?? (output.type === 'boolean' ? 1 - safe(output) : undefined))).el);
   drawValue(p?.value);
   const days = new Set(p?.days ?? [1, 2, 3, 4, 5, 6, 7]);
@@ -85,7 +87,7 @@ export function ruleDialog({ program: p, outputs, sensors, limits, batches, save
   let output = outputs.find((c) => c.key === p?.output) || outputs[0], sensor = sensors.find((c) => c.key === p?.sensor) || sensors[0];
   const name = nameInput(p, 'e.g. Cool the rack');
   const valueBox = h('div'), condition = h('div.col.gap-lg');
-  const safe = (c) => limits[c.key]?.safe ?? (c.type === 'boolean' ? 0 : c.min);
+  const safe = (c) => limits[c.key]?.safe ?? restValue(c);
   let value, when, getCondition;
   const drawValue = (v) => clear(valueBox).append((value = valueInput(output, v ?? (output.type === 'boolean' ? 1 - safe(output) : undefined))).el);
   function drawCondition(q) {
@@ -137,7 +139,7 @@ export function limitsDialog({ output: c, limits: L = {}, channels, save }) {
   const maxOn = duration('Longest run', L.maxOnSec, 'Then it takes a break. Leave empty for no limit.'), rest = duration('Break after that', L.restSec, 'It must be off this long without a pause. 1 minute if left empty.');
   const daily = duration('Most per day', L.maxDailySec, 'Starts over at midnight. Leave empty for no limit.');
   const minOn = duration('Shortest run', L.minOnSec, 'For schedules and rules.'), minOff = duration('Shortest pause', L.minOffSec, 'After every stop, for example to protect a compressor.');
-  const safeDefault = c.type === 'boolean' ? 0 : c.min;
+  const safeDefault = restValue(c);
   const safe = valueInput(c, L.safe ?? safeDefault, 'Safe value');
   const list = h('div.col');
   const others = channels.filter((x) => x.key !== c.key);

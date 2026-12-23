@@ -33,11 +33,17 @@ export const shape = ({ key, kind, type, min, max }) => ({ key, kind, type, min,
 /** What a controller has to know about a project. A sensor that only a rule used may be gone: naming it would make the whole set invalid. */
 export const hardwareView = (doc, channels) => ({ timeZone: doc.timeZone, sensors: Object.fromEntries(Object.entries(doc.sensors).filter(([key]) => channels.some((c) => c.key === key))), limits: doc.limits, channels: Object.fromEntries(channels.filter((c) => c.kind === 'actuator' || doc.sensors[c.key]).map((c) => [c.key, shape(c)])) });
 
+/**
+ * "Off", unless the owner says otherwise: the value in the range that is closest to 0. The lowest one would
+ * run a motor with a range of -100 to 100 backwards.
+ */
+export const restValue = (c) => (c.type === 'boolean' ? 0 : Math.min(c.max, Math.max(c.min, 0)));
+
 /** Always a value the output accepts, whatever the document says: a stop must never be refused for its value. */
 export function safeOf(doc, c) {
   const v = doc.limits[c.key]?.safe;
   if (c.type === 'boolean') return v ? 1 : 0;
-  return Math.min(c.max, Math.max(c.min, v ?? c.min));
+  return v === undefined ? restValue(c) : Math.min(c.max, Math.max(c.min, v));
 }
 /** Only for what hardware reports, never for what is commanded: within 1 % of its range counts as the same. */
 export const same = (c, a, b) => (c.type === 'boolean' ? !!a === !!b : Math.abs(a - b) <= (c.max - c.min) / 100);
