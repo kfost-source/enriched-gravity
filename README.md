@@ -271,6 +271,10 @@ Then install it: on Linux with `sudo`, on Windows in a terminal opened with "Run
 npm run service -- install
 ```
 
+> **Where this was really tried:** on GitHub's test machines with Ubuntu and Windows Server. Each version of the app installs, backs up and
+> restores, crashes, updates, takes back a broken update, goes back and is removed there. It was not tried on a home computer, with other kinds of Linux, or
+> through a restart of the whole computer. Make a backup before you install, and see that the hub comes back after a restart.
+
 If you have used the hub before, stop it and add `--data data` to take a copy of your data along, or `--new` to begin with nothing.
 
 | Command after `npm run service --` | |
