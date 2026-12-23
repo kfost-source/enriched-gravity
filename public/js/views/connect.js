@@ -226,6 +226,7 @@ export function connectSection(host, app) {
           h('span', 'Get the program and unpack it there: ', h('div.mt', h('a.btn.sm', { href: '/api/hardware.zip', download: '' }, icon('down', 14), 'Download the program'))),
           ['In a terminal, go into the unpacked folder “enriched-gravity” and run this line. On Mac and Linux:', `python3 hardware/home.py ${session.state.origin} ${r.code}`],
           ['On Windows:', `py hardware\\home.py ${session.state.origin} ${r.code}`],
+          'The program asks for the address of your MQTT server, shows what it finds, and sends the names only after your yes.',
           'Later, the same line without the address and the code starts it again.',
         ]),
         h('p.hint', 'The code works once. Time left: ', left), news),
@@ -278,7 +279,7 @@ export function connectSection(host, app) {
     host.append(h('section.card.connect', h('span.eyebrow', 'Connect equipment'), h('h2', { style: { margin: '6px 0 14px' } }, 'Where do the readings come from?'),
       h('div.choices',
         way('wave', 'It can use the internet', 'Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, a script, or any service with webhooks.', 'Gets a secret address to send to', newAddress),
-        way('device', 'It is on a network of its own', 'A program near the equipment finds it and passes on the readings you pick. No ports to open.', 'Pairs with a code', pairDialog),
+        way('device', 'It is on a network of its own', 'A program near the equipment finds Zigbee2MQTT, ESPHome, Tasmota and other devices that use MQTT, and passes on the readings you pick. No ports to open.', 'Pairs with a code', pairDialog),
         way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The only way to switch outputs.', 'Gets a signing key', app.addNode)),
       list));
     draw();

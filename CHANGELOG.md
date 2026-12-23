@@ -8,7 +8,8 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
   opens from anywhere. See [docs/hosting.md](docs/hosting.md).
 - **Connect equipment**, on the Hardware tab: a secret address for anything that can call one, with steps for Home Assistant, Shelly, ESPHome, LoRaWAN,
   Node-RED, Python and more. The readings that arrive are listed, and you pick which ones go on the dashboard.
-- **Pair a program at your equipment** with a one-time code instead of copying a key.
+- **A program at home** (`hardware/home.py`) finds Zigbee2MQTT, ESPHome, Tasmota and other devices that use MQTT, and passes on the readings you
+  pick to a hub somewhere else. It is paired with a one-time code instead of a copied key.
 - **Download the programs for controllers** from the hub itself.
 - Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
   one stays away.

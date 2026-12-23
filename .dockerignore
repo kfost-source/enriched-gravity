@@ -5,6 +5,7 @@
 !tools
 !hardware
 hardware/devices.json
+hardware/home.json
 hardware/node.env
 !deploy/health.js
 !package.json

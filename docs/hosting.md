@@ -35,7 +35,7 @@ Open a project and go to **Hardware**. There are three ways, and a project can u
 | Your equipment | How it connects | Outputs |
 | --- | --- | --- |
 | Can use the internet by itself: Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, scripts, services with webhooks | It sends readings to a secret address that the hub makes for it | No, readings only |
-| Is on a network of its own | A program on a computer there finds it and passes on the readings you pick. It is paired with a one-time code | See [hardware/README.md](../hardware/README.md) |
+| Is on a network of its own and uses MQTT: Zigbee2MQTT, ESPHome, Tasmota and others | [A program on a computer there](../hardware/DEVICES.md#the-program-at-home) finds it and passes on the readings you pick. It is paired with a one-time code | Only those you approve on that computer |
 | Is a controller board you build yourself | With a key, over signed requests | Yes, within the limits you set |
 
 When readings arrive, the hub lists them. Tick those you want, and they are on the dashboard.
