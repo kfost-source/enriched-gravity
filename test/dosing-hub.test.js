@@ -213,6 +213,94 @@ test('a computer that sleeps during a dose stops dosing, and the most is counted
   assert.equal((await get()).offReason, 'You switched it off.');
 });
 
+/** The saved state of dosing, as a hub that starts now would find it. */
+const savedState = (hub, id) => {
+  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { readOnly: true });
+  try {
+    return JSON.parse(db.prepare('SELECT state FROM dosing WHERE project = ?').get(id).state);
+  } finally {
+    db.close();
+  }
+};
+const total = (state, role) => state.used.filter((e) => e.role === role).reduce((ml, e) => ml + e.ml, 0);
+
+test('a sleep of the computer during a dose ends dosing, also where the stopwatch stands still meanwhile', async (t) => {
+  const { hub, until, phase } = await setUp(t);
+  await phase('dosing');
+  await hub.sleep(10 * MINUTE);
+  await hub.live(1);
+  const d = await until((x) => x.status?.phase === 'stopped', 'stopped');
+  assert.match(d.status.text, /was not running/);
+  assert.equal(d.used.acid.ml, 25, 'the most that the limits allow');
+});
+
+test('a dose that a power cut ends counts as given in full, at whatever second it comes', async (t) => {
+  const { hub, owner, id, post, value, until, phase } = await setUp(t);
+  let before = 0;
+  for (const seconds of [0, 4, 9]) { // just begun, under way, nearly over
+    await phase('dosing');
+    if (seconds) await hub.live(seconds);
+    const left = savedState(hub, id);
+    assert.ok(left.dose, 'it was written down before the pump was told');
+    await hub.cutOff();
+    const d = await until((x) => x.status?.phase === 'stopped', 'stopped');
+    assert.match(d.status.text, /restarted/);
+    assert.equal(await value('acid'), 0);
+    const line = d.log.find((e) => e.type === 'dose');
+    assert.deepEqual([line.how, line.most, line.ml], ['stopped', true, 25], `after ${seconds} s`);
+    const now = total(savedState(hub, id), 'acid');
+    assert.ok(now >= before + 25, `${before} and then ${now}`);
+    before = now;
+    if (before + 5 > 60) break;
+    await hub.live(3);
+    await hub.advance(MINUTE); // the break that the limits ask for
+    await owner.stepUp();
+    assert.equal((await post('continue', { stopId: d.stopId })).status, 200);
+  }
+  assert.ok(before >= 50);
+});
+
+test('mixing takes as long as planned, whatever sleeps or whoever sets the date', async (t) => {
+  const { hub, id, phase } = await setUp(t);
+  await phase('mixing');
+  const left = () => savedState(hub, id).mixLeft / 1000;
+  for (const [what, act] of [
+    ['a sleep', () => hub.sleep(3 * HOUR)], ['a stopwatch that went on during a sleep', () => hub.advance(3 * HOUR)],
+    ['the date set forward', () => hub.setClock(2 * DAY)], ['the date set back', () => hub.setClock(-3 * DAY)],
+  ]) {
+    await hub.live(10);
+    const before = left();
+    await act();
+    await hub.live(10);
+    assert.equal(savedState(hub, id).phase, 'mixing', what);
+    // Saved every 10 seconds, and one look after a break adds 5 seconds at most.
+    assert.ok(before - left() >= 5 && before - left() <= 26, `${what}: ${before} and then ${left()}`);
+  }
+});
+
+test('hours asleep make room for more, a changed date does not', async (t) => {
+  const { hub, id, until, phase } = await setUp(t);
+  await phase('mixing');
+  await hub.live(11);
+  const given = () => total(savedState(hub, id), 'acid'), since = () => savedState(hub, id).since.acid / HOUR;
+  const ml = given();
+  assert.ok(ml >= 5);
+  for (const change of [2 * DAY, 400 * DAY, -500 * DAY, 98 * DAY]) {
+    await hub.setClock(change);
+    await hub.live(11);
+    assert.ok(given() >= ml, 'nothing is free early');
+    assert.ok(since() < 1, 'nor may the opposite follow sooner');
+  }
+  await hub.sleep(5 * HOUR);
+  await hub.live(11);
+  assert.ok(since() > 5 && since() < 6, 'the tank had these hours');
+  assert.ok(given() >= ml);
+  const last = given();
+  await hub.sleep(20 * HOUR);
+  await hub.live(11);
+  assert.ok(given() < last, 'more than a day later');
+});
+
 test('an AI connection cannot run a pump or the mixer with a new design, nor end the "off" of the owner', async (t) => {
   const { hub, owner, id, P, ok, get, command, value, phase, plan } = await setUp(t);
   const { token } = await owner.token(['read', 'design', 'control']);

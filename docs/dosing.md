@@ -46,7 +46,7 @@ There are two ways to dose, and they do not share a pump. This document is about
   acid or base may be at most 0.2 mL for each litre, and the amount for 24 hours 2 mL. For nutrients it is 2 and 20 mL. These caps are rough guesses,
   and strong acid is dangerous far below them.
 - `mlPerSec` is measured by the owner: run the pump into a measuring cylinder.
-- `dailyMl` is the most in any 24 hours in which the hub runs. It is not counted by the calendar, so midnight frees nothing.
+- `dailyMl` is the most in any 24 hours, without the time in which the hub is off. It is not counted by the calendar, so midnight frees nothing.
 - `doseMl` is one dose, and always the same. The feeds' doses
   are also their ratio.
 - `mixSec` (120 to 7200): time after a dose before anything is measured. `steadySec` (30 to 600): how long both probes must
@@ -108,7 +108,8 @@ that is so old that its last line is not in the log any more, which keeps 2000 l
 earlier version of the app, and for an update that did not work. The exception is a version from before dosing: it keeps nothing of it. After the next
 update the plan has to be made, calibrated and previewed again, and the amounts begin at 0.
 
-**The amount for 24 hours** is counted in time that the hub measured itself. Setting the clock, another time zone, a restart or Continue changes nothing
+**The amount for 24 hours** is counted in time that the hub measured itself. Hours in which the computer slept count too, because they
+passed for the tank as well. Setting the clock, another time zone, a restart or Continue changes nothing
 about it. While the hub is off, no time passes for this count, because nobody knows for certain how long that was. So a hub that is off for 8 hours every night
 frees an amount after about a day and a half, not after a day. While dosing waits for this, the status says how many hours of running are left.
 

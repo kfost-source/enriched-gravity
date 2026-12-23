@@ -5,6 +5,7 @@
 import { log } from './log.js';
 import { audit, col, db, transaction } from './store.js';
 import * as S from './security.js';
+import { uptime } from './clock.js';
 import { HttpError } from './security.js';
 import { BY_OWNER, PlanError, checkPlan, decide, isPlan, newDosing, pumpsOf, usedOf } from './dosing.js';
 import { Tank, tankFor } from './dosing-sim.js';
@@ -59,7 +60,7 @@ function of(project) {
 
 function save(d) {
   q.save.run({ project: d.project, plan: JSON.stringify(d.plan), state: JSON.stringify(d.state), enabled: d.enabled ? 1 : null, offReason: d.offReason, previewed: d.previewed });
-  d.savedAt = performance.now();
+  d.savedAt = uptime();
   d.unsaved = false;
 }
 
@@ -158,7 +159,7 @@ export function run(project, x) {
   const starts = r.state.phase === 'dosing' && d.state?.phase !== 'dosing';
   const before = d.state, news = r.events.length > 0 || r.state.phase !== before?.phase;
   d.state = r.state;
-  if (news || d.unsaved || d.pending.length || performance.now() - d.savedAt >= SAVE_MS) {
+  if (news || d.unsaved || d.pending.length || uptime() - d.savedAt >= SAVE_MS) {
     try {
       write(d, r.events);
       if (r.events.length && d.rows++ % 50 === 0) q.trim.run({ project: project.id, keep: LOG_ROWS });
@@ -305,7 +306,7 @@ export function dosingView(project, { log: rows = 60 } = {}) {
   return {
     plan, enabled: d.enabled && !!project.sim?.enabled, offReason: d.enabled ? null : d.offReason, broken: d.broken, simulation: !!project.sim?.enabled, unsaved: d.unsaved,
     status: plan ? d.status : null, stopId: d.state?.phase === 'stopped' ? stopId(d) : null, stopped: plan && project.sim?.enabled && d.state?.phase === 'stopped' ? d.state.why : null, targets: plan ? targetsOf(project, plan) : null,
-    // Of the last 24 hours in which the hub ran. `ml` is never more than `of` when nobody knows how much it was.
+    // Of the last 24 hours, without the time in which the hub was off. `ml` is never more than `of` when nobody knows how much it was.
     used: plan ? Object.fromEntries(pumpsOf(plan).map((p) => [p.output, { ml: used[p.output] >= 1e6 ? p.dailyMl : Math.round(used[p.output] * 10) / 10, of: p.dailyMl }])) : {},
     calibration: Object.fromEntries(['ph', 'ec'].map((k) => [k, q.calibrated.get(project.id, k) ?? null])),
     log: q.recent.all(project.id, rows).map((r) => ({ ts: r.ts, type: r.type, ...JSON.parse(r.data) })),

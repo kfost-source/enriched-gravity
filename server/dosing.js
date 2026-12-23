@@ -117,7 +117,7 @@ export const newDosing = () => ({
   // `first`: the nutrient this round began with, `next`: how many the round has had, 0 when it is complete
   steady: null, // { ph: [lowest, highest], ec: [...], ages: [of the last reports], wait, ms }
   since: { acid: null, base: null }, // ms since the last one ended; null: never
-  // What was given in the last 24 hours in which the hub ran. No calendar and no clock can change it. `age`: ms since the
+  // What was given in the last 24 hours, without the time in which the hub was off. No calendar and no clock can change it. `age`: ms since the
   // end of this piece, `span`: ms since its beginning, `feeds`: which list of nutrient pumps the plan had then.
   used: [], // { output, role, feeds, ml, age, span }
   feeds: 1, // goes up with every change of that list, also back to an earlier one: the bottles may have changed places
@@ -196,7 +196,7 @@ function usedBy(p, used, feeds) {
   for (const was of Object.values(before)) ml += Math.max(...Object.values(was));
   return ml;
 }
-/** { output: mL of the last 24 hours in which the hub ran } for the pumps of a plan. */
+/** { output: mL of the last 24 hours, without the time in which the hub was off } for the pumps of a plan. */
 export function usedOf(plan, state) {
   const used = Array.isArray(state?.used) ? state.used : [], isSame = isPlanText(state?.plan) && feedsOf(JSON.parse(state.plan)) === feedsOf(plan);
   return Object.fromEntries(pumpsOf(plan).map((p) => [p.output, usedBy(p, used, !state?.plan || isSame ? state?.feeds : null)]));
@@ -297,12 +297,16 @@ export function decide(plan, state, input) {
   }
 
   // 2. A break in which nobody watched.
+  const covered = new Set(); // pumps for which the most that this break can have added is counted here already
   if (input.restarted || gap || !timed) {
-    if (s.dose) halt(`The ${input.restarted === 'live' ? 'project went to live hardware' : input.restarted ? 'hub restarted' : 'hub was not running'} during a dose of ${NAMES[s.dose.role]}. The most that its limits allow is counted as given.`);
+    const cutOff = s.dose?.output;
+    if (cutOff) covered.add(cutOff);
+    if (cutOff) halt(`The ${input.restarted === 'live' ? 'project went to live hardware' : input.restarted ? 'hub restarted' : 'hub was not running'} during a dose of ${NAMES[s.dose.role]}. The most that its limits allow is counted as given.`);
     dropRound();
     // A pump that somebody ran by hand may have gone on until its limits ended it.
     for (const p of pumps) {
       if (!countRest(p)) continue;
+      covered.add(p.output);
       if (s.phase === 'idle' || s.phase === 'mixing') {
         s.aim = null;
         mix();
@@ -328,6 +332,7 @@ export function decide(plan, state, input) {
   }
   for (const p of pumps) {
     if (s.dose?.output === p.output) continue;
+    const since = covered.has(p.output) ? 0 : dt; // only what is not counted yet
     const r = report(p.output), hand = !!input.byHand?.[p.output], asleep = { ms: 0, alone: 0, grace: 0, quiet: LEAVING_MS, silent: 0, seen: false };
     const o = s.other[p.output] || asleep;
     Object.assign(o, hand ? { grace: ANSWER_MS, quiet: 0 } : { quiet: Math.min(o.quiet + dt, LEAVING_MS) });
@@ -339,15 +344,15 @@ export function decide(plan, state, input) {
       s.other[p.output] = o;
       foreign ||= p.output;
       if (!o.ms) events.push({ type: 'by_hand', output: p.output, ...values() });
-      o.ms += Math.max(dt, 1);
+      o.ms += Math.max(since, 1);
       o.silent = silent ? o.silent + dt : 0;
       if (!hand) {
-        o.alone += Math.max(0, dt - o.grace);
+        o.alone += Math.max(0, since - o.grace);
         o.grace = Math.max(0, o.grace - dt);
       }
       if (p.role !== 'feed') s.since[p.role] = 0;
     } else if (!s.other[p.output]) continue;
-    if (o.ms) count(p, dt / 1000 * p.mlPerSec); // it may have stopped anywhere since the last look
+    if (o.ms) count(p, since / 1000 * p.mlPerSec); // it may have stopped anywhere since the last look
     if (!runs && !silent) {
       Object.assign(o, { ms: 0, silent: 0, seen: false, alone: Math.max(0, o.alone - dt / 10) }); // a relay that chatters adds up
       if (!o.alone && !o.grace) delete s.other[p.output];
@@ -516,7 +521,7 @@ export function decide(plan, state, input) {
       else low = mid + 1;
     }
     const minutes = Math.ceil((DAY - ages[low]) / 60_000);
-    return `Dosing can go on in ${minutes > 90 ? `about ${Math.ceil(minutes / 60)} hours` : `${minutes} min`}. Only time in which the hub runs counts.`;
+    return `Dosing can go on in ${minutes > 90 ? `about ${Math.ceil(minutes / 60)} hours` : `${minutes} min`}. Time in which the hub is off does not count.`;
   }
   function stopNow(why) {
     halt(why);

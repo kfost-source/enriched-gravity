@@ -117,7 +117,7 @@ export async function dosingTab(body, getProject, values) {
       const u = d.used[x.output] || { ml: 0, of: x.dailyMl }, bar = h('i');
       bar.style.setProperty('width', `${Math.min(100, (u.ml / u.of) * 100)}%`);
       return h('li.auto-out', h('div.grow', h('div.row.between.wrap', h('b', label(x.output)), h('span.num.small', `${u.ml} of at most ${u.of} mL`)), h('div.small.faint', `${name}, ${x.doseMl} mL in one dose`), h('div.progress.mt', bar)));
-    })), h('p.hint', 'Only time in which the hub runs counts. When nobody knows how much a dose gave, the most it could be is counted.'));
+    })), h('p.hint', 'Time in which the hub is off does not count. When nobody knows how much a dose gave, the most it could be is counted.'));
   }
 
   /* ---------- preview ---------- */

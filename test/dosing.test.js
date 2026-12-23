@@ -275,6 +275,17 @@ test('a hub that dies in the middle of a dose: the limits end it, and the most p
   assert.match(rig.status.text, /restarted/);
 });
 
+test('a break during a dose or a run by hand counts the most that the limits allow, once', () => {
+  for (const byHand of [false, true]) {
+    const rig = new Rig({ ec: 1 });
+    rig.until('dosing');
+    if (byHand) rig.state = { ...newDosing(), plan: rig.state.plan, other: { feed_a: { ms: 3000, alone: 0, grace: 15_000, quiet: 0, silent: 0, seen: true } }, used: gave({ feed_a: 3 }) };
+    rig.doing.feed_a = 1;
+    const r = decide(PLAN, rig.state, { ...input(rig), elapsed: 2 * HOUR, byHand: { feed_a: byHand } }), used = usedOf(PLAN, r.state).feed_a;
+    assert.ok(used >= 65 && used <= 75, `${byHand}: ${used}`);
+  }
+});
+
 test('a pump run by hand uses up the day and needs mixing time', () => {
   const rig = new Rig({ alkalinity: 0.0003 });
   rig.run(5 * MIN);
@@ -799,7 +810,7 @@ test('a pump may run on for a moment after a run by hand', () => {
   assert.equal(s.phase, 'stopped');
 });
 
-test('only time in which the hub ran makes room for more', () => {
+test('time in which the hub was off makes no room for more', () => {
   const rig = new Rig();
   rig.run(20 * MIN);
   const inp = input(rig), at = { ...rig.state, used: gave({ acid: 60, feed_a: 100 }) };
