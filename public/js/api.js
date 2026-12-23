@@ -63,7 +63,7 @@ export const forgetAll = () => seen.clear();
 api.get = async (p, { background = false } = {}) => {
   const who = session.state?.csrf;
   const data = await api('GET', p, undefined, background);
-  if (who && who === session.state?.csrf && !p.includes('/history')) seen.set(p, data);
+  if (who && who === session.state?.csrf && !/\/(history|summary)\?/.test(p)) seen.set(p, data);
   return data;
 };
 api.post = (p, b) => api('POST', p, b);

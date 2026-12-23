@@ -168,6 +168,14 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   as soon as no other program has them open. Files the database does not know are left alone, for
   example after restoring an older backup: remove those from `data/photos` by hand.
 
+### History and downloads
+
+- `/api/projects/<id>/summary` and `/export` only read, and only for the signed-in owner from the
+  app's own pages. Each download is written to the audit log; at most 10 start per minute.
+- In CSV files, text that a spreadsheet would run as a formula gets a leading apostrophe.
+- Hourly summaries are kept for five years, longer than "Keep history for" in the project
+  settings, which covers single readings. Deleting a project deletes its summaries too.
+
 ## Hardware nodes
 
 - **Outbound only.** Controllers call the hub; nothing listens on your farm network and no
@@ -218,6 +226,7 @@ Software cannot make an unsafe build safe. Whatever the hub, an agent or the net
 - Rate limits and replay caches are in memory, sized for a single-owner instance; they reset on
   restart (timestamps still bound replay to a 90-second window).
 - Live and simulated history are told apart by the time of each switch. Moving the hub's clock back
-  across a switch, or switches made before this was recorded, can still mix them.
+  across a switch, or switches made before this was recorded, can still mix them. Hourly summaries
+  keep such a mix for as long as they last, up to five years.
 - No independent security audit has been done. Read the code, run `npm test`, and report what
   you find.
