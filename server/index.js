@@ -12,7 +12,7 @@ import { col, db } from './store.js';
 import { stopOnSignal } from './shutdown.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
-import { registerAuth, loadSession, initSetup } from './auth.js';
+import { registerAuth, loadSession, allowanceOf, initSetup } from './auth.js';
 import { registerProjects } from './projects.js';
 import { registerTelemetry, startTelemetry } from './telemetry.js';
 import { registerPlants } from './plants.js';
@@ -138,7 +138,8 @@ async function handle(req, res) {
   let match = null;
   const ctx = { req, res, url, query: url.searchParams, params: {}, body: null, raw: null, ip, cookies: S.parseCookies(req) };
   try {
-    if (!S.rateLimit(`ip:${ip}`, 600, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many requests.');
+    const allowance = allowanceOf(ctx);
+    if (allowance && !S.rateLimit(allowance, 600, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many requests.');
 
     let pathKnown = false;
     for (const r of routes) {

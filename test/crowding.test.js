@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Hub, Browser, DAY, MINUTE, PASSWORD } from './support/hub.js';
+import { Hub, Browser, NodeClient, DAY, MINUTE, PASSWORD } from './support/hub.js';
 
 const from = (i) => ({ 'X-Forwarded-For': `203.0.113.${i % 250}` });
 /** A request whose body is finished later, by calling the result's `end`. */
@@ -170,4 +170,38 @@ test('names cannot break a history or read as something else', async (t) => {
   assert.match((await set({ key: 'constructor', kind: 'sensor' })).text, /reserved word/);
   assert.equal((await set({ key: 'pump', kind: 'actuator', label: 'Pump \u202eno\u2066 \u200fx\u061c\u200b\ufeff' })).isError, false);
   assert.equal((await owner.call('GET', `/api/projects/${id}`)).data.project.channelDefs[0].label, 'Pump no x');
+});
+
+test('whatever else comes from the same address, the owner can switch off and the controller hears it', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const { id } = await owner.project();
+  const node = await NodeClient.add(hub, owner, id);
+  await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
+  const { token } = await owner.token(['read']);
+  const flood = async (call) => {
+    let last;
+    for (let i = 0; i < 26; i++) last = (await Promise.all(Array.from({ length: 25 }, call))).at(-1);
+    return last.status;
+  };
+  const stranger = new Browser(hub);
+  stranger.jar = { eg_s: 'x'.repeat(43), eg_d: 'x'.repeat(43) };
+  assert.equal(await flood(() => hub.mcp(token, 'ping')), 429);
+  assert.equal(await flood(() => stranger.call('GET', '/api/session')), 429, 'an invented cookie earns nothing');
+  assert.equal(await flood(() => node.sync({}, { key: 'not the key' })), 401);
+  for (let i = 0; i < 12; i++) await stranger.signIn('000000', { password: 'x' });
+
+  assert.equal((await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 0, source: 'live hardware' })).status, 200);
+  const { status, data } = await node.sync({ values: {} });
+  assert.equal(status, 200);
+  assert.deepEqual(data.commands.map((c) => c.value), [0]);
+  assert.equal((await hub.request('GET', '/api/health')).status, 200);
+  await owner.call('POST', '/api/auth/logout', {});
+  assert.equal((await owner.signIn(await hub.code())).data.status, 'ok', 'and sign in again from a trusted browser');
+});
+
+test('one sign-in has a limit too', async (t) => {
+  const { owner } = await Hub.claimed(t);
+  const seen = [];
+  for (let i = 0; i < 25; i++) seen.push(...(await Promise.all(Array.from({ length: 25 }, () => owner.call('GET', '/api/session')))).map((r) => r.status));
+  assert.equal(seen.at(-1), 429);
 });
