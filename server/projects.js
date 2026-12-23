@@ -130,11 +130,12 @@ export function applyDesign(p, design, actor, ip = '') {
   // With AI control on, the owner has allowed agents to drive these outputs within these limits.
   // An agent must not extend that permission. Nor may it narrow a limit or remove an output:
   // it could switch a pump on and then leave the owner no valid value to switch it off with.
-  if (next.channels && p.aiControl && actor !== 'owner') {
+  // The same goes for live hardware without AI control: what may be running needs its "off".
+  if (next.channels && (p.aiControl || !p.sim?.enabled) && actor !== 'owner') {
     const keys = changedOutputs(p.channels, next.channels);
     if (keys.length) {
       audit(actor, 'output_limits_refused', `${p.name}: ${keys.join(', ')}`, ip);
-      throw new HttpError(403, 'output_limits', `While AI control is on, a connection cannot add or remove outputs or change their type, min or max: ${keys.join(', ')}. Ask the owner to make this change, or to switch AI control off in the project Settings tab while you redesign.`);
+      throw new HttpError(403, 'output_limits', `While AI control is on, or the project uses live hardware, a connection cannot add or remove outputs or change their type, min or max: ${keys.join(', ')}. Ask the owner to make this change, or to switch the project to Simulation, with AI control off, while you redesign.`);
     }
   }
   if (next.channels) checkDesign(p, next.channels, actor);

@@ -158,10 +158,10 @@ is exactly the kind of feature that had to change. Instead:
   tool, and the design guide tells them never to ask you for one.
 - Text from an agent (labels, notes, guide steps) is displayed to you; treat it like any text
   written by a third party.
-- **An agent cannot change what an output allows while AI control is on.** It cannot add or remove
+- **An agent cannot change what an output allows while AI control is on, or while the project uses live hardware.** It cannot add or remove
   an output or change its type, min or max, so it can neither widen a limit nor take away your way
-  to switch something off. Only the owner can, directly or by switching AI control off for a
-  redesign. Switching it back on needs an authenticator code and accepts the limits as they are
+  to switch something off. Only the owner can, directly or by switching to Simulation, with AI
+  control off, for a redesign. Switching it back on needs an authenticator code and accepts the limits as they are
   then, so the app lists them first.
 
 ## Plant tracking
@@ -260,8 +260,8 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   runs, or if the limits would no longer fit. Any other redesign of a channel in use switches automation off.
 - **The emergency stop** needs no code to press, survives a restart, and starts nothing when released. If it cannot be
   saved, for example on a full disk, it holds all the same, the page says so, and the hub keeps trying to save it.
-- **Commands to switch off** are repeated until the hardware reports the value, or confirms it if it reports none. Every controller
-  that ran the output has to say so. If none is known to have it, all of the project's controllers are told. On a full disk, readings
+- **Commands to switch off** go out with every sync until the controller confirms them, for at most 5 minutes. After that, limits and the
+  emergency stop begin again for as long as the hardware does not report the value. Every controller that ran the output has to confirm. If none is known to have it, all of the project's controllers are told. On a full disk, readings
   and commands go on without being written down.
 - **Settings that cannot be read** stop the project: only safe values are accepted, and controllers keep the last limits they have. The damaged
   settings are not overwritten until the owner starts over, with an authenticator code.
@@ -282,12 +282,14 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   one-time nonce and the body hash. The hub rejects bad signatures, timestamps more than 90
   seconds off and repeated nonces. Each reply is signed over the request nonce and the reply
   body, so a node can tell a real hub from an impostor even if TLS is misconfigured.
-- **Commands** are limited to the channel's min/max, expire after 30 seconds if not delivered,
+- **Commands** are limited to the channel's min/max, expire after 30 seconds if not delivered (an "off" does not),
   are superseded by newer commands for the same channel, and are acknowledged by the node. They
   are checked again on delivery: a lowered limit, or AI control switched off, cancels them.
   A browser can also send when a button was pressed, in hub time. The 30 seconds then count from
   the press, and one that arrives later is refused, so a slow network cannot act on it late.
   Switching an output off is accepted however late it is, and nothing pressed earlier can undo it.
+  It is sent again until the controller confirms it, and no agent can replace it before that.
+  Only a restart of the hub in between loses it, so check the reading of the output after one.
 - **Each command says whether it is meant for the simulation or for live hardware.** If the owner has
   switched since, or a command for live hardware does not say so, it is refused. A page or an AI
   that still believes it is playing with the simulation cannot move anything real. Switching off

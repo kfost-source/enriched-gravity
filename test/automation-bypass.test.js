@@ -45,9 +45,11 @@ async function setUp(t, { sim = true } = {}) {
     await owner.stepUp();
     const node = await NodeClient.add(hub, owner, id, name);
     const hw = { ...values };
-    /** One sync. `obey` carries the commands out; `report` says which outputs it reads back. */
-    const sync = async ({ obey = true, report = Object.keys(hw), acks } = {}) => {
+    let done = [];
+    /** One sync. `obey` carries the commands out and confirms them in the next one; `report` says which outputs it reads back. */
+    const sync = async ({ obey = true, report = Object.keys(hw), acks = done } = {}) => {
       const { commands } = (await node.sync({ values: Object.fromEntries(report.map((k) => [k, hw[k]])), acks })).data;
+      done = obey ? commands.map((c) => c.id) : [];
       if (obey) for (const c of commands) hw[c.channel] = c.value;
       return commands;
     };
@@ -603,8 +605,12 @@ test('an "off" ends: with a confirmation, or when the controller does not know t
   await command('refill', 1); // this controller refuses it, and neither reports nor confirms it
   await sync({ obey: false });
   await command('refill', 0);
-  const count = await rounds(14, () => sync({ obey: false }));
-  assert.ok(count >= 5 && count <= 12, `told ${count} times`);
+  assert.equal((await redesign({ refill: null, valve_open: { max: 90 } })).data.error, 'output_running');
+  for (let i = 0; i < 60; i++) assert.deepEqual(told(await sync({ obey: false })), [['refill', 0]]);
+  await wait(1100);
+  await hub.advance(6 * MINUTE);
+  await wait(1100);
+  assert.equal(await rounds(2, () => sync({ obey: false })), 0, 'not for ever');
   assert.equal((await redesign({ refill: null, valve_open: { max: 90 } })).status, 200);
 });
 

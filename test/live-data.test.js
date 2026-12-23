@@ -42,18 +42,19 @@ function setup() {
   const source = (sim) => call('PATCH /api/projects/:id', { id }, { sim });
   const command = (value) => call('POST /api/projects/:id/commands', { id }, { channel: 'valve_open', value, source: sourceName(col.projects.get(id)) });
   /** One signed sync from the simulated controller. Returns the commands it was given. */
-  const sync = (values = {}) => {
-    const raw = Buffer.from(JSON.stringify({ values }));
+  const sync = (values = {}, whole = false, { acks, from = { node, key } } = {}) => {
+    const { node, key } = from;
+    const raw = Buffer.from(JSON.stringify({ values, acks }));
     const [ts, nonce] = [String(Date.now()), S.rid(12)];
     const sig = S.hmacHex(key, `v1:${node.id}:${ts}:${nonce}:${S.sha256(raw)}`);
     let reply;
     const res = { writeHead: () => {}, end: (text) => (reply = JSON.parse(text)) };
     call('POST /api/node/v1/sync', {}, JSON.parse(raw), { raw, res, req: { headers: { 'x-eg-node': node.id, 'x-eg-timestamp': ts, 'x-eg-nonce': nonce, 'x-eg-signature': sig } } });
-    return reply.commands.map((c) => c.value);
+    return whole ? reply : reply.commands.map((c) => c.value);
   };
   const values = () => call('GET /api/projects/:id', { id }).project.values;
   const history = () => call('GET /api/projects/:id/history', { id }, {}, { query: new URLSearchParams('channel=valve_open') }).points.map((p) => p[1]);
-  return { id, source, command, sync, values, history };
+  return { id, node: node.id, source, command, sync, values, history };
 }
 function agent(scopes) {
   const { id, token } = call('POST /api/ai/tokens', {}, { name: 'Agent', scopes });
@@ -267,6 +268,9 @@ test("strangers and agents cannot push out the owner's history", () => {
   assert.ok(tail.length <= 150 && tail.every((a, i) => !i || a.ts <= tail[i - 1].ts), 'newest first');
 });
 
+// The controller confirms every command that it has not confirmed yet.
+const confirmAll = (p) => p.sync({}, false, { acks: p.sync({}, true).commands.map((c) => c.id) });
+
 test('a command for the other source is refused, and only "off" works without naming one', () => {
   const p = setup();
   call('PATCH /api/projects/:id', { id: p.id }, { aiControl: true });
@@ -275,6 +279,7 @@ test('a command for the other source is refused, and only "off" works without na
   const code = (expected) => (e) => (e.status === 409 && e.code === expected) || e.message.startsWith(expected);
   p.source(false);
   for (const by of [send, (value, source) => a.tool('send_command', { project_id: p.id, channel: 'valve_open', value, source })]) {
+    confirmAll(p); // nothing is waiting any more
     const refused = (args, expected) => assert.throws(() => by(...args), code(expected));
     refused([40, 'simulation'], 'source_changed');
     refused([40, ''], 'source_changed');
@@ -337,6 +342,174 @@ test('a waiting command expires on time even if the clock of the hub is set back
   p.skip(31_000);
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() - 3_600_000 });
   assert.deepEqual(p.sync(), []);
+});
+
+test('a command does not outlive a sleep of the hub, during which its own clock stood still', (t) => {
+  const p = later(t);
+  p.command(40);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 3_600_000 });
+  assert.deepEqual(p.sync(), []);
+});
+
+test('the controller is told the true age of a press, whatever the clock of the hub did since', (t) => {
+  const p = later(t);
+  const age = () => { const { serverTime, commands } = p.sync({}, true); return serverTime - commands[0].issued; };
+  press(p, 40, 20_000);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() - 3_600_000 });
+  p.skip(5_000);
+  assert.ok(Math.abs(age() - 25_000) < 1_000);
+  press(p, 50, -200); // the estimate of a browser may be a little ahead
+  assert.ok(age() >= 0);
+});
+
+test('of an "off" and an "on" at the very same moment, "off" wins', (t) => {
+  const p = later(t);
+  t.mock.method(performance, 'now', () => 500_000);
+  press(p, 0, 0);
+  assert.throws(() => press(p, 70, 0), tooLate);
+});
+
+test('what an agent sends never uses up, replaces or undoes what the owner sends', () => {
+  const p = setup();
+  p.source(false);
+  call('PATCH /api/projects/:id', { id: p.id }, { aiControl: true });
+  const a = agent(['read', 'control']);
+  const byAgent = (value) => a.tool('send_command', { project_id: p.id, channel: 'valve_open', value, source: 'live hardware' });
+  p.command(0);
+  assert.throws(() => byAgent(70), /owner_command_waiting/);
+  assert.deepEqual(p.sync(), [0], 'the "off" of the owner is still there');
+  assert.throws(() => byAgent(70), /owner_command_waiting/, 'it was sent, but nobody has confirmed it yet');
+  confirmAll(p);
+  p.command(40);
+  byAgent(0);
+  assert.deepEqual(p.sync(), [0], 'an agent may always switch off');
+  confirmAll(p);
+  assert.throws(() => { for (let i = 0; i < 121; i++) byAgent(i % 2 ? 50 : 60); }, /rate_limited/);
+  p.command(30);
+  p.command(0);
+  assert.deepEqual(p.sync(), [0]);
+});
+
+test('an "off" stays until the controller confirms it', (t) => {
+  const p = later(t);
+  const offs = () => p.sync({}, true).commands;
+  p.command(0);
+  p.skip(3_600_000); // the controller was away for an hour
+  const [first] = offs();
+  assert.equal(first.value, 0);
+  assert.equal(offs()[0].id, first.id, 'sent again: that reply may have been lost');
+  assert.deepEqual(p.sync({}, false, { acks: [first.id] }), []);
+
+  p.command(0);
+  p.command(40);
+  assert.deepEqual(p.sync(), [40], 'a newer command of the owner replaces it');
+  assert.deepEqual(p.sync(), [], 'and is sent only once');
+
+  p.command(0);
+  p.sync();
+  p.skip(6 * 60_000);
+  assert.deepEqual(p.sync(), [], 'not forever, if the controller never confirms anything');
+});
+
+test("no detour lets an agent remove or undo the owner's \"off\"", (t) => {
+  const p = later(t);
+  call('PATCH /api/projects/:id', { id: p.id }, { aiControl: true });
+  const a = agent(['read', 'design', 'control']);
+  const byAgent = (value) => a.tool('send_command', { project_id: p.id, channel: 'valve_open', value, source: 'live hardware' });
+  for (const own of [0, 40]) {
+    p.command(own);
+    byAgent(0);
+    assert.throws(() => byAgent(50), /owner_command_waiting/, 'not after switching it off first either');
+    assert.deepEqual(p.sync(), [0]);
+    assert.throws(() => byAgent(50), /owner_command_waiting/);
+  }
+  call('PATCH /api/projects/:id', { id: p.id }, { aiControl: false });
+  call('DELETE /api/ai/tokens/:id', { id: a.id });
+  assert.deepEqual(p.sync(), [0], 'an "off" stays, whoever sent it');
+
+  const b = agent(['read', 'design']);
+  const channels = col.projects.get(p.id).channels.map(({ sim: _, ...c }) => c);
+  for (const change of [channels.filter((c) => c.key !== 'valve_open'), channels.map((c) => (c.key === 'valve_open' ? { ...c, min: 5 } : c))]) {
+    assert.throws(() => b.tool('set_channels', { project_id: p.id, channels: change }), /output_limits/);
+  }
+  assert.deepEqual(p.sync(), [0]);
+  p.source(true);
+  b.tool('set_channels', { project_id: p.id, channels: channels.filter((c) => c.key !== 'valve_open') });
+});
+
+test('an "off" finds its controller even if the reading of that output is missing', () => {
+  const p = setup();
+  p.source(false);
+  const other = { from: call('POST /api/projects/:id/nodes', { id: p.id }) };
+  p.command(0);
+  assert.deepEqual([p.sync(), p.sync({}, false, other)], [[0], [0]], 'nobody has reported it yet, so all of them get it');
+  p.command(40);
+  assert.deepEqual([p.sync(), p.sync({}, false, other)], [[], []], 'an "on" waits until that is known');
+
+  p.sync({ valve_open: 1, tank_level: 5 });
+  p.sync({ water_temp: 20 }, false, other);
+  p.source(true);
+  p.source(false);
+  p.sync({ tank_level: 5 }); // this time without the valve
+  p.command(0);
+  assert.deepEqual([p.sync({}, false, other), p.sync()], [[], [0]]);
+  p.sync({ valve_open: 0 }, false, other); // the owner moved it to the other controller
+  const [again] = p.sync({}, true).commands;
+  assert.equal(again.value, 0, 'the first one had it on, and has not confirmed yet that it is off');
+  assert.deepEqual([p.sync({}, false, other), p.sync({}, false, { acks: [again.id] })], [[0], []]);
+});
+
+test('an "off" for all controllers is done once each has confirmed it, and a newer "on" ends it', () => {
+  const p = setup();
+  p.source(false);
+  const other = { from: call('POST /api/projects/:id/nodes', { id: p.id }) };
+  p.command(0);
+  const [{ id }] = p.sync({}, true, other).commands;
+  assert.deepEqual(p.sync({}, false, { ...other, acks: [id] }), [], 'this one has confirmed it');
+  assert.deepEqual(p.sync(), [0], 'the other one still gets it');
+  assert.deepEqual(p.sync({}, false, { acks: [id] }), []);
+
+  p.command(0);
+  const late = p.sync({}, true).commands[0].id;
+  p.sync({}, false, other);
+  p.sync({ valve_open: 0 });
+  p.command(40);
+  assert.deepEqual(p.sync({}, false, { acks: [late] }), [40]);
+  for (let i = 0; i < 3; i++) assert.deepEqual([p.sync({}, false, other), p.sync()], [[], []], 'the old "off" never comes back');
+});
+
+test('a controller that was replaced does not get the commands of the new one', () => {
+  const p = setup();
+  p.source(false);
+  const other = { from: call('POST /api/projects/:id/nodes', { id: p.id }) };
+  p.sync({ valve_open: 1 }, false, other);
+  col.nodes.get(p.node).channels = ['valve_open']; // as saved before a restart
+  p.sync({ valve_open: 1 }, false, other);
+  p.command(0);
+  assert.deepEqual([p.sync({}, false, other), p.sync()], [[0], []]);
+});
+
+test('an "off" survives a visit to the simulation and a new range', () => {
+  const p = setup();
+  p.source(false);
+  p.command(0);
+  p.source(true);
+  p.command(60);
+  p.command(0);
+  assert.deepEqual(p.sync(), []);
+  p.source(false);
+  assert.deepEqual(p.sync(), [0]);
+  const { channels } = col.projects.get(p.id);
+  call('PUT /api/projects/:id/design', { id: p.id }, { channels: channels.map((c) => (c.key === 'valve_open' ? { ...c, min: 5 } : c)) });
+  assert.deepEqual(p.sync(), [5], 'the lowest value there is now');
+});
+
+test('messages without a valid signature do not use up the limit of a controller', () => {
+  const p = setup();
+  p.source(false);
+  for (let i = 0; i < 400; i++) assert.throws(() => call('POST /api/node/v1/sync', {}, {}, { raw: Buffer.from('{}'), req: { headers: { 'x-eg-node': p.node, 'x-eg-timestamp': String(Date.now()), 'x-eg-nonce': S.rid(12), 'x-eg-signature': '0'.repeat(64) } } }), (e) => e.status === 401 || e.status === 429);
+  p.command(40);
+  assert.deepEqual(p.sync(), [40]);
 });
 
 test('a late "off" is always accepted, and an "on" pressed before it cannot undo it', (t) => {

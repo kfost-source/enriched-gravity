@@ -331,7 +331,7 @@ function stopped(a, name) {
   dirty(a);
 }
 /** Told to stop once more. A controller that never confirms anything about an output does not have it. */
-const MAX_OFFS = 10;
+const MAX_OFFS = 60;
 function toldOff(a, key, node) {
   const x = a.state.real[nameOf(key, node)];
   if (!x) return;
