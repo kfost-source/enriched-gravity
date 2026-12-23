@@ -7,6 +7,12 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 
 const now = S.now;
+const STARTED = now();
+/** Like now(), but nobody can set it. Browsers get it as `clock`, to say when a button was pressed. */
+export const hubClock = () => Math.round(STARTED + performance.now() - BOOT);
+const BOOT = performance.now();
+/** What a project's readings come from and its commands go to. Commands name it too. */
+export const sourceName = (project) => (project.sim?.enabled ? 'simulation' : 'live hardware');
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 /* ---------- live state ---------- */
@@ -38,7 +44,7 @@ export function ingest(project, values) {
       L.saved[c.key] = t;
     }
   }
-  if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, sim: !!project.sim?.enabled, v: out });
+  if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, clock: hubClock(), sim: !!project.sim?.enabled, v: out });
   return Object.keys(out).length;
 }
 
@@ -87,6 +93,7 @@ export function deleteProjectData(pid) {
 export function forgetProject(pid) {
   live.delete(pid);
   sim.delete(pid);
+  lastOffs.delete(pid);
   for (const res of streams.get(pid) || []) closeStream(res);
 }
 
@@ -129,9 +136,30 @@ export function closeEndedStreams() {
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must never fire later
+// Except for an "off": it waits for the controller however long that takes, and is then sent with
+// every sync until the controller confirms it. This is when to give up on one that never does.
+const CONFIRM_TTL = 5 * 60_000;
 const commands = new Map(); // projectId -> [cmd]
 
-export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null) {
+/**
+ * When a button was pressed, in hubClock() time. The browser works it out from the last time the hub
+ * told it (`clock` in "hello" and "telemetry") plus what its own stopwatch measured since, so a wrong
+ * clock on the phone does not matter. Any delay in between makes a press look older, never newer.
+ * The safe value is accepted however late it is, and nothing pressed before it arrived can undo it.
+ */
+function pressTime(pressed, lastOff) {
+  if (pressed === undefined) return hubClock();
+  if (!Number.isFinite(pressed)) throw new HttpError(400, 'bad_value', 'The time of the press must be a number.');
+  const age = hubClock() - pressed;
+  if (age > COMMAND_TTL || age < -250 || pressed <= lastOff) throw new HttpError(409, 'too_late', 'This press reached the hub too late, so nothing was changed. Try again.');
+  return Math.min(pressed, hubClock());
+}
+
+const lastOffs = new Map(); // projectId -> { channel: when its safe value was last commanded }
+const isSafe = (c, value) => value === (c.type === 'boolean' ? 0 : c.min);
+const waiting = (x) => x.status === 'pending' || x.status === 'sent';
+
+export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source } = {}) {
   const c = project.channels.find((x) => x.key === channelKey);
   if (!c) throw new HttpError(404, 'unknown_channel', `No channel called "${channelKey}".`);
   if (c.kind !== 'actuator') throw new HttpError(400, 'not_an_actuator', `"${channelKey}" is a sensor and cannot be commanded.`);
@@ -139,10 +167,31 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new HttpError(400, 'bad_value', 'Value must be a number or true/false.');
   if (c.type === 'boolean' && value !== 0 && value !== 1) throw new HttpError(400, 'bad_value', 'This channel is on/off.');
   if (value < c.min || value > c.max) throw new HttpError(400, 'out_of_range', `${c.label} accepts ${c.min} to ${c.max} ${c.unit}.`.trim());
-  if (!S.rateLimit(`cmd:${project.id}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
+  const isOff = isSafe(c, value);
+  // Whoever still believes this is the simulation must not move real hardware. Only "off" always may.
+  if (!isOff && source !== sourceName(project)) {
+    if (source !== undefined) throw new HttpError(409, 'source_changed', `This project now uses ${sourceName(project)}, so nothing was changed. Check the current values, then try again.`);
+    if (!project.sim?.enabled) throw new HttpError(409, 'source_missing', 'This project uses live hardware, and the command did not say that it is meant for it (source: "live hardware"). In a browser, reload the page.');
+  }
+  const offs = lastOffs.get(project.id) || lastOffs.set(project.id, Object.create(null)).get(project.id);
+  const created = isOff ? hubClock() : pressTime(pressed, offs[c.key] ?? STARTED); // an "off" from before the start may be forgotten
+  const byAgent = actor.startsWith('ai:');
+  sweepCommands();
+  const ofOwner = project.sim?.enabled ? null : commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.forOwner);
+  if (byAgent && !isOff) {
+    if (ofOwner) {
+      throw new HttpError(409, 'owner_command_waiting', 'The owner has just set this output, and the controller has not confirmed it yet. Look at the new value before you change it.');
+    }
+  }
+  if (!isOff && !S.rateLimit(`cmd:${project.id}:${byAgent ? 'ai' : 'owner'}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
 
-  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created: now(), status: 'pending' };
+  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending', off: isOff, forOwner: actor === 'owner', nodes: new Set(), confirmed: new Set() };
   audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
+  if (isOff) offs[c.key] = created;
+  if (ofOwner && isOff && actor !== 'owner') {
+    if (ofOwner.off) return { id: ofOwner.id, status: ofOwner.status, source: sourceName(project) }; // that "off" is on its way already
+    cmd.forOwner = true; // switched off instead: still not for an agent to undo before it is confirmed
+  }
 
   if (project.sim?.enabled) {
     simOf(project).vals[c.key] = value;
@@ -155,13 +204,15 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
     q.push(cmd);
   }
   broadcast(project.id, 'command', { id: cmd.id, channel: cmd.channel, value, status: cmd.status, by: actor });
-  return { id: cmd.id, status: cmd.status };
+  return { id: cmd.id, status: cmd.status, source: sourceName(project) };
 }
 
 /** The owner may have changed the limits, switched AI control off or removed the agent since. */
 function stillAllowed(project, cmd) {
   const c = project.channels.find((x) => x.key === cmd.channel);
-  if (c?.kind !== 'actuator' || cmd.value < c.min || cmd.value > c.max) return false;
+  if (c?.kind !== 'actuator') return false;
+  if (cmd.off) return true;
+  if (cmd.value < c.min || cmd.value > c.max) return false;
   if (c.type === 'boolean' && cmd.value !== 0 && cmd.value !== 1) return false;
   if (cmd.tokenId && !col.tokens.get(cmd.tokenId)) return false;
   return project.aiControl || !cmd.by.startsWith('ai:');
@@ -172,23 +223,29 @@ function expire(pid, c) {
   broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by });
 }
 
-/** The project now uses its other data source: nothing from the old one may carry over. */
+/** The project now uses its other data source: nothing from the old one may carry over, except an "off" on its way to real hardware. */
 export function switchSource(project) {
   const pid = project.id;
   resetSim(pid);
   live.delete(pid);
-  for (const c of commands.get(pid) || []) if (c.status === 'pending' || c.status === 'sent') expire(pid, c);
-  commands.delete(pid);
+  for (const c of commands.get(pid) || []) if (waiting(c) && !c.off) expire(pid, c);
+  commands.set(pid, (commands.get(pid) || []).filter(waiting));
   if (project.sim?.enabled) trySimStep(project, 0.1); // show simulated values at once
 }
 
 function sweepCommands() {
-  const t = now();
+  // The hub's clock can stand still while the computer sleeps, so the ordinary one has a say, too.
+  const t = hubClock();
   for (const [pid, q] of commands) {
-    for (const c of q) {
-      if ((c.status === 'pending' || c.status === 'sent') && t - c.created > COMMAND_TTL) expire(pid, c);
+    if (!col.projects.get(pid)) {
+      commands.delete(pid);
+      continue;
     }
-    commands.set(pid, q.filter((c) => c.status === 'pending' || c.status === 'sent'));
+    const late = (x) => (x.off ? t - (x.sentAt ?? t) > CONFIRM_TTL : t - x.created > COMMAND_TTL || now() - x.wall > COMMAND_TTL);
+    for (const c of q) {
+      if (waiting(c) && late(c)) expire(pid, c);
+    }
+    commands.set(pid, q.filter(waiting));
   }
 }
 
@@ -273,7 +330,6 @@ function authenticateNode(ctx) {
     throw e;
   };
   if (!node || node.revoked || !/^[A-Za-z0-9_-]{8,64}$/.test(nonce) || !/^[0-9a-f]{64}$/.test(sig)) deny('node_unauthorized');
-  if (!S.rateLimit(`node:${node.id}`, 300, 60_000)) throw new HttpError(429, 'rate_limited');
   const key = S.unseal(node.key, `node:${node.id}`);
   const expected = S.hmacHex(key, `v1:${node.id}:${h['x-eg-timestamp']}:${nonce}:${S.sha256(ctx.raw)}`);
   if (!S.safeEqual(sig, expected)) deny('node_unauthorized');
@@ -281,6 +337,8 @@ function authenticateNode(ctx) {
   if (!Number.isFinite(ts) || Math.abs(now() - ts) > SKEW) deny('clock_skew', { serverTime: now() }, { key, nonce });
   const nk = `${node.id}:${nonce}`;
   if (nonces.has(nk)) deny('replayed');
+  // Only what the controller itself signed counts.
+  if (!S.rateLimit(`node:${node.id}`, 300, 60_000)) throw new HttpError(429, 'rate_limited');
   nonces.set(nk, now() + 2 * SKEW);
   return { node, key, nonce };
 }
@@ -304,7 +362,7 @@ export function registerTelemetry(route) {
     const { res } = ctx;
     ctx.streaming = true;
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ sim: !!p.sim?.enabled, values: latest(p.id) })}\n\n`);
+    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ clock: hubClock(), sim: !!p.sim?.enabled, values: latest(p.id) })}\n\n`);
     const set = streams.get(p.id) || streams.set(p.id, new Set()).get(p.id);
     set.add(res);
     const beat = setInterval(() => send(res, ': keep-alive\n\n'), 20_000);
@@ -318,12 +376,12 @@ export function registerTelemetry(route) {
     const p = projectOf(ctx);
     const channel = String(ctx.query.get('channel') || '');
     if (!p.channels.some((c) => c.key === channel)) throw new HttpError(404, 'unknown_channel');
-    return { channel, points: history(p, channel, Number(ctx.query.get('minutes')) || 30) };
+    return { channel, source: sourceName(p), points: history(p, channel, Number(ctx.query.get('minutes')) || 30) };
   });
 
   route('POST', '/api/projects/:id/commands', { auth: 'session' }, (ctx) => {
     const p = projectOf(ctx);
-    return queueCommand(p, S.plain(ctx.body.channel), ctx.body.value, 'owner', ctx.ip);
+    return queueCommand(p, S.plain(ctx.body.channel), ctx.body.value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source });
   });
 
   route('POST', '/api/projects/:id/nodes', { auth: 'sudo' }, (ctx) => {
@@ -379,33 +437,54 @@ export function registerTelemetry(route) {
       if (body.values && typeof body.values === 'object' && !Array.isArray(body.values)) {
         accepted = ingest(project, body.values);
         const keys = Object.keys(body.values).filter((k) => project.channels.some((c) => c.key === k)).sort();
-        if (keys.join() !== (node.channels || []).join()) node.channels = keys;
+        // A reading that is missing for once does not mean that the channel moved to another controller.
+        for (const n of col.nodes.all()) if (n.projectId === project.id && n.id !== node.id) n.channels = (n.channels || []).filter((k) => !keys.includes(k));
+        node.channels = [...new Set([...(node.channels || []), ...keys])].filter((k) => project.channels.some((c) => c.key === k)).sort();
       }
       const q = commands.get(project.id) || [];
+      const siblings = col.nodes.all().filter((n) => n.projectId === project.id);
+      const ownerOf = (key) => siblings.find((n) => (n.channels || []).includes(key));
+      // An "off" that went to all controllers is only done once each of them has confirmed it.
+      const confirm = (c) => {
+        const owner = ownerOf(c.channel);
+        if (c.off && !(owner ? c.confirmed.has(owner.id) : siblings.every((n) => c.confirmed.has(n.id)))) return;
+        c.status = 'acked';
+        broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'acked', by: c.by });
+      };
       if (Array.isArray(body.acks)) {
         for (const id of body.acks.slice(0, 50)) {
-          const c = q.find((x) => x.id === id && x.status === 'sent' && x.node === node.id);
+          const c = q.find((x) => x.id === id && x.status === 'sent' && x.nodes.has(node.id));
           if (c) {
-            c.status = 'acked';
-            broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'acked', by: c.by });
+            c.confirmed.add(node.id);
+            confirm(c);
           }
         }
       }
       sweepCommands();
-      // Deliver each command to the node that reports that channel (or to the only node).
-      const siblings = col.nodes.all().filter((n) => n.projectId === project.id);
+      // Deliver each command to the node that reports that channel (or to the only node). If nobody
+      // knows which one that is, an "off" goes to all of them.
       for (const c of commands.get(project.id) || []) {
-        if (c.status !== 'pending') continue;
-        const owner = siblings.find((n) => (n.channels || []).includes(c.channel));
-        if (owner ? owner.id !== node.id : siblings.length > 1) continue;
+        if (c.status !== 'pending' && !(c.off && c.status === 'sent')) continue;
+        const owner = ownerOf(c.channel);
+        if (owner ? owner.id !== node.id : siblings.length > 1 && !c.off) continue;
+        if (c.confirmed.has(node.id)) {
+          confirm(c); // the others may be gone, or it is known by now that this is the one
+          continue;
+        }
         if (!stillAllowed(project, c)) {
           expire(project.id, c);
           continue;
         }
+        const first = c.status === 'pending';
         c.status = 'sent';
-        c.node = node.id;
-        commandsOut.push({ id: c.id, channel: c.channel, value: c.value, issued: c.created });
-        broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
+        c.sentAt ??= hubClock();
+        c.nodes.add(node.id);
+        // The minimum may have changed since an "off" was given. Of the values from the old one to the new
+        // one, send the one closest to 0: a higher one, or a negative one, could mean "run" to the controller.
+        const def = project.channels.find((x) => x.key === c.channel);
+        const value = c.off ? clamp(0, Math.min(c.value, def.min), Math.max(c.value, def.min)) : c.value;
+        commandsOut.push({ id: c.id, channel: c.channel, value, issued: t - (hubClock() - c.created) });
+        if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
     }
     if (firstContact || t - (node.saved || 0) > 60_000) {

@@ -17,7 +17,7 @@ async function live(t) {
 
 test('a command from before a switch to simulation never reaches the hardware', async (t) => {
   const { owner, id, patch, delivered } = await live(t);
-  await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 70 });
+  assert.equal((await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 70, source: 'live hardware' })).status, 200);
   await patch({ sim: true });
   await patch({ sim: false });
   assert.deepEqual(await delivered(), []);
@@ -31,7 +31,7 @@ for (const [name, stop] of [
     const app = await live(t);
     await app.patch({ aiControl: true });
     const agent = await app.owner.token(['read', 'control']);
-    await app.hub.tool(agent.token, 'send_command', { project_id: app.id, channel: 'valve_open', value: 77 });
+    assert.equal((await app.hub.tool(agent.token, 'send_command', { project_id: app.id, channel: 'valve_open', value: 77, source: 'live hardware' })).isError, false);
     await stop(app, agent);
     assert.deepEqual(await app.delivered(), []);
   });
@@ -49,7 +49,7 @@ test('simulated values are not shown as readings from live hardware', async (t) 
 
 test('a waiting command is checked against limits narrowed since', async (t) => {
   const { owner, id, delivered } = await live(t);
-  await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 90 });
+  assert.equal((await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 90, source: 'live hardware' })).status, 200);
   await owner.call('PUT', `/api/projects/${id}/design`, { channels: [{ key: 'valve_open', kind: 'actuator', min: 0, max: 20 }] });
   assert.deepEqual(await delivered(), []);
 });
