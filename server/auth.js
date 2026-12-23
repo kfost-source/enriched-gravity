@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cfg } from './config.js';
 import { log } from './log.js';
-import { col, audit, auditTail, transaction } from './store.js';
+import { col, audit, auditTail, dispensable, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { closeEndedStreams } from './telemetry.js';
@@ -182,8 +182,11 @@ export function loadSession(ctx, passive = false) {
     device.lastSeen = now();
     device.ip = ctx.ip;
     try {
-      col.sessions.put(s.hash, s);
-      col.devices.put(device.id, device);
+      // Not waiting for the disk: this comes before the request itself, which may be the emergency stop.
+      dispensable(() => {
+        col.sessions.put(s.hash, s);
+        col.devices.put(device.id, device);
+      });
     } catch (e) {
       // On a full disk the owner must still be able to press the emergency stop.
       log.warn('save_failed', `Could not save when a sign-in was last used: ${e.message}`);

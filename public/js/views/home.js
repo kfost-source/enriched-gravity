@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Overview: every project at a glance, the "+" widget, and the AI connection card.
 import { h, clear, icon, ago, busy, toast } from '../dom.js';
-import { api, session, remembered } from '../api.js';
+import { api, session, remembered, hubLost } from '../api.js';
 import { TAGLINE, MACHINE } from '../catalog.js';
 
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -9,6 +9,8 @@ const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 function projectCard(p) {
   const source = p.sim
     ? h('span.chip.aqua', h('span.dot'), 'Simulation')
+    : hubLost()
+      ? h('span.chip.warn', h('span.dot'), 'Hardware not known')
     : p.nodesOnline
       ? h('span.chip.ok', h('span.dot.pulse'), `Live · ${p.nodesOnline} of ${p.nodes} controllers online`)
       : h('span.chip.warn', h('span.dot'), p.nodes ? 'Hardware offline' : 'No hardware yet');
@@ -50,12 +52,13 @@ export function homeView(main, projects) {
   function draw(list) {
     const nodes = list.reduce((n, p) => n + p.nodes, 0);
     st.projects.set(list.length);
-    st.nodes.set(list.reduce((n, p) => n + p.nodesOnline, 0), nodes ? `of ${nodes}` : '');
+    if (hubLost() && nodes) st.nodes.set('–', 'not known');
+    else st.nodes.set(list.reduce((n, p) => n + p.nodesOnline, 0), nodes ? `of ${nodes}` : '');
     st.sim.set(list.filter((p) => p.sim).length);
     machine.classList.toggle('hidden', list.some((p) => p.name === MACHINE.name));
     addTitle.textContent = list.length ? 'New project' : 'Create your first project';
     const order = list.map((p) => {
-      const sig = JSON.stringify([p, ago(p.updated)]), old = cards.get(p.id);
+      const sig = JSON.stringify([p, ago(p.updated), hubLost()]), old = cards.get(p.id);
       if (old?.sig === sig) return old.el;
       const el = projectCard(p);
       if (old) {

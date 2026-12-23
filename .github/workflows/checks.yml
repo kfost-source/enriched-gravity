@@ -47,8 +47,9 @@ jobs:
       - name: Install a real QR code reader, for the test that needs one
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -qy libzbar0
+          # A download that hangs is stopped and tried once more, instead of using up the time of the whole job.
+          get() { sudo timeout -k 10 "$1" sh -c "dpkg --configure -a && apt-get update -q && apt-get install -qy $2"; }
+          get 90 libzbar0 || get 180 libzbar0
           python3 -m pip install --only-binary :all: pillow
       - name: Run the tests
         run: npm test | tee "$RUNNER_TEMP/results.txt"
@@ -78,8 +79,9 @@ jobs:
           VERSION: 1.29.0
           SHA256: d925a7c664e79a2bdf3dfcb285ba5e2237041cc35a0bd4ee573b6c5711efeca0
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -qy build-essential gcc-i686-linux-gnu
+          # A download that hangs is stopped and tried once more, instead of using up the time of the whole job.
+          get() { sudo timeout -k 10 "$1" sh -c "dpkg --configure -a && apt-get update -q && apt-get install -qy $2"; }
+          get 180 'build-essential gcc-i686-linux-gnu' || get 300 'build-essential gcc-i686-linux-gnu'
           cd "$RUNNER_TEMP"
           curl -sSfLo micropython.tar.xz "https://github.com/micropython/micropython/releases/download/v$VERSION/micropython-$VERSION.tar.xz"
           echo "$SHA256  micropython.tar.xz" | sha256sum --check
@@ -144,10 +146,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
+      # Only for this check: the app itself has no dependencies. Version and checksum are in package-lock.json.
+      - name: Get the accessibility checker axe-core (MPL licence)
+        working-directory: test/axe
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Open every screen and try the main actions, in the Firefox of this machine (MPL licence)
         timeout-minutes: 12 # shorter than the job, so that the pictures are still kept
         # The 3D view needs a display, and xvfb is a pretend one.
-        run: xvfb-run -a npm run check:ui -- --failed "$RUNNER_TEMP/failed-screens" | tee "$RUNNER_TEMP/results.txt"
+        run: xvfb-run -a npm run check:ui -- --axe test/axe/node_modules/axe-core/axe.min.js --failed "$RUNNER_TEMP/failed-screens" | tee "$RUNNER_TEMP/results.txt"
       - name: Put the results on the results page
         if: always()
         run: |

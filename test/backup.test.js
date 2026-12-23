@@ -12,7 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Hub, NodeClient, PASSWORD, ROOT, cleanEnv, tempDir, removeDir, MINUTE } from './support/hub.js';
 import { createV010 } from './fixtures/v0.1.0.js';
 import { COST, readBackupFile, readHeader, writeBackupFile } from '../server/backup-file.js';
-import { cancelRestore, confirmRestore, createBackup, finishRestore, prepareRestore, readyRestore, removeLeftovers, undoRestore } from '../server/backup.js';
+import { cancelRestore, confirmRestore, createBackup, finishRestore, prepareRestore, readyRestore, removalsEnded, removeLeftovers, undoRestore } from '../server/backup.js';
 
 const PASS = 'purple tractor seventeen lamps';
 const N = 1024; // quick to compute; the hub uses a slow one
@@ -327,6 +327,79 @@ test('a prepared restore can be cancelled, and waits while a hub is running', as
   assert.equal(list(hub.dataDir).some((f) => f.includes('restore')), false);
 });
 
+test('a cancelled restore is deleted at the next start of the hub if this one did not get that far', async (t) => {
+  const from = folder(t), dir = folder(t);
+  createV010(from);
+  createV010(dir);
+  const before = snapshot(dir);
+  await restoreAtNextStart({ dataDir: dir, file: await backupOf(from, path.join(from, 'b.egbackup')), passphrase: PASS });
+  const awake = setInterval(() => {}, 1000); // nothing else keeps this process going while the deletion is held up
+  t.after(() => clearInterval(awake));
+  const rm = fs.promises.rm;
+  let release;
+  const held = new Promise((r) => { release = r; });
+  t.mock.method(fs.promises, 'rm', async (p, o) => { if (!p.endsWith('.json')) await held; else await rm(p, o); }); // the hub is cut off before the folder is gone
+  await cancelRestore(dir);
+  let ended = false;
+  const end = removalsEnded(60_000).then(() => (ended = true));
+  await removalsEnded(20);
+  assert.equal(ended, false, 'a stop waits for what is still being deleted');
+  release();
+  await end;
+  t.mock.restoreAll();
+  assert.equal(readyRestore(dir), null);
+  assert.equal(list(dir).filter((f) => /^restore-hub-.*partial$/.test(f)).length, 1);
+  await removeLeftovers(dir, { hubStarted: true });
+  assert.deepEqual(snapshot(dir), before);
+});
+
+test('cleaning up never removes a restore that is wanted or being put in place', async (t) => {
+  const dir = folder(t), wanted = ['restore-ready', 'restore-out-20260101T000000Z', 'restore-in-20260102T000000Z', 'before-restore-20260103T000000Z'];
+  createV010(dir);
+  for (const name of wanted) {
+    fs.mkdirSync(path.join(dir, name));
+    for (const f of ['info.json', DB, 'master.key']) fs.writeFileSync(path.join(dir, name, f), '{}');
+  }
+  const before = snapshot(dir);
+  await removeLeftovers(dir, { hubStarted: true });
+  assert.deepEqual(snapshot(dir), before);
+
+  // What is left of a cancelled one is about to be deleted when the next one takes its place.
+  const info = path.join(dir, 'restore-ready/info.json');
+  for (const cleanUp of [() => removeLeftovers(dir, { hubStarted: true }), () => cancelRestore(dir)]) {
+    for (const inUse of [false, true]) {
+      fs.rmSync(info, { force: true });
+      const rename = fs.renameSync;
+      let first = true;
+      t.mock.method(fs, 'renameSync', (a, b) => {
+        if (first) fs.writeFileSync(info, '{}');
+        if (first && inUse) { first = false; throw Object.assign(new Error('in use'), { code: 'EPERM' }); }
+        first = false;
+        rename(a, b);
+      });
+      await cleanUp();
+      t.mock.restoreAll();
+      assert.equal(first, false);
+      assert.deepEqual(snapshot(dir), before);
+    }
+  }
+  // One that cannot be read just now, as when a virus scanner holds it, may be wanted.
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (p, ...more) => { if (p === info) throw Object.assign(new Error('in use'), { code: 'EBUSY' }); return read(p, ...more); });
+  await removeLeftovers(dir, { hubStarted: true });
+  t.mock.restoreAll();
+  assert.deepEqual(snapshot(dir), before);
+  // Nor is anything ever deleted under the name that the next one gets.
+  const rm = fs.promises.rm, deleted = [];
+  t.mock.method(fs.promises, 'rm', (p, o) => { deleted.push(path.basename(p)); return rm(p, o); });
+  await cancelRestore(dir);
+  await cancelRestore(dir);
+  await removeLeftovers(dir, { hubStarted: true });
+  t.mock.restoreAll();
+  assert.equal(list(dir).includes('restore-ready'), false);
+  assert.deepEqual(deleted.filter((f) => !/^info\.json$|^restore-hub-[0-9a-f]{12}\.partial$/.test(f)), []);
+});
+
 /* ---------- a whole hub ---------- */
 
 // A made-up JPEG: the right parts in the right order.
@@ -463,7 +536,26 @@ test('from the app: a prepared restore can be cancelled, and is forgotten after 
   assert.ok(tries.some((r) => r.status === 429), 'guessing is slowed down');
   await job(owner);
   await hub.restart();
-  assert.equal(list(hub.dataDir).some((f) => f.includes('restore')), false);
+  const left = () => list(hub.dataDir).filter((f) => f.includes('restore'));
+  for (let i = 0; i < 100 && left().length; i++) await new Promise((r) => setTimeout(r, 100)); // the clean-up runs beside the first requests
+  assert.deepEqual(left(), []);
+});
+
+test('from the app: while a restore is being cancelled no other one begins, and a stop of the hub waits for it', async (t) => {
+  // Deleting takes 1.5 seconds, as with many photos or a virus scanner.
+  const slow = "import fs from 'node:fs'; const rm = fs.promises.rm; fs.promises.rm = (p, o) => (/info\\.json$|restore-hub/.test(p) ? new Promise((r) => setTimeout(r, 1500)).then(() => rm(p, o)) : rm(p, o));";
+  const { hub, owner } = await Hub.claimed(t, { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(slow)}` });
+  await owner.call('POST', '/api/backups', { passphrase: PASS, password: PASSWORD });
+  const { backups: [{ id }] } = await job(owner);
+  const prepare = () => owner.call('POST', '/api/restore', { passphrase: PASS, password: PASSWORD, backup: id });
+  assert.equal((await prepare()).status, 202);
+  assert.ok((await job(owner)).ready);
+  const cancelled = owner.call('DELETE', '/api/restore');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await prepare()).data.error, 'busy');
+  assert.equal((await cancelled).status, 200);
+  assert.equal(await hub.stopCleanly(), 0);
+  assert.deepEqual(list(hub.dataDir).filter((f) => f.includes('restore')), []);
 });
 
 const cli = (args, env) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'tools/backup.js'), ...args], { env: cleanEnv({ EG_BACKUP_PASSPHRASE: PASS, EG_SCRYPT_N: String(N), ...env }), cwd: env.EG_DATA_DIR, encoding: 'utf8', timeout: 60_000 });

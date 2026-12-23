@@ -7,6 +7,14 @@ export const session = { state: null };
 let answered = 0;
 /** When the hub last answered this page. */
 export const answeredAt = () => answered;
+let lost = false;
+/** Whether the last word from the hub is that there was none. 'eg:link' tells when this changes. */
+export const hubLost = () => lost;
+function setLost(now) {
+  if (now === lost) return;
+  lost = now;
+  window.dispatchEvent(new Event('eg:link'));
+}
 
 export class ApiError extends Error {
   constructor(status, code, message) {
@@ -26,7 +34,21 @@ sessionStorage.removeItem('eg-unattended');
 export const setUnattended = () => (unattended = true);
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => (touched = true), { capture: true, passive: true });
 
-async function request(method, path, body, background) {
+async function request(...call) {
+  const from = Date.now();
+  try {
+    const data = await send(...call);
+    setLost(false);
+    return data;
+  } catch (e) {
+    // Any answer is a sign of life. A request that was lost with an old connection says nothing about a newer one.
+    if (e.code !== 'offline') setLost(false);
+    else if (answered <= from) setLost(true);
+    throw e;
+  }
+}
+
+async function send(method, path, body, background) {
   const headers = { 'X-EG-Request': 'fetch' };
   if (touched) unattended = false;
   const passive = (background || unattended) && !touched;
