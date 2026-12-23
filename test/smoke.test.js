@@ -7,6 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -31,9 +32,14 @@ before(async () => {
   }
   throw new Error('server did not start');
 });
-after(() => {
-  server?.kill();
-  fs.rmSync(dataDir, { recursive: true, force: true });
+after(async () => {
+  // Wait until the server is really gone: Windows cannot delete a database that is still open.
+  if (server?.exitCode === null && server.signalCode === null) {
+    const gone = once(server, 'exit');
+    server.kill();
+    await gone;
+  }
+  fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 /** A minimal browser: keeps cookies, sends Origin and the anti-CSRF headers. */
