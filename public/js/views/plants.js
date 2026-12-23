@@ -272,6 +272,7 @@ export async function plantsTab(body, getProject, values, times) {
   if (!gone) await show();
   return {
     onValues: () => live?.(),
+    onSource: show, // the page names the source, and its readings came from the old one
     destroy() {
       gone = true;
       clearInterval(timer);

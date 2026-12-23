@@ -41,9 +41,31 @@ export function ingest(project, values) {
   return Object.keys(out).length;
 }
 
-export function history(pid, channel, minutes) {
+/**
+ * Which samples of a project came from the source it uses now (simulation or live hardware).
+ * project.sourceLog lists the switches as [time, simulated]; before the first one, the other
+ * source was in use. A sample from the very moment of a switch could be either: leave it out.
+ * Known limit: this goes by the clock, so setting the clock back across a switch mixes the two.
+ */
+function fromCurrentSource(project) {
+  const log = project.sourceLog || [];
+  const current = !!project.sim?.enabled;
+  return (ts) => {
+    if (!log.length) return true;
+    let simulated = !log[0][1];
+    for (const [at, sim] of log) {
+      if (ts === at) return false;
+      if (ts < at) break;
+      simulated = sim;
+    }
+    return simulated === current;
+  };
+}
+
+export function history(project, channel, minutes) {
   const since = now() - clamp(minutes, 1, 60 * 24 * 30) * 60_000;
-  const rows = db.prepare('SELECT ts, value FROM samples WHERE project = ? AND channel = ? AND ts >= ? ORDER BY ts').all(pid, channel, since);
+  const mine = fromCurrentSource(project);
+  const rows = db.prepare('SELECT ts, value FROM samples WHERE project = ? AND channel = ? AND ts >= ? ORDER BY ts').all(project.id, channel, since).filter((r) => mine(r.ts));
   const stride = Math.ceil(rows.length / 600) || 1;
   return rows.filter((_, i) => i % stride === 0 || i === rows.length - 1).map((r) => [r.ts, r.value]);
 }
@@ -57,19 +79,43 @@ export function deleteProjectData(pid) {
 export function forgetProject(pid) {
   live.delete(pid);
   sim.delete(pid);
-  for (const res of streams.get(pid) || []) res.end();
+  for (const res of streams.get(pid) || []) closeStream(res);
 }
 
 /* ---------- browser event stream (SSE) ---------- */
 
 const streams = new Map(); // projectId -> Set<res>
-let streamCount = 0;
+const viewers = new Map(); // res -> { hash of the session that opened it, project, heartbeat }
+const MAX_UNREAD = 1024 * 1024;
+
+/** Forget a live view first, then end it: writing to an ended response would stop the hub. */
+function closeStream(res) {
+  const v = viewers.get(res);
+  if (!v) return;
+  viewers.delete(res);
+  streams.get(v.pid)?.delete(res);
+  clearInterval(v.beat);
+  // A stalled browser would hold up a polite end, and could still get what is buffered.
+  if (res.writableNeedDrain) res.destroy();
+  else res.end();
+}
+
+function send(res, frame) {
+  if (res.writableLength > MAX_UNREAD) res.destroy();
+  if (res.destroyed) return closeStream(res);
+  res.write(frame);
+}
 
 export function broadcast(pid, event, data) {
   const set = streams.get(pid);
   if (!set?.size) return;
   const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const res of set) res.write(frame);
+  for (const res of set) send(res, frame);
+}
+
+/** A live view must not outlive its sign-in. Call this whenever sessions have ended. */
+export function closeEndedStreams() {
+  for (const [res, v] of viewers) if (!col.sessions.get(v.hash)) closeStream(res);
 }
 
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
@@ -77,7 +123,7 @@ export function broadcast(pid, event, data) {
 const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must never fire later
 const commands = new Map(); // projectId -> [cmd]
 
-export function queueCommand(project, channelKey, value, actor, ip = '') {
+export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null) {
   const c = project.channels.find((x) => x.key === channelKey);
   if (!c) throw new HttpError(404, 'unknown_channel', `No channel called "${channelKey}".`);
   if (c.kind !== 'actuator') throw new HttpError(400, 'not_an_actuator', `"${channelKey}" is a sensor and cannot be commanded.`);
@@ -87,7 +133,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '') {
   if (value < c.min || value > c.max) throw new HttpError(400, 'out_of_range', `${c.label} accepts ${c.min} to ${c.max} ${c.unit}.`.trim());
   if (!S.rateLimit(`cmd:${project.id}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
 
-  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, created: now(), status: 'pending' };
+  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created: now(), status: 'pending' };
   audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
 
   if (project.sim?.enabled) {
@@ -104,22 +150,35 @@ export function queueCommand(project, channelKey, value, actor, ip = '') {
   return { id: cmd.id, status: cmd.status };
 }
 
-/** The owner may have changed the limits, or switched AI control off, since a command was queued. */
+/** The owner may have changed the limits, switched AI control off or removed the agent since. */
 function stillAllowed(project, cmd) {
   const c = project.channels.find((x) => x.key === cmd.channel);
   if (c?.kind !== 'actuator' || cmd.value < c.min || cmd.value > c.max) return false;
   if (c.type === 'boolean' && cmd.value !== 0 && cmd.value !== 1) return false;
+  if (cmd.tokenId && !col.tokens.get(cmd.tokenId)) return false;
   return project.aiControl || !cmd.by.startsWith('ai:');
+}
+
+function expire(pid, c) {
+  c.status = 'expired';
+  broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by });
+}
+
+/** The project now uses its other data source: nothing from the old one may carry over. */
+export function switchSource(project) {
+  const pid = project.id;
+  resetSim(pid);
+  live.delete(pid);
+  for (const c of commands.get(pid) || []) if (c.status === 'pending' || c.status === 'sent') expire(pid, c);
+  commands.delete(pid);
+  if (project.sim?.enabled) trySimStep(project, 0.1); // show simulated values at once
 }
 
 function sweepCommands() {
   const t = now();
   for (const [pid, q] of commands) {
     for (const c of q) {
-      if ((c.status === 'pending' || c.status === 'sent') && t - c.created > COMMAND_TTL) {
-        c.status = 'expired';
-        broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by });
-      }
+      if ((c.status === 'pending' || c.status === 'sent') && t - c.created > COMMAND_TTL) expire(pid, c);
     }
     commands.set(pid, q.filter((c) => c.status === 'pending' || c.status === 'sent'));
   }
@@ -176,6 +235,14 @@ function simStep(project, dt) {
   ingest(project, st.vals);
 }
 
+function trySimStep(project, dt) {
+  try {
+    simStep(project, dt);
+  } catch (e) {
+    console.error('[enriched-gravity] simulator error:', e.message);
+  }
+}
+
 export function resetSim(pid) {
   sim.delete(pid);
 }
@@ -225,32 +292,25 @@ export function registerTelemetry(route) {
 
   route('GET', '/api/projects/:id/stream', { auth: 'session' }, (ctx) => {
     const p = projectOf(ctx);
-    if (streamCount >= 16) throw new HttpError(503, 'too_many_streams', 'Too many live views are open.');
+    if (viewers.size >= 16) throw new HttpError(503, 'too_many_streams', 'Too many live views are open.');
     const { res } = ctx;
     ctx.streaming = true;
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ values: latest(p.id) })}\n\n`);
+    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ sim: !!p.sim?.enabled, values: latest(p.id) })}\n\n`);
     const set = streams.get(p.id) || streams.set(p.id, new Set()).get(p.id);
     set.add(res);
-    streamCount += 1;
-    const hash = ctx.session.hash;
-    const beat = setInterval(() => {
-      // A stream must not outlive the session that opened it.
-      if (!col.sessions.get(hash)) return res.end();
-      res.write(': keep-alive\n\n');
-    }, 20_000);
-    res.on('close', () => {
-      clearInterval(beat);
-      set.delete(res);
-      streamCount -= 1;
-    });
+    const beat = setInterval(() => send(res, ': keep-alive\n\n'), 20_000);
+    beat.unref();
+    viewers.set(res, { hash: ctx.session.hash, pid: p.id, beat });
+    res.on('close', () => closeStream(res));
+    res.on('error', () => closeStream(res));
   });
 
   route('GET', '/api/projects/:id/history', { auth: 'session' }, (ctx) => {
     const p = projectOf(ctx);
     const channel = String(ctx.query.get('channel') || '');
     if (!p.channels.some((c) => c.key === channel)) throw new HttpError(404, 'unknown_channel');
-    return { channel, points: history(p.id, channel, Number(ctx.query.get('minutes')) || 30) };
+    return { channel, points: history(p, channel, Number(ctx.query.get('minutes')) || 30) };
   });
 
   route('POST', '/api/projects/:id/commands', { auth: 'session' }, (ctx) => {
@@ -331,8 +391,7 @@ export function registerTelemetry(route) {
         const owner = siblings.find((n) => (n.channels || []).includes(c.channel));
         if (owner ? owner.id !== node.id : siblings.length > 1) continue;
         if (!stillAllowed(project, c)) {
-          c.status = 'expired';
-          broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by });
+          expire(project.id, c);
           continue;
         }
         c.status = 'sent';
@@ -367,12 +426,7 @@ export function startTelemetry() {
     const dt = clamp((t - last) / 1000, 0.1, 5);
     last = t;
     for (const p of col.projects.all()) {
-      if (!p.sim?.enabled) continue;
-      try {
-        simStep(p, dt);
-      } catch (e) {
-        console.error('[enriched-gravity] simulator error:', e.message);
-      }
+      if (p.sim?.enabled) trySimStep(p, dt);
     }
     sweepCommands();
     for (const [k, exp] of nonces) if (exp < t) nonces.delete(k);

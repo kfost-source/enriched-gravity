@@ -120,9 +120,25 @@ const auditStmt = db.prepare('INSERT INTO audit (ts, actor, action, detail, ip) 
 export function audit(actor, action, detail = '', ip = '') {
   auditStmt.run(Date.now(), String(actor).slice(0, 80), String(action).slice(0, 80), String(detail).slice(0, 400), String(ip).slice(0, 64));
 }
-export const auditTail = (n = 200) => db.prepare('SELECT ts, actor, action, detail, ip FROM audit ORDER BY id DESC LIMIT ?').all(n);
 
-// Keep the audit trail bounded (roughly the last 20k events).
-setInterval(() => {
-  db.exec('DELETE FROM audit WHERE id < (SELECT MAX(id) FROM audit) - 20000');
-}, 3_600_000).unref();
+// Strangers (failed sign-ins) and agents can cause entries at will. Each group therefore has
+// its own share of the log and of the recent list, so that it cannot push out the owner's.
+const AUDIT_GROUPS = [
+  ["actor IN ('owner', 'system')", 20_000],
+  ["actor NOT IN ('owner', 'system', 'anonymous') AND action NOT LIKE 'mcp:%'", 20_000], // what agents did
+  ["actor NOT IN ('owner', 'system', 'anonymous') AND action LIKE 'mcp:%'", 5_000], // what they only read
+  ["actor = 'anonymous'", 5_000],
+];
+export function auditTail(n = 200) {
+  const share = Math.floor(n / AUDIT_GROUPS.length);
+  const newest = (where, limit) => db.prepare(`SELECT id, ts, actor, action, detail, ip FROM audit WHERE ${where} ORDER BY id DESC LIMIT ?`).all(limit);
+  const picked = new Map(AUDIT_GROUPS.flatMap(([where]) => newest(where, share)).map((r) => [r.id, r]));
+  for (const r of newest('1', n)) if (picked.size < n) picked.set(r.id, r); // fill up with whatever is most recent
+  return [...picked.values()].sort((x, y) => y.id - x.id).map(({ id: _, ...r }) => r);
+}
+export function pruneAudit() {
+  for (const [where, keep] of AUDIT_GROUPS) {
+    db.prepare(`DELETE FROM audit WHERE ${where} AND id <= (SELECT id FROM audit WHERE ${where} ORDER BY id DESC LIMIT 1 OFFSET ?)`).run(keep);
+  }
+}
+setInterval(pruneAudit, 3_600_000).unref();
