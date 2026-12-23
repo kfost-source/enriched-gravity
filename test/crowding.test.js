@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Hub, Browser, DAY, MINUTE } from './support/hub.js';
+import { Hub, Browser, DAY, MINUTE, PASSWORD } from './support/hub.js';
 
 const from = (i) => ({ 'X-Forwarded-For': `203.0.113.${i % 250}` });
 /** A request whose body is finished later, by calling the result's `end`. */
@@ -61,6 +61,38 @@ test('a request does not finish once the sign-in or the connection behind it has
   assert.equal(await slow.end(), 401);
 });
 
+test('changing the password shuts out whoever is signing in with the old one, and needs a live sign-in to the end', async (t) => {
+  const { hub, owner } = await Hub.claimed(t, { EG_SCRYPT_N: String(2 ** 17) }); // slow, as in real use
+  const next = 'another long passphrase 77', change = () => owner.call('POST', '/api/auth/password', { current: PASSWORD, next });
+  const started = Date.now();
+  await owner.call('POST', '/api/auth/password', { current: 'wrong', next });
+  const one = Date.now() - started; // how long one password check takes here
+  const gone = change();
+  await new Promise((r) => setTimeout(r, one * 1.2));
+  await owner.call('POST', '/api/auth/logout', {});
+  assert.equal((await gone).status, 401);
+
+  owner.csrf = null;
+  assert.equal((await owner.signIn(await hub.code())).data.status, 'ok', 'the password is still the old one');
+  await owner.refresh();
+  const changed = change();
+  await new Promise((r) => setTimeout(r, one * 1.6));
+  const late = new Browser(hub).signIn(hub.recovery[0]);
+  assert.equal((await changed).status, 200);
+  assert.equal((await late).status, 401);
+});
+
+test('a revoked browser has no allowance of its own', async (t) => {
+  const { hub, owner } = await Hub.claimed(t, { EG_TRUST_PROXY: '1' });
+  const old = new Browser(hub);
+  assert.equal((await old.signIn(hub.recovery[0])).data.status, 'ok');
+  const { data } = await owner.call('GET', '/api/security');
+  await owner.call('POST', `/api/devices/${data.devices.find((d) => !d.current).id}/revoke`, {});
+  const guess = (b, i) => b.call('POST', '/api/auth/login', { username: 'grower', password: 'x', code: '000000' }, from(i));
+  for (let i = 0; i < 120; i++) await guess(new Browser(hub), i);
+  assert.equal((await guess(old, 200)).status, 429);
+});
+
 test('a stranger is refused before anything large is taken in', async (t) => {
   const { hub } = await Hub.claimed(t);
   const { req, status } = begin(hub, '/mcp', {}, JSON.stringify({ pad: 'x'.repeat(700_000) }), 1000);
@@ -103,10 +135,23 @@ test('values of the wrong kind are refused, not an error in the hub', async (t) 
     await owner.call('POST', '/api/oauth/decision', { client_id: odd }),
     await owner.call('POST', '/api/restore', { passphrase: 'x', backup: odd }),
     await owner.call('POST', `/api/projects/${id}/commands`, { channel: odd, value: 1 }),
+    await owner.call('POST', '/api/projects', { name: 'x', tier: odd }),
+    await owner.call('POST', '/api/setup/begin', { setupToken: odd }),
   ];
   for (const r of answers) assert.ok(r.status >= 400 && r.status < 500, `${r.status} ${r.text}`);
   assert.equal((await hub.mcp(token, 'tools/call', { name: odd })).data.error.code, -32602);
+  assert.equal((await owner.call('POST', '/api/ai/tokens', { scopes: ['read'], days: odd })).status, 200, 'as if no number of days was given');
   assert.match((await hub.tool(token, 'get_project', { project_id: odd })).text, /not_found/);
+  assert.match((await hub.tool(token, 'get_telemetry', { project_id: id, channel: odd })).text, /unknown_channel/);
+  assert.equal((await hub.tool(token, 'get_telemetry', { project_id: id, channel: 'valve_open', minutes: odd })).isError, false);
+  assert.match((await hub.tool(token, 'send_command', { project_id: id, channel: odd, value: 1 })).text, /ai_control_disabled/);
+  await owner.call('PATCH', `/api/projects/${id}`, { aiControl: true });
+  assert.match((await hub.tool(token, 'send_command', { project_id: id, channel: odd, value: 1 })).text, /unknown_channel/);
+  const waiting = new Browser(hub);
+  await waiting.signIn(await hub.code());
+  const pending = (await owner.call('GET', '/api/security')).data.devices.find((d) => d.status === 'pending');
+  await owner.stepUp();
+  assert.equal((await owner.call('POST', `/api/devices/${pending.id}/approve`, { code: odd })).status, 400);
   assert.doesNotMatch(hub.log, /rror/);
 });
 
@@ -116,6 +161,6 @@ test('names cannot break a history or read as something else', async (t) => {
   const { token } = await owner.token(['read', 'design']);
   const set = (channel) => hub.tool(token, 'set_channels', { project_id: id, channels: [channel] });
   assert.match((await set({ key: 'constructor', kind: 'sensor' })).text, /reserved word/);
-  assert.equal((await set({ key: 'pump', kind: 'actuator', label: 'Pump \u202eno\u2066 \u200fx' })).isError, false);
+  assert.equal((await set({ key: 'pump', kind: 'actuator', label: 'Pump \u202eno\u2066 \u200fx\u061c\u200b\ufeff' })).isError, false);
   assert.equal((await owner.call('GET', `/api/projects/${id}`)).data.project.channelDefs[0].label, 'Pump no x');
 });

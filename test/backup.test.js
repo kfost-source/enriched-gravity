@@ -403,6 +403,12 @@ test('from the app: back up, change everything, restore the downloaded file, and
   assert.equal((await owner.signIn(await hub.code())).data.status, 'ok');
   await owner.refresh();
   assert.equal((await owner.call('GET', link)).status, 403, 'the password counts for one sign-in');
+  assert.equal((await allow(PASSWORD)).status, 200);
+  fs.copyFileSync(path.join(hub.dataDir, 'backups', backup.name), path.join(hub.dataDir, 'backups/enriched-gravity-20200101T000000Z.egbackup'));
+  assert.equal((await owner.call('GET', '/api/backups/20200101T000000Z/file')).data.error, 'password_required', 'for one backup');
+  fs.rmSync(path.join(hub.dataDir, 'backups/enriched-gravity-20200101T000000Z.egbackup'));
+  await hub.advance(6 * MINUTE);
+  assert.equal((await owner.call('GET', link)).data.error, 'password_required', 'and for a few minutes');
 
   // Everything goes, including the backup on the hub itself.
   assert.equal((await owner.call('DELETE', url)).status, 200);

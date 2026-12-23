@@ -97,8 +97,8 @@ const TOOLS = [
       const p = project(a);
       const out = { source: p.sim?.enabled ? 'simulation' : 'live hardware', latest: latest(p.id) };
       if (a.channel) {
-        if (!p.channels.some((c) => c.key === a.channel)) throw new HttpError(404, 'unknown_channel', `No channel called "${a.channel}".`);
-        out.history = history(p, a.channel, Number(a.minutes) || 60);
+        if (!p.channels.some((c) => c.key === a.channel)) throw new HttpError(404, 'unknown_channel', `No channel called "${S.plain(a.channel)}".`);
+        out.history = history(p, a.channel, Number(S.plain(a.minutes)) || 60);
       }
       return out;
     },

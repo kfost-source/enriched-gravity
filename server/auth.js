@@ -303,7 +303,8 @@ export function registerAuth(route) {
     const code = str(ctx.body.code, 40).trim();
 
     // Always spend the scrypt work, whatever the username, so timing reveals nothing.
-    const pwOk = await S.verifyPassword(password, o.pwHash);
+    const checked = o.pwHash;
+    const pwOk = (await S.verifyPassword(password, checked)) && o.pwHash === checked; // it may have been changed meanwhile
     const userOk = S.safeEqual(username.trim().toLowerCase(), o.username.toLowerCase());
     let method = null;
     if (pwOk && userOk) {
@@ -392,6 +393,7 @@ export function registerAuth(route) {
     const problem = S.passwordProblem(ctx.body.next, o.username);
     if (problem) throw new HttpError(400, 'weak_password', problem);
     const pwHash = await S.hashPassword(ctx.body.next);
+    if (!col.sessions.get(ctx.session.hash)) throw new HttpError(401, 'unauthenticated'); // it may have been ended meanwhile
     transaction(() => {
       col.meta.update('owner', { pwHash });
       killSessions((s) => s.hash !== ctx.session.hash);

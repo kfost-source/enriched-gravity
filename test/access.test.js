@@ -43,7 +43,6 @@ const NEEDS_FRESH_CODE = [
   'DELETE /api/projects/:id',
   'POST /api/backups',
   'POST /api/backups/:id/download',
-  'GET /api/backups/:id/file',
   'DELETE /api/backups/:id',
   'POST /api/restore/upload',
   'POST /api/restore',

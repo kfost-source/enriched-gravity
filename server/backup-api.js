@@ -138,7 +138,8 @@ export function registerBackups(route) {
   });
 
   // A download is an ordinary link, which cannot carry a password. So the password comes first, and
-  // allows this sign-in to fetch this one backup for a few minutes.
+  // allows this sign-in to fetch this one backup for a few minutes. The link itself asks for no fresh
+  // code: that was checked with the password, and could run out just before the click.
   const mayFetch = new Map(); // `${session} ${backup}` -> until
   route('POST', '/api/backups/:id/download', { auth: 'sudo' }, async (ctx) => {
     const b = known(ctx);
@@ -147,7 +148,7 @@ export function registerBackups(route) {
     mayFetch.set(`${ctx.session.id} ${b.id}`, S.now() + 5 * 60_000);
     return { backup: b };
   });
-  route('GET', '/api/backups/:id/file', { auth: 'sudo' }, async (ctx) => {
+  route('GET', '/api/backups/:id/file', { auth: 'session' }, async (ctx) => {
     const b = known(ctx);
     if (!(mayFetch.get(`${ctx.session.id} ${b.id}`) > S.now())) throw new HttpError(403, 'password_required', 'Press Download on the Security page and enter your password first.');
     audit('owner', 'backup_downloaded', b.name, ctx.ip);

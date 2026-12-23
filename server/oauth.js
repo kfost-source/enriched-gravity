@@ -324,7 +324,7 @@ export function registerOAuth(route) {
     if (col.tokens.all().length >= 30) throw new HttpError(400, 'too_many_tokens', 'Remove an old connection first.');
     const scopes = cleanScopes(ctx.body.scopes);
     if (!scopes.includes('read')) throw new HttpError(400, 'bad_scopes', 'A connection needs at least the read permission.');
-    const days = Number(ctx.body.days);
+    const days = Number(S.plain(ctx.body.days));
     const secret = `eg_${S.rid(32)}`;
     const t = {
       id: `t_${S.rid(9)}`,

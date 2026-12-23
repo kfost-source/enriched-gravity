@@ -250,8 +250,8 @@ export const plain = (v) => (typeof v === 'string' || typeof v === 'number' ? St
 /** Printable, bounded, markup-free text for names and labels. */
 export function cleanText(v, max, fallback = '') {
   if (typeof v !== 'string') return fallback;
-  // Control characters, and the hidden ones that reverse text: they could make a label read as something else.
+  // Control characters, and hidden ones that turn text around or take no space: they could make a name read as another.
   // eslint-disable-next-line no-control-regex
-  const s = v.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+  const s = v.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u061c\u200b\u200e\u200f\ufeff\u202a-\u202e\u2066-\u2069]/g, '').trim();
   return s ? s.slice(0, max) : fallback;
 }
