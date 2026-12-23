@@ -462,8 +462,8 @@ class Controller:
         self.commands = []      # apply_command() calls that have not come back
         self.current = None     # the one that is being waited for
         self.offs = {}          # channel -> SwitchOff
-        self.safe_job = self.safe_started = None
-        self.safe_asked = self.safe_next = now
+        self.safe_job = None
+        self.safe_asked = self.safe_next = now  # when it was asked for, and when to look at it again
         self.safe_again = False   # asked for again while it was running
         self.safe_failed = False  # it did not work the last time
         self.failures = 0
@@ -569,8 +569,6 @@ class Controller:
         now = time.monotonic()
         if self.safe_job:
             self.safe_again = True  # it may already be past the output that matters now
-            if self.safe_failed:
-                self.switch_all_off()
         elif self.is_safe or self.safe_next > now:
             self.safe_asked = self.safe_next = now
         if not self.safe_job:
@@ -584,23 +582,22 @@ class Controller:
         if job is None:
             job = Job(self.safe)
             if now >= self.safe_next and self.begin(job, self.safe_asked):
-                self.safe_job, self.safe_started, self.safe_again = job, now, False
+                self.safe_job, self.safe_again, self.safe_next = job, False, now + HANG_SECONDS
         elif job.done.is_set():
             self.safe_job, again = None, self.safe_again
             if job.error is not None:
                 problem = why(job.error)
-            elif again or self.safe_failed:
+            elif again:
                 self.safe_asked = self.safe_next = now
                 self.safe_failed = False
             else:
                 for channel in self.outputs:
                     self.note(channel, self.safe_value(channel))
-                self.is_safe, self.failures = True, 0
-        elif now - self.safe_started >= HANG_SECONDS and not self.safe_failed:
+                self.is_safe, self.safe_failed, self.failures = True, False, 0
+        elif now >= self.safe_next:
             problem = "it does not answer"
+            self.safe_again = True  # it may finish later, but then it proves nothing
             self.retire(job)
-        elif self.safe_failed and now >= self.safe_next:
-            problem = "it still does not answer"
         if problem:
             self.safe_failed = True
             self.failures += 1

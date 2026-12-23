@@ -763,6 +763,54 @@ class WhenSwitchingOffGoesWrong(unittest.TestCase):
         self.assertEqual((self.on["pump"], rig.code), (0, 1))
         self.assertIn("MAY STILL BE ON", rig.log)
 
+    def test_a_switch_off_that_hung_is_tried_again_while_fail_safe_does_not_work(self):
+        calls = []
+
+        def apply(channel, value):
+            if channel == "pump":
+                calls.append(1)
+                if len(calls) < 3:
+                    self.hang()
+            self.on[channel] = value
+
+        controller = self.controller(apply, boom)
+        with mock.patch.multiple(eg_node, SWITCH_OFF_SECONDS=0.1, GRACE_SECONDS=0.02, RETRY_SECONDS=0.05):
+            controller.want_safe("test")
+            until = real_clock() + 5
+            while self.on.get("pump") != 0 and real_clock() < until:
+                controller.breathe()
+        self.assertEqual(self.on.get("pump"), 0)
+
+    def test_run_time_and_break_when_an_on_lands_after_the_limit(self):
+        """What may have been on all along counts as run time, and the break begins when it is off."""
+        controller = self.controller(lambda *_: None, self.hang)  # only the output's own "off" works
+        output = controller.outputs["pump"] = eg_node.Output({"maxOnSec": 100, "restSec": 50}, time.monotonic() - 60)
+        output.used = 0
+        job = eg_node.Job(controller.apply, "pump", 1)
+        job.channel = "pump"
+        controller.commands.append(job)
+        controller.hardware.submit(job)
+        job.done.wait(5)
+        while controller.commands or controller.offs:
+            controller.breathe()
+        self.assertGreaterEqual(output.used, 60)
+        self.assertLess(time.monotonic() - output.off_since, 5)
+
+    def test_a_slow_second_try_gets_its_full_time(self):
+        calls = []
+
+        def safe():
+            calls.append(1)
+            if len(calls) == 1:
+                boom()
+            self.free.wait(0.4)
+
+        controller = self.controller(lambda *_: None, safe)
+        with mock.patch.object(eg_node, "RETRY_SECONDS", 0.05):
+            self.assertTrue(controller.finish())
+        self.assertEqual(controller.failures, 0)
+        self.assertEqual(len(calls), 2)
+
     def test_three_tries_on_the_way_out(self):
         fails = [1, 1]
         rig = self.rig(hub=[[command("c1")]], safe=lambda rig: self.on and fails and (fails.pop(), boom())).run()
