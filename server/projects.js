@@ -150,7 +150,7 @@ export function applyDesign(p, design, actor, ip = '') {
     col.projects.update(p.id, next);
     audit(actor, 'design_updated', `${p.name}: ${changed.join(', ')}`, ip);
   });
-  if (next.channels) resetSim(p.id);
+  if (next.channels) resetSim(p.id, { machines: true });
   broadcast(p.id, 'design', { revision: p.revision, by: actor });
   return { revision: p.revision, updated: changed, warnings };
 }

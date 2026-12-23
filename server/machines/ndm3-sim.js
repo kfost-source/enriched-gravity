@@ -60,7 +60,7 @@ export function createNdm3({ seconds = 0, unlinked = [], locked = false, random 
     for (const [i, z] of zones.entries()) {
       if (!z.on || (!z.link && asked !== i)) continue;
       const full = z.litres / z.tank, litres = Math.min(57, z.cap - z.today, Math.max(0, 0.9 - full) * z.tank);
-      if (asked === i) { best = { i, full: -1, litres: z.link ? litres : 28.5 }; break; }
+      if (asked === i) { best = { i, full: -1, litres: z.link ? litres : Math.min(28.5, z.cap - z.today + 6) }; break; }
       if (full < 0.7 && litres >= 12 && (!best || full < best.full)) best = { i, full, litres };
     }
     asked = -1;

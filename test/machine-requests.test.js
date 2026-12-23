@@ -13,7 +13,7 @@ const STATE = {
   age: 0.3, sim: true, locked: false, nocode: false,
 };
 const state = (more) => readMachine({ ...structuredClone(STATE), ...more });
-const ask = (wish, more, now = {}) => requestFor(state(more), wish, { age: 1000, sinceLast: Infinity, ...now });
+const ask = (wish, more, now = {}) => requestFor(state(more), wish, { age: 1000, sinceLast: Infinity, idle: 60_000, ...now });
 const STRONGER = { what: 'strength', zone: 1, value: 1.6 }, SEND = { what: 'send', zone: 1, hasRoom: true };
 
 /** Takes lines as the machine does: it refuses without a word. */
@@ -42,7 +42,7 @@ test('the two requests, and done only when the machine shows it', () => {
   const machine = new Machine();
   for (const wish of [STRONGER, SEND]) {
     assert.equal(isDone(readMachine(machine.raw), wish), false);
-    machine.take(requestFor(readMachine(machine.raw), wish, { age: 0, sinceLast: Infinity }).line);
+    machine.take(requestFor(readMachine(machine.raw), wish, { age: 0, sinceLast: Infinity, idle: 60_000 }).line);
     assert.equal(isDone(readMachine(machine.raw), wish), true);
   }
   assert.equal(ask(STRONGER).line, 'ec 1 1.60');
@@ -79,6 +79,9 @@ test('what the app refuses to pass on', () => {
   no(ask({ what: 'send', zone: 1 }), /batch fits/);
   no(ask(SEND, { alarms: [alarm(1, 'Probe calibration is due')] }), /Probe calibration/);
   assert.ok(ask(STRONGER, { alarms: [alarm(1, 'Probe calibration is due')] }).line);
+  no(ask(SEND, {}, { idle: 59_000 }), /minute/);
+  no(ask(SEND, {}, { idle: undefined }), /minute/);
+  assert.ok(ask(STRONGER, {}, { idle: 0 }).line);
   no(ask(SEND, { zones: Array(8).fill(zone({ today: 84 })) }), /for today/);
   assert.ok(ask(SEND, { zones: Array(8).fill(zone({ today: 83 })) }).line);
   for (const zone of [0, 9, 1.5, '1', undefined, '1\nack 1']) no(ask({ ...SEND, zone }), /zones 1 to 8/);

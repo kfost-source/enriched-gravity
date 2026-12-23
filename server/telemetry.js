@@ -336,7 +336,7 @@ function simOf(project) {
     sim.set(project.id, st);
   }
   for (const c of project.channels) {
-    if (st.vals[c.key] !== undefined) continue;
+    if (st.vals[c.key] !== undefined || c.sim?.model === 'machine') continue; // only the machine knows its values
     const s = c.sim || {};
     if (c.kind === 'actuator' && guard.stopped(project)) st.vals[c.key] = guard.safeOf(project, c);
     else st.vals[c.key] = c.initial ?? s.initial ?? s.value ?? s.base ?? s.offset ?? (c.type === 'boolean' ? 0 : (c.min + c.max) / 2);
@@ -362,13 +362,14 @@ export function simulate(channels, vals, { t, dt, random = Math.random, machines
   const by = new Map(channels.map((c) => [c.key, c]));
   const frac = (key) => {
     const c = by.get(key);
-    if (!c) return 0;
+    if (!c || vals[key] === undefined) return 0;
     return c.type === 'boolean' ? (vals[key] ? 1 : 0) : clamp((vals[key] - c.min) / (c.max - c.min), 0, 1);
   };
   const rnd = () => random() - 0.5;
   const read = {}; // a machine is stepped once and then read by every channel that shows one of its signals
   const signals = (name) => { const m = (machines[name] ||= MACHINES[name]()); m.step(dt); return m.read(); };
-  for (const c of channels) {
+  // The machines first, so that what follows them does not lag one step behind or find nothing.
+  for (const c of [...channels].sort((a, b) => (b.sim?.model === 'machine') - (a.sim?.model === 'machine'))) {
     if (c.kind === 'actuator') continue;
     const s = c.sim || { model: 'noise', base: (c.min + c.max) / 2, amplitude: (c.max - c.min) * 0.03 };
     let v = vals[c.key];
@@ -404,8 +405,11 @@ function trySimStep(project, dt) {
   }
 }
 
-export function resetSim(pid) {
+/** @param machines keep the simulated machines as they are: another list of channels only shows them differently */
+export function resetSim(pid, { machines = false } = {}) {
+  const kept = machines && sim.get(pid)?.machines;
   sim.delete(pid);
+  if (kept) sim.set(pid, { vals: {}, t0: now(), machines: kept });
 }
 
 /* ---------- hardware nodes ---------- */

@@ -43,6 +43,17 @@ test('another goal and a batch: asked with a code, checked, and done only when t
   assert.deepEqual([m.last.status, m.last.value, m.zones[0].strength], ['done', 1.6, 1.6]);
   await listener.until(() => listener.all.find((e) => e.event === 'machine'));
   assert.match((await ask({ what: 'strength', zone: 1, value: 1.5 })).data.message, /10 minutes|busy/);
+  // Another list of channels, also from an AI connection, is no other machine.
+  const { project } = (await owner.call('GET', P)).data, isMachine = (c) => c.sim?.machine;
+  for (const channels of [project.channelDefs, project.channelDefs.filter((c) => !isMachine(c)).concat({ key: 'x', label: 'x', kind: 'sensor', type: 'number', unit: '', min: 0, max: 1 }), project.channelDefs]) {
+    const r = await owner.call('PUT', `${P}/design`, { scene: { objects: [] }, channels });
+    assert.equal(r.status, 200, r.text);
+    m = await get();
+    if (channels.some(isMachine)) assert.deepEqual([m.last.status, m.zones[0].strength], ['done', 1.6]);
+    else assert.equal(m.linked, false);
+    await hub.live(4);
+  }
+  assert.match((await ask({ what: 'strength', zone: 1, value: 1.5 })).data.message, /10 minutes|busy/);
 
   // A batch for the zone whose tank it cannot see.
   await until((x) => x.state === 'IDLE' && !x.zones[3].sendRefused, 12 * 3600, 'a batch can be sent');
