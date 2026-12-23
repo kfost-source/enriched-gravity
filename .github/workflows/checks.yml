@@ -130,6 +130,40 @@ jobs:
           grep -E '^(✔|✖|ℹ (version|protocol|[A-Za-z]*Error))' "$RUNNER_TEMP/results.txt" | show notice
           sed -n '/failing tests:/,$p' "$RUNNER_TEMP/results.txt" | { grep -vE '^ +at .*(node:internal|node_modules)' || true; } | show error
 
+  screens:
+    name: Screens in Firefox
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - name: Open every screen and try the main actions, in the Firefox of this machine (MPL licence)
+        timeout-minutes: 12 # shorter than the job, so that the pictures are still kept
+        # The 3D view needs a display, and xvfb is a pretend one.
+        run: xvfb-run -a npm run check:ui -- --failed "$RUNNER_TEMP/failed-screens" | tee "$RUNNER_TEMP/results.txt"
+      - name: Put the results on the results page
+        if: always()
+        run: |
+          show() { { head -c 4000; cat > /dev/null; } | sed 's/%/%25/g' | awk -v kind="$1" 'NR == 1 { printf "::%s::", kind } { printf "%s%%0A", $0 } END { if (NR) print "" }'; }
+          { grep -iE '^firefox ' "$RUNNER_TEMP/results.txt" || true; echo "$(grep -c '^ok ' "$RUNNER_TEMP/results.txt") checks passed"; } | show notice
+          sed -n '/^FAIL /,/^ok /{/^ok /!p}' "$RUNNER_TEMP/results.txt" | show error
+      # The hub of this check is thrown away and holds only made-up data, so the pictures are not private.
+      - name: Keep a picture of each screen that failed (MIT licence)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-screens
+          path: ${{ runner.temp }}/failed-screens
+          if-no-files-found: ignore
+          retention-days: 14
+
   speed:
     name: Size, start-up and memory (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
