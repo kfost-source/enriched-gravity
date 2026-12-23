@@ -13,6 +13,7 @@ import { parseArgs } from 'node:util';
 import { Hub } from './lib/hub.js';
 import { Firefox, lastUsed } from './lib/firefox.js';
 import { offlineChecks } from './lib/offline-check.js';
+import { alertChecks } from './lib/alerts-check.js';
 import { fullChartChecks } from './lib/chart-check.js';
 
 const { values: opt } = parseArgs({ options: { shots: { type: 'string' }, failed: { type: 'string' } } });
@@ -68,7 +69,7 @@ try {
     ['overview', '#/', '.pcard:not(.add)'], ['twin', P, '.twin-label.placed'], ['dashboard', `${P}/dashboard`, '.widget:not(.stale) .sparkline .line[d]'],
     ['history', `${P}/history`, '.chart .line[d]'],
     ['automation', `${P}/automation`, 'main section.card h2 + .chip'], ['guide', `${P}/guide`, '.step'], ['plants', `${P}/plants`, '.btn.primary'], ['hardware', `${P}/hardware`, '.split'], ['project-ai', `${P}/ai`, 'textarea'], ['settings', `${P}/settings`, '.form-grid'],
-    ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['online', '#/online', '.split'], ['security', '#/security', '.table'], ['app-settings', '#/settings', '.appearance'],
+    ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['online', '#/online', '.split'], ['security', '#/security', '.table'], ['alerts', '#/alerts', '.alert, .blank'], ['app-settings', '#/settings', '.appearance'],
     ['machine', `#/p/${machine.id}/dashboard`, 'svg.mimic'], ['machine-twin', `#/p/${machine.id}`, '.twin-label.placed'],
   ];
 
@@ -236,8 +237,8 @@ try {
     await page.close();
   }))]);
 
-  // Each has its own hub, and both spend most of their time waiting.
-  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots)]);
+  // Each has its own hub, and all spend most of their time waiting.
+  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots)]);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);
@@ -259,8 +260,10 @@ try {
     assert.deepEqual((await shape()).slice(1), [true, true]);
     const tabs = await page.eval(`(() => { const middle = (el) => { const r = document.createRange(); r.selectNodeContents(el); const b = r.getBoundingClientRect(); return b.top + b.height / 2; };
       const shown = [...document.querySelector('.brand').children].find((x) => x.getBoundingClientRect().width > 2);
-      return [...document.querySelectorAll('.side .nav a')].map((a) => [Math.round(a.getBoundingClientRect().width), Math.abs(middle(a.querySelector('.lbl, .name')) - middle(shown)) <= 1]); })()`);
+      return [...document.querySelectorAll('.side .nav a:not(.alert-flag)')].map((a) => [Math.round(a.getBoundingClientRect().width), Math.abs(middle(a.querySelector('.lbl, .name')) - middle(shown)) <= 1]); })()`);
     assert.ok(tabs.length > 5 && tabs.every(([w, level]) => w === tabs[0][0] && level), `tabs of unequal width, or not level with the logo: ${JSON.stringify(tabs)}`);
+    const covered = await page.eval(`[...document.querySelectorAll('.nav.primary a, .alert-flag, .nav.projects a.active')].filter((a) => { const r = a.getBoundingClientRect(); return [r.left + 12, r.right - 12].some((x) => !a.contains(document.elementFromPoint(x, r.top + r.height / 2))); }).map((a) => a.innerText)`);
+    assert.deepEqual(covered, [], 'covered by another tab');
     await page.reload();
     await page.until(`document.querySelector('${LINE}')`);
     assert.deepEqual((await shape()).slice(1), [true, true], 'forgotten after a reload');

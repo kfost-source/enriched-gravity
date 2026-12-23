@@ -133,7 +133,7 @@ test('setup token: guessing is limited and the same token survives a restart', a
   await hub.restart();
   assert.equal(hub.setupToken(), token);
   const b = new Browser(hub);
-  const begin = (setupToken) => b.call('POST', '/api/setup/begin', { setupToken, username: 'grower', password: PASSWORD });
+  const begin = (setupToken) => b.call('POST', '/api/setup/begin', { setupToken, username: 'operator', password: PASSWORD });
   for (let i = 0; i < 12; i++) assert.equal((await begin(`wrong-${i}`)).status, 403);
   assert.equal((await begin(token)).status, 429);
   await hub.advance(16 * MINUTE);

@@ -19,6 +19,7 @@ import { registerPlants } from './plants.js';
 import { registerPhotos } from './photos.js';
 import { registerHistory, startHistory } from './history.js';
 import { registerAutomation, startAutomation } from './automation.js';
+import { registerAlerts, startAlerts } from './alerts.js';
 import { registerMachine } from './machine.js';
 import { registerHealth } from './health.js';
 import { registerBackups, startBackups, stopBackups } from './backup-api.js';
@@ -56,6 +57,7 @@ registerPhotos(route);
 registerAutomation(route);
 registerMachine(route);
 registerHistory(route);
+registerAlerts(route);
 registerHealth(route);
 registerBackups(route);
 registerMcp(route);
@@ -257,6 +259,7 @@ server.listen(cfg.port, cfg.host, () => {
   startTelemetry();
   startAutomation();
   startHistory();
+  startAlerts();
   startBackups();
 });
 

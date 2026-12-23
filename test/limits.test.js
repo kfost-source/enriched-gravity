@@ -24,7 +24,7 @@ test('guessing codes and tokens is limited', async (t) => {
 
 test('guessing a password from many addresses is limited as well', async (t) => {
   const { hub } = await Hub.claimed(t, { EG_TRUST_PROXY: '1' });
-  const guess = (i) => new Browser(hub).call('POST', '/api/auth/login', { username: 'grower', password: 'x', code: '000000' }, { 'X-Forwarded-For': `198.51.100.${i}` });
+  const guess = (i) => new Browser(hub).call('POST', '/api/auth/login', { username: 'operator', password: 'x', code: '000000' }, { 'X-Forwarded-For': `198.51.100.${i}` });
   await limited(120, guess);
 });
 

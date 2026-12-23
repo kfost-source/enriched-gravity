@@ -651,7 +651,7 @@ export function registerTelemetry(route) {
     }
 
     const reply = { ok: true, serverTime: t, mode: project.sim?.enabled ? 'simulation' : 'live', accepted, commands: commandsOut };
-    // On request, tell the node which channels its project defines (used by the client's --demo link test).
+    // On request, tell the node which channels its project defines (used by the client's --simulate link test).
     if (body.describe === true) reply.channels = project.channels.map((c) => ({ key: c.key, kind: c.kind, type: c.type, min: c.min, max: c.max, initial: c.initial, warnLow: c.warnLow, warnHigh: c.warnHigh }));
     // A controller that keeps the limits itself says which revision it has. The set has a signature of
     // its own, over the exact text, so that the controller can still check it after a restart.

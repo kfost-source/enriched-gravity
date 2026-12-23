@@ -397,7 +397,7 @@ test('from the app: back up, change everything, restore the downloaded file, and
   });
   assert.equal(file[0].headers.get('content-disposition'), `attachment; filename="${backup.name}"`);
   assert.equal(file[1].length, backup.bytes);
-  for (const secret of ['Rack', 'grower', 'First basil', fs.readFileSync(path.join(hub.dataDir, 'master.key'), 'utf8').trim(), PASS]) assert.equal(file[1].includes(secret), false);
+  for (const secret of ['Rack', 'operator', 'First basil', fs.readFileSync(path.join(hub.dataDir, 'master.key'), 'utf8').trim(), PASS]) assert.equal(file[1].includes(secret), false);
 
   // The owner signs in again, which gives the browser a new cookie.
   assert.equal((await owner.signIn(await hub.code())).data.status, 'ok');
@@ -429,7 +429,7 @@ test('from the app: back up, change everything, restore the downloaded file, and
   assert.equal(wrong.ready, null);
   assert.equal((await owner.call('POST', '/api/restore', { passphrase: PASS, password: PASSWORD })).status, 202, 'without sending the file again');
   const { ready } = await job(owner);
-  assert.deepEqual([ready.username, ready.photos], ['grower', 1]);
+  assert.deepEqual([ready.username, ready.photos], ['operator', 1]);
   assert.equal((await owner.call('GET', '/api/projects')).data.projects[0].name, 'Made afterwards', 'nothing changes before the restart');
 
   await hub.restart();

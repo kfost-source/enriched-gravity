@@ -77,7 +77,7 @@ const cases = {
   'token-windows.txt': Buffer.from(`\ufeffeg_${secret}`, 'utf16le'),
   'config.json': JSON.stringify({ env: { EG_NODE_KEY: secret } }),
   'node.py': `os.environ["EG_NODE_KEY"] = "${secret}"`,
-  'node2.py': `Node("https://farm.example.org", "n_AbCdEf123456", "${secret}")`,
+  'node2.py': `Node("https://hub.example.org", "n_AbCdEf123456", "${secret}")`,
   'node.ino': `const char* NODE_KEY = "${secret}";`,
   'node.h': `#define EG_NODE_KEY "${secret}"`,
   'run.cmd': `setx EG_NODE_KEY ${secret}`,

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { Hub, ROOT } from './hub.js';
+import { Hub, OWNER, ROOT } from './hub.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const KEPT = `new Promise((res) => { const r = indexedDB.open('eg-offline', 1); r.onupgradeneeded = () => r.result.createObjectStore('kept'); r.onsuccess = () => { const g = r.result.transaction('kept').objectStore('kept').get('last'); g.onsuccess = () => { r.result.close(); res(JSON.stringify(g.result ?? null)); }; }; })`;
@@ -44,7 +44,7 @@ export async function offlineChecks(fx, check, shots) {
       const allowed = ['channelDefs', 'id', 'name', 'nodes', 'nodesOnline', 'scene', 'sim', 'tier', 'tierName', 'values'];
       for (const p of k.projects) assert.deepEqual(Object.keys(p).sort(), allowed);
       assert.doesNotMatch(text, /SECRET-/);
-      for (const secret of [hub.csrf, 'demo-grower', ...Object.values(hub.cookies)]) assert.ok(!text.includes(secret), 'a secret was saved');
+      for (const secret of [hub.csrf, OWNER, ...Object.values(hub.cookies)]) assert.ok(!text.includes(secret), 'a secret was saved');
       assert.equal(k.projects.find((p) => p.id === live.id).values[sensor.key].v, value);
       assert.ok(k.until > k.saved && k.until - k.saved <= 8 * 3_600_000 + 5000, 'kept longer than the sign-in');
     });
