@@ -6,6 +6,7 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 
 - **Clearer where people got stuck:** restoring a backup, a new password, an empty project, a design that cannot be imported, and an output that is held back
   now say what is going on and what to do next.
+- **Add a sensor or an output by hand** on the dashboard, without an AI connection and without JSON.
 
 ## 1.0.0
 
