@@ -209,6 +209,17 @@ test('a browser that reconnects is told which source the project uses', () => {
   assert.equal(hello(), false);
 });
 
+test('a sign-in that could not be saved leaves the browser trusted', async () => {
+  const password = 'correct horse battery staple 42';
+  col.meta.put('owner', { username: 'kurt', pwHash: await S.hashPassword(password), recovery: [S.sha256(S.normalizeRecovery('AAAA-BBBB-CCCC'))] });
+  const s = signIn();
+  db.exec("CREATE TEMP TRIGGER broken BEFORE DELETE ON docs WHEN OLD.col = 'sessions' BEGIN SELECT RAISE(ABORT, 'simulated disk error'); END");
+  await assert.rejects(async () => call('POST /api/auth/login', {}, { username: 'kurt', password, code: 'AAAA-BBBB-CCCC' }, s), /simulated disk error/);
+  db.exec('DROP TRIGGER broken');
+  assert.equal(col.devices.get(s.device.id).tokenHash, S.sha256(s.cookies[cfg.cookie.device]), 'its cookie still works');
+  assert.ok(col.sessions.get(s.session.hash));
+});
+
 /* ----- audit log ----- */
 
 test('a flood of sign-in attempts does not flood the audit log', async () => {

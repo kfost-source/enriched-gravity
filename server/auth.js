@@ -77,8 +77,10 @@ function deviceFromCookie(ctx) {
 function bindDevice(ctx, device) {
   const raw = S.rid(32);
   const bound = { ...device, tokenHash: S.sha256(raw), lastSeen: now(), ip: ctx.ip, ua: ua(ctx) };
-  col.devices.put(bound.id, bound);
-  killSessions((s) => s.deviceId === bound.id); // they hold the old token and are of no more use
+  transaction(() => {
+    col.devices.put(bound.id, bound);
+    killSessions((s) => s.deviceId === bound.id); // they hold the old token and are of no more use
+  });
   S.setCookie(ctx.res, cfg.cookie.device, raw, 400 * 86_400);
   return bound;
 }
