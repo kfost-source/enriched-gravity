@@ -8,7 +8,7 @@ import { isDone, readMachine, requestFor, strengthFor } from '../server/dosing-m
 const zone = (more) => ({ on: 1, link: 0, pct: 0, ec: 1.5, now: 0, max: 1.9, today: 0, cap: 90, blocked: 0, ...more });
 const alarm = (level, title) => ({ id: 1, level, zone: 255, title, cause: 'c', fix: 'f' });
 const STATE = {
-  h: 1, speed: 1, state: 'IDLE', zone: -1, ec: 0.25, caldays: 3, safedays: 4, alarms: [], log: [],
+  h: 1, speed: 1, state: 'IDLE', zone: -1, ec: 0.25, caldays: 3, safedays: 4, alarms: [alarm(1, 'Zone link lost')], log: [],
   zones: [zone(), zone({ blocked: 1 }), zone({ on: 0 }), zone({ link: 1, now: 1.75, pct: 52 }), zone(), zone(), zone(), zone()],
   age: 0.3, sim: true, locked: false, nocode: false,
 };
@@ -78,7 +78,8 @@ test('what the app refuses to pass on', () => {
   no(ask({ ...SEND, crop: 4 }), /kit/);
   no(ask(SEND, { alarms: [alarm(1, 'Probe calibration is due')] }), /Probe calibration/);
   assert.ok(ask(STRONGER, { alarms: [alarm(1, 'Probe calibration is due')] }).line);
-  no(ask(SEND, { zones: Array(8).fill(zone({ today: 90 })) }), /for today/);
+  no(ask(SEND, { zones: Array(8).fill(zone({ today: 84 })) }), /for today/);
+  assert.ok(ask(SEND, { zones: Array(8).fill(zone({ today: 83 })) }).line);
   for (const crop of [0, 9, 1.5, '1', undefined, '1\nack 1']) no(ask({ ...SEND, crop }), /crops 1 to 8/);
 });
 

@@ -9,17 +9,17 @@ import { newState, noteSent, step as limitStep, wallClock } from '../server/limi
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const START = Date.UTC(2026, 5, 1, 6);
-const pump = (output, doseMl, dailyMl) => ({ output, mlPerSec: 1, doseMl, dailyMl });
+const pump = (output, doseMl, dailyMl, mlPerSec = 1) => ({ output, mlPerSec, doseMl, dailyMl });
 const PLAN = {
   version: 1, sensors: { ph: 'ph', ec: 'ec', level: 'level' }, mixer: 'mixer', batch: 'b_1', litres: 100,
-  acid: pump('acid', 5, 60), base: pump('base', 5, 60), feeds: [pump('feed_a', 20, 400), pump('feed_b', 20, 400)],
+  acid: pump('acid', 5, 60, 0.5), base: pump('base', 5, 60, 0.5), feeds: [pump('feed_a', 20, 400), pump('feed_b', 20, 400)],
   mixSec: 600, steadySec: 60, oppositeSec: 14_400, maxDoses: 10, calibrateDays: 30,
 };
 const sensor = (key, max) => ({ key, label: key, kind: 'sensor', type: 'number', unit: '', min: 0, max });
 const output = (key) => ({ key, label: key, kind: 'actuator', type: 'boolean', unit: '', min: 0, max: 1 });
 const CHANNELS = [sensor('ph', 14), sensor('ec', 10), sensor('level', 100), ...['mixer', 'acid', 'base', 'feed_a', 'feed_b'].map(output)];
 const held = (sec, daily) => ({ safe: 0, maxOnSec: sec, restSec: 60, maxDailySec: daily, interlocks: [{ sensor: 'mixer', block: 'off' }, { sensor: 'level', block: 'below', at: 30, clear: 35 }] });
-const LIMITS = { acid: held(10, 65), base: held(10, 65), feed_a: held(30, 420), feed_b: held(30, 420) };
+const LIMITS = { acid: held(25, 130), base: held(25, 130), feed_a: held(40, 420), feed_b: held(40, 420) };
 const HARD = { alkalinity: 0.002, carbonate: 0.0022 }; // pH 7.3
 const TARGETS = { ph: [5.5, 6.5], ec: [1.2, 1.8] };
 
@@ -32,7 +32,7 @@ const input = (rig, { age = 0 } = {}) => ({
 /** The decision, the limits, two seconds of delay, and a tank. */
 class Rig {
   constructor(tank = {}, plan = PLAN) {
-    const p = { acid: { mlPerSec: 1, acid: 2 }, base: { mlPerSec: 1, base: 2 }, feed_a: { mlPerSec: 1, ec: 0.25 }, feed_b: { mlPerSec: 1, ec: 0.25 } };
+    const p = { acid: { mlPerSec: 0.5, acid: 2 }, base: { mlPerSec: 0.5, base: 2 }, feed_a: { mlPerSec: 1, ec: 0.25 }, feed_b: { mlPerSec: 1, ec: 0.25 } };
     this.tank = new Tank(p, tank);
     Object.assign(this, { plan, state: newDosing(), limits: newState(), t: 0, level: 80, mixer: 1, targets: TARGETS, on: true, stop: false, calibrated: { ph: START, ec: START }, events: [], sent: {}, age: {}, ran: {}, most: 0, silent: new Set() });
     this.doing = { acid: 0, base: 0, feed_a: 0, feed_b: 0 };
@@ -245,7 +245,7 @@ test('a fault that needs a person stops dosing until the owner continues', async
 });
 
 test('the amount for one day is never exceeded, and midnight frees it only once', () => {
-  const rig = new Rig({ alkalinity: 0.0035, carbonate: 0.004 }, { ...PLAN, maxDoses: 50, acid: pump('acid', 5, 20) });
+  const rig = new Rig({ alkalinity: 0.0035, carbonate: 0.004 }, { ...PLAN, maxDoses: 50, acid: pump('acid', 5, 20, 0.5) });
   rig.run(17 * HOUR);
   assert.ok(rig.tank.given.acid <= 20 && rig.tank.given.acid > 5, String(rig.tank.given.acid));
   assert.match(rig.status.text, /amount/);
@@ -269,7 +269,7 @@ test('a hub that dies in the middle of a dose: the limits end it, and the most p
   rig.t += 30 * MIN;
   rig.tick(0, { restarted: true });
   assert.equal(rig.state.phase, 'stopped');
-  assert.ok(rig.state.day.ml.feed_a >= 40);
+  assert.ok(rig.state.day.ml.feed_a >= 60);
   assert.match(rig.status.text, /restarted/);
 });
 
@@ -282,7 +282,7 @@ test('a pump run by hand uses up the day and needs mixing time', () => {
   rig.byHand = {};
   for (let i = 0; i < 6; i++) rig.tick(1000);
   assert.equal(rig.state.phase, 'mixing');
-  assert.ok(rig.state.day.ml.base >= rig.tank.given.base && rig.tank.given.base >= 8);
+  assert.ok(rig.state.day.ml.base >= rig.tank.given.base && rig.tank.given.base >= 4);
   assert.equal(rig.events.filter((e) => e.type === 'by_hand').length, 1);
   rig.targets = { ...TARGETS, ph: [4.5, 5] }; // now acid would be wanted
   rig.run(3 * HOUR);
@@ -473,8 +473,176 @@ test('doses that are cut short are checked like whole ones', () => {
     rig.mixer = rig.state.phase === 'dosing' && rig.state.dose.told > 3000 ? 0 : 1;
     return rig.state.phase !== 'stopped';
   });
-  assert.match(rig.status.text, /almost nothing/);
-  assert.equal(rig.doses.length, 3);
+  assert.match(rig.status.text, /cut short/);
+  assert.equal(rig.doses.length, 2);
+});
+
+test('a first concentrate that never gets through does not go in again and again', () => {
+  const rig = new Rig({ ec: 1 });
+  rig.run(12 * HOUR, () => {
+    rig.mixer = rig.state.phase === 'dosing' && rig.state.dose.role === 'feed' && rig.state.dose.told > 15_000 ? 0 : 1;
+    return rig.state.phase !== 'stopped';
+  });
+  assert.match(rig.status.text, /cut short/);
+  assert.ok(rig.tank.given.feed_a <= 40, String(rig.tank.given.feed_a));
+});
+
+/** A controller that talks to the hub only now and then: it reports first, then takes its commands. */
+class Slow extends Rig {
+  constructor(tank, plan, everySec, missed = 0) {
+    super(tank, plan);
+    Object.assign(this, { every: everySec * 1000, missed, got: {}, onSince: {} });
+    const { step } = this.tank;
+    this.tank.step = (ms, on, mixing) => {
+      this.wish = on;
+      return step.call(this.tank, ms, this.got, mixing);
+    };
+  }
+  tick(ms = 1000, extra) {
+    this.lost = true; // no reports by themselves
+    const r = super.tick(ms, extra);
+    if (this.t % this.every === 0 && !(this.state.phase === 'dosing' && this.state.dose.told > this.every && this.missed-- > 0)) {
+      for (const [k, v] of Object.entries({ ...this.tank.read(), level: this.level, mixer: this.mixer, ...this.doing })) this.reports[k] = { v: Number(v), t: this.t };
+      this.got = Object.fromEntries(Object.keys(this.doing).map((k) => [k, this.state.phase === 'dosing' && this.state.dose.output === k ? 1 : 0]));
+    }
+    for (const k of Object.keys(this.got)) {
+      if (this.got[k]) this.onSince[k] ??= this.t;
+      else delete this.onSince[k];
+      if (this.t - this.onSince[k] >= LIMITS[k].maxOnSec * 1000) this.got[k] = 0;
+    }
+    return r;
+  }
+}
+test('reports that come every 2, 3 or 5 seconds: no false stop, and never too little is counted', async (t) => {
+  for (const every of [2, 3, 5]) {
+    await t.test(`${every} s`, () => {
+      for (const tank of [{ ec: 1 }, HARD]) {
+        const rig = new Slow(tank, PLAN, every);
+        rig.run(12 * HOUR);
+        assert.ok(rig.doses.length > 1, rig.status.text);
+        // Counting is on the safe side, so the day can be used up during the last dose.
+        for (const [i, d] of rig.doses.entries()) assert.ok(d.how === 'complete' || (i === rig.doses.length - 1 && /for today is used up/.test(d.how)), d.how);
+        assert.notEqual(rig.state.phase, 'stopped', rig.status.text);
+        for (const [k, ml] of Object.entries(rig.tank.given)) assert.ok((rig.state.day.ml[k] || 0) >= ml, `${k}: ${rig.state.day.ml[k]} counted, ${ml} given`);
+        assert.ok(Math.abs(rig.tank.given.feed_a - rig.tank.given.feed_b) <= 10);
+      }
+    });
+  }
+  await t.test('missed at the start of a dose', () => {
+    const rig = new Slow({ ec: 1 }, PLAN, 2, 4);
+    rig.run(HOUR);
+    for (const [k, ml] of Object.entries(rig.tank.given)) assert.ok((rig.state.day.ml[k] || 0) >= ml, `${k}: ${rig.state.day.ml[k]} counted, ${ml} given`);
+  });
+});
+
+test('ages with fractions do not make one old report look new', () => {
+  const rig = new Rig(HARD);
+  rig.run(2000);
+  let { state } = rig;
+  for (let i = 1; i < 60; i++) state = decide(PLAN, state, { ...input(rig, { age: i * 1000 }), elapsed: 1000.4 }).state;
+  assert.ok(state.steady.ms < 6000, String(state.steady.ms));
+});
+
+test('priming a pump by hand is no fault, a hand run whose end is lost is counted', () => {
+  const rig = new Rig({ alkalinity: 0.0003 });
+  for (let i = 0; i < 20; i++) {
+    rig.byHand = { base: 1 };
+    for (let k = 0; k < 3; k++) rig.tick(1000, { byHand: { base: true } });
+    rig.tick(); // the "off" comes a little late
+    rig.tick();
+    rig.byHand = {};
+    rig.run(5000);
+  }
+  assert.equal(rig.state.phase, 'mixing', rig.status.text);
+  assert.ok(rig.state.day.ml.base >= rig.tank.given.base);
+
+  const lost = new Rig({ alkalinity: 0.0003 });
+  lost.run(10_000);
+  lost.byHand = { base: 1 };
+  for (let k = 0; k < 4; k++) {
+    lost.lost = true;
+    lost.tick(1000, { byHand: { base: true } });
+  }
+  lost.run(16_000);
+  lost.byHand = {};
+  lost.run(MIN);
+  assert.ok(lost.state.day.ml.base >= lost.tank.given.base, `${lost.state.day.ml.base} counted, ${lost.tank.given.base} given`);
+});
+
+test('after a longer pause, nothing is compared with the water from before', () => {
+  for (const pause of ['on', 'stop']) {
+    const rig = new Rig({ ec: 1 });
+    rig.until('dosing');
+    rig.until('mixing');
+    rig[pause] = pause === 'stop';
+    rig.run(HOUR);
+    assert.equal(rig.state.aim, null);
+    rig.tank.ec = 2.4; // other water
+    rig[pause] = pause !== 'stop';
+    rig.run(HOUR);
+    assert.notEqual(rig.state.phase, 'stopped', rig.status.text);
+  }
+});
+
+test('short bursts that nobody asked for are noticed once they pass the amount for a day', () => {
+  const rig = new Rig({ alkalinity: 0.0003, litres: 1000 });
+  rig.run(DAY - 7 * HOUR, () => {
+    rig.byHand = { base: rig.t % MIN < 4000 ? 1 : 0 };
+    return rig.state.phase !== 'stopped';
+  });
+  assert.equal(rig.state.phase, 'stopped');
+  assert.ok(rig.tank.given.base < 80, String(rig.tank.given.base));
+});
+
+test('a liquid that moves to another output does not get a second amount for the day', () => {
+  const rig = new Rig(HARD);
+  rig.state = { ...rig.state, plan: JSON.stringify(PLAN), day: { date: '2026-06-01', ml: { acid: 58 } } };
+  const moved = { ...PLAN, acid: { ...PLAN.acid, output: 'base' }, base: { ...PLAN.base, output: 'acid' } };
+  assert.equal(decide(moved, rig.state, input(rig)).state.day.ml.base, 58);
+});
+
+test('each protection by itself, without the limits behind it', async (t) => {
+  // One second before a dose that would begin.
+  const rig = new Rig(HARD);
+  rig.run(5000);
+  const ready = { ...rig.state, steady: { ph: [7.3, 7.3], ec: [1.4, 1.4], ages: [0, 0], wait: 0, ms: 59_000 } };
+  const go = (change = {}, state = ready) => {
+    const i = input(rig);
+    i.readings.ph.v = 7.3;
+    i.readings.ec.v = 1.4;
+    Object.assign(i.readings, change.readings);
+    return decide(PLAN, state, { ...i, ...change, readings: i.readings });
+  };
+  assert.equal(go().state.phase, 'dosing', 'it would begin');
+  const holds = {
+    'the mixer is off': { readings: { mixer: { v: 0, age: 0 } } }, 'the mixer said so long ago': { readings: { mixer: { v: 1, age: 61_000 } } },
+    'an old reading': { readings: { ph: { v: 7.3, age: 61_000 } } }, 'a probe that is not usable': { usable: { ph: { ok: false }, ec: { ok: true } } },
+    stop: { stop: true }, off: { on: false }, blocked: { blocked: { acid: 'x' } }, 'another pump runs': { readings: { feed_a: { v: 1, age: 0 } } }, 'by hand': { byHand: { feed_a: true } },
+  };
+  for (const [name, change] of Object.entries(holds)) await t.test(name, () => assert.notEqual(go(change).state.phase, 'dosing'));
+
+  const running = go().state;
+  for (const [name, change] of Object.entries(holds)) await t.test(`during a dose: ${name}`, () => assert.equal(Object.values(go(change, running).outputs).some(Boolean), false));
+
+  await t.test('waiting starts the measurement again', () => assert.equal(go({ stop: true }).state.steady, null));
+  await t.test('the second concentrate has its own amount and its own limits', () => {
+    const between = { ...ready, steady: null, aim: { what: 'ec', range: [1.2, 1.8], doses: 1, next: 1, before: { ph: 6, ec: 1.3 }, check: false, flat: 0, flatFrom: 1.3, cuts: 0 } };
+    assert.equal(go({}, between).state.dose.output, 'feed_b');
+    assert.equal(go({ blocked: { feed_b: 'x' } }, between).state.phase, 'idle');
+    assert.equal(go({}, { ...between, day: { ...between.day, ml: { feed_b: 390 } } }).state.phase, 'idle');
+    const damaged = go({}, { ...between, aim: { ...between.aim, next: 7 } });
+    assert.equal(damaged.state.phase, 'stopped');
+  });
+  await t.test('a pump that stops in the middle', () => {
+    let s = go({ readings: { acid: { v: 1, age: 0 } } }, running).state;
+    s = go({ readings: { acid: { v: 0, age: 0 } } }, s).state;
+    assert.match(s.why, /in the middle/);
+  });
+  await t.test('no report at all counts as running', () => {
+    let s = running;
+    for (let i = 0; i < 4; i++) s = go({ readings: { acid: undefined } }, s).state;
+    assert.equal(s.day.ml.acid, 2);
+  });
 });
 
 test('a relay that chatters is noticed', () => {
@@ -545,14 +713,14 @@ test('a plan without the limits it needs is refused', async (t) => {
     'the mixer as a dosing pump': [(p) => (p.acid.output = 'mixer'), /used twice/],
     'a sensor as a pump': [(p) => (p.acid.output = 'ph'), /not an on\/off output/],
     'one sensor for two things': [(p) => (p.sensors.ec = 'ph'), /sensor each/],
-    'a dose that is too short': [(p) => (p.acid.mlPerSec = 2), /at least 5 s/],
+    'a dose that is too short': [(p) => (p.acid.mlPerSec = 1), /at least 10 s/],
     'mixing for a moment only': [(p) => (p.mixSec = 10), /mixSec/],
     'not a number': [(p) => (p.acid.doseMl = NaN), /doseMl/],
     'no pump description': [(p) => (p.feeds[0] = null), /missing/],
     'acid that is null': [(p) => (p.acid = null), /missing/],
     'no limits': [(_p, l) => delete l.acid, /maxOnSec/],
     'a limit that is too long': [(_p, l) => (l.acid.maxOnSec = 600), /maxOnSec/],
-    'a limit that cuts every dose': [(_p, l) => (l.acid.maxOnSec = 5), /maxOnSec/],
+    'a limit that cuts every dose': [(_p, l) => (l.acid.maxOnSec = 7), /maxOnSec/],
     'no daily limit': [(_p, l) => delete l.acid.maxDailySec, /maxDailySec/],
     'a loose daily limit': [(_p, l) => (l.acid.maxDailySec = 5000), /maxDailySec/],
     'a safe value of on': [(_p, l) => (l.acid.safe = 1), /safe value/],

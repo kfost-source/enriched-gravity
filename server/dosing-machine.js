@@ -7,6 +7,10 @@ const CROPS = 8;
 const MAX_AGE_MS = 10_000;
 const RECIPE_ALARM = 'A recipe or limit has changed by itself';
 const CRITICAL = 3;
+const NO_KIT = 'Zone link lost'; // always there for a crop without a sensor kit, and holds nothing back
+// The machine keeps a batch back, without a word, when it would pass the crop's daily amount by more than
+// 6 L. A batch has 12 L, and the amount it reports is rounded.
+const ROOM_L = 7;
 const BATCH = ['FILL', 'SRC_CHECK', 'TITRATE', 'ACID', 'AIR', 'DOSE_A', 'MIX_A', 'DOSE_B', 'MIX_B', 'DOSE_C', 'MIX_C', 'TRIM_EC', 'VERIFY', 'DELIVER'];
 // Each request keeps the machine's screen unlocked for another 10 minutes. This much apart, requests
 // alone can never keep it open.
@@ -60,8 +64,9 @@ export function requestFor(machine, wish, { age, sinceLast, stop = false }) {
   }
   if (wish.what === 'send') {
     // The machine remembers this request. Anything that holds batches back would let it come much later, unexpected.
-    if (machine.alarms.length) return refused(`The machine has a message: ${machine.alarms[0].title || 'an alarm'}. Deal with it there first.`);
-    if (!(c.todayL < c.mostPerDayL) || c.todayL === null) return refused('This crop has had its amount for today.');
+    const other = machine.alarms.find((a) => a.title !== NO_KIT);
+    if (other) return refused(`The machine has a message: ${other.title || 'an alarm'}. Deal with it there first.`);
+    if (c.todayL === null || !(c.todayL <= c.mostPerDayL - ROOM_L)) return refused('This crop has had almost all of its amount for today.');
     if (!c.on) return refused('This crop is switched off at the machine.');
     if (c.blocked) return refused('The machine has blocked this crop because of an alarm. Go and look at it.');
     if (c.kit) return refused('This crop has a sensor kit, so the machine decides by itself when it needs a batch.');

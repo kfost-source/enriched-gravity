@@ -31,8 +31,8 @@ There are two ways to dose, and they do not share a pump:
   "mixer": "pump",
   "batch": "b_Kk20vjuANyQB",
   "litres": 100,
-  "acid": { "output": "ph_down", "mlPerSec": 1, "doseMl": 5, "dailyMl": 60 },
-  "base": { "output": "ph_up", "mlPerSec": 1, "doseMl": 5, "dailyMl": 60 },
+  "acid": { "output": "ph_down", "mlPerSec": 0.5, "doseMl": 5, "dailyMl": 60 },
+  "base": { "output": "ph_up", "mlPerSec": 0.5, "doseMl": 5, "dailyMl": 60 },
   "feeds": [
     { "output": "feed_a", "mlPerSec": 1, "doseMl": 20, "dailyMl": 400 },
     { "output": "feed_b", "mlPerSec": 1, "doseMl": 20, "dailyMl": 400 }
@@ -70,7 +70,7 @@ batches follows the one named here.
    from both probes. One call adds at most 5 seconds, so a computer that slept has not mixed or measured anything.
 
 Between two concentrates of a round nothing is measured, so that their ratio stays right. The round still ends early if the targets are gone, the EC is above
-its range, the day's amount is used up, or the hub was away for more than a minute.
+its range, the day's amount is used up, a dose was cut short, or the hub was away for more than a minute.
 
 EC above its range cannot be fixed by dosing. The app asks for fresh water and still looks after the pH.
 
@@ -89,6 +89,7 @@ overdue.
 | three doses in a row moved the reading hardly at all, or the wrong way | the bottle is empty, a tube is off, or the probe is wrong |
 | one dose, or one round of nutrients, moved it by more than 1 pH or 0.8 mS/cm, or to a value that cannot be right | the tank is nearly empty, the dose is far too big, or the probe is wrong |
 | a pH dose went past the other end of the range | it must never swing between acid and base |
+| two doses in one correction were cut short, other than by the owner | only the first concentrate would go in again and again, or doses of an unknown size |
 | `maxDoses` did not get there | something eats the correction |
 | the hub restarted, or did not run for a minute, during a dose; or the controller stopped answering | nobody knows how much went in |
 | the plan was changed during a dose | the pump may not be the one it was. The hub should refuse such a change |
@@ -99,9 +100,11 @@ Whenever it stops during a dose, the longest time that `maxOnSec` could allow is
 The owner continues with an authenticator code. That does not give back any of the day's amount.
 
 An emergency stop, switching dosing off, or another dosing pump that starts, ends a dose at once. What has gone in is counted, and the mixing time still has to
-pass before the next one. A dose that was cut short is checked afterwards like a whole one.
+pass before the next one. A dose that was cut short is checked afterwards like a whole one. After a pause longer than `mixSec`, the correction
+starts from the beginning: somebody may have changed the water.
 
-A change of the plan between doses starts over with mixing. A pump that was taken out is still told to be off for 10 minutes.
+A change of the plan between doses starts over with mixing. A pump that was taken out is still told to be off for 10 minutes. If a
+liquid moves to another output, what it used of the day's amount moves with it.
 
 ## Through the limits, not around them
 
@@ -111,13 +114,14 @@ The decision only **wishes** for a pump to run. The wish goes the same way as an
 | Limit | Why |
 |---|---|
 | `safe` 0 | off when anything is wrong |
-| `maxOnSec` of at least one dose and 2 s, and at most two doses and 10 s | if the hub or its "off" is lost, this is the most that can go in. |
+| `maxOnSec` from one dose and 12 s to two doses and 25 s | if the hub or its "off" is lost, this is the most that can go in. |
 | `restSec` of at least 60 | so that `maxOnSec` cannot start over at once |
-| `maxDailySec`, at most what `dailyMl` needs plus one dose | a second counter for the day, independent of this one |
+| `maxDailySec`, at most what `dailyMl` needs plus one dose | a second counter for the day, independent of this one. It counts a little more, so it can cut the last dose of a day short |
 | an interlock on the mixer: `block: "off"` | no concentrate into still water |
 | an interlock on the level: `block: "below"`, at a tenth of the sensor's range or more | a small rest of water would get far too strong |
 
-One dose has to take at least 5 seconds, because "off" can reach a controller about 2 seconds late. Use a
+One dose has to take at least 10 seconds, because a controller reports and gets its commands only every few seconds. Keep that interval at 5
+seconds or less: at 10 seconds the app stops at the first dose, because it can't see what the pump did. Use a
 slower pump or thinner acid instead of shorter doses. It may take at most 120 seconds.
 
 Amounts count while a pump **reports** that it runs, and while it was told to run and there is no report. A pump that somebody runs by hand
@@ -190,6 +194,9 @@ Only these two exist in the app. Everything else, such as confirming an alarm, i
 |---|---|---|
 | strength goal of a crop | `ec CROP VALUE` | the machine waits (`IDLE`), and the value is between 0.5 and the crop's own limit |
 | send this crop a batch now | `sendnow CROP` | the machine waits **without any message or alarm**, and the crop is switched on, not blocked, below its daily limit, and has no sensor kit |
+
+"Any message" has one exception: "Zone link lost", because crops without a sensor kit always show it. "Below its daily limit" means that at least 7 L are
+left, so that a whole batch still fits.
 
 The machine **remembers** `sendnow`. In its simulator, with an overdue calibration, nothing happened for two hours, and the batch came as soon as the
 calibration was renewed. That is why no message may be open, and why the app tells the owner that a request it sent cannot be taken back.
