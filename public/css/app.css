@@ -520,11 +520,11 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .widget.warn .levelbar i { background: var(--amber); }
 
 /* ---------- control screen of the dosing machine (js/ndm3.js) ---------- */
-.hmi { display: grid; gap: 16px; }
+.hmi { display: grid; gap: 16px; container: hmi / inline-size; }
 .hmi > * { min-width: 0; }
 .hmi.stale svg.mimic, .hmi.stale .value { opacity: 0.45; }
 .hmi .stats { grid-template-columns: 1.5fr repeat(4, 1fr); }
-.hmi .value small { font-weight: 450; }
+.hmi .value small { font-weight: 450; white-space: nowrap; }
 .hmi .value.words { font-size: 18px; }
 .stat.good .round { color: var(--good); background: var(--ok-wash); }
 .stat.warn { border-color: var(--warn-line); } .stat.warn .round, .stat.warn .value { color: var(--amber); }
@@ -564,8 +564,20 @@ svg.mimic { display: block; width: 100%; min-width: 980px; height: auto; font-fa
 .stocks { display: grid; gap: 16px; margin-top: 16px; flex: 1; align-content: space-evenly; } .stocks > div { display: grid; gap: 7px; font-size: 13.5px; color: var(--muted); } .stocks b { color: var(--text); } .warned { color: var(--amber); }
 .ink-a { background: var(--hmi-a) !important; } .ink-b { background: var(--hmi-b) !important; } .ink-c { background: var(--hmi-c) !important; } .ink-acid { background: var(--hmi-acid) !important; } .ink-up { background: var(--hmi-up) !important; }
 .bar i.low { background: var(--amber) !important; }
-@media (max-width: 1250px) { .hmi .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hmi .stat.wide { grid-column: 1 / -1; } .zones { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hmi-low { grid-template-columns: minmax(0, 1fr); } }
+/* The room depends on the menu too, so what counts is the width of this screen, not of the window. */
+@media (min-width: 861px) {
+  svg.mimic { min-width: 660px; }
+  .hmi .value:not(.words) { white-space: nowrap; }
+  @container hmi (max-width: 1089px) { .hmi .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } .hmi .stat.wide { grid-column: 1 / -1; } }
+  @container hmi (max-width: 939px) { .zones { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hmi-low { grid-template-columns: minmax(0, 1fr); } }
+  @container hmi (max-width: 819px) { .hmi .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @container hmi (min-width: 700px) and (max-width: 819px) { /* the picture is small here, so its words get a little more room */
+    .mimic-wrap, svg.mimic { overflow: visible; }
+    svg.mimic text[font-size='12.5'] { font-size: 14px; } svg.mimic text[font-size='11.5'] { font-size: 13px; }
+  }
+}
 @media (max-width: 860px) {
+  .hmi .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hmi .stat.wide { grid-column: 1 / -1; } .zones { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hmi-low { grid-template-columns: minmax(0, 1fr); }
   .stages span { display: none; } .stages .now { grid-column: span 3; } .stages .now span { display: block; }
   .stages { grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 5px; }
   .hmi .stat { padding: 12px; gap: 10px; } .round { width: 38px; height: 38px; }

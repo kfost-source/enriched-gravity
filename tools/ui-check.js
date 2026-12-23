@@ -314,6 +314,26 @@ try {
     await page.until(`document.querySelector('.twin-label.placed')`, 'a picture after it was hidden');
     await page.close();
   });
+  await check('the dashboard of the machine fits at every common width, whatever the menu', async () => {
+    await Promise.all(['full', 'icons', 'tabs'].map(async (menu) => {
+      const page = await fx.page({ width: 1024, height: 800, cookies: hub.cookies, preload: `() => { try { localStorage.setItem('eg-menu', '${menu}'); } catch {} }` });
+      await page.goto(`${hub.origin}/#/p/${machine.id}/dashboard`);
+      await page.until(`document.querySelector('svg.mimic')`);
+      for (const width of [1024, 1152, 1280, 1366, 1440, 1920]) {
+        await page.resize(width, 800);
+        await page.until(`innerWidth === ${width}`);
+        const { cut, tiles, lines } = await page.eval(`(() => {
+          const flow = document.querySelector('.mimic-wrap'), all = [...document.querySelectorAll('.hmi .stat:not(.wide)')].map((e) => e.getBoundingClientRect());
+          document.querySelectorAll('.hmi .stat .value')[1].firstChild.textContent = '18.88'; // a long reading
+          return { cut: document.querySelector('svg.mimic').getBoundingClientRect().right - flow.getBoundingClientRect().right, tiles: new Set(all.map((r) => [Math.round(r.width), Math.round(r.height)].join('x'))).size,
+            lines: [...document.querySelectorAll('.hmi .stat .value')].filter((e) => { const e2 = e.closest('.stat'); return e.offsetHeight > parseFloat(getComputedStyle(e).lineHeight) * 1.5 || e2.scrollWidth > e2.clientWidth; }).map((e) => e.textContent) };
+        })()`);
+        assert.ok(cut < 1, `${width} px, menu "${menu}": ${Math.round(cut)} px of the process flow are cut off`);
+        assert.deepEqual([tiles, lines], [1, []], `${width} px, menu "${menu}": uneven tiles or a broken reading`);
+      }
+      await page.close();
+    }));
+  });
   await check('the menu can be open, icons only or tabs on top, and is remembered', async () => {
     const shape = () => page.eval(`(() => { const r = document.querySelector('.side').getBoundingClientRect(); return [Math.round(r.width), r.height < 60, document.documentElement.scrollWidth <= innerWidth]; })()`);
     const choose = async (mode) => { await page.click('.side-foot .drop > button'); await page.click(`.side-foot [data-menu-mode="${mode}"]`); await wait(80); };
