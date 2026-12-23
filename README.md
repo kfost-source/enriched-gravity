@@ -67,6 +67,7 @@ npm run check:private
 | **New project** | A six-step scale (single control loop → countertop → rack → room → greenhouse → off-grid tiny house) with rough hardware cost, build time and complexity for each; creative sparks; site, hardware, twin and dashboard settings; open/repairable and safety principles. Everything is written live into a **brief for Claude** you can edit. |
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. |
 | **Dashboard** | Gauges, levels, sparklines and controls generated from the project's channels. Commands are range-checked. |
+| **Plants** | Follow each batch from seed to harvest: growth stages with target ranges, a log of water tests, feeding, water changes, harvests and notes, and readings compared with the targets. Add photos, step through them by day and compare two side by side. Metric or US units. **History** keeps hourly and daily averages, lows and highs of every sensor for five years, shows what share of the time a pump or fan was on, and downloads readings, summaries and the log as CSV. |
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude as an MCP connector, with per-connection permissions and one-click revoke. |
@@ -219,8 +220,30 @@ All settings are environment variables, read once at start-up.
 | `EG_STEPUP_MIN` | `10` | How long a fresh authenticator code keeps sensitive actions unlocked (1–60). |
 | `EG_CLAUDE_MODEL` | `claude-opus-5-5` | Model for optional in-app brainstorming. |
 
-**Back up `data/`** (the database and `master.key` together). Without the master key the stored
+**Back up `data/`** (the database, `master.key` and the `photos` folder together). Without the master key the stored
 authenticator secret and node keys cannot be decrypted.
+
+## Updating
+
+Stop the app, replace its files with the new version (keep your `data/` folder), and start it again:
+
+```bash
+git pull
+```
+
+```bash
+npm start
+```
+
+If the new version stores data differently, it upgrades your database as it starts. It first saves
+a copy of the database in `data/backups/` (the last three are kept; photo files are not copied), then makes every change in one step: either
+all of it works, or your data stays exactly as it was and the app tells you why.
+
+Versions after 0.1.0 refuse to open a database newer than themselves. Version 0.1.0 itself does
+not check, so never start it on an upgraded database without restoring the backup first. To go back,
+stop the app, move `enriched-gravity.db`, `enriched-gravity.db-wal` and `enriched-gravity.db-shm`
+out of `data/`, copy the backup to `data/enriched-gravity.db`, and start the older version.
+Anything recorded since the upgrade is not in that copy.
 
 ## In-app brainstorming (optional)
 
@@ -256,11 +279,18 @@ styles, no `innerHTML`, no third-party origins. Build DOM with the `h()` helper 
 server/      index.js (router, request pipeline)   security.js (crypto, headers, limits)
              auth.js (owner, devices, sessions)    oauth.js (connector sign-in, tokens)
              mcp.js (agent tools)                  schema.js (design validation + agent guide)
+             store.js (database)  migrations.js (database upgrades)
+             plants.js (batches, stages, grow log)  plants-catalog.js (starting plans)
+             photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
+             history.js (hourly and daily summaries, CSV downloads)
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
 public/      index.html, css/, js/ (dom, api, app, catalog, twin3d, twin2d, widgets, qr, views/)
 hardware/    eg_node.py (reference node client), README.md (protocol)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)
 test/        smoke.test.js (end-to-end security and behaviour checks)
+             migrations.test.js (updating from 0.1.0 without losing anything)
+             plants.test.js (batches, stages, grow log, photos)
+             history.test.js (summaries and downloads)
 ```
 
 ## Honest limits

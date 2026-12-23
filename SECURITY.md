@@ -121,6 +121,44 @@ is exactly the kind of feature that had to change. Instead:
   redesign. Switching it back on needs an authenticator code and accepts the limits as they are
   then, so the app lists them first.
 
+## Plant tracking
+
+- Batches and the grow log are reachable only by the signed-in owner on a trusted device
+  (`/api/projects/<id>/batches` and `/log`). Changes need the same-origin and CSRF checks like
+  every other write. AI connections have no tool that reads or changes them.
+- Every field is checked on the server: known kinds only, numeric ranges, length and count
+  limits (200 batches and 50,000 log entries per project). Text is shown as text, never as markup.
+- Deleting a project deletes its batches and log, in the same step.
+
+### Photos
+
+An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as untrusted:
+
+- **Same checks as any write**: signed-in owner, same origin, CSRF token, JSON body. This route
+  accepts up to 6 MB; the limits of other routes are unchanged. At most 60 uploads a minute.
+- **Rebuilt, not trusted.** The browser redraws the photo before sending it. The hub then accepts
+  only JPEG and writes a new file from the parts needed to draw it. Every metadata section
+  (location, camera details, comments, embedded previews) and anything after the end of the
+  picture is left out, also when something other than the app sends it. The hub never decodes
+  the picture, so there is no image library to attack.
+- **Limits**: 4 MB and 4,096 pixels a side, 1,000 photos per project, and no upload when less than
+  500 MB of disk space is left.
+- **Stored** in `data/photos` under random names chosen by the hub; no name or path from the
+  sender is used. Files are not encrypted, so protect `data/` like the database.
+- **Shown** only to the signed-in owner, always as `image/jpeg` with `nosniff`. A browser may keep
+  a copy, but has to ask the hub, signed in, before using it again after a reload.
+- Deleting a photo or a batch removes the files at once, deleting a project within a minute, or
+  as soon as no other program has them open. Files the database does not know are left alone, for
+  example after restoring an older backup: remove those from `data/photos` by hand.
+
+### History and downloads
+
+- `/api/projects/<id>/summary` and `/export` only read, and only for the signed-in owner from the
+  app's own pages. Each download is written to the audit log; at most 10 start per minute.
+- In CSV files, text that a spreadsheet would run as a formula gets a leading apostrophe.
+- Hourly summaries are kept for five years, longer than "Keep history for" in the project
+  settings, which covers single readings. Deleting a project deletes its summaries too.
+
 ## Hardware nodes
 
 - **Outbound only.** Controllers call the hub; nothing listens on your farm network and no
@@ -149,6 +187,8 @@ is exactly the kind of feature that had to change. Instead:
 - [ ] Prefer a private network (WireGuard or similar) if you do not need cloud connectors.
 - [ ] Run the hub as an unprivileged user; keep `data/` readable by that user only.
 - [ ] Back up `data/` (database **and** `master.key`), and keep recovery codes offline.
+      Database upgrades leave copies in `data/backups/`. They hold the same hashed and encrypted
+      secrets as the database, with the same owner-only permissions, so protect them equally.
 - [ ] Set `EG_TRUST_PROXY=1` only behind your own reverse proxy, and make that proxy overwrite
       `X-Forwarded-For`.
 - [ ] Keep Node.js and the operating system patched.

@@ -1,0 +1,68 @@
+{
+  "about": "Shared cases for docs/automation.md. Any program that enforces the limits must pass them. Each case starts from nothing at `start`. `steps` run in order: `at` is the time passed in seconds, by a clock nobody can set; `clock` is the hub's date and time, if it differs from `start` plus `at`; `set` changes readings (all other readings stay fresh with their last value; null makes a sensor go silent), `send` is a command that was given, `expect` lists the value each output must be told, or null if it is left alone. `follow` true means the hardware reports what it was last told.",
+  "channels": [
+    { "key": "level", "label": "Tank level", "kind": "sensor", "type": "number", "unit": "%", "min": 0, "max": 100 },
+    { "key": "temp", "label": "Air temperature", "kind": "sensor", "type": "number", "unit": "°C", "min": 0, "max": 50 },
+    { "key": "leak", "label": "Leak detector", "kind": "sensor", "type": "boolean", "unit": "", "min": 0, "max": 1 },
+    { "key": "pump", "label": "Pump", "kind": "actuator", "type": "boolean", "unit": "", "min": 0, "max": 1 },
+    { "key": "vent", "label": "Vent", "kind": "actuator", "type": "number", "unit": "%", "min": 0, "max": 100 }
+  ],
+  "cases": [
+    { "name": "no limits: an output is left alone", "limits": {}, "steps": [
+      { "at": 0, "send": { "pump": 1 }, "expect": { "pump": null } }, { "at": 9000, "expect": { "pump": null } } ] },
+    { "name": "longest run, then a break", "limits": { "pump": { "maxOnSec": 100, "restSec": 50 } }, "steps": [
+      { "at": 0, "send": { "pump": 1 }, "expect": { "pump": null } },
+      { "at": 1, "expect": { "pump": null } },
+      { "at": 90, "expect": { "pump": null } },
+      { "at": 102, "expect": { "pump": 0 } },
+      { "at": 103, "refused": { "pump": true } },
+      { "at": 150, "refused": { "pump": true } },
+      { "at": 160, "refused": { "pump": false } } ] },
+    { "name": "a relay that sticks is told to stop again and again", "follow": false, "limits": { "pump": { "maxOnSec": 60 } }, "steps": [
+      { "at": 0, "set": { "pump": 1 } }, { "at": 59, "expect": { "pump": null } }, { "at": 60, "expect": { "pump": 0 } },
+      { "at": 200, "expect": { "pump": 0 } }, { "at": 5000, "expect": { "pump": 0 }, "refused": { "pump": true } } ] },
+    { "name": "without a report, the command counts", "follow": false, "limits": { "pump": { "maxOnSec": 60 } }, "steps": [
+      { "at": 0, "send": { "pump": 1 } }, { "at": 1 }, { "at": 50, "expect": { "pump": null } }, { "at": 62, "expect": { "pump": 0 } } ] },
+    { "name": "daily limit lasts until local midnight", "start": "2026-03-10T22:00:00Z", "timeZone": "Europe/Berlin", "limits": { "pump": { "maxDailySec": 600 } }, "steps": [
+      { "at": 0, "send": { "pump": 1 } }, { "at": 1 }, { "at": 599, "expect": { "pump": null } }, { "at": 602, "expect": { "pump": 0 } },
+      { "at": 3590, "refused": { "pump": true } }, { "at": 3601, "refused": { "pump": false } } ] },
+    { "name": "midnight does not restart the longest run", "start": "2026-03-10T22:59:00Z", "timeZone": "Europe/Berlin", "limits": { "pump": { "maxOnSec": 100 } }, "steps": [
+      { "at": 0, "send": { "pump": 1 } }, { "at": 1 }, { "at": 70, "expect": { "pump": null } }, { "at": 102, "expect": { "pump": 0 } } ] },
+    { "name": "a clock that goes back neither frees nor counts", "limits": { "pump": { "maxDailySec": 100 } }, "start": "2026-03-10T00:30:00Z", "steps": [
+      { "at": 0, "send": { "pump": 1 } }, { "at": 1 }, { "at": 102, "expect": { "pump": 0 } }, { "at": 104 },
+      { "at": 110, "clock": "2026-03-09T23:30:00Z", "refused": { "pump": true } }, { "at": 1910, "clock": "2026-03-10T00:00:00Z", "refused": { "pump": true } }, { "at": 88310, "clock": "2026-03-11T00:00:00Z", "refused": { "pump": false } } ] },
+    { "name": "a clock that jumps ahead does not count as running time", "limits": { "pump": { "maxOnSec": 100 } }, "steps": [
+      { "at": 0, "send": { "pump": 1 } }, { "at": 1 }, { "at": 10, "clock": "2026-03-10T15:00:00Z", "expect": { "pump": null } }, { "at": 102, "expect": { "pump": 0 } } ] },
+    { "name": "a short pause does not start the longest run over", "limits": { "pump": { "maxOnSec": 100, "restSec": 50 } }, "steps": [
+      { "at": 0, "send": { "pump": 1 } }, { "at": 1 }, { "at": 90, "send": { "pump": 0 } }, { "at": 91, "send": { "pump": 1 }, "expect": { "pump": null } },
+      { "at": 100, "expect": { "pump": null } }, { "at": 101, "expect": { "pump": 0 } }, { "at": 102 }, { "at": 151, "refused": { "pump": true } }, { "at": 152, "refused": { "pump": false } } ] },
+    { "name": "a full break does", "limits": { "pump": { "maxOnSec": 100, "restSec": 50 } }, "steps": [
+      { "at": 0, "send": { "pump": 1 } }, { "at": 1 }, { "at": 90, "send": { "pump": 0 } }, { "at": 91 }, { "at": 145, "send": { "pump": 1 } }, { "at": 146 }, { "at": 240, "expect": { "pump": null } }, { "at": 247, "expect": { "pump": 0 } } ] },
+    { "name": "a pause after every stop", "limits": { "pump": { "minOffSec": 40 } }, "steps": [
+      { "at": 0, "send": { "pump": 1 } }, { "at": 5 }, { "at": 6, "send": { "pump": 0 } }, { "at": 7, "refused": { "pump": true } },
+      { "at": 45, "refused": { "pump": true } }, { "at": 48, "refused": { "pump": false } } ] },
+    { "name": "no pump when the tank is low, with a dead band", "limits": { "pump": { "interlocks": [ { "sensor": "level", "block": "below", "at": 15, "clear": 20 } ] } }, "steps": [
+      { "at": 0, "set": { "level": 50 }, "send": { "pump": 1 }, "expect": { "pump": null } },
+      { "at": 1, "set": { "level": 16 }, "expect": { "pump": null } },
+      { "at": 2, "set": { "level": 15 }, "expect": { "pump": 0 } },
+      { "at": 4, "set": { "level": 19 }, "refused": { "pump": true } },
+      { "at": 5, "set": { "level": 20 }, "refused": { "pump": false } } ] },
+    { "name": "between the two values with no history it blocks", "limits": { "pump": { "interlocks": [ { "sensor": "level", "block": "below", "at": 15, "clear": 20 } ] } }, "steps": [
+      { "at": 0, "set": { "level": 17 }, "refused": { "pump": true } } ] },
+    { "name": "a silent sensor blocks, and must be good for 30 seconds", "limits": { "pump": { "interlocks": [ { "sensor": "level", "block": "below", "at": 15, "clear": 20 } ] } }, "steps": [
+      { "at": 0, "set": { "level": 50 }, "send": { "pump": 1 }, "expect": { "pump": null } },
+      { "at": 1, "set": { "level": null } }, { "at": 59, "expect": { "pump": null } }, { "at": 62, "expect": { "pump": 0 } },
+      { "at": 70, "set": { "level": 50 }, "refused": { "pump": true } }, { "at": 95, "refused": { "pump": true } }, { "at": 101, "refused": { "pump": false } } ] },
+    { "name": "an impossible reading blocks at once", "sensors": { "level": { "maxAgeSec": 60, "min": 1, "max": 100 } }, "limits": { "pump": { "interlocks": [ { "sensor": "level", "block": "above", "at": 90, "clear": 80 } ] } }, "steps": [
+      { "at": 0, "set": { "level": 50 }, "send": { "pump": 1 }, "expect": { "pump": null } }, { "at": 1, "set": { "level": 0 }, "expect": { "pump": 0 } } ] },
+    { "name": "a leak detector blocks while it is on", "limits": { "pump": { "interlocks": [ { "sensor": "leak", "block": "on" } ] } }, "steps": [
+      { "at": 0, "set": { "leak": 0 }, "send": { "pump": 1 }, "expect": { "pump": null } }, { "at": 1, "set": { "leak": 1 }, "expect": { "pump": 0 } }, { "at": 5, "set": { "leak": 0 }, "refused": { "pump": false } } ] },
+    { "name": "a safe value that is not the lowest one", "limits": { "vent": { "safe": 100, "maxOnSec": 60 } }, "steps": [
+      { "at": 0, "send": { "vent": 0 }, "expect": { "vent": null } }, { "at": 1 }, { "at": 62, "expect": { "vent": 100 } } ] },
+    { "name": "a small command is still a command to run", "follow": false, "limits": { "vent": { "maxOnSec": 60 } }, "steps": [
+      { "at": 0, "send": { "vent": 0.5 } }, { "at": 1 }, { "at": 62, "expect": { "vent": 0 } } ] },
+    { "name": "emergency stop", "limits": { "vent": { "safe": 100 } }, "steps": [
+      { "at": 0, "send": { "pump": 1, "vent": 40 } }, { "at": 1, "stop": true, "expect": { "pump": 0, "vent": 100 }, "refused": { "pump": true, "vent": true } },
+      { "at": 9000, "stop": true, "expect": { "pump": 0, "vent": 100 } }, { "at": 9001, "refused": { "pump": false } } ] }
+  ]
+}

@@ -11,6 +11,10 @@ import { HttpError } from './security.js';
 import { registerAuth, loadSession, initSetup } from './auth.js';
 import { registerProjects } from './projects.js';
 import { registerTelemetry, startTelemetry } from './telemetry.js';
+import { registerPlants } from './plants.js';
+import { registerPhotos } from './photos.js';
+import { registerHistory, startHistory } from './history.js';
+import { registerAutomation, startAutomation } from './automation.js';
 import { registerMcp } from './mcp.js';
 import { registerOAuth } from './oauth.js';
 import { registerAi } from './ai.js';
@@ -38,6 +42,10 @@ function route(method, pattern, opts, handler) {
 registerAuth(route);
 registerProjects(route);
 registerTelemetry(route);
+registerPlants(route);
+registerPhotos(route);
+registerAutomation(route);
+registerHistory(route);
 registerMcp(route);
 registerOAuth(route);
 registerAi(route);
@@ -203,6 +211,8 @@ server.listen(cfg.port, cfg.host, () => {
   if (!cfg.secure) console.log('[enriched-gravity] loopback development mode (plain HTTP). Use HTTPS for anything reachable from a network.');
   initSetup();
   startTelemetry();
+  startAutomation();
+  startHistory();
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
