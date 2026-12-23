@@ -43,7 +43,7 @@ test('commands and controller messages are limited in number and size', async (t
 
 test('every kind of answer carries the browser protections SECURITY.md lists', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
-  const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
+  const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types eg-offline";
   const expected = {
     'content-security-policy': csp,
     'x-content-type-options': 'nosniff',

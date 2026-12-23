@@ -412,6 +412,9 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .btn.busy::after { content: ''; position: absolute; width: 15px; height: 15px; border-radius: 50%; border: 2px solid var(--text); border-right-color: transparent; animation: spin 0.7s linear infinite; }
 .btn.primary.busy::after { border-color: var(--on-accent); border-right-color: transparent; }
 .linkbar { margin-bottom: 14px; }
+.offline-bar { position: sticky; top: 0; z-index: 30; margin-bottom: 18px; align-items: center; background: linear-gradient(var(--warn-wash), var(--warn-wash)), var(--bg); }
+.kv.old dd, .offline .twin-label b { color: var(--faint); }
+.range:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* ---------- charts ---------- */
 .gauge path { fill: none; stroke-width: 7; stroke-linecap: round; stroke: var(--line-2); }

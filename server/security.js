@@ -209,7 +209,9 @@ const CSP = [
   "form-action 'self'",
   "frame-ancestors 'none'",
   "require-trusted-types-for 'script'",
-  "trusted-types 'none'", // the app writes no HTML at all, so no Trusted Types policy may be created
+  // The app writes no HTML at all. The one policy allowed starts the offline worker: it can only ever
+  // return /sw.js, and its name cannot be used twice (see public/js/offline.js).
+  'trusted-types eg-offline',
 ].join('; ');
 
 export function securityHeaders(res) {
