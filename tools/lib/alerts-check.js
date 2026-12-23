@@ -67,7 +67,7 @@ export async function alertChecks(fx, check, shots) {
         });
       } else {
         await check('alerts, phone: fits the screen', async () => {
-          await hub.call('POST', `/api/projects/${sim.id}/stop`);
+          await hub.call('POST', `/api/projects/${live.id}/stop`);
           for (let i = 0; i < 50 && !(await hub.call('GET', '/api/alerts')).open.some((a) => a.kind === 'stop'); i++) await wait(100);
           await page.eval(`location.hash = '#/alerts'`);
           await page.until(`document.querySelector('main').innerText.includes('The emergency stop is on') && document.querySelector('tbody tr')`);
