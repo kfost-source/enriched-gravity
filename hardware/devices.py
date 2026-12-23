@@ -15,8 +15,8 @@ import threading
 import time
 
 import eg_node
-from eg_check import check_driver, code_problems, load_fake, read_files
-from eg_devices import INTERFACE, DeviceError, Devices, check_declaration, check_devices, fingerprint, load, parse
+from eg_check import check_driver, code_problems, load_fake, local_modules, read_files
+from eg_devices import INTERFACE, DeviceError, Devices, check_declaration, check_devices, check_imports, clean, fingerprint, load, parse
 from eg_fake import FakeIO
 from eg_io import LinuxIO
 
@@ -105,7 +105,7 @@ def summary(items, io):
             out.append("  setting   %s = %s   (%s)" % (key, json.dumps(value, ensure_ascii=False), d["settings"][key].get("help", "no explanation given")))
         out.append("  access    %s" % (", ".join(d["uses"]) or "no hardware"))
         if d.get("imports"):
-            out.append("  WARNING   it also uses %s, so it can do more than talk to its device" % ", ".join(d["imports"]))
+            out.append("  WARNING   it also uses %s, so it can do more than talk to its device. Changes to that are not noticed" % ", ".join(d["imports"]))
     if io:
         out += ["", "Pins and buses: " + json.dumps(io)]
     return "\n".join(out)
@@ -117,7 +117,7 @@ def command_list(args):
             d = check_declaration(parse(read_files(folder_of(args.drivers, name), "driver.json")[0], name + "/driver.json"), name)
             print("%-14s %s" % (name, d["title"]))
         except DeviceError as e:
-            print("%-14s NOT USABLE: %s" % (name, e))
+            print("%-14s NOT USABLE: %s" % (clean(name), e))
     return 0
 
 
@@ -129,7 +129,7 @@ def command_test(args):
     for name in args.names or drivers_in(args.drivers):
         results = check_driver(folder_of(args.drivers, name), settings)
         problems = [r for r in results if r[1]]
-        print("%s: %s" % (name, "FAILED" if problems else "passed, on a fake device only"))
+        print("%s: %s" % (clean(name), "FAILED" if problems else "passed, on a fake device only"))
         for title, problem in results:
             print("  %s %s%s" % ("x" if problem else "-", title, "\n      " + problem if problem else ""))
         worst = worst or (1 if problems else 0)
@@ -138,16 +138,23 @@ def command_test(args):
 
 def command_approve(args):
     config_raw = read_file(args.config)
-    shown = {}
+    shown, fakes, is_local = {}, {}, local_modules(args.drivers)
 
     def declaration_of(name):
         if name not in shown:
             declared, source = read_files(folder_of(args.drivers, name), "driver.json", "driver.py")
             d = check_declaration(parse(declared, name + "/driver.json"), name)
-            problems = code_problems(source, d.get("imports", ()))
-            if problems:
-                raise DeviceError("%s/driver.py does things a driver has no need for: %s" % (name, "; ".join(problems)))
+            check_imports(d, is_local)
+            code = {"driver.py": source}
+            if os.path.exists(os.path.join(folder_of(args.drivers, name), "fake.py")):
+                code["fake.py"] = read_files(folder_of(args.drivers, name), "fake.py")[0]
+            for file, content in code.items():
+                problems = code_problems(content, d.get("imports", ()))
+                if problems:
+                    raise DeviceError("%s/%s does things a driver has no need for: %s" % (name, file, "; ".join(problems)))
             shown[name] = (d, fingerprint(declared, source))
+            if "fake.py" in code:
+                fakes[name] = fingerprint(code["fake.py"])
         return shown[name][0]
 
     config = parse(config_raw, args.config)
@@ -156,14 +163,20 @@ def command_approve(args):
     print("\nThese drivers will run with your user's rights on this computer. Read them first:")
     for name in sorted(shown):
         print("  " + os.path.join(folder_of(args.drivers, name), "driver.py"))
+    print("With --fake, the fake.py beside each of them runs too.")
     print("\nType yes to approve exactly this: ", end="", flush=True)
     if sys.stdin.readline().strip().lower() != "yes":
         print("Not approved. Nothing was changed.")
         return 1
     # Fingerprints of the bytes that were shown, not of what the files may hold by now.
-    record = {"interface": INTERFACE, "devices": fingerprint(config_raw), "drivers": {n: f for n, (_, f) in sorted(shown.items())}}
+    record = {"interface": INTERFACE, "devices": fingerprint(config_raw), "drivers": {n: f for n, (_, f) in sorted(shown.items())}, "fakes": fakes}
     path = approval_path(args.config)
-    with open(path + ".new", "w", encoding="utf-8", newline="\n") as fh:
+    try:
+        os.unlink(path + ".new")  # left by an approval that was cut off
+    except FileNotFoundError:
+        pass
+    # A new file, never one or a link that somebody put there meanwhile.
+    with open(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps(record, indent=2) + "\n")
     os.replace(path + ".new", path)
     print("Approved: " + path)
@@ -171,13 +184,20 @@ def command_approve(args):
 
 
 def command_run(args):
-    items, io = load(read_file(args.config), read_file(approval_path(args.config)),
-                     lambda name, file: read_files(folder_of(args.drivers, name), file)[0])
+    approved_raw = read_file(approval_path(args.config))
+    items, io = load(read_file(args.config), approved_raw,
+                     lambda name, file: read_files(folder_of(args.drivers, name), file)[0], local_modules(args.drivers))
     if args.fake:
-        hardware = FakeIO(real_time=True)
+        hardware, sources = FakeIO(real_time=True), {}
+        fakes = parse(approved_raw, "approved.json").get("fakes")
+        for item in items:  # all of them are checked before any of them runs
+            name = item["declaration"]["name"]
+            sources[name] = read_files(folder_of(args.drivers, name), "fake.py")[0]
+            if not isinstance(fakes, dict) or fakes.get(name) != fingerprint(sources[name]):
+                raise DeviceError("%s/fake.py is not approved, or has changed since: approve again" % name)
         for item in items:
             name = item["declaration"]["name"]
-            item["fake"] = load_fake(folder_of(args.drivers, name), name, item["declaration"].get("imports", ()))(hardware, dict(item["settings"]))
+            item["fake"] = load_fake(sources[name], name, item["declaration"].get("imports", ()))(hardware, dict(item["settings"]))
         print("[devices] FAKE devices: every reading is made up and nothing is switched", flush=True)
     else:
         try:

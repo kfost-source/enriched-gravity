@@ -263,9 +263,11 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.
   It ends runs that reach their longest time by itself, also without the hub.
 - **Device drivers are installed on the controller by hand**, never through the hub: there is no
-  request that sends code, settings or approvals to a controller. A driver runs only after you
-  approve its declaration, and a changed file ends the approval. An approved driver is not
-  confined, so read it first: see [hardware/DEVICES.md](hardware/DEVICES.md).
+  request that sends code, settings or approvals to a controller. `devices.py run` and the
+  MicroPython client run a driver only after you approve it, and a changed file ends the approval.
+  `devices.py test` runs a driver's code on a fake device without an approval. Changes to other
+  Python modules that a driver uses are not noticed; `approve` names them. No driver is
+  confined, so read it before you test or approve it: see [hardware/DEVICES.md](hardware/DEVICES.md).
 
 ## Before you go online
 

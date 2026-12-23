@@ -22,7 +22,8 @@ from eg_devices import DeviceError, Refused
 
 COMMAND_MAX_AGE_MS = 30000
 FAIL_SAFE_AFTER = 5       # failed syncs in a row
-RESTART_AFTER = 5         # failed attempts in a row to reach the safe state
+RETRY_MS = 1000           # pause between attempts to reach the safe state
+RESTART_AFTER_MS = 15000  # how long the safe state may stay out of reach before the board restarts
 WATCHDOG_MS = 8000        # a Pico W allows 8388 at most
 SOCKET_SECONDS = 5
 SYNC_MS = 20000           # longest a whole sync may take
@@ -196,6 +197,7 @@ class Output:
         self.rest = rules.get("restSec", max(60, rules.get("minOffSec", 0))) * 1000
         self.used = self.max_on or 0  # an earlier run may have used it all, so begin with the break
         self.on_since, self.off_since = None, now
+        self.safe_at = now    # when a limit last switched it off
         self.unsure = True  # it may still be on, although it should not be: at the start, or when switching off failed
 
     def overdue(self, now):
@@ -227,8 +229,12 @@ class Board:
         self.link, self.devices, self.clock_ms, self.feed, self.restart = link, devices, clock_ms, feed, restart
         self.outputs = {c: Output(rules, clock_ms()) for c, rules in devices.limits().items()}
         self.acks, self.faults = [], {}
-        self.failed_syncs = self.failed_safes = self.interventions = 0
+        self.failed_syncs = self.interventions = 0
         self.is_safe = False
+        self.tried = None         # when the last attempt to make safe ended
+        self.unsafe_since = None  # since when that has been failing
+        # When outputs were last made safe. A command that was given before that must not undo it.
+        self.safe_at = clock_ms()
         self.synced = 0
         self.known = 0          # interventions the hub knew of when it sent its last good reply
         self.simulation = False
@@ -237,12 +243,16 @@ class Board:
     def step(self):
         """Between any two things that may take a while: all is well, and is any time up?"""
         self.feed()
+        if not self.is_safe and self.tried is not None and self.clock_ms() - self.tried >= RETRY_MS:
+            self.make_safe("retried")  # an output may be on that should not be: do not wait for the next round
         failed = False
         for channel, output in self.outputs.items():
             if output.overdue(self.clock_ms()):
                 log("[limits] %s reached its longest run time" % channel)
                 self.interventions += 1
-                if not self.switch_off(channel, output):
+                switched = self.switch_off(channel, output)
+                output.safe_at = self.clock_ms()
+                if not switched:
                     failed = True  # and go on with the others
                     output.stop(self.clock_ms())
                     output.unsure = True
@@ -261,20 +271,23 @@ class Board:
 
     def make_safe(self, reason):
         self.interventions += 1
+        self.safe_at = self.clock_ms()
         self.acks = []
         self.is_safe = False
         try:
             self.devices.safe()
             for output in self.outputs.values():
                 output.stop(self.clock_ms())
-            self.is_safe, self.failed_safes = True, 0
+            self.is_safe, self.unsafe_since = True, None
         except Exception as e:
-            self.failed_safes += 1
+            if self.unsafe_since is None:
+                self.unsafe_since = self.clock_ms()
             log("[fail-safe] FAILED, will try again: %r" % e)
             for channel, output in self.outputs.items():
                 self.switch_off(channel, output)  # each by itself: some may still work
-            if self.failed_safes >= RESTART_AFTER:
+            if self.clock_ms() - self.unsafe_since >= RESTART_AFTER_MS:
                 self.restart()  # a fresh start may reach the hardware again
+        self.tried = self.safe_at = self.clock_ms()
         log("[fail-safe] " + reason)
 
     def read_all(self):
@@ -327,6 +340,8 @@ class Board:
                     # A slow reply grows old on its way, too.
                     if age + self.clock_ms() - self.synced > COMMAND_MAX_AGE_MS:
                         raise Refused("too old")
+                    if output is not None and self.synced - age < max(self.safe_at, output.safe_at):
+                        raise Refused("it was given before the output was made safe")
                 self.carry_out(channel, value)
             except Refused as e:
                 log("[board] refused command for %s: %s" % (channel, e))
@@ -472,6 +487,20 @@ def read_file(path):
         raise DeviceError("cannot read " + path)
 
 
+def local_modules(folder):
+    """For eg_devices.check_imports(): is this module a file beside the controller? Those in /lib are not."""
+    def is_local(module):
+        for name in (module, module + ".py", module + ".mpy"):
+            try:
+                os.stat(folder + name)
+                return True
+            except OSError:
+                pass
+        return False
+
+    return is_local
+
+
 def read_env(raw):
     out = {}
     for line in raw.decode().split("\n"):
@@ -528,7 +557,7 @@ def main(folder="", rounds=None):
     import machine
     try:
         items, io = eg_devices.load(read_file(folder + "devices.json"), read_file(folder + "approved.json"),
-                                    lambda name, file: read_file("%sdrivers/%s/%s" % (folder, name, file)))
+                                    lambda name, file: read_file("%sdrivers/%s/%s" % (folder, name, file)), local_modules(folder))
         hardware = BoardIO(**io)
         devices = eg_devices.Devices(items, hardware, buses=io)
     except Exception as e:

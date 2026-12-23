@@ -61,14 +61,14 @@ python3 hardware/devices.py run devices.json --env node.env          # real hub,
 
 `approve` shows what each device reads and controls, its safe state, its settings and limits, and
 anything its code may do besides talking to its device. It saves your answer in `approved.json`,
-as fingerprints (SHA-256) of `devices.json` and of each driver's two files. If any of them changes by one byte,
-the controller refuses to start until you approve again.
+as fingerprints (SHA-256) of `devices.json` and of each driver's `driver.json`, `driver.py` and `fake.py`. If one of the
+files it needs changes by one byte, the controller refuses to start until you approve again. (It needs `fake.py` only with `--fake`.)
 
 **Approval is a decision, not a cage.** An approved driver runs with the same rights as the
 controller program. The automatic check refuses drivers that import or call things a driver does
 not need, which catches mistakes and makes surprises visible, but it cannot stop code that is
 written to hide. Read `driver.py` before you approve it. Run the controller as a user with no other rights.
-`test` and `--fake` also run the driver's code and its `fake.py`, so read those first too.
+`test` runs `driver.py` and `fake.py` without asking for an approval, so read both before you test a driver from somebody else.
 
 ## Write a driver
 
@@ -104,7 +104,7 @@ Copy `hardware/drivers/template`, rename the folder, and edit its three files. T
 | `summary` | Optional: what it is for and what it needs, in a sentence or two. |
 | `uses` | The hardware access it needs: `gpio`, `pulses`, `i2c`, `onewire`. It gets nothing else. |
 | `shares_address` | Optional: `true` if several devices with this driver may use one I2C address, such as the inputs of one converter. Otherwise that is refused. |
-| `imports` | Optional: Python modules it needs besides `math`, `struct` and `binascii`. The owner is warned about each one, because it means the driver can do more than talk to its device. |
+| `imports` | Optional: Python modules it needs besides `math`, `struct` and `binascii`. The owner is warned about each one, because it means the driver can do more than talk to its device, and changes to that module are not noticed. A driver cannot import files from the `hardware` folder or the drivers' folder: put everything in `driver.py`. |
 | `points` | What it reads (`"kind": "sensor"`) and controls (`"kind": "actuator"`). `type` is `number` (then `min` and `max` are required) or `boolean`. `label` and `unit` are optional. |
 | `safe` | Required for each actuator: the value that is safe, or `{"setting": "name"}` when the owner chooses it. |
 | `settings` | `type` is `integer`, `number`, `boolean` or `text`. Numbers take `min` and `max`; a text can list its `choices`. A setting without a `default` must be filled in. |

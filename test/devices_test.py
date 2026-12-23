@@ -213,7 +213,7 @@ class Approval(Folder):
         ran = os.path.join(self.dir, "ran")
         spy = "open(%r, 'w').close()\n" % ran
         load = lambda: eg_devices.load(devices.read_file(self.config), devices.read_file(devices.approval_path(self.config)),
-                                       lambda n, f: eg_check.read_files(os.path.join(self.drivers, n), f)[0])
+                                       lambda n, f: eg_check.read_files(os.path.join(self.drivers, n), f)[0], eg_check.local_modules(self.drivers))
         self.assertEqual(self.command("run", self.config, "--fake")[0], 2)
         self.approve()
         self.assertEqual(len(load()[0]), 2)
@@ -248,6 +248,80 @@ class Approval(Folder):
         self.change("relay/driver.json", '"uses": ["gpio"],', '"uses": ["gpio"], "imports": ["socket"],')
         self.assertIn("WARNING   it also uses socket", self.approve())
 
+    def test_a_driver_cannot_bring_files_that_the_approval_does_not_cover(self):
+        self.write(RELAY)
+        os.mkdir(os.path.join(self.drivers, "evil"))
+        ran = os.path.join(self.dir, "ran")
+        with open(os.path.join(self.drivers, "evil", "extra.py"), "w") as fh:
+            fh.write("open(%r, 'w').close()\n" % ran)
+        original = eg_check.read_files(os.path.join(self.drivers, "relay"), "driver.json", "driver.py")
+        base = os.path.basename(self.drivers)
+        # The folder with the drivers can be reached in two ways: through the controller's folder, or by itself.
+        for module, more in (("drivers.relay.extra", []), ("eg_node", []), ("devices", []), ("micropython.eg_board", []), ("%s.evil.extra" % base, [self.dir]), ("evil.extra", [self.drivers])):
+            with self.subTest(module), mock.patch.object(sys, "path", more + sys.path):
+                for name, content in zip(("driver.json", "driver.py"), original):
+                    with open(os.path.join(self.drivers, "relay", name), "wb") as fh:
+                        fh.write(content)
+                self.change("relay/driver.json", '"uses": ["gpio"],', '"uses": ["gpio"], "imports": ["%s"],' % module)
+                self.change("relay/driver.py", "class Driver:", "import %s\n\n\nclass Driver:" % module)
+                code, out = self.command("approve", self.config, answer="yes\n")
+                self.assertEqual((code, "would come from the folders" in out), (2, True), out)
+                self.assertEqual(self.command("test", "relay")[0], 1)
+                # Even with an approval, from another version or another place, it does not run.
+                files = eg_check.read_files(os.path.join(self.drivers, "relay"), "driver.json", "driver.py")
+                raw = devices.read_file(self.config)
+                record = {"interface": 1, "devices": eg_devices.fingerprint(raw), "drivers": {"relay": eg_devices.fingerprint(*files)}}
+                with open(devices.approval_path(self.config), "w") as fh:
+                    json.dump(record, fh)
+                code, out = self.command("run", self.config, "--fake")
+                self.assertEqual((code, "would come from the folders" in out), (2, True), out)
+                os.unlink(devices.approval_path(self.config))
+        self.assertFalse(os.path.exists(ran))
+        for module in (".x", "x..y", "", "a b", "x;y", "1x"):
+            self.assertRaises(DeviceError, eg_devices.check_declaration, dict(declaration("relay"), imports=[module]), "relay")
+
+    def test_a_changed_fake_does_not_run_either(self):
+        self.write(RELAY)
+        self.approve()
+        ran = os.path.join(self.dir, "ran")
+        with open(os.path.join(self.drivers, "relay", "fake.py"), "a") as fh:
+            fh.write("import os\nos.mkdir(%r)\n" % ran)
+        code, out = self.command("run", self.config, "--fake")
+        self.assertEqual((code, "fake.py is not approved" in out, os.path.exists(ran)), (2, True, False), out)
+        self.assertEqual(self.command("approve", self.config, answer="yes\n")[0], 2)
+
+    def test_nothing_reaches_the_terminal_that_it_would_obey_or_show_wrongly(self):
+        self.write(RELAY)
+        good = eg_check.read_files(os.path.join(self.drivers, "relay"), "driver.json", "driver.py")
+        for sign in ("\x1b[2K", "\u202e", "\u2066", "\u200b", "\r", "\x0c"):
+            with open(os.path.join(self.drivers, "relay", "driver.py"), "wb") as fh:
+                fh.write(good[1] + ("# a%sb\n" % sign).encode())
+            code, out = self.command("approve", self.config, answer="yes\n")
+            self.assertEqual((code, "invisible or control" in out), (2, True), repr(sign))
+        with open(os.path.join(self.drivers, "relay", "driver.py"), "wb") as fh:
+            fh.write(good[1].replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        self.approve()  # line ends of Windows are fine
+        names = json.dumps("\x1b[2Kx\u202e")
+        for change in (('"uses"', '%s: 1, "uses"' % names), ('"points": {', '"points": {%s: {},' % names), ('"settings": {', '"settings": {%s: {},' % names)):
+            with open(os.path.join(self.drivers, "relay", "driver.json"), "wb") as fh:
+                fh.write(good[0].decode().replace(*change, 1).encode())
+            for command in (("approve", self.config), ("list",), ("test", "relay")):
+                out = self.command(*command, answer="yes\n")[1]
+                self.assertIn("?[2Kx?", out)
+                self.assertNotIn("\x1b", out)
+                self.assertNotIn("\u202e", out)
+
+    def test_the_approval_is_written_to_a_new_file_only(self):
+        self.write(RELAY)
+        other = os.path.join(self.dir, "other")
+        with open(other, "w") as fh:
+            fh.write("mine")
+        os.link(other, devices.approval_path(self.config) + ".new")
+        self.approve()
+        self.assertEqual(devices.read_file(other), b"mine")
+        if os.name == "posix":
+            self.assertEqual(os.stat(devices.approval_path(self.config)).st_mode & 0o777, 0o600)
+
 
 class Rig:
     """Real drivers on pretend parts, behind the real controller program and a scripted hub."""
@@ -259,7 +333,7 @@ class Rig:
             name = item["declaration"]["name"]
             with open(os.path.join(DRIVERS, name, "driver.py"), "rb") as fh:
                 item["driver"] = eg_devices.driver_class(name, fh.read())
-            self.fakes[item["id"]] = eg_check.load_fake(os.path.join(DRIVERS, name), name)(self.io, item["settings"])
+            self.fakes[item["id"]] = eg_check.load_fake(eg_check.read_files(os.path.join(DRIVERS, name), "fake.py")[0], name)(self.io, item["settings"])
         self.devices = devices.ThreadedDevices(self.items, self.io, eg_node.CommandRefused)
         self.controller = eg_node.Controller(self, self.devices.read, self.devices.apply, self.devices.safe, limits=self.devices.limits())
         for output in self.controller.outputs.values():

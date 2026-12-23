@@ -260,13 +260,72 @@ class Loop(unittest.TestCase):
     def test_it_restarts_when_the_safe_state_cannot_be_reached(self):
         rig = BoardRig(RELAY)
         rig.io.broken = True
-        for _ in range(6):
+        for seconds in range(20):
+            rig.now += 1_000
             rig.cycle(("pump_on", 1))
-        self.assertGreaterEqual(rig.restarts, 1)
+            self.assertEqual(rig.restarts > 0, seconds > 14, seconds)
         rig.io.broken = False
         rig.cycle()
         self.assertTrue(rig.controller.is_safe)
 
+    def test_a_failed_switch_off_is_tried_again_within_a_second_or_so(self):
+        rig = BoardRig(RELAY)
+        rig.cycle(("pump_on", 1))
+        rig.now += 59_000
+        rig.io.broken = True
+        off_at = None
+        for _ in range(16):  # the board waits, or is in the middle of a slow sync
+            rig.now += 250
+            rig.io.broken = rig.now < 122_000
+            rig.quiet(rig.controller.step)
+            if not rig.io.levels[17] and off_at is None:
+                off_at = rig.now
+        self.assertLessEqual(off_at, 123_000)
+        self.assertTrue(rig.controller.is_safe)
+
+    def test_a_repeated_command_cannot_undo_a_safe_state(self):
+        rig = BoardRig(RELAY, FAN, PH)
+        issued = [rig.now]
+        rig.sync = lambda values, acks=(): {"serverTime": rig.now, "commands": [{"id": "x", "channel": "fan_on", "value": 0, "issued": issued[0]}]}
+        rig.cycle()
+        self.assertFalse(rig.io.levels[18], "the fan is switched off")
+        parts = dict(rig.io.parts)
+        rig.io.parts.clear()
+        rig.now += 1_000
+        rig.cycle()
+        self.assertTrue(rig.io.levels[18], "a sensor failed, so it is safe: on")
+        rig.io.parts.update(parts)
+        for _ in range(4):
+            rig.now += 1_000
+            rig.cycle()
+            self.assertTrue(rig.io.levels[18], "the hub repeats the command, because it never got an answer")
+        self.assertIn("given before", rig.log)
+        issued[0] = rig.now
+        rig.cycle()
+        self.assertFalse(rig.io.levels[18], "a new one counts")
+
+    def test_commands_from_before_the_start_are_refused(self):
+        rig = BoardRig(RELAY)
+        rig.quiet(lambda: rig.controller.make_safe("starting"))
+        rig.sync = lambda values, acks=(): {"serverTime": rig.now, "commands": [{"id": "x", "channel": "pump_on", "value": 1, "issued": 59_999}]}
+        for _ in range(3):
+            rig.cycle()
+            self.assertFalse(rig.io.levels[17])
+            rig.now += 1_000
+
+    def test_after_a_limit_only_that_output_ignores_older_commands(self):
+        rig = BoardRig(RELAY, FAN)
+        rig.cycle(("pump_on", 1))
+        rig.now += 60_000
+        rig.quiet(rig.controller.step)
+        self.assertFalse(rig.io.levels[17])
+        rig.cycle()  # now the hub knows
+        rig.controller.outputs["pump_on"].used = 0  # not the run time, but the age is tested
+        rig.now += 1_000
+        old = [{"id": c, "channel": c, "value": v, "issued": rig.now - 5_000} for c, v in (("pump_on", 1), ("fan_on", 0))]
+        rig.sync = lambda values, acks=(): {"serverTime": rig.now, "commands": old}
+        rig.cycle()
+        self.assertEqual((rig.io.levels[17], rig.io.levels[18]), (False, False))
 
     def test_an_on_from_before_a_safe_state_is_held_back(self):
         for when in ("in the pause", "during the sync"):
@@ -308,7 +367,7 @@ class Loop(unittest.TestCase):
             with mock.patch.object(rig.devices, "apply", wraps=rig.devices.apply) as applied:
                 rig.cycle(("pump_on", 0))
             applied.assert_called_once_with("pump_on", 0)
-            self.assertEqual(rig.controller.acks, ["c0"])
+            self.assertEqual(len(rig.controller.acks), 1)
 
     def test_a_failed_on_gets_its_own_off(self):
         rig = BoardRig(RELAY)
@@ -607,6 +666,16 @@ class OnTheBoard(unittest.TestCase):
         log, seen = self.run_main(folder)
         self.assertIn("approve again", log)
         self.assertEqual((self.machine.log, seen), ([], []))
+
+    def test_a_driver_cannot_import_a_file_beside_the_controller(self):
+        folder = self.folder()
+        for name in ("struct.py", "math.mpy", "binascii"):
+            with open(folder + name, "w"):
+                pass
+            log, seen = self.run_main(folder)
+            self.assertIn("would come from the folders", log)
+            self.assertEqual((self.machine.log, seen), ([], []))
+            os.unlink(folder + name)
 
     def test_without_wifi_it_asks_again_and_sends_nothing(self):
         self.wlan.isconnected = lambda: False

@@ -2,14 +2,14 @@
 """The compatibility test for drivers (see DEVICES.md), and the check of a driver's code that
 runs before an approval. Everything here uses pretend hardware."""
 import ast
+import importlib.util
 import math
 import os
 import threading
 
-from eg_devices import DeviceError, Devices, check_declaration, driver_class, fill_settings, parse, same
+from eg_devices import ALWAYS_ALLOWED, DeviceError, Devices, check_declaration, check_imports, clean, driver_class, fill_settings, hidden, parse, same
 from eg_fake import FakeIO
 
-ALWAYS_ALLOWED = ("math", "struct", "binascii")
 FORBIDDEN = {"open", "exec", "eval", "compile", "input", "globals", "locals", "vars", "getattr", "setattr", "delattr", "breakpoint"}
 SPECIAL = {"__init__", "__getitem__", "__setitem__"}
 LONGEST_MS = 5000
@@ -19,10 +19,13 @@ def code_problems(source, imports=()):
     """What this code does that a driver has no need for. It catches mistakes and makes surprises
     visible. It is no protection against code that is written to hide something."""
     try:
-        tree = ast.parse(source.decode())
+        code = source.decode()
+        tree = ast.parse(code)
     except (SyntaxError, ValueError) as e:
         return ["it is not proper Python: %s" % e]
-    out = []
+    # What you read must be what runs: no terminal codes, and nothing that is shown in another order.
+    out = ["line %d: has an invisible or control character" % n for n, line in enumerate(code.replace("\r\n", "\n").split("\n"), 1)
+           if any(hidden(c) and c != "\t" for c in line)]
     for node in ast.walk(tree):
         modules = []
         if isinstance(node, ast.Import):
@@ -40,6 +43,24 @@ def code_problems(source, imports=()):
     return out
 
 
+def local_modules(drivers):
+    """For check_imports(): would Python find this module in the controller's folder or the drivers' folder?"""
+    folders = [os.path.normcase(os.path.realpath(f)) for f in (os.path.dirname(os.path.abspath(__file__)), drivers)]
+
+    def is_local(module):
+        try:
+            spec = importlib.util.find_spec(module)
+        except (ImportError, ValueError):
+            return True  # unclear, so no
+        if spec is None:
+            return False  # not on this computer: perhaps it is meant for a board
+        places = list(spec.submodule_search_locations or []) + ([spec.origin] if spec.has_location else [])
+        places = [os.path.normcase(os.path.realpath(p)) for p in places]
+        return any(p == f or p.startswith(f.rstrip(os.sep) + os.sep) for p in places for f in folders)
+
+    return is_local
+
+
 def read_files(folder, *names):
     out = []
     for name in names:
@@ -51,14 +72,13 @@ def read_files(folder, *names):
     return out
 
 
-def load_fake(folder, name, imports=()):
-    source = read_files(folder, "fake.py")[0]
+def load_fake(source, name, imports=()):
     problems = code_problems(source, imports)
     if problems:
         raise DeviceError("%s/fake.py: %s" % (name, "; ".join(problems)))
     space = {"__name__": "fake_" + name}
     try:
-        exec(compile(source, os.path.join(folder, "fake.py"), "exec"), space)
+        exec(compile(source, name + "/fake.py", "exec"), space)
         return space["Fake"]
     except Exception as e:
         raise DeviceError("%s/fake.py does not load: %r" % (name, e))
@@ -141,7 +161,7 @@ def check_driver(folder, settings=None):
             results.append((title, None))
             return True
         except Exception as e:
-            results.append((title, str(e) if isinstance(e, (AssertionError, DeviceError)) else "%s: %s" % (type(e).__name__, e)))
+            results.append((title, clean(e if isinstance(e, (AssertionError, DeviceError)) else "%s: %s" % (type(e).__name__, e))))
             return False
 
     kit = {}
@@ -151,14 +171,15 @@ def check_driver(folder, settings=None):
         d = kit["d"] = check_declaration(parse(raw, "driver.json"), name)
         kit["settings"] = fill_settings(d, d["example"] if settings is None else settings, "settings")
 
-    def clean():
+    def declares():
+        check_imports(kit["d"], local_modules(os.path.dirname(folder)))
         problems = code_problems(kit["source"], kit["d"].get("imports", ()))
         if problems:
             raise AssertionError("; ".join(problems))
 
     def loads():
         kit["driver"] = driver_class(name, kit["source"])
-        kit["fake"] = load_fake(folder, name, kit["d"].get("imports", ()))
+        kit["fake"] = load_fake(read_files(folder, "fake.py")[0], name, kit["d"].get("imports", ()))
         needs = set()
         for p in kit["d"]["points"].values():
             needs |= {"read"} if p["kind"] == "sensor" else {"write", "state", "safe"}
@@ -168,7 +189,7 @@ def check_driver(folder, settings=None):
         kit["bench"] = lambda prepare=None: Bench(kit["d"], kit["driver"], kit["fake"], kit["settings"], prepare)
         kit["bench"]()
 
-    for title, function in (("the declaration is valid", declared), ("the code uses only what it declares", clean), ("driver.py and fake.py load", loads)):
+    for title, function in (("the declaration is valid", declared), ("the code uses only what it declares", declares), ("driver.py and fake.py load", loads)):
         if not check(title, function):
             return results
     bench, d = kit["bench"], kit["d"]

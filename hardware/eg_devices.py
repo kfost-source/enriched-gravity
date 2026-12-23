@@ -12,10 +12,26 @@ INTERFACE = 1
 ACCESS = ("gpio", "pulses", "i2c", "onewire")
 LETTERS = "abcdefghijklmnopqrstuvwxyz"
 MAX_SEC = 86400
+ALWAYS_ALLOWED = ("math", "struct", "binascii")  # modules every driver may import
+
+
+def hidden(c):
+    """Control characters, and invisible ones that can make a text look like another."""
+    n = ord(c)
+    return n < 32 or 0x7F <= n < 0xA0 or n in (0xAD, 0x61C, 0x180E, 0xFEFF) or 0x200B <= n <= 0x200F or 0x2028 <= n <= 0x202E \
+        or 0x2060 <= n <= 0x206F or 0xD800 <= n < 0xE000 or 0xFFF9 <= n <= 0xFFFB or 0xE0000 <= n < 0xE1000
+
+
+def clean(message):
+    """Safe to print: names from a file could hold codes that a terminal obeys."""
+    return "".join("?" if hidden(c) else c for c in str(message))
 
 
 class DeviceError(Exception):
     """A device, a declaration or an approval is not in order."""
+
+    def __init__(self, message):
+        super().__init__(clean(message))
 
 
 class Refused(Exception):
@@ -44,12 +60,6 @@ def fields(value, where, required=(), optional=()):
         if key not in value:
             raise DeviceError("%s: \"%s\" is missing" % (where, key))
     return value
-
-
-def hidden(c):
-    """Control characters, and invisible ones that can make a text look like another."""
-    n = ord(c)
-    return n < 32 or 0x7F <= n < 0xA0 or n in (0xAD, 0x61C, 0xFEFF) or 0x200B <= n <= 0x200F or 0x2028 <= n <= 0x202E or 0x2060 <= n <= 0x206F
 
 
 def text(value, where, longest=200):
@@ -102,7 +112,8 @@ def check_declaration(d, folder):
         if not isinstance(d.get(key, []), list) or not all(isinstance(x, str) for x in d.get(key, [])):
             raise DeviceError("%s.%s must be a list of names" % (folder, key))
     for name in d.get("imports", []):
-        text(name, folder + ".imports", 60)
+        if len(name) > 60 or not all(part and part[0] not in "0123456789" and all(c in LETTERS + LETTERS.upper() + "0123456789_" for c in part) for part in name.split(".")):
+            raise DeviceError("%s.imports: \"%s\" is not the name of a module" % (folder, name))
     for name in d["uses"]:
         if name not in ACCESS:
             raise DeviceError("%s.uses: unknown access \"%s\"" % (folder, name))
@@ -264,9 +275,17 @@ def parse(raw, where):
         raise DeviceError("%s is not proper JSON" % where)
 
 
-def load(config_raw, approved_raw, read_file):
-    """Everything needed to run, or a DeviceError. `read_file(driver, name)` returns bytes.
-    Each file is read once, so what is checked is what runs."""
+def check_imports(d, is_local):
+    """No driver may import a file from beside it: the owner would not be shown that file, and could
+    not notice a change. `is_local(module)` tells whether an import would find one there."""
+    for module in list(ALWAYS_ALLOWED) + d.get("imports", []):
+        if is_local(module.split(".")[0]):
+            raise DeviceError("%s: the module \"%s\" would come from the folders of the controller or its drivers, where a change is not noticed" % (d["name"], module))
+
+
+def load(config_raw, approved_raw, read_file, is_local):
+    """Everything needed to run, or a DeviceError. `read_file(driver, name)` returns bytes, and
+    `is_local` is explained above. Each file is read once, so what is checked is what runs."""
     approved = parse(approved_raw, "approved.json")
     if not isinstance(approved, dict) or not isinstance(approved.get("drivers"), dict) or approved.get("interface") != INTERFACE:
         raise DeviceError("approved.json is damaged: approve again")
@@ -280,6 +299,7 @@ def load(config_raw, approved_raw, read_file):
             if approved["drivers"].get(name) != fingerprint(declared, source):
                 raise DeviceError("the driver \"%s\" is not approved, or has changed since: approve again" % name)
             code[name] = (check_declaration(parse(declared, name + "/driver.json"), name), source)
+            check_imports(code[name][0], is_local)
         return code[name][0]
 
     config = parse(config_raw, "devices.json")
