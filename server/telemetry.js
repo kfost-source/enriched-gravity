@@ -85,18 +85,14 @@ const readingsBetween = db.prepare('SELECT ts, value FROM samples WHERE project 
  * average, so `means` then has one [time, average, number of readings] for each stretch.
  */
 async function readings(project, channel, from, to, most) {
-  const mine = fromCurrentSource(project), read = (a, b) => readingsBetween.all(project.id, channel, a, b).filter((r) => mine(r.ts));
-  // A month is a quarter of a million readings. They are fetched in short turns, so that a command never waits for a
-  // chart. The newest come first, before any pause: the source may be switched meanwhile, and its readings are not these.
-  let at = Math.max(from, Math.min(to, now()) - SLICE);
-  const parts = [read(at, to)];
-  while (at > from) {
+  const mine = fromCurrentSource(project), rows = [], end = Math.min(to, now()); // before the first pause: the source may be switched meanwhile
+  // A month is a quarter of a million readings. They are fetched in short turns, so that a command never waits for a chart.
+  for (let at = from; ; at += SLICE) {
+    const last = at + SLICE > end;
+    for (const r of readingsBetween.all(project.id, channel, at, last ? to : at + SLICE - 1)) if (mine(r.ts)) rows.push(r);
+    if (last) break;
     await new Promise((r) => setImmediate(r));
-    const next = Math.max(from, at - SLICE);
-    parts.push(read(next, at - 1));
-    at = next;
   }
-  const rows = parts.reverse().flat();
   if (rows.length <= most) return { points: rows.map((r) => [r.ts, r.value]) };
   const first = rows[0].ts, width = (rows.at(-1).ts - first + 1) / (most / 2 - 1);
   const keep = new Set([0, rows.length - 1]), means = [];
