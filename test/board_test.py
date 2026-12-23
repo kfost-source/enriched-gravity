@@ -150,6 +150,7 @@ class BoardRig(Rig):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             result = function()
+            eg_board.show(-1)
         self.log = out.getvalue()
         return result
 
@@ -264,6 +265,82 @@ class Loop(unittest.TestCase):
         rig.io.broken = False
         rig.cycle()
         self.assertTrue(rig.controller.is_safe)
+
+
+    def test_off_is_always_accepted(self):
+        def old(rig):
+            rig.sync = lambda values, acks: {"serverTime": 90_000, "commands": [{"id": "c", "channel": "pump_on", "value": 0, "issued": 0}]}
+
+        def broken_sensor(rig):
+            rig.io.parts.clear()
+
+        def broken_safe(rig):
+            rig.devices.safe = mock.Mock(side_effect=OSError("no"))
+            rig.controller.is_safe = False
+
+        for problem in (old, broken_sensor, broken_safe):
+            with self.subTest(problem.__name__):
+                rig = BoardRig(RELAY, PH)
+                rig.cycle(("pump_on", 1))
+                problem(rig)
+                with mock.patch.object(rig.devices, "apply", wraps=rig.devices.apply) as applied:
+                    rig.cycle(("pump_on", 0))
+                self.assertEqual(applied.call_args, mock.call("pump_on", 0))
+                self.assertEqual(len(rig.controller.acks), 1, rig.log)
+                self.assertFalse(rig.io.levels[17])
+
+    def test_a_slow_answer_makes_a_command_older(self):
+        rig = BoardRig(RELAY)
+        for slow, runs in ((25_000, False), (5_000, True)):
+            def sync(values, acks, slow=slow):
+                rig.now += slow
+                return {"serverTime": 10_000, "commands": [{"id": "c", "channel": "pump_on", "value": 1, "issued": 0}]}
+            rig.sync = sync
+            rig.cycle()
+            self.assertIs(rig.io.levels[17], runs)
+
+    def test_without_fail_safe_each_output_is_switched_by_itself(self):
+        rig = BoardRig(RELAY, FAN)
+        rig.cycle(("pump_on", 1), ("fan_on", 0))
+        rig.devices.safe = mock.Mock(side_effect=OSError("no"))
+        rig.quiet(lambda: rig.controller.make_safe("test"))
+        self.assertEqual((rig.io.levels[17], rig.io.levels[18]), (False, True))
+        self.assertFalse(rig.controller.is_safe)
+        rig.cycle()
+        self.assertEqual(rig.devices.safe.call_count, 2, "it keeps trying")
+
+    def test_an_output_that_does_not_switch_off_does_not_delay_the_others(self):
+        second = dict(RELAY, id="second", settings=dict(RELAY["settings"], pin=19), channels={"on": "second_on"})
+        for bad, good in ((0, 19), (1, 17)):
+            rig = BoardRig(RELAY, second)
+            rig.cycle(("pump_on", 1), ("second_on", 1))
+            rig.devices.devices[bad].handle.write = mock.Mock(side_effect=OSError("stuck"))
+            order = []
+            rig.devices.safe = lambda: order.append(rig.io.levels[good])
+            rig.now += 60_000
+            rig.quiet(rig.controller.step)
+            self.assertEqual(order, [False], "already off before anything else is tried")
+
+    def test_the_first_broken_sensor_makes_safe_before_the_next_is_read(self):
+        rig = BoardRig(RELAY, FAN, PH)
+        rig.cycle(("pump_on", 1))
+        seen = []
+
+        def broken():
+            raise OSError("gone")
+
+        rig.devices.read = lambda: {"a": broken, "b": lambda: seen.append(rig.io.levels[17]) or 1, "c": broken}
+        before = rig.controller.interventions
+        rig.cycle()
+        self.assertEqual((seen, rig.controller.interventions - before), ([False], 1))
+
+    def test_messages_wait_and_are_limited(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            for n in range(100):
+                eg_board.log(n)
+            self.assertEqual(out.getvalue(), "")
+            eg_board.show(-1)
+        self.assertEqual(out.getvalue().split(), [str(n) for n in range(60, 100)])
 
 
 class Pins:

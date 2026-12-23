@@ -49,6 +49,9 @@ your devices nor the watchdog, so there is time to copy. Copy `approved.json` ba
   press Ctrl+C. During a restart, pins float for a moment: fit a resistor that keeps the load off.
 - **Run times can overrun.** `maxOnSec` is checked between steps, so an output can run some seconds
   longer, at most about as long as the watchdog waits.
+- **A hanging part stops everything on that board**, also switching off another output, until the watchdog restarts it.
+- **Messages appear a little later**, because the board prints only when nothing waits to be switched off. If there
+  are very many, the oldest are left out.
 - **The date comes from the internet** (NTP, which is not protected) because checking a certificate needs it. Someone
   who can fake it could make an expired certificate look valid. They still could not command the board, because
   every reply is also signed with the node key.

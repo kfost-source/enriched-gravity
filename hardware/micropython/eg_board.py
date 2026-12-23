@@ -34,11 +34,24 @@ class LinkError(Exception):
     pass
 
 
+LINES = []  # what is still to be printed
+
+
 def log(message):
-    try:
-        print(message)
-    except Exception:
-        pass
+    """Only remember it: printing can block while a computer is connected that does not read."""
+    if len(LINES) >= 40:
+        LINES.pop(0)
+    LINES.append(message)
+
+
+def show(lines=1):
+    """Print some of it, at a moment when nothing waits to be switched off."""
+    while LINES and lines:
+        lines -= 1
+        try:
+            print(LINES.pop(0))
+        except Exception:
+            pass
 
 
 # --------------------------------------------------------------------------- #
@@ -213,18 +226,31 @@ class Board:
         self.acks, self.faults = [], {}
         self.failed_syncs = self.failed_safes = self.interventions = 0
         self.is_safe = False
+        self.synced = 0
         devices.between = feed  # each device gets its own time before the watchdog bites
 
     def step(self):
         """Between any two things that may take a while: all is well, and is any time up?"""
         self.feed()
-        now = self.clock_ms()
+        failed = False
         for channel, output in self.outputs.items():
-            if output.overdue(now):
+            if output.overdue(self.clock_ms()):
                 log("[limits] %s reached its longest run time" % channel)
-                self.make_safe("a run time was used up")
-                output.stop(now)  # even if switching it off failed
-                return
+                self.interventions += 1
+                failed = not self.switch_off(channel, output) or failed  # and go on with the others
+                output.stop(self.clock_ms())  # even if that failed: it may not go on
+        if failed:
+            self.make_safe("an output did not switch off")
+
+    def switch_off(self, channel, output):
+        self.feed()
+        try:
+            self.devices.apply(channel, output.safe)
+        except Exception as e:
+            log("[limits] could not switch %s off: %r" % (channel, e))
+            return False
+        output.stop(self.clock_ms())
+        return True
 
     def make_safe(self, reason):
         self.interventions += 1
@@ -238,6 +264,8 @@ class Board:
         except Exception as e:
             self.failed_safes += 1
             log("[fail-safe] FAILED, will try again: %r" % e)
+            for channel, output in self.outputs.items():
+                self.switch_off(channel, output)  # each by itself: some may still work
             if self.failed_safes >= RESTART_AFTER:
                 self.restart()  # a fresh start may reach the hardware again
         log("[fail-safe] " + reason)
@@ -249,7 +277,10 @@ class Board:
             try:
                 values[channel] = read()
             except Exception as e:
+                first = channel not in self.faults and not any(c not in self.faults for c in faults)
                 faults[channel] = repr(e)
+                if first:
+                    self.make_safe("a sensor failed")  # now: reading the others can take a while
         self.step()
         return values, faults
 
@@ -262,9 +293,7 @@ class Board:
         self.faults = faults
         for channel in new:
             log("[board] sensor fault: %s: %s" % (channel, faults[channel]))
-        if new:
-            self.make_safe("a sensor failed")
-        before = self.interventions
+        before, self.synced = self.interventions, self.clock_ms()
         try:
             reply = self.link.sync(values, list(self.acks))
             commands = [(c["id"], c["channel"], c["value"], reply["serverTime"] - c["issued"]) for c in reply["commands"]]
@@ -275,15 +304,16 @@ class Board:
                 self.make_safe("the hub is unreachable")
             return False
         self.failed_syncs, self.acks = 0, []
-        if new or self.interventions != before or not self.is_safe:
-            return False  # these commands were sent before the hub could know of that
         for number, channel, value, age in commands:
             self.step()
-            if self.interventions != before:
-                return False
+            output = self.outputs.get(channel)
             try:
-                if age > COMMAND_MAX_AGE_MS:
-                    raise Refused("too old")
+                if output is None or value != output.safe:  # nothing may hold up an "off"
+                    if new or self.interventions != before or not self.is_safe:
+                        raise Refused("it was sent before the hub could know that outputs were made safe")
+                    # A slow reply grows old on its way, too.
+                    if age + self.clock_ms() - self.synced > COMMAND_MAX_AGE_MS:
+                        raise Refused("too old")
                 self.carry_out(channel, value)
             except Refused as e:
                 log("[board] refused command for %s: %s" % (channel, e))
@@ -293,7 +323,7 @@ class Board:
                 self.make_safe("a command failed")
                 return False
             self.acks.append(number)
-        return not faults
+        return not faults and self.interventions == before
 
     def carry_out(self, channel, value):
         output = self.outputs.get(channel)
@@ -489,6 +519,7 @@ def main(folder="", rounds=None):
     except Exception as e:
         # No driver has run, so no pin has been touched since the board started.
         log("[board] not started: %s" % e)
+        show(-1)
         return
     # From here on, anything that hangs restarts the board. It cannot be switched off again.
     board = Board(None, devices, hardware.clock_ms, machine.WDT(timeout=WATCHDOG_MS).feed, machine.reset)
@@ -508,9 +539,11 @@ def main(folder="", rounds=None):
                 board.make_safe("retried")
             for _ in range(8):
                 board.step()
+                show(5)
                 time.sleep(0.25)
     except BaseException as e:  # also Ctrl+C in a terminal
         log("[board] stopped: %r" % e)
         raise
     finally:
         board.make_safe("stopping")
+        show(-1)

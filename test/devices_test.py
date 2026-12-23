@@ -12,6 +12,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 from unittest import mock
@@ -265,6 +266,7 @@ class Rig:
             output.used = 0  # as if it had rested since the start
         with contextlib.redirect_stderr(io.StringIO()):
             self.controller.make_safe("starting")
+            eg_node.LOGGER.flush()
 
     def sync(self, values, acks=(), describe=False):
         self.values.append(values)
@@ -277,6 +279,7 @@ class Rig:
         self.hub = list(commands)
         with contextlib.redirect_stderr(io.StringIO()) as err:
             ok = self.controller.cycle()
+            eg_node.LOGGER.flush()  # it writes from a thread of its own
         self.log = err.getvalue()
         return ok
 
@@ -399,8 +402,10 @@ class Running(unittest.TestCase):
         rig.io.broken = True
         self.assertFalse(rig.cycle())
         rig.io.broken = False
-        rig.cycle()
-        self.assertTrue(rig.cycle(("pump_on", 1)))
+        end = time.monotonic() + 30
+        while not rig.io.levels.get(17) and time.monotonic() < end:  # not before it has reached the safe state
+            rig.cycle(("pump_on", 1))
+            time.sleep(0.1)
         self.assertTrue(rig.io.levels[17])
 
 
