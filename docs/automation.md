@@ -295,17 +295,21 @@ The hub sends one complete set:
 - The controller keeps the set together with the hub's signature. It refuses a set that is older, altered, for
   another project, in an unknown version, or has unknown fields, and goes on with the one it has.
 - `stop` is the emergency stop. The controller remembers it across its own restart. Only a newer signed set releases it.
-  While it is on, the controller keeps the safe values from before, whatever a new set says. The new ones count once it is released.
+  The set that begins the stop says which values are safe. Until the stop is released, a later set cannot change them.
 - When `safe` changes, an output that is not at the new value counts as running from then on, so a limit can move it there soon after.
 - Limits written into the controller's own program hold as well. The stricter one wins. A `safe` outside the controller's own range is
-  not used.
+  not used. Nor is one other than off, or the value closest to 0, for an output with a `maxOnSec` but no `safe` in the controller's `LIMITS`:
+  an output may stay at its safe value for ever, so that would switch the longest run off.
+- If a new set takes away the only limit on how long an output may run, the controller switches it off when it runs.
+- If the controller fails to enforce a set, because of an error in its own program, outputs go to their safe state and nothing may run
+  until it has worked for 30 seconds without an error.
 - On the controller, `maxOnSec` also holds if the output always reports that it is off: the time since the command to run counts.
 - The controller saves the time used today when a run ends, when it stops, and once a minute during a run. A crash can forget the rest.
 - An interlock needs a sensor of the same controller. For one that another controller reads, the output stays at its safe value.
 - A controller that reports a revision more than a year ahead of the hub's clock is not followed.
 - The date for `maxDailySec` comes from the hub's signed time.
-- An output whose entry in `limits` has nothing but `safe` accepts only its safe value while any sensor of that controller is broken. Any other
-  output follows its interlocks. Until the controller supports interlocks, every output follows the stricter rule.
+- An output without interlocks accepts only its safe value while any sensor of that controller is broken. One with interlocks
+  depends only on the sensors they name. Until the controller supports interlocks, every output follows the stricter rule.
 
 The decision is one function without side effects, in `server/limits.js`. The cases in `test/limits-cases.json` describe it as data
 (settings, a series of readings and commands, expected values), so that the Python version is checked against the very same cases.
