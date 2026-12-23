@@ -24,9 +24,9 @@ real hardware.
 *The [Nutrient Dosing Machine V3](https://github.com/kfost-source/nutrient-dosing-machine), an open
 hardware design, as it runs in the app. Shown with simulated readings.*
 
-| The machine's control screen | The same screen on the machine | Long-term history |
+| The machine's control screen | The touchscreen on the 3D model | Light colors, with the narrow menu |
 |---|---|---|
-| ![Dashboard with the flow through the machine, its tanks, valves and readings](docs/screenshots/dashboard.jpg) | ![Touchscreen on the 3D model](docs/screenshots/touchscreen.jpg) | ![History with a year of hourly and daily values](docs/screenshots/history.jpg) |
+| ![Dashboard with the flow through the machine, its tanks, valves and readings](docs/screenshots/dashboard.jpg) | ![Touchscreen on the 3D model](docs/screenshots/touchscreen.jpg) | ![The control screen in light colors](docs/screenshots/light.jpg) |
 
 ## Quick start
 

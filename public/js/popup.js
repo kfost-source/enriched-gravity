@@ -14,7 +14,7 @@ function place(box, el, beside) {
   box.style.setProperty('left', `${Math.round(x)}px`);
   box.style.setProperty('top', `${Math.round(y)}px`);
 }
-const beside = (el) => !!el.closest('.side') && innerWidth > 860 && window.egMenu.get() !== 'tabs';
+const beside = (el) => !!el.closest('.side') && innerWidth > 860 && window.egMenu.get() !== 'tabs' && !(el.matches('.brand') && window.egMenu.get() === 'full'); // the logo has room below it
 
 /* ---------- what is this for? Anything with `data-tip` answers ---------- */
 const tip = h('div.tip-box.hidden', { id: 'tip-box', role: 'tooltip' });

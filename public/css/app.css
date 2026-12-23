@@ -327,7 +327,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
   [data-menu='icons'] .shell:not(.offline) { grid-template-columns: 68px minmax(0, 1fr); }
   [data-menu='icons'] .shell:not(.offline) .side { padding: 20px 10px 14px; align-items: stretch; scrollbar-width: none; }
   [data-menu='icons'] .shell:not(.offline) .side .lbl, [data-menu='icons'] .shell:not(.offline) .side .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  [data-menu='icons'] .shell:not(.offline) .brand { justify-content: center; padding: 0 0 18px; letter-spacing: 0.1em; }
+  [data-menu='icons'] .shell:not(.offline) .brand { align-self: stretch; justify-content: center; padding: 0 0 18px; letter-spacing: 0.1em; }
   [data-menu='icons'] .shell:not(.offline) .brand .short, [data-menu='icons'] .shell:not(.offline) .nav.projects a .icon { display: block; }
   [data-menu='icons'] .shell:not(.offline) .nav a { position: relative; justify-content: center; height: 44px; padding: 0; }
   [data-menu='icons'] .shell:not(.offline) .nav.projects { padding-top: 12px; margin-top: 8px; border-top: 1px solid var(--line); }
@@ -410,7 +410,7 @@ a.mark:hover { color: var(--text); }
 .drop-list .active, .drop-list [aria-pressed='true'] { color: var(--text); background: var(--panel-3); }
 .drop-list .active .icon, .drop-list [aria-pressed='true'] .icon { color: var(--accent); }
 .tip-box { position: fixed; z-index: 80; max-width: min(280px, calc(100vw - 16px)); padding: 7px 11px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--panel-3); color: var(--text); box-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.6); font-size: 12.5px; line-height: 1.4; pointer-events: none; }
-button.brand { border: 0; background: none; text-align: left; cursor: help; }
+button.brand { align-self: flex-start; border: 0; background: none; text-align: left; cursor: help; }
 button.brand:hover { color: var(--text-2); }
 .tip-box.long { max-width: min(360px, calc(100vw - 16px)); padding: 13px 16px; font-size: 13.5px; line-height: 1.55; }
 [data-tip] { -webkit-touch-callout: none; }
