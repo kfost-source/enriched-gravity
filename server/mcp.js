@@ -53,7 +53,7 @@ const TOOLS = [
       const v = view(project(a));
       // Plants the owner has switched off stay saved, but are not something to design for.
       const settings = v.settings.growMethod === 'none' ? { ...v.settings, crops: '' } : v.settings;
-      return { ...v, settings, channels: v.channelDefs, channelDefs: undefined, nodes: v.nodeList, nodeList: undefined };
+      return { ...v, settings, channels: v.channelDefs, channelDefs: undefined, nodes: v.nodeList, nodeList: undefined, plantRecords: undefined };
     },
   },
   {

@@ -10,8 +10,8 @@ export function stopButton(id, onChange) {
   let stopped = null, asked = 0;
   function draw() {
     clear(el).append(stopped
-      ? h('a.btn.sm.danger', { href: `#/p/${id}/automation` }, icon('alert', 14), 'Stopped: release')
-      : h('button.btn.sm.danger', { type: 'button', title: 'Switches every output of this project to its safe value now', on: { click: stop } }, icon('alert', 14), 'Emergency stop'));
+      ? h('a.btn.sm.danger', { href: `#/p/${id}/automation`, 'data-tip': 'The emergency stop is on. Open Automation to release it.' }, icon('alert', 14), 'Stopped: release')
+      : h('button.btn.sm.danger', { type: 'button', 'data-tip': 'Switches every output of this project to its safe value now', on: { click: stop } }, icon('alert', 14), 'Emergency stop'));
   }
   async function stop(e) {
     const b = e.currentTarget;

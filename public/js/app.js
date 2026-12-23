@@ -5,6 +5,7 @@ import { api, session, forgetAll, setUnattended } from './api.js';
 import { updateApp, savedCopy, eraseCopy, keepCopy } from './offline.js';
 import { homeView } from './views/home.js';
 import { projectView } from './views/project.js';
+import { brand, menuButton } from './popup.js';
 
 // Screens that are not needed for the first view are loaded when opened, or once the app is idle.
 const later = {
@@ -13,6 +14,7 @@ const later = {
   newproject: () => import('./views/newproject.js'),
   security: () => import('./views/security.js'),
   ai: () => import('./views/ai.js'),
+  settings: () => import('./views/settings.js'),
   twin3d: () => import('./twin3d.js'),
 };
 
@@ -33,10 +35,11 @@ async function refreshProjects(background = false) {
 }
 
 const NAV = [
-  ['#/', 'home', 'Overview'],
-  ['#/new', 'add', 'New project'],
-  ['#/ai', 'agent', 'AI connection'],
-  ['#/security', 'guard', 'Security'],
+  ['#/', 'home', 'Overview', 'All your projects and how they are doing.'],
+  ['#/new', 'add', 'New project', 'Describe a new system and set it up.'],
+  ['#/ai', 'agent', 'AI connection', 'Connect Claude or ChatGPT, and choose what each may do.'],
+  ['#/security', 'guard', 'Security', 'Trusted devices, sign-ins, backups and the log of changes.'],
+  ['#/settings', 'gear', 'Settings', 'Dark or light colors, and where this menu is.'],
 ];
 let navEl, projectNavEl, mainEl;
 
@@ -47,29 +50,16 @@ function drawProjectNav() {
   const sig = JSON.stringify(projects.map((p) => [p.id, p.name, p.sim, !!p.nodesOnline]));
   if (projectNavEl.dataset.sig !== sig) {
     projectNavEl.dataset.sig = sig;
-    clear(projectNavEl).append(...projects.map((p) => h('a', { href: `#/p/${p.id}` },
-      h('span.dot', { style: { color: p.sim ? 'var(--muted)' : p.nodesOnline ? 'var(--good)' : 'var(--faint)' } }), h('span.name', p.name))));
+    clear(projectNavEl).append(...projects.map((p) => h('a', { href: `#/p/${p.id}`, 'data-tip': `Open ${p.name}. ${p.sim ? 'It runs in simulation.' : p.nodesOnline ? 'Its hardware is online.' : 'Its hardware is offline.'}` },
+      icon('cube', 18), h('span.dot', { style: { color: p.sim ? 'var(--muted)' : p.nodesOnline ? 'var(--good)' : 'var(--faint)' } }), h('span.name', p.name))));
   }
   for (const a of projectNavEl.children) mark(a, here === a.hash || here.startsWith(`${a.hash}/`));
   for (const a of navEl.children) mark(a, a.getAttribute('href') === here);
 }
 
-const THEMES = { auto: ['auto', 'Colours: same as this device'], light: ['sun', 'Colours: light'], dark: ['moon', 'Colours: dark'] };
-function themeButton() {
-  const b = h('button.btn.sm.ghost', { type: 'button', on: { click: () => { const k = Object.keys(THEMES); window.egTheme.set(k[(k.indexOf(window.egTheme.get()) + 1) % k.length]); draw(); } } });
-  const draw = () => {
-    const [ic, label] = THEMES[window.egTheme.get()] || THEMES.auto;
-    clear(b).append(icon(ic, 16));
-    b.setAttribute('aria-label', `${label}. Press to change.`);
-    b.title = label;
-  };
-  draw();
-  return b;
-}
-
 function shell() {
   const st = session.state;
-  navEl = h('nav.nav.primary', { 'aria-label': 'Main' }, NAV.map(([href, ic, label]) => h('a', { href }, icon(ic, 20), h('span.lbl', label))));
+  navEl = h('nav.nav.primary', { 'aria-label': 'Main' }, NAV.map(([href, ic, label, tip]) => h('a', { href, 'data-tip': tip, 'data-name': label }, icon(ic, 20), h('span.lbl', label))));
   projectNavEl = h('nav.nav.projects', { 'aria-label': 'Projects' });
   mainEl = h('main.main');
   const signOut = busy(async () => {
@@ -85,15 +75,15 @@ function shell() {
   });
   return h('div.shell',
     h('aside.side',
-      h('a.brand', { href: '#/' }, 'Enriched Gravity'),
+      brand(),
       navEl,
       h('div.eyebrow', 'Projects'),
       projectNavEl,
       h('div.side-foot',
         h('div.who.col', { style: { gap: '4px' } },
-          h('span.chip', { class: st.secure ? 'ok' : '', title: st.secure ? 'Encrypted connection' : 'Only reachable from this computer. Not encrypted.' }, icon('lock', 13), st.secure ? 'Encrypted (HTTPS)' : 'This computer only (HTTP)'),
-          h('span.muted', `${st.username} · ${st.device.name}`)),
-        h('div.row', themeButton(), h('button.btn.sm.ghost', { type: 'button', on: { click: signOut } }, icon('out', 15), 'Sign out')))),
+          h('span.chip', { class: st.secure ? 'ok' : '', 'data-tip': `${st.secure ? 'The connection to the hub is encrypted.' : 'The hub can only be reached from this computer. The connection is not encrypted.'} Signed in as ${st.username} on ${st.device.name}.` }, icon('lock', 13), h('span.lbl', st.secure ? 'Encrypted (HTTPS)' : 'This computer only (HTTP)')),
+          h('span.muted.lbl', `${st.username} · ${st.device.name}`)),
+        h('div.row', menuButton(), h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Sign out', 'data-tip': 'Sign out on this device.', on: { click: signOut } }, icon('out', 15), h('span.lbl', 'Sign out'))))),
     mainEl);
 }
 
@@ -126,6 +116,7 @@ async function route() {
     else if (a === 'new') next = await open(later.newproject, 'newProjectView');
     else if (a === 'ai') next = await open(later.ai, 'aiView');
     else if (a === 'security') next = await open(later.security, 'securityView');
+    else if (a === 'settings') next = await open(later.settings, 'settingsView');
     else location.hash = '#/';
     if (mine !== visit) return next?.destroy?.();
     current = next;
@@ -212,7 +203,7 @@ export async function start(background = false) {
   const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
   idle(() => {
     if (mine === run) listed.then(() => keepCopy(st)).catch(() => {});
-    for (const k of ['twin3d', 'newproject', 'ai', 'security']) later[k]().catch(() => {});
+    for (const k of ['twin3d', 'newproject', 'ai', 'security', 'settings']) later[k]().catch(() => {});
   });
 }
 

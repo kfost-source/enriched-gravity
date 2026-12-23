@@ -83,14 +83,14 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. A machine can also have a detailed model made from its CAD files, with a working picture of its touchscreen. See [docs/models.md](docs/models.md). |
 | **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, zoom and move with mouse, touch or keyboard, compare with target ranges, see log entries on the time line, read exact values or view them as a table. Commands are range-checked. The Nutrient Dosing Machine has a control screen of its own, in the style of an industrial panel: the flow through the machine, the current step, and every tank, pump and valve. |
 | **History** | Hourly and daily averages, lows and highs of every sensor for five years, and what share of the time a pump or fan was on. Zoom from a year down to single hours, and download readings, summaries and the log as CSV. |
-| **Plants** (optional) | For projects that grow something. Follow each batch from start to harvest: growth stages with target ranges, a log of water tests, feeding, water changes, harvests and notes, and readings compared with the targets. Add photos, step through them by day and compare two side by side. Metric or US units. |
 | **Automation** | Schedules ("10 minutes every hour, 06:00 to 22:00") and rules ("fan on at 28 °C, off at 26 °C", or along a batch's target range). For each output: longest run and break, most per day, shortest run and pause, and conditions such as no pump when the tank is low. A preview against the simulator comes before anything can be switched on. Take over by hand for a while, and an **emergency stop** on every project page. Schedules and rules run in Simulation only for now; limits and the emergency stop also work with live hardware. The format is in [docs/automation.md](docs/automation.md). |
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude or ChatGPT in a few steps, with per-connection permissions and one-click revoke. |
 | **Security** | Posture summary, trusted-device list, active sign-ins, credentials and the audit trail. |
+| **Settings** | Dark or light colors, and the menu: open on the left, icons only, or tabs along the top like in a web browser. |
 
-It works on a phone as well as a desktop, and has a dark and a light look (the button next to Sign out).
+It works on a phone as well as a desktop. Point at anything in the menus, or hold it with a finger, to read what it is for.
 
 **Install it and open it anywhere.** Use your browser's "Install app" or "Add to Home Screen" to give it
 its own icon. If the hub cannot be reached, the app still opens and shows the last known readings,
@@ -409,7 +409,7 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              history.js (hourly and daily summaries, CSV downloads)
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js (what a new project starts with)  ai.js
              machines/ (the Nutrient Dosing Machine: parts, signals, simulator)
-public/      index.html, sw.js, css/, js/ (dom, api, app, offline, theme, catalog, chart, zoom, twin3d, twin2d, ndm3, widgets, qr, views/), fonts/, models/
+public/      index.html, sw.js, css/, js/ (dom, api, app, offline, theme, catalog, chart, zoom, twin3d, twin2d, ndm3, widgets, qr, popup, views/), fonts/, models/
 hardware/    eg_node.py (reference node client), README.md (protocol)
              devices.py, drivers/ (open device interface, see DEVICES.md), micropython/ (ESP32, Pico W)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed in, on temporary data)

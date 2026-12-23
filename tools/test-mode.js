@@ -64,8 +64,7 @@ function refusal(method, pathname, body) {
 const BAR = '<p class="test-mode-bar" role="note"><b>LOCAL SESSION</b> Simulated readings. Everything is deleted when it closes.</p>';
 const BAR_CSS = `.test-mode-bar { position: sticky; top: 0; z-index: 70; margin: 0; height: 30px; padding: 0 12px; font-size: 12.5px; line-height: 30px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); background: var(--panel-3); }
 .test-mode-bar b { letter-spacing: 0.08em; margin-right: 6px; }
-.side { top: 30px; height: calc(100vh - 30px); }
-@media (max-width: 860px) { .side { height: auto; } }
+:root { --bar: 30px; }
 `;
 
 const NO_WORKER = `self.addEventListener('install', () => self.skipWaiting());

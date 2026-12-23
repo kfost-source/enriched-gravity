@@ -74,7 +74,7 @@ export async function offlineChecks(fx, check, shots) {
     });
 
     await page.eval(`location.hash = '${D}'`);
-    await page.until(`document.querySelector('${SWITCH}') && !document.querySelector('${SWITCH}').disabled && document.querySelector('.chip.ok .dot.pulse')`);
+    await page.until(`document.querySelector('${SWITCH}') && !document.querySelector('${SWITCH}').disabled && document.querySelector('.mark.ok .dot.pulse')`);
     await hub.stop();
     await check('offline: controls are off as soon as the connection is lost', async () => {
       await page.until(`document.querySelector('${SWITCH}').disabled`, 'the switch to be disabled', 10_000);
@@ -234,7 +234,7 @@ async function silentLink(fx, check) {
     const ready = `document.querySelector('${SWITCH}') && !document.querySelector('${SWITCH}').disabled`;
     const lastUse = async () => (await (await fetch(`${hub.origin}/api/state`, { headers: { Cookie: hub.cookieHeader, 'X-EG-Background': '1' } }).catch(() => null))?.json())?.lastUse;
     await page.goto(`${hub.origin}/#/p/${p.id}/dashboard`);
-    await page.until(`${ready} && document.querySelector('.chip.ok .dot.pulse')`);
+    await page.until(`${ready} && document.querySelector('.mark.ok .dot.pulse')`);
     for (let i = 0; i < 200 && !JSON.parse(await page.eval(KEPT)); i++) await wait(50);
     const save = (more) => page.eval(`import('/js/offline.js').then(async (m) => { m.noteReadings('${p.id}', ${more}); await m.save(); })`).then(() => page.eval(KEPT)).then((x) => JSON.parse(x).projects[0].values.ph.v);
     await check('offline: the copy takes the newest reading, and never a simulated one for real hardware', async () => {
@@ -312,6 +312,7 @@ async function silentLink(fx, check) {
       await set(level(0.4));
       await wait(100);
       await set(level(0.6));
+      await page.click('.tabs .more');
       await page.click('.tabs a[data-tab="guide"]');
       cut('cut');
       await page.until(`document.querySelector('.linkbar:not(.hidden)')`, 'the notice');
