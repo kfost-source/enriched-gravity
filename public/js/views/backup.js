@@ -123,7 +123,9 @@ export function backupSection() {
         close();
       } catch (e) {
         progress.textContent = '';
-        if (e.code !== 'cancelled') err.textContent = e.message;
+        if (e.code === 'no_upload' && file) sent = null; // the hub was restarted, or dropped it after an hour
+        if (!open) fail(e);
+        else if (e.code !== 'cancelled') err.textContent = e.code === 'no_upload' ? 'The hub no longer has the file. Press the button again to send it once more.' : e.message;
       } finally {
         working = false;
       }

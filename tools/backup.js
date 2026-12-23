@@ -5,6 +5,7 @@
 //   npm run backup                          into data/backups
 //   npm run backup -- /media/usb            into another folder, or to a file name of your choice
 //   npm run restore -- FILE                 stop the hub first
+//   npm run restore -- --undo               go back to the data from before the last restore
 //
 // The passphrase is asked for, never taken from the command, where other users could see it. For a
 // scheduled backup, set EG_BACKUP_PASSPHRASE. EG_DATA_DIR and EG_MASTER_KEY work as for the hub.
@@ -13,7 +14,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { Writable } from 'node:stream';
 import { BackupError, passphraseProblem, readHeader } from '../server/backup-file.js';
-import { backupName, cancelRestore, createBackup, finishRestore, mustBeStopped, newId, prepareRestore, removeLeftovers } from '../server/backup.js';
+import { backupName, cancelRestore, confirmRestore, createBackup, dropPrepared, finishRestore, keptData, mustBeStopped, newId, prepareRestore, removeLeftovers, undoRestore } from '../server/backup.js';
 
 const { env } = process;
 const root = path.resolve(import.meta.dirname, '..');
@@ -58,8 +59,9 @@ async function backup() {
   let out = target ? here(target) : path.join(dataDir, 'backups');
   if (!target && fs.existsSync(dataDir)) fs.mkdirSync(out, { recursive: true, mode: 0o700 });
   if (fs.statSync(out, { throwIfNoEntry: false })?.isDirectory()) out = path.join(out, backupName(newId()));
+  // Not taken for a file name: it may be a disk that is not connected right now.
+  else if (!out.endsWith('.egbackup')) throw new BackupError(`There is no folder ${out}. (A file name has to end in .egbackup.)`);
   else if (!fs.existsSync(path.dirname(out))) throw new BackupError(`There is no folder ${path.dirname(out)}.`);
-  if (!out.endsWith('.egbackup')) out += '.egbackup';
   const pass = await passphrase({ isNew: true });
   const problem = passphraseProblem(pass);
   if (problem) throw new BackupError(problem);
@@ -71,6 +73,7 @@ async function backup() {
 }
 
 async function restore() {
+  if (target === '--undo') return undo();
   if (!target) throw new BackupError('Say which file: npm run restore -- FILE');
   const file = here(target);
   if (!fs.existsSync(file)) throw new BackupError(`There is no file ${file}.`);
@@ -81,21 +84,49 @@ async function restore() {
   if (before) console.log(`An earlier restore was finished first. The data from before it is in ${before}`);
   mustBeStopped(dataDir);
   const pass = await passphrase({ isNew: false });
-  const info = await prepareRestore({ dataDir, file, passphrase: pass, masterKey: key });
+  const prepared = await prepareRestore({ dataDir, file, passphrase: pass, masterKey: key });
+  let kept;
   try {
-    if (process.stdin.isTTY && !/^y(es)?$/i.test((await ask(`Go back to ${new Date(created).toLocaleString()} (owner "${info.username}", ${info.photos} photos)? The current data is kept in a folder of its own. [y/N] `)).trim())) throw new BackupError('Stopped. Nothing was changed.');
-    const kept = finishRestore(dataDir, key);
-    console.log(`Restored into ${dataDir}.`);
-    console.log(`The data from before is in ${kept}`);
-    console.log('Start the hub and sign in with the password and authenticator from the time of the backup. AI agents have to be connected again.');
-  } catch (e) {
-    cancelRestore(dataDir); // never left waiting: a start much later would put old data in place
-    throw e;
+    await confirm(`Go back to ${new Date(created).toLocaleString()} (owner "${prepared.username}", ${prepared.photos} photos)? The current data is kept in a folder of its own.`);
+    mustBeStopped(dataDir); // it may have been started since
+    await confirmRestore(dataDir, prepared);
+    try {
+      kept = finishRestore(dataDir, key);
+    } catch (e) {
+      await cancelRestore(dataDir); // never left waiting: a start much later would put old data in place
+      throw e;
+    }
+  } finally {
+    await dropPrepared(prepared);
   }
+  console.log(`Restored into ${dataDir}.`);
+  if (kept) report(kept, key);
+  console.log('Start the hub and sign in with the password and authenticator from the time of the backup.');
+  console.log('If this browser has to be approved first, enter a recovery code instead of the authenticator code. AI agents have to be connected again.');
+}
+
+async function confirm(question) {
+  if (process.stdin.isTTY && !/^y(es)?$/i.test((await ask(`${question} [y/N] `)).trim())) throw new BackupError('Stopped. Nothing was changed.');
+}
+function report(kept, key) {
+  if (!fs.readdirSync(kept).length) return fs.rmdirSync(kept); // a new computer: there was nothing
+  console.log(`The data from before is in ${kept}`);
+  console.log('To go back to it: npm run restore -- --undo');
+  if (!key && !fs.existsSync(path.join(kept, 'master.key'))) console.log('It has no key of its own. If the hub got its key from EG_MASTER_KEY, keep that key: this data cannot be opened without it.');
+}
+
+async function undo() {
+  const last = fs.existsSync(dataDir) && keptData(dataDir).at(-1);
+  if (!last) throw new BackupError(`There is no data from before a restore in ${dataDir}.`);
+  mustBeStopped(dataDir);
+  await confirm(`Go back to the data that was set aside in ${last}? The current data is kept in a folder of its own.`);
+  const kept = undoRestore(dataDir, last);
+  console.log(`The data from ${last} is in use again.`);
+  report(kept, masterKey());
 }
 
 try {
-  if (fs.existsSync(dataDir)) removeLeftovers(dataDir);
+  if (fs.existsSync(dataDir)) await removeLeftovers(dataDir);
   if (command === 'backup') await backup();
   else if (command === 'restore') await restore();
   else throw new BackupError('Use: npm run backup, or npm run restore -- FILE');

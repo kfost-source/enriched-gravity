@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { finishRestore } from './backup.js';
+import { finishRestore, RestoreDropped } from './backup.js';
 
 const env = process.env;
 const root = path.resolve(import.meta.dirname, '..');
@@ -55,7 +55,8 @@ function loadMasterKey() {
     const before = finishRestore(dataDir, fixed);
     if (before) console.log(`[enriched-gravity] a backup was restored. The data from before is saved in ${before}`);
   } catch (e) {
-    fatal(`The restore could not be finished: ${e.message}`);
+    if (!(e instanceof RestoreDropped)) fatal(`The restore could not be finished. ${e.message}`);
+    console.error(`[enriched-gravity] ${e.message}`);
   }
   if (fixed) return fixed;
   const file = path.join(dataDir, 'master.key');
@@ -64,6 +65,8 @@ function loadMasterKey() {
     if (k.length !== 32) fatal(`${file} is corrupt (expected 32 bytes of hex).`);
     return k;
   }
+  // A new key cannot open old data. It would only hide what is wrong until somebody signs in.
+  if (fs.existsSync(path.join(dataDir, 'enriched-gravity.db'))) fatal(`The key of this data is missing: there is no ${file}. If the hub got it from EG_MASTER_KEY, set that again. Nothing was changed.`);
   const k = crypto.randomBytes(32);
   fs.writeFileSync(file, k.toString('hex') + '\n', { mode: 0o600 });
   return k;

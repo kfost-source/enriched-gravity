@@ -11,7 +11,7 @@ import { audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { passphraseProblem } from './backup-file.js';
-import { backupName, cancelRestore, newId, readyRestore, removeLeftovers } from './backup.js';
+import { backupName, cancelRestore, idTime, newId, readyRestore, removeLeftovers } from './backup.js';
 
 const DIR = path.join(cfg.dataDir, 'backups');
 const PIECE = 2 * 1024 * 1024; // of an upload
@@ -20,11 +20,17 @@ const RESTORE_WAITS = 60 * 60_000; // forgotten for longer, a later start would 
 const fileOf = (id) => path.join(DIR, backupName(id));
 const ID = /^\d{8}T\d{6}Z$/;
 
-removeLeftovers(cfg.dataDir);
+const tidy = () => removeLeftovers(cfg.dataDir).catch(() => {});
+tidy();
+setInterval(tidy, 86_400_000).unref();
 
 let job = null; // the one that is running, or the last one: { kind, running, id?, error? }
 let upload = null; // { file, size, timer }
-let waiting = null; // timer of a prepared restore
+let expires = Infinity; // when a prepared restore is forgotten
+setInterval(() => {
+  if (S.now() < expires || job?.running) return;
+  cancelRestore(cfg.dataDir).then(() => (expires = Infinity), () => {}); // in use: try again
+}, 5000).unref();
 
 function start(kind, args, ctx, done) {
   if (job?.running) throw new HttpError(409, 'busy', job.kind === 'backup' ? 'A backup is being made. Wait until it is done.' : 'A backup is being checked. Wait until it is done.');
@@ -67,7 +73,7 @@ function list() {
 function info(id) {
   const stat = ID.test(id) && fs.statSync(fileOf(id), { throwIfNoEntry: false });
   if (!stat) return null;
-  return { id, name: backupName(id), bytes: stat.size, created: Date.parse(id.replace(/(....)(..)(..)T(..)(..)(..)Z/, '$1-$2-$3T$4:$5:$6Z')) };
+  return { id, name: backupName(id), bytes: stat.size, created: idTime(id) };
 }
 function known(ctx) {
   const b = info(ctx.params.id);
@@ -81,10 +87,6 @@ function dropUpload() {
   const { file } = upload;
   upload = null;
   fs.rm(file, { force: true, maxRetries: 5 }, () => {});
-}
-function dropRestore() {
-  clearTimeout(waiting);
-  cancelRestore(cfg.dataDir);
 }
 const passphrase = (ctx) => {
   if (typeof ctx.body.passphrase !== 'string' || !ctx.body.passphrase || ctx.body.passphrase.length > 256) throw new HttpError(400, 'bad_passphrase', 'Enter the passphrase of the backup.');
@@ -147,7 +149,12 @@ export function registerBackups(route) {
     clearTimeout(upload.timer);
     upload.timer = setTimeout(dropUpload, 60 * 60_000);
     upload.timer.unref();
-    fs.appendFileSync(upload.file, bytes, { mode: 0o600 });
+    try {
+      fs.appendFileSync(upload.file, bytes, { mode: 0o600 });
+    } catch (e) {
+      dropUpload(); // part of the piece may have been written
+      throw e;
+    }
     upload.size += bytes.length;
     return { size: upload.size };
   });
@@ -165,18 +172,17 @@ export function registerBackups(route) {
       file = upload.file;
       upload.timer.refresh();
     }
-    start('restore', { file, passphrase: pass, masterKey: masterKeyIsFixed ? masterKey : undefined }, ctx, ({ created }) => {
+    start('restore', { file, passphrase: pass, device: ctx.device.id, masterKey: masterKeyIsFixed ? masterKey : undefined }, ctx, ({ created }) => {
       dropUpload();
-      clearTimeout(waiting);
-      waiting = setTimeout(dropRestore, RESTORE_WAITS);
-      waiting.unref();
+      expires = S.now() + RESTORE_WAITS;
       audit('owner', 'restore_prepared', `backup of ${new Date(created).toISOString()}`, ctx.ip);
     });
     return { __status: 202, job };
   });
-  route('DELETE', '/api/restore', { auth: 'sudo', emptyOk: true }, (ctx) => {
+  route('DELETE', '/api/restore', { auth: 'sudo', emptyOk: true }, async (ctx) => {
     if (job?.running && job.kind === 'restore') throw new HttpError(409, 'busy', 'A backup is being checked. Wait until it is done.');
-    dropRestore();
+    await cancelRestore(cfg.dataDir);
+    expires = Infinity;
     audit('owner', 'restore_cancelled', '', ctx.ip);
     return { ok: true };
   });

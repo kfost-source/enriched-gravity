@@ -3,15 +3,16 @@
 // foreign file is refused, and the data that was there is never lost, whatever goes wrong.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Hub, NodeClient, PASSWORD, ROOT, cleanEnv, tempDir, removeDir } from './support/hub.js';
+import { Hub, NodeClient, PASSWORD, ROOT, cleanEnv, tempDir, removeDir, MINUTE } from './support/hub.js';
 import { createV010 } from './fixtures/v0.1.0.js';
 import { readBackupFile, writeBackupFile } from '../server/backup-file.js';
-import { cancelRestore, createBackup, finishRestore, prepareRestore, readyRestore } from '../server/backup.js';
+import { cancelRestore, confirmRestore, createBackup, finishRestore, prepareRestore, readyRestore, removeLeftovers, undoRestore } from '../server/backup.js';
 
 const PASS = 'purple tractor seventeen lamps';
 const N = 1024; // quick to compute; the hub uses a slow one
@@ -33,14 +34,20 @@ const query = (dir, sql) => {
   }
 };
 const exec = (dir, sql) => {
-  const db = new DatabaseSync(path.join(dir, DB));
-  db.exec(sql);
-  db.close();
+  const db = new DatabaseSync(path.join(dir, DB), { defensive: false }); // newer Node refuses to damage one
+  try {
+    db.exec(sql);
+  } finally {
+    db.close();
+  }
 };
 const backupOf = async (dataDir, out, more) => {
   await createBackup({ dataDir, out, passphrase: PASS, app: 'test', N, ...more });
   return out;
 };
+
+/** What the app does once the owner has asked for a restore. */
+const restoreAtNextStart = async (args) => confirmRestore(args.dataDir, await prepareRestore(args));
 
 /* ---------- the file ---------- */
 
@@ -100,7 +107,8 @@ test('a restore that is interrupted anywhere is finished by the next start, with
     createV010(dir);
     fs.mkdirSync(path.join(dir, 'photos'));
     fs.writeFileSync(path.join(dir, 'photos/ph_now.jpg'), 'taken since');
-    await prepareRestore({ dataDir: dir, file, passphrase: PASS });
+    fs.writeFileSync(path.join(dir, 'setup-token.txt'), 'x');
+    await restoreAtNextStart({ dataDir: dir, file, passphrase: PASS });
     return dir;
   };
   const owner = (dir) => query(dir, "SELECT data FROM docs WHERE id = 'owner'")[0].data;
@@ -111,7 +119,7 @@ test('a restore that is interrupted anywhere is finished by the next start, with
     const current = { owner: owner(dir), key: fs.readFileSync(path.join(dir, 'master.key'), 'utf8') };
     let calls = 0;
     const m = t.mock.method(fs, 'renameSync', (...a) => {
-      if (++calls === stopAt) throw new Error('power cut');
+      if (++calls >= stopAt) throw new Error('power cut');
       return rename(...a);
     });
     let done = false;
@@ -119,7 +127,7 @@ test('a restore that is interrupted anywhere is finished by the next start, with
       finishRestore(dir);
       done = true;
     } catch (e) {
-      assert.equal(e.message, 'power cut');
+      assert.match(e.message, /power cut/);
       interrupted++;
     }
     m.mock.restore();
@@ -136,6 +144,95 @@ test('a restore that is interrupted anywhere is finished by the next start, with
     if (done) break;
   }
   assert.ok(interrupted >= 8, `${interrupted} places`);
+});
+
+test('data that cannot be moved stops the restore, not the hub', async (t) => {
+  const from = folder(t), dir = folder(t);
+  createV010(from);
+  createV010(dir);
+  fs.mkdirSync(path.join(dir, 'photos'));
+  const file = await backupOf(from, path.join(from, 'b.egbackup'));
+  exec(dir, 'PRAGMA journal_mode = DELETE'); // one file, so that it can be compared
+  const before = snapshot(dir);
+  const rename = fs.renameSync;
+  for (const stuck of ['photos', 'master.key']) {
+    await restoreAtNextStart({ dataDir: dir, file, passphrase: PASS });
+    const m = t.mock.method(fs, 'renameSync', (a, b) => {
+      if (a === path.join(dir, stuck)) throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
+      return rename(a, b);
+    });
+    assert.throws(() => finishRestore(dir), (e) => e.constructor.name === 'RestoreDropped' && /nothing was changed.*cross-device/.test(e.message));
+    m.mock.restore();
+    assert.equal(finishRestore(dir), null, 'and it is not tried again');
+    await removeLeftovers(dir);
+    assert.deepEqual(snapshot(dir), before);
+  }
+});
+
+test('undoing a restore brings the data from before back, and can itself be undone', async (t) => {
+  const from = folder(t), dir = folder(t);
+  createV010(from);
+  createV010(dir);
+  const owner = () => query(dir, "SELECT data FROM docs WHERE id = 'owner'")[0].data;
+  const mine = owner();
+  await restoreAtNextStart({ dataDir: dir, file: await backupOf(from, path.join(from, 'b.egbackup')), passphrase: PASS });
+  const kept = path.basename(finishRestore(dir));
+  const restored = owner();
+  assert.notEqual(restored, mine);
+  // A hub that was cut off leaves its last changes in files next to the database.
+  for (const end of ['-wal', '-shm']) fs.writeFileSync(path.join(dir, `${DB}${end}`), '');
+  const second = path.basename(undoRestore(dir, kept));
+  assert.equal(owner(), mine);
+  assert.deepEqual(list(dir), [second, DB, 'master.key'].sort());
+  undoRestore(dir, second);
+  assert.equal(owner(), restored);
+  for (const bad of ['../x', 'photos', 'before-restore-x', kept]) assert.throws(() => undoRestore(dir, bad), /There is no data/);
+});
+
+test('a restore does not lock the owner out, nor let a revoked device back in', async (t) => {
+  const dir = folder(t);
+  createV010(dir);
+  const add = (id, status, token) => exec(dir, `INSERT OR REPLACE INTO docs VALUES ('devices', '${id}', '${JSON.stringify({ id, status, tokenHash: token })}')`);
+  for (const id of ['used', 'revoked', 'forgotten']) add(id, 'trusted', 'then');
+  const file = await backupOf(dir, path.join(dir, 'b.egbackup'));
+  add('used', 'trusted', 'now');
+  add('revoked', 'revoked', 'now');
+  add('new', 'trusted', 'now');
+  add('mine', 'trusted', 'now');
+  exec(dir, "DELETE FROM docs WHERE id = 'forgotten'");
+  await restoreAtNextStart({ dataDir: dir, file, passphrase: PASS, device: 'mine' });
+  finishRestore(dir);
+  const after = Object.fromEntries(query(dir, "SELECT id, data FROM docs WHERE col = 'devices'").map(({ id, data }) => [id, JSON.parse(data)]));
+  const state = (id) => after[id] && `${after[id].status} ${after[id].tokenHash}`;
+  assert.deepEqual(['used', 'revoked', 'forgotten', 'new', 'mine'].map(state), ['trusted now', 'revoked now', 'trusted then', undefined, 'trusted now']);
+});
+
+test('a full disk, a damaged database and lost photos are noticed', async (t) => {
+  const from = folder(t), dir = folder(t);
+  createV010(from);
+  const out = path.join(from, 'b.egbackup');
+  const full = t.mock.method(fs, 'statfsSync', () => ({ bavail: 10, bsize: 1024 }));
+  await assert.rejects(backupOf(from, out), /not enough free disk space/);
+  full.mock.restore();
+  const file = await backupOf(from, out);
+  const again = t.mock.method(fs, 'statfsSync', () => ({ bavail: 10, bsize: 1024 }));
+  await assert.rejects(prepareRestore({ dataDir: dir, file, passphrase: PASS }), /not enough free disk space/);
+  again.mock.restore();
+  assert.deepEqual(list(dir), []);
+
+  // An index that does not match its table: SQLite opens it, only a check finds it.
+  exec(from, `CREATE TABLE x (a); CREATE INDEX xi ON x (a); INSERT INTO x VALUES (1), (2); PRAGMA writable_schema = ON; UPDATE sqlite_schema SET rootpage = (SELECT rootpage FROM sqlite_schema WHERE name = 'samples_idx') WHERE name = 'xi'`);
+  const bad = path.join(from, 'bad.egbackup');
+  await writeBackupFile(bad, PASS, [{ name: DB, file: path.join(from, DB) }, { name: 'master.key', file: path.join(from, 'master.key') }], { created: 5, app: 'x', N });
+  await assert.rejects(prepareRestore({ dataDir: dir, file: bad, passphrase: PASS }), /damaged/);
+
+  const lost = folder(t);
+  createV010(lost);
+  exec(lost, "CREATE TABLE photos (id TEXT); INSERT INTO photos VALUES ('ph_there'), ('ph_lost')");
+  fs.mkdirSync(path.join(lost, 'photos'));
+  fs.writeFileSync(path.join(lost, 'photos/ph_there.jpg'), 'x');
+  const { photos, missing } = await createBackup({ dataDir: lost, out: path.join(lost, 'b.egbackup'), passphrase: PASS, app: 'x', N });
+  assert.deepEqual([photos, missing], [1, 1]);
 });
 
 test('a backup that does not fit is refused before anything changes', async (t) => {
@@ -178,8 +275,9 @@ test('a damaged database can be replaced from a backup, and is kept as it was', 
   fs.writeFileSync(path.join(dir, 'master.key'), fs.readFileSync(path.join(from, 'master.key')));
   await assert.rejects(backupOf(dir, path.join(dir, 'x')), /not a database/);
   assert.deepEqual(list(dir), [DB, 'master.key'], 'a failed backup leaves nothing behind');
-  await prepareRestore({ dataDir: dir, file, passphrase: PASS });
-  assert.deepEqual(fs.readFileSync(path.join(finishRestore(dir), DB)), junk);
+  await restoreAtNextStart({ dataDir: dir, file, passphrase: PASS });
+  const kept = finishRestore(dir);
+  assert.deepEqual(fs.readFileSync(path.join(kept, DB)), junk);
   assert.equal(query(dir, "SELECT id FROM docs WHERE id = 'owner'").length, 1);
 });
 
@@ -189,11 +287,11 @@ test('a prepared restore can be cancelled, and waits while a hub is running', as
   const file = await backupOf(from, path.join(from, 'b.egbackup'));
   fs.rmSync(path.join(from, 'b.egbackup.partial'), { force: true });
   const { hub } = await Hub.claimed(t);
-  await prepareRestore({ dataDir: hub.dataDir, file, passphrase: PASS });
+  await restoreAtNextStart({ dataDir: hub.dataDir, file, passphrase: PASS });
   assert.throws(() => finishRestore(hub.dataDir), /still running/);
   assert.ok(readyRestore(hub.dataDir), 'still waiting');
   assert.equal(list(hub.dataDir).some((f) => /^(before-)?restore-(in|out|\d)/.test(f)), false);
-  cancelRestore(hub.dataDir);
+  await cancelRestore(hub.dataDir);
   await hub.restart();
   assert.equal((await hub.request('GET', '/api/state')).status, 200);
   assert.equal(list(hub.dataDir).some((f) => f.includes('restore')), false);
@@ -265,6 +363,10 @@ test('from the app: back up, change everything, restore the downloaded file, and
   assert.equal(file[1].length, backup.bytes);
   for (const secret of ['Rack', 'grower', 'First basil', fs.readFileSync(path.join(hub.dataDir, 'master.key'), 'utf8').trim(), PASS]) assert.equal(file[1].includes(secret), false);
 
+  // The owner signs in again, which gives the browser a new cookie.
+  assert.equal((await owner.signIn(await hub.code())).data.status, 'ok');
+  await owner.refresh();
+
   // Everything goes, including the backup on the hub itself.
   assert.equal((await owner.call('DELETE', url)).status, 200);
   await owner.project({ name: 'Made afterwards' });
@@ -298,7 +400,7 @@ test('from the app: back up, change everything, restore the downloaded file, and
   assert.equal(Object.keys(snapshot(hub.dataDir)).some((f) => fs.readFileSync(path.join(hub.dataDir, f)).includes(PASS)), false, 'the passphrase is written down nowhere');
 });
 
-test('from the app: a prepared restore can be cancelled, and only a real backup is taken', async (t) => {
+test('from the app: a prepared restore can be cancelled, and is forgotten after an hour', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   await owner.call('POST', '/api/backups', { passphrase: PASS });
   const { backups: [{ id }] } = await job(owner);
@@ -307,6 +409,15 @@ test('from the app: a prepared restore can be cancelled, and only a real backup 
   assert.equal((await owner.call('DELETE', '/api/restore')).status, 200);
   assert.equal((await owner.call('GET', '/api/backups')).data.ready, null);
   for (const bad of ['../../master', `${id}/../x`, 'x', '__proto__']) assert.equal((await owner.call('POST', '/api/restore', { passphrase: PASS, backup: bad })).status, 404, bad);
+  await owner.call('POST', '/api/restore', { passphrase: PASS, backup: id });
+  assert.ok((await job(owner)).ready);
+  await hub.advance(61 * MINUTE);
+  for (let i = 0; i < 100 && readyRestore(hub.dataDir); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(readyRestore(hub.dataDir), null);
+  await owner.stepUp();
+  const tries = await Promise.all(Array.from({ length: 12 }, () => owner.call('POST', '/api/restore', { passphrase: 'a guess at the passphrase' })));
+  assert.ok(tries.some((r) => r.status === 429), 'guessing is slowed down');
+  await job(owner);
   await hub.restart();
   assert.equal(list(hub.dataDir).some((f) => f.includes('restore')), false);
 });
@@ -340,6 +451,62 @@ test('from the command line: back up a running hub, and restore it on another co
   t.after(() => removeDir(other));
   await hub.boot();
   await assertRestored(s);
+  assert.equal(cli(['restore', '--undo'], { EG_DATA_DIR: hub.dataDir }).status, 1, 'there was nothing before');
+
+  // Restore over data in use, then undo: exactly what a person does who picked the wrong backup.
+  await s.owner.project({ name: 'Since then' });
+  await hub.stop();
+  assert.equal(cli(['restore', file], { EG_DATA_DIR: hub.dataDir }).status, 0);
+  await hub.boot();
+  await s.owner.signIn(await hub.code());
+  await s.owner.refresh();
+  for (let i = 0; i < 8; i++) await s.owner.project({ name: `Later ${i}` });
+  await hub.stop();
+  const undone = cli(['restore', '--undo'], { EG_DATA_DIR: hub.dataDir });
+  assert.equal(undone.status, 0, undone.stderr);
+  await hub.boot();
+  await s.owner.signIn(await hub.code());
+  assert.deepEqual((await s.owner.call('GET', '/api/projects')).data.projects.map((p) => p.name).sort(), ['Rack', 'Since then']);
+});
+
+test('the command line changes nothing without a yes, whatever happens at the question', async (t) => {
+  const from = folder(t);
+  createV010(from);
+  const file = await backupOf(from, path.join(from, 'b.egbackup'));
+  const { hub } = await Hub.claimed(t);
+  await hub.stop();
+  const before = query(hub.dataDir, 'SELECT * FROM docs ORDER BY col, id');
+  // The program believes it is in a terminal, and is asked for a yes.
+  const start = () => {
+    const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', "process.stdin.isTTY = true; process.argv.splice(1, 0, 'x'); await import('./tools/backup.js')", 'restore', file], { cwd: ROOT, env: cleanEnv({ EG_BACKUP_PASSPHRASE: PASS, EG_DATA_DIR: hub.dataDir }) });
+    let text = '';
+    const asked = new Promise((resolve) => {
+      for (const s of [p.stdout, p.stderr]) s.on('data', (c) => /\[y\/N\]/.test(text += c) && resolve());
+    });
+    return { p, asked, ended: once(p, 'close').then(() => text) };
+  };
+  const no = start();
+  await no.asked;
+  no.p.stdin.end('n\n');
+  assert.match(await no.ended, /Nothing was changed/);
+  assert.deepEqual(query(hub.dataDir, 'SELECT * FROM docs ORDER BY col, id'), before);
+  assert.deepEqual(list(hub.dataDir).filter((f) => !f.startsWith(DB)), ['master.key']);
+
+  const late = start();
+  await late.asked;
+  await hub.boot(); // by a service manager, say
+  assert.doesNotMatch(hub.log, /restored/);
+  late.p.stdin.end('y\n');
+  assert.match(await late.ended, /still running/);
+  await hub.stop();
+
+  const killed = start();
+  await killed.asked;
+  killed.p.kill('SIGKILL');
+  await killed.ended;
+  await hub.boot();
+  assert.doesNotMatch(hub.log, /restored/);
+  assert.equal(list(hub.dataDir).some((f) => /^before-restore|^restore-(ready|in-|out-)/.test(f)), false);
 });
 
 test('a hub whose master key comes from EG_MASTER_KEY can be backed up and restored', async (t) => {
@@ -352,6 +519,16 @@ test('a hub whose master key comes from EG_MASTER_KEY can be backed up and resto
   assert.ok((await job(owner)).ready);
   await hub.restart();
   assert.equal((await owner.signIn(await hub.code())).status, 200);
+  assert.equal(fs.existsSync(path.join(hub.dataDir, 'master.key')), false, 'that key stays off this disk');
+  // Prepared, then started with another key, or with none: the restore is dropped, the data stays.
+  await owner.refresh();
+  await owner.call('POST', '/api/restore', { passphrase: PASS, backup: id });
+  assert.ok((await job(owner)).ready);
+  await hub.stop();
+  assert.throws(() => finishRestore(hub.dataDir, crypto.randomBytes(32)), /nothing was changed.*EG_MASTER_KEY/);
+  assert.equal(readyRestore(hub.dataDir), null);
+  hub.env = {};
+  await assert.rejects(hub.boot(), /key of this data is missing/);
   // Elsewhere, without the setting, the key in the backup is used.
   await hub.stop();
   const file = path.join(folder(t), name);

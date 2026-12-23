@@ -175,14 +175,18 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   be read without the passphrase. A changed, cut or reordered file is refused.
 - **Everything is in it**, including the master key, so its passphrase protects as much as your sign-in
   does. The passphrase is never stored, logged or taken from the command line.
-- Making, downloading, deleting and restoring each need a fresh authenticator code and are written to
-  the audit log. At most 10 passphrases are tried per minute.
-- While a backup is made, a copy of the database is in `data/`, with the same owner-only permissions.
+- In the app, making, downloading, deleting and restoring each need a fresh authenticator code and are
+  written to the audit log. At most 10 passphrases are tried per minute. The command line needs no code
+  and logs only restores: whoever can run it can already read `data/`.
+- While a backup is made or checked, a copy of its content is in `data/`, with the same owner-only
+  permissions. If the hub is cut off in the middle, that copy is removed within two days.
 - **A restore** is unpacked and checked beside the current data: only file names the app knows, a whole
   database, a matching key, no newer version. The swap happens before the hub opens anything, and an
   interrupted one is finished by the next start. The old data is kept, never overwritten.
 - **After a restore** all sign-ins and agent connections have ended, so one that was removed since the
-  backup cannot return. Trusted devices, controllers and recovery codes are as they were then: check them.
+  backup cannot return. Devices in both the backup and the data it replaces keep their current state,
+  so a revoked one stays revoked. The device used for a restore in the app stays trusted. Controllers,
+  recovery codes and other devices are as they were then: check them.
 
 ### History and downloads
 
