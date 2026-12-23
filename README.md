@@ -26,7 +26,7 @@ first simulated, then driven by your real hardware.
 
 ## Quick start
 
-Requires Node.js 22.5 or newer. Nothing to install.
+Requires Node.js 22.13 or newer. Nothing to install.
 
 ```bash
 npm start
@@ -51,6 +51,25 @@ Run the checks any time with:
 npm test
 ```
 
+GitHub runs the same checks on Linux and Windows for every push and pull request
+([checks.yml](.github/workflows/checks.yml)). Before you push, this looks for hub data, keys and
+tokens that must not become public:
+
+```bash
+npm run check:private
+```
+
+### Try it without signing in
+
+```bash
+npm run test-mode
+```
+
+Open `http://localhost:8790`. The app is already signed in as a made-up owner with three simulated
+projects, and an amber bar marks every screen as test mode. It is for trying and developing the
+app only: it answers on this computer alone, cannot use live hardware, never reads or changes
+`data/`, and deletes everything when you press Ctrl+C. The normal start always asks for the full sign-in.
+
 ## What you get
 
 | | |
@@ -58,11 +77,13 @@ npm test
 | **Overview** | Your projects, plus an empty **+** widget to start a new one. |
 | **New project** | A six-step scale (single control loop → countertop → rack → room → greenhouse → off-grid tiny house) with rough hardware cost, build time and complexity for each; creative sparks; site, hardware, twin and dashboard settings; open/repairable and safety principles. Everything is written live into a **brief for Claude** you can edit. |
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. |
-| **Dashboard** | Gauges, levels, sparklines and controls generated from the project's channels. Commands are range-checked. |
+| **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, read exact values or view them as a table. Commands are range-checked. |
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude as an MCP connector, with per-connection permissions and one-click revoke. |
 | **Security** | Posture summary, trusted-device list, active sign-ins, credentials and the audit trail. |
+
+It works on a phone as well as a desktop, and has a dark and a light look (the button next to Sign out).
 
 Every new project starts with a working simulated starter twin for its scale, so there is
 something to explore before any AI or hardware is involved.
@@ -264,6 +285,15 @@ The page runs under a strict Content-Security-Policy with Trusted Types: no inli
 styles, no `innerHTML`, no third-party origins. Build DOM with the `h()` helper in
 `public/js/dom.js`.
 
+Two tools help, both using an installed copy of Firefox (open source) and throwaway made-up data:
+
+```bash
+npm run check:ui    # opens every screen at desktop and phone size, dark and light, and tries the main actions
+npm run measure     # start-up time, memory, page weight and response times
+```
+
+The goals and the latest numbers are in [docs/performance.md](docs/performance.md).
+
 ## Project layout
 
 ```
@@ -272,9 +302,10 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              mcp.js (agent tools)                  schema.js (design validation + agent guide)
              store.js (database)  migrations.js (database upgrades)
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
-public/      index.html, css/, js/ (dom, api, app, catalog, twin3d, twin2d, widgets, qr, views/)
+public/      index.html, css/, js/ (dom, api, app, theme, catalog, chart, twin3d, twin2d, widgets, qr, views/)
 hardware/    eg_node.py (reference node client), README.md (protocol)
-tools/       mcp-bridge.js (stdio bridge for Claude Desktop)
+tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed-in demo on throwaway data)
+             ui-check.js (tries every screen in Firefox)     measure.js (speed and size)
 test/        smoke.test.js (end-to-end security and behaviour checks)
              migrations.test.js (updating from 0.1.0 without losing anything)
 ```

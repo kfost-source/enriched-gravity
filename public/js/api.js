@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Same-origin API client: CSRF headers on every call, and a transparent
 // "confirm with your authenticator" prompt when an action needs it.
-import { h, modal } from './dom.js';
+import { h, modal, setHubTime } from './dom.js';
 
 export const session = { state: null };
 
@@ -13,8 +13,15 @@ export class ApiError extends Error {
   }
 }
 
-async function request(method, path, body) {
+// The hub signs an unattended page out. Refreshes the page makes by itself say so, unless
+// someone has touched it since the last request, so only a person keeps the sign-in alive.
+let touched = false;
+for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => (touched = true), { capture: true, passive: true });
+
+async function request(method, path, body, background) {
   const headers = { 'X-EG-Request': 'fetch' };
+  if (background && !touched) headers['X-EG-Background'] = '1';
+  touched = false;
   if (method !== 'GET') headers['Content-Type'] = 'application/json';
   if (session.state?.csrf) headers['X-EG-CSRF'] = session.state.csrf;
   let res;
@@ -23,6 +30,7 @@ async function request(method, path, body) {
   } catch {
     throw new ApiError(0, 'offline', 'Cannot reach the server.');
   }
+  setHubTime(Date.parse(res.headers.get('date')));
   let data = null;
   try {
     data = await res.json();
@@ -33,9 +41,9 @@ async function request(method, path, body) {
   return data;
 }
 
-export async function api(method, path, body) {
+export async function api(method, path, body, background) {
   try {
-    return await request(method, path, body);
+    return await request(method, path, body, background);
   } catch (e) {
     if (e.code === 'step_up_required') {
       if (await stepUp()) return request(method, path, body);
@@ -47,7 +55,17 @@ export async function api(method, path, body) {
     throw e;
   }
 }
-api.get = (p) => api('GET', p);
+// The last answer to each read, kept in memory only so a screen can open at once and then refresh.
+// It is emptied when the owner signs out and is never written to the device.
+const seen = new Map();
+export const remembered = (path) => seen.get(path);
+export const forgetAll = () => seen.clear();
+api.get = async (p, { background = false } = {}) => {
+  const who = session.state?.csrf;
+  const data = await api('GET', p, undefined, background);
+  if (who && who === session.state?.csrf && !p.includes('/history')) seen.set(p, data);
+  return data;
+};
 api.post = (p, b) => api('POST', p, b);
 api.patch = (p, b) => api('PATCH', p, b);
 api.put = (p, b) => api('PUT', p, b);
