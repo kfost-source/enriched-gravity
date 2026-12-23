@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Automation tab: schedules, rules and limits, their preview, and what is happening now.
 // Loaded only when the tab is opened.
-import { h, clear, icon, field, select, toast, toggle, confirmDialog, dateTime } from '../dom.js';
+import { h, blank, clear, icon, field, select, toast, toggle, confirmDialog, dateTime } from '../dom.js';
 import { api } from '../api.js';
 import { amount, countdown, describe, describeLimits, duration } from '../automation/words.js';
 import { limitsDialog, manualDialog, ruleDialog, scheduleDialog } from '../automation/forms.js';
@@ -13,7 +13,7 @@ const sheets = ['plants', 'automation'].filter((n) => ![...document.querySelecto
 
 const isDosing = (c) => /^(ph|ec|orp|ms\/cm|[µμu]s\/cm)$/i.test(c.unit.trim()) || /^(ph|ec|orp)(_|$)|_(ph|ec|orp)$/.test(c.key);
 
-export async function automationTab(body, getProject, values, onStopChange, press) {
+export async function automationTab(body, getProject, values, onStopChange, press, machine) {
   const project = getProject(), base = `/api/projects/${project.id}`;
   const channels = () => getProject().channelDefs;
   const channel = (k) => channels().find((c) => c.key === k);
@@ -57,6 +57,8 @@ export async function automationTab(body, getProject, values, onStopChange, pres
   const putProgram = (p) => save({ programs: a.doc.programs.some((x) => x.id === p.id) ? a.doc.programs.map((x) => (x.id === p.id ? p : x)) : [...a.doc.programs, p] });
 
   /* ---------- now ---------- */
+  /** No outputs, and none before either: there is nothing to set up or to look back at. */
+  const nothing = () => !a.broken && !a.stop && !outputs().length && !a.doc.programs.length && !a.log.length;
   function status() {
     if (a.broken) {
       return h('section.card.estop-card', h('div.row.between.wrap', h('div.grow', h('h2', 'The saved automation settings cannot be read'), h('p.muted', 'The hub no longer knows your limits, so it has stopped this project. You can switch outputs off, but nothing can be started. The damaged settings are kept. A backup of the hub may still have good ones. Or start over with empty settings: you then set your limits again, and release the emergency stop when you are ready.')),
@@ -65,6 +67,10 @@ export async function automationTab(body, getProject, values, onStopChange, pres
     if (a.stop) {
       return h('section.card.estop-card', h('div.row.between.wrap', h('div.grow', h('h2', 'Emergency stop is on'), h('p.muted', 'Every output was told to go to its safe value, and nothing can be started. Check your system before you release it. Automation stays off afterwards.'), a.unsaved ? h('p.small.warn-text', 'The stop could not be saved, so a restart of the hub would forget it. Is the disk full? The hub keeps trying.') : null),
         h('button.btn', { type: 'button', on: { click: async () => { await run('stop/release', {}, 'Released. Nothing was started.'); onStopChange?.(); } } }, 'Release')));
+    }
+    if (nothing()) {
+      return h('section.card', blank(machine ? { ic: 'bolt', title: 'The machine runs by itself', text: 'Its own controller decides when to mix, check and deliver. There is nothing to schedule here.', action: h('a.btn', { href: `#/p/${project.id}/dashboard` }, 'See what it is doing') }
+        : { ic: 'bolt', title: 'Nothing to switch yet', text: 'Schedules, rules and limits are for outputs such as a pump or a fan, and this project has none. Ask your AI to add them, or paste a design on the AI tab.', action: h('a.btn', { href: `#/p/${project.id}/ai` }, 'Go to the AI tab') }));
     }
     const programs = a.doc.programs.filter((p) => p.on);
     const text = a.enabled ? 'Your schedules and rules are running, in Simulation.'
@@ -76,7 +82,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
       ? h('button.btn', { type: 'button', on: { click: () => run('automation/off', {}, 'Automation is off') } }, 'Switch off')
       : h('button.btn.primary', { type: 'button', disabled: !a.simulation || !a.previewed || !programs.length, on: { click: () => run('automation/on', {}, 'Automation is on') } }, 'Switch on');
     return h('section.card', h('div.row.between.wrap', h('div.grow', h('div.row', h('h2', 'Automation'), h('span.chip', { class: a.enabled ? 'ok' : '' }, h('span.dot'), a.enabled ? 'On' : 'Off')),
-      h('p.muted', text), a.unprotected.length && Object.keys(a.doc.limits).length ? h('p.small.warn-text', `Not confirmed by: ${a.unprotected.join(', ')}. These controllers may not enforce the hub's limits by themselves. The limits count there only while the hub is connected.`) : null, a.offReason && !a.enabled ? h('p.small.faint', `Last switched off: ${a.offReason}`) : null), button));
+      h('p.muted', text), a.simulation ? h('p.small.faint', 'Schedules and rules only run in Simulation for now. They do not switch live hardware yet. Limits and the emergency stop already do.') : null, a.unprotected.length && Object.keys(a.doc.limits).length ? h('p.small.warn-text', `Not confirmed by: ${a.unprotected.join(', ')}. These controllers may not enforce the hub's limits by themselves. The limits count there only while the hub is connected.`) : null, a.offReason && !a.enabled ? h('p.small.faint', `Last switched off: ${a.offReason}`) : null), button));
   }
 
   function outputRow(c) {
@@ -164,6 +170,12 @@ export async function automationTab(body, getProject, values, onStopChange, pres
     const at = document.activeElement, label = host.contains(at) && !previewBox.contains(at) ? at.getAttribute('aria-label') || at.textContent : null;
     timers = [];
     chips = [];
+    if (nothing()) {
+      clear(now).append(status());
+      for (const box of [list, previewBox, logBox]) clear(box);
+      previewFor = null;
+      return;
+    }
     clear(now).append(status(), outputs().length ? h('section.card.mt-lg', h('h2', 'Outputs'), h('ul.plain.mt', outputs().map(outputRow))) : h('div.card.mt-lg', h('p.muted', 'This project has no outputs yet.')));
     const add = (dialog, extra) => dialog({ outputs: outputs(), limits: a.doc.limits, batches, save: putProgram, ...extra });
     clear(list).append(h('section.card.mt-lg', h('div.row.between.wrap', h('h2', 'Schedules and rules'),

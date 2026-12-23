@@ -602,6 +602,8 @@ test('somebody who puts a folder or files in the place of ours while it installs
 test('a folder that is there already is never used or closed, only replaced if it is empty', async (t) => {
   const c = await computer(t), one = c.release('1.0.0', { schema: 1 });
   const install = () => c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
+  // Windows gives a folder made again the birth time of the one before, and Linux may give it the same number.
+  const which = () => { const s = fs.statSync(c.at('own'), { bigint: true }); return `${s.ino} ${s.birthtimeNs}`; };
   let made;
   const closed = [];
   const between = (fn) => (c.broken.close = (dir) => (closed.push(dir), dir === c.layout.app && fn()));
@@ -613,10 +615,10 @@ test('a folder that is there already is never used or closed, only replaced if i
   fs.rmSync(c.layout.app, { recursive: true });
   between(() => {
     fs.mkdirSync(c.at('own'));
-    made = fs.statSync(c.at('own'), { bigint: true }).birthtimeNs;
+    made = which();
   });
   await install();
-  assert.notEqual(fs.statSync(c.at('own'), { bigint: true }).birthtimeNs, made, 'a new folder');
+  assert.notEqual(which(), made, 'a new folder');
   assert.deepEqual(closed.slice(1), [c.layout.app, c.at('own')]);
 });
 
