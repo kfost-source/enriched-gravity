@@ -174,10 +174,15 @@ export function loadSession(ctx, passive = false) {
   if (!passive && t - s.saved > 60_000) {
     s.saved = t;
     s.ip = ctx.ip;
-    col.sessions.put(s.hash, s);
     device.lastSeen = t;
     device.ip = ctx.ip;
-    col.devices.put(device.id, device);
+    try {
+      col.sessions.put(s.hash, s);
+      col.devices.put(device.id, device);
+    } catch (e) {
+      // On a full disk the owner must still be able to press the emergency stop.
+      log.warn('save_failed', `Could not save when a sign-in was last used: ${e.message}`);
+    }
   }
   ctx.session = s;
   ctx.device = device;

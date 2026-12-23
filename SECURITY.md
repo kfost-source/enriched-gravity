@@ -269,6 +269,10 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   backup cannot return. Devices in both the backup and the data it replaces keep their current state,
   so a revoked one stays revoked (not if the replaced database is too damaged to read; the log of the hub says so then). The device used for a restore in the app stays trusted. Controllers,
   recovery codes and other devices are as they were then: check them.
+- **Automation is off** after a restore, limits are those of the backup, and an emergency stop stays on if it was on in the backup or
+  just before the restore. Today's running times stay, and real outputs that run are still put to rest where the restored project
+  uses Simulation or describes them differently. If the data being replaced is too damaged to read, the hub cannot know about
+  a stop in it and says so in its log.
 
 ### Installed as a service
 
@@ -290,6 +294,41 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - Hourly summaries are kept for five years, longer than "Keep history for" in the project
   settings, which covers single readings. Deleting a project deletes its summaries too.
 
+## Automation
+
+Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md) has the exact meaning of each.
+
+| Route (under `/api/projects/:id`) | Needs |
+|---|---|
+| `GET automation`, `POST automation/preview`, `POST automation/off`, `POST automation/manual`, `POST stop` | signed-in owner |
+| `PUT automation` | signed-in owner; an authenticator code if a limit gets weaker |
+| `POST automation/on`, `POST automation/reset`, `POST stop/release` | signed-in owner and an authenticator code |
+
+- **Off by default.** It can only be switched on after a preview of exactly these settings, and in Simulation only. It switches
+  itself off when the settings, a channel it uses or the data source change.
+- **Every command passes the same check**, from the owner, an AI connection or a schedule: when it is given, and again just
+  before it is delivered to a controller. Limits and the emergency stop therefore hold for all of them. Setting an output to its safe value is
+  always allowed and skips the limit on the number of commands. For the signed-in owner, that and the emergency stop also skip
+  the limit on requests per address.
+- **AI connections** have no tool to read or change automation, to switch it on or off, or to release the emergency stop. Nor can a
+  redesign get around them: an AI cannot add, remove or change outputs while the emergency stop is on or the project uses live
+  hardware, nor outputs that have limits, nor the sensors their conditions depend on. The owner cannot either while the stop is on, while a real output
+  runs, or if the limits would no longer fit. Any other redesign of a channel in use switches automation off.
+- **The emergency stop** needs no code to press, survives a restart, and starts nothing when released. If it cannot be
+  saved, for example on a full disk, it holds all the same, the page says so, and the hub keeps trying to save it.
+- **Commands to switch off** go out with every sync until the controller confirms them, for at most 5 minutes. After that, the hub begins
+  again for an output that it knows to be running, for as long as the hardware does not report the value. Every controller that ran the output has to confirm. If none is known to have it, all of the project's controllers are told. On a full disk, readings
+  and commands go on without being written down.
+- **Settings that cannot be read** stop the project: only safe values are accepted, and controllers keep the last limits they have. The damaged
+  settings are not overwritten until the owner starts over, with an authenticator code.
+- **An old or impossible reading** never keeps anything running. This cannot detect a sensor that is wrong but believable.
+- Settings are checked field by field, and unknown fields are refused. Sizes are limited: 128 KB, 40 outputs, 50 schedules and rules.
+  One preview runs at a time, in short steps, so that it does not hold up the hub.
+- The log of what automation did keeps the last 500 entries of a project. Changes of settings, switching on and off, and
+  emergency stops are in the audit log.
+- **All of this runs on the hub.** If the hub stops, a controller only has its own protection: `fail_safe()` after 5 failed
+  syncs. It is software, and does not replace a float switch, a fuse or a switch that cuts the power.
+
 ## Hardware nodes
 
 - **Outbound only.** Controllers call the hub; nothing listens on the network your equipment uses and no
@@ -306,18 +345,25 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   the press, and one that arrives later is refused, so a slow network cannot act on it late.
   A setting that still waits for an earlier one is dropped when the page loses its connection.
   Switching an output off is accepted however late it is, and nothing pressed earlier can undo it.
-  It is sent again until the controller confirms it, and no agent can replace it before that.
-  Only a restart of the hub in between loses it, so check the reading of the output after one.
+  It is sent again until the controller confirms it, and for the first 5 minutes no agent can replace it before that.
+  After a restart of the hub in between, check the reading of the output: on a full disk, for example, it can get lost.
 - **Each command says whether it is meant for the simulation or for live hardware.** If the owner has
   switched since, or a command for live hardware does not say so, it is refused. A page or an AI
   that still believes it is playing with the simulation cannot move anything real. Switching off
   always works.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
-  and no commands are sent. Switching cancels waiting commands and clears the current values, and
+  and nothing designed or set in Simulation reaches the hardware. Controllers keep the limits and safe values that held when
+  the project left Live hardware, and if it was never Live they get the emergency stop, with 0 as
+  the safe value of every output. The only commands sent put outputs that
+  still run back to those safe values. Going to Live hardware is refused during an emergency stop. Switching cancels waiting commands and clears the current values, and
   history shows only samples from the source in use.
 - The reference client drops stale commands and never acknowledges a failed one. It calls
   `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.
   It ends runs that reach their longest time by itself, also without the hub.
+- **Limits on the controller.** The limits and the emergency stop are sent as one set, signed for that
+  node. The client keeps it with the signature, checks it again after a restart, and refuses a set that is older, altered,
+  for another node or project, or not fully understood. If the saved set is damaged, nothing may run until the
+  hub has sent it again. Whoever can read the node key can also forge a set.
 - **Device drivers are installed on the controller by hand**, never through the hub: there is no
   request that sends code, settings or approvals to a controller. `devices.py run` and the
   MicroPython client run a driver only after you approve it, and a changed file ends the approval.

@@ -6,8 +6,8 @@ import { sparkline } from './chart.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const STALE_MS = 20_000;
-/** The value that switches an output off. The hub accepts it always, however late and for either source. */
-export const safeValue = (ch) => (ch.type === 'boolean' ? 0 : ch.min);
+/** The value that switches an output off, unless the owner set another safe value: the one closest to 0, as in server/limits.js. The hub accepts it always, however late and for either source. */
+export const safeValue = (ch) => (ch.type === 'boolean' ? 0 : Math.min(ch.max, Math.max(ch.min, 0)));
 
 function gauge(ch) {
   // 240° arc, r = 40, centred at (50, 50).
@@ -34,9 +34,10 @@ function limitText(ch) {
 
 /**
  * @param ch       channel definition
- * @param to       { press, command, losses }: press() is taken at the moment of the click, and
+ * @param to       { press, command, losses, off }: press() is taken at the moment of the click, and
  *                 command(key, value, press) => Promise<{status, elsewhere}> sends it (actuators only);
- *                 losses() is how often the connection was lost, so that a press never waits across that
+ *                 losses() is how often the connection was lost, so that a press never waits across that;
+ *                 off() is the safe value the owner set
  * @param onOpen   opens the full chart (number sensors only)
  * @param saved    the value is a saved copy, so it is old however recent it looks
  */
@@ -66,7 +67,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
     let newest = 0, onItsWay = Promise.resolve();
     const send = async (value) => {
       const press = to.press(), turn = ++newest, before = to.losses();
-      if (value !== safeValue(ch)) {
+      if (value !== (to.off?.() ?? safeValue(ch))) {
         if (press.pressed === undefined) {
           state.textContent = 'Not sent: still connecting to the hub. Try again in a moment.';
           return putBack();
