@@ -49,6 +49,25 @@ How to read this:
   both versions on the same one.
 - Not measured: a real phone, and browsers other than Firefox.
 
+## Limits
+
+GitHub checks these for every change, on Linux and Windows. They need no browser and leave a lot of
+room, because GitHub's computers are slower and differ from day to day. They catch a mistake, such as
+a large file on the first screen, and do not replace measuring.
+
+| | Limit |
+|---|---|
+| First screen, sent (without the 3D view, which is loaded later) | 120 KB |
+| All files of the app, sent | 250 KB |
+| Start-up to first page, middle of five | 2000 ms |
+| Memory after 10 s idle | 150 MB |
+
+```bash
+npm run check:speed
+```
+
+The limits are in `tools/check-speed.js`.
+
 ## Method
 
 `npm run measure` does all of this with throwaway made-up data and an installed copy of Firefox:

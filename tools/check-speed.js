@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Fails when the app has become much heavier or slower than it was. Needs no browser, so GitHub
+// runs it for every change. The limits leave a lot of room: they are there to catch a mistake,
+// such as a large file on the first screen, not small differences between computers.
+// Real times on real screens: `npm run measure` and docs/performance.md.
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { Hub, ROOT } from './lib/hub.js';
+
+const LIMITS = {
+  first: { name: 'First screen, sent', max: 120, unit: 'KB' },
+  all: { name: 'All files of the app, sent', max: 250, unit: 'KB' },
+  start: { name: 'Start-up to first page', max: 2000, unit: 'ms' },
+  memory: { name: 'Memory when idle', max: 150, unit: 'MB' },
+};
+
+const get = (hub, url, zipped) => new Promise((resolve, reject) => {
+  http.get({ host: '127.0.0.1', port: hub.port, path: url, agent: false, headers: { Host: new URL(hub.origin).host, ...(zipped && { 'Accept-Encoding': 'gzip' }) } }, (r) => {
+    const parts = [];
+    r.on('data', (c) => parts.push(c)).on('error', reject).on('end', () => (r.statusCode === 200 ? resolve(Buffer.concat(parts)) : reject(new Error(`${url} answered ${r.statusCode}.`))));
+  }).on('error', reject);
+});
+
+/** The page and everything it loads by itself. What is loaded later, with import(), is not part of it. */
+async function firstScreen(hub) {
+  const found = new Set(['/']);
+  for (const url of found) { // grows while it is read
+    if (!/(\/|\.html|\.js)$/.test(url)) continue;
+    const text = (await get(hub, url)).toString();
+    const links = url.endsWith('.js') ? /^\s*(?:import|export)\s*(?:[\w\s{},*$]*?\sfrom\s*)?['"]([^'"]+)['"]/gm : /\s(?:src|href)="([^"#]+)"/g;
+    for (const [, to] of text.matchAll(links)) found.add(new URL(to, hub.origin + url).pathname);
+  }
+  return [...found];
+}
+
+const weigh = async (hub, urls) => (await Promise.all(urls.map((u) => get(hub, u, true)))).reduce((n, b) => n + b.length, 0) / 1024;
+
+const hub = await Hub.create();
+const got = {};
+try {
+  const starts = [];
+  for (let i = 0; i < 5; i++) {
+    await hub.stop();
+    starts.push(await hub.start());
+  }
+  got.start = starts.sort((a, b) => a - b)[2];
+  await hub.claim();
+  await hub.project('Demo grow rack', 3);
+  await new Promise((r) => setTimeout(r, 10_000));
+  got.memory = hub.residentMB();
+
+  const first = await firstScreen(hub);
+  if (!first.includes('/js/app.js') || !first.includes('/css/app.css') || first.length < 10) throw new Error(`Only found ${first.join(', ')}. This check no longer understands how the page loads its files.`);
+  got.first = await weigh(hub, first);
+  const files = fs.readdirSync(path.join(ROOT, 'public'), { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+  got.all = await weigh(hub, files.map((f) => `/${path.relative(path.join(ROOT, 'public'), path.join(f.parentPath, f.name)).replaceAll('\\', '/')}`));
+} finally {
+  await hub.destroy();
+}
+
+const rows = Object.entries(LIMITS).map(([k, { name, max, unit }]) => ({ name, now: `${Math.round(got[k])} ${unit}`, limit: `${max} ${unit}`, ok: got[k] <= max }));
+for (const r of rows) console.log(`${r.ok ? 'ok      ' : 'TOO MUCH'}  ${r.name.padEnd(28)}${r.now.padStart(8)}   limit ${r.limit}`);
+if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `| ${process.platform} | Now | Limit |\n|---|---|---|\n${rows.map((r) => `| ${r.ok ? '' : '**Too much:** '}${r.name} | ${r.now} | ${r.limit} |`).join('\n')}\n`);
+for (const r of rows) if (!r.ok && process.env.GITHUB_ACTIONS) console.log(`::error::${r.name}: ${r.now}, the limit is ${r.limit}`);
+if (rows.some((r) => !r.ok)) {
+  console.error('\nFind out why before raising a limit in tools/check-speed.js.');
+  process.exitCode = 1;
+}

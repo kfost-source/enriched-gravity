@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A throwaway hub for developing and testing: the ordinary server on its own port, with its
 // own temporary data folder, a made-up owner and simulated projects. Never touches ./data.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -65,6 +65,13 @@ export class Hub {
       if (ok) return performance.now() - t0;
       await new Promise((r) => setTimeout(r, 4));
     }
+  }
+
+  /** Memory the server holds right now, in MB. */
+  residentMB() {
+    const { pid } = this.proc;
+    if (process.platform === 'win32') return Number(execFileSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Process -Id ${pid}).WorkingSet64`], { encoding: 'utf8' })) / 1048576;
+    return Number(execFileSync('ps', ['-o', 'rss=', '-p', String(pid)], { encoding: 'utf8' })) / 1024;
   }
 
   async stop() {

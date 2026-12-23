@@ -376,6 +376,9 @@ The goals and the latest numbers are in [docs/performance.md](docs/performance.m
 
 ## Project layout
 
+[How the app is put together](docs/architecture.md), [how to work on it](CONTRIBUTING.md) and
+[what changed](CHANGELOG.md) have pages of their own.
+
 ```
 server/      index.js (router, request pipeline)   security.js (crypto, headers, limits)
              auth.js (owner, devices, sessions)    oauth.js (connector sign-in, tokens)
@@ -390,6 +393,7 @@ public/      index.html, css/, js/ (dom, api, app, theme, catalog, chart, twin3d
 hardware/    eg_node.py (reference node client), README.md (protocol)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed-in demo on throwaway data)
              ui-check.js (tries every screen in Firefox)     measure.js (speed and size)
+             check-speed.js (limits for size, start-up and memory)
 test/        smoke.test.js (end-to-end security and behaviour checks)
              migrations.test.js (updating from 0.1.0 without losing anything)
              plants.test.js (batches, stages, grow log, photos)
