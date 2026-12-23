@@ -195,6 +195,20 @@ test('"off" is still known after an output was removed by hand, and after its co
   assert.equal(await safe(), 20);
 });
 
+test('removed and back again in Simulation, an output still waits until its controller has the new settings', async (t) => {
+  const { owner, base, add, edit, remove, command, sync } = await setUp(t);
+  await add(motor);
+  await sync({ motor: 0 }, { limits: 1000 });
+  assert.equal(await edit('motor', { max: 50 }), 200);
+  const waits = async () => assert.match(String(await command('motor', 10)), /has not taken over the new settings/);
+  await waits();
+  await owner.call('PATCH', base, { sim: true });
+  assert.equal(await remove('motor'), 200);
+  assert.equal((await owner.call('PUT', `${base}/design`, { channels: [{ ...motor, max: 50 }] })).status, 200);
+  await owner.call('PATCH', base, { sim: false });
+  await waits();
+});
+
 test('in Simulation, a report from before the last "on" took effect does not confirm "off"', async (t) => {
   const { owner, base, add, remove, command, sync } = await setUp(t);
   await add(motor);

@@ -531,7 +531,7 @@ test('a controller that was replaced does not get the commands of the new one', 
   assert.deepEqual([p.sync({}, false, other), p.sync()], [[0], []]);
 });
 
-test('an "off" survives a visit to the simulation and a new range', () => {
+test('an "off" survives a visit to the simulation, and does not follow a new range', () => {
   const p = setup();
   p.source(false);
   p.command(0);
@@ -555,6 +555,16 @@ test('an "off" survives a visit to the simulation and a new range', () => {
   assert.deepEqual(p.sync(), [5]);
   min(0);
   assert.deepEqual(p.sync(), [5], 'where the owner set it');
+});
+
+test('an "off" from before the first controller connects does not become a higher value with a new range', () => {
+  const p = setup();
+  p.source(false);
+  p.command(0);
+  const { doc, base } = call('GET /api/projects/:id/automation', { id: p.id });
+  call('PUT /api/projects/:id/automation', { id: p.id }, { base, doc: { ...doc, limits: { valve_open: { safe: 5 } } } });
+  call('PUT /api/projects/:id/design', { id: p.id }, { channels: col.projects.get(p.id).channels.map((c) => (c.key === 'valve_open' ? { ...c, min: 5 } : c)) });
+  assert.deepEqual(p.sync(), [0], 'not 5, which could mean "run" to a controller that keeps no limits');
 });
 
 test('a new range never turns a waiting "off" into a value that runs something backwards', () => {

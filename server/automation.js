@@ -461,11 +461,6 @@ export function followNewSettings(project, key) {
   delete a.acked[key];
   delete a.near[key];
 }
-/** It was removed: nothing has to follow any more. What it did stays known under its key. */
-export function forgetFollow(project, key) {
-  delete of(project).state.follow[key];
-  dirty(of(project));
-}
 function waitsForController(project, a, key) {
   const f = a.state.follow[key];
   if (!f || project.sim?.enabled) return false;
@@ -994,8 +989,9 @@ export function registerAutomation(route) {
     const same_ = docPrint(doc) === docPrint(a.doc);
     if (same_) return view(project);
     const newSafe = moved.length > 0;
-    // What the owner sets here is the owner's, also if the hub wrote the same value down once.
-    const kept = Object.fromEntries(Object.entries(a.state.kept).filter(([k]) => !doc.limits[k] || JSON.stringify(doc.limits[k]) === JSON.stringify(a.doc.limits[k])));
+    // What the owner sets here is the owner's, also if the hub wrote the same value down once. That hardware can know the output stays true.
+    const setHere = (k) => doc.limits[k] && JSON.stringify(doc.limits[k]) !== JSON.stringify(a.doc.limits[k]);
+    const kept = Object.fromEntries(Object.entries(a.state.kept).filter(([k, x]) => !setHere(k) || x.known).map(([k, x]) => [k, setHere(k) ? { ...x, safe: null } : x]));
     const next = { doc, clock: wallClock(doc.timeZone), state: { ...a.state, kept } };
     if (a.enabled && !whyNot(project, a) && onlyLess(a.doc, doc)) next.enabled = next.previewed = print(project, doc);
     else if (a.enabled) Object.assign(next, { enabled: null, offReason: 'It was changed. Preview it again, then switch it on.' });

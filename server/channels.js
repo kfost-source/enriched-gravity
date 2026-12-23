@@ -6,7 +6,7 @@ import { col, db, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateChannels } from './schema.js';
-import { checkDesign, forgetFollow, offWouldMove, programsWith, remembersOutput, saveDesign, whyNotOff } from './automation.js';
+import { checkDesign, offWouldMove, programsWith, remembersOutput, saveDesign, whyNotOff } from './automation.js';
 import { restValue } from './limits.js';
 import { broadcast, commandWaits, forgetReading, restSimulated } from './telemetry.js';
 import { view } from './projects.js';
@@ -157,7 +157,6 @@ export function registerChannels(route) {
     if (from.length) refuse(409, 'channel_used', `In Simulation, these are worked out from ${old.label}: ${from.join(', ')}. Remove them first, or ask your AI to change them.`);
     const channels = p.channels.filter((c) => c !== old);
     save(p, channels, `${named(old)} removed`, ctx.ip);
-    forgetFollow(p, old.key);
     forgetReading(p.id, old.key);
     return { project: view(p) };
   });
