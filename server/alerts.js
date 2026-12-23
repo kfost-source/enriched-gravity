@@ -10,6 +10,7 @@ import { HttpError } from './security.js';
 import { latest, broadcast, nodeView } from './telemetry.js';
 import { automationState } from './automation.js';
 import { JUST_STOPPED } from './limits.js';
+import { doubtfulDate, mayClean } from './lived.js';
 
 const now = S.now;
 const SECOND = 1000, MINUTE = 60_000, DAY = 86_400_000;
@@ -251,7 +252,7 @@ export function watch(stateOf = automationState) {
 export function prune() {
   try {
     for (const { id } of col.projects.all()) {
-      q.pruneOld.run(id, now() - KEEP_DAYS * DAY);
+      if (mayClean()) q.pruneOld.run(id, now() - KEEP_DAYS * DAY);
       const over = q.cutoff.get(id, KEEP_EACH);
       if (over) q.pruneMany.run(id, over.id);
     }
@@ -274,8 +275,14 @@ const view = (a) => ({
   label: a.label, value: a.value, bound: a.bound, unit: a.unit, opened: a.opened, cleared: a.cleared, reason: a.reason, acked: a.acked, snoozed: a.snoozed, detail: a.detail, recovering: !!a.recovering,
 });
 
+/** About the hub itself, not a project. It is over once the owner has confirmed the date, or it is set right. */
+function dateAlert() {
+  const d = doubtfulDate(), minute = now() - (now() % MINUTE); // so that the page is not drawn again every few seconds
+  return d ? [{ id: 'date', project: null, projectName: 'Hub', kind: 'date', subject: 'hub', label: 'Date', simulated: false, value: minute, bound: d.last, unit: '', opened: minute, acked: null, snoozed: null, detail: null, recovering: false }] : [];
+}
+
 export function registerAlerts(route) {
-  route('GET', '/api/alerts', { auth: 'session' }, () => ({ open: [...open.values()].sort((a, b) => b.id - a.id).map(view) }));
+  route('GET', '/api/alerts', { auth: 'session' }, () => ({ open: [...dateAlert(), ...[...open.values()].sort((a, b) => b.id - a.id).map(view)] }));
 
   route('GET', '/api/alerts/history', { auth: 'session' }, (ctx) => {
     const before = Number(ctx.query.get('before')) || Number.MAX_SAFE_INTEGER;

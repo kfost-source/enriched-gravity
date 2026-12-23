@@ -4,6 +4,7 @@
 import { log } from './log.js';
 import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
+import { lived } from './lived.js';
 import { HttpError } from './security.js';
 import { broadcast, latest, noPressBefore, queueCommand, setOutputGuard, simulate } from './telemetry.js';
 import { SAVE_MS, endLater, endManual, hardwareView, newState, noteSent, oweOff, oweRest, refusal, resumeOwed, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
@@ -848,7 +849,7 @@ export function registerAutomation(route) {
     if (taken) throw new HttpError(400, 'bad_automation', `"${taken.name}" uses "${taken.output}", which is a dosing pump. Only the dosing plan may run it.`);
     if (a.stop && otherSafe(a.doc, doc, project.channels).length) throw new HttpError(409, 'stopped', 'Release the emergency stop before you change a safe value.');
     const weaker = loosened(a.doc, doc, project.channels);
-    if (weaker.length && ctx.session.sudoUntil < now()) throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
+    if (weaker.length && ctx.session.sudoUntil < lived()) throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
     const same_ = docPrint(doc) === docPrint(a.doc);
     if (same_) return view(project);
     const newSafe = otherSafe(a.doc, doc, project.channels).length > 0;

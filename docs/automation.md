@@ -261,7 +261,9 @@ and which real outputs still run. The next set of limits for a controller gets a
 
 The controller gets limits, **never programs**. A controller with a schedule of its own could start something
 while nobody can see or stop it. So when the hub goes away, nothing new starts, and what is running stays under its limits
-until the first of these stops it: a limit, or 5 failed syncs in a row, after which every output goes to its safe value.
+until the first of these stops it: a limit, or 5 failed syncs in a row, after which every output goes to its safe value. That takes about 10 to 20 seconds if only the
+hub has stopped, and about a minute or more if its computer or the network is gone too
+([details](../hardware/README.md#what-the-client-does-when-something-goes-wrong)).
 
 **What this costs:** every schedule stops while the hub is down. If your system depends on an output that must keep
 going, such as a circulation pump, give it the safe value 1. It then keeps running when the

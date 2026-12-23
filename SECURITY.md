@@ -49,10 +49,12 @@ device, physical access to controllers, and denial of service at the network lev
   Devices can be renamed and revoked; revoking ends their sign-ins immediately.
 - **Sessions.** Random 256-bit identifiers stored hashed on the server, bound to the device,
   ended after 8 hours idle or 14 days (configurable). Refreshes a page makes by itself do not count as activity. Signing in on several devices at once is
-  supported; each sign-in is listed and can be ended individually.
+  supported; each sign-in is listed and can be ended individually. Sessions, codes and tokens end by the time
+  that has passed, not by the date alone, so setting the hub's clock back does not extend them. If that is done while the hub is
+  off, the time it was off is not known: up to as much as the clock was set back may not be counted, but at least a minute is.
 - **Step-up.** Anything that changes who or what can reach your systems (new access tokens,
   approving a connector, creating or removing node keys, pairing windows, enabling AI control,
-  password and recovery-code changes, device approval and removal, deleting a project) needs an authenticator code from the last
+  password and recovery-code changes, device approval and removal, deleting a project, confirming a doubtful date of the hub) needs an authenticator code from the last
   10 minutes.
 - **Audit trail.** Sign-ins, failures, device changes, connections, design updates, agent tool
   calls and commands are recorded with time, actor and address, and shown on the Security page.
@@ -354,7 +356,7 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   saved, for example on a full disk, it holds all the same, the page says so, and the hub keeps trying to save it.
 - **Saved means on the disk.** The hub answers a change only after the system reports it as written, so a power cut does not take it
   back: the emergency stop, an "off", limits, running times, passwords, codes, devices and connections. Readings, the entries for
-  what an agent only read, when a controller was last seen, hourly averages and what the hub notes about alerts do not wait: a power cut can lose the last of them.
+  what an agent only read, when a controller or a sign-in was last used, hourly averages and what the hub notes about alerts do not wait: a power cut can lose the last of them.
   On a full disk, an "off" and the emergency stop are answered although they could not be saved, because they have to work at once. A disk or memory card that reports writes too early can
   still lose more. This was checked by the setting in force at each change, not by cutting the power.
 - **Commands to switch off** go out with every sync until the controller confirms them, for at most 5 minutes. After that, the hub begins
@@ -368,7 +370,7 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
 - The log of what automation did keeps the last 500 entries of a project. Changes of settings, switching on and off, and
   emergency stops are in the audit log.
 - **All of this runs on the hub.** If the hub stops, a controller only has its own protection: `fail_safe()` after 5 failed
-  syncs. It is software, and does not replace a float switch, a fuse or a switch that cuts the power.
+  syncs, which takes from about 10 seconds to 2½ minutes, and its limits on running time. It is software, and does not replace a float switch, a fuse or a switch that cuts the power.
 
 ## Hardware nodes
 
