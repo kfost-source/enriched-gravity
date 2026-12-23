@@ -596,7 +596,7 @@ test('short bursts that nobody asked for are noticed once they pass the amount f
 
 test('a liquid that moves to another output does not get a second amount for the day', () => {
   const rig = new Rig(HARD);
-  rig.state = { ...rig.state, plan: JSON.stringify(PLAN), day: { date: '2026-06-01', ml: { acid: 58 }, liquids: {}, unwatched: 0, kept: false } };
+  rig.state = { ...rig.state, plan: JSON.stringify(PLAN), day: { date: '2026-06-01', ml: { acid: 58 }, liquids: {}, unwatched: 0, kept: false, later: {} } };
   const moved = { ...PLAN, acid: { ...PLAN.acid, output: 'base' }, base: { ...PLAN.base, output: 'acid' } };
   assert.equal(decide(moved, rig.state, input(rig)).state.day.ml.base, 58);
 });
@@ -772,11 +772,14 @@ test('a liquid that was out of the plan for a while keeps what it used today', (
   assert.equal(back.day.ml.acid2, 60);
 });
 
-test('a water change with only the mixer off starts the correction again', () => {
+test('only a pause with dosing off starts the correction again', () => {
   const rig = new Rig({ ec: 1 });
   rig.until('mixing');
-  assert.ok(rig.state.aim);
+  const { aim } = rig.state;
   rig.mixer = 0;
+  rig.run(20 * MIN);
+  assert.deepEqual(rig.state.aim, aim, 'the mixer may be on a timer');
+  rig.on = false;
   rig.run(20 * MIN);
   assert.equal(rig.state.aim, null);
 });
@@ -784,7 +787,7 @@ test('a water change with only the mixer off starts the correction again', () =>
 test('a clock that was ahead once does not block dosing for years without a word', () => {
   const rig = new Rig(HARD);
   rig.run(5 * MIN);
-  const ready = { ...rig.state, phase: 'idle', mixLeft: 0, aim: null, day: { date: '2030-01-01', ml: { acid: 60 }, liquids: {}, unwatched: 0, kept: false }, steady: null };
+  const ready = { ...rig.state, phase: 'idle', mixLeft: 0, aim: null, day: { date: '2030-01-01', ml: { acid: 60 }, liquids: {}, unwatched: 0, kept: false, later: {} }, steady: null };
   let r = { state: ready };
   for (let i = 0; i < 70; i++) r = decide(PLAN, r.state, input(rig));
   assert.match(r.status.text, /2030-01-01.*Continue/);
@@ -808,7 +811,7 @@ test('a pump may run on for a moment after a run by hand', () => {
 test('a new day only frees the amount if the hub saw it come', () => {
   const rig = new Rig();
   rig.run(20 * MIN);
-  const day = { date: '2026-06-01', ml: { acid: 60 }, liquids: {}, unwatched: 0, kept: false };
+  const day = { date: '2026-06-01', ml: { acid: 60 }, liquids: {}, unwatched: 0, kept: false, later: {} };
   const at = { ...rig.state, day }, inp = input(rig), next = { date: '2026-06-02' };
   const go = (state, more) => decide(PLAN, state, { ...inp, now: at.clock + 1000, ...more }).state;
   assert.deepEqual(go(at, next).day.ml, {}, 'midnight, watched');
@@ -857,4 +860,52 @@ test('an emergency stop ends a dose at once, and the log has at least what went 
   assert.equal(rig.doing.acid, 0);
   rig.run(10_000);
   assert.ok(rig.doses[0].how === 'emergency stop' && rig.doses[0].ml >= rig.tank.given.acid && rig.doses[0].ml < 5);
+});
+
+test('a mixer on a timer: nutrient B follows A, and what does not work is still noticed', () => {
+  for (const [on, off] of [[11, 15], [15, 15], [5, 11], [30, 30]]) {
+    const rig = new Rig({ ec: 0.9 });
+    const timer = () => { rig.mixer = rig.t % ((on + off) * MIN) < on * MIN ? 1 : 0; };
+    rig.run(17 * HOUR, timer);
+    const { feed_a: a, feed_b: b } = rig.tank.given;
+    assert.ok(rig.state.phase === 'stopped' || (a > 0 && Math.abs(a - b) <= 25), `${on}/${off}: A ${a}, B ${b}, ${rig.status.text}`);
+  }
+  for (const [on, off] of [[15, 15], [30, 30]]) {
+    const rig = new Rig({ alkalinity: 0.0009 });
+    rig.tank.fault.empty = 'acid';
+    rig.run(20 * HOUR, () => { rig.mixer = rig.t % ((on + off) * MIN) < on * MIN ? 1 : 0; });
+    assert.equal(rig.state.phase, 'stopped');
+    assert.match(rig.status.text, /changed almost nothing|cut short/);
+  }
+  const small = new Rig({ alkalinity: 0.0009, litres: 6 });
+  small.run(20 * HOUR, () => { small.mixer = small.t % (39 * MIN) < 12 * MIN ? 1 : 0; });
+  assert.deepEqual([small.state.phase, small.doses.length], ['stopped', 1]);
+});
+
+test('Continue while the clock is behind does not give the day a second amount', () => {
+  const rig = new Rig();
+  rig.run(20 * MIN);
+  const day = { ...newDosing().day, date: '2026-06-02', ml: { acid: 60, feed_a: 100 } };
+  const go = (state, more) => decide(PLAN, state, { ...input(rig), ...more }).state;
+  const at = { ...rig.state, day }, now = at.clock;
+  const back = go(at, { now: now + 1000, date: '2026-06-01', resume: true });
+  assert.deepEqual([back.day.date, back.day.ml.acid], ['2026-06-01', 60]);
+  // The same date comes again, in the usual way, by a jump, and after a second Continue.
+  const again = go(back, { now: now + 2000, date: '2026-06-02' });
+  assert.deepEqual([again.day.ml.acid, again.day.ml.feed_a, again.day.later], [60, 100, {}]);
+  assert.equal(go(back, { now: now + DAY, date: '2026-06-02' }).day.ml.acid, 60);
+  const twice = go({ ...go(back, { now: now + 2000, date: '2026-06-02' }) }, { now: now + 3000, date: '2026-06-01', resume: true });
+  assert.equal(go(twice, { now: now + 4000, date: '2026-06-02' }).day.ml.acid, 60);
+  assert.deepEqual(go(again, { now: now + 3000, date: '2026-06-03' }).day.ml, {}, 'the day after is free');
+});
+
+test('a nutrient that changes its place and its output does not get a second amount', () => {
+  const rig = new Rig();
+  rig.run(20 * MIN);
+  const [a, b] = PLAN.feeds;
+  const go = (feeds, state) => decide({ ...PLAN, feeds }, state, input(rig)).state;
+  let s = { ...rig.state, day: { ...rig.state.day, ml: { feed_a: 400, feed_b: 100 } } };
+  assert.deepEqual(go([a, b], s).day.ml, s.day.ml, 'no change');
+  s = go([b, pump('feed_c', 20, 400)], go([b], s));
+  assert.ok(s.day.ml.feed_c >= 400, JSON.stringify(s.day.ml));
 });

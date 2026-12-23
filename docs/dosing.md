@@ -97,18 +97,21 @@ overdue.
 
 Whenever it stops during a dose, the longest time that `maxOnSec` could allow is counted as given, not only the dose.
 
-The owner continues with an authenticator code. That does not give back any of the day's amount. If the clock was once ahead,
-the amount counts for that later date and dosing waits. The status says so, and Continue then counts from today, with today's amount used up.
+The owner continues with an authenticator code. That does not give back any of the day's amount. If the clock already showed a
+later date than now, the amount counts for that date and dosing waits. The status names both dates, because either may be the wrong one. Continue then
+counts from today, with today's amount used up. When the later date comes again, what was counted for it still counts.
 
 If more than an hour of calendar time went by unmeasured since the last count began, because the hub was off or the clock was set, the next midnight does
 not free the day's amount: what was given then counts for the new day too. The status says so. The midnight after that counts again.
 
 An emergency stop, switching dosing off, the owner's "off" for the pump, or another dosing pump that starts, ends a dose at once. What has gone in is counted, and the mixing time still has to
-pass before the next one. A dose that was cut short is checked afterwards like a whole one. After a pause longer than `mixSec`, also one
-with only the mixer or a probe off, the correction starts from the beginning: somebody may have changed the water.
+pass before the next one. A dose that was cut short is checked afterwards like a whole one. If dosing was off or stopped for longer than
+`mixSec`, the correction starts from the beginning: somebody may have changed the water. A pause of only the mixer or a probe does not do that, because with a
+mixer on a timer no round and no check would ever be finished. So change the water with dosing switched off, or it may stop and ask.
 
 A change of the plan between doses starts over with mixing. A pump that was taken out is still told to be off for 10 minutes. If a
-liquid moves to another output, what it used of the day's amount moves with it, also if it was out of the plan for a while.
+liquid moves to another output, what it used of the day's amount moves with it, also if it was out of the plan for a while. After any change among the
+nutrients, the most that one of them used today counts for all of them, because the app cannot tell which is which.
 
 ## Through the limits, not around them
 
