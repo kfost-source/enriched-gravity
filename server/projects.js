@@ -5,7 +5,7 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
 import { starterFor, TIERS } from './templates.js';
-import { latest, broadcast, deleteProjectData, forgetProject, resetSim, nodeView } from './telemetry.js';
+import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView } from './telemetry.js';
 
 const now = S.now;
 
@@ -219,13 +219,14 @@ export function registerProjects(route) {
     if (b.settings !== undefined) next.settings = validateSettings(b.settings, p.settings);
     if (b.sim !== undefined && !!b.sim !== !!p.sim?.enabled) {
       next.sim = { enabled: b.sim === true };
+      next.sourceLog = [...(p.sourceLog || []), [now(), next.sim.enabled]].slice(-1000); // tells live history from simulated
       events.push(['data_source', next.sim.enabled ? 'simulation' : 'live hardware']);
     }
     transaction(() => {
       col.projects.update(p.id, next);
       for (const [action, detail] of events) audit('owner', action, `${p.name}: ${detail}`, ctx.ip);
     });
-    if (next.sim) resetSim(p.id);
+    if (next.sim) switchSource(p);
     broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
     return { project: view(p) };
   });
