@@ -160,6 +160,18 @@ test('real hardware is still remembered after its output came back and went agai
   assert.match(await byAgent(motor({ min: 30 })), /safe value/);
 });
 
+test('made-up outputs whose range changes do not push a real one out of memory', async (t) => {
+  const { owner, base, node, owned, byAgent } = await setUp(t, { sim: false, first: motor({ min: 20 }) });
+  assert.equal(await owned(level), 200);
+  await node.sync({ values: {} });
+  await owner.call('PATCH', base, { sim: true });
+  for (let i = 1; i < 7; i++) {
+    for (const min of [5, 0]) assert.equal(await byAgent(...Array.from({ length: 75 }, (_, n) => motor({ key: `out_${i}_${n}`, min }))), '');
+  }
+  assert.equal(await byAgent(level), '');
+  assert.match(await byAgent(motor({ min: 30 })), /safe value/);
+});
+
 test('a safe value that joins other limits does not make the next small change look like a new setting', async (t) => {
   const { owner, base, owned, put } = await setUp(t, { first: motor({ min: 20 }) });
   assert.equal(await put({ motor: { maxOnSec: 600 } }), 200);

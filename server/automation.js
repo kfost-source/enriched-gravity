@@ -624,9 +624,12 @@ const isKept = (a, key) => {
   return !!L && !!k && k.safe === L.safe && Object.keys(L).length === 1;
 };
 const MAX_KEPT = 300;
+/** Can hardware know this output? One that only ever was in Simulation, it cannot. */
+const isKnown = (project, a, kept, key) =>
+  !!kept[key]?.known || !project.sim?.enabled || !!a.state.held.live?.channels[key] || col.nodes.all().some((n) => n.projectId === project.id && n.channels?.includes(key));
 /** Remembers the "off" of an output that goes. If there are too many, the oldest that no hardware can know goes first. */
 function remember(project, a, kept, c) {
-  const known = !!kept[c.key]?.known || !project.sim?.enabled || !!a.state.held.live?.channels[c.key] || col.nodes.all().some((n) => n.projectId === project.id && n.channels?.includes(c.key));
+  const known = isKnown(project, a, kept, c.key);
   delete kept[c.key]; // it is the newest now
   kept[c.key] = { safe: safeOf(a.doc, c), type: c.type, known };
   while (Object.keys(kept).length > MAX_KEPT) {
@@ -667,7 +670,7 @@ function keepOffs(project, a, channels, limits) {
     if (safeOf({ limits }, c) === was.safe) continue;
     const { safe: _, ...rest } = limits[c.key] || {};
     limits[c.key] = { safe: was.safe, ...rest }; // in the order of validateAutomation()
-    kept[c.key] = { safe: was.safe, type: c.type, known: true };
+    kept[c.key] = { safe: was.safe, type: c.type, known: isKnown(project, a, kept, c.key) }; // or made-up ones would push real ones out
     if (a.doc.limits[c.key]?.safe !== was.safe) stays.push(`${c.label} (${was.safe})`);
   }
   // In the order from before: automation goes on only with exactly the settings that were previewed.
