@@ -4,6 +4,8 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 
 ## Not released yet
 
+### New
+
 - **The hub on a web server.** `sh deploy/setup.sh hub.example.org` starts it in a container with its own HTTPS certificate, so the dashboard
   opens from anywhere. See [docs/hosting.md](docs/hosting.md).
 - **Connect equipment**, on the Hardware tab: a secret address for anything that can call one, with steps for Home Assistant, Shelly, ESPHome, LoRaWAN,
@@ -13,6 +15,9 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 - **Download the programs for controllers** from the hub itself.
 - Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
   one stays away.
+- **Your own colors:** choose the accent, "on and good", background, cards and text under **Settings**, for the dark and the light look separately.
+  All text stays readable, dashboards and the twin keep their own colors, and warnings, alarms and the emergency stop stay yellow and red.
+  The choice is kept on each device.
 
 ## 1.0.0
 
