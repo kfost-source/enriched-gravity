@@ -929,7 +929,7 @@ export class Twin3D {
       gl.bindTexture(gl.TEXTURE_2D, this.store.colour);
       gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB, 0, 0, this.canvas.width, this.canvas.height, 0);
       // Levels and lamps change colours only: how far away everything is stays as it was.
-      const place = JSON.stringify([this.cam, this.canvas.width, this.canvas.height, detailed.map(({ o, model }) => [o.id, model.version]), solid.map((p) => [p.g, p.pos, p.R, p.s])]);
+      const place = JSON.stringify([this.cam, this.canvas.width, this.canvas.height, detailed.map(({ o, model, pos, R }) => [o.id, model.version, pos, R, o.size]), solid.map((p) => [p.g, p.pos, p.R, p.s])]);
       this.kept = { detailed, solid, eye, vp, x, place };
     }
     this.drawFlow(t);
@@ -1000,7 +1000,7 @@ export class Twin3D {
     }
     const s = this.store;
     if (s.width === width && s.height === height) return true;
-    Object.assign(s, { width, height });
+    Object.assign(s, { width, height, place: null });
     gl.bindTexture(gl.TEXTURE_2D, s.side);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.bindTexture(gl.TEXTURE_2D, s.far);

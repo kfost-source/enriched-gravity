@@ -65,4 +65,50 @@ export async function twinChecks(fx, hub, machine, check) {
     await page.until('__drawn > 0', 'the next picture');
     await page.close();
   });
+  await check('3D view: what is drawn over a kept picture is right after a new size and after a part moved', async () => {
+    const page = await open();
+    await page.until(`document.querySelector('${NAMES}')`, 'the names on the model');
+    const wrong = await page.eval(`(async () => {
+      const { Twin3D } = await import('/js/twin3d.js');
+      const { project } = await (await fetch('/api/projects/${machine.id}')).json();
+      const values = Object.fromEntries(project.channelDefs.map((c) => [c.key, c.type === 'boolean' ? true : c.max])); // everything flows
+      const moved = structuredClone(project.scene);
+      moved.objects.find((o) => o.props?.part === 'front_door').position[2] += 0.5;
+      /** A view that only draws when it is told to, always with the same version of the model. */
+      const view = async (scene) => {
+        const host = document.createElement('div');
+        document.body.append(host);
+        const size = (w, h) => { host.style.cssText = 'position:absolute;top:0;left:0;width:' + w + 'px;height:' + h + 'px'; twin.resize(); };
+        const twin = new Twin3D(host, {});
+        size(480, 360);
+        const show = (next, keep) => { twin.setScene(next, project.channelDefs, keep); twin.setValues(values, true); };
+        show(scene);
+        const have = twin.versions.get('ndm-v3');
+        while (!have.light && !have.fine) await new Promise((r) => setTimeout(r, 50));
+        while (have.light === null) await new Promise((r) => setTimeout(r, 50));
+        twin.gone = true;
+        const whole = () => { twin.models.set('ndm-v3', have.light || have.fine); twin.draw(1, true); };
+        const over = () => {
+          if (!twin.overlay(2)) throw new Error('no picture was kept');
+          const { gl } = twin, seen = new Uint8Array(480 * 360 * 4);
+          gl.readPixels(0, 0, 480, 360, gl.RGBA, gl.UNSIGNED_BYTE, seen);
+          return seen;
+        };
+        return { size, show, whole, over, end: () => { twin.destroy(); host.remove(); } };
+      };
+      const differ = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24) n++; return n; };
+      const fresh = await view(project.scene), used = await view(project.scene), after = await view(moved);
+      fresh.whole(); after.whole(); used.whole();
+      const right = fresh.over(), rightMoved = after.over(), same = differ(used.over(), right);
+      used.size(300, 200); used.whole();
+      used.size(480, 360); used.whole();
+      const resized = differ(used.over(), right);
+      used.show(moved, true); used.whole();
+      const result = { same, resized, moved: differ(used.over(), rightMoved), matters: differ(right, rightMoved) > 100 };
+      for (const v of [fresh, used, after]) v.end();
+      return result;
+    })()`);
+    assert.deepEqual(wrong, { same: 0, resized: 0, moved: 0, matters: true });
+    await page.close();
+  });
 }
