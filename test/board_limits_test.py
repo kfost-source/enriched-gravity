@@ -598,6 +598,23 @@ class OnABoard(unittest.TestCase):
             self.assertFalse(rig.on(), "that was today")
         self.assertIn("used up", rig.controller.hub.refusal("pump_on", 1, False))
 
+    def test_an_uncertain_day_is_kept_while_there_is_no_daily_limit(self):
+        limits, old, right = {"pump_on": {"maxDailySec": 30}}, {"date": "2024-06-01", "left": 40_000}, {"date": DAY["date"], "left": 30_000}
+        rig = self.rig(PUMP, limits=limits)
+        rig.more = {"day": old}
+        rig.wait(5)
+        rig.extra = [{"limits": signed(hub_set({}, revision=6))}]
+        rig.wait(5)
+        rig = self.rig(PUMP, start=False, day=old)
+        rig.extra = [{"limits": signed(hub_set(limits, revision=7))}]
+        rig.wait(61)
+        rig.wait(40, ("pump_on", 1))
+        self.assertFalse(rig.on(), "used up")
+        rig.more = {"day": right}
+        for _ in range(80):
+            rig.wait(1, ("pump_on", 1))
+            self.assertFalse(rig.on(), "that was today")
+
     def test_time_used_without_a_date_counts_for_the_first_one(self):
         rules = eg_limits.Rules(hub_set({"pump_on": {"maxDailySec": 20}}), None, {"pump_on": 0}, {"pump_on": 0})
         rules.sent("pump_on", 1)

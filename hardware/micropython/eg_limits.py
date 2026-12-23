@@ -458,7 +458,7 @@ class Limits:
             used, back = {}, {}
             for states in (self.rules.gone, self.rules.state):
                 for key, o in states.items():
-                    if o["daily"] or "maxDailySec" in self.rules.limits.get(key, ()):
+                    if o["daily"] or o["back"] or "maxDailySec" in self.rules.limits.get(key, ()):
                         # If the power fails now, nobody knows how long it went on, so count until the next time.
                         used[key] = [o["date"], o["daily"] + (SAVE_MS if key in self.running else 0)]
                         if o["back"]:
