@@ -597,7 +597,7 @@ export function registerAutomation(route) {
       if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) throw new HttpError(400, 'bad_minutes', 'Choose from 1 minute to 24 hours.');
       manualMs = minutes * 60_000;
       try {
-        queueCommand(project, channel, value, 'owner', ctx.ip);
+        queueCommand(project, channel, value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source });
       } finally {
         manualMs = MANUAL_MS;
       }

@@ -170,7 +170,8 @@ For an output without a switched-on program there is no timer: it keeps the valu
 
 Any signed-in browser can press it, without a code. It works with or without automation. It
 
-- sends every output its safe value, again and again until the hardware reports it. In Simulation, real controllers of the project are told as well;
+- sends every output its safe value, again and again until the hardware reports it. In Simulation, real controllers are told to switch off
+  what they report as on;
 - ends all manual overrides and refuses every command that would make something run;
 - switches automation off.
 
@@ -213,8 +214,12 @@ Everything here works through the project's channels, so a redesign must not be 
 A change to an output means adding or removing it, or another type, `min` or `max`. A program whose channel is gone or no longer fits
 stays in the document, switched off, until the owner deletes or repairs it.
 
-When a project goes from Live hardware to Simulation, outputs that still run are told to go to their safe value, until the controller
-reports or confirms it.
+When a project goes from Live hardware to Simulation, outputs that still run are told to go to their safe value, until their controller
+reports or confirms it, also after a restart of the hub. This is the safe value that held at the switch: nothing that is designed or set in
+Simulation reaches the hardware. An output "runs" as long as its controller has not said otherwise. If that controller is deleted
+from the project, the hub forgets about it.
+
+Simulation and Live hardware have their own running times. Going back and forth neither uses up nor refreshes a limit.
 
 ## Settings that cannot be read
 
@@ -262,6 +267,7 @@ The hub sends one complete set:
   another project, in an unknown version, or has unknown fields, and goes on with the one it has.
 - `stop` is the emergency stop. The controller remembers it across its own restart. Only a newer signed set releases it.
 - Limits written into the controller's own program hold as well. The stricter one wins.
+- A controller that reports a revision more than a year ahead of the hub's clock is not followed.
 - The date for `maxDailySec` comes from the hub's signed time.
 - An output without an entry in `limits` accepts only its safe value while any sensor of that controller is broken. An output with
   an entry follows its interlocks. Until the controller supports interlocks, every output follows the stricter rule.

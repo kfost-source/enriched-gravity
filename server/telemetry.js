@@ -6,6 +6,12 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 
 const now = S.now;
+const STARTED = now();
+/** Like now(), but nobody can set it. Browsers get it as `clock`, to say when a button was pressed. */
+export const hubClock = () => Math.round(STARTED + performance.now() - BOOT);
+const BOOT = performance.now();
+/** What a project's readings come from and its commands go to. Commands name it too. */
+export const sourceName = (project) => (project.sim?.enabled ? 'simulation' : 'live hardware');
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 /* ---------- live state ---------- */
@@ -36,7 +42,7 @@ export function ingest(project, values, out = {}) {
       tryWrite(() => insertSample.run(project.id, c.key, t, v)); // a full disk must not hold up readings or commands
     }
   }
-  if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, sim: !!project.sim?.enabled, v: out });
+  if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, clock: hubClock(), sim: !!project.sim?.enabled, v: out });
   return Object.keys(out).length;
 }
 
@@ -147,23 +153,22 @@ const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must 
 const commands = new Map(); // projectId -> [cmd]
 
 /**
- * When a button was pressed, in hub time. The browser works it out from the last time the hub
- * told it (`t` in "hello" and "telemetry") plus what its own stopwatch measured since, so a wrong
+ * When a button was pressed, in hubClock() time. The browser works it out from the last time the hub
+ * told it (`clock` in "hello" and "telemetry") plus what its own stopwatch measured since, so a wrong
  * clock on the phone does not matter. Any delay in between makes a press look older, never newer.
  * The safe value is accepted however late it is, and nothing pressed before it arrived can undo it.
  */
 function pressTime(pressed, lastOff) {
-  if (pressed === undefined) return now();
+  if (pressed === undefined) return hubClock();
   if (!Number.isFinite(pressed)) throw new HttpError(400, 'bad_value', 'The time of the press must be a number.');
-  const age = now() - pressed;
-  if (age > COMMAND_TTL || age < -2_000 || (pressed <= lastOff && lastOff <= now())) throw new HttpError(409, 'too_late', 'This press reached the hub too late, so nothing was changed. Try again.');
-  return Math.min(pressed, now());
+  const age = hubClock() - pressed;
+  if (age > COMMAND_TTL || age < -250 || pressed <= lastOff) throw new HttpError(409, 'too_late', 'This press reached the hub too late, so nothing was changed. Try again.');
+  return Math.min(pressed, hubClock());
 }
 
-const STARTED = now(); // presses from before are refused: an "off" since then may be forgotten
 const lastOffs = new Map(); // projectId -> { channel: when its safe value was last commanded }
 
-export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, pressed = undefined) {
+export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source } = {}) {
   const c = project.channels.find((x) => x.key === channelKey);
   if (!c) throw new HttpError(404, 'unknown_channel', `No channel called "${channelKey}".`);
   if (c.kind !== 'actuator') throw new HttpError(400, 'not_an_actuator', `"${channelKey}" is a sensor and cannot be commanded.`);
@@ -171,11 +176,16 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new HttpError(400, 'bad_value', 'Value must be a number or true/false.');
   if (c.type === 'boolean' && value !== 0 && value !== 1) throw new HttpError(400, 'bad_value', 'This channel is on/off.');
   if (value < c.min || value > c.max) throw new HttpError(400, 'out_of_range', `${c.label} accepts ${c.min} to ${c.max} ${c.unit}.`.trim());
+  const isOff = guard.isSafe(project, c, value);
+  // Whoever still believes this is the simulation must not move real hardware. Only "off" always may.
+  if (actor !== 'automation' && !isOff && source !== sourceName(project)) {
+    if (source !== undefined) throw new HttpError(409, 'source_changed', `This project now uses ${sourceName(project)}, so nothing was changed. Check the current values, then try again.`);
+    if (!project.sim?.enabled) throw new HttpError(409, 'source_missing', 'This project uses live hardware, and the command did not say that it is meant for it (source: "live hardware"). In a browser, reload the page.');
+  }
   const blocked = guard.refuse(project, c, value);
   if (blocked) throw new HttpError(409, 'output_blocked', `${c.label} may not run now: ${blocked}.`);
   const offs = lastOffs.get(project.id) || lastOffs.set(project.id, Object.create(null)).get(project.id);
-  const isOff = guard.isSafe(project, c, value);
-  const created = isOff ? now() : pressTime(pressed, offs[c.key] ?? STARTED);
+  const created = isOff ? hubClock() : pressTime(pressed, offs[c.key] ?? STARTED); // an "off" from before the start may be forgotten
   // Nothing may hold up a command that makes an output safe.
   if (actor !== 'automation' && !isOff && !S.rateLimit(`cmd:${project.id}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
 
@@ -200,7 +210,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   }
   if (actor !== 'automation' && isOff) tryWrite(note); // off first, written down second
   broadcast(project.id, 'command', { id: cmd.id, channel: cmd.channel, value, status: cmd.status, by: actor });
-  return { id: cmd.id, status: cmd.status };
+  return { id: cmd.id, status: cmd.status, source: sourceName(project) };
 }
 
 /** The owner may have changed the limits, switched AI control off or removed the agent since. */
@@ -230,7 +240,7 @@ export function switchSource(project) {
 }
 
 function sweepCommands() {
-  const t = now();
+  const t = hubClock();
   for (const [pid, q] of commands) {
     for (const c of q) {
       if ((c.status === 'pending' || c.status === 'sent') && t - c.created > COMMAND_TTL) expire(pid, c);
@@ -356,7 +366,7 @@ export function registerTelemetry(route) {
     const { res } = ctx;
     ctx.streaming = true;
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ t: now(), sim: !!p.sim?.enabled, values: latest(p.id) })}\n\n`);
+    res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ clock: hubClock(), sim: !!p.sim?.enabled, values: latest(p.id) })}\n\n`);
     const set = streams.get(p.id) || streams.set(p.id, new Set()).get(p.id);
     set.add(res);
     const beat = setInterval(() => send(res, ': keep-alive\n\n'), 20_000);
@@ -370,7 +380,7 @@ export function registerTelemetry(route) {
     const p = projectOf(ctx);
     const channel = String(ctx.query.get('channel') || '');
     if (!p.channels.some((c) => c.key === channel)) throw new HttpError(404, 'unknown_channel');
-    return { channel, points: history(p, channel, Number(ctx.query.get('minutes')) || 30) };
+    return { channel, source: sourceName(p), points: history(p, channel, Number(ctx.query.get('minutes')) || 30) };
   });
 
   route('POST', '/api/projects/:id/commands', { auth: 'session', urgent: true }, (ctx) => {
@@ -379,7 +389,7 @@ export function registerTelemetry(route) {
       const c = p.channels.find((x) => x.key === ctx.body.channel && x.kind === 'actuator');
       if (!c || !guard.isSafe(p, c, Number(ctx.body.value))) throw new HttpError(429, 'rate_limited', 'Too many requests.');
     }
-    return queueCommand(p, String(ctx.body.channel || ''), ctx.body.value, 'owner', ctx.ip, null, ctx.body.pressed);
+    return queueCommand(p, String(ctx.body.channel || ''), ctx.body.value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source });
   });
 
   route('POST', '/api/projects/:id/nodes', { auth: 'sudo' }, (ctx) => {
@@ -469,7 +479,7 @@ export function registerTelemetry(route) {
         if (all) (c.given ||= new Set()).add(node.id);
         else Object.assign(c, { status: 'sent', node: node.id });
         guard.delivered(project, project.channels.find((x) => x.key === c.channel), c.value, node.id);
-        commandsOut.push({ id: c.id, channel: c.channel, value: c.value, issued: c.created });
+        commandsOut.push({ id: c.id, channel: c.channel, value: c.value, issued: t - (hubClock() - c.created) });
         broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
     }

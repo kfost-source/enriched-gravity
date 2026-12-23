@@ -76,8 +76,9 @@ and exit; exit code 1 on failure).
 | The saved limits were altered or damaged | Outputs only accept their safe value until the hub has sent the limits again. |
 | A command beyond `LIMITS` or the hub's limits | Refused, and never reported as done. |
 | `apply_command()` raises an error or hangs | Logged, `fail_safe()` runs, and the rest of that batch is dropped. The hub is never told the command was done, so it expires there. While a hung command has not come back, no other is accepted; if it comes through late, `fail_safe()` runs again. |
+| A command for an output's safe value ("off") | Always accepted, whatever else is wrong and however old it is. |
 | 5 failed syncs in a row | `fail_safe()` runs. |
-| `fail_safe()` itself raises an error or hangs | It is tried again every cycle, and commands are ignored until it works. |
+| `fail_safe()` itself raises an error or hangs | Every output in `LIMITS`, and every other one that was ever commanded, is set to its safe value with `apply_command()`. `fail_safe()` is tried again, after 1 second at first and later every 10. Until it works, outputs only accept their safe value. |
 
 The loop keeps running through all of these. After a fault, outputs stay in their safe state until
 you send a new command, and that is refused while a sensor is still broken. If you take a sensor out
@@ -139,7 +140,7 @@ The key is the `EG_NODE_KEY` string, used as UTF-8 bytes. The timestamp is the e
 }
 ```
 
-- `mode` is `"live"` or `"simulation"`. In simulation the hub ignores readings, and the only commands it sends switch off what still runs.
+- `mode` is `"live"` or `"simulation"`. In simulation the hub ignores readings, and the only commands it sends put outputs that ran in live mode back to their safe value, and switch off what runs during an emergency stop. Their ids start with `rest:`; acknowledge them like any other.
 - `commands`: apply each one, then include its `id` in `acks` on the next sync. Drop any command
   where `serverTime - issued` is more than 30 000 ms.
 - With `limits`, `day`: `{ "date": "2026-03-10", "left": 3600 }`, the date in the project's time zone and the

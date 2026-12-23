@@ -220,12 +220,13 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   the limit on requests per address.
 - **AI connections** have no tool to read or change automation, to switch it on or off, or to release the emergency stop. Nor can a
   redesign get around them: an AI cannot add, remove or change outputs while the emergency stop is on or the project uses live
-  hardware, nor outputs that have limits, nor the sensors their conditions depend on. The owner cannot either while the stop is on, while the output
+  hardware, nor outputs that have limits, nor the sensors their conditions depend on. The owner cannot either while the stop is on, while a real output
   runs, or if the limits would no longer fit. Any other redesign of a channel in use switches automation off.
 - **The emergency stop** needs no code to press, survives a restart, and starts nothing when released. If it cannot be
   saved, for example on a full disk, it holds all the same, the page says so, and the hub keeps trying to save it.
-- **Commands to switch off** are repeated until the hardware reports the value, or confirms it if it reports none. If no controller is known to have an
-  output, all of the project's controllers are told.
+- **Commands to switch off** are repeated until the hardware reports the value, or confirms it if it reports none. Only the controller
+  that has the output counts. If none is known to have it, all of the project's controllers are told. On a full disk, readings
+  and commands go on without being written down.
 - **Settings that cannot be read** stop the project: only safe values are accepted, and controllers keep the last limits they have. The damaged
   settings are not overwritten until the owner starts over, with an authenticator code.
 - **An old or impossible reading** never keeps anything running. This cannot detect a sensor that is wrong but believable.
@@ -251,8 +252,14 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   A browser can also send when a button was pressed, in hub time. The 30 seconds then count from
   the press, and one that arrives later is refused, so a slow network cannot act on it late.
   Switching an output off is accepted however late it is, and nothing pressed earlier can undo it.
+- **Each command says whether it is meant for the simulation or for live hardware.** If the owner has
+  switched since, or a command for live hardware does not say so, it is refused. A page or an AI
+  that still believes it is playing with the simulation cannot move anything real. Switching off
+  always works.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
-  and nothing is switched on. The only commands sent switch off outputs that still run. Switching cancels waiting commands and clears the current values, and
+  and nothing done in Simulation reaches the hardware. The only commands sent put outputs that still ran back to the safe
+  value that held when the project left Live hardware, whatever is designed or set since, and, during an emergency stop,
+  switch off what a controller reports as on. Switching cancels waiting commands and clears the current values, and
   history shows only samples from the source in use.
 - The reference client drops stale commands and never acknowledges a failed one. It calls
   `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.

@@ -56,6 +56,14 @@ test('after an older backup was restored, its limits still count as newer', asyn
   assert.equal((await ask(again.revision)).limits, undefined, 'settled');
 });
 
+test('for an output whose safe value is not 0, a late press to that value is the one accepted', async (t) => {
+  const { owner, id, node, put } = await setUp(t);
+  await put({ valve_open: { safe: 100 } });
+  const press = async (value) => (await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value, pressed: 1, source: 'live hardware' })).status;
+  assert.deepEqual([await press(0), await press(100)], [409, 200]);
+  assert.deepEqual((await node.sync({ values: {} })).data.commands.map((c) => c.value), [100]);
+});
+
 test('the hardware client enforces a limit set in the hub after the hub is gone', { timeout: 60_000 }, async (t) => {
   const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys; sys.exit(sys.version_info < (3, 8))']).status === 0);
   if (!python) return t.skip('Python 3.8 or newer is not available');
@@ -85,7 +93,7 @@ sys.exit(eg_node.main())`;
   };
   await until(/limits are in force/);
   await new Promise((r) => setTimeout(r, 4_500)); // the break after a start
-  await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 70 });
+  await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 70, source: 'live hardware' });
   await until(/valve_open 70/);
   const on = performance.now();
   await hub.stop();

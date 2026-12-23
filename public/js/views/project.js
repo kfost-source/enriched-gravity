@@ -46,7 +46,12 @@ export function projectView(main, id, firstTab, known) {
   const linkBar = h('div.notice.warn.linkbar.hidden', { role: 'status' });
   main.append(head, linkBar, tabsEl, body);
 
-  const command = (key, value) => api.post(`${path}/commands`, { channel: key, value });
+  // It says which source this page shows, so that a page left on Simulation can never move real hardware.
+  const command = (key, value) => api.post(`${path}/commands`, { channel: key, value, source: project.sim ? 'simulation' : 'live hardware' });
+  let hubSaid = null; // the hub's own stopwatch, and ours when it said so
+  /** What goes with a press on a control: which source this page shows, and when it was, in the hub's time. */
+  const press = () => ({ source: project.sim ? 'simulation' : 'live hardware', ...(hubSaid && { pressed: hubSaid.clock + performance.now() - hubSaid.at }) });
+  const heard = (d) => { if (Number.isFinite(d.clock)) hubSaid = { clock: d.clock, at: performance.now() }; };
   /** Pass on readings that came with an answer instead of the live stream, each with its own time. */
   const sync = () => {
     if (chart && values[chart.key] !== undefined) chart.add(times[chart.key], values[chart.key]);
@@ -362,7 +367,7 @@ export function projectView(main, id, firstTab, known) {
   /* ================= Automation (loaded when first opened) ================= */
   function automationTab() {
     let inner = null, gone = false;
-    import('./automation.js').then((m) => (gone ? null : m.automationTab(body, () => project, values, estop.refresh)))
+    import('./automation.js').then((m) => (gone ? null : m.automationTab(body, () => project, values, estop.refresh, press)))
       .then((c) => { inner = c; if (gone) c?.destroy?.(); })
       .catch((e) => gone || toast(e.message, 'bad'));
     const readings = () => inner?.onValues(), refresh = () => inner?.refresh();
@@ -624,6 +629,7 @@ export function projectView(main, id, firstTab, known) {
     es = new EventSource(`${path}/stream`);
     const on = (ev, fn) => es.addEventListener(ev, (e) => { if (!alive) return; try { fn(JSON.parse(e.data)); } catch (err) { console.error(err); } });
     on('hello', (d) => {
+      heard(d);
       estop.refresh(); // it may have been pressed while this page was disconnected
       if (d.sim !== project.sim) missed = true; // switched while this page was disconnected
       else merge(d.values);
@@ -633,7 +639,8 @@ export function projectView(main, id, firstTab, known) {
       // Catch up on anything that changed while the connection was down.
       if (missed) load(true);
     });
-    on('telemetry', ({ t, sim, v }) => {
+    on('telemetry', ({ t, sim, v, clock: at }) => {
+      heard({ clock: at });
       if (sim !== project.sim) {
         // The first readings of a new source arrive before this page knows about the switch.
         if (!behind) load(true);

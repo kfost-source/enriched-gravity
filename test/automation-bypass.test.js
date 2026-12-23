@@ -20,8 +20,8 @@ async function setUp(t, { sim = true } = {}) {
     return owner.call('PUT', `${base}/automation`, { base: a.base, doc: { ...a.doc, ...patch } });
   };
   const post = (what, body = {}) => owner.call('POST', `${base}/${what}`, body);
-  const command = (channel, value) => post('commands', { channel, value });
   const project = async () => (await owner.call('GET', base)).data.project;
+  const command = async (channel, value) => post('commands', { channel, value, source: (await project()).sim ? 'simulation' : 'live hardware' });
   const value = async (key) => (await project()).values[key]?.v;
   /** Change channels: { key: patch, or null to remove it }. By the owner, or by an agent with a token. */
   const redesign = async (patch, token) => {
@@ -157,8 +157,8 @@ test('a busy hub still takes the emergency stop and "off" from the owner', async
   const { hub, owner, base, post, command } = await setUp(t);
   for (let i = 0; i < 620; i += 40) await Promise.all(Array.from({ length: 40 }, () => hub.request('GET', '/api/state')));
   assert.equal((await owner.call('GET', base)).status, 429);
-  assert.equal((await command('refill', 1)).status, 429);
-  assert.equal((await command('refill', 0)).status, 200);
+  assert.equal((await post('commands', { channel: 'refill', value: 1 })).status, 429);
+  assert.equal((await post('commands', { channel: 'refill', value: 0 })).status, 200);
   assert.equal((await hub.json('POST', `${base}/stop`, {}, { Origin: hub.origin, 'X-EG-Request': 'fetch' })).status, 429, 'strangers get nowhere');
   assert.equal((await post('stop')).data.stop, true);
 });

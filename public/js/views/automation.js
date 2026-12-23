@@ -13,7 +13,7 @@ const sheets = ['plants', 'automation'].filter((n) => ![...document.querySelecto
 
 const isDosing = (c) => /^(ph|ec|orp|ms\/cm|[µμu]s\/cm)$/i.test(c.unit.trim()) || /^(ph|ec|orp)(_|$)|_(ph|ec|orp)$/.test(c.key);
 
-export async function automationTab(body, getProject, values, onStopChange) {
+export async function automationTab(body, getProject, values, onStopChange, press) {
   const project = getProject(), base = `/api/projects/${project.id}`;
   const channels = () => getProject().channelDefs;
   const channel = (k) => channels().find((c) => c.key === k);
@@ -97,10 +97,10 @@ export async function automationTab(body, getProject, values, onStopChange) {
     show();
     chips.push(show);
     return h('li.auto-out', h('div.grow', h('div.row.wrap', h('b', c.label), chip), h('div.small', why),
-      h('div.small.faint', lines.length ? lines.join(' · ') : 'No limits', L ? ` · Ran ${duration(o.todayMs / 1000)} today` : '')),
+      h('div.small.faint', a.broken ? 'Limits unknown' : lines.length ? lines.join(' · ') : 'No limits', L ? ` · Ran ${duration(o.todayMs / 1000)} today` : '')),
     h('div.row.wrap', o.manualLeftMs !== null ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: back to automatic`, on: { click: () => run('automation/manual', { channel: c.key }, 'Automatic again') } }, 'Back to automatic')
-      : o.automatic ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: set by hand`, on: { click: () => manualDialog({ output: c, current: v, save: async (value, minutes) => take(await api.post(`${base}/automation/manual`, { channel: c.key, value, minutes })) }) } }, 'By hand') : null,
-    h('button.btn.sm', { type: 'button', 'aria-label': `Limits for ${c.label}`, on: { click: () => limitsDialog({ output: c, limits: L, channels: channels(), save: (next) => { const limits = { ...a.doc.limits, [c.key]: next }; if (!next) delete limits[c.key]; return save({ limits }, 'Limits saved. They hold from now on.'); } }) } }, 'Limits')));
+      : o.automatic ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: set by hand`, on: { click: () => manualDialog({ output: c, current: v, save: async (value, minutes) => take(await api.post(`${base}/automation/manual`, { channel: c.key, value, minutes, ...press() })) }) } }, 'By hand') : null,
+    a.broken ? null : h('button.btn.sm', { type: 'button', 'aria-label': `Limits for ${c.label}`, on: { click: () => limitsDialog({ output: c, limits: L, channels: channels(), save: (next) => { const limits = { ...a.doc.limits, [c.key]: next }; if (!next) delete limits[c.key]; return save({ limits }, 'Limits saved. They hold from now on.'); } }) } }, 'Limits')));
   }
 
   function programRow(p) {
@@ -157,7 +157,7 @@ export async function automationTab(body, getProject, values, onStopChange) {
     clear(now).append(status(), outputs().length ? h('section.card.mt-lg', h('h2', 'Outputs'), h('ul.plain.mt', outputs().map(outputRow))) : h('div.card.mt-lg', h('p.muted', 'This project has no outputs yet.')));
     const add = (dialog, extra) => dialog({ outputs: outputs(), limits: a.doc.limits, batches, save: putProgram, ...extra });
     clear(list).append(h('section.card.mt-lg', h('div.row.between.wrap', h('h2', 'Schedules and rules'),
-      outputs().length ? h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: () => add(scheduleDialog) } }, icon('plus', 14), 'Schedule'),
+      outputs().length && !a.broken ? h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: () => add(scheduleDialog) } }, icon('plus', 14), 'Schedule'),
         sensors().length ? h('button.btn.sm', { type: 'button', on: { click: () => add(ruleDialog, { sensors: sensors() }) } }, icon('plus', 14), 'Rule') : null) : null),
     a.doc.programs.length ? h('ul.plain.mt', a.doc.programs.map(programRow)) : h('p.muted.mt', 'A schedule switches something by the clock. A rule follows a sensor.'),
     a.doc.programs.length ? h('p.small.faint.mt', `Times are in the time zone ${a.doc.timeZone.replaceAll('_', ' ')}.`) : null));
