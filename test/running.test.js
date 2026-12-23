@@ -215,6 +215,7 @@ test('secrets that reach the log by mistake are blanked, and nobody can fake a l
     const { log } = await import('./server/log.js');
     const secrets = JSON.parse(process.env.SECRETS);
     for (const s of secrets) { log.info('x', 'value ' + s, { field: s }); log.error('x', 'y', { error: new Error('bad ' + s) }); log.warn('x', s, { header: 'Bearer ' + s }); }
+    for (const s of secrets.slice(0, 3)) log.info('x', JSON.stringify('a\\n' + s) + ' /cb?u=%3D' + s + ' token' + s);
     log.info('x', 'kept in /opt/farm-data-blue/x and /home/pi/veg_hydroponic_system_data/y');
     log.info('x', 'one\\n[enriched-gravity] faked\\r\\u001b[2J', { name: 'a\\n[enriched-gravity] faked' });
     log.error('x', 'y', { error: Object.assign(new Error('short'), { body: 'private words' }) });`;

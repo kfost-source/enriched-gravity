@@ -11,7 +11,8 @@
 const json = process.env.EG_LOG === 'json';
 
 const SECRETS = [
-  /(?<![A-Za-z0-9])eg[a-z]{0,2}_[A-Za-z0-9_-]{20,}/g, // access and renewal tokens
+  /eg(at|rt)?_[A-Za-z0-9_-]{43,}/g, // access and renewal tokens, whatever comes before them
+  /(?<![A-Za-z0-9])eg[a-z]{0,2}_[A-Za-z0-9_-]{20,}/g, // and pieces of one (not folders such as veg_...)
   /(?<=\bBearer\s{1,8})[^\s"',]+/gi,
   /(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/gi, // master key, hashes
   /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, // cookies, controller keys
