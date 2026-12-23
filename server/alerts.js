@@ -4,7 +4,7 @@
 // before it ends, so a value that hovers around a limit does not raise the same alert again and again.
 // This only watches: it never sends a command, and it reaches nobody outside the app.
 import { log } from './log.js';
-import { col, db } from './store.js';
+import { col, db, dispensable } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { latest, broadcast, nodeView } from './telemetry.js';
@@ -192,7 +192,7 @@ function watchProject(p, w, t, dt, save, auto) {
       changed = true;
     }
     if (row?.dirty && save) {
-      q.update.run(row.value, row.bound, row.id);
+      dispensable(() => q.update.run(row.value, row.bound, row.id));
       row.dirty = false;
     }
     if (!lasted || (!row && x.hold === 0 && !x.atOnce && t < quietUntil)) continue;

@@ -22,7 +22,8 @@ db.exec('PRAGMA busy_timeout = 5000');
 try {
   const { from, to, backup } = migrate(db, { backupDir: path.join(cfg.dataDir, 'backups') });
   if (backup) log.info('upgraded', `database upgraded from version ${from} to ${to}. The previous one is saved as ${backup}`);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+  // FULL: whatever the hub has saved is on the disk before it goes on, so a power cut does not take it back. See dispensable().
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
 } catch (e) {
   if (!(e instanceof UpgradeError)) throw e;
   log.error('cannot_start', e.message);
@@ -57,6 +58,20 @@ export function transaction(fn) {
     throw e;
   } finally {
     undo = null;
+  }
+}
+
+/**
+ * Save something that a power cut may take back, such as a reading: it reaches the disk with the next change that
+ * must hold. For what is written often and confirmed to nobody. fn must be synchronous.
+ */
+export function dispensable(fn) {
+  if (undo) return fn(); // the setting cannot change inside a transaction, and the rest of it must hold
+  db.exec('PRAGMA synchronous = NORMAL');
+  try {
+    return fn();
+  } finally {
+    db.exec('PRAGMA synchronous = FULL');
   }
 }
 
