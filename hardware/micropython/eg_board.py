@@ -255,6 +255,7 @@ class Board:
         self.switched = {}  # output -> the number of the last intervention. None: the last one for all
         self.short = 0  # syncs in a row that ran out of memory
         self.is_safe = False
+        self.alarm = False        # that has just happened, so outputs must be made safe
         self.broken = None        # when enforcing the hub's limits last raised an error. Nothing may run for a while then
         self.tried = None         # when the last attempt to make safe ended
         self.unsafe_since = None  # since when that has been failing
@@ -278,7 +279,20 @@ class Board:
     def tell_limits(self):
         """A new set begins with what the outputs are doing already."""
         for channel, value in self.last.items():
+            self.tell(channel, value)
+
+    def tell(self, channel, value):
+        """The hub's limits need to know what an output was set to. That must not hold up switching it."""
+        try:
             self.hub.sent(channel, value)
+        except Exception as e:
+            self.limits_failed(e)
+
+    def limits_failed(self, error):
+        if self.broken is None:  # not at every error, or making safe would never come to an end
+            self.alarm = True
+            log("[limits] the hub's limits cannot be enforced, so nothing may run: %r" % error)
+        self.broken = self.clock_ms()
 
     def step(self, save=True):
         """Between any two things that may take a while: all is well, and is any time up?"""
@@ -302,10 +316,8 @@ class Board:
             if self.broken is not None and self.clock_ms() - self.broken >= CALM_MS:
                 self.broken = None
         except Exception as e:  # whatever goes wrong in there, outputs must end up safe
-            due, first, self.broken = {}, self.broken is None, self.clock_ms()
-            if first:
-                log("[limits] the hub's limits cannot be enforced, so nothing may run: %r" % e)
-                self.make_safe("an error in the limits")
+            due = {}
+            self.limits_failed(e)
         for channel, reason in due.items():
             now, output, reading = self.clock_ms(), self.outputs[channel], self.readings.get(channel)
             if self.last.get(channel) == output.safe and self.hub.is_there(channel, reading, output.safe):
@@ -319,7 +331,10 @@ class Board:
             if not self.switch_off(channel, output):
                 failed = True
             output.safe_at = self.clock_ms()
-        if failed:
+        if self.alarm:
+            self.alarm = False
+            self.make_safe("an error in the limits")
+        elif failed:
             self.make_safe("an output did not switch off")
         # Switching off comes first. If that goes on failing, save anyway: a restart is near.
         ready = self.is_safe or self.unsafe_since is not None and self.clock_ms() - self.unsafe_since >= SAVE_ANYWAY_MS
@@ -341,7 +356,7 @@ class Board:
     def is_off(self, channel, output):
         output.stop(self.clock_ms())
         self.last[channel] = output.safe
-        self.hub.sent(channel, output.safe)
+        self.tell(channel, output.safe)
 
     def make_safe(self, reason):
         self.interventions += 1
@@ -409,7 +424,10 @@ class Board:
         if self.simulation and not was:
             self.make_safe("the project is in Simulation mode now")
         self.feed()
-        if self.hub.take(reply, revision is not None):
+        taken = self.hub.take(reply, revision is not None)
+        if taken is None:
+            self.make_safe("the hub's limits could not be used")
+        elif taken:
             self.tell_limits()
             if self.hub.rules.stop:
                 self.make_safe("emergency stop")

@@ -478,6 +478,60 @@ class OnABoard(unittest.TestCase):
         rig.wait(1, ("pump_on", 1))
         self.assertTrue(rig.on())
 
+    def test_an_error_while_taking_up_a_stop_makes_safe(self):
+        real = eg_limits.Limits.accept
+
+        def boom(*_):
+            raise RuntimeError("simulated")
+
+        def half(limits, sent):
+            real(limits, sent)
+            raise ValueError("simulated")
+
+        for name, what in (("check_set", eg_limits), ("only", eg_limits), ("Rules", eg_limits), ("accept", eg_limits.Limits)):
+            with self.subTest(name):
+                rig = self.rig(PUMP, revision=100 + len(name))
+                rig.cycle(("pump_on", 1))
+                self.assertTrue(rig.on())
+                rig.extra = [{"limits": signed(hub_set(revision=200, stop=True))}]
+                with mock.patch.object(what, name, half if name == "accept" else boom):
+                    rig.cycle()
+                self.assertFalse(rig.on(), rig.log)
+                rig.wait(3, ("pump_on", 1))
+                self.assertFalse(rig.on(), "nothing may run without them")
+                for end in ".a", ".b":
+                    if os.path.exists(self.path + end):
+                        os.remove(self.path + end)
+
+    def test_an_error_while_noting_what_was_switched_leaves_nothing_on(self):
+        rig = self.rig(PUMP, FAN, limits={"pump_on": {"maxOnSec": 60}})
+        rig.cycle(("pump_on", 1), ("fan_on", 0))
+        with mock.patch.object(eg_limits.Limits, "sent", side_effect=ValueError("simulated")):
+            rig.wait(70)
+            self.assertEqual((rig.on(), rig.on(18)), (False, True), "the fan is safe when it is on")
+            before = rig.controller.interventions
+            rig.wait(10)
+            self.assertEqual(rig.controller.interventions, before, "it does not go on making safe")
+
+    def test_a_stop_is_saved_later_if_there_was_no_memory_for_it(self):
+        class Full:
+            def items(self):
+                raise MemoryError()
+
+        rig = self.rig(PUMP)
+        rig.extra = [{"limits": signed(hub_set(revision=9, stop=True))}]
+        rig.controller.hub.save_due = lambda: False
+        rig.cycle()
+        hub = rig.controller.hub
+        gone, hub.rules.gone = hub.rules.gone, Full()
+        hub.save()
+        self.assertTrue(hub.unsaved)
+        hub.rules.gone = gone
+        rig.now += 60_000
+        self.assertTrue(eg_limits.Limits.save_due(hub))
+        hub.save()
+        self.assertTrue(LimitsRig(self.path, PUMP).controller.hub.rules.stop)
+
     def test_a_date_far_ahead_does_not_use_up_a_day_for_good(self):
         rules = eg_limits.Rules(hub_set({"pump_on": {"maxDailySec": 20}}), None, {"pump_on": 0}, {"pump_on": 0})
         rules.sent("pump_on", 1)

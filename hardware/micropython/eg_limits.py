@@ -37,6 +37,10 @@ class NotUnderstood(Exception):
     """Signed by the hub, but not something this board can keep."""
 
 
+class Ignored(Exception):
+    """Not signed by the hub, or not newer than what this board has: it goes on with that."""
+
+
 def number(v, low=None, high=None):
     if isinstance(v, bool) or not isinstance(v, (int, float)) or v - v != 0 or low is not None and v < low or high is not None and v > high:
         raise NotUnderstood("not a number in range")
@@ -428,13 +432,13 @@ class Limits:
         if not self.store or not self.rules:
             return
         self.saved = self.clock_ms()
-        used = {}
-        for states in (self.rules.gone, self.rules.state):
-            for key, o in states.items():
-                if o["daily"] or key in self.running:
-                    # If the power fails now, nobody knows how long it went on, so count until the next time.
-                    used[key] = [o["date"], o["daily"] + (SAVE_MS if key in self.running else 0)]
         try:
+            used = {}
+            for states in (self.rules.gone, self.rules.state):
+                for key, o in states.items():
+                    if o["daily"] or key in self.running:
+                        # If the power fails now, nobody knows how long it went on, so count until the next time.
+                        used[key] = [o["date"], o["daily"] + (SAVE_MS if key in self.running else 0)]
             self.store.save({"set": self.rules.data, "own": self.made_for, "used": used})
             self.retry_at = None
         except Exception as e:
@@ -451,7 +455,8 @@ class Limits:
 
     def take(self, reply, asked=True):
         """What the hub's signed reply says about limits. Comes before any command in it.
-        `asked`: did the request name a revision? True if there is a new set."""
+        `asked`: did the request name a revision? True if there is a new set, None if taking it went wrong."""
+        old = self.rules
         try:
             if "day" in reply:
                 self.calendar.set(reply["day"])
@@ -462,32 +467,41 @@ class Limits:
             if sent:
                 self.accept(sent)
                 return True
+        except Ignored as e:
+            self.log("[limits] ignored limits from the hub: %s" % e)
+            return False
         except NotUnderstood as e:
             self.refuse("not_understood", "the hub's limits are not understood: %s" % e)
             return False
         except MemoryError:
+            self.rules = old
             self.refuse("too_large", "the hub's limits are too large for this board")
             return False
-        except Exception as e:
-            self.log("[limits] ignored limits from the hub: %r" % e)
-            return False
+        except Exception as e:  # an error in this program. The set may hold an emergency stop
+            self.rules = old
+            self.refuse("not_understood", "an error while taking up the hub's limits: %r" % e)
+            return None
         if asked and self.rules and "day" in reply:  # in Simulation the hub says nothing about limits
             self.problem, self.refused, self.unconfirmed = None, None, False  # what it has is the newest
         return False
 
     def accept(self, sent):
-        text, signature = sent["set"], sent["signature"]
-        if not same_text(self.sign("v1:limits:%s:%s" % (self.node_id, sha256_hex(text.encode()))), signature):
-            raise ValueError("the signature is not the hub's")
+        try:
+            text, signature = sent["set"], sent["signature"]
+            genuine = same_text(self.sign("v1:limits:%s:%s" % (self.node_id, sha256_hex(text.encode()))), signature)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            genuine = False
+        if not genuine:
+            raise Ignored("the signature is not the hub's")
         try:
             data = json.loads(text)
             channels = check_set(data)
         except (ValueError, TypeError, KeyError, AttributeError) as e:
             raise NotUnderstood(repr(e))
         if self.rules and data["project"] != self.rules.data["project"]:
-            raise ValueError("they are for another project")
+            raise Ignored("they are for another project")
         if self.rules and data["revision"] <= (self.revision or 0):
-            raise ValueError("they are older than the ones in use")
+            raise Ignored("they are older than the ones in use")
         if self.rules and data["revision"] <= self.rules.data["revision"]:
             self.store.damaged = True  # a restored hub: no older file with a higher number may win after a restart
         self.rules = Rules(only(data, channels, self.own), self.rules, self.own, self.own)
