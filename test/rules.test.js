@@ -49,8 +49,8 @@ test('passwords: stored as a salted slow hash, weak ones refused', async () => {
   assert.equal(await S.verifyPassword('correct horse battery', a), true);
   assert.equal(await S.verifyPassword('correct horse batterz', a), false);
   assert.equal(await S.verifyPassword('anything', 'plain$anything'), false);
-  for (const weak of ['short', 'aaaaaaaaaaaaaaaa', 'Password-2026!!', 'my grower farm 1', 'x1y2z3'.repeat(50), 123456789012, null]) assert.ok(S.passwordProblem(weak, 'grower'), String(weak));
-  assert.equal(S.passwordProblem('correct horse battery', 'grower'), null);
+  for (const weak of ['short', 'aaaaaaaaaaaaaaaa', 'Password-2026!!', 'my operator shop 1', 'x1y2z3'.repeat(50), 123456789012, null]) assert.ok(S.passwordProblem(weak, 'operator'), String(weak));
+  assert.equal(S.passwordProblem('correct horse battery', 'operator'), null);
 });
 
 test('limits count per name and start again after their window', (t) => {

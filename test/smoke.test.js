@@ -305,7 +305,7 @@ test('hardware nodes: signed, replay-proof sync with signed command delivery', a
   assert.equal(p.values.tank_level.v, 42);
   assert.equal(p.nodeList[0].online, true);
 
-  // A node may ask which channels its project defines (the client's --demo mode uses this).
+  // A node may ask which channels its project defines (the client's --simulate mode uses this).
   assert.equal((await sync({ values: {} })).data.channels, undefined);
   const described = (await sync({ values: {}, describe: true })).data.channels;
   assert.ok(described.some((c) => c.key === 'valve_open' && c.kind === 'actuator'));
@@ -316,14 +316,14 @@ test('hardware nodes: signed, replay-proof sync with signed command delivery', a
   const envFile = path.join(dataDir, 'node.env');
   fs.writeFileSync(envFile, `EG_URL=${ORIGIN}\nEG_NODE_ID=${id}\nEG_NODE_KEY=${key}\n`, { mode: 0o600 });
   await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 60, source: 'live hardware' });
-  const run = await python([path.join(root, 'hardware/eg_node.py'), '--env', envFile, '--demo', '--once']);
+  const run = await python([path.join(root, 'hardware/eg_node.py'), '--env', envFile, '--simulate', '--once']);
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /simulating \d+ channels/);
   assert.match(run.stdout + run.stderr, /ignored command for valve_open: it is from before/, 'given before this program started');
   const off = (await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 0 })).data;
-  assert.match((await python([path.join(root, 'hardware/eg_node.py'), '--env', envFile, '--demo', '--once'])).stdout, /valve_open -> 0/, '"off" always counts');
+  assert.match((await python([path.join(root, 'hardware/eg_node.py'), '--env', envFile, '--simulate', '--once'])).stdout, /valve_open -> 0/, '"off" always counts');
   await sync({ values: {}, acks: [off.id] }); // with --once, the client itself never gets to confirm it
-  const bad = await python([path.join(root, 'hardware/eg_node.py'), '--demo', '--once'], { env: { ...process.env, EG_URL: ORIGIN, EG_NODE_ID: id, EG_NODE_KEY: 'not-the-key' } });
+  const bad = await python([path.join(root, 'hardware/eg_node.py'), '--simulate', '--once'], { env: { ...process.env, EG_URL: ORIGIN, EG_NODE_ID: id, EG_NODE_KEY: 'not-the-key' } });
   assert.equal(bad.status, 1, 'a wrong key is refused');
 
   // Simulated hardware with one broken sensor and a jammed valve, against the real hub.
