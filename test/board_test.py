@@ -321,6 +321,24 @@ class Loop(unittest.TestCase):
             rig.quiet(rig.controller.step)
             self.assertEqual(order, [False], "already off before anything else is tried")
 
+    def test_the_break_begins_when_it_is_really_off(self):
+        rig = BoardRig(RELAY)
+        rig.cycle(("pump_on", 1))
+        rig.io.broken = True
+        rig.now += 60_000
+        rig.quiet(rig.controller.step)
+        rig.now += 60_000
+        self.assertTrue(rig.io.levels[17], "stuck")
+        rig.io.broken = False
+        rig.cycle(("pump_on", 1))
+        self.assertFalse(rig.io.levels[17], "off at last")
+        rig.now += 59_000
+        rig.cycle(("pump_on", 1))
+        self.assertFalse(rig.io.levels[17], "still resting")
+        rig.now += 1_000
+        rig.cycle(("pump_on", 1))
+        self.assertTrue(rig.io.levels[17])
+
     def test_the_first_broken_sensor_makes_safe_before_the_next_is_read(self):
         rig = BoardRig(RELAY, FAN, PH)
         rig.cycle(("pump_on", 1))

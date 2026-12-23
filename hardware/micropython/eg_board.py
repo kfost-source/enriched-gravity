@@ -196,6 +196,7 @@ class Output:
         self.rest = rules.get("restSec", max(60, rules.get("minOffSec", 0))) * 1000
         self.used = self.max_on or 0  # an earlier run may have used it all, so begin with the break
         self.on_since, self.off_since = None, now
+        self.unsure = False  # its time is up, but it may still be on
 
     def overdue(self, now):
         return self.on_since is not None and self.max_on is not None and self.used + now - self.on_since >= self.max_on
@@ -217,6 +218,8 @@ class Output:
         if self.on_since is not None:
             self.used += now - self.on_since
             self.on_since, self.off_since = None, now
+        if self.unsure:
+            self.off_since, self.unsure = now, False  # the break begins only now
 
 
 class Board:
@@ -237,8 +240,10 @@ class Board:
             if output.overdue(self.clock_ms()):
                 log("[limits] %s reached its longest run time" % channel)
                 self.interventions += 1
-                failed = not self.switch_off(channel, output) or failed  # and go on with the others
-                output.stop(self.clock_ms())  # even if that failed: it may not go on
+                if not self.switch_off(channel, output):
+                    failed = True  # and go on with the others
+                    output.stop(self.clock_ms())
+                    output.unsure = True
         if failed:
             self.make_safe("an output did not switch off")
 
