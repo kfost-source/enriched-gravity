@@ -51,6 +51,9 @@ export async function wordsChecks(fx, check, shots) {
       for (let i = 1; i <= 20; i++) add.run(tank.id, key, now - i * HOUR);
       db.close();
       const zoomed = `document.querySelector('.chart svg').classList.contains('zoomed')`;
+      // Seen from where it is late in the evening, all of these hours are on one day. A day is one point, placed at noon.
+      const ahead = ((22 - new Date().getUTCHours() + 36) % 24) - 12, zone = `Etc/GMT${ahead > 0 ? '-' : '+'}${Math.abs(ahead)}`;
+      await page.eval(`(() => { const real = Intl.DateTimeFormat.prototype.resolvedOptions; Intl.DateTimeFormat.prototype.resolvedOptions = function () { return { ...real.call(this), timeZone: '${zone}' }; }; return 1; })()`);
       await open(`${T}/history`, `document.querySelector('.chart .line')?.getAttribute('d').split('L').length > 15`);
       assert.equal(await page.eval(zoomed), true, 'a day of readings was shown as a month');
       await picture('history-first-day');

@@ -80,7 +80,7 @@ function fatal(msg) {
 
 export const masterKeyIsFixed = Boolean(env.EG_MASTER_KEY);
 export const cfg = Object.freeze({
-  version: '0.1.0',
+  version: JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version,
   root,
   publicDir: path.join(root, 'public'),
   dataDir,
