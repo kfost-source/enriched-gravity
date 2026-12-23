@@ -712,6 +712,8 @@ class Controller:
         self.outputs = {channel: Output(rules, now) for channel, rules in (limits or {}).items()}
         self.interventions = 0  # how often outputs were switched by this program itself
         self.known = 0          # the same, when the hub was last asked for commands
+        self.all_safe = now     # when all outputs were last put in their safe state
+        self.overruled = {}     # channel -> when it alone was
         self.hardware, self.network, self.disk = Helper(), Helper(), Helper()
         self.lost = []          # syncs that never came back
         self.commands = []      # apply_command() calls that have not come back
@@ -913,6 +915,7 @@ class Controller:
 
     def switch_off(self, channel, value, reason):
         self.interventions += 1
+        self.overruled[channel] = time.monotonic()
         if channel not in self.others:
             log(f"[limits] switching {channel} to its safe value: {reason}")
         self.note(channel, value, sure=False)  # before it happens: it may not go on even if switching it off fails
@@ -971,7 +974,7 @@ class Controller:
         log(f"[fail-safe] {reason}")
         self.interventions += 1
         self.acks = []  # the safe state overrides these commands, so do not report them as done
-        now = time.monotonic()
+        now = self.all_safe = time.monotonic()
         if self.safe_job:
             self.safe_again = True  # it may already be past the output that matters now
         elif self.is_safe or self.safe_next > now:
@@ -999,6 +1002,7 @@ class Controller:
                 for channel in self.known_outputs():
                     self.note(channel, self.safe_value(channel))
                 self.is_safe, self.safe_failed, self.failures = True, False, 0
+                self.all_safe = now
         elif now >= self.safe_next:
             problem = "it does not answer"
             self.safe_again = True  # it may finish later, but then it proves nothing
@@ -1236,6 +1240,12 @@ class Controller:
                     pass  # nothing may hold up an "off"
                 elif self.interventions != known or not self.is_safe:
                     log(f"[node] ignored command for {channel}: outputs were just put in their safe state")
+                    continue
+                # The hub sends a command again until it is confirmed. One from before a safe state (also the one at the
+                # start) must not undo it: "off" can be the dangerous value, for example for an air pump. Time spent on
+                # the way makes it look older, never newer.
+                elif self.synced - (reply["serverTime"] - cmd["issued"]) / 1000 < max(self.all_safe, self.overruled.get(channel, self.all_safe)):
+                    log(f"[node] ignored command for {channel}: it is from before the output was put in its safe state")
                     continue
                 elif any(job.running for job in self.commands):
                     log(f"[node] ignored command for {channel}: an earlier command still hangs. Restart this program if that lasts.")

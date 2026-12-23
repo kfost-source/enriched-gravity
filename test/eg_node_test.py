@@ -249,6 +249,152 @@ class FailSafeItself(unittest.TestCase):
         self.assertNotEqual(Rig(hub=[[]], safe=boom).run().code, 0)
 
 
+class SafeStateIsOn(unittest.TestCase):
+    """An air pump that must keep running if anything goes wrong. The hub sends an "off" with every sync
+    until it is confirmed, so the same one can come again after the safe state has overruled it."""
+    AIR = {"pump": {"safe": 1, "min": 0, "max": 1, "maxOnSec": None}}
+
+    def rig(self, pressed, cycles=8, broken=(), again=None):
+        """`pressed`: before which sync the owner pressed "off", `again`: and pressed it once more."""
+        reads, times = [0], {}
+
+        def read(rig):
+            reads[0] += 1
+
+            def ph():
+                if reads[0] in broken:
+                    raise OSError("simulated I/O error")
+                return 6.0
+            return {"pump": rig.pump, "ph": ph}
+
+        rig = Rig(read=read, limits=self.AIR, cycles=cycles)
+        rig.air = []
+
+        def sync(_node, values, acks=(), describe=False, limits=0, _retry=True):
+            n = len(rig.values) + 1
+            rig.values.append(dict(values))
+            rig.acks.append(list(acks))
+            rig.air.append(rig.pump)
+            now, commands = rig.clock(), []
+            for cid, when in (("c1", pressed), ("c2", again)):
+                if when is not None and n >= when and not any(cid in done for done in rig.acks):
+                    times.setdefault(cid, now)
+                    commands.append({"id": cid, "channel": "pump", "value": 0, "issued": T0 - (now - times[cid]) * 1000})
+            return {"serverTime": T0, "mode": "live", "commands": commands}
+
+        rig.sync = sync
+
+        def make_on():
+            rig.pump = 1
+            rig.safe_calls += 1
+            rig.air.append("safe")
+        rig.safe = make_on
+        return rig
+
+    def test_an_off_from_before_the_safe_state_does_not_undo_it(self):
+        rig = self.rig(pressed=2, broken=(3,)).run()
+        self.assertEqual([v for _, v in rig.applied][:1], [0], "at first it is obeyed")
+        self.assertEqual(rig.air, ["safe", 1, 1, "safe", 1, 1, 1, 1, 1, 1, "safe"], rig.log)
+        self.assertEqual([a for a in rig.acks if a], [], "and it was not reported as done")
+
+    def test_a_new_off_after_the_recovery_is_obeyed(self):
+        rig = self.rig(pressed=2, broken=(3,), again=6).run()
+        self.assertEqual(rig.air[-4:], [1, 0, 0, "safe"], rig.log)
+        self.assertEqual([a for a in rig.acks if a], [["c2"]])
+
+    def test_a_restart_does_not_bring_the_old_off_back(self):
+        rig = self.rig(pressed=1, cycles=5)
+        real, began = rig.sync, rig.clock()
+
+        def sync(*args, **more):  # pressed a second before this program was started
+            reply = real(*args, **more)
+            for c in reply["commands"]:
+                c["issued"] = T0 - (rig.clock() - began + 1) * 1000
+            return reply
+
+        rig.sync = sync
+        rig.run()
+        self.assertEqual((rig.applied, rig.pump), ([], 1), rig.log)
+
+    def test_an_off_from_before_the_longest_run_time_does_not_start_another(self):
+        rig = self.rig(pressed=2, cycles=14)
+        rig.limits = {"pump": {"safe": 1, "min": 0, "max": 1, "maxOnSec": 5, "restSec": 1}}  # at 0 for 5 seconds at most
+        real = rig.sync
+
+        def sync(*args, **more):  # a hub that never takes note of the confirmation
+            rig.acks.clear()
+            return real(*args, **more)
+
+        rig.sync = sync
+        rig.run()
+        self.assertEqual(rig.applied, [("pump", 0)] * rig.applied.count(("pump", 0)) + [("pump", 1)], rig.log)
+        self.assertIn(("pump", 0), rig.applied)
+
+    def script(self, rig, *replies):
+        """`replies`: for each sync a function of the time that returns (seconds the reply is on its way, commands as (channel, value, age))."""
+        def sync(_node, values, acks=(), describe=False, limits=0, _retry=True):
+            n = len(rig.values)
+            rig.values.append(dict(values))
+            slow, commands = replies[n](rig.clock()) if n < len(replies) else (0, [])
+            given = [{"id": "n%d%s" % (n, c), "channel": c, "value": v, "issued": T0 - age * 1000} for c, v, age in commands]
+            rig.skipped += slow
+            return {"serverTime": T0, "mode": "live", "commands": given}
+
+        rig.sync = sync
+        return rig
+
+    def test_one_given_a_moment_after_the_safe_state_is_obeyed(self):
+        nothing = lambda now: (0, [])
+        rig = self.script(self.rig(pressed=None, cycles=5), nothing, nothing, lambda now: (0, [("pump", 0, 1.5)]))  # 4 s after the start
+        rig.run()
+        self.assertEqual(rig.applied, [("pump", 0)], rig.log)
+
+    def test_a_slow_reply_does_not_make_an_old_command_look_new(self):
+        nothing = lambda now: (0, [])
+        rig = self.script(self.rig(pressed=None, cycles=6, broken=(3,)), nothing, nothing, nothing, lambda now: (5, [("pump", 0, 3)]))
+        rig.run()  # the safe state was 2 s before that request, and the command 3 s before it
+        self.assertEqual(rig.applied, [], rig.log)
+
+    def test_a_limit_on_one_output_does_not_hold_up_another(self):
+        nothing = lambda now: (0, [])
+        rig = self.script(self.rig(pressed=None, cycles=8), nothing, lambda now: (0, [("pump", 0, 0)]), nothing, nothing, nothing,
+                          lambda now: (0, [("valve", 1, 4), ("pump", 0, 4)]))
+        rig.limits = {"pump": {"safe": 1, "min": 0, "max": 1, "maxOnSec": 5, "restSec": 1}, "valve": {"maxOnSec": None}}
+        rig.run()
+        self.assertEqual([a for a in rig.applied if a[0] == "valve"], [("valve", 1)], rig.log)
+        self.assertEqual(rig.applied.count(("pump", 0)), 1, rig.log)
+
+    def test_one_given_while_the_safe_state_was_not_reached_yet_is_old(self):
+        nothing = lambda now: (0, [])
+        rig = self.script(self.rig(pressed=None, cycles=6, broken=(3,)), nothing, nothing, nothing, lambda now: (0, [("pump", 0, 3)]))
+        done = rig.safe
+
+        def slow():
+            if rig.safe_calls == 1:
+                rig.skipped += 1.5
+            done()
+
+        rig.safe = slow
+        rig.run()
+        self.assertEqual(rig.applied, [], rig.log)
+
+    def test_an_on_from_before_the_safe_state_does_not_undo_it_either(self):
+        rig = self.rig(pressed=2, broken=(3,))
+        rig.limits = {"pump": {"safe": 0, "min": 0, "max": 1, "maxOnSec": None}}
+        rig.safe = lambda: setattr(rig, "pump", 0)
+        real = rig.sync
+
+        def sync(*args, **more):
+            reply = real(*args, **more)
+            for c in reply["commands"]:
+                c["value"] = 1
+            return reply
+
+        rig.sync = sync
+        rig.run()
+        self.assertEqual((rig.applied, rig.pump), ([("pump", 1)], 0), rig.log)
+
+
 class Stopping(unittest.TestCase):
     def test_ctrl_c_leaves_outputs_safe(self):
         rig = Rig(hub=[[command("c1")]]).run()

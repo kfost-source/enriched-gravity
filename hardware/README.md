@@ -68,7 +68,7 @@ or Pico W, see [micropython/README.md](micropython/README.md).
    python3 eg_node.py --env node.env
    ```
 
-Options: `--interval SECONDS` (default 2), `--once` (sync once, put outputs in their safe state
+Options: `--interval SECONDS` (default 2), `--once` (sync once, ignore commands given before the start except to the safe value, put outputs in their safe state
 and exit; exit code 1 on failure).
 
 ### What the client does when something goes wrong
@@ -151,6 +151,8 @@ The key is the `EG_NODE_KEY` string, used as UTF-8 bytes. The timestamp is the e
 - `commands`: apply each one, then include its `id` in `acks` on the next sync. Drop any command
   where `serverTime - issued` is more than 30 000 ms, except one that sets an output to its safe value: always apply that.
   An "off" is repeated until you confirm it. If you send `limits`, its `issued` stays the time it was first given. Otherwise it is always new.
+  After an output was put in its safe state, also at the start, only a command issued later may set it to anything else. Work that out from
+  `serverTime - issued` and a clock of your own that nobody can set.
 - With `limits`, `day`: `{ "date": "2026-03-10", "left": 3600 }`, the date in the project's time zone and the
   seconds until midnight there. If the node's revision is not the current one, also
   `limits`: `{ "set": "…", "signature": "…" }`. Act on it before any command in the same reply. `set` is JSON text, described in

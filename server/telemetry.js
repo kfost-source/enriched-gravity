@@ -567,7 +567,9 @@ export function registerTelemetry(route) {
         const sent = closest ? clamp(0, Math.min(c.value, value), Math.max(c.value, value)) : value;
         // Older programs drop whatever is over 30 seconds old, so an "off" always looks new to them. One that keeps the limits
         // takes its safe value at any age. It gets the real one: by its own limits, an air pump may be safe when it is on.
-        commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: c.off && node.limits === null ? t : t - (hubClock() - c.created) });
+        // hubClock() can stand still while the computer sleeps. The controller must not take an old command for a new one.
+        const age = Math.max(hubClock() - c.created, t - c.wall);
+        commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: c.off && node.limits === null ? t : t - age });
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
     }
