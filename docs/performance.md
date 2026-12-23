@@ -10,7 +10,8 @@
 
 Measured on 23 December 2026 (UTC) on a Windows 11 PC (Intel Core Ultra 5 225F, 16 GB, Node 26.15.1, Firefox 162.0.2).
 Five runs each, back to back; the middle result, with the slowest in brackets. "Before" is version
-0.1.0 as first published (commit 27002a4).
+0.1.0 as first published (commit 27002a4). "After" was measured before the app could open without the hub:
+the download of the app's files in the background, for that purpose, is not included.
 
 | | Before | After |
 |---|---|---|
@@ -48,6 +49,25 @@ How to read this:
 - Other programs were running on the PC. Numbers from another computer are not comparable; measure
   both versions on the same one.
 - Not measured: a real phone, and browsers other than Firefox.
+
+## Limits
+
+GitHub checks start-up and memory for every change, on Linux and Windows. This needs no browser, and
+the limits leave a lot of room, because GitHub's computers are slower and differ from day to day. They
+catch a mistake and do not replace measuring. The download sizes are only shown, and never fail a change.
+
+| | Limit |
+|---|---|
+| First screen when signed in, sent (without the 3D view, which is loaded later) | none, only shown |
+| All files of the app, sent | none, only shown |
+| Start-up to first page, middle of five | 2000 ms |
+| Memory after 10 s idle | 150 MB |
+
+```bash
+npm run check:speed
+```
+
+The limits are in `tools/check-speed.js`.
 
 ## Method
 
