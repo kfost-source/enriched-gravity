@@ -269,6 +269,9 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - **A restore** is unpacked and checked beside the current data: only file names the app knows, a whole
   database, a matching key, no newer version. The swap happens before the hub opens anything, and an
   interrupted one is finished by the next start. The old data is kept, never overwritten.
+  One program at a time does this. They agree on it through the empty file `restore.lock` in the data folder, so leave it
+  there. On Windows, every account that restores or runs the hub needs the right to change that file. With the right to
+  read only, two programs would not notice each other.
 - **After a restore**, and after undoing one, all sign-ins and agent connections have ended, so one that was removed since the
   backup cannot return. Devices in both the backup and the data it replaces keep their current state,
   so a revoked one stays revoked (not if the replaced database is too damaged to read; the log of the hub says so then). The device used for a restore in the app stays trusted. Controllers,
