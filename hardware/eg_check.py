@@ -51,6 +51,23 @@ def local_modules(drivers):
     def within(path, folder):
         return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
 
+    def links(package):
+        """Where the links in a package lead, also through several of them."""
+        waiting, seen = [package], set()
+        while waiting:
+            folder = os.path.realpath(waiting.pop())
+            if folder in seen:
+                continue
+            seen.add(folder)
+            with os.scandir(folder) as found:
+                entries = list(found)
+            for entry in entries:
+                info = entry.stat(follow_symlinks=False)
+                if entry.is_symlink() or getattr(info, "st_file_attributes", 0) & 0x400:  # the second: a junction on Windows
+                    yield entry.path
+                if entry.is_dir():
+                    waiting.append(entry.path)
+
     folders = forms(os.path.dirname(os.path.abspath(__file__))) | forms(drivers)
 
     def is_local(module):
@@ -63,7 +80,12 @@ def local_modules(drivers):
         packages = set().union(*map(forms, spec.submodule_search_locations or []))
         places = packages | (forms(spec.origin) if spec.has_location else set())
         # A package around these folders leads to them as well: outer.hardware.drivers.x
-        return any(within(p, f) for p in places for f in folders) or any(within(f, p) for p in packages for f in folders)
+        if any(within(p, f) for p in places for f in folders) or any(within(f, p) for p in packages for f in folders):
+            return True
+        try:  # one at a time: a link to these folders, or around them, is found before it is followed
+            return any(within(p, f) or within(f, p) for package in packages if os.path.isdir(package) for link in links(package) for p in forms(link) for f in folders)
+        except OSError:
+            return True
 
     return is_local
 
