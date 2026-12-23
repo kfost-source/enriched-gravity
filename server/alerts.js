@@ -51,7 +51,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null) {
     if (c.kind !== 'sensor') continue;
     const r = readings[c.key], recent = !!r && !ahead(r.t) && t - r.t <= SILENT;
     const onOff = c.type === 'boolean';
-    const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, reads: onOff ? 1 : 2, at: r?.t };
+    const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, onOff, at: r?.t };
     const v = r?.v, span = c.max - c.min;
     // To end, a value has to be back inside by a margin: 2% of the scale, or less in a narrow band.
     const band = c.warnLow !== undefined && c.warnHigh !== undefined ? c.warnHigh - c.warnLow : span;
@@ -70,12 +70,12 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null) {
     if (live) {
       const seen = r && !ahead(r.t) ? r.t : Math.max(r?.t || 0, lastSeenOf(c.key) || 0);
       // When the controller it came from is away, that is the alert. An old controller that listed the
-      // sensor once, before another took over, does not count.
-      const away = !online || here.some((n) => !n.online && n.channels.includes(c.key) && !(seen > n.lastSeen + FRESH));
-      if (seen) out.push({ ...about, kind: 'silent', hold: 0, back: HOLD_BACK, reads: 1, value: Math.min(seen, t), bound: null, unit: '', state: ahead(seen) ? (away ? 'unknown' : 'bad') : t - seen <= FRESH ? 'ok' : away ? 'unknown' : t - seen > SILENT ? 'bad' : 'between' });
+      // sensor once, before another took over, does not count. (After a restart, its time can be a minute old.)
+      const away = !online || here.some((n) => !n.online && n.channels.includes(c.key) && !(seen > n.lastSeen + SILENT));
+      if (seen) out.push({ ...about, kind: 'silent', hold: 0, back: HOLD_BACK, onOff: false, at: seen, value: Math.min(seen, t), bound: null, unit: '', state: ahead(seen) ? (away ? 'unknown' : 'bad') : t - seen <= FRESH ? 'ok' : away ? 'unknown' : t - seen > SILENT ? 'bad' : 'between' });
     }
   }
-  if (live) for (const n of here) if (n.lastSeen) out.push({ kind: 'offline', subject: n.id, label: n.name, unit: '', hold: 0, back: HOLD_BACK, reads: 1, at: n.lastSeen, value: Math.min(n.lastSeen, t), bound: null, state: n.online ? 'ok' : ahead(n.lastSeen) || t - n.lastSeen > SILENT ? 'bad' : 'between' });
+  if (live) for (const n of here) if (n.lastSeen) out.push({ kind: 'offline', subject: n.id, label: n.name, unit: '', hold: 0, back: HOLD_BACK, at: n.lastSeen, value: Math.min(n.lastSeen, t), bound: null, state: n.online ? 'ok' : ahead(n.lastSeen) || t - n.lastSeen > SILENT ? 'bad' : 'between' });
   return out;
 }
 
@@ -83,7 +83,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null) {
 
 const open = new Map(); // "project kind subject" -> row
 // For each project: score is how long each problem has lasted (or, once open, has been over).
-const watched = new Map(); // project -> { source, score: Map(kind subject -> { ms, reads, at }), known: Map(channel -> time) }
+const watched = new Map(); // project -> { source, score: Map(kind subject -> { ms, at, pro }), known: Map(channel -> time) }
 for (const a of q.open.all()) open.set(keyOf(a.project, a), a);
 function keyOf(pid, x) {
   return `${pid} ${x.kind} ${x.subject}`;
@@ -91,7 +91,8 @@ function keyOf(pid, x) {
 let last = 0, quietUntil = 0, saved = 0;
 
 const simulated = (p) => Number(!!p.sim?.enabled);
-const worse = { low: (a, b) => a < b, high: (a, b) => a > b };
+const later = (a, b) => a > b;
+const worse = { low: (a, b) => a < b, high: later, silent: later, offline: later };
 
 function close(row, t, reason) {
   q.clear.run(Math.max(t, row.opened), reason, row.value, row.id);
@@ -128,12 +129,9 @@ function watchProject(p, w, t, dt, save) {
       row.recovering = x.state === 'ok';
       changed = true;
     }
-    if (x.state === 'unknown') {
-      w.score.delete(k);
-      continue;
-    }
     if (row && x.bound !== null && x.kind !== 'end' && row.bound !== x.bound) {
-      if (x.state !== 'bad') {
+      // Within the new limit, as far as is known: then the change ended it, not the plants.
+      if (x.value !== undefined && !worse[x.kind](x.value, x.bound)) {
         close(row, t, 'limit');
         w.score.delete(k);
         continue;
@@ -142,21 +140,31 @@ function watchProject(p, w, t, dt, save) {
       q.update.run(row.value, row.bound, row.id);
       changed = true;
     }
-    // Time for the change counts up and time against it counts down, so a single stray reading does
-    // not start all over, and a few stray readings do not add up to a problem.
-    const s = w.score.get(k) || w.score.set(k, { ms: 0, reads: 0, at: 0 }).get(k);
-    const [pro, con] = row ? ['ok', 'bad'] : ['bad', 'ok'];
-    if (x.state === pro) {
-      if (s.reads) s.ms += dt;
-      if (x.at !== s.at) s.reads++;
-      s.at = x.at;
-    } else if (x.state === con || !row) {
-      s.ms -= dt;
-      if (s.ms <= 0) w.score.delete(k);
+    if (x.state === 'unknown') {
+      w.score.delete(k);
+      continue;
     }
-    const lasted = x.state === pro && s.ms >= (row ? x.back : x.hold) && s.reads >= x.reads;
-    if (row && x.state === 'bad' && worse[x.kind]?.(x.value, row.value)) {
-      row.value = x.value; // remember the worst
+    // How long there has been evidence for a change: for a problem, or once it is open, that it is over.
+    // Only the time between two readings that agree counts, never the silence after the last one. Time
+    // against it is taken off again, so one stray reading does not start all over, and a few stray
+    // readings do not add up. An on/off sensor may report a leak just once, so to open, the clock counts.
+    const contact = x.hold === 0; // silent, offline: any contact within two minutes is a good sign
+    const pro = row ? (contact ? x.state !== 'bad' : x.state === 'ok') : x.state === 'bad';
+    const con = row ? x.state === 'bad' : !pro;
+    const s = w.score.get(k);
+    if (!s) w.score.set(k, { ms: 0, at: x.at, pro });
+    else {
+      const step = !row && x.onOff ? dt : Math.max(0, x.at - s.at);
+      if (pro && s.pro) s.ms += step;
+      else if (con && contact) s.ms = 0;
+      else if (con && !s.pro) s.ms = Math.max(0, s.ms - step);
+      s.at = x.at;
+      s.pro = pro;
+    }
+    const lasted = pro && w.score.get(k).ms >= (row ? x.back : x.hold);
+    // Remember the worst reading, or when it was last heard from. A time from before the clock was set back says nothing.
+    if (row && x.state === 'bad' && !(x.at > t) && worse[x.kind]?.(x.value, row.value)) {
+      row.value = x.value;
       row.dirty = true;
     }
     if (row?.dirty && save) {

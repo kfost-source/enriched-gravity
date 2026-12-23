@@ -42,7 +42,7 @@ async function refreshAlerts(background = false) {
   try {
     open = (await api.get('/api/alerts', { background })).open;
   } catch (e) {
-    if (mine === run) current?.onAlerts?.(alerts, true);
+    if (mine === run) current?.onAlerts?.(alerts, e.code === 'offline');
     throw e;
   }
   if (mine !== run) return;

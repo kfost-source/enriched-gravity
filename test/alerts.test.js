@@ -268,6 +268,71 @@ test('history is kept for a year and up to 5000 alerts a project, and a locked d
   r.done();
 });
 
+test('silence after a reading is not evidence, neither for a problem nor for its end', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 }), sensor('leak', { type: 'boolean', min: 0, max: 1, unit: '', warnHigh: 0.5 }), sensor('ec')]);
+  r.run(2, { ph: 9, leak: 0, ec: 1 });
+  r.run(100, { ec: 1 });
+  assert.deepEqual(r.open(), []);
+  r.run(60, { ec: 1 });
+  r.run(1, { ph: 9, leak: 0, ec: 1 });
+  assert.ok(!r.open().includes('high ph'), 'two readings far apart say nothing about the time between');
+  r.run(300, { ph: 9, leak: 1, ec: 1 });
+  assert.deepEqual(r.open().sort(), ['high leak', 'high ph']);
+  r.run(2, { ph: 6, ec: 1 });
+  r.run(1, { leak: 0, ec: 1 });
+  r.run(110, { ec: 1 });
+  assert.deepEqual(r.open().sort(), ['high leak', 'high ph']);
+  r.done();
+});
+
+test('a leak that is reported just once still alerts', () => {
+  const r = rig([sensor('leak', { type: 'boolean', min: 0, max: 1, unit: '', warnHigh: 0.5 }), sensor('ec')]);
+  r.run(5, { leak: 0, ec: 1 });
+  r.run(1, { leak: 1, ec: 1 });
+  r.run(15, { ec: 1 });
+  assert.deepEqual(r.open(), ['high leak']);
+  r.done();
+});
+
+test('a dead controller is one alert, also when its last contact was saved before its last reading', () => {
+  const r = rig([sensor('ph'), sensor('ec')]);
+  r.run(200, { ph: 6, ec: 1 });
+  col.nodes.put('other', { id: 'other', projectId: r.id, name: 'Other', lastSeen: clock, channels: ['ph'] });
+  for (let i = 0; i < 200; i++) { col.nodes.get('other').lastSeen = clock + SECOND; if (!i) col.nodes.get(r.node).lastSeen -= 55 * SECOND; clock += SECOND; ingest(r.project, { ph: 6 }); watch(); }
+  assert.deepEqual(r.open(), ['offline ' + r.node]);
+  col.nodes.del('other');
+  r.done();
+});
+
+test('contact now and then: one alert, which says when that was, and ends once contact is regular', () => {
+  for (const every of [125, 138, 151]) {
+    const r = rig([sensor('ph')]);
+    r.run(200, { ph: 6 });
+    let heard;
+    for (let i = 0; i < 60; i++) { r.run(every - 1, {}, false); r.run(1, { ph: 6 }); heard = clock; }
+    r.run(124, {}, false);
+    assert.equal(r.rows().length, 1, `every ${every} s`);
+    r.run(60, {}, false);
+    assert.equal(r.rows()[0].value, heard);
+    for (let i = 0; i < 4; i++) { r.run(1, { ph: 6 }); r.run(99, {}, false); }
+    assert.deepEqual(r.open(), []);
+    r.done();
+  }
+});
+
+test('a limit changed while the controller is away is shown', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 })]);
+  r.run(70, { ph: 9 });
+  r.run(200, {}, false);
+  col.projects.update(r.id, { channels: [sensor('ph', { warnHigh: 8 })] });
+  r.run(1, {}, false);
+  assert.deepEqual([r.rows()[0].bound, r.rows()[0].cleared], [8, null]);
+  col.projects.update(r.id, { channels: [sensor('ph', { warnHigh: 10 })] });
+  r.run(1, {}, false);
+  assert.equal(r.rows()[0].reason, 'limit');
+  r.done();
+});
+
 test('old readings neither open nor end an alert', () => {
   const r = rig([sensor('ph', { warnHigh: 6.5 })]);
   r.run(100, { ph: 7 });
