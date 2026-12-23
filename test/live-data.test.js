@@ -275,6 +275,8 @@ test('a command for the other source is refused, and only "off" works without na
   const code = (expected) => (e) => (e.status === 409 && e.code === expected) || e.message.startsWith(expected);
   p.source(false);
   for (const by of [send, (value, source) => a.tool('send_command', { project_id: p.id, channel: 'valve_open', value, source })]) {
+    p.source(true);
+    p.source(false); // nothing is waiting any more
     const refused = (args, expected) => assert.throws(() => by(...args), code(expected));
     refused([40, 'simulation'], 'source_changed');
     refused([40, ''], 'source_changed');
