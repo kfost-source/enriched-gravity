@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The 3D view when the browser refuses it for a moment or takes it away.
+// The 3D view when the browser refuses it for a moment or takes it away, and when nobody sees it.
 import assert from 'node:assert/strict';
 
 const VIEW = '.twin canvas[tabindex]', NAMES = '.twin-label.placed';
@@ -43,6 +43,22 @@ export async function twinChecks(fx, hub, machine, check) {
     await page.eval(`(() => { const c = document.querySelector('${VIEW}'); c.id = 'old'; c.getContext('webgl').getExtension('WEBGL_lose_context').loseContext(); return 1; })()`);
     await page.until(`!document.querySelector('#old') && document.querySelector('${VIEW}') && [...document.querySelectorAll('${NAMES}')].map((n) => n.style.transform).sort().join() === ${JSON.stringify(before)}`, 'the same view');
     await turn(page);
+    await page.close();
+  });
+  await check('3D view: draws nothing while it is out of sight, and goes on when it is back', async () => {
+    const page = await open(`() => { const P = WebGLRenderingContext.prototype, real = P.drawElements; window.__drawn = 0;
+      P.drawElements = function (...a) { __drawn++; return real.apply(this, a); }; }`);
+    await page.until(`document.querySelector('${NAMES}')`, 'the names on the model');
+    await page.eval(`(document.querySelector('.twin').style.setProperty('transform', 'translateX(-10000px)'), 1)`);
+    let drawn = 1;
+    for (let i = 0; drawn && i < 10; i++) {
+      const before = await page.eval('__drawn');
+      await new Promise((r) => setTimeout(r, 2500)); // new values come every second or two
+      drawn = await page.eval('__drawn') - before;
+    }
+    assert.equal(drawn, 0, 'it never stops drawing');
+    await page.eval(`(window.__drawn = 0, document.querySelector('.twin').style.removeProperty('transform'), 1)`);
+    await page.until('__drawn > 0', 'the next picture');
     await page.close();
   });
 }
