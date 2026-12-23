@@ -4,7 +4,7 @@
 // before it ends, so a value that hovers around a limit does not raise the same alert again and again.
 // This only watches: it never sends a command, and it reaches nobody outside the app.
 import { log } from './log.js';
-import { col, db } from './store.js';
+import { col, db, dispensable } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { latest, broadcast, nodeView } from './telemetry.js';
@@ -225,19 +225,22 @@ export function watch(stateOf = automationState) {
   for (const p of col.projects.all()) {
     ids.add(p.id);
     try {
-      const source = `${simulated(p)} ${p.sourceLog?.length || 0}`;
-      let w = watched.get(p.id);
-      if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map() }));
-      if (jumped) w.score.clear();
-      // The other data source has its own problems: nothing carries over.
-      for (const row of open.values()) if (row.project === p.id && row.simulated !== simulated(p)) close(row, t, 'source');
-      let auto = null;
+      let auto = null; // asked first: this can save a new number for the limits, which has to hold
       try {
         auto = stateOf(p);
       } catch (e) {
         log.error('alerts_failed', 'The state of automation could not be read for alerts.', { error: e }); // the rest is still watched
       }
-      watchProject(p, w, t, dt, save, auto);
+      // After a power cut, what is still wrong is noticed again.
+      dispensable(() => {
+        const source = `${simulated(p)} ${p.sourceLog?.length || 0}`;
+        let w = watched.get(p.id);
+        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map() }));
+        if (jumped) w.score.clear();
+        // The other data source has its own problems: nothing carries over.
+        for (const row of open.values()) if (row.project === p.id && row.simulated !== simulated(p)) close(row, t, 'source');
+        watchProject(p, w, t, dt, save, auto);
+      });
     } catch (e) {
       log.error('alerts_failed', 'Alerts could not be worked out for a project.', { error: e });
     }

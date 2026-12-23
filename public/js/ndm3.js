@@ -357,7 +357,7 @@ export function ndm3Dashboard(project, { openChart, onModel, onPick, chart, chos
     if (!name) return h('div.zone.spare', h('div.row.between', h('b', `${n}  Spare`), h('span.chip', 'Outlet capped')));
     const bar = h('i'), status = h('span.chip'), el = h('div.zone', h('div.row.between', h('b', `${n}  ${name}`), status),
       h('div.row.between.ends', h('div', h('span.label', 'EC now'), h('div.value', live(key('ec')))), h('div', h('span.label', 'Goal above source'), h('div.value', live(key('goal')))), h('div', h('span.label', 'Sent today'), h('div.value', live(key('today')), h('small', 'L')))),
-      h('div.bar', { role: 'img' }, bar), h('span.small.faint.level', live(key('tank')), ' % of the tank'), requests?.zone(n));
+      h('div.bar', { 'aria-hidden': 'true' }, bar), h('span.small.faint.level', live(key('tank')), ' % of the tank'), requests?.zone(n));
     updates.push(() => {
       const pct = v[key('tank')], filling = v[`zv_${n}`] > 0, next = v.batch_zone === n && !filling, low = pct < (channel(key('tank'))?.warnLow ?? 0);
       bar.style.setProperty('width', `${pct ?? 0}%`);

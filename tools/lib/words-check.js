@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Browser checks that the pages say what is true: which stop there is, whether a controller is really
+// connected, what schedules can do, and that the hub is out of reach. Has its own hub.
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { Hub } from './hub.js';
+
+const HOUR = 3_600_000;
+
+export async function wordsChecks(fx, check, shots) {
+  const hub = await Hub.create();
+  let beat = 0;
+  try {
+    await hub.start();
+    await hub.claim();
+    const machine = await hub.project('Nutrient Dosing Machine', { start: 'ndm-v3' }), tank = await hub.project('Pump station'), live = await hub.project('Workshop air');
+    const page = await fx.page({ cookies: hub.cookies });
+    await page.goto(`${hub.origin}/`);
+    await page.until(`document.querySelector('.pcard')`);
+    const M = `#/p/${machine.id}`, T = `#/p/${tank.id}`, L = `#/p/${live.id}`;
+    const open = (hash, found) => page.eval(`(location.hash = '${hash}', 1)`).then(() => page.until(`location.hash === '${hash}' && ${found}`, `${found} on ${hash}`));
+    const text = (inside = 'main') => page.eval(`document.querySelector('${inside}').innerText`);
+    const says = (words, inside = 'main') => `document.querySelector('${inside}')?.innerText.includes(${JSON.stringify(words)})`;
+    const picture = (name) => shots && page.screenshot(path.join(shots, `${name}.png`));
+    const source = `document.querySelector('.marks a.mark')`;
+    const mark = () => page.eval(`[${source}.innerText.trim(), ${source}.className]`);
+    const bar = `document.querySelector('.hub-lost:not(.hidden)')`;
+
+    await check('Settings names the stop that the project has', async () => {
+      const stop = `document.querySelector('.estop button')?.getClientRects().length > 0`;
+      await open(`${M}/settings`, says('Turning it off only stops'));
+      assert.match(await text(), /use the red button on it/);
+      assert.doesNotMatch(await text(), /press “Emergency stop”/);
+      assert.equal(await page.eval(stop), false);
+      await open(`${T}/settings`, says('Turning it off only stops'));
+      assert.match(await text(), /press “Emergency stop” at the top of this page/);
+      assert.equal(await page.eval(stop), true);
+    });
+    await check('Automation says what it cannot do, also before anything is set up', async () => {
+      await open(`${T}/automation`, says('Outputs'));
+      assert.match(await text(), /only run in Simulation for now/);
+      await open(`${M}/automation`, says('The machine runs by itself'));
+      assert.doesNotMatch(await text(), /Add a schedule or a rule|What happened/);
+      await picture('machine-automation');
+    });
+    await check('history opens on the readings there are, and a chosen period stays', async () => {
+      const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+      const add = db.prepare('INSERT OR REPLACE INTO hourly (project, channel, simulated, hour, n, ms, avg, min, max) VALUES (?, ?, 1, ?, 60, 3600000, 50, 40, 60)');
+      const key = tank.channelDefs.find((c) => c.kind === 'sensor').key, now = Math.floor(Date.now() / HOUR) * HOUR;
+      for (let i = 1; i <= 20; i++) add.run(tank.id, key, now - i * HOUR);
+      db.close();
+      const zoomed = `document.querySelector('.chart svg').classList.contains('zoomed')`;
+      await open(`${T}/history`, `document.querySelector('.chart .line')?.getAttribute('d').split('L').length > 15`);
+      assert.equal(await page.eval(zoomed), true, 'a day of readings was shown as a month');
+      await picture('history-first-day');
+      await page.click('.seg button:nth-child(3)');
+      await page.until(`document.querySelector('.chart .line')?.getAttribute('d') && !${zoomed}`, 'the whole period');
+      await page.eval(`(() => { const s = document.querySelector('main select'); s.value = s.options[1].value; s.dispatchEvent(new Event('change')); return 1; })()`);
+      await page.until(`document.querySelector('.chart')`);
+      await new Promise((r) => setTimeout(r, 700));
+      assert.equal(await page.eval(zoomed), false, 'the chosen period was changed');
+    });
+    await check('live hardware is only green while a controller is online', async () => {
+      await open(`${T}/hardware`, says('until then the project runs in simulation'));
+      await hub.call('PATCH', `/api/projects/${live.id}`, { sim: false });
+      await open(`${L}/hardware`, says('nothing is measured or switched until you add one'));
+      assert.doesNotMatch(await text(), /runs in simulation/);
+      let [words, look] = await mark();
+      assert.match(words, /no controller yet/);
+      assert.match(look, /warn/);
+      const report = await hub.controller(live), send = () => report({ [live.channelDefs[0].key]: 50 }).catch(() => {});
+      await send();
+      beat = setInterval(send, 3000);
+      await page.until(`/1 of 1 online/.test(${source}.innerText)`, 'the controller');
+      [, look] = await mark();
+      assert.match(look, /\bok\b/);
+    });
+    await check('every page says that the hub is out of reach, and a last count is not shown as if it were current', async () => {
+      await open('#/', says('1 of 1 controllers online'));
+      await open(`${L}/hardware`, `/1 of 1 online/.test(${source}?.innerText)`);
+      await hub.stop();
+      await page.until(`/not known/.test(${source}.innerText)`, 'the count to go');
+      const [words, look] = await mark();
+      assert.doesNotMatch(words, /\d of \d/);
+      assert.match(look, /warn/);
+      await page.until(says('Not known', '.table'));
+      assert.equal(await page.eval(`!!${bar}`), false, 'said twice');
+      for (const hash of ['#/', '#/security', '#/settings', '#/ai', '#/new']) {
+        await open(hash, bar);
+        assert.equal(await page.eval(`[...document.querySelectorAll('.hub-lost, .linkbar')].filter((e) => e.getClientRects().length).length`), 1);
+      }
+      await open('#/', says('Hardware not known'));
+      assert.doesNotMatch(await text(), /1 of 1/);
+      await picture('overview-link-lost');
+      await hub.start();
+      await page.until(`!${bar} && ${says('1 of 1 controllers online')}`, 'recovery', 20_000);
+    });
+    await page.close();
+  } finally {
+    clearInterval(beat);
+    await hub.destroy();
+  }
+}
