@@ -270,6 +270,27 @@ try {
     await choose('full');
     assert.deepEqual(await shape(), [256, false, true]);
   });
+  await check('the logo can be hidden, and the menu moves into its place', async () => {
+    const first = () => page.eval(`(() => { const [a, b] = ['.brand', '.nav.primary a'].map((x) => document.querySelector(x).getBoundingClientRect()); return [a.width > 0, Math.round(b.left), Math.round(b.top), Math.round(b.width), document.documentElement.scrollWidth <= innerWidth]; })()`);
+    for (const mode of ['full', 'icons', 'tabs']) {
+      await page.eval(`(window.egLogo.set('shown'), window.egMenu.set('${mode}'), 1)`);
+      const [seen, x, y, w] = await first();
+      assert.equal(seen, true, mode);
+      await page.eval(`(window.egLogo.set('hidden'), 1)`);
+      const [still, x2, y2, w2, fits] = await first();
+      assert.deepEqual([still, fits], [false, true], mode);
+      assert.ok(mode === 'tabs' ? x2 < 20 && w2 > w : x2 === x && y2 < y - 25, `${mode}: from ${x}, ${y} (${w} wide) to ${x2}, ${y2} (${w2} wide)`);
+    }
+    await page.reload();
+    await page.until(`document.querySelector('${LINE}')`);
+    assert.equal((await first())[0], false, 'forgotten after a reload');
+    await page.eval(`(location.hash = '#/settings', 1)`);
+    await page.until(`document.querySelector('.appearance [data-v="shown"]')`);
+    await page.click('.appearance [data-v="shown"]');
+    assert.equal((await first())[0], true, 'the switch on the Settings page does not work');
+    await page.eval(`(window.egMenu.set('full'), location.hash = '${P}/dashboard', 1)`);
+    await page.until(`document.querySelector('${LINE}')`);
+  });
   await check('everything to press in the menus says what it is for', async () => {
     const silent = await page.eval(`[...document.querySelectorAll('.side a, .side button, .tabbar a, .tabbar button, .page-head a, .page-head button')].filter((b) => !b.dataset.tip && !b.closest('.side .drop-list')).map((b) => b.outerHTML.slice(0, 90))`);
     assert.deepEqual(silent, []);
