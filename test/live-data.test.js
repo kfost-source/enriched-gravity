@@ -42,8 +42,9 @@ function setup() {
   const source = (sim) => call('PATCH /api/projects/:id', { id }, { sim });
   const command = (value) => call('POST /api/projects/:id/commands', { id }, { channel: 'valve_open', value, source: sourceName(col.projects.get(id)) });
   /** One signed sync from the simulated controller. Returns the commands it was given. */
-  const sync = (values = {}, whole = false) => {
-    const raw = Buffer.from(JSON.stringify({ values }));
+  const sync = (values = {}, whole = false, { acks, from = { node, key } } = {}) => {
+    const { node, key } = from;
+    const raw = Buffer.from(JSON.stringify({ values, acks }));
     const [ts, nonce] = [String(Date.now()), S.rid(12)];
     const sig = S.hmacHex(key, `v1:${node.id}:${ts}:${nonce}:${S.sha256(raw)}`);
     let reply;
@@ -381,10 +382,79 @@ test('what an agent sends never uses up, replaces or undoes what the owner sends
   p.command(40);
   byAgent(0);
   assert.deepEqual(p.sync(), [0], 'an agent may always switch off');
+  p.source(true);
+  p.source(false);
   assert.throws(() => { for (let i = 0; i < 121; i++) byAgent(i % 2 ? 50 : 60); }, /rate_limited/);
   p.command(30);
   p.command(0);
   assert.deepEqual(p.sync(), [0]);
+});
+
+test('an "off" stays until the controller confirms it', (t) => {
+  const p = later(t);
+  const offs = () => p.sync({}, true).commands;
+  p.command(0);
+  p.skip(3_600_000); // the controller was away for an hour
+  const [first] = offs();
+  assert.equal(first.value, 0);
+  assert.equal(offs()[0].id, first.id, 'sent again: that reply may have been lost');
+  assert.deepEqual(p.sync({}, false, { acks: [first.id] }), []);
+
+  p.command(0);
+  p.command(40);
+  assert.deepEqual(p.sync(), [40], 'a newer command of the owner replaces it');
+  assert.deepEqual(p.sync(), [], 'and is sent only once');
+
+  p.command(0);
+  p.sync();
+  p.skip(6 * 60_000);
+  assert.deepEqual(p.sync(), [], 'not forever, if the controller never confirms anything');
+});
+
+test("no detour lets an agent remove or undo the owner's \"off\"", (t) => {
+  const p = later(t);
+  call('PATCH /api/projects/:id', { id: p.id }, { aiControl: true });
+  const a = agent(['read', 'design', 'control']);
+  const byAgent = (value) => a.tool('send_command', { project_id: p.id, channel: 'valve_open', value, source: 'live hardware' });
+  for (const own of [0, 40]) {
+    p.command(own);
+    byAgent(0);
+    assert.throws(() => byAgent(50), /owner_command_waiting/, 'not after switching it off first either');
+    assert.deepEqual(p.sync(), [0]);
+    assert.throws(() => byAgent(50), /owner_command_waiting/);
+  }
+  call('PATCH /api/projects/:id', { id: p.id }, { aiControl: false });
+  call('DELETE /api/ai/tokens/:id', { id: a.id });
+  assert.deepEqual(p.sync(), [0], 'an "off" stays, whoever sent it');
+
+  const b = agent(['read', 'design']);
+  const channels = col.projects.get(p.id).channels.map(({ sim: _, ...c }) => c);
+  for (const change of [channels.filter((c) => c.key !== 'valve_open'), channels.map((c) => (c.key === 'valve_open' ? { ...c, min: 5 } : c))]) {
+    assert.throws(() => b.tool('set_channels', { project_id: p.id, channels: change }), /output_limits/);
+  }
+  assert.deepEqual(p.sync(), [0]);
+  p.source(true);
+  b.tool('set_channels', { project_id: p.id, channels: channels.filter((c) => c.key !== 'valve_open') });
+});
+
+test('an "off" finds its controller even if the reading of that output is missing', () => {
+  const p = setup();
+  p.source(false);
+  const other = { from: call('POST /api/projects/:id/nodes', { id: p.id }) };
+  p.command(0);
+  assert.deepEqual([p.sync(), p.sync({}, false, other)], [[0], [0]], 'nobody has reported it yet, so all of them get it');
+  p.command(40);
+  assert.deepEqual([p.sync(), p.sync({}, false, other)], [[], []], 'an "on" waits until that is known');
+
+  p.sync({ valve_open: 1, tank_level: 5 });
+  p.sync({ water_temp: 20 }, false, other);
+  p.source(true);
+  p.source(false);
+  p.sync({ tank_level: 5 }); // this time without the valve
+  p.command(0);
+  assert.deepEqual([p.sync({}, false, other), p.sync()], [[], [0]]);
+  p.sync({ valve_open: 0 }, false, other); // the owner moved it to the other controller
+  assert.deepEqual([p.sync({}, false, other), p.sync()], [[0], []]);
 });
 
 test('messages without a valid signature do not use up the limit of a controller', () => {
