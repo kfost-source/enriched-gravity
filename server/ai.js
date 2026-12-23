@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Optional in-app brainstorming with Claude or ChatGPT while drafting a project.
 // Both are off until the owner sets them up on the SERVER:
-//  - Claude: install the official SDK (`npm install @anthropic-ai/sdk`) and give the
+//  - Claude: install the official SDK (`npm install --no-save @anthropic-ai/sdk`) and give the
 //    server credentials (`ant auth login`, or ANTHROPIC_API_KEY in its environment).
 //  - ChatGPT: set EG_OPENAI_API_KEY in the server's environment. The name is this
 //    app's own, so a key set for some other tool never switches the feature on.
