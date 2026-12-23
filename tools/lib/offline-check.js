@@ -280,7 +280,8 @@ async function silentLink(fx, check) {
       await report({ ph: 6, [pump.key]: 0 });
     });
     const light = p.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'number'), CARD = `.widget[data-key="${light.key}"]`;
-    const set = (v) => page.eval(`(() => { const c = document.querySelector('${CARD}'), r = c.querySelector('input'); r.value = ${v}; r.dispatchEvent(new Event('input')); c.querySelector('button').click(); return 1; })()`);
+    const setting = (v) => `(() => { const c = document.querySelector('${CARD}'), r = c.querySelector('input'); r.value = ${v}; r.dispatchEvent(new Event('input')); c.querySelector('button').click(); return 1; })()`;
+    const set = (v) => page.eval(setting(v));
     const says = () => page.eval(`document.querySelector('${CARD} .state').innerText`);
     const level = (f) => Math.round(light.min + (light.max - light.min) * f);
     let shown = light.min; // what the pretend controller has set
@@ -325,8 +326,8 @@ async function silentLink(fx, check) {
     await check('presses: after the computer slept, one refused setting is enough to get going again', async () => {
       // The stream has died without a word, and the stopwatch stood still for a minute.
       for (const x of pairs) if (x.live) for (const s of x) s.pause();
-      await page.eval(`(() => { const real = performance.now.bind(performance); performance.now = () => real() - 60_000; return 1; })()`);
-      await set(level(0.3));
+      // In one go with the press: an answer still under way would tell the page the right time in between.
+      await page.eval(`(() => { const real = performance.now.bind(performance); performance.now = () => real() - 60_000; })(), ${setting(level(0.3))}`);
       await page.until(`document.querySelector('${CARD} .state').innerText.includes('too late')`).catch(async (e) => { throw new Error(`${e.message}: ${await says()}`); });
       await wait(1500);
       await set(level(0.2));
@@ -362,6 +363,7 @@ async function silentLink(fx, check) {
       await page.until(`${off} && document.querySelector('.linkbar:not(.hidden)')`, 'the controls to be switched off', 4000);
       await letGo();
       await recovered();
+      assert.match(await says(), /too late/, 'what became of the press was wiped off when the hub came back');
     });
     await check('presses: a request lost with an old connection does not switch the controls off again', async () => {
       await holdBack();
