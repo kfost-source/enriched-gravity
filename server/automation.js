@@ -623,21 +623,18 @@ const isKept = (a, key) => {
   const L = a.doc.limits[key], k = a.state.kept[key];
   return !!L && !!k && k.safe === L.safe && Object.keys(L).length === 1;
 };
-const MAX_KEPT = 300;
+const MAX_UNKNOWN = 300;
 /** Can hardware know this output? One that only ever was in Simulation, it cannot. */
 const isKnown = (project, a, kept, key) =>
   !!kept[key]?.known || !project.sim?.enabled || !!a.state.held.live?.channels[key] || col.nodes.all().some((n) => n.projectId === project.id && n.channels?.includes(key));
-/** Remembers the "off" of an output that goes. If there are too many, the oldest that no hardware can know goes first. */
+/** Remembers the "off" of an output that goes. One that hardware can know is never forgotten: only the owner's own designs
+ *  make more of them. Of the others, which an AI connection can make up without end, the oldest goes when there are too many. */
 function remember(project, a, kept, c) {
   const known = isKnown(project, a, kept, c.key);
   delete kept[c.key]; // it is the newest now
   kept[c.key] = { safe: safeOf(a.doc, c), type: c.type, known };
-  while (Object.keys(kept).length > MAX_KEPT) {
-    const spare = Object.keys(kept).filter((k) => k !== c.key && !isKept(a, k));
-    const oldest = spare.find((k) => !kept[k].known) ?? spare[0];
-    if (!oldest) return;
-    delete kept[oldest];
-  }
+  const others = Object.keys(kept).filter((k) => !kept[k].known && !isKept(a, k));
+  for (const k of others.slice(0, Math.max(0, others.length - MAX_UNKNOWN))) delete kept[k];
 }
 /** Why this output cannot keep its "off", and what helps. */
 function wouldMove(c, was) {
@@ -670,7 +667,7 @@ function keepOffs(project, a, channels, limits) {
     if (safeOf({ limits }, c) === was.safe) continue;
     const { safe: _, ...rest } = limits[c.key] || {};
     limits[c.key] = { safe: was.safe, ...rest }; // in the order of validateAutomation()
-    kept[c.key] = { safe: was.safe, type: c.type, known: isKnown(project, a, kept, c.key) }; // or made-up ones would push real ones out
+    kept[c.key] = { safe: was.safe, type: c.type, known: isKnown(project, a, kept, c.key) };
     if (a.doc.limits[c.key]?.safe !== was.safe) stays.push(`${c.label} (${was.safe})`);
   }
   // In the order from before: automation goes on only with exactly the settings that were previewed.

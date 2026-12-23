@@ -160,17 +160,20 @@ test('real hardware is still remembered after its output came back and went agai
   assert.match(await byAgent(motor({ min: 30 })), /safe value/);
 });
 
-test('made-up outputs whose range changes do not push a real one out of memory', async (t) => {
-  const { owner, base, node, owned, byAgent } = await setUp(t, { sim: false, first: motor({ min: 20 }) });
-  assert.equal(await owned(level), 200);
-  await node.sync({ values: {} });
-  await owner.call('PATCH', base, { sim: true });
-  for (let i = 1; i < 7; i++) {
-    for (const min of [5, 0]) assert.equal(await byAgent(...Array.from({ length: 75 }, (_, n) => motor({ key: `out_${i}_${n}`, min }))), '');
-  }
-  assert.equal(await byAgent(level), '');
-  assert.match(await byAgent(motor({ min: 30 })), /safe value/);
-});
+for (const live of [false, true]) {
+  test(`many made-up outputs do not push a real one out of memory, ${live ? 'from the owner on live hardware' : 'from an AI connection in Simulation'}`, async (t) => {
+    const { owner, base, node, owned, byAgent } = await setUp(t, { sim: false, first: motor({ min: 20 }) });
+    const send = async (...channels) => { const r = await (live ? owned : byAgent)(...channels); return r === 200 ? '' : r.message ?? r; };
+    assert.equal(await owned(level), 200);
+    await node.sync({ values: {} });
+    if (!live) await owner.call('PATCH', base, { sim: true });
+    for (let i = 1; i < 7; i++) {
+      for (const min of [5, 0]) assert.equal(await send(...Array.from({ length: 75 }, (_, n) => motor({ key: `out_${i}_${n}`, min }))), '');
+    }
+    assert.equal(await send(level), '');
+    assert.match(await send(motor({ min: 30 })), /safe value/);
+  });
+}
 
 test('a safe value that joins other limits does not make the next small change look like a new setting', async (t) => {
   const { owner, base, owned, put } = await setUp(t, { first: motor({ min: 20 }) });
