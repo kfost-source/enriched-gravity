@@ -2,6 +2,7 @@
 // Long-term history. Single readings are pruned after the project's retention time; before that,
 // each finished hour is summed up in one small row that is kept for years. Days are put together
 // from hours when asked for, so they follow the time zone of whoever is looking.
+// Simulated and live readings are summed up apart, and only those of the source in use are shown.
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setImmediate as breathe } from 'node:timers/promises';
@@ -9,6 +10,7 @@ import { col, db, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { logPages } from './plants.js';
+import { fromCurrentSource } from './telemetry.js';
 import { unitsFor } from '../public/js/plants/units.js';
 
 const now = S.now;
@@ -20,19 +22,20 @@ const hourOf = (ts) => ts - (ts % HOUR);
 // and a short pulse would otherwise weigh far too much. After 2 minutes without a reading nobody
 // knows, so an outage counts for nothing. 3600000 is written out because a bound number would turn
 // the whole-hour division into decimals.
-const HOURS = `SELECT hour, COUNT(*) AS n, CAST(SUM(ms) AS INTEGER) AS ms, SUM(value * ms) / SUM(ms) AS avg, MIN(value) AS min, MAX(value) AS max FROM (
-  SELECT ts / 3600000 * 3600000 AS hour, value,
+const HOURS = `SELECT hour, simulated, COUNT(*) AS n, CAST(SUM(ms) AS INTEGER) AS ms, SUM(value * ms) / SUM(ms) AS avg, MIN(value) AS min, MAX(value) AS max FROM (
+  SELECT ts / 3600000 * 3600000 AS hour, value, was_simulated(:project, ts) AS simulated,
     MAX(1, MIN(120000, LEAD(ts, 1, MIN(ts / 3600000 * 3600000 + 3600000, :to)) OVER (PARTITION BY ts / 3600000 ORDER BY ts) - ts)) AS ms
-  FROM samples WHERE project = :project AND channel = :channel AND ts >= :from AND ts < :to) GROUP BY hour`;
+  FROM samples WHERE project = :project AND channel = :channel AND ts >= :from AND ts < :to) WHERE simulated IS NOT NULL GROUP BY hour, simulated`;
 /** Channel names in use, found by hopping through the index instead of reading every row. */
 const channelsIn = (table) => db.prepare(`WITH RECURSIVE c (k) AS (SELECT MIN(channel) FROM ${table} WHERE project = :project
   UNION ALL SELECT (SELECT MIN(channel) FROM ${table} WHERE project = :project AND channel > k) FROM c WHERE k IS NOT NULL) SELECT k FROM c WHERE k IS NOT NULL`);
 const q = {
-  last: db.prepare('SELECT MAX(hour) AS hour FROM hourly WHERE project = ? AND channel = ? AND hour < ?'),
+  last: db.prepare(`SELECT MAX(hour) AS hour FROM (SELECT MAX(hour) AS hour FROM hourly WHERE project = :project AND channel = :channel AND simulated = 0 AND hour < :before
+    UNION ALL SELECT MAX(hour) FROM hourly WHERE project = :project AND channel = :channel AND simulated = 1 AND hour < :before)`),
   first: db.prepare('SELECT MIN(ts) AS ts FROM samples WHERE project = ? AND channel = ?'),
-  sumUp: db.prepare(`INSERT OR REPLACE INTO hourly (project, channel, hour, n, ms, avg, min, max) SELECT :project, :channel, hour, n, ms, avg, min, max FROM (${HOURS})`),
-  stored: db.prepare('SELECT hour, n, ms, avg, min, max FROM hourly WHERE project = ? AND channel = ? AND hour >= ? AND hour < ? ORDER BY hour'),
-  recent: db.prepare(`${HOURS} ORDER BY hour`),
+  sumUp: db.prepare(`INSERT OR REPLACE INTO hourly (project, channel, simulated, hour, n, ms, avg, min, max) SELECT :project, :channel, simulated, hour, n, ms, avg, min, max FROM (${HOURS})`),
+  stored: db.prepare('SELECT hour, n, ms, avg, min, max FROM hourly WHERE project = ? AND channel = ? AND simulated = ? AND hour >= ? AND hour < ? ORDER BY hour'),
+  recent: db.prepare(`SELECT * FROM (${HOURS}) WHERE simulated = :simulated ORDER BY hour`),
   readings: db.prepare('SELECT ts, value FROM samples WHERE project = ? AND channel = ? AND ts >= ? AND ts < ? ORDER BY ts'),
   pruneReadings: db.prepare('DELETE FROM samples WHERE project = ? AND channel = ? AND ts < ?'),
   pruneHours: db.prepare('DELETE FROM hourly WHERE project = ? AND channel = ? AND hour < ?'),
@@ -42,7 +45,7 @@ const q = {
 
 /** The first hour that is not summed up yet, or null when there is nothing at all. */
 function nextHour(project, channel) {
-  const done = q.last.get(project, channel, hourOf(now())).hour;
+  const done = q.last.get({ project, channel, before: hourOf(now()) }).hour;
   if (done !== null) return done + HOUR;
   const { ts } = q.first.get(project, channel);
   return ts === null ? null : hourOf(ts);
@@ -74,10 +77,10 @@ export async function sumUpHours(again = 2) {
 }
 
 /** Hours from `from` until now, including the unfinished one. */
-function hours(project, channel, from) {
-  const next = nextHour(project, channel);
+function hours(p, channel, from) {
+  const project = p.id, simulated = Number(!!p.sim?.enabled), next = nextHour(project, channel);
   if (next === null) return [];
-  return [...q.stored.all(project, channel, from, next), ...q.recent.all({ project, channel, from: Math.max(from, next), to: now() + 1 })];
+  return [...q.stored.all(project, channel, simulated, from, next), ...q.recent.all({ project, channel, simulated, from: Math.max(from, next), to: now() + 1 })];
 }
 
 /** The channels of a project, and those a redesign removed but that still have history. */
@@ -120,10 +123,10 @@ const round = (v) => Math.round(v * 1e4) / 1e4;
  * `days` calendar days up to and including today. In zones that are half an hour off, such as India,
  * the hour around midnight counts for the day it began in.
  */
-function daily(project, channel, days, zone) {
+function daily(p, channel, days, zone) {
   const first = new Date(Date.parse(zone.date(now())) - (days - 1) * DAY).toISOString().slice(0, 10);
   const byDate = new Map();
-  for (const r of hours(project, channel, hourOf(now()) - (days + 1) * DAY)) {
+  for (const r of hours(p, channel, hourOf(now()) - (days + 1) * DAY)) {
     const date = zone.date(r.hour), d = byDate.get(date);
     if (date < first) continue;
     if (!d) byDate.set(date, { date, hour: zone.noon(date), n: r.n, ms: r.ms, sum: r.avg * r.ms, min: r.min, max: r.max });
@@ -152,10 +155,10 @@ const LOG = { reading: 'Water test', feeding: 'Feeding', water_change: 'Water ch
 const EXPORTS = {
   async *readings(p, { days, zone }) {
     yield line([`Time (${zone.name})`, 'Time (UTC)', 'Sensor', 'Value', 'Unit']);
-    const from = now() - days * DAY;
+    const from = now() - days * DAY, current = fromCurrentSource(p);
     for (const c of everyChannel(p)) {
       for (let at = from; at <= now(); at += DAY / 4) {
-        const rows = q.readings.all(p.id, c.key, at, at + DAY / 4);
+        const rows = q.readings.all(p.id, c.key, at, at + DAY / 4).filter((r) => current(r.ts));
         if (rows.length) yield rows.map((r) => line([zone.time(r.ts), utc(r.ts), c.label, r.value, unitOf(c)])).join('');
         await breathe();
       }
@@ -164,7 +167,7 @@ const EXPORTS = {
   async *hourly(p, { days, zone }) {
     yield line([`Hour starting (${zone.name})`, 'Hour starting (UTC)', 'Sensor', 'Unit', 'Average', 'Lowest', 'Highest', 'Number of readings']);
     for (const c of everyChannel(p)) {
-      const rows = hours(p.id, c.key, hourOf(now()) - days * DAY);
+      const rows = hours(p, c.key, hourOf(now()) - days * DAY);
       for (let i = 0; i < rows.length; i += 2000) {
         yield rows.slice(i, i + 2000).map((r) => line([zone.time(r.hour), utc(r.hour), c.label, unitOf(c), round(r.avg), r.min, r.max, r.n])).join('');
         await breathe();
@@ -174,7 +177,7 @@ const EXPORTS = {
   async *daily(p, { days, zone }) {
     yield line([`Date (${zone.name})`, 'Sensor', 'Unit', 'Average', 'Lowest', 'Highest', 'Number of readings']);
     for (const c of everyChannel(p)) {
-      yield daily(p.id, c.key, days, zone).map((d) => line([d.date, c.label, unitOf(c), round(d.avg), d.min, d.max, d.n])).join('');
+      yield daily(p, c.key, days, zone).map((d) => line([d.date, c.label, unitOf(c), round(d.avg), d.min, d.max, d.n])).join('');
       await breathe();
     }
   },
@@ -207,7 +210,7 @@ export function registerHistory(route) {
     const days = daysOf(ctx), by = ctx.query.get('by') === 'hour' ? 'hour' : 'day';
     if (by === 'hour' && days > 31) throw new HttpError(400, 'too_long', 'Hours are shown for up to 31 days. Choose days for longer.');
     const zone = zoneOf(ctx.query.get('tz'));
-    const rows = by === 'hour' ? hours(p.id, channel, hourOf(now()) - days * DAY) : daily(p.id, channel, days, zone);
+    const rows = by === 'hour' ? hours(p, channel, hourOf(now()) - days * DAY) : daily(p, channel, days, zone);
     return { channel, by, points: rows.map((r) => [r.hour, round(r.avg), r.min, r.max, r.ms]) };
   });
 

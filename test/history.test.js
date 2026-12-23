@@ -159,7 +159,7 @@ test('short pulses, wrong clocks, removed channels and pruning', async () => {
     // A pump that is on for 2 seconds of every minute: stored at each change and every 10 seconds.
     for (let m = 0; m < 60; m++) for (const [s, v] of [[0, 1], [2, 0], [12, 0], [22, 0], [32, 0], [42, 0], [52, 0]]) add.run(id, key, hour + m * 60_000 + s * 1000, v);
     // A row made while the clock ran ahead, and one for an hour that is still to come.
-    const sum = db.prepare('INSERT INTO hourly (project, channel, hour, n, ms, avg, min, max) VALUES (?, ?, ?, 1, 1, 99, 99, 99)');
+    const sum = db.prepare('INSERT INTO hourly (project, channel, simulated, hour, n, ms, avg, min, max) VALUES (?, ?, 0, ?, 1, 1, 99, 99, 99)');
     sum.run(id, key, thisHour - HOUR);
     sum.run(id, key, thisHour + 5 * HOUR);
     add.run(id, key, thisHour - HOUR + 1000, 7);
@@ -176,6 +176,33 @@ test('short pulses, wrong clocks, removed channels and pruning', async () => {
   assert.equal(withDb((db) => db.prepare("SELECT COUNT(*) AS n FROM samples WHERE channel = 'gone'").get().n), 0);
   assert.ok((await summary(`channel=${key}&days=7&by=day&tz=UTC`)).every((p) => p[3] <= 7), 'the row from the future is not shown');
   assert.match(await (await get(`${P()}/export?what=hourly&days=7&tz=UTC`)).text(), /gone \(removed\),,5,5,5,1/);
+});
+
+test('simulated and live readings are summed up apart, and only the source in use is shown', async () => {
+  await stop();
+  const id = old.project.id, hour = thisHour - 4 * HOUR;
+  const edit = (change) => withDb((db) => {
+    const p = JSON.parse(db.prepare("SELECT data FROM docs WHERE col = 'projects' AND id = ?").get(id).data);
+    db.prepare("UPDATE docs SET data = ? WHERE col = 'projects' AND id = ?").run(JSON.stringify({ ...p, ...change }), id);
+  });
+  // Simulated until half past, then live. A reading from the very moment of the switch could be either.
+  edit({ sim: { enabled: false }, sourceLog: [[hour + HOUR / 2, false]] });
+  withDb((db) => {
+    db.exec('DELETE FROM samples; DELETE FROM hourly');
+    const add = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
+    for (const [ts, v] of [[hour, 90], [hour + HOUR / 2, 50], [hour + HOUR / 2 + 1000, 2], [thisHour - 3 * HOUR, 4]]) add.run(id, key, ts, v);
+  });
+  await start();
+  await until((r) => r.length === 3);
+  const shown = async () => (await summary(`channel=${key}&days=1&by=hour`)).map((p) => p.slice(0, 4));
+  const file = async (what) => (await (await get(`${P()}/export?what=${what}&days=1&tz=UTC`)).text()).trimEnd().split('\r\n').length - 1;
+  assert.deepEqual(await shown(), [[hour, 2, 2, 2], [hour + HOUR, 4, 4, 4]]);
+  assert.deepEqual([await file('hourly'), await file('readings')], [2, 2]);
+  await stop();
+  edit({ sourceLog: [[hour + HOUR / 2, false], [thisHour - 2 * HOUR, true]], sim: { enabled: true }, channels: old.project.channels.map((c) => ({ ...c, sim: undefined })) });
+  await start();
+  assert.deepEqual((await shown())[0], [hour, 90, 90, 90]);
+  assert.ok((await shown()).every((p) => p[0] !== hour + HOUR), 'no live reading among the simulated ones');
 });
 
 test('deleting a project deletes its summaries', () => {
