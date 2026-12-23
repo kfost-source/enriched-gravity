@@ -841,6 +841,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const refresh = (then) => async () => { try { const before = project.revision; await reload(true); if (alive) then(project.revision !== before); } catch { if (alive) tryAgainSoon(); } };
     on('design', refresh((changed) => ctl?.onDesign?.(changed)));
     on('nodes', refresh(() => ctl?.onNodes?.()));
+    on('alerts', () => window.dispatchEvent(new Event('eg:alerts')));
     on('command', (c) => ctl?.onCommand?.(c));
     on('machine', () => ctl?.onMachine?.());
     on('automation', (d) => { estop.set(d.stop); ctl?.onAutomation?.(); });

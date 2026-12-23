@@ -1,0 +1,526 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Alerts: when they open and end, what never raises one, and acknowledge, snooze and history.
+// The watcher runs inside this test with a clock the test moves; the routes use a real hub.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { Hub, tempDir, removeDir, MINUTE, HOUR, SECOND } from './support/hub.js';
+
+const dir = tempDir();
+for (const k of Object.keys(process.env)) if (k.startsWith('EG_')) delete process.env[k];
+process.env.EG_DATA_DIR = dir;
+const { col, db } = await import('../server/store.js');
+const { ingest, switchSource } = await import('../server/telemetry.js');
+const { watch, prune } = await import('../server/alerts.js');
+const { EMPTY } = await import('../server/automation-format.js');
+const { newState } = await import('../server/limits.js');
+after(() => { db.close(); removeDir(dir); });
+
+const real = Date.now;
+let clock = real();
+Date.now = () => clock;
+after(() => { Date.now = real; });
+
+let n = 0;
+const sensor = (key, more = {}) => ({ key, label: key, kind: 'sensor', type: 'number', unit: 'pH', min: 0, max: 14, ...more });
+/** A project with its own controller. `run(seconds, values, talks)` lets time pass, a second at a time. */
+function rig(channels, sim = false) {
+  const id = `p${++n}`, node = `n${n}`;
+  const project = col.projects.put(id, { id, name: id, channels, sim: { enabled: sim } });
+  if (!sim) col.nodes.put(node, { id: node, projectId: id, name: 'Box', lastSeen: clock, channels: channels.map((c) => c.key) });
+  return {
+    id, node, project,
+    run(seconds, values = {}, talks = true) {
+      for (let i = 0; i < seconds; i++) {
+        clock += SECOND;
+        if (talks) {
+          if (!sim) { const box = col.nodes.get(node); box.lastSeen = clock; box.channels = Object.keys(values); }
+          ingest(project, values);
+        }
+        watch();
+      }
+    },
+    rows: () => db.prepare('SELECT * FROM alerts WHERE project = ? ORDER BY id').all(id),
+    open: () => db.prepare('SELECT kind, subject FROM alerts WHERE project = ? AND cleared IS NULL ORDER BY id').all(id).map((a) => `${a.kind} ${a.subject}`),
+    done() { col.nodes.del(node); col.projects.del(id); watch(); },
+  };
+}
+
+test('a reading out of range must last a minute, and must be clearly back before it ends', () => {
+  const r = rig([sensor('ph', { warnLow: 5.5, warnHigh: 6.5 })]);
+  r.run(200, { ph: 6 });
+  r.run(50, { ph: 7 });
+  r.run(50, { ph: 6 });
+  r.run(50, { ph: 7 });
+  assert.deepEqual(r.open(), [], 'two short peaks are not one long one');
+  r.run(15, { ph: 7 });
+  assert.deepEqual(r.open(), ['high ph']);
+  r.run(3, { ph: 7.5 });
+  r.run(5, { ph: 7.2 });
+  r.run(300, { ph: 6.45 });
+  assert.deepEqual(r.open(), ['high ph'], 'just inside the limit is not over yet');
+  r.run(30, { ph: 6 });
+  assert.deepEqual(r.open(), ['high ph']);
+  r.run(35, { ph: 6 });
+  assert.deepEqual(r.open(), []);
+  assert.equal(r.rows().length, 1);
+  assert.deepEqual([r.rows()[0].value, r.rows()[0].bound, r.rows()[0].reason], [7.5, 6.5, 'over'], 'the worst reading is kept');
+  r.run(70, { ph: 5 });
+  assert.deepEqual(r.open(), ['low ph']);
+  r.done();
+  assert.equal(r.rows().length, 0, 'alerts go with their project');
+});
+
+test('a value that hovers around its limit raises one alert, not many', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 })]);
+  r.run(100, { ph: 6.6 });
+  for (let i = 0; i < 30; i++) { r.run(20, { ph: 6.49 }); r.run(20, { ph: 6.51 }); }
+  assert.equal(r.rows().length, 1);
+  r.done();
+});
+
+test('an on/off sensor alerts after ten seconds', () => {
+  const r = rig([sensor('leak', { type: 'boolean', min: 0, max: 1, unit: '', warnHigh: 0.5 })]);
+  r.run(5, { leak: 1 });
+  assert.deepEqual(r.open(), []);
+  r.run(8, { leak: 1 });
+  assert.deepEqual(r.open(), ['high leak']);
+  r.run(12, { leak: 0 });
+  assert.deepEqual(r.open(), []);
+  r.done();
+});
+
+test('the end of the scale is reported, but not zero, percentages or what a limit already covers', () => {
+  const r = rig([sensor('temp', { min: -40, max: 85, unit: '°C' }), sensor('lux', { max: 1000, unit: 'lx' }), sensor('level', { max: 100, unit: '%' }), sensor('ph', { warnHigh: 6.5 })]);
+  r.run(70, { temp: -40, lux: 0, level: 100, ph: 14 });
+  assert.deepEqual(r.open().sort(), ['end temp', 'high ph']);
+  r.done();
+});
+
+test('a silent sensor and an offline controller are told apart', () => {
+  const r = rig([sensor('ph'), sensor('ec')]);
+  r.run(200, { ph: 6, ec: 1 });
+  r.run(115, { ph: 6 });
+  assert.deepEqual(r.open(), []);
+  r.run(10, { ph: 6 });
+  assert.deepEqual(r.open(), ['silent ec']);
+  r.run(100, { ph: 6, ec: 1 });
+  assert.deepEqual(r.open(), ['silent ec'], 'not back until it lasts');
+  r.run(25, { ph: 6, ec: 1 });
+  assert.deepEqual(r.open(), []);
+  r.run(130, {}, false);
+  assert.deepEqual(r.open(), ['offline ' + r.node], 'one alert for the controller, none for each sensor');
+  r.run(125, { ph: 6, ec: 1 });
+  assert.deepEqual(r.open(), []);
+  r.done();
+});
+
+test('a sensor that never reported raises nothing', () => {
+  const r = rig([sensor('ph'), sensor('ec')]);
+  r.run(400, { ph: 6 });
+  assert.deepEqual(r.open(), []);
+  r.done();
+});
+
+test('after a start, a sleep or a clock change, controllers get time to come back', () => {
+  const r = rig([sensor('ph')]);
+  r.run(200, { ph: 6 });
+  clock += 2 * HOUR;
+  r.run(100, {}, false);
+  assert.deepEqual(r.open(), []);
+  r.run(100, {}, false);
+  assert.deepEqual(r.open(), ['offline ' + r.node], 'it did not come back');
+  clock -= 3 * HOUR;
+  r.run(400, {}, false);
+  assert.deepEqual([r.open(), r.rows().length], [['offline ' + r.node], 1], 'setting the clock back is not contact');
+  r.run(125, { ph: 6 });
+  assert.deepEqual(r.open(), []);
+  clock -= 3 * HOUR;
+  r.run(100, {}, false);
+  assert.deepEqual(r.open(), []);
+  r.run(100, {}, false);
+  assert.deepEqual(r.open(), ['offline ' + r.node], 'gone since before the clock was set back');
+  r.done();
+});
+
+test('a jump of the clock is not time spent out of range', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 })]);
+  r.run(50, { ph: 7 });
+  clock += HOUR;
+  r.run(50, { ph: 7 });
+  assert.deepEqual(r.open(), []);
+  r.run(15, { ph: 7 });
+  assert.deepEqual(r.open(), ['high ph']);
+  r.done();
+});
+
+test('a sensor that reports slowly, or with a stray reading now and then, still alerts', () => {
+  for (const every of [15, 22, 30, 60, 110]) {
+    const r = rig([sensor('ph', { warnHigh: 6.5 }), sensor('ec')]);
+    r.run(1, { ph: 9, ec: 1 });
+    r.run(every - 1, { ec: 1 });
+    assert.deepEqual(r.open(), [], 'one reading is not enough');
+    for (let i = 0; i < 4; i++) { r.run(1, { ph: 9, ec: 1 }); r.run(every - 1, { ec: 1 }); }
+    assert.deepEqual(r.open(), ['high ph'], `every ${every} s`);
+    r.done();
+  }
+  const r = rig([sensor('ph', { warnHigh: 6.5 })]);
+  for (let i = 0; i < 4; i++) { r.run(29, { ph: 7.2 }); r.run(1, { ph: 6 }); }
+  assert.deepEqual(r.open(), ['high ph']);
+  r.done();
+  const calm = rig([sensor('ph', { warnHigh: 6.5 })]);
+  for (let i = 0; i < 60; i++) { calm.run(1, { ph: 9 }); calm.run(13, { ph: 6 }); }
+  assert.deepEqual(calm.open(), [], 'a stray bad reading now and then is not a problem that lasts');
+  calm.done();
+});
+
+test('a poor connection is one alert, not hundreds', () => {
+  const r = rig([sensor('ph')]);
+  r.run(200, { ph: 6 });
+  for (let i = 0; i < 20; i++) { r.run(150, {}, false); r.run(1, { ph: 6 }); }
+  assert.equal(r.rows().length, 1);
+  r.done();
+});
+
+test('a retired controller does not hide a sensor that died on the new one', () => {
+  const r = rig([sensor('ec'), sensor('ph')]);
+  r.run(5, { ec: 1, ph: 6 });
+  col.nodes.put('spare', { id: 'spare', projectId: r.id, name: 'Old box', lastSeen: clock - HOUR, channels: ['ec'] });
+  r.run(200, { ec: 1, ph: 6 });
+  r.run(150, { ph: 6 });
+  assert.ok(r.open().includes('silent ec'));
+  col.nodes.del('spare');
+  r.done();
+});
+
+test('only readings of real hardware can go silent, also after switching back and forth', () => {
+  const r = rig([sensor('ph'), sensor('ec')], true);
+  const go = (on) => { col.projects.update(r.id, { sim: { enabled: on }, sourceLog: [...(r.project.sourceLog || []), [clock, on]] }); switchSource(r.project); };
+  col.nodes.put(r.node, { id: r.node, projectId: r.id, name: 'Box', lastSeen: null, channels: [] });
+  const hardware = (seconds, values) => { for (let i = 0; i < seconds; i++) { clock += SECOND; const box = col.nodes.get(r.node); box.lastSeen = clock; box.channels = Object.keys(values); ingest(r.project, values); watch(); } };
+  r.run(60, { ph: 6, ec: 1 });
+  go(false);
+  hardware(400, { ph: 6 });
+  assert.deepEqual(r.open(), [], 'ec was only ever simulated');
+  hardware(60, { ph: 6, ec: 1 });
+  clock += SECOND;
+  go(true);
+  r.run(5, { ph: 6 });
+  clock += SECOND;
+  go(false);
+  hardware(200, { ph: 6 });
+  assert.deepEqual(r.open(), ['silent ec']);
+  r.done();
+});
+
+test('an alert at the end of the scale ends when the value is anywhere else', () => {
+  const r = rig([sensor('lux', { max: 1000, unit: 'lx' })]);
+  r.run(70, { lux: 1000 });
+  assert.deepEqual(r.open(), ['end lux']);
+  r.run(70, { lux: 0 });
+  assert.deepEqual(r.open(), []);
+  r.done();
+});
+
+test('a changed limit is shown, and is not mistaken for a recovery', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 })]);
+  r.run(70, { ph: 7 });
+  r.run(70, { ph: 9 });
+  col.projects.update(r.id, { channels: [sensor('ph', { warnHigh: 6 })] });
+  r.run(1, { ph: 7 });
+  assert.deepEqual([r.open(), r.rows()[0].bound, r.rows()[0].value], [['high ph'], 6, 9], 'the worst reading is saved while it lasts');
+  col.projects.update(r.id, { channels: [sensor('ph', { warnHigh: 9 })] });
+  r.run(1, { ph: 7 });
+  assert.deepEqual([r.open(), r.rows()[0].reason, r.rows()[0].value], [[], 'limit', 9]);
+  r.done();
+});
+
+test('ending a snooze also counts for the next time', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 })]);
+  const snooze = db.prepare('UPDATE alerts SET snoozed = ? WHERE id = (SELECT MAX(id) FROM alerts WHERE project = ?)');
+  r.run(70, { ph: 7 });
+  snooze.run(clock + 7 * 24 * HOUR, r.id);
+  r.run(70, { ph: 6 });
+  r.run(70, { ph: 7 });
+  assert.ok(r.rows()[1].snoozed);
+  snooze.run(null, r.id);
+  r.run(70, { ph: 6 });
+  r.run(70, { ph: 7 });
+  assert.equal(r.rows()[2].snoozed, null);
+  r.done();
+});
+
+test('history is kept for a year and up to 5000 alerts a project, and a locked database is survived', () => {
+  const r = rig([sensor('ph')]), add = db.prepare("INSERT INTO alerts (project, kind, subject, simulated, label, unit, opened, cleared) VALUES (?, 'high', 'ph', 0, 'pH', '', ?, ?)");
+  db.exec('BEGIN');
+  add.run(r.id, 1, clock - 366 * 24 * HOUR);
+  for (let i = 0; i < 5010; i++) add.run(r.id, i, clock - HOUR);
+  add.run(r.id, 1, null);
+  db.exec('COMMIT');
+  prune();
+  assert.equal(r.rows().length, 5000);
+  assert.equal(r.rows().at(-1).cleared, null);
+  const other = new DatabaseSync(path.join(dir, 'enriched-gravity.db'));
+  db.exec('PRAGMA busy_timeout = 10');
+  other.exec('BEGIN IMMEDIATE');
+  const say = process.stderr.write;
+  process.stderr.write = () => true;
+  try { assert.doesNotThrow(prune); } finally { process.stderr.write = say; other.exec('ROLLBACK'); other.close(); db.exec('PRAGMA busy_timeout = 5000'); }
+  r.done();
+});
+
+test('silence after a reading is not evidence, neither for a problem nor for its end', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 }), sensor('leak', { type: 'boolean', min: 0, max: 1, unit: '', warnHigh: 0.5 }), sensor('ec')]);
+  r.run(2, { ph: 9, leak: 0, ec: 1 });
+  r.run(100, { ec: 1 });
+  assert.deepEqual(r.open(), []);
+  r.run(60, { ec: 1 });
+  r.run(1, { ph: 9, leak: 0, ec: 1 });
+  assert.ok(!r.open().includes('high ph'), 'two readings far apart say nothing about the time between');
+  r.run(300, { ph: 9, leak: 1, ec: 1 });
+  assert.deepEqual(r.open().sort(), ['high leak', 'high ph']);
+  r.run(2, { ph: 6, ec: 1 });
+  r.run(1, { leak: 0, ec: 1 });
+  r.run(110, { ec: 1 });
+  assert.deepEqual(r.open().sort(), ['high leak', 'high ph']);
+  r.done();
+});
+
+test('a leak that is reported just once still alerts', () => {
+  const r = rig([sensor('leak', { type: 'boolean', min: 0, max: 1, unit: '', warnHigh: 0.5 }), sensor('ec')]);
+  r.run(5, { leak: 0, ec: 1 });
+  r.run(1, { leak: 1, ec: 1 });
+  r.run(15, { ec: 1 });
+  assert.deepEqual(r.open(), ['high leak']);
+  r.done();
+});
+
+test('a dead controller is one alert, also when its last contact was saved before its last reading', () => {
+  const r = rig([sensor('ph'), sensor('ec')]);
+  r.run(200, { ph: 6, ec: 1 });
+  col.nodes.put('other', { id: 'other', projectId: r.id, name: 'Other', lastSeen: clock, channels: ['ph'] });
+  for (let i = 0; i < 200; i++) { col.nodes.get('other').lastSeen = clock + SECOND; if (!i) col.nodes.get(r.node).lastSeen -= 55 * SECOND; clock += SECOND; ingest(r.project, { ph: 6 }); watch(); }
+  assert.deepEqual(r.open(), ['offline ' + r.node]);
+  col.nodes.del('other');
+  r.done();
+});
+
+test('contact now and then: one alert, which says when that was, and ends once contact is regular', () => {
+  for (const every of [125, 138, 151]) {
+    const r = rig([sensor('ph')]);
+    r.run(200, { ph: 6 });
+    let heard;
+    for (let i = 0; i < 60; i++) { r.run(every - 1, {}, false); r.run(1, { ph: 6 }); heard = clock; }
+    r.run(124, {}, false);
+    assert.equal(r.rows().length, 1, `every ${every} s`);
+    r.run(60, {}, false);
+    assert.equal(r.rows()[0].value, heard);
+    for (let i = 0; i < 4; i++) { r.run(1, { ph: 6 }); r.run(99, {}, false); }
+    assert.deepEqual(r.open(), []);
+    r.done();
+  }
+});
+
+test('a limit changed while the controller is away is shown', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 })]);
+  r.run(70, { ph: 9 });
+  r.run(200, {}, false);
+  col.projects.update(r.id, { channels: [sensor('ph', { warnHigh: 8 })] });
+  r.run(1, {}, false);
+  assert.deepEqual([r.rows()[0].bound, r.rows()[0].cleared], [8, null]);
+  col.projects.update(r.id, { channels: [sensor('ph', { warnHigh: 10 })] });
+  r.run(1, {}, false);
+  assert.equal(r.rows()[0].reason, 'limit');
+  r.done();
+});
+
+test('old readings neither open nor end an alert', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 })]);
+  r.run(100, { ph: 7 });
+  r.run(100, {}, false);
+  assert.ok(r.open().includes('high ph'), 'still the last thing known');
+  r.done();
+});
+
+test('emergency stop, limits and controllers without them, as automation reports them', () => {
+  const r = rig([sensor('ph'), { key: 'pump', label: 'Pump', kind: 'actuator', type: 'boolean', min: 0, max: 1 }]);
+  const state = { stop: false, limited: [], unprotected: [] };
+  const box = col.nodes.get(r.node);
+  const run = (seconds, here = true) => { for (let i = 0; i < seconds; i++) { clock += SECOND; if (here) box.lastSeen = clock; watch((p) => (p.id === r.id ? state : null)); } };
+  const limit = (reason) => { state.limited = reason ? [{ key: 'pump', label: 'Pump', reason }] : []; };
+  clock += HOUR; // the computer slept: controllers and sensors get time, a stop does not need it
+  state.stop = true;
+  limit('Level has not sent a reading');
+  run(3);
+  assert.deepEqual(r.open(), ['stop project']);
+  state.stop = false;
+  limit(null);
+  run(1);
+  assert.deepEqual(r.open(), [], 'over as soon as it is released');
+  run(200);
+
+  limit('it has only just stopped');
+  run(60);
+  assert.deepEqual(r.open(), [], 'an ordinary pause');
+  limit('Level is too low');
+  run(1);
+  limit(null);
+  assert.deepEqual(r.open(), ['limited pump'], 'also when it stopped the output only for a moment');
+  run(10 * 60);
+  limit('its running time for today is used up');
+  run(2);
+  limit(null);
+  run(14 * 60);
+  assert.deepEqual([r.open(), r.rows().at(-1).detail], [['limited pump'], 'its running time for today is used up'], 'again within 15 minutes is the same alert');
+  run(2 * 60);
+  assert.deepEqual(r.open(), []);
+
+  state.unprotected = [{ id: r.node, name: 'Box' }];
+  run(30);
+  state.unprotected = [];
+  run(30);
+  state.unprotected = [{ id: r.node, name: 'Box' }];
+  run(50);
+  assert.deepEqual(r.open(), [], 'time to confirm new limits');
+  run(20);
+  assert.deepEqual(r.open(), [`unprotected ${r.node}`]);
+  run(10, false);
+  watch(() => { throw new Error('made-up failure'); });
+  assert.deepEqual(r.open(), [`unprotected ${r.node}`], 'not known is not over');
+  state.unprotected = [];
+  run(15);
+  assert.deepEqual(r.open(), []);
+  r.done();
+});
+
+test('automation settings that cannot be read end no alert about limits: nobody knows', () => {
+  const r = rig([sensor('ph'), { key: 'pump', label: 'Pump', kind: 'actuator', type: 'boolean', min: 0, max: 1 }]);
+  let state = { stop: false, limited: [{ key: 'pump', label: 'Pump', reason: 'Level is too low' }], unprotected: [{ id: r.node, name: 'Box' }] };
+  const run = (seconds) => { for (let i = 0; i < seconds; i++) { clock += SECOND; col.nodes.get(r.node).lastSeen = clock; watch((p) => (p.id === r.id ? state : null)); } };
+  run(300);
+  const both = ['limited pump', `unprotected ${r.node}`];
+  assert.deepEqual(r.open().sort(), both);
+  state = { stop: true, unreadable: true, limited: [], unprotected: [] };
+  run(30 * 60);
+  assert.deepEqual(r.open().sort(), [...both, 'stop project'].sort());
+  state = { stop: false, limited: [], unprotected: [] };
+  run(20 * 60);
+  assert.deepEqual(r.open(), []);
+  r.done();
+});
+
+test('switching between simulation and hardware ends the alerts of the other', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 })], true);
+  r.run(100, { ph: 7 });
+  assert.deepEqual([r.open(), r.rows()[0].simulated], [['high ph'], 1]);
+  col.projects.update(r.id, { sim: { enabled: false } });
+  switchSource(r.project);
+  r.run(2, {}, false);
+  assert.deepEqual([r.open(), r.rows()[0].reason], [[], 'source']);
+  r.done();
+});
+
+test('a removed channel ends its alerts', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 })]);
+  r.run(100, { ph: 7 });
+  col.projects.update(r.id, { channels: [sensor('ec')] });
+  r.run(1, { ec: 1 });
+  assert.deepEqual([r.open(), r.rows()[0].reason], [[], 'removed']);
+  r.done();
+});
+
+test('a snooze lasts as long as promised, even when the problem comes back', () => {
+  const r = rig([sensor('ph', { warnHigh: 6.5 })]);
+  r.run(100, { ph: 7 });
+  const until = clock + 10 * MINUTE;
+  db.prepare('UPDATE alerts SET snoozed = ? WHERE project = ?').run(until, r.id);
+  r.run(100, { ph: 6 });
+  r.run(100, { ph: 7 });
+  assert.equal(r.rows().at(-1).snoozed, until);
+  assert.ok(clock < until);
+  r.run(500, { ph: 6 });
+  r.run(100, { ph: 7 });
+  assert.equal(r.rows().at(-1).snoozed, null, 'and no longer');
+  r.done();
+});
+
+test('a controller that never confirms the limits of its project raises an alert', () => {
+  const r = rig([sensor('ph'), { key: 'pump', label: 'Pump', kind: 'actuator', type: 'boolean', min: 0, max: 1, unit: '' }]);
+  const doc = { ...EMPTY, limits: { pump: { maxOnSec: 600 } } };
+  db.prepare("INSERT INTO automation (project, doc, state, stop, set_print, revision) VALUES (?, ?, ?, 0, '', 1)").run(r.id, JSON.stringify(doc), JSON.stringify(newState()));
+  r.run(70, { ph: 6 });
+  assert.deepEqual(r.open(), [`unprotected ${r.node}`]);
+  // Another one of the same name, which has confirmed them.
+  const { revision } = db.prepare('SELECT revision FROM automation WHERE project = ?').get(r.id), twin = `${r.node}b`;
+  col.nodes.put(twin, { id: twin, projectId: r.id, name: 'Box', limits: revision, lastSeen: clock, channels: [] });
+  for (let i = 0; i < 90; i++) { clock += SECOND; col.nodes.get(twin).lastSeen = clock; col.nodes.get(r.node).lastSeen = clock; watch(); }
+  assert.ok(!r.open().includes(`unprotected ${twin}`), 'told apart by more than the name');
+  assert.ok(r.open().includes(`unprotected ${r.node}`));
+  col.nodes.del(twin);
+  r.done();
+});
+
+test('the emergency stop raises an alert at once, and releasing it ends the alert', async (t) => {
+  Date.now = real;
+  const { hub, owner } = await Hub.claimed(t);
+  const p = await owner.project(), url = `/api/projects/${p.id}`;
+  const until = async (kind, there) => {
+    for (let i = 0; i < 80; i++) {
+      const a = (await owner.call('GET', '/api/alerts')).data.open.find((x) => x.kind === kind);
+      if (!!a === there) return a;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.fail(`${kind} ${there ? 'did not open' : 'did not end'}`);
+  };
+  assert.equal((await owner.call('POST', `${url}/stop`, {})).status, 200);
+  assert.equal((await until('stop', true)).simulated, true);
+  await owner.stepUp();
+  const released = await owner.call('POST', `${url}/stop/release`, {});
+  assert.equal(released.status, 200, JSON.stringify(released.data));
+  await until('stop', false);
+});
+
+test('reading, acknowledging and snoozing over the network', async (t) => {
+  Date.now = real; // the hub runs on real time
+  const { hub, owner } = await Hub.claimed(t);
+  const p = await owner.project();
+  await owner.call('PATCH', `/api/projects/${p.id}`, { sim: false });
+  const c = p.channelDefs.find((x) => x.kind === 'sensor' && (x.warnHigh ?? x.warnLow) !== undefined);
+  await hub.restart(() => {
+    const d = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+    const add = d.prepare("INSERT INTO alerts (project, kind, subject, simulated, label, value, bound, unit, opened, cleared, reason) VALUES (?, ?, ?, 0, 'Made-up', 9, 8, 'pH', ?, ?, ?)");
+    for (let i = 0; i < 60; i++) add.run(p.id, 'high', c.key, hub.now() - HOUR + i, hub.now() - HOUR + i + 1, 'over');
+    // The restarted hub has no reading of it, so it can neither end nor repeat.
+    add.run(p.id, c.warnHigh !== undefined ? 'high' : 'low', c.key, hub.now() - 1000, null, null);
+    d.close();
+  });
+  const list = async () => (await owner.call('GET', '/api/alerts')).data.open;
+  const [a, ...rest] = await list();
+  assert.deepEqual([rest.length, a.projectName, a.acked, a.snoozed], [0, p.name, null, null]);
+
+  const first = (await owner.call('POST', `/api/alerts/${a.id}/acknowledge`)).data.alert.acked;
+  assert.ok(first > 0);
+  assert.equal((await owner.call('POST', `/api/alerts/${a.id}/acknowledge`)).data.alert.acked, first, 'the first time counts');
+  const { snoozed } = (await owner.call('POST', `/api/alerts/${a.id}/snooze`, { minutes: 60 })).data.alert;
+  assert.ok(Math.abs(snoozed - hub.now() - HOUR) < 5000);
+  assert.equal((await list())[0].snoozed, snoozed);
+  await hub.restart();
+  assert.deepEqual([(await list())[0].acked, (await list())[0].snoozed], [first, snoozed], 'both are remembered after a restart');
+  assert.equal((await owner.call('POST', `/api/alerts/${a.id}/snooze`, { minutes: 0 })).data.alert.snoozed, null);
+  for (const minutes of [-1, 1.5, 1e9, '60', null]) assert.equal((await owner.call('POST', `/api/alerts/${a.id}/snooze`, { minutes })).status, 400, String(minutes));
+  assert.equal((await owner.call('POST', '/api/alerts/1/acknowledge')).status, 404, 'one that is over');
+
+  const page1 = (await owner.call('GET', '/api/alerts/history')).data;
+  const page2 = (await owner.call('GET', `/api/alerts/history?before=${page1.alerts.at(-1).id}&project=${p.id}`)).data;
+  assert.deepEqual([page1.alerts.length, page1.more, page2.alerts.length, page2.more], [50, true, 10, false]);
+  assert.equal((await owner.call('GET', '/api/alerts/history?project=other')).data.alerts.length, 0);
+
+  // Signed out, or without the anti-forgery header: nothing.
+  for (const [m, url] of [['GET', '/api/alerts'], ['GET', '/api/alerts/history'], ['POST', `/api/alerts/${a.id}/acknowledge`], ['POST', `/api/alerts/${a.id}/snooze`]]) {
+    assert.equal((await owner.call(m, url, m === 'POST' ? { minutes: 5 } : undefined, { Cookie: undefined })).status, 401, url);
+    if (m === 'POST') assert.equal((await owner.call(m, url, { minutes: 5 }, { 'X-EG-CSRF': 'wrong' })).status, 403, url);
+  }
+  assert.equal((await owner.call('DELETE', `/api/projects/${p.id}`)).status, 200);
+  assert.equal((await owner.call('GET', '/api/alerts/history')).data.alerts.length, 0);
+});

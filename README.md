@@ -80,6 +80,7 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | | |
 |---|---|
 | **Overview** | Your projects, plus an empty **+** widget to start a new one. |
+| **Alerts** | What needs attention: a reading outside its limits for a minute (10 seconds for an on/off sensor such as a leak detector), a sensor or controller not heard from for two minutes, a sensor stuck at the end of its scale, an output held back by a limit, the emergency stop, and a controller that does not confirm its limits. A mark on every page leads to the list. Acknowledge, snooze for an hour to a week, and look back over a year. |
 | **New project** | A six-step scale (single control loop → benchtop system → complete machine → room or workshop → building → off-grid home) with rough hardware cost, build time and complexity for each; creative sparks; site, hardware, twin and dashboard settings; open/repairable and safety principles. Everything is written live into a **brief for your AI** you can edit. |
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. A machine can also have a detailed model made from its CAD files, with a working picture of its touchscreen. See [docs/models.md](docs/models.md). |
 | **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, zoom and move with mouse, touch or keyboard, compare with target ranges, see log entries on the time line, read exact values or view them as a table. Commands are range-checked. The Nutrient Dosing Machine has a control screen of its own, in the style of an industrial panel: the flow through the machine, the current step, and every tank, pump and valve. |
@@ -418,6 +419,7 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              plants.js (batches, stages, grow log)  plants-catalog.js (starting plans)
              photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
              history.js (hourly and daily summaries, CSV downloads)
+             alerts.js (what is wrong now, and what was)
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js (what a new project starts with)  ai.js
              machines/ (the Nutrient Dosing Machine: parts, signals, simulator)
 public/      index.html, sw.js, css/, js/ (dom, api, app, offline, theme, catalog, chart, zoom, twin3d, twin2d, ndm3, widgets, qr, popup, views/), fonts/, models/
@@ -431,6 +433,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
              plants.test.js (batches, stages, grow log, photos)
              history.test.js (summaries and downloads)
              automation.test.js, decisions.test.js, limits-cases.json (schedules, rules, limits, emergency stop)
+             alerts.test.js (when alerts open and end)
              machine.test.js (the Nutrient Dosing Machine: model, control screen and simulator agree)
              ai-connections.test.js (Claude and ChatGPT sign-in, limits, labels)
 ```
@@ -446,6 +449,10 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
 - Hardware cost ranges and parts lists are rough guides, not quotes.
 - Schedules and rules run on the hub, so they stop when it does; the controller then puts every output in its
   safe state. Do not let anything important depend on them alone. `eg_node.py` keeps the limits also without the hub.
+- Alerts show only inside the app. Nothing reaches you while it is closed, and an alert never
+  switches anything off. Limits come from the channel's `warnLow` and `warnHigh`: a channel without
+  them only alerts when its sensor goes silent or sits at the end of its scale. Zero and percentages
+  do not count as the end of a scale, because dark nights and full tanks are ordinary.
 - This software is not a safety system. Design the hardware to fail safe on its own.
 
 ## Roadmap
