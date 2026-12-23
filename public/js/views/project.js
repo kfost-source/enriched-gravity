@@ -57,8 +57,18 @@ export function projectView(main, id, firstTab, known) {
     if (!alive) return false;
     if (mine < got) return true; // a later answer is already on screen
     got = mine;
+    const switched = project && next.sim !== project.sim;
     project = next;
+    if (switched) {
+      // Simulated values must not stay on screen as live readings, or the other way round.
+      for (const k of Object.keys(values)) { delete values[k]; delete times[k]; }
+      lastData = 0;
+    }
     merge(project.values);
+    if (switched) {
+      chart?.restart();
+      ctl?.onSource?.();
+    }
     return true;
   };
   const reload = async (background) => { if (await fetchProject(background)) { drawHead(); sync(); } };
@@ -263,6 +273,7 @@ export function projectView(main, id, firstTab, known) {
         drawLiveCard();
         toast('The twin was updated', 'ok');
       },
+      onSource: drawTab,
       onTick: (now) => selWidgets.forEach((w) => w.tick(now)),
       destroy() { open = false; twin?.destroy(); },
     };
@@ -318,6 +329,7 @@ export function projectView(main, id, firstTab, known) {
     return {
       onDesign: () => { if (JSON.stringify(project.channelDefs) !== channels) drawTab(); else drawNoData(); },
       onNodes: drawNoData,
+      onSource: drawTab,
       onBack: () => loadHistory(true),
       onSync: () => { for (const [k, w] of widgets) if (times[k] > w.time) w.update(values[k], times[k]); },
       onTick: (now) => widgets.forEach((w) => w.tick(now)),
@@ -325,7 +337,7 @@ export function projectView(main, id, firstTab, known) {
         for (const [k, val] of Object.entries(v)) widgets.get(k)?.update(val, t);
       },
       onCommand(c) {
-        const text = { sent: 'Delivered to the controller…', acked: 'Applied', expired: 'Not delivered: the controller did not check in within 30 s', superseded: '' }[c.status];
+        const text = { sent: 'Delivered to the controller…', acked: 'Applied', expired: 'Not delivered: cancelled, or the controller did not check in within 30 s', superseded: '' }[c.status];
         if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired');
       },
       destroy: () => (open = false),
@@ -339,7 +351,7 @@ export function projectView(main, id, firstTab, known) {
       .then((c) => { inner = c; if (gone) c?.destroy?.(); })
       .catch((e) => gone || toast(e.message, 'bad'));
     const readings = () => inner?.onValues?.();
-    return { onValues: readings, onSync: readings, destroy() { gone = true; inner?.destroy?.(); } };
+    return { onValues: readings, onSync: readings, onSource: () => inner?.onSource?.(), destroy() { gone = true; inner?.destroy?.(); } };
   }
 
   /* ================= Build guide ================= */
@@ -597,7 +609,8 @@ export function projectView(main, id, firstTab, known) {
     es = new EventSource(`${path}/stream`);
     const on = (ev, fn) => es.addEventListener(ev, (e) => { if (!alive) return; try { fn(JSON.parse(e.data)); } catch (err) { console.error(err); } });
     on('hello', (d) => {
-      merge(d.values);
+      if (d.sim !== project.sim) missed = true; // switched while this page was disconnected
+      else merge(d.values);
       sync();
       setLink(false);
       drawLive();
