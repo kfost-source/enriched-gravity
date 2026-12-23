@@ -31,7 +31,7 @@ small on purpose so it can be ported to any microcontroller.
    | Function | Your job |
    |---|---|
    | `read_sensors()` | Return `{channel_key: value}` for everything this node measures, including the *actual* state of its actuators. A value can be a function that takes the reading; then one broken sensor does not hide the others. |
-   | `apply_command(channel, value)` | Drive the actuator. Check the value again here: it is the last line of defence. Returning tells the hub "done"; raise `CommandRefused` to decline. |
+   | `apply_command(channel, value)` | Drive the actuator. Check the value again here: it is the last line of defence. Returning tells the hub "done"; raise `CommandRefused` to decline, also for a channel this controller does not have: with several controllers, an "off" can go to all of them. |
    | `fail_safe()` | Put outputs in a safe state (valves closed, pumps off). It must be safe to call at any time, more than once. |
 
    Then say in `LIMITS`, just above them, how long each output may run. An output you do not
