@@ -57,7 +57,7 @@ a large file on the first screen, and do not replace measuring.
 
 | | Limit |
 |---|---|
-| First screen, sent (without the 3D view, which is loaded later) | 120 KB |
+| First screen when signed in, sent (without the 3D view, which is loaded later) | 120 KB |
 | All files of the app, sent | 250 KB |
 | Start-up to first page, middle of five | 2000 ms |
 | Memory after 10 s idle | 150 MB |

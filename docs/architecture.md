@@ -41,7 +41,8 @@ A route says who may use it:
 | `'open'` | Anyone. The handler checks by itself: agents with a token, controllers with a signature. |
 
 `test/access.test.js` holds the list of all routes that work without a sign-in or need a fresh code,
-so a route cannot become open by accident.
+so a route cannot become open by accident. A few routes ask for the code only in some cases, inside the
+handler, such as switching on AI control.
 
 ## Data
 
@@ -57,15 +58,18 @@ able to read again. A new kind of file in the data folder has to be added to the
 
 ## Readings and commands
 
-A project is either **simulated** or **live**, and the two never mix: each reading is stored with its source,
-and switching cancels the commands that are waiting. `server/telemetry.js` handles both.
+A project is either **simulated** or **live**, and the two never mix: switching cancels the
+commands that are waiting. The project remembers when it was switched, and that tells which source a single
+reading came from, so read the table `samples` only through `fromCurrentSource()` or `was_simulated()`.
+Hourly summaries store the source themselves. `server/telemetry.js` handles both.
 
 A command from the owner or an agent goes through one function, `queueCommand`. It checks the channel,
-its minimum and maximum, and for an agent whether AI control is on. The controller collects the
-command with its next signed message and confirms it. A command that is not collected in time expires.
-Everything is checked once more on delivery, and the controller checks again before it acts.
+its minimum and maximum, and how many were sent. It does **not** check whether AI control is on: whoever
+calls it for an agent has to do that first, as `send_command` in `server/mcp.js` does.
 
-A new way to send commands has to go through `queueCommand` too, or it skips these checks.
+The controller collects the command with its next signed message and confirms it. A command that is not
+collected in time expires. On delivery the limits and AI control are checked once more. The controller
+client checks the signature and the age; your own `apply_command()` should check the range again.
 
 ## Designs are data
 
@@ -78,7 +82,7 @@ itself. Nothing an agent sends is ever run, or put into the page as HTML.
 - `h()` in `public/js/dom.js` makes elements. The browser policy forbids inline scripts, inline
   style text and `innerHTML`, so there is no other way.
 - `public/js/api.js` talks to the hub, and asks for a fresh code when the hub wants one.
-- Each file in `public/js/views/` is one screen. Screens that are not needed at first are loaded
+- Each file in `public/js/views/` is one screen or a large part of one. Those that are not needed at first are loaded
   with `import()` when they are opened.
 - A live view is one long answer from the hub (`/api/projects/:id/stream`), which ends when the
   sign-in ends.

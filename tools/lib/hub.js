@@ -60,7 +60,7 @@ export class Hub {
       if (performance.now() - t0 > 20_000) throw new Error('The hub did not start.');
       const ok = await new Promise((resolve) => {
         http.get({ host: '127.0.0.1', port: this.port, path: '/', agent: false, headers: { Host: new URL(this.origin).host } }, (r) => { r.resume(); r.on('end', () => resolve(r.statusCode === 200)); })
-          .on('error', () => resolve(false));
+          .on('error', () => resolve(false)).setTimeout(2000, function () { this.destroy(); });
       });
       if (ok) return performance.now() - t0;
       await new Promise((r) => setTimeout(r, 4));

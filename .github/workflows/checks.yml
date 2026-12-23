@@ -79,7 +79,7 @@ jobs:
         run: npm run check:speed
 
   # Installs the app as a service, for real. Only ever on these throwaway machines, which GitHub
-  # deletes afterwards, and the script does nothing without being told that this is fine.
+  # deletes afterwards. The script has to refuse to do anything without the option given here.
   installation:
     name: Real installation (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

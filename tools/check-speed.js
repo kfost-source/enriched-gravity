@@ -19,16 +19,17 @@ const get = (hub, url, zipped) => new Promise((resolve, reject) => {
   http.get({ host: '127.0.0.1', port: hub.port, path: url, agent: false, headers: { Host: new URL(hub.origin).host, ...(zipped && { 'Accept-Encoding': 'gzip' }) } }, (r) => {
     const parts = [];
     r.on('data', (c) => parts.push(c)).on('error', reject).on('end', () => (r.statusCode === 200 ? resolve(Buffer.concat(parts)) : reject(new Error(`${url} answered ${r.statusCode}.`))));
-  }).on('error', reject);
+  }).on('error', reject).setTimeout(10_000, function () { this.destroy(new Error(`${url} did not answer.`)); });
 });
 
-/** The page and everything it loads by itself. What is loaded later, with import(), is not part of it. */
+/** The page and everything it loads by itself. Not part of it: what is loaded later
+ *  with import(), and pictures added by JavaScript. */
 async function firstScreen(hub) {
   const found = new Set(['/']);
   for (const url of found) { // grows while it is read
-    if (!/(\/|\.html|\.js)$/.test(url)) continue;
+    if (!/(\/|\.js|\.css)$/.test(url)) continue;
     const text = (await get(hub, url)).toString();
-    const links = url.endsWith('.js') ? /^\s*(?:import|export)\s*(?:[\w\s{},*$]*?\sfrom\s*)?['"]([^'"]+)['"]/gm : /\s(?:src|href)="([^"#]+)"/g;
+    const links = url.endsWith('.css') ? /(?:@import\s*|url\(\s*)['"]?(?!data:|#|url\()([^'")\s;]+)/g : url.endsWith('.js') ? /^\s*(?:import|export)\s*(?:[\w\s{},*$]*?\sfrom\s*)?['"]([^'"]+)['"]/gm : /\s(?:src|href)="([^"#]+)"/g;
     for (const [, to] of text.matchAll(links)) found.add(new URL(to, hub.origin + url).pathname);
   }
   return [...found];
@@ -53,7 +54,7 @@ try {
   const first = await firstScreen(hub);
   if (!first.includes('/js/app.js') || !first.includes('/css/app.css') || first.length < 10) throw new Error(`Only found ${first.join(', ')}. This check no longer understands how the page loads its files.`);
   got.first = await weigh(hub, first);
-  const files = fs.readdirSync(path.join(ROOT, 'public'), { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+  const files = fs.readdirSync(path.join(ROOT, 'public'), { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && !f.name.startsWith('.'));
   got.all = await weigh(hub, files.map((f) => `/${path.relative(path.join(ROOT, 'public'), path.join(f.parentPath, f.name)).replaceAll('\\', '/')}`));
 } finally {
   await hub.destroy();
@@ -62,6 +63,7 @@ try {
 const rows = Object.entries(LIMITS).map(([k, { name, max, unit }]) => ({ name, now: `${Math.round(got[k])} ${unit}`, limit: `${max} ${unit}`, ok: got[k] <= max }));
 for (const r of rows) console.log(`${r.ok ? 'ok      ' : 'TOO MUCH'}  ${r.name.padEnd(28)}${r.now.padStart(8)}   limit ${r.limit}`);
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `| ${process.platform} | Now | Limit |\n|---|---|---|\n${rows.map((r) => `| ${r.ok ? '' : '**Too much:** '}${r.name} | ${r.now} | ${r.limit} |`).join('\n')}\n`);
+if (process.env.GITHUB_ACTIONS) console.log(`::notice::${rows.map((r) => `${r.name}: ${r.now}`).join(', ')}`);
 for (const r of rows) if (!r.ok && process.env.GITHUB_ACTIONS) console.log(`::error::${r.name}: ${r.now}, the limit is ${r.limit}`);
 if (rows.some((r) => !r.ok)) {
   console.error('\nFind out why before raising a limit in tools/check-speed.js.');

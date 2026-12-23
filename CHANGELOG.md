@@ -13,7 +13,7 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 - **Claude and ChatGPT** can both connect with a sign-in that you approve, and you see which is which.
 - **Test mode** (`npm run test-mode`) to try the app without setting it up.
 - **A log** without secrets, a health check, and a clean stop that finishes what is running.
-- Light and dark looks, a layout for phones, and live charts.
+- Light and dark looks, a better layout for phones, and live charts.
 
 ### Better
 
@@ -22,7 +22,8 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 
 ### Safer
 
-- Outputs go to their safe state on every fault of the controller, not only on some.
+- The controller client now also runs your safe-state step when a sensor or a command fails, and at start and
+  stop. After a power cut it cannot, so the wiring has to be safe by itself.
 - Agents can no longer change the limits of an output while AI control is on.
 - Simulated and live readings are kept apart everywhere.
 - Live views end together with the sign-in they belong to.
