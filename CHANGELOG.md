@@ -46,6 +46,9 @@ Tested with simulated hardware only.
 
 ### Safer
 
+- **Setting the hub's clock back** no longer makes it refuse its controllers until the old time comes round. A controller that is
+  gone is no longer shown as online during that time.
+- **Restarting the hub** no longer forgets the last few seconds of running time.
 - The controller client now also runs your safe-state step when a sensor or a command fails, and at start and
   stop. After a power cut it cannot, so the wiring has to be safe by itself.
 - An "off" is sent again until the controller confirms it, for up to 5 minutes, and an agent cannot replace it.

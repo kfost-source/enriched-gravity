@@ -458,7 +458,8 @@ function authenticateNode(ctx) {
 }
 
 export function nodeView(n) {
-  return { id: n.id, name: n.name, created: n.created, lastSeen: n.lastSeen || null, online: !!n.lastSeen && now() - n.lastSeen < 20_000, channels: n.channels || [], refusedLimits: n.refusedLimits ?? null };
+  const age = Math.abs(now() - n.lastSeen); // after the hub's clock was set back, a controller that is gone is hours ahead
+  return { id: n.id, name: n.name, created: n.created, lastSeen: n.lastSeen || null, online: !!n.lastSeen && age < 20_000, channels: n.channels || [], refusedLimits: n.refusedLimits ?? null };
 }
 
 /** What a controller may name as the reason why it cannot keep the limits. */

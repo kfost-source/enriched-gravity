@@ -317,6 +317,21 @@ function tick(project) {
   }
 }
 
+/** One of the last things the hub does, so that an ordinary restart forgets no running time. */
+export function saveRunningTimes() {
+  let failed;
+  for (const a of loaded.values()) {
+    try {
+      if (a.broken) continue; // stays as it is until the owner decides
+      if (a.unsaved) save(a);
+      else q.saveState.run(JSON.stringify(a.state), a.project);
+    } catch (e) {
+      failed = e; // the others are saved all the same
+    }
+  }
+  if (failed) throw failed;
+}
+
 function switchOff(project, a, reason, actor, ip = '') {
   change(a, { enabled: null, offReason: reason }, () => audit(actor, 'automation_off', `${project.name}: ${reason}`, ip));
   endManual(a.state);

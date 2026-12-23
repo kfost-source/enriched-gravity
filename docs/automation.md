@@ -103,6 +103,7 @@ interlock that depends on it blocks.
   before, so setting the clock back does not free anything. If the clock was more than two days ahead for a while, the time used
   still counts, and the next midnight ends the day as usual.
 - Counters survive a restart. The time in between does not count, neither as running nor as a break.
+  They are saved at every change, every 10 seconds and when the hub is stopped. A crash or a power cut can forget up to 10 seconds.
 
 An **interlock** is one of:
 

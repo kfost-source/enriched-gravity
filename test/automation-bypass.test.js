@@ -984,3 +984,17 @@ test('where an output ended up once says nothing about the next time it is switc
     await switchedOff('moved again');
   }
 });
+
+test('an ordinary restart of the hub forgets no running time', async (t) => {
+  const { hub, get, put, command, until } = await setUp(t);
+  await put({ limits: { refill: { maxOnSec: 60 } } });
+  await command('refill', 1);
+  await until(async () => (await get()).outputs.refill?.todayMs > 0, 'it runs');
+  await hub.live(8); // less than the time between two saves
+  const before = (await get()).outputs.refill.todayMs;
+  assert.ok(before >= 8000, `${before} ms`);
+  assert.equal(await hub.stopCleanly(), 0);
+  await hub.boot();
+  const after = (await get()).outputs.refill.todayMs;
+  assert.ok(after >= before, `${before} ms before, ${after} ms after`);
+});

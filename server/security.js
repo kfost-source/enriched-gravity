@@ -152,8 +152,9 @@ export function parseJson(raw) {
 }
 
 const buckets = new Map();
+/** Counts by the stopwatch. By the calendar, a clock that is set back would lock everybody out until the old time comes round. */
 export function rateLimit(key, max, windowMs) {
-  const t = now();
+  const t = performance.now();
   let b = buckets.get(key);
   if (!b || b.reset <= t) {
     b = { n: 0, reset: t + windowMs };
@@ -163,7 +164,7 @@ export function rateLimit(key, max, windowMs) {
   return b.n <= max;
 }
 setInterval(() => {
-  const t = now();
+  const t = performance.now();
   for (const [k, b] of buckets) if (b.reset <= t) buckets.delete(k);
 }, 60_000).unref();
 

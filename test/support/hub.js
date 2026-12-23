@@ -123,6 +123,14 @@ export class Hub {
     await done;
   }
 
+  /** Set the hub's date and time, as a person or a time server does. No time passes. */
+  async setClock(ms) {
+    this.offset += ms;
+    const done = once(this.proc, 'message');
+    this.proc.send({ setClock: ms });
+    await done;
+  }
+
   /** Let seconds pass one by one: the hub does all that it does in each of them. */
   async live(seconds) {
     this.offset += seconds * 1000;
