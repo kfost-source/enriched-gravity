@@ -3,7 +3,7 @@
 // scene description (see server/schema.js) from built-in procedural parts.
 // The scene is data: nothing in it is executed, and all text goes through textContent.
 import { h, withUnit } from './dom.js';
-import { MARK, STRIDE, loadModel } from './models.js';
+import { MARK, STRIDE, haveModel, loadModel } from './models.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -198,6 +198,22 @@ void main() {
   gl_FragColor = vec4(pow(col, vec3(1.0 / 2.2)), alpha);
 }`;
 
+// Where only the surface counts, not its look.
+const DFS = 'precision mediump float; void main() { gl_FragColor = vec4(1.0); }';
+// Puts a finished picture back, with how far away everything in it is.
+const PVS = 'attribute vec2 aPos; varying vec2 vAt; void main() { vAt = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }';
+const PFS = `#extension GL_EXT_frag_depth : enable
+precision highp float;
+uniform sampler2D uTex; uniform sampler2D uFar; varying vec2 vAt;
+void main() { gl_FragColor = vec4(texture2D(uTex, vAt).rgb, 1.0); gl_FragDepthEXT = texture2D(uFar, vAt).r; }`;
+
+/* ---------- how fast this device draws ---------- */
+const TOO_SLOW = 34, QUICK = 20; // ms for one picture; between the two nothing changes, so it never flips back and forth
+const STILL = 200; // ms without a turn or zoom
+/** Remembered while the page is open, so that the next drawing starts right. */
+const pace = { fine: [], light: [], slow: false };
+const middle = (list) => (list.length < 3 ? null : [...list].sort((a, b) => a - b)[1]);
+
 /* ---------- colours ---------- */
 const hex = (s) => [parseInt(s.slice(1, 3), 16) / 255, parseInt(s.slice(3, 5), 16) / 255, parseInt(s.slice(5, 7), 16) / 255];
 const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -323,7 +339,10 @@ export class Twin3D {
     this.prog = this.program(VS, FS, ['uVP', 'uM', 'uN', 'uColor', 'uEmit', 'uEye', 'uFog', 'uRim', 'uFogRange']);
     this.lprog = this.program(LVS, LFS, ['uVP', 'uM', 'uColor']);
     this.modelProg = null;
-    this.models = new Map();
+    this.models = new Map(); // the version of each model that is drawn now
+    this.versions = new Map();
+    this.probe = 0; // so many pictures are drawn only to measure how long one takes
+    this.kept = null; // the last finished picture, while nothing in it has changed
     this.covers = true;
     this.geo = { box: this.mesh(boxGeo()), cyl: this.mesh(cylGeo()), sph: this.mesh(sphereGeo()) };
     host.append(this.canvas, this.labels);
@@ -347,13 +366,12 @@ export class Twin3D {
     this.labelEls = new Map();
     this.t0 = performance.now();
     this.reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.dirty = true;
     this.visible = true;
+    this.loop = this.loop.bind(this);
     this.readTheme();
     this.bind();
     this.resize();
-    this.loop = this.loop.bind(this);
-    this.raf = requestAnimationFrame(this.loop);
+    this.dirty = true;
   }
 
   /** Background, grid and outline colours come from the page's light or dark look. */
@@ -363,11 +381,42 @@ export class Twin3D {
     this.dirty = true;
   }
 
-  /** Fetch a detailed model for this drawing. Until it is there its parts are shown as see-through boxes. */
+  /** Something in the picture is different: draw all of it. */
+  set dirty(on) {
+    this.changed = on;
+    if (!on) return;
+    this.kept = null;
+    this.wake();
+  }
+
+  /** Look again in `ms`. Nothing runs while nothing changes. */
+  wake(ms = 0) {
+    if (this.gone || this.raf) return;
+    const at = performance.now() + ms;
+    if (ms > 4 && this.timer && this.timerAt <= at) return;
+    clearTimeout(this.timer);
+    this.timer = null;
+    if (ms <= 4) this.raf = requestAnimationFrame(this.loop);
+    else {
+      this.timerAt = at;
+      this.timer = setTimeout(() => { this.timer = null; this.wake(); }, ms);
+    }
+  }
+
+  /** Get a detailed model for this drawing. Until it is there its parts are shown as see-through boxes.
+   *  The light version comes first: it is there sooner, and tells if this device can draw the fine one. */
   needModel(name) {
-    if (this.models.has(name)) return;
-    this.models.set(name, null);
-    loadModel(name).then(({ head, vertices, indices }) => {
+    if (this.versions.has(name)) return;
+    this.versions.set(name, {});
+    if (haveModel(name, 'fine') && !pace.slow) this.getModel(name, 'fine');
+    else this.getModel(name, 'light');
+  }
+
+  getModel(name, version) {
+    const have = this.versions.get(name);
+    if (have[version] !== undefined) return;
+    have[version] = null;
+    loadModel(name, version).then(({ head, vertices, indices }) => {
       if (this.gone) return;
       const gl = this.gl;
       this.modelProg ||= this.program(MVS, MFS, ['uVP', 'uM', 'uN', 'uLo', 'uSpan', 'uEye', 'uKey', 'uSide', 'uTint', 'uFill', 'uFillAt', 'uLamp', 'uScreen', 'uHasScreen', 'uTex', 'uAmbient'], ['aPos', 'aNor', 'aCol', 'aPar']);
@@ -376,14 +425,43 @@ export class Twin3D {
       gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
-      this.models.set(name, { head, vb, ib });
+      have[version] = { head, vb, ib, version };
+      this.probe = 4;
       this.dirty = true;
-      if (head.display) this.needScreen(name);
+      if (head.display && !this.paint) this.needScreen(name);
     }).catch(() => {
       if (this.gone) return;
-      this.models.delete(name); // tried again the next time the design is drawn
+      if (have.fine || have.light) return; // the other version is good enough
+      if (version === 'light') return this.getModel(name, 'fine');
+      this.versions.delete(name); // tried again the next time the design is drawn
       this.onMissing?.();
     });
+  }
+
+  /** Which version of each model to draw now. Returns the one that counts for the time a picture takes. */
+  chooseModels(turning) {
+    let version = null;
+    for (const [name, { fine, light }] of this.versions) {
+      const model = pace.slow && turning ? light || fine : fine || light;
+      this.models.set(name, model || null);
+      if (model) version = model.version;
+    }
+    return version;
+  }
+
+  /** A picture took `ms`. On a slow device the light version is shown while the view turns. */
+  measured(version, ms) {
+    const list = pace[version];
+    list.push(ms);
+    if (list.length > 3) list.shift();
+    const now = middle(list);
+    if (now === null) return;
+    if (version === 'fine' && now > TOO_SLOW) pace.slow = true;
+    if (version === 'fine' && now < QUICK) pace.slow = false;
+    for (const name of this.versions.keys()) {
+      if (version === 'fine' && pace.slow) this.getModel(name, 'light');
+      if (version === 'light' && now <= TOO_SLOW) this.getModel(name, 'fine'); // else it is never fetched
+    }
   }
 
   /** The machine's own touchscreen shows its control screen, painted from the same readings as the dashboard. */
@@ -394,9 +472,11 @@ export class Twin3D {
     const gl = this.gl, canvas = h('canvas', { width: 2048, height: 1024 }), g = canvas.getContext('2d'), texture = gl.createTexture();
     let at = 0;
     this.paint = (now) => {
-      if (!this.newValues || now - at < 400) return;
+      if (!this.newValues) return;
+      if (now - at < 400) return this.wake(400 - now + at);
       at = now;
       this.newValues = false;
+      this.small = true;
       g.setTransform(canvas.width / 1280, 0, 0, canvas.height / 800, 0, 0);
       paintScreen(g, this.values, [...this.channels.values()], now / 1000);
       gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -512,7 +592,15 @@ export class Twin3D {
     this.live = live;
     this.newValues = true;
     this.updateLabelText();
-    this.dirty = true;
+    const state = this.stateOf();
+    if (state === this.state) { this.small = true; this.wake(); } // at most the touchscreen and labels
+    else { this.state = state; this.dirty = true; }
+  }
+
+  /** What the picture shows of the values. A level counts in steps too small to see. */
+  stateOf() {
+    const parts = this.items.map(({ o }) => (o.type === 'model' ? [Math.round(this.frac(o.bind?.level) * 250), Math.round(this.frac(o.bind?.state) * 10), this.frac(o.bind?.state) > 0] : [this.frac(o.bind?.level), this.frac(o.bind?.state)]).join());
+    return [this.live, ...parts, ...this.links.map(({ l }) => this.frac(l.bind?.flow) > 0)].join(';');
   }
 
   frac(key) {
@@ -593,6 +681,7 @@ export class Twin3D {
       const dx = e.clientX - prev[0], dy = e.clientY - prev[1];
       pts.set(e.pointerId, [e.clientX, e.clientY]);
       moved += Math.abs(dx) + Math.abs(dy);
+      this.held = moved >= 5;
       if (pts.size === 2) {
         const [a, b] = [...pts.values()], dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
         if (pinch) this.zoom(pinch / dist);
@@ -609,6 +698,8 @@ export class Twin3D {
     const up = (e) => {
       if (!pts.delete(e.pointerId)) return;
       cv.classList.remove('dragging');
+      this.held = pts.size > 0;
+      this.wake();
       if (moved < 5 && e.type === 'pointerup') {
         const id = this.pick(e);
         this.select(id);
@@ -635,7 +726,7 @@ export class Twin3D {
     on(window, 'eg:theme', () => this.readTheme());
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(this.host);
-    this.io = new IntersectionObserver((seen) => (this.visible = seen.at(-1).isIntersecting)); // the newest of several counts
+    this.io = new IntersectionObserver((seen) => { this.visible = seen.at(-1).isIntersecting; this.wake(); }); // the newest of several counts
     this.io.observe(this.host);
   }
 
@@ -691,18 +782,44 @@ export class Twin3D {
   /* ----- drawing ----- */
 
   loop() {
-    this.raf = requestAnimationFrame(this.loop);
-    if (!this.visible || document.hidden) return;
-    const now = performance.now();
-    // About 30 pictures a second while something moves; otherwise only when something changed.
-    if (!this.dirty && (this.reduced || !this.moves || now - (this.last || 0) < 33)) return;
-    this.last = now;
-    this.dirty = false;
+    this.raf = 0;
+    if (!this.visible || !this.w) return; // both wake it again when they change
+    const now = performance.now(), turn = JSON.stringify(this.cam), animated = this.moves && !this.reduced;
+    if (turn !== this.lastTurn) { this.lastTurn = turn; this.turnedAt = now; }
+    const turning = this.held || now - this.turnedAt < STILL;
     this.paint?.(now);
-    this.draw((now - this.t0) / 1000);
+    const rate = pace.slow ? 50 : 33; // ms between two pictures while something moves
+    if (this.changed || this.probe || (this.rough && !turning)) this.picture(now, turning);
+    else if (this.small || (animated && now - this.last >= rate - 4)) {
+      this.small = false;
+      this.last = now;
+      // Of a detailed model only what moves is drawn again, over the picture that is there already.
+      if (!this.overlay((now - this.t0) / 1000)) this.picture(now, turning);
+    }
+    if (this.probe) this.wake();
+    else if (this.rough && !this.held) this.wake(STILL - now + this.turnedAt + 5);
+    if (this.moves && !this.reduced) this.wake(this.last + rate - performance.now());
   }
 
-  draw(t) {
+  /** Draw everything, and now and then measure how long that takes. */
+  picture(now, turning) {
+    const gl = this.gl, version = this.chooseModels(turning && !this.probe);
+    this.changed = this.small = false;
+    this.kept = null;
+    this.last = now;
+    this.count = (this.count || 0) + 1;
+    const measure = version && (this.probe > 0 || !turning || this.count % 10 === 0), from = performance.now();
+    this.draw((now - this.t0) / 1000, !turning);
+    this.rough = pace.slow && turning && [...this.versions.values()].some((v) => v.fine);
+    if (!measure) return;
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); // waits until the picture is finished
+    if (this.probe !== 4) this.measured(version, performance.now() - from); // the first one also prepares the programs
+    if (this.probe && !--this.probe && version === 'light' && middle(pace.light) > TOO_SLOW && !this.asked) {
+      this.asked = setTimeout(() => { this.probe = 4; this.wake(); }, 2000); // perhaps it was only busy with opening the page
+    }
+  }
+
+  draw(t, keep) {
     const gl = this.gl, { prog, lprog } = this;
     if (!this.w) return;
     const { eye, vp } = this.view();
@@ -715,8 +832,9 @@ export class Twin3D {
 
     // Collect every piece in world space.
     this.moves = false;
+    let pulses = false;
     const twin = this;
-    const x = { get t() { twin.moves = true; return twin.reduced ? 0 : t; }, frac: (k) => this.frac(k), live: this.live };
+    const x = { get t() { twin.moves = pulses = true; return twin.reduced ? 0 : t; }, frac: (k) => this.frac(k), live: this.live };
     const solid = [], clear = [];
     const put = (g, pos, R, s, c, a = 1, e = 0) => (a < 0.995 ? clear : solid).push({ g, pos, R, s, c, a, e });
     const detailed = [];
@@ -741,15 +859,6 @@ export class Twin3D {
         put('sph', a, I3, [r * 2.25, r * 2.25, r * 2.25], c, 1, flowing ? 0.25 : 0.05);
       }
       if (drawn) put('sph', l.path.at(-1), I3, [r * 2.25, r * 2.25, r * 2.25], c, 1, 0.05);
-      if (flowing && total > 0 && !this.reduced) {
-        const n = clamp(Math.floor(total / 0.22), 1, 14);
-        for (let k = 0; k < n; k++) {
-          let dd = (((t * 0.4) / total + k / n) % 1) * total, i = 0;
-          while (i < seg.length - 1 && dd > seg[i]) dd -= seg[i++];
-          const f = seg[i] ? dd / seg[i] : 0;
-          put('sph', add(l.path[i], scale(sub(l.path[i + 1], l.path[i]), f)), I3, [r * 3.4, r * 3.4, r * 3.4], mix(c, [1, 1, 1], 0.55), 1, 1);
-        }
-      }
     }
     clear.sort((p, q) => len(sub(q.pos, eye)) - len(sub(p.pos, eye)));
 
@@ -786,8 +895,33 @@ export class Twin3D {
     gl.uniform3f(prog.u.uFog, ...fog);
     gl.uniform3f(prog.u.uRim, ...look.rim);
     gl.uniform2f(prog.u.uFogRange, this.cam.dist * 1.6 + this.bounds.radius, this.cam.dist * 6 + this.bounds.radius * 6);
+    const drawPiece = this.piecePen();
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    solid.forEach(drawPiece);
+    if (detailed.length) this.drawModels(detailed, 0, { eye, vp, x });
+    gl.useProgram(prog.p);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    clear.forEach(this.piecePen());
+    if (detailed.length) this.drawModels(detailed, 1, { eye, vp, x });
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    if (keep && detailed.length && !pulses && this.canKeep()) {
+      gl.bindTexture(gl.TEXTURE_2D, this.store.colour);
+      gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB, 0, 0, this.canvas.width, this.canvas.height, 0);
+      this.kept = { detailed, solid, eye, vp, x, far: false };
+    }
+    this.drawFlow(t);
+    this.placeLabels(vp);
+  }
+
+  /** Draws simple pieces with the program that is in use. */
+  piecePen() {
+    const gl = this.gl, { prog } = this;
     let bound = null;
-    const drawPiece = (p) => {
+    return (p) => {
       const m = this.geo[p.g];
       if (bound !== m) {
         gl.bindBuffer(gl.ARRAY_BUFFER, m.vb);
@@ -803,19 +937,106 @@ export class Twin3D {
       gl.uniform1f(prog.u.uEmit, clamp(p.e, 0, 1));
       gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0);
     };
-    gl.disable(gl.BLEND);
-    gl.depthMask(true);
-    solid.forEach(drawPiece);
-    if (detailed.length) this.drawModels(detailed, 0, { eye, vp, x });
-    gl.useProgram(prog.p);
-    bound = null;
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    gl.depthMask(false);
-    clear.forEach(drawPiece);
-    if (detailed.length) this.drawModels(detailed, 1, { eye, vp, x });
-    gl.depthMask(true);
+  }
 
+  /** Drops that move along the links with flow. */
+  drawFlow(t) {
+    if (this.reduced) return;
+    const gl = this.gl, pen = this.piecePen();
+    gl.useProgram(this.prog.p);
+    gl.enableVertexAttribArray(1);
+    for (const { l, seg, total, r, c } of this.links) {
+      if (!(total > 0) || !(l.bind?.flow && this.frac(l.bind.flow) > 0)) continue;
+      const n = clamp(Math.floor(total / 0.22), 1, 14);
+      for (let k = 0; k < n; k++) {
+        let dd = (((t * 0.4) / total + k / n) % 1) * total, i = 0;
+        while (i < seg.length - 1 && dd > seg[i]) dd -= seg[i++];
+        const f = seg[i] ? dd / seg[i] : 0;
+        pen({ g: 'sph', pos: add(l.path[i], scale(sub(l.path[i + 1], l.path[i]), f)), R: I3, s: [r * 3.4, r * 3.4, r * 3.4], c: mix(c, [1, 1, 1], 0.55), a: 1, e: 1 });
+      }
+    }
+  }
+
+  /** Can this browser put a finished picture back with its depth? Makes what that needs, in the size of the picture. */
+  canKeep() {
+    if (this.store === null) return false;
+    const gl = this.gl, { width, height } = this.canvas;
+    if (!this.store) {
+      this.store = null;
+      if (!gl.getExtension('WEBGL_depth_texture') || !gl.getExtension('EXT_frag_depth')) return false;
+      const texture = () => {
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+        return tex;
+      };
+      const quad = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      try {
+        this.store = { quad, colour: texture(), far: texture(), side: texture(), frame: gl.createFramebuffer(), back: this.program(PVS, PFS, ['uTex', 'uFar'], ['aPos']), depth: this.program(MVS, DFS, ['uVP', 'uM', 'uN', 'uLo', 'uSpan'], ['aPos', 'aNor', 'aCol', 'aPar']) };
+      } catch {
+        return false;
+      }
+    }
+    const s = this.store;
+    if (s.width === width && s.height === height) return true;
+    Object.assign(s, { width, height });
+    gl.bindTexture(gl.TEXTURE_2D, s.side);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindTexture(gl.TEXTURE_2D, s.far);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT, width, height, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, s.frame);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, s.side, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, s.far, 0);
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (!ok) this.store = null;
+    return ok;
+  }
+
+  /** Put the kept picture back and draw only the flow and the touchscreen over it. False if there is none. */
+  overlay(t) {
+    const { kept, store } = this, gl = this.gl;
+    if (!kept) return false;
+    const { detailed, solid, eye, vp, x } = kept;
+    if (!kept.far) { // how far away everything is, once
+      gl.bindFramebuffer(gl.FRAMEBUFFER, store.frame);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(this.prog.p);
+      gl.enableVertexAttribArray(1);
+      solid.forEach(this.piecePen());
+      this.drawModels(detailed, 0, { eye, vp, x }, store.depth);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      kept.far = true;
+    }
+    gl.useProgram(store.back.p);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, store.far);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, store.colour);
+    gl.uniform1i(store.back.u.uTex, 0);
+    gl.uniform1i(store.back.u.uFar, 1);
+    gl.disableVertexAttribArray(1);
+    gl.bindBuffer(gl.ARRAY_BUFFER, store.quad);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.depthFunc(gl.ALWAYS);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.depthFunc(gl.LESS);
+    const screen = detailed.filter(({ o }) => o.props.part === 'screen');
+    if (screen.length) {
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(-1, -4); // it lies exactly on what is there
+      this.drawModels(screen, 0, { eye, vp, x });
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+    }
+    this.drawFlow(t);
+    this.placeLabels(vp);
+    return true;
+  }
+
+  /** Put the labels where their parts are. */
+  placeLabels(vp) {
     // Labels are ordinary DOM text positioned over the canvas.
     // Where two would overlap, the selected part wins, then parts with a live value, then the nearest.
     if (this.showLabels) {
@@ -846,8 +1067,8 @@ export class Twin3D {
   }
 
   /** Draw the parts of detailed models: solid surfaces first (clear = 0), see-through ones later (clear = 1). */
-  drawModels(list, clear, { eye, vp, x }) {
-    const gl = this.gl, { p, u } = this.modelProg, { look } = this;
+  drawModels(list, clear, { eye, vp, x }, { p, u } = this.modelProg) {
+    const gl = this.gl, { look } = this;
     gl.useProgram(p);
     gl.uniformMatrix4fv(u.uVP, false, vp);
     gl.uniform3f(u.uEye, ...eye);
@@ -908,6 +1129,8 @@ export class Twin3D {
   destroy() {
     this.gone = true;
     cancelAnimationFrame(this.raf);
+    clearTimeout(this.timer);
+    clearTimeout(this.asked);
     this.ro.disconnect();
     this.io.disconnect();
     this.unbind?.forEach((f) => f());

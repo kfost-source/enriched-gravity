@@ -46,6 +46,10 @@ test('static files: compression, caching and what is left alone', async (t) => {
     assert.deepEqual([r.status, r.body.length, r.headers['content-length']], [200, 0, gz.headers['content-length']]);
   });
   await t.test('a 3D model is always sent compressed, and only once while it is unchanged', async () => {
+    for (const name of ['ndm-v3-light', 'ndm-v3']) {
+      const { status, body } = await get(hub, `/models/${name}.bin`);
+      assert.ok(status === 200 && zlib.gunzipSync(body).equals(fs.readFileSync(path.join(ROOT, `public/models/${name}.bin`))), name);
+    }
     const url = '/models/ndm-v3.bin', file = fs.readFileSync(path.join(ROOT, 'public/models/ndm-v3.bin'));
     const [r, second] = await Promise.all([get(hub, url), get(hub, url, { 'Accept-Encoding': 'gzip' })]);
     assert.deepEqual([r.status, r.headers['content-encoding'], Number(r.headers['content-length'])], [200, 'gzip', r.body.length]);
