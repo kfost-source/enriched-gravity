@@ -315,6 +315,7 @@ class Board:
             due = self.hub.step(self.readings, self.last)
             if self.broken is not None and self.clock_ms() - self.broken >= CALM_MS:
                 self.broken = None
+                self.tell_limits()  # they may have missed something
         except Exception as e:  # whatever goes wrong in there, outputs must end up safe
             due = {}
             self.limits_failed(e)

@@ -512,6 +512,9 @@ class OnABoard(unittest.TestCase):
             before = rig.controller.interventions
             rig.wait(10)
             self.assertEqual(rig.controller.interventions, before, "it does not go on making safe")
+        rig.wait(120)
+        rig.cycle(("pump_on", 1))
+        self.assertTrue(rig.on(), "the limits have heard that it was off")
 
     def test_a_stop_is_saved_later_if_there_was_no_memory_for_it(self):
         class Full:
