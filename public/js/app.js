@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Application shell and router.
-import { h, clear, icon, logo, toast, errorState, busy } from './dom.js';
-import { api, session, forgetAll } from './api.js';
+import { h, clear, icon, toast, errorState, busy } from './dom.js';
+import { api, session, forgetAll, setUnattended } from './api.js';
+import { updateApp, savedCopy, eraseCopy, keepCopy } from './offline.js';
 import { homeView } from './views/home.js';
 import { projectView } from './views/project.js';
 
 // Screens that are not needed for the first view are loaded when opened, or once the app is idle.
 const later = {
   auth: () => import('./views/auth.js'),
+  offline: () => import('./views/offline.js'),
   newproject: () => import('./views/newproject.js'),
   security: () => import('./views/security.js'),
   ai: () => import('./views/ai.js'),
@@ -71,18 +73,19 @@ function shell() {
   projectNavEl = h('nav.nav.projects', { 'aria-label': 'Projects' });
   mainEl = h('main.main');
   const signOut = busy(async () => {
+    await eraseCopy(); // first, so the readings leave this device even if the hub cannot be told
     try {
       await api.post('/api/auth/logout');
     } catch (e) {
       // Saying "signed out" while the hub still holds the sign-in would be wrong.
-      if (e.code !== 'unauthenticated') return toast(e.code === 'offline' ? 'Still signed in: the hub cannot be reached.' : e.message, 'bad');
+      if (e.code !== 'unauthenticated') return toast(e.code === 'offline' ? 'The readings saved on this device were removed, but the hub cannot be reached, so it still counts you as signed in. Sign out again when it is back.' : e.message, 'bad');
     }
     history.replaceState(null, '', '#/');
     await start();
   });
   return h('div.shell',
     h('aside.side',
-      h('a.brand', { href: '#/', style: { color: 'inherit', 'text-decoration': 'none' } }, logo(), h('span', 'Enriched Gravity')),
+      h('a.brand', { href: '#/' }, 'Enriched Gravity'),
       navEl,
       h('div.eyebrow', 'Projects'),
       projectNavEl,
@@ -131,24 +134,51 @@ async function route() {
   }
 }
 
-export async function start() {
+let away = null; // the screen shown while the hub cannot be reached
+
+/** The hub did not answer when the app opened: show what was last known, if anything is saved. */
+async function openOffline(mine, e) {
+  const copy = e.code === 'offline' && location.pathname === '/' ? await savedCopy() : null;
+  const { offlineView } = copy ? await later.offline() : {};
+  if (mine !== run) return;
+  if (!copy) return clear(root).append(h('div.boot-error', errorState(e, () => start())));
+  away = offlineView(root, copy, async (byHand) => {
+    try {
+      await api.get('/api/state', { background: !byHand });
+    } catch (err) {
+      if (err.code === 'offline') return false;
+    }
+    if (mine === run) start(!byHand);
+    return true;
+  });
+}
+
+/** `background`: nobody asked for this, so it must not count as use of the sign-in. */
+export async function start(background = false) {
+  if (background) setUnattended();
   const mine = ++run;
   visit++;
   leave();
+  away?.destroy();
+  away = null;
+  let st;
   try {
-    session.state = await api.get('/api/state');
+    st = await api.get('/api/state', { background });
   } catch (e) {
-    if (mine === run) clear(root).append(h('div.boot-error', errorState(e, start)));
+    if (mine === run) await openOffline(mine, e);
     return;
   }
   if (mine !== run) return;
-  const st = session.state;
+  session.state = st;
+  if (!st.authenticated) await eraseCopy();
+  if (await updateApp(st.shell)) return; // reloading into the hub's version of the app
+  if (mine !== run) return;
   forgetAll();
   projects = [];
   try {
     if (!st.authenticated) {
       const { gateView } = await later.auth();
-      if (mine === run) clear(root).append(gateView(st, start));
+      if (mine === run) clear(root).append(gateView(st, () => start()));
       return;
     }
     // Claude or ChatGPT sends the owner here to approve access.
@@ -159,7 +189,7 @@ export async function start() {
       return;
     }
   } catch (e) {
-    if (mine === run) clear(root).append(h('div.boot-error', errorState(e, start)));
+    if (mine === run) clear(root).append(h('div.boot-error', errorState(e, () => start())));
     return;
   }
   clear(root).append(shell());
@@ -173,19 +203,23 @@ export async function start() {
     try {
       await listed;
     } catch (e) {
-      if (mine === run && e.code !== 'unauthenticated') clear(mainEl).append(h('div.card', errorState(e, start)));
+      if (mine === run && e.code !== 'unauthenticated') clear(mainEl).append(h('div.card', errorState(e, () => start())));
       return;
     }
     if (mine === run) route();
   }
   const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
-  idle(() => { for (const k of ['twin3d', 'newproject', 'ai', 'security']) later[k]().catch(() => {}); });
+  idle(() => {
+    if (mine === run) listed.then(() => keepCopy(st)).catch(() => {});
+    for (const k of ['twin3d', 'newproject', 'ai', 'security']) later[k]().catch(() => {});
+  });
 }
 
 window.addEventListener('hashchange', route);
 window.addEventListener('eg:projects-changed', () => refreshProjects().catch(() => {}));
-window.addEventListener('eg:signed-out', () => {
+window.addEventListener('eg:signed-out', async () => {
   toast('You were signed out.', 'bad');
+  await eraseCopy();
   start();
 });
 // Keep project status (online, offline, updated) current without a reload.

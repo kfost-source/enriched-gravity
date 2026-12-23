@@ -317,19 +317,25 @@ export function resetSim(pid) {
 const nonces = new Map(); // `${nodeId}:${nonce}` -> expiry
 const SKEW = 90_000;
 
-function authenticateNode(ctx) {
-  const h = ctx.req.headers;
+/** Everything about the sender that shows before the body has arrived. */
+function claimedNode({ req: { headers: h } }) {
   const node = col.nodes.get(String(h['x-eg-node'] || ''));
-  const ts = Number(h['x-eg-timestamp']);
   const nonce = String(h['x-eg-nonce'] || '');
   const sig = String(h['x-eg-signature'] || '');
+  if (!node || node.revoked || !/^[A-Za-z0-9_-]{8,64}$/.test(nonce) || !/^[0-9a-f]{64}$/.test(sig)) throw new HttpError(401, 'node_unauthorized');
+  return { node, nonce, sig };
+}
+
+function authenticateNode(ctx) {
+  const h = ctx.req.headers;
+  const { node, nonce, sig } = claimedNode(ctx);
+  const ts = Number(h['x-eg-timestamp']);
   const deny = (code, extra, sign) => {
     const e = new HttpError(401, code);
     if (extra) e.extra = extra;
     e.sign = sign;
     throw e;
   };
-  if (!node || node.revoked || !/^[A-Za-z0-9_-]{8,64}$/.test(nonce) || !/^[0-9a-f]{64}$/.test(sig)) deny('node_unauthorized');
   const key = S.unseal(node.key, `node:${node.id}`);
   const expected = S.hmacHex(key, `v1:${node.id}:${h['x-eg-timestamp']}:${nonce}:${S.sha256(ctx.raw)}`);
   if (!S.safeEqual(sig, expected)) deny('node_unauthorized');
@@ -365,7 +371,8 @@ export function registerTelemetry(route) {
     res.write(`retry: 3000\nevent: hello\ndata: ${JSON.stringify({ clock: hubClock(), sim: !!p.sim?.enabled, values: latest(p.id) })}\n\n`);
     const set = streams.get(p.id) || streams.set(p.id, new Set()).get(p.id);
     set.add(res);
-    const beat = setInterval(() => send(res, ': keep-alive\n\n'), 20_000);
+    // An event, not a comment, so that the page notices when a connection has silently died.
+    const beat = setInterval(() => send(res, 'event: beat\ndata: {}\n\n'), 10_000);
     beat.unref();
     viewers.set(res, { hash: ctx.session.hash, pid: p.id, beat });
     res.on('close', () => closeStream(res));
@@ -411,7 +418,9 @@ export function registerTelemetry(route) {
 
   // Hardware -> hub. Outbound-only for the node: it posts readings and receives
   // pending commands in the reply. Request and reply are both HMAC-signed.
-  route('POST', '/api/node/v1/sync', { auth: 'open', limit: 32 * 1024 }, (ctx) => {
+  // Anybody can send something here, so the body is taken in only for a controller that exists, and
+  // understood only once its signature is right.
+  route('POST', '/api/node/v1/sync', { auth: 'open', limit: 32 * 1024, before: claimedNode, unparsed: true }, (ctx) => {
     let auth;
     try {
       auth = authenticateNode(ctx);
@@ -424,7 +433,7 @@ export function registerTelemetry(route) {
     const { node, key, nonce } = auth;
     const project = col.projects.get(node.projectId);
     if (!project) throw new HttpError(404, 'not_found');
-    const body = ctx.body || {};
+    const body = S.parseJson(ctx.raw);
     const t = now();
     const firstContact = !node.lastSeen || t - node.lastSeen > 20_000;
     node.lastSeen = t;

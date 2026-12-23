@@ -74,6 +74,35 @@ folder, completes the ordinary setup itself, and relays the browser to it as tha
   data stays in the system's temporary folder and can be deleted.
 - Any program running on the same computer can open it. Do not enter anything real in it.
 
+## Opening without the hub
+
+The app can open when the hub cannot be reached and show the last known readings. Browsers allow
+this only over trusted HTTPS or on the hub's own computer.
+
+- **App files.** The offline worker (`public/sw.js`) keeps the public files of one version of the
+  app. The hub gives it an exact list with checksums. It never handles API, AI, token or live
+  stream requests, so no reply from the hub ends up in its cache. (The page on which you approve an AI
+  connection is one of the app's own files too; its address, with what the AI service put in it, is not kept.)
+- **Saved readings.** The browser keeps, for each project: its id, name, scale, whether it is
+  simulated, how many controllers it has and had online, the twin model with its labels and notes, the channel
+  definitions, and the latest value of each channel with its time. It does not keep descriptions,
+  briefs, settings, guides, plant records or photos, controller names or keys, tokens, your
+  username, or any sign-in secret. Beside them it keeps when they were saved and expire, the clock
+  difference with the hub, and the ids of the last sign-ins on this browser, which open nothing.
+- **When they are erased.** On sign-out (even if the hub cannot be told), when the hub ends the
+  sign-in, when someone else signs in, and when the sign-in would have expired from lack of use.
+  "Remove saved readings" on the offline screen erases them at once (they are kept again after the
+  hub is back), and a switch on the Security page stops them from being kept.
+- **What this does not protect against.** The copy is not encrypted, so anyone who can use that
+  browser profile can read it. Expiry is checked when the app is opened. Revoking a lost device
+  cannot erase a copy on it while it is out of reach of the hub.
+- **Hardware commands are never saved up by the app.** Controls are switched off, "off" included, as
+  soon as the app knows the hub is out of reach. When a connection dies without a word, that can take
+  up to half a minute, or 10 seconds after a press. A press is sent once, straight away: no queue, no
+  retry, no background sending. If no answer comes, the app says it does not know whether the press
+  was applied, because a slow network can still deliver what was already on its way. **If you must
+  stop something while the hub is out of reach, do it at the equipment.**
+
 ## Browser surface
 
 Sent on every response:
@@ -81,7 +110,7 @@ Sent on every response:
 ```
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;
     connect-src 'self'; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self';
-    frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'
+    frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types eg-offline
 X-Content-Type-Options: nosniff        X-Frame-Options: DENY
 Referrer-Policy: no-referrer           Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Resource-Policy: same-origin
@@ -95,6 +124,9 @@ Strict-Transport-Security: max-age=63072000; includeSubDomains      (over HTTPS)
 - No third-party scripts, fonts, styles, analytics or CDNs. Everything is served from the hub.
 - No inline scripts or styles and no `eval`. The front end never assigns `innerHTML`; all text
   reaches the page through `textContent`, and Trusted Types makes the browser enforce that.
+- Exactly one Trusted Types policy may be created, `eg-offline`. It is needed to start the offline
+  worker, it returns the fixed address `/sw.js` whatever it is given, and it is created once as the
+  app loads, after which its name cannot be used again (`public/js/offline.js`).
 - Cookies are `HttpOnly`, `SameSite=Strict`, `Secure`, with the `__Host-` prefix over HTTPS.
 - State-changing requests must be same-origin (`Origin` and `Sec-Fetch-Site` checked), carry a
   custom header that plain HTML forms cannot send, and a per-session CSRF token.
@@ -103,7 +135,12 @@ Strict-Transport-Security: max-age=63072000; includeSubDomains      (over HTTPS)
 - Static files are served from an exact allow-list built at start-up, so path traversal has
   nothing to traverse. Request bodies are size-limited and JSON only (plus form encoding on the
   OAuth token endpoint, as the standard requires), with slow-request timeouts.
-- Rate limits apply per address and per action (sign-in, step-up, approval codes, tokens,
+- Requests are limited per sign-in or trusted browser for the owner, and per address for everybody
+  else, with agents counted apart. So neither an agent nor a stranger can use up the allowance you need
+  to switch something off, even from the same address. Only a browser that is not trusted yet shares it.
+  Accepted requests from controllers are limited one by one. App files, the health check and refused
+  controller requests are not limited: they cost little.
+- Further rate limits apply per address and per action (sign-in, step-up, approval codes, tokens,
   agent calls, commands, node sync).
 
 ## AI agents

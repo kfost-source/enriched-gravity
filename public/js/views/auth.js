@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Signed-out screens: first-run setup, sign in, and waiting for device approval.
-import { h, s, clear, icon, logo, field, copyText } from '../dom.js';
+import { h, s, clear, icon, field, copyText } from '../dom.js';
 import { api } from '../api.js';
 import { TAGLINE } from '../catalog.js';
 import { qrMatrix, qrPath } from '../qr.js';
@@ -31,7 +31,7 @@ function orbit() {
 function hero() {
   return h('section.gate-hero',
     orbit(),
-    h('div.brand', logo(30), h('span', 'Enriched Gravity')),
+    h('div.brand', 'Enriched Gravity'),
     h('div',
       h('h1', 'Grow more.', h('br'), h('span', 'Run on less.')),
       h('p.tagline', TAGLINE)),

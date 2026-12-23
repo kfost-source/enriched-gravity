@@ -129,6 +129,27 @@ function createSession(ctx, device) {
   return s;
 }
 
+/**
+ * Whose allowance a request counts against. Many can share one address: agents and controllers at
+ * home, or everybody behind a proxy. None of them may use up what the owner needs to switch
+ * something off, or what a controller needs to receive it. Only a secret cookie earns the owner's
+ * own; anything else counts for its address. Null: not counted here.
+ */
+export function allowanceOf(ctx) {
+  // Pages elsewhere on this host or domain can make the browser send the cookies, too. Those are refused, and not at the owner's expense.
+  const site = ctx.req.headers['sec-fetch-site'];
+  const own = !site || site === 'same-origin' || site === 'none';
+  const s = own && ctx.cookies[cfg.cookie.session] && col.sessions.get(S.sha256(ctx.cookies[cfg.cookie.session]));
+  if (s) return `session:${s.id}`;
+  const d = own && deviceFromCookie(ctx);
+  if (d && d.status === 'trusted') return `device:${d.id}`;
+  const path = ctx.url.pathname;
+  // A controller is limited once its signature is checked. Refusing a wrong one, or saying that the
+  // hub is well, costs about as much as sending a file of the app, which is not limited either.
+  if (path === '/api/node/v1/sync' || path === '/api/health') return null;
+  return `ip:${/^\/(mcp|oauth|\.well-known)(\/|$)/.test(path) ? 'agents' : ''}:${ctx.ip}`;
+}
+
 /** Attach ctx.session / ctx.device when the request carries a live session from its own trusted device. */
 /** `passive`: the page refreshing itself. It must be signed in, but it does not keep the sign-in alive. */
 export function loadSession(ctx, passive = false) {
@@ -204,12 +225,13 @@ export async function confirmPassword(ctx, given) {
 
 export function registerAuth(route) {
   route('GET', '/api/state', { auth: 'public' }, (ctx) => {
-    if (!owner()) return { setupRequired: true, authenticated: false };
+    if (!owner()) return { setupRequired: true, authenticated: false, shell: ctx.shell };
     if (!ctx.session) {
       const d = deviceFromCookie(ctx);
       return {
         setupRequired: false,
         authenticated: false,
+        shell: ctx.shell,
         pendingDevice: d?.status === 'pending' && d.expires > now() ? { approvalCode: d.approvalCode, name: d.name } : null,
       };
     }
@@ -223,6 +245,12 @@ export function registerAuth(route) {
       origin: cfg.origin,
       secure: cfg.secure,
       version: cfg.version,
+      // For the copy of the last readings on the device: which sign-in it belongs to, and when that ends.
+      signIn: ctx.session.id,
+      lastUse: ctx.session.lastSeen,
+      idleMs: cfg.sessionIdleMs,
+      endsAt: ctx.session.created + cfg.sessionMaxMs,
+      shell: ctx.shell,
     };
   });
 

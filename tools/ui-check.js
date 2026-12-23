@@ -11,6 +11,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { Hub } from './lib/hub.js';
 import { Firefox } from './lib/firefox.js';
+import { offlineChecks } from './lib/offline-check.js';
 
 const { values: opt } = parseArgs({ options: { shots: { type: 'string' } } });
 if (opt.shots) fs.mkdirSync(opt.shots, { recursive: true });
@@ -79,9 +80,11 @@ try {
       assert.equal(await page.eval(`document.querySelector('.widget[data-key="${pump.key}"] .switch').getAttribute('aria-checked')`), 'true');
     });
     await check('a command that is not delivered puts the switch back', async () => {
+      await report({ [sensor.key]: near(0.6), [pump.key]: 0 });
+      await page.until(`document.querySelector('.widget[data-key="${pump.key}"] .switch').getAttribute('aria-checked') === 'false'`);
       await page.click(`.widget[data-key="${pump.key}"] .switch`);
       await page.until(`document.querySelector('.widget[data-key="${pump.key}"] .state').innerText.startsWith('Not delivered')`, 'the hub to give up', 45_000);
-      assert.equal(await page.eval(`document.querySelector('.widget[data-key="${pump.key}"] .switch').getAttribute('aria-checked')`), 'true');
+      assert.equal(await page.eval(`document.querySelector('.widget[data-key="${pump.key}"] .switch').getAttribute('aria-checked')`), 'false');
     });
     await page.close();
   }
@@ -163,6 +166,8 @@ try {
     }
     await page.close();
   }))]);
+
+  await offlineChecks(fx, check, opt.shots);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);

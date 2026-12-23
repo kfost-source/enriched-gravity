@@ -86,6 +86,12 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 
 It works on a phone as well as a desktop, and has a dark and a light look (the button next to Sign out).
 
+**Install it and open it anywhere.** Use your browser's "Install app" or "Add to Home Screen" to give it
+its own icon. If the hub cannot be reached, the app still opens and shows the last known readings,
+marked with their age. Controls stay off until the hub is back, and the app never saves up a press to
+send later. This needs a trusted HTTPS address (or the hub's own computer), and you can turn off
+the saved readings on the Security page. [What is kept, and when it is erased](SECURITY.md#opening-without-the-hub).
+
 Every new project starts with a working simulated starter twin for its scale, so there is
 something to explore before any AI or hardware is involved.
 
