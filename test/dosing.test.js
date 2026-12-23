@@ -596,7 +596,7 @@ test('short bursts that nobody asked for are noticed once they pass the amount f
 
 test('a liquid that moves to another output does not get a second amount for the day', () => {
   const rig = new Rig(HARD);
-  rig.state = { ...rig.state, plan: JSON.stringify(PLAN), day: { date: '2026-06-01', ml: { acid: 58 } } };
+  rig.state = { ...rig.state, plan: JSON.stringify(PLAN), day: { date: '2026-06-01', ml: { acid: 58 }, liquids: {} } };
   const moved = { ...PLAN, acid: { ...PLAN.acid, output: 'base' }, base: { ...PLAN.base, output: 'acid' } };
   assert.equal(decide(moved, rig.state, input(rig)).state.day.ml.base, 58);
 });
@@ -735,4 +735,72 @@ test('a plan without the limits it needs is refused', async (t) => {
       assert.throws(() => checkPlan(plan, CHANNELS, limits), (e) => e instanceof PlanError && reason.test(e.message));
     });
   }
+});
+
+test('a hub restart during a run by hand counts the most that the limits allow', () => {
+  const rig = new Rig({ alkalinity: 0.0003 });
+  rig.run(5 * MIN);
+  rig.byHand = { base: 1 };
+  for (let i = 0; i < 3; i++) rig.tick(1000, { byHand: { base: true } });
+  rig.byHand = {};
+  rig.reports = {};
+  rig.tick(1000, { restarted: true });
+  assert.equal(rig.state.phase, 'mixing');
+  assert.ok(rig.state.day.ml.base >= 12.5, String(rig.state.day.ml.base)); // 25 s of maxOnSec
+  assert.ok(rig.state.since.base <= 1000);
+});
+
+test('a short run by hand is not over because of a report from before it began', () => {
+  const rig = new Rig(HARD);
+  rig.run(5 * MIN);
+  const go = (s, more) => decide(PLAN, s, { ...input(rig), ...more }).state;
+  const zero = (age) => ({ readings: { ...input(rig).readings, base: { v: 0, age } } });
+  let s = go(rig.state, { byHand: { base: true } });
+  for (let i = 0; i < 4; i++) s = go(s, zero(i * 1000 + 500)); // the report of the request that brought the command
+  assert.ok(s.other.base.ms > 4000, JSON.stringify(s.other));
+  for (let i = 0; i < 4; i++) s = go(s, zero(0));
+  assert.equal(s.other.base?.ms ?? 0, 0, 'a later one counts');
+});
+
+test('a liquid that was out of the plan for a while keeps what it used today', () => {
+  const rig = new Rig(HARD);
+  rig.run(5000);
+  const s = { ...rig.state, day: { ...rig.state.day, ml: { acid: 60 } } };
+  const { acid, ...without } = PLAN;
+  const gone = decide(without, s, input(rig)).state;
+  const back = decide({ ...PLAN, acid: { ...acid, output: 'acid2' } }, gone, input(rig)).state;
+  assert.equal(back.day.ml.acid2, 60);
+});
+
+test('a water change with only the mixer off starts the correction again', () => {
+  const rig = new Rig({ ec: 1 });
+  rig.until('mixing');
+  assert.ok(rig.state.aim);
+  rig.mixer = 0;
+  rig.run(20 * MIN);
+  assert.equal(rig.state.aim, null);
+});
+
+test('a clock that was ahead once does not block dosing for years without a word', () => {
+  const rig = new Rig(HARD);
+  rig.run(5 * MIN);
+  const ready = { ...rig.state, phase: 'idle', mixLeft: 0, aim: null, day: { date: '2030-01-01', ml: { acid: 60 }, liquids: {} }, steady: null };
+  let r = { state: ready };
+  for (let i = 0; i < 70; i++) r = decide(PLAN, r.state, input(rig));
+  assert.match(r.status.text, /2030-01-01.*Continue/);
+  r = decide(PLAN, r.state, { ...input(rig), resume: true });
+  assert.equal(r.state.day.date, '2026-06-01');
+  assert.equal(r.state.day.ml.acid, 60, 'today stays used up');
+  assert.deepEqual(decide(PLAN, r.state, { ...input(rig), date: '2026-06-02' }).state.day.ml, {});
+});
+
+test('a pump may run on for a moment after a run by hand', () => {
+  const rig = new Rig(HARD);
+  rig.run(5 * MIN);
+  let s = decide(PLAN, rig.state, { ...input(rig), byHand: { base: true } }).state;
+  const on = { ...input(rig), readings: { ...input(rig).readings, base: { v: 1, age: 0 } } };
+  for (let i = 0; i < 14; i++) s = decide(PLAN, s, on).state;
+  assert.equal(s.other.base.alone, 0);
+  for (let i = 0; i < 20; i++) s = decide(PLAN, s, on).state;
+  assert.equal(s.phase, 'stopped');
 });

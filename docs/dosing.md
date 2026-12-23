@@ -97,14 +97,15 @@ overdue.
 
 Whenever it stops during a dose, the longest time that `maxOnSec` could allow is counted as given, not only the dose.
 
-The owner continues with an authenticator code. That does not give back any of the day's amount.
+The owner continues with an authenticator code. That does not give back any of the day's amount. If the clock was once ahead,
+the amount counts for that later date and dosing waits. The status says so, and Continue then counts from today, with today's amount used up.
 
 An emergency stop, switching dosing off, or another dosing pump that starts, ends a dose at once. What has gone in is counted, and the mixing time still has to
-pass before the next one. A dose that was cut short is checked afterwards like a whole one. After a pause longer than `mixSec`, the correction
-starts from the beginning: somebody may have changed the water.
+pass before the next one. A dose that was cut short is checked afterwards like a whole one. After a pause longer than `mixSec`, also one
+with only the mixer or a probe off, the correction starts from the beginning: somebody may have changed the water.
 
 A change of the plan between doses starts over with mixing. A pump that was taken out is still told to be off for 10 minutes. If a
-liquid moves to another output, what it used of the day's amount moves with it.
+liquid moves to another output, what it used of the day's amount moves with it, also if it was out of the plan for a while.
 
 ## Through the limits, not around them
 
@@ -125,7 +126,7 @@ seconds or less: at 10 seconds the app stops at the first dose, because it can't
 slower pump or thinner acid instead of shorter doses. It may take at most 120 seconds.
 
 Amounts count while a pump **reports** that it runs, and while it was told to run and there is no report. A pump that somebody runs by hand
-counts from their command: it uses up the day's amount and needs the mixing time too, and it holds off the opposite of acid and base.
+counts from their command, and with the longest time its limits allow if the hub restarts meanwhile: it uses up the day's amount and needs the mixing time too, and it holds off the opposite of acid and base.
 
 Usable readings lie inside pH 3 to 10 and EC 0.05 to 9.9, because broken probes often report the ends of their scale. So a tank of pure water, with
 an EC near 0, needs its first nutrients by hand.
@@ -196,7 +197,8 @@ Only these two exist in the app. Everything else, such as confirming an alarm, i
 | send this crop a batch now | `sendnow CROP` | the machine waits **without any message or alarm**, and the crop is switched on, not blocked, below its daily limit, and has no sensor kit |
 
 "Any message" has one exception: "Zone link lost", because crops without a sensor kit always show it. "Below its daily limit" means that at least 7 L are
-left, so that a whole batch still fits.
+left: the machine lets a batch of 12 L pass the limit by at most 6 L, and it rounds what it reports. "No sensor kit" looks the same as a kit that does not
+answer. So the app also asks the owner to confirm that the tank has room for a whole batch.
 
 The machine **remembers** `sendnow`. In its simulator, with an overdue calibration, nothing happened for two hours, and the batch came as soon as the
 calibration was renewed. That is why no message may be open, and why the app tells the owner that a request it sent cannot be taken back.

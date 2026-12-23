@@ -8,6 +8,7 @@ const REPORT_MS = 60_000; // how long an output's own report counts, as in limit
 const ANSWER_MS = 15_000; // how long a pump may take to report that it did what it was told
 const STEP_MS = 5000; // the most that one call may add to mixing or measuring: nobody watched the rest
 const GAP_MS = 60_000; // after such a break, nothing that was under way still counts
+const SETTLE_MS = 5000; // a report this long after a command is surely from after it
 const LEAVING_MS = 600_000; // how long a pump that was taken out of the plan is still told to be off
 const MIN_DOSE_SEC = 10; // reports come every 2 to 5 seconds, and "off" can reach a controller late
 const MAX_DOSE_SEC = 120;
@@ -110,11 +111,11 @@ export const newDosing = () => ({
   aim: null, // the correction under way: { what, range, doses, next, before, check, flat, flatFrom, cuts }
   steady: null, // { ph: [lowest, highest], ec: [...], ages: [of the last reports], wait, ms }
   since: { acid: null, base: null }, // ms since the last one ended; null: never
-  day: { date: '', ml: {} },
+  day: { date: '', ml: {}, liquids: {} }, // mL for each output, and for each liquid that was on another output today
   // Pumps that run without an order from here. `alone`: ms that nobody asked for. `grace`: ms that a pump
-  // may still run after somebody ran it by hand. `quiet`: ms since then. `silent`: ms without a report.
-  other: {}, // { ms, alone, grace, quiet, silent }
-  away: 0, // ms that dosing has been off or stopped
+  // may still run after somebody ran it by hand. `quiet`: ms since then. `silent`: ms without a report. `seen`: a report said that it ran.
+  other: {}, // { ms, alone, grace, quiet, silent, seen }
+  away: 0, // ms that nothing could be dosed: switched off, stopped, no mixer or no readings
   leaving: {}, // pumps that were taken out of the plan while they may have run: ms
   why: null, // of a stop
 });
@@ -151,8 +152,8 @@ function isIntact(s) {
     (a === null || (isObject(a) && fits(a, s.plan) && isPair(a.range) && Number.isInteger(a.doses) && isAmount(a.cuts) && isAmount(a.flat) && isAmount(a.flatFrom) && typeof a.check === 'boolean' && (a.before === null ? !a.check : isValues(a.before)))) &&
     (w === null || (isObject(w) && isPair(w.ph) && isPair(w.ec) && isPair(w.ages) && isAmount(w.wait) && isAmount(w.ms))) &&
     isObject(s.since) && ['acid', 'base'].every((k) => s.since[k] === null || isAmount(s.since[k])) &&
-    isObject(s.day) && typeof s.day.date === 'string' && allAmounts(s.day.ml) &&
-    isObject(s.other) && Object.values(s.other).every((o) => isObject(o) && [o.ms, o.alone, o.grace, o.quiet, o.silent].every(isAmount)) &&
+    isObject(s.day) && typeof s.day.date === 'string' && allAmounts(s.day.ml) && allAmounts(s.day.liquids) &&
+    isObject(s.other) && Object.values(s.other).every((o) => isObject(o) && [o.ms, o.alone, o.grace, o.quiet, o.silent].every(isAmount) && typeof o.seen === 'boolean') &&
     isAmount(s.away) &&
     allAmounts(s.leaving)
   );
@@ -196,21 +197,22 @@ export function decide(plan, state, input) {
 
   // 1. Can the state be used, and does it belong to this plan?
   if (!intact) {
-    s.day = { date: typeof input.date === 'string' ? input.date : '', ml: Object.fromEntries(pumps.map((p) => [p.output, p.dailyMl])) };
+    s.day = { date: typeof input.date === 'string' ? input.date : '', ml: Object.fromEntries(pumps.map((p) => [p.output, p.dailyMl])), liquids: {} };
     s.since = { acid: 0, base: 0 };
     halt("What was saved about dosing cannot be read. Today's amounts count as used up.");
   }
-  if (input.date > s.day.date) s.day = { date: input.date, ml: {} };
+  if (input.date > s.day.date) s.day = { date: input.date, ml: {}, liquids: {} };
   for (const k of ['acid', 'base']) if (s.since[k] !== null) s.since[k] += dt;
   const planText = JSON.stringify(plan);
   if (s.plan !== planText) {
     if (s.plan !== null) {
       for (const old of pumpsOf(JSON.parse(s.plan))) {
         if (!pumps.some((p) => p.output === old.output)) s.leaving[old.output] = 0;
-        // The same liquid on another output does not get a second amount for today.
-        const now = pumps.find((p) => p.role === old.role && p.index === old.index);
-        if (now && now.output !== old.output) s.day.ml[now.output] = Math.max(s.day.ml[now.output] || 0, s.day.ml[old.output] || 0);
+        const liquid = old.role + old.index;
+        s.day.liquids[liquid] = Math.max(s.day.liquids[liquid] || 0, s.day.ml[old.output] || 0);
       }
+      // The same liquid on another output does not get a second amount for today, also if it was gone meanwhile.
+      for (const p of pumps) s.day.ml[p.output] = Math.max(s.day.ml[p.output] || 0, s.day.liquids[p.role + p.index] || 0);
       if (s.dose) halt('The plan was changed during a dose. Look at the pump before you continue.');
       else if (s.phase !== 'stopped') mix();
       s.aim = null;
@@ -226,6 +228,18 @@ export function decide(plan, state, input) {
   if (input.restarted || gap || !timed) {
     if (s.dose) halt(`The hub ${input.restarted ? 'restarted' : 'was not running'} during a dose of ${NAMES[s.dose.role]}. The most that its limits allow is counted as given.`);
     dropRound();
+    // A pump that somebody ran by hand may have gone on until its limits ended it.
+    for (const p of pumps) {
+      const o = s.other[p.output];
+      if (!o?.ms) continue;
+      count(p.output, Math.max(0, worstMs(p) - o.ms) / 1000 * p.mlPerSec);
+      if (p.role !== 'feed') s.since[p.role] = 0;
+      delete s.other[p.output];
+      if (s.phase === 'idle' || s.phase === 'mixing') {
+        s.aim = null;
+        mix();
+      }
+    }
   }
 
   // 3. What has gone in since the last look. Counting a little too much is the safe side.
@@ -246,12 +260,13 @@ export function decide(plan, state, input) {
   }
   for (const p of pumps) {
     if (s.dose?.output === p.output) continue;
-    const r = report(p.output), hand = !!input.byHand?.[p.output], asleep = { ms: 0, alone: 0, grace: 0, quiet: LEAVING_MS, silent: 0 };
+    const r = report(p.output), hand = !!input.byHand?.[p.output], asleep = { ms: 0, alone: 0, grace: 0, quiet: LEAVING_MS, silent: 0, seen: false };
     const o = s.other[p.output] || asleep;
     Object.assign(o, hand ? { grace: ANSWER_MS, quiet: 0 } : { quiet: Math.min(o.quiet + dt, LEAVING_MS) });
     const runs = r?.v > 0 || hand;
-    // After a run, only a report from later on says that it is over.
-    const silent = !runs && o.ms > 0 && !(r && r.age < o.quiet) && o.silent < worstMs(p);
+    o.seen ||= r?.v > 0;
+    // After a run, only a report from later on says that it is over. A 0 from right after it may be older than its start.
+    const silent = !runs && o.ms > 0 && !(r && r.age < o.quiet - (o.seen ? 0 : SETTLE_MS)) && o.silent < worstMs(p);
     if (runs || silent) {
       s.other[p.output] = o;
       foreign ||= p.output;
@@ -266,7 +281,7 @@ export function decide(plan, state, input) {
     } else if (!s.other[p.output]) continue;
     if (o.ms) count(p.output, dt / 1000 * p.mlPerSec); // it may have stopped anywhere since the last look
     if (!runs && !silent) {
-      Object.assign(o, { ms: 0, silent: 0, alone: Math.max(0, o.alone - dt / 10) }); // a relay that chatters adds up
+      Object.assign(o, { ms: 0, silent: 0, seen: false, alone: Math.max(0, o.alone - dt / 10) }); // a relay that chatters adds up
       if (!o.alone && !o.grace) delete s.other[p.output];
       else o.grace = Math.max(0, o.grace - dt);
     } else if (!hand && !o.grace && r?.v > 0 && (o.alone > ANSWER_MS || s.day.ml[p.output] > p.dailyMl)) halt(`The pump "${p.output}" runs although it should be off. Cut its power and look at it.`);
@@ -277,6 +292,11 @@ export function decide(plan, state, input) {
   }
 
   if (!timed) halt('The time since the last look is not known.');
+  if (input.resume && s.day.date > input.date) {
+    // The clock was ahead once. The owner starts a new count, and today counts as used up.
+    s.day = { date: input.date, ml: Object.fromEntries(pumps.map((p) => [p.output, Math.max(p.dailyMl, s.day.ml[p.output] || 0)])), liquids: {} };
+    events.push({ type: 'new_day_count' });
+  }
   if (input.resume && s.phase === 'stopped' && intact && timed) {
     Object.assign(s, { why: null, other: {} });
     events.push({ type: 'continued' });
@@ -312,7 +332,7 @@ export function decide(plan, state, input) {
   }
 
   // What was measured before a longer pause says nothing about the tank now. Somebody may have changed the water.
-  s.away = stop || !on ? s.away + dt : 0;
+  s.away = stop || !on || trouble ? s.away + dt : 0;
   if (s.away > plan.mixSec * 1000 && !s.dose) s.aim = null;
 
   // 5. Mixing, measuring or a new dose: one of them in each call.
@@ -409,7 +429,7 @@ export function decide(plan, state, input) {
     const other = { acid: 'base', base: 'acid' }[aim.what];
     if (other && s.since[other] !== null && s.since[other] < plan.oppositeSec * 1000) return `Waiting: ${NAMES[other]} was used too recently.`;
     for (const p of needed) {
-      if ((s.day.ml[p.output] || 0) + p.doseMl > p.dailyMl) return `Waiting: today's amount of ${NAMES[aim.what]} is used up.`;
+      if ((s.day.ml[p.output] || 0) + p.doseMl > p.dailyMl) return `Waiting: today's amount of ${NAMES[aim.what]} is used up.${s.day.date > input.date ? ` It counts for ${s.day.date}, because the clock was once ahead. Press Continue to count from today: dosing goes on tomorrow.` : ''}`;
       if (input.blocked?.[p.output]) return `Waiting: ${input.blocked[p.output]}.`;
     }
     aim.doses += 1;

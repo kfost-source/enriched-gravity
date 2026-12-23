@@ -14,7 +14,7 @@ const STATE = {
 };
 const state = (more) => readMachine({ ...structuredClone(STATE), ...more });
 const ask = (wish, more, now = {}) => requestFor(state(more), wish, { age: 1000, sinceLast: Infinity, ...now });
-const STRONGER = { what: 'strength', crop: 1, value: 1.6 }, SEND = { what: 'send', crop: 1 };
+const STRONGER = { what: 'strength', crop: 1, value: 1.6 }, SEND = { what: 'send', crop: 1, hasRoom: true };
 
 /** Takes lines as the machine does: it refuses without a word. */
 class Machine {
@@ -76,6 +76,7 @@ test('what the app refuses to pass on', () => {
   no(ask({ ...SEND, crop: 2 }), /blocked/);
   no(ask({ ...SEND, crop: 3 }), /switched off/);
   no(ask({ ...SEND, crop: 4 }), /kit/);
+  no(ask({ what: 'send', crop: 1 }), /batch fits/);
   no(ask(SEND, { alarms: [alarm(1, 'Probe calibration is due')] }), /Probe calibration/);
   assert.ok(ask(STRONGER, { alarms: [alarm(1, 'Probe calibration is due')] }).line);
   no(ask(SEND, { zones: Array(8).fill(zone({ today: 84 })) }), /for today/);

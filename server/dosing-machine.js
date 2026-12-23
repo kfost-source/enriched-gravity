@@ -41,7 +41,7 @@ export function strengthFor(targetEc, sourceEc) {
 
 /**
  * The line to send for something the owner asked for, or why not.
- * @param wish { what: 'strength', crop: 1 to 8, value } or { what: 'send', crop }
+ * @param wish { what: 'strength', crop: 1 to 8, value } or { what: 'send', crop, hasRoom: true } once the owner has said that the tank has room for a batch
  * @param age ms since `machine` was read from the screen computer
  * @param sinceLast ms since the last request that was sent; Infinity: never
  * @returns {{ line: string } | { refused: string }}
@@ -70,6 +70,8 @@ export function requestFor(machine, wish, { age, sinceLast, stop = false }) {
     if (!c.on) return refused('This crop is switched off at the machine.');
     if (c.blocked) return refused('The machine has blocked this crop because of an alarm. Go and look at it.');
     if (c.kit) return refused('This crop has a sensor kit, so the machine decides by itself when it needs a batch.');
+    // It reports a crop without a kit and a kit that does not answer in the same way.
+    if (wish.hasRoom !== true) return refused('The machine cannot see how full the tank of this crop is. Look at it, and confirm that a whole batch fits.');
     return { line: `sendnow ${c.crop}` };
   }
   return refused('The app cannot ask the machine for that.');
