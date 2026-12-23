@@ -162,7 +162,10 @@ export async function alertChecks(fx, check, shots, axe) {
       await page.close();
     }
 
-    // On this hub, because it ends the sign-in.
+    // Which alerts are open during the checks of all screens depends on the time they take, so here is every kind in every state.
+    if (axe) await everyAlert(fx, hub, live, check, fs.readFileSync(axe, 'utf8'));
+
+    // On this hub and last, because it ends the sign-in.
     await check('no old project name stays in the window title or for a screen reader', async () => {
       const page = await fx.page({ cookies: hub.cookies });
       const named = () => page.eval(`[document.title, document.querySelector('.shell > .sr-only[role=status]')?.textContent ?? '']`);
@@ -182,9 +185,6 @@ export async function alertChecks(fx, check, shots, axe) {
       assert.equal(await page.eval(`document.documentElement.textContent.includes('Line 2')`), false);
       await page.close();
     });
-
-    // Which alerts are open during the checks of all screens depends on the time they take, so here is every kind in every state.
-    if (axe) await everyAlert(fx, hub, live, check, fs.readFileSync(axe, 'utf8'));
   } finally {
     await hub.destroy();
   }
