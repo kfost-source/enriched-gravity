@@ -13,7 +13,7 @@ import { EMPTY, Refused, channelPrint, checkSaved, designConflict, loosened, oth
 const now = S.now;
 const MANUAL_MS = 30 * 60_000;
 const RESEND_MS = 10_000;
-const SAVE_MS = 10_000; // running times are saved this often; a crash can forget at most this much
+const SAVE_MS = 10_000; // running times are saved this often, and whenever an output starts or stops
 const LOG_ROWS = 500;
 const MAX_AHEAD = 365 * 86_400_000; // a controller that reports a later revision is broken, and must not push it out of reach
 
@@ -35,6 +35,9 @@ function read(project) {
   const r = q.load.get(project.id);
   if (!r) return { doc: structuredClone(EMPTY), state: newState() };
   const { doc, state } = checkSaved(r, project.channels);
+  // Cut off hard, the hub does not know how long an output went on after the last save: count the most it can have been.
+  if (!state.closed) for (const o of Object.values(state.outs)) if (o.running) for (const k of ['run', 'daily']) o[k] += SAVE_MS;
+  delete state.closed;
   return { doc, state, enabled: r.enabled, offReason: r.off_reason, stop: !!r.stop, previewed: r.previewed, setPrint: r.set_print, revision: r.revision };
 }
 
@@ -54,6 +57,13 @@ function of(project) {
       clock: wallClock(saved.doc.timeZone), last: uptime(), outputs: {}, faults: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, savedAt: 0, rows: 0, unsaved: false,
     };
     loaded.set(project.id, a);
+    // Saved before anything runs: cut off again within seconds, the next start must not take this for an ordinary stop.
+    try {
+      if (!a.broken) q.saveState.run(JSON.stringify(a.state), a.project);
+    } catch (e) {
+      dirty(a);
+      log.warn('automation_not_saved', `The running times of project ${a.project} could not be saved.`, { error: e });
+    }
     if (project.sim?.enabled) toRest(project, a); // in case the hub stopped in the middle of a switch
   }
   return a;
@@ -228,6 +238,8 @@ function look(project, a) {
   return { t, readings, r: step(a.doc, project.channels, a.state, { elapsed, at, today: at.sec * 1000, readings, stop: a.stop, programsOn: on, targets: on ? targetsOf(project, a.doc) : {} }) };
 }
 
+const runningOf = (state) => Object.keys(state.outs).filter((k) => state.outs[k].running).join();
+
 function tick(project) {
   const a = of(project);
   if (a.unsaved) {
@@ -259,8 +271,9 @@ function tick(project) {
     a.outputs = {};
     return;
   }
-  const { t, readings, r } = look(project, a);
+  const were = runningOf(a.state), { t, readings, r } = look(project, a);
   a.outputs = r.outputs;
+  const turned = runningOf(a.state) !== were;
   let news = JSON.stringify(a.faults) !== JSON.stringify(r.faults);
   a.faults = r.faults;
   const notes = []; // written once every command is out: a full disk must not hold any of them up
@@ -311,10 +324,28 @@ function tick(project) {
   if (news) broadcast(project.id, 'automation', { stop: a.stop });
   for (const n of notes) q.log.run(project.id, now(), ...n);
   if (notes.length && a.rows++ % 50 === 0) q.trim.run({ project: project.id, keep: LOG_ROWS });
-  if (!a.broken && !a.unsaved && (news || t - a.savedAt >= SAVE_MS)) {
+  if (!a.broken && !a.unsaved && (news || turned || t - a.savedAt >= SAVE_MS)) {
     if (q.saveState.run(JSON.stringify(a.state), project.id).changes === 0) save(a);
     a.savedAt = t;
   }
+}
+
+/** One of the last things the hub does, so that an ordinary restart forgets no running time. */
+export function saveRunningTimes() {
+  let failed;
+  for (const a of loaded.values()) {
+    try {
+      if (a.broken) continue; // stays as it is until the owner decides
+      const project = col.projects.get(a.project);
+      if (project && isActive(a)) look(project, a); // the time since the last look, which can have been a long sleep
+      a.state.closed = true; // nothing is missing
+      if (a.unsaved) save(a);
+      else q.saveState.run(JSON.stringify(a.state), a.project);
+    } catch (e) {
+      failed = e; // the others are saved all the same
+    }
+  }
+  if (failed) throw failed;
 }
 
 function switchOff(project, a, reason, actor, ip = '') {
