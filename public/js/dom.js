@@ -122,7 +122,7 @@ export function modal({ title, body, actions = [], onClose, wide }) {
     window.removeEventListener('eg:signed-out', onLeave);
     overlay.remove();
     for (const el of hidden) el.inert = false;
-    if (opener?.isConnected) opener.focus?.();
+    if (opener?.isConnected) opener.focus?.({ preventScroll: true });
     onClose?.(result);
   };
   const onKey = (e) => e.key === 'Escape' && close();

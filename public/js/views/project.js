@@ -24,6 +24,7 @@ const MORE = [
   ['settings', 'cog', 'Settings', 'Name, site, appearance, and deleting the project.'],
 ];
 const TABS = [...MAIN, ...MORE];
+export const tabName = (tab) => (TABS.find(([key]) => key === tab) ?? TABS[0])[2];
 const KIND_LABEL = { plan: 'Plan', safety: 'Safety', parts: 'Parts', build: 'Build', wiring: 'Wiring', firmware: 'Firmware', connect: 'Connect', test: 'Test' };
 
 const FRESH_MS = 15_000, SILENT_MS = 25_000, DOUBT_MS = 2500;
@@ -614,7 +615,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       h('section.card.mt',
         h('div.row.between', h('div', h('span.eyebrow', 'Nodes'), h('h2', { style: { 'margin-top': '6px' } }, 'Controllers in this project')), h('button.btn.primary', { type: 'button', on: { click: addNode } }, icon('plus', 16), 'Add node')),
         project.nodeList.length
-          ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th'))),
+          ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th', h('span.sr-only', 'Actions')))),
             h('tbody', project.nodeList.map((n) => h('tr', h('td', n.name, h('div.small.faint.mono', n.id)),
               h('td', n.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), 'Offline'), refusedLimits(n)),
               h('td', ago(n.lastSeen)), h('td.small', n.channels.length ? n.channels.join(', ') : '–'),

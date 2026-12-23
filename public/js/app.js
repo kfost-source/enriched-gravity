@@ -5,7 +5,7 @@ import { api, session, forgetAll, setUnattended } from './api.js';
 import { updateApp, savedCopy, eraseCopy, keepCopy } from './offline.js';
 import { homeView } from './views/home.js';
 import { alertsView, needsAttention, words } from './views/alerts.js';
-import { projectView } from './views/project.js';
+import { projectView, tabName } from './views/project.js';
 import { brand, menuButton } from './popup.js';
 
 // Screens that are not needed for the first view are loaded when opened, or once the app is idle.
@@ -72,6 +72,20 @@ const NAV = [
 ];
 let navEl, projectNavEl, mainEl, shownTab = null;
 
+const APP = document.title;
+const spoken = h('p.sr-only', { role: 'status' });
+let spokenFor = null; // the address whose page was named last
+/** The window is named after the page, and a screen reader is told when another page has opened. */
+function nameWindow() {
+  const [, a, b, c] = (location.hash || '#/').replace(/\?.*$/, '').split('/');
+  const project = a === 'p' && projects.find((p) => p.id === b);
+  const page = project ? `${tabName(c)}, ${project.name}` : a === 'p' ? 'Project' : a === 'online' ? 'Going online' : a === 'alerts' ? 'Alerts' : (NAV.find(([href]) => href === `#/${a ?? ''}`) ?? NAV[0])[2];
+  document.title = `${page} · ${APP}`;
+  if (a === 'p' && !project) return; // its name is on the way
+  if (spokenFor !== null && spokenFor !== location.hash) spoken.textContent = page; // not for the first one, nor for a new name
+  spokenFor = location.hash;
+}
+
 function drawProjectNav() {
   if (!projectNavEl) return;
   const here = location.hash.split('?')[0] || '#/';
@@ -90,6 +104,7 @@ function drawProjectNav() {
   const open = projectNavEl.querySelector('.active');
   if (open && projectNavEl.scrollWidth > projectNavEl.clientWidth && open !== shownTab) projectNavEl.scrollLeft = open.offsetLeft - projectNavEl.offsetLeft - Math.min(40, (projectNavEl.clientWidth - open.offsetWidth) / 2);
   shownTab = open;
+  nameWindow();
 }
 
 function shell() {
@@ -120,7 +135,7 @@ function shell() {
           h('span.chip', { class: st.secure ? 'ok' : '', 'data-tip': `${st.secure ? 'The connection to the hub is encrypted.' : 'The hub can only be reached from this computer. The connection is not encrypted.'} Signed in as ${st.username} on ${st.device.name}.` }, icon('lock', 13), h('span.lbl', st.secure ? 'Encrypted (HTTPS)' : 'This computer only (HTTP)')),
           h('span.muted.lbl', `${st.username} · ${st.device.name}`)),
         h('div.row', menuButton(), h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Sign out', 'data-tip': 'Sign out on this device.', on: { click: signOut } }, icon('out', 15), h('span.lbl', 'Sign out'))))),
-    mainEl);
+    mainEl, spoken);
 }
 
 function leave() {
@@ -171,7 +186,8 @@ async function openOffline(mine, e) {
   const copy = e.code === 'offline' && location.pathname === '/' ? await savedCopy() : null;
   const { offlineView } = copy ? await later.offline() : {};
   if (mine !== run) return;
-  if (!copy) return clear(root).append(h('div.boot-error', errorState(e, () => start())));
+  document.title = `Not connected · ${APP}`;
+  if (!copy) return clear(root).append(h('main.boot-error', errorState(e, () => start())));
   away = offlineView(root, copy, async (byHand) => {
     try {
       await api.get('/api/state', { background: !byHand });
@@ -191,6 +207,8 @@ export async function start(background = false) {
   leave();
   away?.destroy();
   away = null;
+  document.title = APP;
+  spokenFor = null;
   let st;
   try {
     st = await api.get('/api/state', { background });
@@ -211,18 +229,22 @@ export async function start(background = false) {
   try {
     if (!st.authenticated) {
       const { gateView } = await later.auth();
-      if (mine === run) clear(root).append(gateView(st, () => start()));
+      if (mine !== run) return;
+      document.title = `Sign in · ${APP}`;
+      clear(root).append(gateView(st, () => start()));
       return;
     }
     // Claude or ChatGPT sends the owner here to approve access.
     if (location.pathname === '/oauth/authorize') {
       const { consentView } = await later.ai();
       const view = await consentView();
-      if (mine === run) clear(root).append(view);
+      if (mine !== run) return;
+      document.title = `Approve access · ${APP}`;
+      clear(root).append(view);
       return;
     }
   } catch (e) {
-    if (mine === run) clear(root).append(h('div.boot-error', errorState(e, () => start())));
+    if (mine === run) clear(root).append(h('main.boot-error', errorState(e, () => start())));
     return;
   }
   clear(root).append(shell());

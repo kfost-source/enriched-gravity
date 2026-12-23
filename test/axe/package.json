@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "Development only: axe-core, the open source accessibility checker (MPL-2.0) that `npm run check:ui -- --axe FILE` can use. The app does not contain it.",
+  "dependencies": {
+    "axe-core": "4.14.1"
+  }
+}

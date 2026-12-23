@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Browser checks of using the app without a mouse, with large text, with little motion or with a
+// screen reader. Part of `npm run check:ui`, and every screen in its list is checked by itself.
+// With `--axe FILE` the open source checker axe-core (MPL-2.0, not part of the app) also looks at them.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { Firefox } from './firefox.js';
+
+const TAB = '\uE004', SHIFT = '\uE008';
+
+/* Runs in the page: what the keyboard reaches, and what a person sees of it. */
+const LOOK = `(() => {
+  const name = (e) => (e.getAttribute('aria-label') || e.innerText || e.getAttribute('name') || e.type || '').trim().replace(/\\s+/g, ' ').slice(0, 40);
+  const say = (e) => e.tagName.toLowerCase() + (e.getAttribute('class') ? '.' + e.getAttribute('class').trim().split(/\\s+/).join('.') : '') + ' "' + name(e) + '"';
+  const seen = (e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && e.getClientRects().length > 0;
+  const FOCUS = 'a[href], button, input, select, textarea, summary, [tabindex]';
+  // How the element itself shows the focus. A ring nobody can see does not count.
+  const ringOf = (e) => { const c = getComputedStyle(e); return (c.outlineStyle === 'none' || !parseFloat(c.outlineWidth) || /, 0\\)$|transparent/.test(c.outlineColor) ? '' : 'ring') + c.boxShadow + c.borderColor; };
+  const drawn = (e) => [...e.querySelectorAll('*')].map((x) => { const c = getComputedStyle(x); return c.stroke + c.fill + c.strokeWidth; }).join();
+  const been = new Set(), first = document.createElement('button'), last = document.createElement('button'); // so that Tab does not leave for the address bar
+  first.textContent = last.textContent = 'end of the walk';
+  first.style.setProperty('position', 'absolute'); last.style.setProperty('position', 'absolute');
+  window.__keys = {
+    say,
+    start: () => { document.body.prepend(first); document.body.append(last); first.focus({ preventScroll: true }); scrollTo(0, 0); been.clear(); return 1; },
+    now: () => {
+      const e = document.activeElement;
+      if (!e || e === document.body || e === first || e === last) return null;
+      const again = been.has(e);
+      been.add(e);
+      // Something has to change with the focus: the element, or what is in it, as in the drawing of a machine.
+      const chosen = ringOf(e) + drawn(e);
+      e.blur();
+      const ring = ringOf(e) + drawn(e) !== chosen;
+      e.focus({ focusVisible: true, preventScroll: true });
+      const b = e.getBoundingClientRect(), left = Math.max(0, b.left), top = Math.max(0, b.top); // the part of it inside the window
+      const at = (x, y) => document.elementFromPoint(left + (Math.min(innerWidth, b.right) - left) * x, top + (Math.min(innerHeight, b.bottom) - top) * y);
+      const free = [[0.5, 0.5], [0.1, 0.5], [0.9, 0.5], [0.5, 0.15], [0.5, 0.85]].some(([x, y]) => { const t = at(x, y); return t && (e.contains(t) || t.contains(e) || t.closest('label')?.contains(e)); });
+      const over = at(0.5, 0.5);
+      return { again, wrong: [...(ring ? [] : ['no visible focus: ' + say(e)]), ...(seen(e) ? [] : ['invisible: ' + say(e)]), ...(free ? [] : [(over ? 'covered by ' + say(over) : 'out of sight') + ': ' + say(e)])] };
+    },
+    rest: () => {
+      const all = [...document.querySelectorAll('body *')].filter((e) => seen(e) && !e.closest('[inert]'));
+      return [...all.filter((e) => e.matches(FOCUS) && !e.disabled && e.tabIndex >= 0 && e.type !== 'radio' && e !== first && e !== last && !been.has(e)).map((e) => 'not reached: ' + say(e)),
+        // Looks as if it can be pressed, but neither it nor anything around it takes the keyboard.
+        ...all.filter((e) => getComputedStyle(e).cursor === 'pointer' && getComputedStyle(e.parentElement).cursor !== 'pointer' && !e.closest(FOCUS + ', label') && !e.querySelector(FOCUS)).map((e) => 'only with a mouse: ' + say(e))];
+    },
+  };
+  return 1; })()`;
+
+/* What axe-core finds and the app keeps for now, because a cure changes how it looks. */
+const KEPT = [
+  /^link-in-text-block /, // links in a sentence are told apart by color alone
+  // A little under 4.5: unused zones, "in range" and "filling now" on a machine, and the link to Going online.
+  /^color-contrast .*(\.spare\.zone\S* .*\.chip|\.ok\.chip|a\[href\$="#\/online"\]) \S+ on \S+ = 4\.[34]\d?$/,
+  // The visible text of a part in the drawing is its tag and its reading, with the name in between.
+  /^label-content-name-mismatch .*g\[data-tag=/,
+];
+
+const tidy = (wrong) => { if (wrong.length) assert.fail([...new Set(wrong)].join('\n')); };
+
+export async function accessChecks({ fx, hub, screens, check, axe }) {
+  const source = axe ? fs.readFileSync(axe, 'utf8') : null;
+  /** A window with the app in it. Without `screen` it is the sign-in page. */
+  const start = async ({ browser = fx, theme = 'dark', menu = 'full', width = 1280, height = 800 }, screen) => {
+    const page = await browser.page({ width, height, cookies: screen ? hub.cookies : {}, preload: `() => { try { localStorage.setItem('eg-theme', '${theme}'); localStorage.setItem('eg-menu', '${menu}'); } catch {} }` });
+    await page.goto(`${hub.origin}/${screen?.[1] ?? ''}`);
+    await page.until(screen ? `document.querySelector('.side')` : `document.querySelector('.gate-panel input')`);
+    await page.eval(LOOK);
+    if (screen) await ready(page, screen);
+    return page;
+  };
+  const ready = (page, [name, , selector]) => page.until(`document.querySelector(${JSON.stringify(selector)}) && !document.querySelector('.skeleton')`, `${name} to load`);
+  const tab = (page, back) => fx.send('input.performActions', { context: page.context, actions: [{ type: 'key', id: 'k', actions: [...(back ? [{ type: 'keyDown', value: SHIFT }] : []), { type: 'keyDown', value: TAB }, { type: 'keyUp', value: TAB }, ...(back ? [{ type: 'keyUp', value: SHIFT }] : [])] }] });
+
+  /** Go through everything with Tab, and back up again with Shift + Tab. */
+  async function walk(page) {
+    await fx.send('browsingContext.activate', { context: page.context }); // focus is drawn only in the active window
+    assert.ok(await page.eval('document.hasFocus()'), 'another window is active');
+    await page.eval('__keys.start()');
+    const wrong = [];
+    let steps = 0;
+    for (let i = 0; i < 300; i++) {
+      await tab(page);
+      const now = await page.eval('__keys.now()');
+      if (now?.again || (!now && steps)) break; // around once, or past the last one
+      if (!now) continue;
+      steps++;
+      wrong.push(...now.wrong);
+    }
+    wrong.push(...await page.eval('__keys.rest()'));
+    for (let i = 0; i < steps; i++) {
+      await tab(page, true);
+      wrong.push(...((await page.eval('__keys.now()'))?.wrong ?? []).map((x) => `on the way back, ${x}`));
+    }
+    assert.ok(steps, 'nothing can be reached');
+    tidy(wrong);
+  }
+  // One after the other, because only one window is active at a time.
+  const keyboard = (name, options, screen, more) => check(`keyboard, ${name}`, async () => {
+    const page = await start(options, screen);
+    await more?.(page);
+    await walk(page);
+    await page.close();
+  });
+  const phone = { width: 390, height: 844 };
+  for (const [size, options] of [['desktop', {}], ['phone', phone]]) {
+    for (const screen of screens) await keyboard(`${size}: ${screen[0]}`, options, screen);
+    await keyboard(`${size}: sign-in`, options);
+  }
+  const dashboard = screens.find(([name]) => name === 'dashboard');
+  await keyboard('icons only', { menu: 'icons' }, dashboard);
+  await keyboard('tabs on top', { menu: 'tabs' }, dashboard);
+  await keyboard('a dialog keeps the keyboard', {}, dashboard, async (page) => {
+    await page.click('.spark-btn');
+    await page.until(`document.querySelector('.modal .chart .line')?.getAttribute('d')`);
+  });
+
+  /** The other checks use one window for all screens, as a person does. */
+  const visit = async (what, options, look) => {
+    let page = null;
+    for (const screen of [...screens, null]) {
+      await check(`${what}: ${screen?.[0] ?? 'sign-in'}`, async () => {
+        if (!screen && page) {
+          const old = page;
+          page = null;
+          await old.close();
+        }
+        if (!page) page = await start(options, screen);
+        else {
+          await page.eval(`location.hash = ${JSON.stringify(screen[1])}`);
+          await ready(page, screen);
+        }
+        await look(page, screen);
+      });
+    }
+    await page?.close().catch(() => {});
+  };
+
+  /** A window of 1280 pixels at 200 % and at 400 % shows this much. */
+  const large = (percent, options) => visit(`text at ${percent} %`, options, async (page) => tidy(await page.eval(`(() => {
+    const out = [], wide = document.documentElement.scrollWidth - innerWidth;
+    if (wide > 0) out.push('scrolls sideways by ' + wide + ' px: ' + [...document.querySelectorAll('#app *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1 && !e.parentElement.closest('.table-wrap, .mimic-wrap')).slice(0, 5).map(__keys.say).join(', '));
+    const cuts = (v) => v === 'hidden' || v === 'clip';
+    for (const e of document.querySelectorAll('body *')) { // text that reaches out of something that cuts it off
+      if (!(e instanceof HTMLElement) || !e.checkVisibility() || e.closest('.sr-only, .twin-labels') || ![...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) continue;
+      const text = document.createRange();
+      text.selectNodeContents(e);
+      const t = text.getBoundingClientRect();
+      let x = t.width > 1, y = t.height > 1;
+      for (let a = e; a && a !== document.body && (x || y); a = a.parentElement) {
+        const c = getComputedStyle(a), r = a.getBoundingClientRect();
+        if ((x && cuts(c.overflowX) && (t.right > r.right + 1 || t.left < r.left - 1)) || (y && cuts(c.overflowY) && (t.bottom > r.bottom + 2 || t.top < r.top - 2))) { out.push('cut off: ' + __keys.say(e)); break; }
+        x &&= c.overflowX === 'visible';
+        y &&= c.overflowY === 'visible';
+      }
+    }
+    return out; })()`)));
+
+  /** With "reduce motion" nothing on a page moves, and every page has a name of its own. */
+  const calm = async () => {
+    const browser = await Firefox.launch({ 'ui.prefersReducedMotion': 1 }), titles = [];
+    try {
+      await visit('little motion', { browser }, async (page, screen) => {
+        assert.ok(await page.eval(`matchMedia('(prefers-reduced-motion: reduce)').matches`));
+        tidy(await page.eval(`document.getAnimations().map((a) => 'moves: ' + __keys.say(a.effect.target))`));
+        if (screen) titles.push(await page.eval('document.title'));
+      });
+      await check('every page names the window', () => assert.equal(new Set(titles).size, screens.length, titles.join('\n')));
+    } finally {
+      await browser.close();
+    }
+  };
+
+  const checker = (size, theme, options) => visit(`axe, ${size}, ${theme}`, { ...options, theme }, async (page) => {
+    await page.eval(`window.axe || (() => { ${source}; })(); 1`);
+    const wrong = await page.eval(`axe.run(document, { resultTypes: ['violations'], runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] }).then((r) => r.violations.flatMap((v) => v.nodes.map((n) => { const c = n.any[0]?.data; return v.id + ' (' + v.impact + '): ' + n.target.join(' ') + (v.id === 'color-contrast' ? ' ' + c?.fgColor + ' on ' + c?.bgColor + ' = ' + c?.contrastRatio : ''); })))`);
+    tidy(wrong.filter((x) => !KEPT.some((k) => k.test(x))));
+  });
+
+  const runs = await Promise.allSettled([ // so that none is left behind when another one stops
+    large(200, { width: 640, height: 400 }), large(400, { width: 320, height: 256 }), calm(),
+    ...(source ? [['desktop', {}], ['phone', phone]].flatMap(([size, options]) => ['dark', 'light'].map((theme) => checker(size, theme, options))) : []),
+  ]);
+  for (const r of runs) if (r.status === 'rejected') throw r.reason;
+}
