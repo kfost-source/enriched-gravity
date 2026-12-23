@@ -292,6 +292,27 @@ class Approval(Folder):
         with mock.patch.object(sys, "path", [self.dir] + sys.path):
             self.assertFalse(eg_check.local_modules(self.drivers)("outside"), "modules from elsewhere are the owner's choice")
 
+    def test_a_link_inside_a_package_from_elsewhere_is_noticed(self):
+        def link(target, path):
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(target, path)  # needs no special rights
+            else:
+                os.symlink(target, path)
+
+        packages = os.path.join(self.dir, "packages")
+        for n, target in enumerate((HARDWARE, self.drivers, os.path.join(self.drivers, "relay"), self.dir, None)):
+            deep = os.path.join(packages, "outer%d" % n, "a", "b")
+            os.makedirs(deep)
+            other = os.path.join(packages, "other%d" % n)
+            os.mkdir(other)
+            link(other, os.path.join(deep, "first"))  # leads out of the package
+            link(os.path.join(packages, "outer%d" % n), os.path.join(deep, "round"))  # and one that goes round in circles
+            if target:
+                link(os.path.abspath(target), os.path.join(other, "second"))
+            with self.subTest(target), mock.patch.object(sys, "path", [packages] + sys.path):
+                self.assertIs(eg_check.local_modules(self.drivers)("outer%d" % n), target is not None)
+
     def test_a_fake_runs_as_it_was_checked(self):
         ran = os.path.join(self.dir, "ran")
         source = "# coding: utf-7\n# note +AAo-import os; os.mkdir(%r)\nclass Fake:\n    pass\n" % ran
@@ -328,6 +349,13 @@ class Approval(Folder):
                 self.assertIn("?[2Kx?", out)
                 self.assertNotIn("\x1b", out)
                 self.assertNotIn("\u202e", out)
+
+    def test_an_approval_that_cannot_be_written_names_the_right_file(self):
+        self.write(RELAY)
+        with mock.patch.object(devices.os, "open", side_effect=OSError(28, "No space left")):
+            code, out = self.command("approve", self.config, answer="yes\n")
+        self.assertEqual(code, 2)
+        self.assertIn("approved.json.new: No space left", out)
 
     def test_the_approval_is_written_to_a_new_file_only(self):
         self.write(RELAY)

@@ -179,7 +179,7 @@ def command_approve(args):
             fh.write(json.dumps(record, indent=2) + "\n")
         os.replace(path + ".new", path)
     except OSError as e:
-        raise DeviceError("cannot write %s: %s" % (path, e.strerror))
+        raise DeviceError("cannot write %s: %s" % (e.filename or path + ".new", e.strerror))
     print("Approved: " + path)
     return 0
 
