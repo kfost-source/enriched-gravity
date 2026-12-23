@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Test mode: the app, already signed in as a made-up owner, on throwaway simulated data.
+// Test mode: the app, already signed in, on simulated data that is deleted when it closes.
 //
 //   npm run test-mode                  then open http://localhost:8790
 //   npm run test-mode -- --port 8791
 //
 // There is no sign-in bypass in the server, so there is nothing for a setting to switch on.
 // This separate program starts the ordinary server on an empty temporary folder, completes the
-// ordinary first-time setup itself, and relays the browser to it with that made-up owner's
-// session attached. The hub still makes every Host, Origin, CSRF and permission check.
+// ordinary first-time setup itself, and relays the browser to it with that session
+// attached. The hub still makes every Host, Origin, CSRF and permission check.
 import http from 'node:http';
 import net from 'node:net';
 import { parseArgs } from 'node:util';
+import { NDM3_DESCRIPTION, NDM3_NAME } from '../server/machines/ndm3.js';
 import { Hub } from './lib/hub.js';
 
 const stopWith = (msg) => {
@@ -54,17 +55,16 @@ function refusal(method, pathname, body) {
     if (sim !== undefined && sim !== true) return 'Test mode is simulation only: live hardware cannot be switched on.';
   }
   if (pathname === '/api/ai/brainstorm') return 'Brainstorming is off in test mode because it can cost money.';
-  if (method === 'POST' && /^\/api\/backups(\/|$)/.test(pathname)) return 'Backups are off in test mode: they need the password, and its made-up owner has none you could know.';
-  // Its one made-up sign-in could not be replaced: nobody knows the password.
+  if (method === 'POST' && /^\/api\/backups(\/|$)/.test(pathname)) return 'Backups are off in test mode: they need a password.';
+  // Its one sign-in could not be replaced: nobody knows the password.
   if (pathname === '/api/auth/logout' || (method === 'DELETE' && /^\/api\/(sessions|devices)\//.test(pathname)) || /^\/api\/devices\/[^/]+\/revoke$/.test(pathname)) return 'Test mode is always signed in. Close it with Ctrl+C in its window.';
   return null;
 }
 
-const BAR = '<p class="test-mode-bar" role="note"><b>TEST MODE</b> Made-up owner, simulated data. Everything is deleted when it closes.</p>';
-const BAR_CSS = `.test-mode-bar { position: sticky; top: 0; z-index: 70; margin: 0; height: 30px; padding: 0 12px; font-size: 12.5px; line-height: 30px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1c1300; background: #f2b84b; }
+const BAR = '<p class="test-mode-bar" role="note"><b>LOCAL SESSION</b> Simulated readings. Everything is deleted when it closes.</p>';
+const BAR_CSS = `.test-mode-bar { position: sticky; top: 0; z-index: 70; margin: 0; height: 30px; padding: 0 12px; font-size: 12.5px; line-height: 30px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); background: var(--panel-3); }
 .test-mode-bar b { letter-spacing: 0.08em; margin-right: 6px; }
-.side { top: 30px; height: calc(100vh - 30px); }
-@media (max-width: 860px) { .side { height: auto; } }
+:root { --bar: 30px; }
 `;
 
 const NO_WORKER = `self.addEventListener('install', () => self.skipWaiting());
@@ -218,16 +218,12 @@ try {
   await new Promise((resolve, reject) => front.once('error', reject).listen(port, '127.0.0.1', resolve));
   await hub.start({ EG_STEPUP_MIN: '60', EG_SESSION_IDLE_MIN: '20160' });
   await hub.claim();
-  for (const [name, tier, text] of [
-    ['Demo greenhouse', 5, 'Made-up example: a small greenhouse.'],
-    ['Demo countertop', 2, 'Made-up example: herbs on a kitchen counter.'],
-    ['Demo grow rack', 3, 'Made-up example: a rack of leafy greens.'],
-  ]) hub.fillHistory(await hub.project(name, tier, text), { minutes: 24 * 60, everySec: 60 });
+  hub.fillHistory(await hub.project(NDM3_NAME, { tier: 3, description: NDM3_DESCRIPTION, start: 'ndm-v3' }), { minutes: 24 * 60, everySec: 60 });
   ready = true;
   hub.exited.then(() => {
     if (!stopping) { console.error('[test mode] The test hub stopped unexpectedly.'); stop(1); }
   });
-  console.log(`\n[test mode] Ready: open ${origin}\n[test mode] Signed in as a made-up owner, with simulated projects. Not for real use.\n[test mode] Press Ctrl+C to close it and delete its data.\n`);
+  console.log(`\n[test mode] Ready: open ${origin}\n[test mode] Already signed in, with simulated readings. Not for real use.\n[test mode] Press Ctrl+C to close it and delete its data.\n`);
   process.send?.({ ready: true, origin, address: front.address().address, hubPort: hub.port, dataDir: hub.dataDir });
 } catch (e) {
   if (!stopping) console.error(e.code === 'EADDRINUSE' ? `\n[test mode] Port ${port} is already in use. Try: npm run test-mode -- --port ${port + 1}\n` : `\n[test mode] Could not start: ${e.message}\n`);

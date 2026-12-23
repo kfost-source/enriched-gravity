@@ -18,7 +18,7 @@ What it does, every few seconds:
 
 The node only ever makes outbound HTTPS requests. Nothing listens on your network.
 
-    python3 eg_node.py --env node.env --demo     # made-up readings, to test the link
+    python3 eg_node.py --env node.env --simulate # simulated readings, to test the link
     python3 eg_node.py --env node.env            # your real hardware
 """
 import argparse
@@ -225,7 +225,7 @@ class Demo:
                 ok_lo = lo if c.get("warnLow") is None else c["warnLow"]
                 ok_hi = hi if c.get("warnHigh") is None else c["warnHigh"]
                 self.state[key] = float(start) if start is not None else (ok_lo + ok_hi) / 2
-        log(f"[demo] simulating {len(self.channels)} channels: {', '.join(self.channels)}", "stdout")
+        log(f"[simulated] simulating {len(self.channels)} channels: {', '.join(self.channels)}", "stdout")
 
     def read(self):
         for key, c in (self.channels or {}).items():
@@ -249,7 +249,7 @@ class Demo:
         elif not (c.get("min", 0) <= value <= c.get("max", 100)):
             raise CommandRefused(f"value {value} is out of range")
         self.state[channel] = value
-        log(f"[demo] {channel} -> {value}", "stdout")
+        log(f"[simulated] {channel} -> {value}", "stdout")
 
     def fail_safe(self):
         for key, c in (self.channels or {}).items():
@@ -1424,7 +1424,7 @@ def main():
     ap = argparse.ArgumentParser(description="Enriched Gravity hardware node")
     ap.add_argument("--env", help="file with EG_URL, EG_NODE_ID, EG_NODE_KEY (chmod 600)")
     ap.add_argument("--interval", type=float, default=2.0, help="seconds between syncs (default 2)")
-    ap.add_argument("--demo", action="store_true", help="send made-up readings for the project's channels, to test the link")
+    ap.add_argument("--simulate", "--demo", dest="demo", action="store_true", help="send simulated readings for the project's channels, to test the link")
     ap.add_argument("--once", action="store_true", help="sync once and exit (for testing)")
     ap.add_argument("--limits-file", help="where to keep the hub's limits (default: NODE_ID.limits.json next to the --env file)")
     args = ap.parse_args()
@@ -1444,7 +1444,7 @@ def main():
             sys.exit(f"Missing setting {e}. Provide EG_URL, EG_NODE_ID and EG_NODE_KEY (see --env).")
         sys.exit(f"Cannot start: {why(e)}")
 
-    log(f"[node] {node.node_id} -> {node.endpoint} every {args.interval:g} s" + (" (demo data)" if demo else ""), "stdout")
+    log(f"[node] {node.node_id} -> {node.endpoint} every {args.interval:g} s" + (" (simulated readings)" if demo else ""), "stdout")
     code = Controller(node, *hardware, demo=demo, limits=limits, limits_file=limits_file).run(args.interval, args.once)
     if not LOGGER.flush():
         os._exit(code)  # nobody reads the log, and an ordinary exit would wait for that

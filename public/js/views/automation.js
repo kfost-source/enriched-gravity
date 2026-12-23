@@ -140,7 +140,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
       }
     } } }, icon('play', 15), 'Run a preview');
     clear(previewBox).append(h('section.card.mt-lg', h('h2', 'Preview'),
-      h('p.muted', 'Plays a day of these settings against the simulator, or a week if a schedule skips days. It is a rehearsal with simple made-up physics, not a forecast for your room.'),
+      h('p.muted', 'Plays a day of these settings against the simulator, or a week if a schedule skips days. It is a rehearsal with simple physics, not a forecast for your system.'),
       watched.length ? h('details', { open: whatIf, on: { toggle: (e) => (whatIf = e.currentTarget.open) } }, h('summary', 'What if…'), h('div.form-grid.mt',
         watched.filter((c) => c.type !== 'boolean').map((c) => field(`${c.label} starts at${c.unit ? ` (${c.unit})` : ''}`, h('input.input', { type: 'number', step: 'any', min: c.min, max: c.max, value: set[c.key] ?? '', placeholder: 'As it is now', on: { input: (e) => (set[c.key] = e.target.value) } }))),
         field('A sensor stops working half way', select([['', 'None'], ...watched.map((c) => [c.key, c.label])], silent, (v) => (silent = v))))) : null,

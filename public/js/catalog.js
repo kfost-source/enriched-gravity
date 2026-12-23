@@ -3,6 +3,8 @@
 import { h, clear, field, select } from './dom.js';
 
 export const TAGLINE = 'A self-hosted hub for your own automated systems.';
+/** The project that comes with the app. Its design is made by the hub (server/machines). */
+export const MACHINE = { name: 'Nutrient Dosing Machine', description: 'Mixes, checks and delivers batches for up to eight zones by itself.' };
 
 // Cost ranges are rough, hardware-only guides in USD so the owner can calibrate
 // ambition. They are deliberately wide: the budget field is what the AI agent designs to.
@@ -30,7 +32,7 @@ export const TIERS = [
 export const METERS = ['Complexity', 'Energy autonomy', 'Automation depth', 'Skills needed'];
 
 export const OPTIONS = {
-  environment: ['Where it lives', [['indoor', 'Indoors'], ['greenhouse', 'Greenhouse'], ['outdoor', 'Outdoors'], ['mixed', 'Indoor + outdoor']]],
+  environment: ['Where it lives', [['indoor', 'Indoors'], ['outdoor', 'Outdoors'], ['mixed', 'Indoor + outdoor'], ['greenhouse', 'Greenhouse']]],
   growMethod: ['Growing method', [['soil', 'Soil or pots'], ['nft', 'NFT channels'], ['dwc', 'Deep water culture'], ['ebb_flow', 'Ebb and flow'], ['drip', 'Drip'], ['aeroponic', 'Aeroponic'], ['kratky', 'Kratky (passive)'], ['wicking', 'Wicking bed'], ['aquaponic', 'Aquaponic']]],
   power: ['Power', [['grid', 'Grid'], ['hybrid', 'Grid + solar'], ['solar_battery', 'Solar + battery (off-grid)'], ['battery_only', 'Battery only']]],
   water: ['Water source', [['mains', 'Mains'], ['rainwater', 'Rainwater'], ['well', 'Well'], ['hauled', 'Hauled / tank']]],

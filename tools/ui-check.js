@@ -5,26 +5,37 @@
 //
 //   npm run check:ui                      checks only
 //   npm run check:ui -- --shots <folder>  also saves a picture of each screen
+//   npm run check:ui -- --failed <folder> saves a picture of the screen when a check fails
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { Hub } from './lib/hub.js';
-import { Firefox } from './lib/firefox.js';
+import { Firefox, lastUsed } from './lib/firefox.js';
 import { offlineChecks } from './lib/offline-check.js';
 import { fullChartChecks } from './lib/chart-check.js';
 
-const { values: opt } = parseArgs({ options: { shots: { type: 'string' } } });
+const { values: opt } = parseArgs({ options: { shots: { type: 'string' }, failed: { type: 'string' } } });
 if (opt.shots) fs.mkdirSync(opt.shots, { recursive: true });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
+const says = (e) => String(e?.message ?? e);
+/** Waits only so long, because a browser that hangs would not answer this either. */
+const picture = (name, context) => opt.failed && fx && Promise.race([fx.pictures(opt.failed, name, context), wait(10_000).then(() => { throw new Error('no answer'); })])
+  .catch((e) => console.log(`      No picture: ${e.message}`));
+const LIMIT_MS = 150_000; // the slowest check waits up to two minutes for the app to recover
 async function check(name, fn) {
+  const used = new Set();
+  let timer;
   try {
-    await fn();
+    await Promise.race([lastUsed.run(used, fn), new Promise((_, no) => { timer = setTimeout(() => no(new Error('No end after 150 seconds.')), LIMIT_MS); })]);
     console.log(`ok    ${name}`);
   } catch (e) {
     failed++;
-    console.log(`FAIL  ${name}\n      ${e.message.split('\n').slice(0, 6).join('\n      ')}`);
+    console.log(`FAIL  ${name}\n      ${says(e).split('\n').slice(0, 6).join('\n      ')}`);
+    if (used.size) await picture(name, [...used].at(-1));
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -33,7 +44,8 @@ let fx;
 try {
   await hub.start();
   const gateOrigin = hub.origin;
-  [fx] = await Promise.all([Firefox.launch()]);
+  fx = await Firefox.launch();
+  console.log(fx.version);
 
   // Signed out first: the setup screen.
   for (const [size, width, height] of [['desktop', 1280, 800], ['phone', 390, 844]]) {
@@ -48,23 +60,23 @@ try {
   }
 
   await hub.claim();
-  const rack = await hub.project('Demo grow rack', 3, 'Made-up example: a rack of leafy greens.');
-  await hub.project('Demo greenhouse', 5, 'Made-up example: a small greenhouse.');
+  const rack = await hub.project('Pump station', { description: 'Two basins, a pump and its sensors.' });
+  const machine = await hub.project('Nutrient Dosing Machine', { start: 'ndm-v3' });
   hub.fillHistory(rack, { minutes: 24 * 60, everySec: 60 });
   const P = `#/p/${rack.id}`;
   const SCREENS = [
     ['overview', '#/', '.pcard:not(.add)'], ['twin', P, '.twin-label.placed'], ['dashboard', `${P}/dashboard`, '.widget:not(.stale) .sparkline .line[d]'],
     ['history', `${P}/history`, '.chart .line[d]'],
-    ['automation', `${P}/automation`, 'main section.card h2 + .chip'],
-    ['guide', `${P}/guide`, '.step'], ['plants', `${P}/plants`, '.btn.primary'], ['hardware', `${P}/hardware`, '.split'], ['project-ai', `${P}/ai`, 'textarea'], ['settings', `${P}/settings`, '.form-grid'],
-    ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['online', '#/online', '.split'], ['security', '#/security', '.table'],
+    ['automation', `${P}/automation`, 'main section.card h2 + .chip'], ['guide', `${P}/guide`, '.step'], ['plants', `${P}/plants`, '.btn.primary'], ['hardware', `${P}/hardware`, '.split'], ['project-ai', `${P}/ai`, 'textarea'], ['settings', `${P}/settings`, '.form-grid'],
+    ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['online', '#/online', '.split'], ['security', '#/security', '.table'], ['app-settings', '#/settings', '.appearance'],
+    ['machine', `#/p/${machine.id}/dashboard`, 'svg.mimic'], ['machine-twin', `#/p/${machine.id}`, '.twin-label.placed'],
   ];
 
   // Live hardware, played by a pretend controller that reports only when told to.
-  const live = await hub.project('Demo live rack', 3, 'Made-up example on live hardware.');
+  const live = await hub.project('Workshop air', { description: 'On live hardware.' });
   const report = await hub.controller(live);
   const L = `#/p/${live.id}`;
-  const written = await hub.project('Demo written rack', 3, 'Made-up example for trying the forms.');
+  const written = await hub.project('Water tank', { description: 'For trying the forms.' });
   await hub.call('PATCH', `/api/projects/${written.id}`, { sim: false });
   const sensor = live.channelDefs.find((c) => c.kind === 'sensor' && c.type === 'number'), pump = live.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean');
   const near = (f) => Math.round(sensor.min + (sensor.max - sensor.min) * f);
@@ -170,6 +182,7 @@ try {
       assert.equal(await page.eval(`document.querySelector('textarea').value`), 'saved words');
     });
     await check('a refused data source change is not shown as done', async () => {
+      await page.click('.tabs .more');
       await page.click('.tabs a[data-tab="hardware"]');
       await page.until(`document.querySelector('main .seg')`);
       await page.eval(`(() => { window.__fetch = fetch; window.fetch = (u, o) => (o?.method === 'PATCH' ? Promise.reject(new TypeError('blocked')) : __fetch(u, o)); return 1; })()`);
@@ -187,7 +200,7 @@ try {
       const now = Date.now(); api.get = async (p) => { const m = Number(/minutes=(\\d+)/.exec(p)[1]); return { points: (${points})(now).filter((q) => q[0] > now - m * 60000) }; };
       document.querySelector('#t')?.remove(); const box = document.createElement('div'); box.id = 't'; box.style.width = '600px'; document.body.prepend(box);
       const c = createChart('p', { key: 'k', label: 'K', unit: 'pH', type: 'number', min: 0, max: 14, precision: 1 }); box.append(c.el);
-      const settle = () => new Promise((r) => setTimeout(r, 250)); await settle(); ${more}
+      const settle = async () => { for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 250)); if (!box.querySelector('.skel:not(.hidden)')) return; } }; await settle(); ${more}
       const out = { line: box.querySelector('.line').getAttribute('d') || '', text: box.innerText, icon: box.querySelector('.blank svg')?.getBoundingClientRect().width || 0 }; c.destroy(); box.remove(); return out; })()`);
     await check('charts cope with one reading, slow readings and none', async () => {
       const one = await draw('(n) => [[n - 60000, 6]]');
@@ -237,8 +250,79 @@ try {
     assert.equal(await page.eval(`__line.isConnected && __line.getAttribute('d') !== __d`), true, 'the line did not move');
     assert.equal(await page.eval('__n'), 0, 'elements were added while only values changed');
   });
+  await check('the menu can be open, icons only or tabs on top, and is remembered', async () => {
+    const shape = () => page.eval(`(() => { const r = document.querySelector('.side').getBoundingClientRect(); return [Math.round(r.width), r.height < 60, document.documentElement.scrollWidth <= innerWidth]; })()`);
+    const choose = async (mode) => { await page.click('.side-foot .drop > button'); await page.click(`.side-foot [data-menu-mode="${mode}"]`); await wait(80); };
+    await choose('icons');
+    assert.deepEqual(await shape(), [68, false, true]);
+    await choose('tabs');
+    assert.deepEqual((await shape()).slice(1), [true, true]);
+    const tabs = await page.eval(`(() => { const middle = (el) => { const r = document.createRange(); r.selectNodeContents(el); const b = r.getBoundingClientRect(); return b.top + b.height / 2; };
+      const shown = [...document.querySelector('.brand').children].find((x) => x.getBoundingClientRect().width > 2);
+      return [...document.querySelectorAll('.side .nav a')].map((a) => [Math.round(a.getBoundingClientRect().width), Math.abs(middle(a.querySelector('.lbl, .name')) - middle(shown)) <= 1]); })()`);
+    assert.ok(tabs.length > 5 && tabs.every(([w, level]) => w === tabs[0][0] && level), `tabs of unequal width, or not level with the logo: ${JSON.stringify(tabs)}`);
+    await page.reload();
+    await page.until(`document.querySelector('${LINE}')`);
+    assert.deepEqual((await shape()).slice(1), [true, true], 'forgotten after a reload');
+    await choose('full');
+    assert.deepEqual(await shape(), [256, false, true]);
+  });
+  await check('everything to press in the menus says what it is for', async () => {
+    const silent = await page.eval(`[...document.querySelectorAll('.side a, .side button, .tabbar a, .tabbar button, .page-head a, .page-head button')].filter((b) => !b.dataset.tip && !b.closest('.side .drop-list')).map((b) => b.outerHTML.slice(0, 90))`);
+    assert.deepEqual(silent, []);
+    await page.eval('(scrollTo(0, 0), 1)');
+    await wait(100);
+    const at = await page.eval(`(() => { const r = document.querySelector('.tabs .more').getBoundingClientRect(); return [Math.round(r.x + 10), Math.round(r.y + 10)]; })()`);
+    await page.hover(5, 5);
+    await page.hover(...at);
+    await page.until(`document.querySelector('.tip-box:not(.hidden)')?.innerText.includes('History')`, 'the popup');
+    await page.hover(5, 5);
+    await page.until(`document.querySelector('.tip-box.hidden')`);
+    await page.eval(`(document.querySelector('.tabs a').focus(), 1)`);
+    await page.key('\uE004');
+    await page.until(`document.querySelector('.tip-box:not(.hidden)') && document.activeElement.getAttribute('aria-describedby') === 'tip-box'`, 'the popup with the keyboard');
+    await page.hover(5, 5);
+  });
+  await check('a long press on the emergency stop with a finger stops', async () => {
+    const sent = await page.eval(`(async () => { const real = window.fetch, sent = []; window.fetch = async (u, o) => (String(u).endsWith('/stop') ? (sent.push(1), new Response('{"stop":false}')) : real(u, o));
+      const b = document.querySelector('.estop button'), at = { bubbles: true, cancelable: true, pointerType: 'touch' };
+      const r = b.getBoundingClientRect(); Object.assign(at, { clientX: r.x + 5, clientY: r.y + 5 });
+      b.dispatchEvent(new PointerEvent('pointerdown', at)); await new Promise((r) => setTimeout(r, 800)); b.dispatchEvent(new PointerEvent('pointerup', at)); // and no click, as on some phones
+      await new Promise((r) => setTimeout(r, 200)); window.fetch = real; return sent.length; })()`);
+    assert.equal(sent, 1);
+  });
+  await check('the emergency stop stays in sight at the end of a page', async () => {
+    const seen = `(() => { const r = document.querySelector('.estop button').getBoundingClientRect(); return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.estop'); })()`;
+    await page.eval('(scrollTo(0, document.body.scrollHeight), 1)');
+    await wait(200);
+    assert.ok((await page.eval('scrollY')) > 100, 'the page is too short for this check');
+    assert.ok(await page.eval(seen), 'out of sight, or covered');
+    await page.eval('(scrollTo(0, 0), 1)');
+    await wait(200);
+    assert.ok(await page.eval(`${seen} && !document.querySelector('.estop.away')`), 'not back in its place');
+  });
+  await check('the logo tells what its name stands for, until the next press', async () => {
+    const says = `document.querySelector('.tip-box:not(.hidden)')?.innerText.startsWith('Gravity pulls disconnected objects into orbit')`;
+    await page.click('.brand');
+    await page.until(says);
+    await page.hover(700, 500);
+    await wait(200);
+    assert.ok(await page.eval(says), 'it closed by itself');
+    await page.click('.brand');
+    await page.until(`document.querySelector('.tip-box.hidden')`);
+  });
+  await check('"More" opens and closes with the keyboard', async () => {
+    await page.eval(`(document.querySelector('.tabs .more').focus(), 1)`);
+    await page.key('\uE015');
+    assert.equal(await page.eval(`document.activeElement.dataset.tab`), 'history');
+    for (let i = 0; i < 5; i++) await page.key('\uE015');
+    assert.equal(await page.eval(`document.activeElement.dataset.tab`), 'settings', 'the last one is out of reach');
+    await page.key('\uE00C');
+    assert.deepEqual(await page.eval(`[document.activeElement.className.includes('more'), document.querySelector('.tabs .drop-list').classList.contains('hidden')]`), [true, true]);
+  });
   await check('switching tabs keeps one live connection', async () => {
     for (const t of ['guide', 'twin', 'dashboard']) {
+      if (t === 'guide') await page.click('.tabs .more');
       await page.click(`.tabs a[data-tab="${t}"]`);
       await page.until(`document.querySelector('.tabs a.active').dataset.tab === '${t}'`);
     }
@@ -294,9 +378,13 @@ try {
     await page.until(`document.querySelector('.linkbar:not(.hidden)')`);
     await hub.start();
     await page.until(`document.querySelector('.linkbar.hidden') && document.querySelector('${LINE}')`, 'recovery', 20_000);
-    await page.until(`document.querySelector('.page-head .chip.ok')`);
+    await page.until(`document.querySelector('.marks .mark.ok')`);
   });
   await page.close();
+} catch (e) {
+  console.log(`FAIL  stopped early\n      ${says(e)}`);
+  await picture('stopped');
+  throw e;
 } finally {
   await fx?.close();
   await hub.destroy();

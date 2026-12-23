@@ -205,7 +205,7 @@ test('the Claude Desktop bridge passes messages through and reports a refused to
   assert.equal(good.replies[1].error.code, -32700);
   const refused = await bridge({ EG_URL: hub.origin, EG_TOKEN: 'eg_' + 'x'.repeat(43) }, [ping(1)]);
   assert.match(refused.replies[0].error.message, /rejected the access token/);
-  const plain = await bridge({ EG_URL: 'http://farm.example.org', EG_TOKEN: token }, [ping(1)]);
+  const plain = await bridge({ EG_URL: 'http://hub.example.org', EG_TOKEN: token }, [ping(1)]);
   assert.equal(plain.status, 1);
   assert.match(plain.err, /https/, 'the token is never sent over plain HTTP');
 });

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { Hub, ROOT } from './hub.js';
+import { Hub, OWNER, ROOT } from './hub.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const KEPT = `new Promise((res) => { const r = indexedDB.open('eg-offline', 1); r.onupgradeneeded = () => r.result.createObjectStore('kept'); r.onsuccess = () => { const g = r.result.transaction('kept').objectStore('kept').get('last'); g.onsuccess = () => { r.result.close(); res(JSON.stringify(g.result ?? null)); }; }; })`;
@@ -19,8 +19,8 @@ export async function offlineChecks(fx, check, shots) {
   try {
     await hub.start();
     await hub.claim();
-    await hub.project('Demo sim rack', 3, 'SECRET-DESCRIPTION');
-    const live = await hub.project('Demo live rack', 3, 'SECRET-DESCRIPTION');
+    await hub.project('Pump station', { description: 'SECRET-DESCRIPTION' });
+    const live = await hub.project('Workshop air', { description: 'SECRET-DESCRIPTION' });
     await hub.call('PATCH', `/api/projects/${live.id}`, { brief: 'SECRET-BRIEF' });
     const report = await hub.controller(live);
     const sensor = live.channelDefs.find((c) => c.kind === 'sensor' && c.type === 'number'), pump = live.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean');
@@ -44,7 +44,7 @@ export async function offlineChecks(fx, check, shots) {
       const allowed = ['channelDefs', 'id', 'name', 'nodes', 'nodesOnline', 'scene', 'sim', 'tier', 'tierName', 'values'];
       for (const p of k.projects) assert.deepEqual(Object.keys(p).sort(), allowed);
       assert.doesNotMatch(text, /SECRET-/);
-      for (const secret of [hub.csrf, 'demo-grower', ...Object.values(hub.cookies)]) assert.ok(!text.includes(secret), 'a secret was saved');
+      for (const secret of [hub.csrf, OWNER, ...Object.values(hub.cookies)]) assert.ok(!text.includes(secret), 'a secret was saved');
       assert.equal(k.projects.find((p) => p.id === live.id).values[sensor.key].v, value);
       assert.ok(k.until > k.saved && k.until - k.saved <= 8 * 3_600_000 + 5000, 'kept longer than the sign-in');
     });
@@ -74,7 +74,7 @@ export async function offlineChecks(fx, check, shots) {
     });
 
     await page.eval(`location.hash = '${D}'`);
-    await page.until(`document.querySelector('${SWITCH}') && !document.querySelector('${SWITCH}').disabled && document.querySelector('.chip.ok .dot.pulse')`);
+    await page.until(`document.querySelector('${SWITCH}') && !document.querySelector('${SWITCH}').disabled && document.querySelector('.mark.ok .dot.pulse')`);
     await hub.stop();
     await check('offline: controls are off as soon as the connection is lost', async () => {
       await page.until(`document.querySelector('${SWITCH}').disabled`, 'the switch to be disabled', 10_000);
@@ -227,14 +227,14 @@ async function silentLink(fx, check) {
   try {
     await hub.start();
     await hub.claim();
-    const p = await hub.project('Demo live rack', 3), report = await hub.controller(p);
+    const p = await hub.project('Workshop air'), report = await hub.controller(p);
     const pump = p.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean'), sensor = p.channelDefs.find((c) => c.key === 'ph');
     await report({ ph: 6, [pump.key]: 0 });
     const page = await fx.page({ cookies: hub.cookies }), SWITCH = `.widget[data-key="${pump.key}"] .switch`;
     const ready = `document.querySelector('${SWITCH}') && !document.querySelector('${SWITCH}').disabled`;
     const lastUse = async () => (await (await fetch(`${hub.origin}/api/state`, { headers: { Cookie: hub.cookieHeader, 'X-EG-Background': '1' } }).catch(() => null))?.json())?.lastUse;
     await page.goto(`${hub.origin}/#/p/${p.id}/dashboard`);
-    await page.until(`${ready} && document.querySelector('.chip.ok .dot.pulse')`);
+    await page.until(`${ready} && document.querySelector('.mark.ok .dot.pulse')`);
     for (let i = 0; i < 200 && !JSON.parse(await page.eval(KEPT)); i++) await wait(50);
     const save = (more) => page.eval(`import('/js/offline.js').then(async (m) => { m.noteReadings('${p.id}', ${more}); await m.save(); })`).then(() => page.eval(KEPT)).then((x) => JSON.parse(x).projects[0].values.ph.v);
     await check('offline: the copy takes the newest reading, and never a simulated one for real hardware', async () => {
@@ -312,6 +312,7 @@ async function silentLink(fx, check) {
       await set(level(0.4));
       await wait(100);
       await set(level(0.6));
+      await page.click('.tabs .more');
       await page.click('.tabs a[data-tab="guide"]');
       cut('cut');
       await page.until(`document.querySelector('.linkbar:not(.hidden)')`, 'the notice');
