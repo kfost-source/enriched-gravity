@@ -48,7 +48,7 @@ your devices nor the watchdog, so there is time to copy. Copy `approved.json` ba
   The hub applies them while it runs and is connected. The board itself knows only the `limits` in `devices.json`,
   so write everything there that must hold without the hub.
 - **It does not remember the hub's emergency stop.** If the hub cannot be reached, the board puts every output in its safe
-  state after three failed tries, but it does not know that you pressed stop. In an emergency, cut the power.
+  state after five failed tries, but it does not know that you pressed stop. In an emergency, cut the power.
 - **One thread and a watchdog.** If anything hangs for more than 8 seconds, the watchdog restarts the board, and starting puts
   every output in its safe state. The watchdog cannot be stopped, so the board also restarts 8 seconds after you
   press Ctrl+C. During a restart, pins float for a moment: fit a resistor that keeps the load off.
