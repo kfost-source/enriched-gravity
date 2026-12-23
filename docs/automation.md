@@ -93,7 +93,9 @@ interlock that depends on it blocks.
   limit instead of hiding from it. It also counts for the first 30 seconds after a command to run, and for as
   long as that command stands without a fresh report.
 - A number output that **reports** a value within 1 % of its range from the safe value counts as being there, because hardware rarely
-  reports a dial back exactly. A **command** has to be exactly the safe value.
+  reports a dial back exactly. If it confirmed "off" and then settles a little higher, such as a valve
+  at 2 %, that counts as being there too, up to 5 % of its range and no more than 1 % above where it settled. This does not hold during an
+  emergency stop. A **command** has to be exactly the safe value.
 - The break and `minOffSec` begin when the output has really stopped.
 - Commands from people and agents count from the moment they are given, so pulses shorter than a second add up as well.
 - `maxOnSec`, `restSec`, `minOnSec`, `minOffSec` and the age of readings use a clock that nobody can set.
