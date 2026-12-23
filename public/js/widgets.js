@@ -49,8 +49,9 @@ export function createWidget(ch, to, onOpen, saved = false) {
   const valueEl = h('span', '–'), unit = h('small', ch.type === 'boolean' ? '' : ch.unit);
   const state = h('div.state'), why = h('p.small.muted.why.hidden');
   const dot = h('span.dot', { role: 'img', 'aria-label': 'No reading yet', style: { color: 'var(--faint)' } });
-  const card = h('div.card.flat.widget.stale', { class: ch.labels ? 'words' : '', 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label),
-    to.edit ? h('div.row', h('button.btn.sm.ghost', { type: 'button', 'data-edit': ch.key, 'aria-label': `Change ${ch.label}`, 'data-tip': 'Change or remove', on: { click: () => to.edit(ch) } }, icon('cog', 14)), dot) : dot));
+  const card = h('div.card.flat.widget.stale', { class: ch.labels ? 'words' : '', 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label), dot));
+  // Beside the small text at the bottom, so that the name keeps the whole width.
+  const foot = to.edit ? h('div.row.between', state, h('button.btn.sm.ghost', { type: 'button', 'data-edit': ch.key, 'aria-label': `Change ${ch.label}`, 'data-tip': 'Change or remove', on: { click: () => to.edit(ch) } }, icon('cog', 14))) : state;
   let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, off = null, target = null, pendingUntil = 0;
   let refused = false; // the text says what became of the last press, and stays until the next one
 
@@ -62,7 +63,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
       level = h('i');
       card.append(h('div.body', h('div.levelbar', level), h('div.val', valueEl, unit)));
     } else card.append(h('div.val', valueEl, unit));
-    card.append(state);
+    card.append(foot);
     if (ch.type === 'number' && !ch.labels && onOpen) {
       spark = sparkline(ch, () => onOpen(ch));
       card.append(spark.el);
@@ -121,7 +122,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
       card.append(h('div.val', valueEl, unit), range, h('div.row.between.wrap', off, h('div.row', target, apply)));
       nameOff();
     }
-    card.append(state, why);
+    card.append(foot, why);
   }
 
   function offNow() { return to.off?.() ?? safeValue(ch); }
