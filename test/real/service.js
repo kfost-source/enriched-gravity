@@ -60,7 +60,7 @@ async function healthy(wanted = true, seconds = 30) {
   assert.fail(`the hub is ${wanted ? 'not' : 'still'} running`);
 }
 const inDatabase = (fn) => {
-  const db = new DatabaseSync(path.join(layout.data, 'enriched-gravity.db'));
+  const db = new DatabaseSync(path.join(layout.data, 'enriched-gravity.db'), { timeout: 10_000 }); // the hub may be writing
   try {
     return fn(db);
   } finally {
