@@ -203,12 +203,19 @@ async function silentLink(fx, check) {
   const front = net.createServer(), pairs = new Set();
   await new Promise((r) => front.listen(0, '127.0.0.1', r));
   const hub = await Hub.create({ origin: `http://localhost:${front.address().port}` });
-  let silent = false;
+  let silent = false, streams = 'work'; // or 'cut' (ended at once) or 'hang' (never answered); other requests go through
   front.on('connection', (a) => {
     const b = net.connect(hub.port, '127.0.0.1'), pair = [a, b];
     pairs.add(pair);
     if (silent) pair.forEach((s) => s.pause());
-    a.on('data', (d) => b.write(d));
+    a.on('data', (d) => {
+      if (/^GET \S+\/stream /.test(d.toString('latin1'))) {
+        pair.live = true;
+        if (streams === 'cut') return a.destroy();
+        if (streams === 'hang') return;
+      }
+      b.write(d);
+    });
     b.on('data', (d) => a.write(d));
     if (silent) pair.forEach((s) => s.pause());
     for (const s of pair) s.on('error', () => {}).on('close', () => { pair.forEach((x) => x.destroy()); pairs.delete(pair); });
@@ -247,6 +254,27 @@ async function silentLink(fx, check) {
       await page.until(`document.querySelector('${SWITCH}').disabled && document.querySelector('.linkbar:not(.hidden)')`, 'the silence to be noticed', 40_000);
       hush(false);
       await page.until(`${ready} && document.querySelector('.linkbar.hidden')`, 'the page to recover', 30_000);
+    });
+    await check('offline: "off" keeps working while only the live stream is down', async () => {
+      await report({ ph: 6, [pump.key]: 1 });
+      await page.until(`document.querySelector('${SWITCH}').getAttribute('aria-checked') === 'true'`);
+      await page.eval(`(() => { window.__locked = 0; new MutationObserver(() => { if (document.querySelector('${SWITCH}').disabled) __locked++; }).observe(document.querySelector('${SWITCH}'), { attributes: true }); return 1; })()`);
+      const cut = (how) => { streams = how; for (const x of pairs) if (x.live) x[0].destroy(); };
+      cut('cut');
+      await page.until(`document.querySelector('.linkbar:not(.hidden)')`, 'the notice');
+      await wait(7000); // several tries to reconnect
+      streams = 'hang';
+      await wait(33_000); // longer than the silence that starts a new connection
+      assert.ok(await page.eval(`!!document.querySelector('.linkbar:not(.hidden)')`), 'the stream came back');
+      assert.equal(await page.eval('__locked'), 0, 'the switch was disabled');
+      await page.click(SWITCH);
+      let commands = [];
+      for (let i = 0; i < 20 && !commands.length; i++) { await wait(100); ({ commands } = await report({ ph: 6, [pump.key]: 1 })); }
+      assert.deepEqual(commands.map((c) => [c.channel, c.value]), [[pump.key, 0]]);
+      await page.eval(`(document.querySelector('.widget[data-key="${pump.key}"] .state').textContent = '', 1)`);
+      cut('work');
+      await page.until(`${ready} && document.querySelector('.linkbar.hidden')`, 'the page to recover', 40_000);
+      await report({ ph: 6, [pump.key]: 0 });
     });
     await check('offline: coming back by itself does not keep the sign-in alive', async () => {
       await page.eval('import("/js/offline.js").then((m) => m.save())');

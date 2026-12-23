@@ -19,7 +19,7 @@ const TABS = [
 ];
 const KIND_LABEL = { plan: 'Plan', safety: 'Safety', parts: 'Parts', build: 'Build', wiring: 'Wiring', firmware: 'Firmware', connect: 'Connect', test: 'Test' };
 
-const FRESH_MS = 15_000, SILENT_MS = 25_000;
+const FRESH_MS = 15_000, SILENT_MS = 25_000, DOUBT_MS = 2500;
 let has3d = 'WebGLRenderingContext' in window; // set to false if the 3D view then fails to start
 /** Starting the 3D view takes a moment, so let the browser show the rest of the page first. */
 const afterPaint = () => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))); });
@@ -605,10 +605,11 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /* ----- first load, and every refresh ----- */
   const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online]) });
-  let es = null, retry = 0, heard = 0; // heard: when the live stream last said anything
+  let es = null, retry = 0, doubt = 0, heard = 0; // heard: when the live stream last said anything
   /** The hub is out of reach: say so, switch the controls off, and start over with a new connection. */
   function lost() {
     if (!alive) return;
+    sure();
     es?.close();
     es = null;
     clockAhead = null;
@@ -616,12 +617,26 @@ export function projectView(main, id, firstTab, known, saved = null) {
     setLocked(true);
     tryAgainSoon();
   }
+  /**
+   * The live stream is down, which says nothing yet about the hub. Ask it at once. While it answers
+   * ordinary requests the controls stay in use: switching off must never wait for a stream. They are
+   * switched off when it does not answer, or not soon.
+   */
+  function streamLost() {
+    clockAhead = null; // until the hub tells its time again only "off" is sent
+    setLink(true);
+    clearTimeout(retry);
+    doubt ||= setTimeout(() => setLocked(true), DOUBT_MS);
+    load(true);
+  }
   const tryAgainSoon = () => { clearTimeout(retry); retry = setTimeout(() => load(true), 4000); };
+  const sure = () => { clearTimeout(doubt); doubt = 0; };
   async function load(background = false) {
     const before = shown(), revision = project?.revision;
     try {
       if (!(await fetchProject(background))) return;
     } catch (e) {
+      sure();
       if (!alive || e.code === 'unauthenticated') return;
       if (e.status === 404) {
         destroy();
@@ -633,6 +648,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       } else clear(body).append(h('div.card', errorState(e, () => { drawTab(); load(); })));
       return;
     }
+    sure();
     setLocked(false); // the hub answered, even if the live stream is still coming back
     drawHead();
     if (!before) drawTab();
@@ -686,16 +702,22 @@ export function projectView(main, id, firstTab, known, saved = null) {
     on('nodes', refresh(() => ctl?.onNodes?.()));
     on('command', (c) => ctl?.onCommand?.(c));
     es.onerror = () => {
+      if (!alive) return;
+      // The browser reconnects by itself, unless the hub refused the stream.
+      if (es?.readyState !== EventSource.CLOSED) return streamLost();
+      es = null;
       clockAhead = null;
       setLink(true);
-      // The browser reconnects by itself unless the hub refused the stream. A hub that refuses is
-      // still there, so then the controls stay in use unless the next request fails too.
-      if (es?.readyState === EventSource.CLOSED) { es = null; tryAgainSoon(); } else setLocked(true);
+      tryAgainSoon();
     };
   }
   const liveTimer = setInterval(() => {
     // The hub speaks at least every 10 seconds. A connection can die without the browser noticing.
-    if (es && performance.now() - heard > SILENT_MS) lost();
+    if (es && performance.now() - heard > SILENT_MS) {
+      es.close();
+      es = null;
+      streamLost();
+    }
     drawLive();
     ctl?.onTick?.(hubNow());
     if (project && !saved && !linkLost) noteReadings(id, project.sim, values, times);
@@ -705,6 +727,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     alive = false;
     es?.close();
     clearTimeout(retry);
+    clearTimeout(doubt);
     clearInterval(liveTimer);
     ctl?.destroy?.();
     ctl = null;
