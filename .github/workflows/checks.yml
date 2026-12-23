@@ -1,0 +1,86 @@
+# Runs on every push and pull request, on GitHub's standard runners (free for public
+# repositories). Every tool used here is open source. The actions are pinned to an exact
+# version by commit id, and nothing in this file can write to the repository.
+name: Checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.os }}, Node ${{ matrix.node }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest versions the app works with (Python 3.8 has no build for newer Ubuntu)...
+          - { os: ubuntu-24.04, node: '22.13.0', python: '3.8' }
+          - { os: windows-latest, node: '22.13.0', python: '3.8' }
+          # ...and current ones.
+          - { os: ubuntu-latest, node: '26', python: '3' }
+          - { os: windows-latest, node: '26', python: '3' }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: The tests call python3, so it must be there
+        run: python3 --version
+      - name: Install a real QR code reader, for the test that needs one
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy libzbar0
+          python3 -m pip install --only-binary :all: pillow
+      - name: Run the tests
+        run: npm test | tee "$RUNNER_TEMP/results.txt"
+      - name: Name the failed tests on the results page
+        if: failure()
+        run: |
+          sed -nE 's/^ *(✖|not ok [0-9]+ -) (.*)/::error::Failed: \2/p; s/^ *((Assertion|Type|Reference)?Error[ :[].*)/::error::\1/p' "$RUNNER_TEMP/results.txt" | sort -u | head -n 10
+      - name: No test may have been skipped
+        if: runner.os == 'Linux'
+        run: grep -E '^(#|ℹ) skipped 0$' "$RUNNER_TEMP/results.txt"
+
+  private-data:
+    name: No private data or secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the whole history: a secret deleted in a later commit is still public
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - name: Hub data, databases, keys, tokens and .env files
+        run: npm run check:private
+      - name: Passwords and secrets of other services (Gitleaks, MIT licence)
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfLo gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  gitleaks.tar.gz" | sha256sum --check
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks git --redact --no-banner --verbose "$GITHUB_WORKSPACE"

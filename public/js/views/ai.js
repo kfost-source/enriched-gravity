@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // AI connection: make this hub a connector (MCP server) for Claude, and the
 // consent screen a Claude connector lands on when it asks for access.
-import { h, clear, icon, logo, field, toast, modal, confirmDialog, copyText, segmented, ago, dateTime } from '../dom.js';
+import { h, clear, icon, skeletonCards, logo, field, toast, modal, confirmDialog, copyText, segmented, ago, dateTime } from '../dom.js';
 import { api, session } from '../api.js';
 
 const SCOPE_INFO = {
@@ -19,7 +19,7 @@ function scopePicker(initial, locked = ['read']) {
 }
 
 export async function aiView(main) {
-  const wrap = h('div');
+  const wrap = h('div', h('div.col.gap-lg', skeletonCards(3)));
   main.append(
     h('header.page-head', h('div', h('span.eyebrow', 'AI connection'), h('h1', { style: { 'margin-top': '6px' } }, 'Use this hub as a connector for Claude'),
       h('p', 'Enriched Gravity speaks the Model Context Protocol (MCP). Connect your own Claude and it can read your briefs, model your systems as live digital twins and write your build guides. The hub is free; you only pay for the AI you choose to connect.'))),

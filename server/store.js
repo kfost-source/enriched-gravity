@@ -32,6 +32,33 @@ const putStmt = db.prepare('INSERT INTO docs (col, id, data) VALUES (?, ?, ?) ON
 const delStmt = db.prepare('DELETE FROM docs WHERE col = ? AND id = ?');
 const loadStmt = db.prepare('SELECT id, data FROM docs WHERE col = ?');
 
+let undo = null; // inside a transaction: how to put memory back
+
+/**
+ * Run several changes (documents, audit entries, samples) all or none, on disk and in
+ * memory. fn must be synchronous. Do anything that cannot be undone after it returns.
+ */
+export function transaction(fn) {
+  if (undo) return fn(); // already part of a larger one
+  undo = [];
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const out = fn();
+    db.exec('COMMIT');
+    return out;
+  } catch (e) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* it never began, or SQLite has already rolled back */
+    }
+    for (const restore of undo.reverse()) restore();
+    throw e;
+  } finally {
+    undo = null;
+  }
+}
+
 class Collection {
   constructor(name) {
     this.name = name;
@@ -48,14 +75,34 @@ class Collection {
     for (const v of this.map.values()) if (fn(v)) return v;
     return undefined;
   }
+  // Saved first, then visible in memory: a failed save leaves the old document in force.
   put(id, doc) {
-    this.map.set(id, doc);
     putStmt.run(this.name, id, JSON.stringify(doc));
+    const old = this.map.get(id);
+    undo?.push(() => (old ? this.map.set(id, old) : this.map.delete(id)));
+    this.map.set(id, doc);
     return doc;
   }
+  /**
+   * Change fields of a stored document, all or none. Use this instead of editing the
+   * document and calling put(), which would keep the edit in memory if the save failed.
+   */
+  update(id, changes) {
+    const doc = this.map.get(id);
+    if (!doc) throw new Error(`No ${this.name} document "${id}"`);
+    putStmt.run(this.name, id, JSON.stringify({ ...doc, ...changes }));
+    const old = { ...doc };
+    undo?.push(() => {
+      for (const k of Object.keys(doc)) delete doc[k];
+      Object.assign(doc, old);
+    });
+    return Object.assign(doc, changes);
+  }
   del(id) {
-    this.map.delete(id);
     delStmt.run(this.name, id);
+    const old = this.map.get(id);
+    if (old) undo?.push(() => this.map.set(id, old));
+    this.map.delete(id);
   }
 }
 

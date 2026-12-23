@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Live data: signed ingest from hardware nodes, the built-in simulator, command
 // queueing with hard limits and expiry, history, and the browser event stream.
-import { col, db, audit } from './store.js';
+import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 
@@ -47,11 +47,15 @@ export function history(pid, channel, minutes) {
   return rows.filter((_, i) => i % stride === 0 || i === rows.length - 1).map((r) => [r.ts, r.value]);
 }
 
+/** Saved data of a project. Call inside a transaction, then forgetProject() once it has succeeded. */
+export function deleteProjectData(pid) {
+  db.prepare('DELETE FROM samples WHERE project = ?').run(pid);
+  for (const n of col.nodes.all()) if (n.projectId === pid) col.nodes.del(n.id);
+}
+
 export function forgetProject(pid) {
   live.delete(pid);
   sim.delete(pid);
-  db.prepare('DELETE FROM samples WHERE project = ?').run(pid);
-  for (const n of col.nodes.all()) if (n.projectId === pid) col.nodes.del(n.id);
   for (const res of streams.get(pid) || []) res.end();
 }
 
@@ -97,6 +101,14 @@ export function queueCommand(project, channelKey, value, actor, ip = '') {
   }
   broadcast(project.id, 'command', { id: cmd.id, channel: cmd.channel, value, status: cmd.status, by: actor });
   return { id: cmd.id, status: cmd.status };
+}
+
+/** The owner may have changed the limits, or switched AI control off, since a command was queued. */
+function stillAllowed(project, cmd) {
+  const c = project.channels.find((x) => x.key === cmd.channel);
+  if (c?.kind !== 'actuator' || cmd.value < c.min || cmd.value > c.max) return false;
+  if (c.type === 'boolean' && cmd.value !== 0 && cmd.value !== 1) return false;
+  return project.aiControl || !cmd.by.startsWith('ai:');
 }
 
 function sweepCommands() {
@@ -251,8 +263,10 @@ export function registerTelemetry(route) {
     const id = `n_${S.rid(9)}`;
     const key = S.rid(32);
     const node = { id, projectId: p.id, name: S.cleanText(ctx.body.name, 60, 'Controller'), key: S.seal(key, `node:${id}`), created: now(), lastSeen: null, channels: [] };
-    col.nodes.put(id, node);
-    audit('owner', 'node_created', `${p.name}: "${node.name}"`, ctx.ip);
+    transaction(() => {
+      col.nodes.put(id, node);
+      audit('owner', 'node_created', `${p.name}: "${node.name}"`, ctx.ip);
+    });
     broadcast(p.id, 'nodes', {});
     return { node: nodeView(node), key }; // the key is shown once and stored only in sealed form
   });
@@ -260,8 +274,10 @@ export function registerTelemetry(route) {
   route('DELETE', '/api/nodes/:id', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const n = col.nodes.get(ctx.params.id);
     if (!n) throw new HttpError(404, 'not_found');
-    col.nodes.del(n.id);
-    audit('owner', 'node_removed', `"${n.name}"`, ctx.ip);
+    transaction(() => {
+      col.nodes.del(n.id);
+      audit('owner', 'node_removed', `"${n.name}"`, ctx.ip);
+    });
     broadcast(n.projectId, 'nodes', {});
     return { ok: true };
   });
@@ -313,6 +329,11 @@ export function registerTelemetry(route) {
         if (c.status !== 'pending') continue;
         const owner = siblings.find((n) => (n.channels || []).includes(c.channel));
         if (owner ? owner.id !== node.id : siblings.length > 1) continue;
+        if (!stillAllowed(project, c)) {
+          c.status = 'expired';
+          broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by });
+          continue;
+        }
         c.status = 'sent';
         c.node = node.id;
         commandsOut.push({ id: c.id, channel: c.channel, value: c.value, issued: c.created });
