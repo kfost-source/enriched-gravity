@@ -13,6 +13,7 @@ const WITHOUT_SIGN_IN = [
   'GET /.well-known/oauth-authorization-server open',
   'GET /.well-known/oauth-protected-resource open',
   'GET /.well-known/oauth-protected-resource/mcp open',
+  'GET /api/health open',
   'GET /mcp open',
   'DELETE /mcp open',
   'POST /mcp open',

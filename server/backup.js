@@ -12,6 +12,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { BackupError, readBackupFile, writeBackupFile } from './backup-file.js';
+import { log } from './log.js';
 import { MIGRATIONS } from './migrations.js';
 
 export { BackupError };
@@ -46,15 +47,19 @@ function rename(from, to) {
     }
   }
 }
-const scratch = (dataDir, what) => path.join(dataDir, `${what}-${crypto.randomBytes(6).toString('hex')}.partial`);
+const scratch = (dataDir, what, tag = crypto.randomBytes(6).toString('hex')) => path.join(dataDir, `${what}-${tag}.partial`);
 
-/** Work that a stop or a power cut interrupted. A day old, because another program may be at work. */
-export async function removeLeftovers(dataDir) {
+/**
+ * Work that a stop or a power cut interrupted. Only when it is a day old, because another program
+ * may be at work. What this hub began (its tag starts with "hub-") cannot still be running when the
+ * hub has just started.
+ */
+export async function removeLeftovers(dataDir, { hubStarted = false } = {}) {
   for (const dir of [dataDir, path.join(dataDir, 'backups')]) {
     for (const name of await fs.promises.readdir(dir).catch(() => [])) {
-      if (!/^(backup|restore|upload)-[0-9a-f]{12}\.partial$|\.egbackup\.partial$/.test(name)) continue;
+      if (!/^(backup|restore|upload)-(hub-)?[0-9a-f]{12}\.partial$|\.egbackup\.partial$/.test(name)) continue;
       const stat = await fs.promises.stat(path.join(dir, name)).catch(() => null);
-      if (stat && Math.abs(Date.now() - stat.mtimeMs) > 86_400_000) await removeLater(path.join(dir, name));
+      if (stat && ((hubStarted && /^[a-z]+-hub-/.test(name)) || Math.abs(Date.now() - stat.mtimeMs) > 86_400_000)) await removeLater(path.join(dir, name));
     }
   }
   if (!readyRestore(dataDir)) await removeLater(path.join(dataDir, READY)); // cancelled, but it was in use
@@ -123,10 +128,11 @@ function endAccess(db, action, detail) {
 
 /**
  * Save everything in `dataDir` to the new file `out`. The hub may be running.
+ * @param tag names the temporary folder, for somebody who may have to clean up after this
  * @param masterKey 32 bytes, when it is not in the data folder (EG_MASTER_KEY)
  * @returns {{ bytes: number, photos: number, missing: number }}
  */
-export async function createBackup({ dataDir, out, passphrase, masterKey, app, N }) {
+export async function createBackup({ dataDir, out, passphrase, masterKey, app, N, tag }) {
   const source = path.join(dataDir, DB);
   if (!fs.existsSync(source)) throw new BackupError(`There is no database in ${dataDir}.`);
   if (fs.existsSync(out)) throw new BackupError(`${out} already exists.`);
@@ -134,7 +140,7 @@ export async function createBackup({ dataDir, out, passphrase, masterKey, app, N
   if (!masterKey && !fs.existsSync(keyFile)) throw new BackupError(`There is no master.key in ${dataDir}. If the hub gets its key from EG_MASTER_KEY, set that here too.`);
   const key = masterKey || Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'hex');
 
-  const work = scratch(dataDir, 'backup');
+  const work = scratch(dataDir, 'backup', tag);
   const partial = `${out}.partial`;
   let ours = false;
   try {
@@ -200,8 +206,8 @@ export async function createBackup({ dataDir, out, passphrase, masterKey, app, N
  * @param device id of the trusted device the owner is using, which stays trusted
  * @returns {{ folder: string, created: number, app: string, username: string, photos: number }}
  */
-export async function prepareRestore({ dataDir, file, passphrase, masterKey, device }) {
-  const work = scratch(dataDir, 'restore');
+export async function prepareRestore({ dataDir, file, passphrase, masterKey, device, tag }) {
+  const work = scratch(dataDir, 'restore', tag);
   try {
     fs.mkdirSync(path.join(work, 'photos'), { recursive: true, mode: 0o700 });
     let photos = 0;
@@ -429,7 +435,7 @@ function carryDevices(current, next, inUse) {
     for (const d of all) if (d.id === inUse || known.get(d.id)) put.run(d.id, d.data);
     to.exec('COMMIT');
   } catch (e) {
-    console.error(`[enriched-gravity] The trusted devices could not be taken over (${e.message}). If your browser has to be approved, sign in with a recovery code from the time of the backup. A device you revoked since then is trusted again: open Security and revoke it once more.`);
+    log.warn('devices_not_kept', `The trusted devices could not be taken over (${e.message}). If your browser has to be approved, sign in with a recovery code from the time of the backup. A device you revoked since then is trusted again: open Security and revoke it once more.`);
   } finally {
     from?.close();
     to?.close();
