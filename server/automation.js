@@ -871,8 +871,9 @@ export function registerAutomation(route) {
     const same_ = docPrint(doc) === docPrint(a.doc);
     if (same_) return view(project);
     const newSafe = otherSafe(a.doc, doc, project.channels).length > 0;
-    // What the owner sets here is the owner's, also if the hub wrote the same value down once.
-    const kept = Object.fromEntries(Object.entries(a.state.kept).filter(([k]) => !doc.limits[k] || JSON.stringify(doc.limits[k]) === JSON.stringify(a.doc.limits[k])));
+    // What the owner sets here is the owner's, also if the hub wrote the same value down once. That hardware can know the output stays true.
+    const setHere = (k) => doc.limits[k] && JSON.stringify(doc.limits[k]) !== JSON.stringify(a.doc.limits[k]);
+    const kept = Object.fromEntries(Object.entries(a.state.kept).filter(([k, x]) => !setHere(k) || x.known).map(([k, x]) => [k, setHere(k) ? { ...x, safe: null } : x]));
     const next = { doc, clock: wallClock(doc.timeZone), state: { ...a.state, kept } };
     if (a.enabled && !whyNot(project, a) && onlyLess(a.doc, doc)) next.enabled = next.previewed = print(project, doc);
     else if (a.enabled) Object.assign(next, { enabled: null, offReason: 'It was changed. Preview it again, then switch it on.' });
