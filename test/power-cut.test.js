@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { TANK } from '../tools/lib/designs.js';
 import { Browser, Hub, MINUTE, NodeClient, PASSWORD, tempDir, removeDir } from './support/hub.js';
 
 async function setUp(t) {
@@ -55,6 +56,13 @@ test('what is confirmed about outputs waits for the disk', async (t) => {
   await holds('live hardware', /INTO docs.*sim/s, () => owner.call('PATCH', base, { sim: false }));
   let node;
   await holds('a new controller', /node_created/, async () => { node = await NodeClient.add(hub, owner, id); });
+  // The next number of the limits, which a controller gets, whoever asks for it first.
+  const channels = structuredClone(TANK.channels);
+  Object.assign(channels.find((c) => c.key === 'refill'), { label: 'Refill pump' });
+  await holds('a design that changes the limits', /INTO automation /, async () => {
+    assert.equal((await owner.call('PUT', `${base}/design`, { ...TANK, channels })).status, 200);
+    await hub.live(2);
+  });
   await post('commands', { channel: 'refill', value: 1, source: 'live hardware' });
   await node.sync({ values: { refill: 1 } });
   await holds('an "off" that is not confirmed', /INTO automation .*owed\W+true/s, () => post('commands', { channel: 'refill', value: 0, source: 'live hardware' }));
