@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Checks and completes an automation document. docs/automation.md is the specification.
-import { cleanText } from './security.js';
-import { safeOf, same } from './limits.js';
+import { cleanText } from './text.js';
+import { newState, safeOf, same } from './limits.js';
 
 export class Refused extends Error {}
 const bad = (msg) => {
@@ -241,4 +241,15 @@ export function designConflict(doc, before, after, { agent, stop, live }) {
     return `The saved limits no longer fit these channels. ${e.message} Change the limits on the Automation page first.`;
   }
   return null;
+}
+
+/** What is saved about a project, or an error if any of it cannot be relied on. The hub then stops the project. */
+export function checkSaved(r, channels) {
+  const doc = JSON.parse(r.doc), saved = JSON.parse(r.state), state = isObject(saved) ? { ...newState(), ...saved } : null;
+  if (!isObject(doc) || !isObject(doc.sensors) || !isObject(doc.limits) || !Array.isArray(doc.programs) || !doc.programs.every(isObject)) throw new Error('the settings are incomplete');
+  if (!isObject(state) || !Object.keys(newState()).every((k) => isObject(state[k]) && Object.values(state[k]).every((v) => (['rules', 'locks'].includes(k) ? v !== null : isObject(v))))) throw new Error('the running times are incomplete');
+  if (!Object.values(state.real).every((x) => typeof x.key === 'string' && typeof x.node === 'string')) throw new Error('the list of running outputs is incomplete');
+  // Limits always fit the channels, because a redesign that breaks them is refused.
+  validateAutomation({ ...doc, programs: [] }, channels, doc);
+  return { doc, state };
 }
