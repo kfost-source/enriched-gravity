@@ -152,10 +152,12 @@ class Node:
         """For what this program saves next to a set of limits. The hub never sees it."""
         return self._sign(f"v1:kept:{signature}:{hashlib.sha256(text.encode()).hexdigest()}")
 
-    def sync(self, values, acks=(), describe=False, limits=None, _retry=True):
+    def sync(self, values, acks=(), describe=False, limits=None, refused=None, _retry=True):
         message = {"values": values, "acks": list(acks)}
         if limits is not None:
             message["limits"] = limits  # the revision of the limits we have, 0 for none
+        if refused:
+            message["refusedLimits"] = refused
         if describe:
             message["describe"] = True  # ask the hub for the project's channel list
         body = json.dumps(message, separators=(",", ":")).encode()
@@ -184,7 +186,7 @@ class Node:
         if status == 401 and data.get("error") == "clock_skew" and signed and _retry:
             # No battery-backed clock? Adopt the hub's time (the correction is signed) and retry once.
             self.clock_offset_ms = int(data["serverTime"]) - int(time.time() * 1000)
-            return self.sync(values, acks, describe, limits, _retry=False)
+            return self.sync(values, acks, describe, limits, refused, _retry=False)
         if status != 200:
             raise NodeError(f"hub refused the request: HTTP {status} {data.get('error', '')}".strip())
         if not signed:
@@ -506,6 +508,10 @@ def day_after(date):
     return (datetime.datetime.strptime(date, "%Y-%m-%d") + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
 
 
+class NotUnderstood(ValueError):
+    """Signed by the hub, but not something this program can keep."""
+
+
 class HubLimits:
     """The limits set in the hub, enforced here. Specification: docs/automation.md. This decides
     like server/limits.js (without its programs): both must pass test/limits-cases.json. It is
@@ -749,6 +755,7 @@ class Controller:
         self.others = set()     # outputs of the project that apply_command() does not know
         self.hub, self.hub_text, self.hub_signature = None, "", ""  # the limits set in the hub
         self.distrust = False   # the saved limits were altered or damaged
+        self.refused = None     # why the hub's newest limits are not kept here, for the hub
         self.taking = False     # a new set is being taken up
         self.broken = -math.inf  # until when nothing may run, because the code that enforces them raised an error
         self.calendar = Calendar()
@@ -776,7 +783,10 @@ class Controller:
         """Use this set if the hub signed it for this node, it is newer, and all of it is understood."""
         if not isinstance(text, str) or not self.node.signed_limits(text, signature):
             raise ValueError("the signature is not the hub's")
-        data = check_set(json.loads(text))
+        try:
+            data = check_set(json.loads(text))
+        except Exception as e:
+            raise NotUnderstood(why(e)) from e
         if self.hub and data["project"] != self.hub.data["project"]:
             raise ValueError("they are for another project")
         if self.hub and data["revision"] <= self.hub.data["revision"]:
@@ -789,7 +799,7 @@ class Controller:
         for channel in old.outputs if old else ():
             if channel not in self.hub.outputs and old.state[channel]["sent"] not in (None, old.safe[channel]):
                 self.switch_off(channel, old.safe[channel], "the hub no longer knows this output")
-        self.hub_text, self.hub_signature, self.distrust = text, signature, False
+        self.hub_text, self.hub_signature, self.distrust, self.refused = text, signature, False, None
         for channel, output in self.outputs.items():
             safe = self.hub.safe.get(channel, output.safe) if output.own_safe is None else output.own_safe
             if output.own_safe is None and output.max_on < math.inf and channel in self.hub.outputs:
@@ -874,8 +884,15 @@ class Controller:
         try:
             sent = reply.get("limits")
             if not sent:
+                if "day" in reply:
+                    self.refused = None  # the hub has nothing newer
                 return
             self.accept_limits(sent["set"], sent["signature"])
+        except NotUnderstood as e:
+            if not self.refused:  # it comes again with every sync
+                log(f"[limits] nothing may be switched on: the hub's limits are not understood: {e}")
+            self.refused = "not_understood"
+            return
         except Exception as e:
             log(f"[limits] ignored limits from the hub: {why(e)}")
             if self.taking:  # it went wrong half way
@@ -1199,7 +1216,7 @@ class Controller:
             self.lost.append(self.network.last)
             self.network.retire()
             self.network = Helper()
-        job = Job(self.node.sync, values, list(self.acks), describe, self.hub.data["revision"] if self.hub else 0)
+        job = Job(self.node.sync, values, list(self.acks), describe, self.hub.data["revision"] if self.hub else 0, self.refused)
         self.network.submit(job)
         if not self.wait(job, SYNC_SECONDS):
             raise NodeError(f"the hub did not answer within {SYNC_SECONDS} s")
@@ -1253,6 +1270,8 @@ class Controller:
             return  # always allowed
         if channel in self.offs:
             raise CommandRefused("it is still being switched off")
+        if self.refused:
+            raise CommandRefused("the hub's limits are not understood")
         if self.distrust:
             raise CommandRefused("the saved limits were damaged and the hub has not sent them again")
         if time.monotonic() < self.broken:
@@ -1305,8 +1324,12 @@ class Controller:
             self.check_stop()
             try:
                 cid, channel, value = cmd["id"], cmd["channel"], cmd["value"]
+                if cmd.get("safe") is True:
+                    value = self.safe_value(channel)  # the hub has lost its settings, and does not know what is safe
                 if usable(value) and value == self.safe_value(channel):
                     pass  # nothing may hold up an "off"
+                elif self.simulation:
+                    raise CommandRefused("the project is in Simulation mode")
                 elif max(self.switched.get(None, 0), self.switched.get(channel, 0)) > known or not self.is_safe:
                     log(f"[node] ignored command for {channel}: it was just put in its safe state")
                     continue

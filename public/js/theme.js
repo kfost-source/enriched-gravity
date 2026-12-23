@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// How the app looks on this device: its colours, and where the menu is. Chosen on the Settings page.
-// A small classic script in <head>, so both are right from the first paint.
+// How the app looks on this device: its colours, where the menu is, and if the logo shows. Chosen on the
+// Settings page. A small classic script in <head>, so all are right from the first paint.
 (() => {
   const root = document.documentElement;
   const device = matchMedia('(prefers-color-scheme: light)');
@@ -41,6 +41,11 @@
   // On a phone the menu is always the bar at the bottom, whatever is chosen here.
   window.egMenu = keep('eg-menu', ['full', 'icons', 'tabs'], (choice) => {
     root.dataset.menu = choice;
+    window.dispatchEvent(new Event('eg:menu'));
+  });
+  // Without the logo, the menu moves into its place.
+  window.egLogo = keep('eg-logo', ['shown', 'hidden'], (choice) => {
+    root.dataset.logo = choice;
     window.dispatchEvent(new Event('eg:menu'));
   });
   device.addEventListener('change', () => colours(window.egTheme.get()));

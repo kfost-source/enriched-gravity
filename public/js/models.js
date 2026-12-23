@@ -26,11 +26,11 @@ export const MARK = { plain: 0, lamp: 60, light: 120, fill: 180, display: 240 };
 
 export function unpackModel(buffer) {
   const bytes = new Uint8Array(buffer), view = new DataView(buffer);
-  if (String.fromCharCode(...bytes.subarray(0, 4)) !== 'EGM2') throw new Error('This file is not a 3D model.');
+  if (String.fromCharCode(...bytes.subarray(0, 4)) !== 'EGM3') throw new Error('This file is not a 3D model.');
   const size = view.getUint32(4, true);
   const head = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + size)));
   const n = head.vertices, m = head.indices;
-  if (bytes.length !== 8 + size + n * 8 + m * 2) throw new Error('This 3D model is damaged.');
+  if (bytes.length !== 8 + size + n * 10 + m * 2) throw new Error('This 3D model is damaged.');
   let at = 8 + size;
   const vertices = new ArrayBuffer(n * STRIDE), v8 = new Uint8Array(vertices), v16 = new Uint16Array(vertices);
   // Every column is stored as differences to the value before it, low bytes first, then high bytes.
@@ -64,6 +64,16 @@ export function unpackModel(buffer) {
     v8[o + 17] = p[4]; v8[o + 18] = p[5];
     v8[o + 19] = k === head.screen ? MARK.display : k === fillOf[i] ? MARK.fill : p[6];
   });
+  // Which way the surface faces there, exactly as in the CAD file: the unit sphere folded onto a square.
+  const fold = new Uint8Array(n);
+  narrow((i, x) => { fold[i] = x; });
+  narrow((i, w) => {
+    let x = fold[i] / 127 - 1, y = w / 127 - 1;
+    const z = 1 - Math.abs(x) - Math.abs(y);
+    if (z < 0) [x, y] = [(1 - Math.abs(y)) * (x < 0 ? -1 : 1), (1 - Math.abs(x)) * (y < 0 ? -1 : 1)];
+    const k = 127 / Math.hypot(x, y, z), o = i * STRIDE;
+    v8[o + 8] = Math.round(x * k); v8[o + 9] = Math.round(y * k); v8[o + 10] = Math.round(z * k);
+  });
   // Triangles count back from the next vertex that was not used yet, in every range anew.
   const indices = new Uint16Array(m);
   const ranges = Object.values(head.parts).flatMap((part) => part.ranges);
@@ -74,27 +84,7 @@ export function unpackModel(buffer) {
       if (!back) fresh++;
     }
   }
-  addNormals({ v16, v8, indices, ranges, n, span: head.hi.map((x, i) => x - head.lo[i]) });
   return { head, vertices, indices };
-}
-
-/** Which way each vertex faces: the sum of its triangles. Vertices are already split at sharp edges. */
-function addNormals({ v16, v8, indices, ranges, n, span }) {
-  const sum = new Float32Array(n * 3), step = STRIDE / 2, [sx, sy, sz] = span;
-  for (const [v0, from, count] of ranges) {
-    for (let i = from; i < from + count; i += 3) {
-      const a = v0 + indices[i], b = v0 + indices[i + 1], c = v0 + indices[i + 2];
-      const ax = v16[a * step], ay = v16[a * step + 1], az = v16[a * step + 2];
-      const ux = (v16[b * step] - ax) * sx, uy = (v16[b * step + 1] - ay) * sy, uz = (v16[b * step + 2] - az) * sz;
-      const wx = (v16[c * step] - ax) * sx, wy = (v16[c * step + 1] - ay) * sy, wz = (v16[c * step + 2] - az) * sz;
-      const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
-      for (const k of [a * 3, b * 3, c * 3]) { sum[k] += nx; sum[k + 1] += ny; sum[k + 2] += nz; }
-    }
-  }
-  for (let i = 0; i < n; i++) {
-    const x = sum[i * 3], y = sum[i * 3 + 1], z = sum[i * 3 + 2], k = 127 / (Math.hypot(x, y, z) || 1);
-    v8[i * STRIDE + 8] = Math.round(x * k); v8[i * STRIDE + 9] = Math.round(y * k); v8[i * STRIDE + 10] = Math.round(z * k);
-  }
 }
 
 /** Where the vertices of the range after the one starting at v0 begin. */
