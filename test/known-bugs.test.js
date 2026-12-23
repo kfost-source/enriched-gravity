@@ -15,7 +15,7 @@ async function live(t) {
   return { hub, owner, id, patch, node, delivered };
 }
 
-test('a command from before a switch to simulation never reaches the hardware', { todo: 'it fires if the project is switched back within 30 seconds' }, async (t) => {
+test('a command from before a switch to simulation never reaches the hardware', async (t) => {
   const { owner, id, patch, delivered } = await live(t);
   await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 70 });
   await patch({ sim: true });
@@ -33,7 +33,7 @@ test('switching AI control off, or removing the agent, cancels what it already s
   assert.deepEqual(await delivered(), []);
 });
 
-test('simulated values are not shown as readings from live hardware', { todo: 'they stay after the switch to live hardware' }, async (t) => {
+test('simulated values are not shown as readings from live hardware', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const { id } = await owner.project();
   await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 60 });
@@ -50,7 +50,7 @@ test('a waiting command is checked against limits narrowed since', async (t) => 
   assert.deepEqual(await delivered(), []);
 });
 
-test('ending a sign-in also ends its live view at once', { todo: 'it goes on for up to 20 seconds' }, async (t) => {
+test('ending a sign-in also ends its live view at once', async (t) => {
   const { owner, id } = await live(t);
   const events = await owner.listen(t, id);
   await owner.call('POST', '/api/auth/logout', {});
