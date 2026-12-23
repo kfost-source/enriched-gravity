@@ -2,14 +2,23 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#070b0a" />
     <meta name="robots" content="noindex, nofollow" />
     <meta name="referrer" content="no-referrer" />
     <title>Enriched Gravity</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script src="/js/theme.js"></script>
     <link rel="stylesheet" href="/css/app.css" />
+    <!-- Everything the first screen needs, requested at once instead of one import after another. -->
+    <link rel="modulepreload" href="/js/dom.js" />
+    <link rel="modulepreload" href="/js/api.js" />
+    <link rel="modulepreload" href="/js/catalog.js" />
+    <link rel="modulepreload" href="/js/chart.js" />
+    <link rel="modulepreload" href="/js/widgets.js" />
+    <link rel="modulepreload" href="/js/views/home.js" />
+    <link rel="modulepreload" href="/js/views/project.js" />
     <script type="module" src="/js/app.js"></script>
   </head>
   <body>

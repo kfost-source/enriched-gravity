@@ -48,7 +48,7 @@ device, physical access to controllers, and denial of service at the network lev
   code also approves the device it is used on, so a lost phone or laptop cannot lock you out.
   Devices can be renamed and revoked; revoking ends their sign-ins immediately.
 - **Sessions.** Random 256-bit identifiers stored hashed on the server, bound to the device,
-  ended after 8 hours idle or 14 days (configurable). Signing in on several devices at once is
+  ended after 8 hours idle or 14 days (configurable). Refreshes a page makes by itself do not count as activity. Signing in on several devices at once is
   supported; each sign-in is listed and can be ended individually.
 - **Step-up.** Anything that changes who or what can reach your systems (new access tokens,
   approving a connector, creating or removing node keys, pairing windows, enabling AI control,

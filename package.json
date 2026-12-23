@@ -11,6 +11,8 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "test-mode": "node --disable-warning=ExperimentalWarning tools/test-mode.js",
+    "check:ui": "node --disable-warning=ExperimentalWarning tools/ui-check.js",
+    "measure": "node --disable-warning=ExperimentalWarning tools/measure.js",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\"",
     "check:private": "node tools/check-private-data.js"
   }

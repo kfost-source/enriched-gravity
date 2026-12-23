@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Project creation: pick a scale, describe the idea, set the constraints, and
 // shape the brief that Claude will design from.
-import { h, clear, icon, field, toast, copyText, money } from '../dom.js';
+import { h, clear, icon, field, toast, copyText, money, busy } from '../dom.js';
 import { api } from '../api.js';
 import { TIERS, METERS, SPARKS, DEFAULT_SETTINGS, composeBrief, settingsForm } from '../catalog.js';
 
@@ -11,8 +11,8 @@ const midBudget = (t) => {
   return Math.round(m / (mag / 2)) * (mag / 2);
 };
 
-export async function newProjectView(main) {
-  const assistant = await api.get('/api/ai/assistant').catch(() => ({ available: false }));
+export function newProjectView(main) {
+  let assistant = { available: false };
   const draft = { name: '', description: '', tier: 2, sparks: [], settings: structuredClone(DEFAULT_SETTINGS) };
   draft.settings.budget = midBudget(TIERS[draft.tier]);
   let budgetTouched = false;
@@ -117,17 +117,19 @@ export async function newProjectView(main) {
       h('div.row.top', h('div.grow', box), send));
   }
 
+  const thinking = h('div', brainstorm());
+  api.get('/api/ai/assistant').then((a) => { if (a.available) { assistant = a; clear(thinking).append(brainstorm()); } }).catch(() => {});
+
   /* ----- create ----- */
   const err = h('p.error', { role: 'alert' });
   const create = h('button.btn.primary', { type: 'button' }, icon('cube', 16), 'Create project');
-  create.addEventListener('click', async () => {
+  create.addEventListener('click', busy(async () => {
     err.textContent = '';
     if (!draft.name.trim()) {
       err.textContent = 'Give the project a name.';
       name.focus();
       return;
     }
-    create.disabled = true;
     try {
       const { project } = await api.post('/api/projects', { name: draft.name, description: draft.description, tier: draft.tier, settings: draft.settings, brief: brief.value });
       window.dispatchEvent(new Event('eg:projects-changed'));
@@ -135,9 +137,8 @@ export async function newProjectView(main) {
       location.hash = `#/p/${project.id}`;
     } catch (e) {
       err.textContent = e.message;
-      create.disabled = false;
     }
-  });
+  }));
 
   const section = (n, title, sub, ...body) => h('section.card.mt', h('span.eyebrow', `Step ${n}`), h('h2', { style: { 'margin-top': '6px' } }, title), sub ? h('p.muted', { style: { margin: '4px 0 16px' } }, sub) : null, ...body);
 
@@ -154,7 +155,7 @@ export async function newProjectView(main) {
       h('section.card', h('div.row.between.wrap', h('div', h('span.eyebrow', 'Step 7'), h('h2', { style: { 'margin-top': '6px' } }, 'Brief for Claude')),
         h('div.row', resetBtn, h('button.btn.sm', { type: 'button', on: { click: () => copyText(brief.value, 'Brief copied') } }, icon('copy', 14), 'Copy'))),
         h('p.muted', { style: { margin: '4px 0 12px' } }, 'Written live from your choices. Edit it freely: this is what the AI agent reads.'), brief),
-      h('section.card', h('span.eyebrow', 'Think it through'), h('h2', { style: { margin: '6px 0 12px' } }, 'Brainstorm with Claude'), brainstorm())),
+      h('section.card', h('span.eyebrow', 'Think it through'), h('h2', { style: { margin: '6px 0 12px' } }, 'Brainstorm with Claude'), thinking)),
     h('div.row.between.wrap.mt-lg', err, h('div.row', h('a.btn.ghost', { href: '#/' }, 'Cancel'), create)));
 
   setTier(draft.tier);

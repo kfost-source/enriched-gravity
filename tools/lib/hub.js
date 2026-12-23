@@ -84,12 +84,14 @@ export class Hub {
     if (this.csrf) headers['X-EG-CSRF'] = this.csrf;
     if (method !== 'GET') headers['Content-Type'] = 'application/json';
     headers.Host = new URL(this.origin).host;
+    const sent = method === 'GET' ? undefined : JSON.stringify(body ?? {});
+    if (sent) headers['Content-Length'] = Buffer.byteLength(sent);
     const { res, text } = await new Promise((resolve, reject) => {
       const req = http.request({ host: '127.0.0.1', port: this.port, method, path: url, headers, agent: false }, (r) => {
         const parts = [];
         r.on('data', (c) => parts.push(c)).on('error', reject).on('end', () => resolve({ res: r, text: Buffer.concat(parts).toString('utf8') }));
       }).on('error', reject);
-      req.end(method === 'GET' ? undefined : JSON.stringify(body ?? {}));
+      req.end(sent);
     });
     for (const c of res.headers['set-cookie'] || []) {
       const [k, v] = c.split(';')[0].split('=');
@@ -115,6 +117,20 @@ export class Hub {
 
   async project(name, tier, description = '') {
     return (await this.call('POST', '/api/projects', { name, tier, description })).project;
+  }
+
+  /** Switch a project to live hardware and return a pretend controller: `await report({ ph: 6 })`. */
+  async controller(project) {
+    await this.call('PATCH', `/api/projects/${project.id}`, { sim: false });
+    const { node, key } = await this.call('POST', `/api/projects/${project.id}/nodes`, { name: 'Pretend controller' });
+    return async (values) => {
+      const body = JSON.stringify({ values }), ts = Date.now(), nonce = crypto.randomBytes(12).toString('base64url');
+      const sig = crypto.createHmac('sha256', key).update(`v1:${node.id}:${ts}:${nonce}:${crypto.createHash('sha256').update(body).digest('hex')}`).digest('hex');
+      const status = await new Promise((resolve, reject) => {
+        http.request({ host: '127.0.0.1', port: this.port, method: 'POST', path: '/api/node/v1/sync', agent: false, headers: { Host: new URL(this.origin).host, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'X-EG-Node': node.id, 'X-EG-Timestamp': String(ts), 'X-EG-Nonce': nonce, 'X-EG-Signature': sig } }, (r) => { r.resume(); r.on('end', () => resolve(r.statusCode)); }).on('error', reject).end(body);
+      });
+      if (status !== 200) throw new Error(`The pretend controller was refused: ${status}`);
+    };
   }
 
   /** Answer the hub's "confirm it is you" check with a real authenticator code. */
