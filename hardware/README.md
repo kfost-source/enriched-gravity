@@ -106,6 +106,11 @@ lock or a device without a time limit.
 Software cannot cover everything: `kill -9`, a frozen computer, a driver that blocks all of Python,
 or a power cut stops the client without `fail_safe()`, and Windows may end a closed console window too early. Use outputs that switch off by themselves, and a hardware watchdog.
 
+**Never let the controller's computer sleep.** While it sleeps, the client sleeps too, and nothing switches an output off: neither its
+limits, nor `fail_safe()`, nor the hub. An output that is on stays on until the computer wakes. Run the controller on a board or computer that
+never sleeps, with sleep and hibernation turned off, and wire outputs so that they go off by themselves, for example with a timer relay. In a run with simulated controllers on
+a computer that slept for an hour, two outputs stayed on for that hour. The controllers' limits switched them off within a second of waking.
+
 Channel keys are the ones defined in the project (hover a widget title on the Dashboard, or ask
 the hub with `"describe": true`, below).
 
@@ -214,6 +219,7 @@ key cannot command your hardware.
 - Electronics above and away from water; drip loops on every cable.
 - Low-voltage DC (12/24 V) wherever possible, a fuse on every supply. Mains wiring needs a
   qualified person.
-- Normally-closed valves and pumps that stop when power or signal is lost.
+- Normally-closed valves and pumps that stop when power or signal is lost. A computer that sleeps or hangs may keep the signal on, so
+  fit something that ends a run by itself where a long one does harm: a timer relay, a float switch or a hardware watchdog.
 - A manual override for everything automated, and labels on both ends of every cable.
 - Screw terminals and standard connectors over soldered-in parts, so anyone can repair it.
