@@ -184,6 +184,19 @@ function unprotected(project, a) {
   return col.nodes.all().filter((n) => n.projectId === project.id && !(n.limits >= a.revision)).map((n) => n.name);
 }
 
+/**
+ * How a project stands now, for alerts and health checks. Changes nothing.
+ * limited: outputs a limit holds back or has just stopped. unprotected: controllers that do not confirm the limits, by name.
+ */
+export function automationState(project) {
+  const a = of(project), sim = !!project.sim?.enabled;
+  return {
+    stop: a.stop, unsaved: a.unsaved, unreadable: a.broken, on: !!a.enabled, simulation: sim, offReason: a.enabled ? null : a.offReason,
+    limited: project.channels.filter((c) => a.outputs[c.key]?.by === 'limit').map((c) => ({ key: c.key, label: c.label, reason: a.outputs[c.key].reason || '' })),
+    unprotected: sim || !Object.keys(a.doc.limits).length ? [] : unprotected(project, a),
+  };
+}
+
 function whyNot(project, a) {
   if (!project.sim?.enabled) return 'The project was switched to live hardware.';
   if (a.enabled !== print(project, a.doc)) return 'A sensor or output that it uses was changed or removed.';
