@@ -3,6 +3,7 @@
 // queueing with hard limits and expiry, history, and the browser event stream.
 import { simulateNdm3 } from './machines/ndm3.js';
 import { restValue } from './limits.js';
+import { cfg } from './config.js';
 import { log } from './log.js';
 import { col, db, audit, dispensable, transaction } from './store.js';
 import * as S from './security.js';
@@ -22,9 +23,9 @@ export const latest = (pid) => Object.fromEntries(Object.entries(liveOf(pid).val
 
 const insertSample = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
 
-export function ingest(project, values, out = {}) {
+/** @param t when they were measured, if that was not just now */
+export function ingest(project, values, out = {}, t = now()) {
   const L = liveOf(project.id);
-  const t = now();
   for (const c of project.channels) {
     let v = values[c.key];
     if (typeof v === 'boolean') v = v ? 1 : 0;
@@ -125,6 +126,7 @@ export function windowOf(query, longest) {
 export function deleteProjectData(pid) {
   db.prepare('DELETE FROM samples WHERE project = ?').run(pid);
   for (const n of col.nodes.all()) if (n.projectId === pid) col.nodes.del(n.id);
+  for (const l of col.links.all()) if (l.projectId === pid) col.links.del(l.id);
 }
 
 export function forgetProject(pid) {
@@ -483,11 +485,35 @@ export function nodeView(n) {
   return { id: n.id, name: n.name, created: n.created, lastSeen: n.lastSeen || null, online: online(n), channels: n.channels || [], refusedLimits: n.refusedLimits ?? null };
 }
 
+let links = { quietAfter: () => 0, fromNode: () => ({}) }; // how long a reading may stay away, and what a controller has found (links.js)
+export const setLinks = (l) => (links = l);
+const quietAfter = (field) => links.quietAfter(field);
+/** Equipment that sends readings to a link (links.js), in the same form as a controller. `quiet` is how long it may say nothing. */
+export function linkView(l) {
+  const project = col.projects.get(l.projectId), used = l.fields.filter((f) => project?.channels.some((c) => c.key === f.channel && c.kind === 'sensor'));
+  const quiet = Math.min(...(used.length ? used : l.fields).map(quietAfter), 26 * 3_600_000);
+  const age = l.lastSeen ? now() - l.lastSeen : Infinity, node = l.node && col.nodes.get(l.node);
+  // What a controller has found is there as long as the controller is.
+  return { id: l.id, node: l.node ?? null, name: node?.name ?? l.name, created: l.created, lastSeen: l.lastSeen || null, online: node ? online(node) : age >= 0 && age < quiet, quiet, channels: used.map((f) => f.channel) };
+}
+export const linksOf = (pid) => col.links.all().filter((l) => l.projectId === pid).map(linkView);
+/** Sensors that a link brings may be quiet for longer than those of a controller: { channel: ms }. */
+export function quietOf(pid) {
+  const out = {};
+  for (const l of col.links.all()) if (l.projectId === pid) for (const f of l.fields) if (f.channel) out[f.channel] = quietAfter(f);
+  return out;
+}
+
 /** What an open page has to notice at once. Sent when its live stream begins, because it may have missed the message about a change. */
-const facts = (p) => [p.revision, p.updated, safeValues(p), safeUnknown(p), col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView).map((n) => [n.id, n.name, n.online, n.refusedLimits])];
+const facts = (p) => [p.revision, p.updated, safeValues(p), safeUnknown(p), col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView).map((n) => [n.id, n.name, n.online, n.refusedLimits]), linksOf(p.id).map((l) => [l.id, l.name, l.online])];
 
 /** What a controller may name as the reason why it cannot keep the limits. */
 const REFUSED_LIMITS = new Set(['too_large', 'not_understood']);
+
+const PAIR_TTL = 10 * 60_000;
+const MAX_WRONG = 100;
+let wrong = 0; // guesses since the last code was made, from everywhere
+const pairings = new Map(); // code -> { project, until }. Only in memory: a restart ends them
 
 /* ---------- routes ---------- */
 
@@ -532,18 +558,39 @@ export function registerTelemetry(route) {
     return queueCommand(p, S.plain(ctx.body.channel), ctx.body.value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source });
   });
 
-  route('POST', '/api/projects/:id/nodes', { auth: 'sudo' }, (ctx) => {
-    const p = projectOf(ctx);
+  const addNode = (p, name, ip) => {
     if (col.nodes.all().filter((n) => n.projectId === p.id).length >= 20) throw new HttpError(400, 'too_many_nodes', 'A project can have up to 20 nodes.');
     const id = `n_${S.rid(9)}`;
     const key = S.rid(32);
-    const node = { id, projectId: p.id, name: S.cleanText(ctx.body.name, 60, 'Controller'), key: S.seal(key, `node:${id}`), created: now(), lastSeen: null, channels: [] };
+    const node = { id, projectId: p.id, name: S.cleanText(name, 60, 'Controller'), key: S.seal(key, `node:${id}`), created: now(), lastSeen: null, channels: [] };
     transaction(() => {
       col.nodes.put(id, node);
-      audit('owner', 'node_created', `${p.name}: "${node.name}"`, ctx.ip);
+      audit('owner', 'node_created', `${p.name}: "${node.name}"`, ip);
     });
     broadcast(p.id, 'nodes', {});
     return { node: nodeView(node), key }; // the key is shown once and stored only in sealed form
+  };
+  route('POST', '/api/projects/:id/nodes', { auth: 'sudo' }, (ctx) => addNode(projectOf(ctx), ctx.body.name, ctx.ip));
+
+  // The short way to the same: the owner gets a code, and the program at the equipment trades it for a key of its own.
+  route('POST', '/api/projects/:id/pairing', { auth: 'sudo', emptyOk: true }, (ctx) => {
+    const p = projectOf(ctx);
+    for (const [code, x] of pairings) if (x.until < uptime() || x.pid === p.id) pairings.delete(code); // one at a time
+    const code = S.recoveryCode();
+    wrong = 0;
+    pairings.set(S.normalizeRecovery(code), { pid: p.id, until: uptime() + PAIR_TTL });
+    audit('owner', 'pairing_opened', p.name, ctx.ip);
+    return { code, seconds: PAIR_TTL / 1000 };
+  });
+  route('POST', '/api/node/v1/pair', { auth: 'open', limit: 1024 }, (ctx) => {
+    if (!S.rateLimit(`pair:${ctx.ip}`, 10, PAIR_TTL)) throw new HttpError(429, 'rate_limited', 'Too many tries. Wait 10 minutes.');
+    const code = S.normalizeRecovery(S.plain(ctx.body.code)), open = pairings.get(code), p = open && col.projects.get(open.pid);
+    // Each address has few tries, and somebody with many addresses only gets the codes closed.
+    if (!p && pairings.size && ++wrong >= MAX_WRONG) pairings.clear();
+    if (!p || open.until < uptime()) throw new HttpError(403, 'bad_code', 'This code is wrong, used or too old. Make a new one in the hub, on the Hardware tab.');
+    const { node, key } = addNode(p, ctx.body.name, ctx.ip);
+    pairings.delete(code); // works once
+    return { node: node.id, key, url: cfg.origin };
   });
 
   route('DELETE', '/api/nodes/:id', { auth: 'sudo', emptyOk: true }, (ctx) => {
@@ -551,6 +598,7 @@ export function registerTelemetry(route) {
     if (!n) throw new HttpError(404, 'not_found');
     transaction(() => {
       col.nodes.del(n.id);
+      for (const l of col.links.all()) if (l.node === n.id) col.links.del(l.id);
       if (n.lastSeen && col.projects.get(n.projectId)) col.projects.update(n.projectId, { hadController: true }); // what "off" means still holds for its hardware
       audit('owner', 'node_removed', `"${n.name}"`, ctx.ip);
     });
@@ -679,6 +727,11 @@ export function registerTelemetry(route) {
     }
 
     const reply = { ok: true, serverTime: t, mode: project.sim?.enabled ? 'simulation' : 'live', accepted, commands: commandsOut };
+    try {
+      Object.assign(reply, links.fromNode(node, project, body));
+    } catch (e) {
+      log.error('found_failed', 'What a controller has found could not be taken in.', { error: e }); // must never cost the commands in this reply
+    }
     // On request, tell the node which channels its project defines (used by the client's --simulate link test).
     if (body.describe === true) reply.channels = project.channels.map((c) => ({ key: c.key, kind: c.kind, type: c.type, min: c.min, max: c.max, initial: c.initial, warnLow: c.warnLow, warnHigh: c.warnHigh }));
     // A controller that keeps the limits itself says which revision it has. The set has a signature of
