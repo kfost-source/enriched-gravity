@@ -1,7 +1,7 @@
 # ESP32 and Raspberry Pi Pico W
 
 A controller for boards that run [MicroPython](https://micropython.org) (MIT licence). It uses the same
-signed link, drivers, approvals and limits as the Python client.
+signed link, drivers and approvals as the Python client, and keeps the limits in your `devices.json`.
 
 > **Never run on a real board.** This was written from MicroPython's documentation and tested on a
 > computer: ordinary Python, pretend pins and a real hub. Expect to fix something the first time. Until you
@@ -44,6 +44,11 @@ your devices nor the watchdog, so there is time to copy. Copy `approved.json` ba
 
 ## What is different from the Python client
 
+- **It does not enforce the limits you set in the hub**, nor their conditions (such as "off while the tank is low").
+  The hub applies them while it runs and is connected. The board itself knows only the `limits` in `devices.json`,
+  so write everything there that must hold without the hub.
+- **It does not remember the hub's emergency stop.** If the hub cannot be reached, the board puts every output in its safe
+  state after three failed tries, but it does not know that you pressed stop. In an emergency, cut the power.
 - **One thread and a watchdog.** If anything hangs for more than 8 seconds, the watchdog restarts the board, and starting puts
   every output in its safe state. The watchdog cannot be stopped, so the board also restarts 8 seconds after you
   press Ctrl+C. During a restart, pins float for a moment: fit a resistor that keeps the load off.
