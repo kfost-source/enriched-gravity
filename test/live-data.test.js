@@ -48,9 +48,9 @@ function setup() {
   const source = (sim) => call('PATCH /api/projects/:id', { id }, { sim });
   const command = (value) => call('POST /api/projects/:id/commands', { id }, { channel: 'valve_open', value, source: sourceName(col.projects.get(id)) });
   /** One signed sync from the simulated controller. Returns the commands it was given. */
-  const sync = (values = {}, whole = false, { acks, from = { node, key } } = {}) => {
+  const sync = (values = {}, whole = false, { acks, limits, from = { node, key } } = {}) => {
     const { node, key } = from;
-    const raw = Buffer.from(JSON.stringify({ values, acks }));
+    const raw = Buffer.from(JSON.stringify({ values, acks, limits }));
     const [ts, nonce] = [String(Date.now()), S.rid(12)];
     const sig = S.hmacHex(key, `v1:${node.id}:${ts}:${nonce}:${S.sha256(raw)}`);
     let reply;
@@ -566,6 +566,25 @@ test('a new range never turns a waiting "off" into a value that runs something b
   }
 });
 
+test('the owner hears of a press that the controller did not carry out, and the next one counts', (t) => {
+  const p = later(t);
+  const seen = [];
+  const res = Object.assign(new EventEmitter(), { writeHead: () => {}, write: (x) => seen.push(x), end: () => {} });
+  call('GET /api/projects/:id/stream', { id: p.id }, {}, { res });
+  const states = () => seen.join('').split('\n\n').filter((x) => /event: command\n/.test(x)).map((x) => JSON.parse(x.match(/data: (.*)/)[1]).status);
+  p.command(40);
+  assert.deepEqual(p.sync(), [40]);
+  p.skip(29_000);
+  p.sync(); // it never confirms it
+  assert.equal(states().includes('expired'), false);
+  p.skip(2_000);
+  p.sync();
+  assert.equal(states().at(-1), 'expired');
+  p.command(40);
+  assert.deepEqual(p.sync(), [40]);
+  res.emit('close');
+});
+
 test('messages without a valid signature do not use up the limit of a controller', () => {
   const p = setup();
   p.source(false);
@@ -599,6 +618,19 @@ test('setting the clock of the hub changes nothing about which press came first'
     assert.deepEqual(p.sync(), [70]);
     p.command(0);
     t.mock.timers.reset();
+  }
+});
+
+test('to the controller a waiting command never looks newer than it is, even if the hub slept or its clock was set', (t) => {
+  for (const jump of [-3_600_000, 0, 3_600_000]) { // forward is also what a sleep looks like
+    const p = later(t);
+    p.command(0);
+    p.skip(10_000);
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + jump });
+    const { serverTime, commands: [off] } = p.sync({}, true, { limits: 0 }); // one that keeps limits is told the real age
+    t.mock.timers.reset();
+    assert.ok(Math.abs(serverTime - off.issued - Math.max(10_000, jump)) < 500, `${serverTime - off.issued} ms`);
+    t.mock.restoreAll();
   }
 });
 
