@@ -224,7 +224,7 @@ async function computer(t) {
   let proc = null, registered = null;
   const layout = { app: at('app'), data: at('own/data'), settings: at('own/hub.env'), log: null };
   const sys = {
-    layout, logHint: 'the log', isProtected: () => true, settingsMode: 0o600, folders: [layout.app, at('own')], entry: 'a service "test"', byHand: ['stop the test'],
+    layout, logHint: 'the log', isProtected: () => !broken.needsNode, settingsMode: 0o600, folders: [layout.app, at('own')], entry: 'a service "test"', byHand: ['stop the test'],
     problemWith: (dir) => (dir === broken.rights ? 'others may write to it' : null),
     correction: (dir) => [`correct ${path.basename(dir)}`],
     problemAbove: () => broken.above || null,
@@ -296,6 +296,37 @@ async function computer(t) {
   }, port };
 }
 const count = (d) => d.prepare('SELECT count(*) AS n FROM notes').get().n;
+
+test('the installed program has rights of its own, whatever those of its source are', { skip: process.platform === 'win32' && 'Windows takes them from the folder' }, async (t) => {
+  const c = await computer(t);
+  const from = c.release('1.0.0', { schema: 1 });
+  const change = (dir, file, folder) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const at = path.join(dir, e.name);
+      if (e.isDirectory()) change(at, file, folder);
+      fs.chmodSync(at, e.isDirectory() ? folder : file);
+    }
+  };
+  const rights = (dir) => fs.readdirSync(dir, { withFileTypes: true, recursive: true }).map((e) => {
+    const { mode } = fs.statSync(path.join(e.parentPath, e.name));
+    return `${e.isDirectory() ? 'folder' : 'file'} ${(mode & 0o777).toString(8)}`;
+  });
+  c.broken.needsNode = true; // so that the node program is copied, too
+  for (const [file, folder, umask] of [[0o666, 0o777, 0], [0o600, 0o700, 0o077]]) {
+    change(from, file, folder);
+    const before = process.umask(umask);
+    try {
+      await c.using(from).install({ isNew: true, settingsFile: c.settingsFile });
+    } finally {
+      process.umask(before);
+    }
+    assert.deepEqual([...new Set(rights(c.at('app/versions')))].sort(), ['file 644', 'folder 755']);
+    assert.deepEqual([...new Set(rights(c.at('app/node')))].sort(), ['file 755', 'folder 755']);
+    assert.equal(fs.statSync(c.layout.settings).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(c.layout.data).mode & 0o777, 0o700);
+    await c.using(from).remove({ deleteData: true });
+  }
+});
 
 test('install, update, go back, stop, start and remove', async (t) => {
   const c = await computer(t);

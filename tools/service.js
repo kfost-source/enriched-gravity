@@ -87,6 +87,7 @@ export function makeActions({ dry, say }) {
       }
       move(temporary, file);
     }),
+    copyProgram: (from, to, what) => doing(`copy ${what} to ${to}`, () => copyProgram(from, to, 0o755)),
     copy: (from, to, what) => doing(`copy ${what || from} to ${to}`, () => copyTree(from, to)),
     rename: (from, to) => doing(`rename ${from} to ${to}`, () => move(from, to)),
     remove: (target) => isThere(target) && doing(`delete ${target}`, () => fs.rmSync(target, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })),
@@ -127,6 +128,20 @@ function copyFile(from, to) {
   fs.copyFileSync(from, to);
   const fd = fs.openSync(to, 'r+');
   try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+/**
+ * A file of the program. Its rights are ours, not those of the file it comes from, which everybody may be able to change.
+ * It gets them at the end: until then nobody else can open it, and keep it open.
+ */
+function copyProgram(from, to, mode) {
+  const fd = fs.openSync(to, 'wx', 0o600);
+  try {
+    fs.writeFileSync(fd, fs.readFileSync(from));
+    if (process.platform !== 'win32') fs.fchmodSync(fd, mode);
     fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);
@@ -369,10 +384,14 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     act.remove(partial);
     if (act.dry) say(`  would copy ${files.length} files of version ${version} to ${target}`);
     else {
+      const folders = new Set([partial]);
       for (const name of files) {
-        fs.mkdirSync(path.dirname(path.join(partial, name)), { recursive: true });
-        copyFile(path.join(source, name), path.join(partial, name));
+        const to = path.join(partial, name);
+        fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o755 });
+        copyProgram(path.join(source, name), to, 0o644);
+        for (let dir = path.dirname(to); !folders.has(dir); dir = path.dirname(dir)) folders.add(dir);
       }
+      if (process.platform !== 'win32') for (const dir of folders) fs.chmodSync(dir, 0o755); // whatever the umask is
     }
     act.rename(partial, target);
   }
@@ -382,9 +401,10 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     if (sys.isProtected(node)) return node;
     const target = at('node', process.version, process.platform === 'win32' ? 'node.exe' : 'node');
     if (!fs.existsSync(target)) {
+      act.mkdir(at('node'), 0o755);
       act.mkdir(path.dirname(target), 0o755);
-      act.copy(node, `${target}.partial`, 'the node program');
-      if (!act.dry && process.platform !== 'win32') fs.chmodSync(`${target}.partial`, 0o755);
+      act.remove(`${target}.partial`); // from an installer that was cut off
+      act.copyProgram(node, `${target}.partial`, 'the node program');
       act.rename(`${target}.partial`, target);
     }
     return target;
