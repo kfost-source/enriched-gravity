@@ -145,9 +145,9 @@ export function logDialog({ base, batches, batch, units, sensors, entry, onSaved
 
   function draw() {
     const water = (after) => h('div.form-grid', numField('ph', after ? 'pH afterwards' : 'pH'), numField('ec', after ? 'EC afterwards' : LABELS.ec), numField('water_temp'));
-    const live = kind === 'reading' && !entry ? Object.entries(sensors()) : [];
+    const live = kind === 'reading' && !entry && Object.keys(sensors()).length > 0;
     clear(box).append(...{
-      reading: () => [water(false), live.length ? h('button.btn.sm', { type: 'button', on: { click: () => live.forEach(([k, v]) => { num[k].value = units.toInput(k, v); }) } }, icon('gauge', 14), 'Fill in from live sensors') : null],
+      reading: () => [water(false), live ? h('button.btn.sm', { type: 'button', on: { click: () => Object.entries(sensors()).forEach(([k, v]) => { num[k].value = units.toInput(k, v); }) } }, icon('gauge', 14), 'Fill in from live sensors') : null],
       feeding: () => [h('div.form-grid', field('What did you feed?', product), h('div.field', h('span', 'How much in total?'), h('div.row', amount, amountUnitSelect))), water(true)],
       water_change: () => [h('div.form-grid', numField('volume_l')), water(true)],
       harvest: () => [h('div.form-grid', numField('weight_g'))],
