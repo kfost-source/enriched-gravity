@@ -93,8 +93,8 @@ interlock that depends on it blocks.
   limit instead of hiding from it. It also counts for the first 30 seconds after a command to run, and for as
   long as that command stands without a fresh report.
 - A number output that **reports** a value within 1 % of its range from the safe value counts as being there, because hardware rarely
-  reports a dial back exactly. If it confirmed "off" and then settles a little higher, such as a valve
-  at 2 %, that counts as being there too, up to 5 % of its range and no more than 1 % above where it settled. This does not hold during an
+  reports a dial back exactly. If it confirms "off" and then settles a little higher, such as a valve
+  at 2 %, the hub sends "off" once more. If it comes back to the same value, that counts as being there too, up to 5 % of its range and no more than 1 % above where it settled. This does not hold during an
   emergency stop. A **command** has to be exactly the safe value.
 - The break and `minOffSec` begin when the output has really stopped.
 - Commands from people and agents count from the moment they are given, so pulses shorter than a second add up as well.
@@ -249,10 +249,16 @@ The controller gets limits, **never programs**. A controller with a schedule of 
 while nobody can see or stop it. So when the hub goes away, nothing new starts, and what is running stays under its limits
 until the first of these stops it: a limit, or 5 failed syncs in a row, after which every output goes to its safe value.
 
-**What this costs:** scheduled watering stops while the hub is down. If plants depend on an output that must keep
-going, such as the circulation pump of a system whose roots dry out quickly, give it the safe value 1. It then keeps running when the
+**What this costs:** every schedule stops while the hub is down. If your system depends on an output that must keep
+going, such as a circulation pump, give it the safe value 1. It then keeps running when the
 hub is away, a sensor fails or the emergency stop is pressed, and no limit switches it off, because for such an output "running" means
 *not* being at its safe value. Protect that pump in hardware, for example with a float switch in its power line.
+In `eg_node.py`, your own `fail_safe()` has to agree: it must leave an output with the safe value 1 *on*. If it switches that output off,
+the pump stops in exactly the cases in which it should go on.
+
+**Ranges on both sides of 0:** without a safe value of your own, "off" is the value of the range closest to 0. Before this version it was the
+lowest value. For a motor from -100 to 100 that was full speed backwards, and it is 0 now. If your equipment needs the lowest value to be
+safe, set it as the safe value under **Limits**, and check that your controller's `LIMITS` and `fail_safe()` say the same.
 
 **Controllers that cannot do this:** a controller says which revision of the limits it keeps, each time it reports. One that names none, or an older one,
 does not count as protected. That is so for older versions of `eg_node.py` and for the client for small boards, which only enforces the limits in its own

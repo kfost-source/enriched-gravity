@@ -441,9 +441,10 @@ test('a dial that never reports its exact lowest value can be started again', as
   await sync();
   await command('valve_open', 0);
   await sync();
-  hw.valve_open = 2;
-  await sync();
-  await sync();
+  for (let i = 0; i < 5; i++) {
+    hw.valve_open = 2; // where it always ends up when told 0
+    await sync();
+  }
   assert.equal((await command('valve_open', 50)).status, 409);
   await wait(1200); // automation has looked
   await hub.advance(MINUTE);
@@ -611,7 +612,12 @@ test('an "off" ends: with a confirmation, or when the controller does not know t
   const [off] = await sync();
   hw.valve_open = 2;
   await sync({ acks: [off.id] });
-  assert.equal(await rounds(3, sync), 0, 'closed, although it reports 2 %');
+  const closes = async () => {
+    const sent = await sync();
+    hw.valve_open = 2;
+    return sent;
+  };
+  assert.equal(await rounds(5, closes), 1, 'told once more, and then it is closed, although it reports 2 %');
   assert.equal((await redesign({ valve_open: { max: 90 } })).status, 200);
 
   await command('refill', 1); // this controller refuses it, and neither reports nor confirms it
@@ -899,14 +905,14 @@ test('a page is told what "off" is for each output, also when the owner chose it
 });
 
 test('an output that was off and is moved a little at the device is not taken for off', async (t) => {
-  for (const what of ['stop', 'limit']) {
+  for (const what of ['stop', 'limit', 'moved at once']) {
     for (const [min, max, moved] of [[-100, 100, 10], [-100, 100, -10], [0, 100, 5]]) {
       const { post, put, command, controller, redesign } = await setUp(t, { sim: false });
       assert.equal((await redesign({ valve_open: { min, max, initial: 0 } })).status, 200);
       const { hw, sync } = await controller({ valve_open: 50 });
       await command('valve_open', 0);
-      for (let i = 0; i < 3; i++) await sync();
-      if (what === 'limit') await put({ limits: { valve_open: { maxOnSec: 1 } } });
+      for (let i = 0; i < (what === 'moved at once' ? 1 : 3); i++) await sync(); // the next one confirms it
+      if (what !== 'stop') await put({ limits: { valve_open: { maxOnSec: 1 } } });
       hw.valve_open = moved;
       await sync();
       if (what === 'stop') await post('stop');
