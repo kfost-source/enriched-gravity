@@ -9,7 +9,7 @@ import { carryDosing, keepDosed, pauseDosing } from '../server/dosing-restore.js
 import { newDosing } from '../server/dosing.js';
 import { migrate } from '../server/migrations.js';
 import { confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
-import { Hub, DAY, HOUR, MINUTE } from './support/hub.js';
+import { Hub, DAY, HOUR, MINUTE, removeDir, tempDir } from './support/hub.js';
 
 const sensor = (key, max, base) => ({ key, label: key, kind: 'sensor', type: 'number', unit: '', min: 0, max, sim: { model: 'constant', value: base } });
 const output = (key, initial = 0) => ({ key, label: key, kind: 'actuator', type: 'boolean', unit: '', min: 0, max: 1, initial });
@@ -19,8 +19,8 @@ const held = (sec, daily) => ({ safe: 0, maxOnSec: sec, restSec: 60, maxDailySec
 const LIMITS = { acid: held(25, 130), base: held(25, 130), feed_a: held(40, 420), feed_b: held(40, 420) };
 const STAGES = [{ id: 'one', name: 'One', days: 100, targets: { ph: [5.5, 6.5], ec: [1.2, 1.8] } }];
 
-async function setUp(t, { on = true } = {}) {
-  const { hub, owner } = await Hub.claimed(t);
+async function setUp(t, { on = true, env } = {}) {
+  const { hub, owner } = await Hub.claimed(t, env);
   const { id } = await owner.project(), P = `/api/projects/${id}`;
   const ok = (r) => (assert.equal(r.status, 200, JSON.stringify(r.data)), r.data);
   ok(await owner.call('PUT', `${P}/design`, { scene: { objects: [] }, channels: CHANNELS }));
@@ -127,6 +127,45 @@ test('the emergency stop, a person and a limit end a dose at once', async (t) =>
   assert.equal(at(d).how, 'emergency stop');
   assert.equal(d.enabled, false, 'it does not go on by itself');
   assert.equal(await value('acid'), 0);
+});
+
+test('a dose is on the disk before its pump runs, and an "off" waits for nothing', async (t) => {
+  const dir = tempDir(), file = path.join(dir, 'commits');
+  t.after(() => removeDir(dir));
+  fs.writeFileSync(file, '');
+  const { hub, owner, P, ok, post, command, phase, until } = await setUp(t, { env: { TEST_COMMITS: file } });
+  /** The changes saved during `act`, one text for each commit. */
+  const during = async (act) => {
+    const read = () => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)), before = read().length;
+    await act();
+    return read().slice(before).map(({ waits, changes }) => ({ waits, text: changes.map((c) => `${c.sql} ${JSON.stringify(c.values)}`).join('\n') }));
+  };
+  // In Simulation an output takes a command at once, and its new reading is the first thing written.
+  const told = (list, v) => list.findIndex((c) => new RegExp(`INTO samples .*"acid",\\d+,${v}\\]`, 's').test(c.text));
+  const saved = (list, what) => list.findIndex((c) => c.waits && what.test(c.text));
+  const start = await during(() => phase('dosing')), on = told(start, 1);
+  const first = saved(start, /INTO dosing .*\\"phase\\":\\"dosing\\"/s);
+  assert.ok(first >= 0 && first < on, `${first} ${on}`);
+
+  const ends = {
+    'over by itself': [() => until((d) => d.log.some((e) => e.type === 'dose'), 'over'), /INTO dosing_log .*"dose"/s],
+    'by hand': [async () => ok(await command('acid', 0)), null],
+    off: [async () => ok(await post('off')), /INTO audit .*"dosing_off"/s],
+    stop: [async () => ok(await owner.call('POST', `${P}/stop`)), /INTO audit .*"dosing_off"/s],
+  };
+  for (const [how, [act, what]] of Object.entries(ends)) {
+    const list = await during(act), off = told(list, 0), wait = list.findIndex((c) => c.waits);
+    assert.ok(off >= 0 && (how === 'over by itself' || wait < 0 || off < wait), `${how}: ${JSON.stringify(list)}`);
+    if (what) assert.ok(saved(list, what) > off, `${how}: saved before the answer: ${JSON.stringify(list)}`);
+    if (how === 'stop') break;
+    if (how === 'by hand') ok(await owner.call('POST', `${P}/automation/manual`, { channel: 'acid' }));
+    await hub.live(1);
+    if (how === 'off') {
+      await owner.stepUp();
+      ok(await post('on'));
+    }
+    await phase('dosing');
+  }
 });
 
 test('before a run by hand goes over the amount for 24 hours, the owner is asked', async (t) => {

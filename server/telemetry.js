@@ -687,7 +687,7 @@ export function registerTelemetry(route) {
     }
     if (firstContact || t - (node.saved || 0) > 60_000) {
       node.saved = t;
-      tryWrite(() => col.nodes.put(node.id, node));
+      tryWrite(() => dispensable(() => col.nodes.put(node.id, node))); // when it was last seen
       if (firstContact) broadcast(project.id, 'nodes', {});
     }
 

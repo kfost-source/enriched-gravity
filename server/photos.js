@@ -8,6 +8,7 @@ import { db, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { cleanJpeg, BadImage } from './jpeg.js';
+import { syncDir } from './backup.js';
 
 const DIR = path.join(cfg.dataDir, 'photos');
 const MAX_PHOTOS = 1000; // per project
@@ -91,8 +92,9 @@ export function registerPhotos(route) {
 
     const id = `ph_${S.rid(12)}`;
     try {
-      await fs.promises.writeFile(fileOf(id), full.data, { mode: 0o600, flag: 'wx' });
-      await fs.promises.writeFile(fileOf(id, true), thumb.data, { mode: 0o600, flag: 'wx' });
+      await fs.promises.writeFile(fileOf(id), full.data, { mode: 0o600, flag: 'wx', flush: true });
+      await fs.promises.writeFile(fileOf(id, true), thumb.data, { mode: 0o600, flag: 'wx', flush: true });
+      syncDir(DIR);
       // Checked here, after the last wait, so uploads at the same moment cannot pass it together.
       if (q.count.get(project).n >= MAX_PHOTOS) throw new HttpError(400, 'too_many_photos', `A project holds up to ${MAX_PHOTOS} photos. Delete some first.`);
       if (!q.batch.get(project, batch.id)) throw new HttpError(404, 'not_found', 'That batch was deleted in the meantime.');

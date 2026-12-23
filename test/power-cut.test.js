@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { TANK } from '../tools/lib/designs.js';
 import { Browser, Hub, MINUTE, NodeClient, PASSWORD, tempDir, removeDir } from './support/hub.js';
 
 async function setUp(t) {
@@ -30,7 +32,7 @@ async function setUp(t) {
   return { hub, owner, id, base: `/api/projects/${id}`, read, during, holds };
 }
 const PROGRAM = { id: 'fill', name: 'Fill', on: true, output: 'refill', value: 1, type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00' };
-const isDispensable = ({ sql, values }) => /^INSERT INTO samples /.test(sql) || (/^INSERT INTO audit /.test(sql) && /^mcp:/.test(values[2])) || (/^UPDATE alerts SET value/.test(sql));
+const isDispensable = ({ sql, values }) => /^INSERT INTO samples /.test(sql) || (/^INSERT INTO audit /.test(sql) && /^mcp:/.test(values[2])) || /INTO alerts |^UPDATE alerts SET (value|detail|cleared)/.test(sql) || /INTO hourly /.test(sql) || (/^INSERT INTO docs /.test(sql) && values[0] === 'nodes');
 
 test('what is confirmed about outputs waits for the disk', async (t) => {
   const { hub, owner, id, base, read, holds } = await setUp(t);
@@ -52,7 +54,15 @@ test('what is confirmed about outputs waits for the disk', async (t) => {
   await holds('its release', /emergency_stop_released/, () => post('stop/release'));
 
   await holds('live hardware', /INTO docs.*sim/s, () => owner.call('PATCH', base, { sim: false }));
-  const node = await NodeClient.add(hub, owner, id);
+  let node;
+  await holds('a new controller', /node_created/, async () => { node = await NodeClient.add(hub, owner, id); });
+  // The next number of the limits, which a controller gets, whoever asks for it first.
+  const channels = structuredClone(TANK.channels);
+  Object.assign(channels.find((c) => c.key === 'refill'), { label: 'Refill pump' });
+  await holds('a design that changes the limits', /INTO automation /, async () => {
+    assert.equal((await owner.call('PUT', `${base}/design`, { ...TANK, channels })).status, 200);
+    await hub.live(2);
+  });
   await post('commands', { channel: 'refill', value: 1, source: 'live hardware' });
   await node.sync({ values: { refill: 1 } });
   await holds('an "off" that is not confirmed', /INTO automation .*owed\W+true/s, () => post('commands', { channel: 'refill', value: 0, source: 'live hardware' }));
@@ -98,4 +108,40 @@ test('the emergency stop and "off" reach the outputs before anything is saved', 
       assert.equal((await post('stop/release')).status, 200);
     }
   }
+});
+
+test('with several projects, every output is switched off before the first wait for the disk', async (t) => {
+  const { hub, owner, during } = await setUp(t);
+  const ids = [];
+  for (let i = 0; i < 4; i++) ids.push((await owner.project()).id);
+  await owner.stepUp();
+  for (const id of ids) {
+    const url = `/api/projects/${id}/automation`, { doc, base } = (await owner.call('GET', url)).data;
+    assert.equal((await owner.call('PUT', url, { base, doc: { ...doc, limits: { refill: { maxOnSec: 20 } } } })).status, 200);
+  }
+  for (const id of ids) await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'refill', value: 1, source: 'simulation' });
+  await hub.live(15);
+  await hub.advance(10_000); // over in all of them at once
+  const list = await during(() => hub.live(1)), isOff = (c) => /INTO samples .*"refill",\d+,0\]/s.test(c.text) && ids.some((id) => c.text.includes(id));
+  assert.equal(list.filter(isOff).length, 4);
+  const waits = list.map((c) => c.waits);
+  assert.ok(list.findLastIndex(isOff) < waits.indexOf(true), 'all off first');
+  assert.equal(waits.filter(Boolean).length, 1, 'and one wait for all of them');
+});
+
+test('a stop is saved although its line in the log cannot be, and a failure is on record once', async (t) => {
+  const { hub, owner, base } = await setUp(t);
+  const sql = (text) => {
+    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+    db.exec(text);
+    db.close();
+  };
+  const stop = async () => (await owner.call('POST', `${base}/stop`)).data;
+  sql("CREATE TRIGGER no_log BEFORE INSERT ON automation_log BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+  assert.deepEqual([(await stop()).unsaved, hub.log.match(/could not save/g)?.length], [false, 1]);
+  sql("DROP TRIGGER no_log; CREATE TRIGGER no_state BEFORE UPDATE ON automation BEGIN SELECT RAISE(ABORT, 'disk is full'); END; CREATE TRIGGER no_state_2 BEFORE INSERT ON automation BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+  await hub.live(30);
+  assert.ok(hub.log.match(/could not save/g).length <= 2, 'not once a second');
+  assert.equal(await hub.stopCleanly(), 1);
+  assert.match(hub.log, /could not be closed properly/);
 });

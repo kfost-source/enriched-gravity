@@ -37,7 +37,7 @@ function of(project) {
   d = {
     project: project.id, plan: null, state: r ? null : newDosing(), enabled: false, offReason: null, previewed: null, broken: false,
     restarted: true, wish: null, status: null, savedAt: -Infinity, unsaved: false, resume: false, rows: 0,
-    pending: [], // lines for the log that could not be saved yet
+    due: false, pending: [], offs: [], failed: null, // for flush(): lines for the log, and why it is off for the audit log
   };
   if (r) {
     try {
@@ -159,38 +159,62 @@ export function run(project, x) {
   const starts = r.state.phase === 'dosing' && d.state?.phase !== 'dosing';
   const before = d.state, news = r.events.length > 0 || r.state.phase !== before?.phase;
   d.state = r.state;
-  if (news || d.unsaved || d.pending.length || uptime() - d.savedAt >= SAVE_MS) {
+  if (starts) {
+    // First written down, then dosed: otherwise a restart would forget that it was given.
     try {
-      write(d, r.events);
-      if (r.events.length && d.rows++ % 50 === 0) q.trim.run({ project: project.id, keep: LOG_ROWS });
+      transaction(() => put(d, r.events));
+      written(d);
     } catch (e) {
-      d.unsaved = true;
-      if (starts) {
-        // First written down, then dosed: otherwise a restart would forget that it was given.
-        d.state = before;
-        d.status = { ...r.status, phase: before.phase, text: 'Waiting: the hub cannot save anything. Is the disk full?' };
-        d.wish = {};
-        return wishes(d);
-      }
-      keep(d, r.events);
-      log.warn('dosing_not_saved', `dosing: could not save its state: ${e.message}`);
+      failed(d, e);
+      d.state = before;
+      d.status = { ...r.status, phase: before.phase, text: 'Waiting: the hub cannot save anything. Is the disk full?' };
+      d.wish = {};
+      return wishes(d);
     }
-  }
+  } else if (news || d.unsaved || uptime() - d.savedAt >= SAVE_MS) note(d, r.events);
   const said = d.status?.text;
   Object.assign(d, { restarted: false, resume: false, status: r.status, wish: r.outputs });
   if (news || said !== r.status.text) broadcast(project.id, 'dosing', { has: hasDosing(project) });
   return wishes(d);
 }
 const lines = (events) => events.map(({ type, ...data }) => [now(), type, JSON.stringify(data)]);
-function write(d, events) {
-  transaction(() => {
+/** To be saved by flush(), once the outputs have their commands. */
+const note = (d, events) => Object.assign(d, { due: true, pending: [...d.pending, ...lines(events)].slice(-200) });
+function put(d, events = []) {
+  const { savedAt, unsaved } = d, all = [...d.pending, ...lines(events)];
+  try {
     save(d);
-    for (const line of [...d.pending, ...lines(events)]) q.log.run(d.project, ...line);
-  });
-  d.pending = [];
+  } finally {
+    Object.assign(d, { savedAt, unsaved }); // until it is committed
+  }
+  for (const x of d.offs) audit(x.actor, 'dosing_off', x.text, x.ip);
+  for (const line of all) q.log.run(d.project, ...line);
+  if (all.length && d.rows++ % 50 === 0) q.trim.run({ project: d.project, keep: LOG_ROWS });
 }
-/** Until the disk has room again. */
-const keep = (d, events) => (d.pending = [...d.pending, ...lines(events)].slice(-200));
+const written = (d) => Object.assign(d, { savedAt: uptime(), unsaved: false, due: false, pending: [], offs: [], failed: null });
+function failed(d, e) {
+  if (!d.failed) log.warn('dosing_not_saved', `dosing: could not save its state: ${e.message}`); // once, until it works again
+  Object.assign(d, { unsaved: true, failed: e });
+}
+/**
+ * Write down what has happened in all projects, with one wait for the disk. Call it after the commands went out: a slow
+ * or full disk must not hold up an "off". What cannot be saved is tried again. @returns the error, if there was one
+ */
+export function flush() {
+  const attempt = (some) => {
+    try {
+      transaction(() => some.forEach((d) => put(d)));
+      some.forEach(written);
+      return null;
+    } catch (e) {
+      if (some.length > 1) return some.map((d) => attempt([d])).find(Boolean) ?? null; // one cannot hold up the others
+      failed(some[0], e);
+      return e;
+    }
+  };
+  const all = [...loaded.values()].filter((d) => d.due && col.projects.get(d.project));
+  return all.length ? attempt(all) : null;
+}
 
 /**
  * The project is on live hardware: what was dosed in Simulation says nothing about a real tank, so nothing of it goes on
@@ -203,13 +227,7 @@ export function settle(project) {
   if (plan && (isDosing(d) || Object.values(d.state?.other || {}).some((o) => o?.ms))) {
     const r = decide(plan, d.state, { elapsed: 0, now: now(), on: false, restarted: 'live', readings: {}, calibrated: {} });
     d.state = r.state;
-    try {
-      write(d, r.events);
-    } catch (e) {
-      d.unsaved = true;
-      keep(d, r.events);
-      log.warn('dosing_not_saved', `dosing: could not save its state: ${e.message}`);
-    }
+    note(d, r.events);
   }
   Object.assign(d, { restarted: true, resume: false, wish: null, status: null });
   return null;
@@ -217,13 +235,10 @@ export function settle(project) {
 /** Only while it is on. After that, automation.js stops what it left running. */
 const wishes = (d) => (d.enabled ? Object.fromEntries(pumpKeys(d).map((k) => [k, { value: d.wish[k] || 0, name: NAME }])) : null);
 
+/** It is off at once. flush() writes it down. */
 function switchOff(project, d, reason, actor = 'hub', ip = '') {
-  try {
-    change(d, { enabled: false, offReason: reason }, () => audit(actor, 'dosing_off', `${project.name}: ${reason}`, ip));
-  } catch (e) {
-    Object.assign(d, { enabled: false, offReason: reason, unsaved: true });
-    log.warn('dosing_not_saved', `dosing: could not save that it is off: ${e.message}`);
-  }
+  Object.assign(d, { enabled: false, offReason: reason, due: true });
+  d.offs.push({ actor, text: `${project.name}: ${reason}`, ip });
 }
 
 /** Does dosing use this output? Then no schedule, rule or AI connection may. */
@@ -390,7 +405,7 @@ export function registerDosing(route, { docOf, stopped, look }) {
   route('POST', '/api/projects/:id/dosing/off', { auth: 'session', emptyOk: true, urgent: true }, (ctx) => {
     const project = get(ctx), d = of(project);
     if (d.enabled) switchOff(project, d, 'You switched it off.', 'owner', ctx.ip);
-    look(project);
+    look(project); // and saved with it
     return view(project);
   });
 

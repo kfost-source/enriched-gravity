@@ -57,7 +57,7 @@ Tested with simulated hardware only.
 - Restarting the hub no longer forgets the last few seconds of running time. After a crash or a power cut it adds 10 seconds for
   an output that was running.
 - What the hub confirms, such as an emergency stop, an "off", new limits or a changed password, is on the disk before it answers.
-  A power cut can only take back the last readings. This relies on a disk that keeps what it reports as written.
+  A power cut can only take back the last readings and a few minor notes. This relies on a disk that keeps what it reports as written.
 - The controller client now also runs your safe-state step when a sensor or a command fails, and at start and
   stop. After a power cut it cannot, so the wiring has to be safe by itself.
 - An "off" is sent again until the controller confirms it, for up to 5 minutes, and an agent cannot replace it.
