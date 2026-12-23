@@ -1067,6 +1067,10 @@ test('if the tried database cannot be read, every project with outputs is stoppe
   const { s, rows } = await failedUpdate(t, `db.exec("DELETE FROM automation WHERE project = 'p'");`);
   assert.deepEqual([rows.p.stop, rows.q.stop, rows.q.enabled], [1, 0, 'on']);
   assert.match(s.report().notice, /is on now/);
+  // The hub counts settings that it cannot read as stopped, and does not save a press then.
+  const other = await failedUpdate(t, `db.exec("UPDATE automation SET doc = '{}' WHERE project = 'q'");`);
+  assert.deepEqual([other.rows.p.stop, other.rows.p.enabled, other.rows.q.stop, other.rows.q.enabled], [0, 'on', 1, null]);
+  assert.match(other.s.report().notice, /is on now/);
 });
 
 test('a damaged page in the database from before does not keep the hub from starting', async (t) => {
@@ -1198,6 +1202,31 @@ test('going back works with damaged automation settings, and then everything wit
     assert.deepEqual(r.stops, { p: 1, q: 1, r: 0 }, damage);
     assert.match(r.done.reason.join(), /is on now/);
   }
+  // A stop that can be read counts, whatever else is wrong, also where the design from before has no outputs.
+  const sensorsOnly = (d) => {
+    others(d);
+    d.exec("UPDATE docs SET data = json_set(data, '$.channels', json('[]')) WHERE id = 'q'");
+  };
+  r = await goBack(t, (d) => d.exec("DELETE FROM automation WHERE project = 'p'; UPDATE automation SET doc = '{}', stop = 1 WHERE project = 'q'"), { more: sensorsOnly });
+  assert.deepEqual(r.stops, { p: 1, q: 1, r: 0 });
+  // One design is damaged. The others are not stopped for that, and going back works.
+  const large = (d) => {
+    others(d);
+    d.prepare("UPDATE docs SET data = json_set(data, '$.notes', ?) WHERE id = 'q'").run('note '.repeat(12_000));
+  };
+  r = await goBack(t, (d, s) => {
+    d.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    d.close();
+    d.close = () => {};
+    const file = fs.readFileSync(s.at('data', DB)), size = file.readUInt16BE(16), page = Math.floor((file.lastIndexOf('note note note') - 1) / size);
+    file.fill(0xff, page * size, page * size + 4); // where the text goes on
+    file.fill(0xff, (page - 1) * size, (page - 1) * size + 4);
+    fs.writeFileSync(s.at('data', DB), file);
+    const db = new DatabaseSync(s.at('data', DB));
+    assert.throws(() => db.prepare("SELECT data FROM docs WHERE id = 'q'").get(), /malformed/);
+    db.close();
+  }, { more: large });
+  assert.deepEqual([r.done.result, r.stops], ['ok', { p: 0, q: 1, r: 0 }]);
 });
 
 test('what the owner is told is true after a failed way back, and nothing from before is forgotten', async (t) => {

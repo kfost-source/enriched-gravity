@@ -71,9 +71,19 @@ const note = (text) => inDatabase((db) => db.prepare("INSERT INTO audit (ts, act
 const notes = () => inDatabase((db) => db.prepare("SELECT detail FROM audit WHERE action = 'note' ORDER BY id").all().map((r) => r.detail));
 const version = () => JSON.parse(fs.readFileSync(path.join(layout.app, 'state.json'), 'utf8')).current;
 
+let byHand;
 try {
   const one = release('one', '0.1.0'), two = release('two', '1.0.0', 1);
-  const broken = release('broken', '1.0.1', 2, (code) => `${code}\nsetTimeout(() => { throw new Error('broken on purpose'); }, 500);\n`);
+  const broken = release('broken', '1.0.1', 2, (code) => `${code}
+setTimeout(async () => {
+  // As if the owner had pressed the emergency stop of this project while this version was tried.
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(process.env.EG_DATA_DIR + '/enriched-gravity.db', { timeout: 5000 });
+  db.exec("INSERT OR REPLACE INTO automation SELECT d.id, a.doc, a.state, NULL, 'pressed', 1, NULL, '', a.revision + 1 FROM docs d, automation a WHERE d.col = 'projects' AND json_extract(d.data, '$.name') = 'Second'");
+  db.close();
+  throw new Error('broken on purpose');
+}, 500);
+`);
 
 
   // Folders of somebody else are left alone, whatever is asked.
@@ -152,8 +162,8 @@ try {
     assert.equal(r.data?.status, 'ok', r.text);
     await who.refresh();
   };
-  const { id: project } = await owner.project();
-  const stops = () => inDatabase((db) => db.prepare('SELECT project FROM automation WHERE stop = 1').all().map((r) => r.project));
+  const { id: project } = await owner.project(), { id: second } = await owner.project({ name: 'Second' });
+  const stops = () => inDatabase((db) => db.prepare('SELECT project FROM automation WHERE stop = 1').all().map((r) => r.project).sort());
 
   // Who runs it, and what may it write?
   if (windows) {
@@ -227,13 +237,13 @@ try {
   assert.match(r.text, /broken on purpose/);
   assert.match(version(), /^1\.0\.0-/);
   await healthy();
-  assert.deepEqual(stops(), [project], 'a failed update keeps the emergency stop');
+  assert.deepEqual(stops(), [project, second].sort(), 'a failed update keeps both, also the one that was pressed meanwhile');
   assert.deepEqual(notes(), ['before the update', 'after the update'], 'the data as it was');
 
   ok(service(two, 'back'));
   await healthy();
   assert.match(version(), /^0\.1\.0-/);
-  assert.deepEqual(stops(), [project], 'and so does going back');
+  assert.deepEqual(stops(), [project, second].sort(), 'and so does going back');
   assert.deepEqual(notes(), ['before the update'], 'the database from before the update');
   assert.ok(fs.readdirSync(layout.data).some((f) => f.startsWith('database-set-aside-')));
   ok(service(one, 'stop'));
@@ -262,7 +272,7 @@ try {
   git('fetch', '-q', '--depth=1', 'https://github.com/kfost-source/enriched-gravity', FIRST);
   git('checkout', '-q', 'FETCH_HEAD');
   assert.match(fs.readFileSync(path.join(old, 'package.json'), 'utf8'), /"version": "0\.1\.0"/);
-  const byHand = spawn(process.execPath, ['server/index.js'], { cwd: old, stdio: 'ignore' });
+  byHand = spawn(process.execPath, ['server/index.js'], { cwd: old, stdio: 'ignore' });
   const mine = path.join(old, 'data');
   for (let i = 0; i < 60 && !(await fetch('http://localhost:8787/').then((r) => r.ok, () => false)); i++) await new Promise((r) => setTimeout(r, 500));
   hub.dataDir = mine;
@@ -288,5 +298,6 @@ try {
   log(`::error title=Real installation::${`${printed.slice(-6000)}\n${e.stack}`.replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A')}`);
   throw e;
 } finally {
-  fs.rmSync(work, { recursive: true, force: true });
+  if (byHand?.exitCode === null && byHand.signalCode === null) byHand.kill();
+  fs.rmSync(work, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 }

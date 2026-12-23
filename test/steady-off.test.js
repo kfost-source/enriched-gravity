@@ -326,8 +326,10 @@ test('when its settings cannot be read, the hub leaves it to each controller wha
 });
 
 test('an "off" pressed while a version was tried is repeated after that version is undone', async (t) => {
-  for (const how of ['not confirmed', 'then Simulation', 'confirmed', 'taken back']) {
-    const { hub, owner, base, command, byAgent, sync } = await setUp(t);
+  const cases = ['not confirmed', 'then Simulation', 'confirmed', 'taken back', 'before, not confirmed', 'before, then confirmed', 'before, then taken back', '"on" is the safe value by then'];
+  for (const how of cases) {
+    const { hub, owner, base, command, byAgent, sync } = await setUp(t), early = how.startsWith('before');
+    if (early) await command(0);
     const file = path.join(hub.dataDir, 'enriched-gravity.db'), before = path.join(hub.dataDir, 'before.db'), tried = path.join(hub.dataDir, 'tried.db');
     await wait(1200); // what the hub saves once a second
     const complete = () => {
@@ -340,10 +342,19 @@ test('an "off" pressed while a version was tried is repeated after that version 
       fs.copyFileSync(file, before);
     });
     await owner.refresh();
-    await command(0);
-    const [off] = await sync(1);
-    if (how === 'confirmed') await sync(0, [off.id]);
-    if (how === 'taken back') await command(1);
+    if (how.startsWith('"on"')) {
+      const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
+      await owner.stepUp();
+      assert.equal((await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, limits: { refill: { safe: 1 } } } })).status, 200);
+      await command(1);
+    } else {
+      if (early) await wait(1200);
+      else await command(0);
+      const [off] = await sync(1);
+      assert.equal(off.value, 0);
+      if (how.endsWith('confirmed') && !how.includes('not')) await sync(0, [off.id]);
+      if (how.endsWith('taken back')) await command(1);
+    }
     if (how === 'then Simulation') await owner.call('PATCH', base, { sim: true });
     await wait(1200);
     // What the service does with the two databases. Twice, as after a power cut.
@@ -360,7 +371,7 @@ test('an "off" pressed while a version was tried is repeated after that version 
       fs.renameSync(before, file);
     });
     await wait(1200);
-    const holds = ['not confirmed', 'then Simulation'].includes(how);
+    const holds = how.endsWith('not confirmed') || how === 'then Simulation';
     if (holds) {
       assert.match(await byAgent(1), WAITS, how);
       const [again] = await sync(1);
