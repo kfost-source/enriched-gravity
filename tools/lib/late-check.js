@@ -10,7 +10,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Runs in the page: live connections wait for `__go()`, `__drop()` ends them, and `__reads` counts how often the project was read. */
 const HOLD = String(() => {
   const Real = window.EventSource, get = window.fetch, waiting = [], open = [];
-  localStorage.setItem('eg-keep-readings', 'no'); // the copy for offline use reads the projects by itself
+  try { localStorage.setItem('eg-keep-readings', 'no'); } catch {} // the copy for offline use reads the projects by itself; the empty page before the app has no storage
   window.__reads = 0;
   window.fetch = (url, ...rest) => { if (/^\/api\/projects\/[^/]+$/.test(url) && (rest[0]?.method ?? 'GET') === 'GET') window.__reads++; return get(url, ...rest); };
   window.EventSource = class {
