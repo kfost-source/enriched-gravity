@@ -11,7 +11,7 @@ const now = S.now;
 
 const ENUMS = {
   environment: ['indoor', 'greenhouse', 'outdoor', 'mixed'],
-  growMethod: ['none', 'nft', 'dwc', 'ebb_flow', 'drip', 'aeroponic', 'kratky', 'wicking', 'aquaponic'],
+  growMethod: ['none', 'soil', 'nft', 'dwc', 'ebb_flow', 'drip', 'aeroponic', 'kratky', 'wicking', 'aquaponic'],
   power: ['grid', 'solar_battery', 'hybrid', 'battery_only'],
   water: ['mains', 'rainwater', 'well', 'hauled'],
   controller: ['esp32', 'raspberry_pi', 'pi_pico', 'arduino', 'undecided'],
@@ -28,7 +28,7 @@ const FLAGS = {
   safety: ['manualOverride', 'failSafe', 'leakDetection', 'lowVoltageOnly'],
 };
 const DEFAULTS = {
-  environment: 'indoor', growMethod: 'nft', power: 'grid', water: 'mains', controller: 'esp32', connectivity: 'wifi',
+  environment: 'indoor', growMethod: 'none', power: 'grid', water: 'mains', controller: 'esp32', connectivity: 'wifi',
   viz: '3d', vizDetail: 'standard', dashboard: 'standard', automation: 'assisted', units: 'metric', skill: 'beginner',
 };
 
