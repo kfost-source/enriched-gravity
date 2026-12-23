@@ -37,12 +37,18 @@ const PREFS = {
 /** Run a check inside `lastUsed.run(new Set(), check)`: the last one in the set is the open window it used last. */
 export const lastUsed = new AsyncLocalStorage();
 
+/** What pages asked of a hub, in every browser started with `watch`: { at, url, status }. The app's own files are left out,
+ *  because a hub does not count them. */
+export const asked = [];
+
 export class Firefox {
   #id = 0;
   #waiting = new Map();
+  #asking = {};
   events = [];
 
-  static async launch(prefs = {}) {
+  /** `watch` writes requests to a hub down in `asked`. It costs time, so nothing that measures should use it. */
+  static async launch(prefs = {}, { watch = false } = {}) {
     const f = new Firefox();
     f.profile = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-firefox-'));
     fs.writeFileSync(path.join(f.profile, 'user.js'), Object.entries({ ...PREFS, ...prefs }).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join('\n'));
@@ -70,7 +76,7 @@ export class Firefox {
     await new Promise((resolve, reject) => { f.ws.onopen = resolve; f.ws.onerror = () => reject(new Error('Could not connect to Firefox.')); });
     f.ws.onmessage = ({ data }) => {
       const m = JSON.parse(data);
-      if (m.type === 'event') return f.events.push(m);
+      if (m.type === 'event') return m.method.startsWith('network.') ? f.#ask(m) : f.events.push(m);
       const w = f.#waiting.get(m.id);
       f.#waiting.delete(m.id);
       if (m.type === 'error') w?.reject(new Error(`${w.method}: ${m.error}: ${m.message}`));
@@ -83,7 +89,7 @@ export class Firefox {
     };
     const s = await f.send('session.new', { capabilities: {} });
     f.version = `${s.capabilities.browserName} ${s.capabilities.browserVersion}`;
-    await f.send('session.subscribe', { events: ['log.entryAdded'] });
+    await f.send('session.subscribe', { events: ['log.entryAdded', ...(watch ? ['network.beforeRequestSent', 'network.responseStarted'] : [])] });
     f.#keepInSight();
     return f;
   }
@@ -104,6 +110,12 @@ export class Firefox {
         /* the tab is gone already, or the browser has ended */
       }
     }
+  }
+
+  #ask({ method, params: { request, response } }) {
+    if (!/^http:\/\/localhost:\d+\/api\//.test(request.url)) return;
+    if (method === 'network.beforeRequestSent') asked.push(this.#asking[request.request] = { at: Date.now(), url: request.url, status: 0 });
+    else if (this.#asking[request.request]) this.#asking[request.request].status = response.status;
   }
 
   send(method, params = {}) {

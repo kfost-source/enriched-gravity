@@ -7,7 +7,7 @@ import os from 'node:os';
 const real = Date.now;
 let offset = Number(process.env.TEST_CLOCK_OFFSET) || 0;
 let asleep = 0; // the stopwatch of a sleeping computer can stand still
-let set = 0; // somebody changed the date and time
+let set = Number(process.env.TEST_DATE_OFFSET) || 0; // somebody changed the date and time
 Date.now = () => real() + offset + asleep + set;
 const up = os.uptime;
 os.uptime = () => up() + (offset + asleep) / 1000;
