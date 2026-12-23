@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Live data: signed ingest from hardware nodes, the built-in simulator, command
 // queueing with hard limits and expiry, history, and the browser event stream.
+import { log } from './log.js';
 import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
@@ -246,7 +247,7 @@ function trySimStep(project, dt) {
   try {
     simStep(project, dt);
   } catch (e) {
-    console.error('[enriched-gravity] simulator error:', e.message);
+    log.error('simulator_failed', 'simulator error.', { error: e });
   }
 }
 

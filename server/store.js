@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cfg } from './config.js';
+import { log } from './log.js';
 import { migrate, UpgradeError } from './migrations.js';
 
 const file = path.join(cfg.dataDir, 'enriched-gravity.db');
@@ -20,11 +21,11 @@ try {
 db.exec('PRAGMA busy_timeout = 5000');
 try {
   const { from, to, backup } = migrate(db, { backupDir: path.join(cfg.dataDir, 'backups') });
-  if (backup) console.log(`[enriched-gravity] database upgraded from version ${from} to ${to}. The previous one is saved as ${backup}`);
+  if (backup) log.info('upgraded', `database upgraded from version ${from} to ${to}. The previous one is saved as ${backup}`);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
 } catch (e) {
   if (!(e instanceof UpgradeError)) throw e;
-  console.error(`\n[enriched-gravity] ${e.message}\n`);
+  log.error('cannot_start', e.message);
   process.exit(1);
 }
 

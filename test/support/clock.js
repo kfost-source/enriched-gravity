@@ -5,7 +5,8 @@
 const real = Date.now;
 let offset = Number(process.env.TEST_CLOCK_OFFSET) || 0;
 Date.now = () => real() + offset;
-process.on('message', ({ advance }) => {
+process.on('message', ({ advance, signal }) => {
+  if (signal) return process.emit(signal, signal); // Windows cannot send one: it ends a program at once
   offset += advance;
   process.send({ offset });
 });
