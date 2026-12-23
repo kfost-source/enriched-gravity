@@ -63,8 +63,9 @@ export async function lateChecks(fx, check) {
     await check('late connection: the first controller shows, although it came before the connection', async () => {
       const p = await hub.project('Late controller');
       await hub.call('PATCH', `/api/projects/${p.id}`, { sim: false });
-      const mark = `document.querySelector('.marks a.mark')`, page = await open(p, 'hardware', says('nothing is measured or switched until you add one'));
-      await page.click('main .btn.primary');
+      const mark = `document.querySelector('.marks a.mark')`, page = await open(p, 'hardware', says('Without one, no output of this project can be switched'));
+      await page.until(`document.querySelector('.connect .choice:nth-child(3)')`);
+      await page.click('.connect .choice:nth-child(3)');
       await page.until(`document.querySelector('.modal input')`);
       await page.eval(type('.modal input', 'Half a na'));
       const report = await hub.controller(p), send = () => report({}).catch(() => {});

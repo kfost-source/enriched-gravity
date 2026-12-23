@@ -64,10 +64,10 @@ export async function wordsChecks(fx, check, shots) {
     await check('live hardware is only green while a controller is online', async () => {
       await open(`${T}/hardware`, says('until then the project runs in simulation'));
       await hub.call('PATCH', `/api/projects/${live.id}`, { sim: false });
-      await open(`${L}/hardware`, says('nothing is measured or switched until you add one'));
+      await open(`${L}/hardware`, says('Without one, no output of this project can be switched'));
       assert.doesNotMatch(await text(), /runs in simulation/);
       let [words, look] = await mark();
-      assert.match(words, /no controller yet/);
+      assert.match(words, /nothing connected yet/);
       assert.match(look, /warn/);
       const report = await hub.controller(live), send = () => report({ [live.channelDefs[0].key]: 50 }).catch(() => {});
       await send();
