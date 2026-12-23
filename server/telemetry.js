@@ -103,6 +103,14 @@ export function queueCommand(project, channelKey, value, actor, ip = '') {
   return { id: cmd.id, status: cmd.status };
 }
 
+/** The owner may have changed the limits, or switched AI control off, since a command was queued. */
+function stillAllowed(project, cmd) {
+  const c = project.channels.find((x) => x.key === cmd.channel);
+  if (c?.kind !== 'actuator' || cmd.value < c.min || cmd.value > c.max) return false;
+  if (c.type === 'boolean' && cmd.value !== 0 && cmd.value !== 1) return false;
+  return project.aiControl || !cmd.by.startsWith('ai:');
+}
+
 function sweepCommands() {
   const t = now();
   for (const [pid, q] of commands) {
@@ -321,6 +329,11 @@ export function registerTelemetry(route) {
         if (c.status !== 'pending') continue;
         const owner = siblings.find((n) => (n.channels || []).includes(c.channel));
         if (owner ? owner.id !== node.id : siblings.length > 1) continue;
+        if (!stillAllowed(project, c)) {
+          c.status = 'expired';
+          broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by });
+          continue;
+        }
         c.status = 'sent';
         c.node = node.id;
         commandsOut.push({ id: c.id, channel: c.channel, value: c.value, issued: c.created });

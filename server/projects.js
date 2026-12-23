@@ -94,6 +94,13 @@ export function view(p) {
   };
 }
 
+/** Outputs that are added, removed or given other limits by a new channel list. */
+function changedOutputs(before, after) {
+  const limits = (list) => new Map(list.filter((c) => c.kind === 'actuator').map((c) => [c.key, `${c.type} ${c.min} ${c.max}`]));
+  const [a, b] = [limits(before), limits(after)];
+  return [...new Set([...a.keys(), ...b.keys()])].filter((key) => a.get(key) !== b.get(key));
+}
+
 /**
  * Replace any of scene / channels / guide, all or none: every part is validated before the
  * live project changes. Used by the UI import and by the MCP tools.
@@ -118,6 +125,16 @@ export function applyDesign(p, design, actor, ip = '') {
   } catch (e) {
     if (e instanceof Invalid) throw new HttpError(400, 'invalid_design', e.message);
     throw e;
+  }
+  // With AI control on, the owner has allowed agents to drive these outputs within these limits.
+  // An agent must not extend that permission. Nor may it narrow a limit or remove an output:
+  // it could switch a pump on and then leave the owner no valid value to switch it off with.
+  if (next.channels && p.aiControl && actor !== 'owner') {
+    const keys = changedOutputs(p.channels, next.channels);
+    if (keys.length) {
+      audit(actor, 'output_limits_refused', `${p.name}: ${keys.join(', ')}`, ip);
+      throw new HttpError(403, 'output_limits', `While AI control is on, a connection cannot add or remove outputs or change their type, min or max: ${keys.join(', ')}. Ask the owner to make this change, or to switch AI control off in the project Settings tab while you redesign.`);
+    }
   }
   if (!changed.length) throw new HttpError(400, 'invalid_design', 'Nothing to update: send scene, channels or guide.');
   const missing = unboundKeys(next.scene ?? p.scene, next.channels ?? p.channels);
@@ -189,6 +206,10 @@ export function registerProjects(route) {
     if (b.aiControl !== undefined && !!b.aiControl !== !!p.aiControl) {
       // Letting an AI agent actuate hardware is the most sensitive switch in the app.
       if (ctx.session.sudoUntil < now()) throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
+      // The app names the design it showed the owner; an agent may have changed the limits since.
+      if (b.aiControl === true && b.revision !== undefined && b.revision !== p.revision) {
+        throw new HttpError(409, 'design_changed', 'The design changed while you were deciding. Check the output limits again.');
+      }
       next.aiControl = b.aiControl === true;
       events.push(['ai_control', next.aiControl ? 'enabled' : 'disabled']);
     }
