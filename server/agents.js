@@ -24,6 +24,15 @@ export function agentForRedirects(uris) {
   return null;
 }
 
+/** A name an app chose for itself, without anything that could dress up the text around it. */
+export const plainName = (name) => String(name).replace(/["\u201c\u201d\u2190-\u21ff\p{C}\p{Zl}\p{Zp}]/gu, ' ').replace(/ {2,}/g, ' ').trim() || 'Unnamed app';
+
+/** What a registered app is called wherever its own word is not enough. */
+export function appLabel(client) {
+  const agent = agentForRedirects(client.redirectUris);
+  return agent ? AGENTS[agent].name : `Other app: ${plainName(client.name)}`;
+}
+
 /**
  * The name used for a connection in the audit trail and on designs.
  * Sign-ins with a recognised callback carry the service's name; any other sign-in

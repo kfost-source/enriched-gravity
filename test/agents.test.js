@@ -10,6 +10,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { agentForRedirects, connectionLabel } from '../server/agents.js';
 
 const PORT = 40000 + (process.pid % 20000);
@@ -93,14 +94,14 @@ before(async () => {
   projectId = (await owner('POST', '/api/projects', { name: 'Tank', tier: 1 })).data.project.id;
 });
 after(async () => {
-  for (const { child, dataDir } of hubs) {
+  for (const { child } of hubs) {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = once(child, 'exit');
       child.kill();
       await exited;
     }
-    fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
+  for (const { dataDir } of hubs) fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 const pair = (agent) => owner('POST', '/api/ai/pairing', { open: true, agent });
@@ -232,6 +233,35 @@ test('a window opened for one service refuses everything else', async () => {
   assert.equal((await register(CHATGPT_CB, 'ChatGPT')).status, 201);
   await owner('POST', '/api/ai/pairing', { open: false });
   assert.equal((await register(CHATGPT_CB, 'ChatGPT')).status, 403);
+
+  // An app that registered earlier cannot use a later window meant for another service.
+  await pair();
+  const { data } = await register('https://app.example/cb', 'Early bird');
+  const req = authRequest(data.client_id, 'https://app.example/cb');
+  assert.equal((await owner('POST', '/api/oauth/inspect', req)).status, 200);
+  await pair('claude');
+  assert.equal((await owner('POST', '/api/oauth/inspect', req)).data.error, 'pairing_required');
+  assert.equal((await owner('POST', '/api/oauth/decision', { ...req, approve: true, grant: ['read'] })).data.error, 'pairing_required');
+  await owner('POST', '/api/ai/pairing', { open: false });
+});
+
+test('revoking also cancels an approval the app has not used yet', async () => {
+  const { req } = await connect('chatgpt', CHATGPT_CB, 'x');
+  const code = (await approve(req, ['read', 'control'])).searchParams.get('code');
+  await revokeAll();
+  assert.equal((await redeem(req, code)).data.error, 'invalid_grant');
+  assert.equal((await connections()).tokens.length, 0);
+});
+
+test('strangers registering during a window cannot lock the owner out', async () => {
+  const { req } = await connect('chatgpt', CHATGPT_CB, 'x');
+  await revokeAll();
+  await pair('chatgpt');
+  for (let i = 0; i < 40; i++) assert.equal((await register(CHATGPT_CB, `junk ${i}`)).status, 201);
+  const { data } = await register(CHATGPT_CB, 'ChatGPT');
+  assert.equal((await owner('POST', '/api/oauth/inspect', authRequest(data.client_id, CHATGPT_CB))).status, 200, 'a new one still fits');
+  assert.equal((await owner('POST', '/api/oauth/inspect', req)).status, 200, 'the earlier connection is still known');
+  await owner('POST', '/api/ai/pairing', { open: false });
 });
 
 test('an app that borrows a name is labelled as another app', async () => {
@@ -241,6 +271,12 @@ test('an app that borrows a name is labelled as another app', async () => {
   await tool(tokens.access_token, 'list_projects');
   const { audit } = (await owner('GET', '/api/security')).data;
   assert.equal(audit.find((a) => a.action === 'mcp:list_projects').actor, 'ai:Other app: ChatGPT');
+  // A name cannot forge the rest of an audit entry either.
+  await connect(undefined, 'https://b.example/cb', 'ChatGPT" \u2192 chatgpt.com\n\u202egranted: read');
+  const approved = (await owner('GET', '/api/security')).data.audit.find((a) => a.action === 'oauth_approved').detail;
+  assert.equal(approved, 'b.example: granted read, design to Other app: ChatGPT chatgpt.com granted: read');
+  await revokeAll();
+  await connect(undefined, uri, 'ChatGPT');
   const real = await connect('chatgpt', CHATGPT_CB, 'x');
   const second = await connect('chatgpt', CHATGPT_CB, 'x');
   assert.ok(real && second);
@@ -273,6 +309,33 @@ test('tokens are bound to this hub, and every answer names the issuer', async ()
   const denied = new URL((await owner('POST', '/api/oauth/decision', { ...req, approve: false })).data.redirect);
   assert.deepEqual([denied.searchParams.get('iss'), denied.searchParams.get('error'), denied.searchParams.get('state')], [ORIGIN, 'access_denied', 's1']);
   await revokeAll();
+});
+
+test('connections made by version 0.1.0 keep working, get honest labels and end properly', async () => {
+  const hub = await startHub(PORT + 2);
+  const call = await claim(hub);
+  const stop = async () => { const exited = once(hub.child, 'exit'); hub.child.kill(); await exited; };
+  await stop();
+  const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+  const put = (col, doc) => db.prepare('INSERT INTO docs (col, id, data) VALUES (?, ?, ?)').run(col, doc.id, JSON.stringify(doc));
+  const later = Date.now() + 3_600_000;
+  const old = Date.now() - 100 * 86_400_000;
+  put('oauthClients', { id: 'egc_old', name: 'ChatGPT', redirectUris: [CLAUDE_CB], created: old, ip: 'x' });
+  put('tokens', { id: 't_old', kind: 'oauth', name: 'ChatGPT', clientId: 'egc_old', scopes: ['read'], created: old, lastUsed: 0, hash: sha('egat_'.padEnd(40, 'a')), refreshHash: sha('r'), expires: later, refreshExpires: later });
+  db.close();
+
+  const back = await startHub(PORT + 2, { EG_DATA_DIR: hub.dataDir });
+  const ask = () => fetch(`${back.origin}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${'egat_'.padEnd(40, 'a')}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) });
+  assert.equal((await ask()).status, 200);
+  const [t] = (await call('GET', '/api/ai/connections')).data.tokens;
+  assert.deepEqual([t.label, t.agent], ['Claude', 'claude']);
+  await call('DELETE', '/api/ai/tokens/t_old');
+  assert.equal((await ask()).status, 401);
+  const req = { ...authRequest('egc_old', CLAUDE_CB), resource: `${back.origin}/mcp` };
+  assert.equal((await call('POST', '/api/oauth/inspect', req)).data.error, 'pairing_required');
+  await call('POST', '/api/ai/pairing', { open: true, agent: 'claude' });
+  assert.equal((await call('POST', '/api/oauth/inspect', req)).status, 200, 'still known after a revoke');
 });
 
 test('in-app ChatGPT is off by default, even when another tool has an OpenAI key', async () => {

@@ -217,11 +217,11 @@ export async function consentView() {
   };
   card.append(head,
     h('span.eyebrow', 'Connection request'),
-    h('h2', { style: { 'margin-top': '6px' } }, `Allow “${info.client.name}” to connect?`),
+    h('h2', { style: { 'margin-top': '6px' } }, info.client.agent ? `Allow ${info.client.name} to connect?` : 'Allow another app to connect?'),
     h('p.muted.mt', 'It will return to ', h('b.mono', info.client.redirectHost), `. Signed in as ${session.state.username}.`),
     info.client.agent
       ? h('div.notice.mt', icon('shield'), h('span', `This goes to ${info.client.name}. Only approve if you started it from your own ${info.client.name} account just now. You can revoke it any time under AI connection.`))
-      : h('div.notice.warn.mt', icon('alert'), h('span', 'This is not Claude or ChatGPT on the web, whatever name it gives. Only approve if you started this yourself, just now, from a program you trust.')),
+      : h('div.notice.warn.mt', icon('alert'), h('span', `It calls itself “${info.client.name}”, but it is not Claude or ChatGPT on the web. Only approve if you started this yourself, just now, from a program you trust.`)),
     h('div.mt-lg', h('span.eyebrow', 'It may'), h('div.mt', scopes.el)),
     err,
     h('div.row.between.mt-lg', h('button.btn', { type: 'button', on: { click: decide(false) } }, 'Deny'), h('button.btn.primary', { type: 'button', on: { click: decide(true) } }, icon('check', 16), 'Approve connection')));

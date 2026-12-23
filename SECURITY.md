@@ -110,17 +110,18 @@ is exactly the kind of feature that had to change. Instead:
   leaves Control unticked even if the app asked for it, and the hub never suggests it.
 - **Claude and ChatGPT get the same tools, permissions and limits.** A pairing window opened with
   *Connect Claude* or *Connect ChatGPT* accepts only that service's published return address; the
-  general window (*Another app*) accepts any. Every window closes after the first completed
-  connection.
+  general window (*Another app*) accepts any. An app that is not connected can neither register
+  nor ask for your approval outside a matching window. Every window closes after the first
+  completed connection.
 - **Names are not trusted.** A sign-in is labelled "Claude" or "ChatGPT" (consent screen, audit
   trail, designs) only when its return address is exactly the one that service documents
   (`server/agents.js`). Any other sign-in is recorded as "Other app: ...". The label shows which
   *service* receives access, not whose account there: approve only what you started yourself.
 - **Grants are bound to this hub.** A `resource` parameter naming any other address is refused at
-  consent, at the token endpoint and on refresh (RFC 8707), and tokens stop working if the hub's
-  address changes. Every answer to an app names the hub as issuer (`iss`, RFC 9207), so an app
+  consent, at the token endpoint and on refresh (RFC 8707), and sign-ins stop working if the hub's
+  address changes. (Access tokens you create by hand are not tied to an address.) Every answer to an app names the hub as issuer (`iss`, RFC 9207), so an app
   connected to several servers cannot be tricked into sending a code to the wrong one.
-- Revoking ends access at once. The app's registration (an id, a name and a return address; no
+- Revoking ends access at once, including an approval the app has not used yet. The app's registration (an id, a name and a return address; no
   secret) is kept for 90 days so ChatGPT can come back without being set up again, but coming
   back needs a new pairing window and your approval, exactly like a new app.
 - The hub does not fetch client ID metadata documents. Both services also support registration,
@@ -186,5 +187,8 @@ Software cannot make an unsafe build safe. Whatever the hub, an agent or the net
 - Passkeys (WebAuthn) are not implemented yet.
 - Rate limits and replay caches are in memory, sized for a single-owner instance; they reset on
   restart (timestamps still bound replay to a 90-second window).
+- An agent with **both** Design and Control can change a channel's min/max and then send a command
+  within the new range. Do not give one connection both, or watch it closely, and keep hard limits
+  in the controller.
 - No independent security audit has been done. Read the code, run `npm test`, and report what
   you find.

@@ -10,14 +10,14 @@ import { cfg } from './config.js';
 import { col, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
-import { AGENTS, agentForRedirects, connectionLabel, isAgent } from './agents.js';
+import { AGENTS, agentForRedirects, appLabel, connectionLabel, isAgent, plainName } from './agents.js';
 
 const now = S.now;
 export const SCOPES = ['read', 'design', 'control'];
 const ACCESS_MS = 3_600_000;
 const REFRESH_MS = 60 * 86_400_000;
 const MCP_URL = `${cfg.origin}/mcp`;
-const MAX_CLIENTS = 25;
+const MAX_WAITING = 25; // apps that registered but never connected
 const FORGET_UNUSED_MS = 86_400_000; // registered, never connected
 const FORGET_ENDED_MS = 90 * 86_400_000; // connected once, since revoked or expired
 
@@ -29,8 +29,18 @@ const codes = new Map(); // sha256(code) -> grant, single use, 60 s
 /** RFC 8707: a client that names a resource must name this hub's MCP endpoint. */
 const forThisHub = (resource) => resource === undefined || resource === MCP_URL || resource === `${MCP_URL}/`;
 const agentOf = (client) => agentForRedirects(client.redirectUris);
-const displayName = (client) => (agentOf(client) ? AGENTS[agentOf(client)].name : client.name);
-const connected = (clientId) => !!col.tokens.find((x) => x.clientId === clientId);
+const connected = (clientId) => !!col.tokens.find((x) => x.clientId === clientId && x.resource === MCP_URL && x.refreshExpires > now());
+
+/** Ends one connection: its tokens, and any approval its app has not used yet. */
+function endConnection(token) {
+  col.tokens.del(token.id);
+  for (const [k, g] of codes) if (g.clientId === token.clientId) codes.delete(k);
+  const client = col.oauthClients.get(token.clientId);
+  if (client && !connected(client.id)) {
+    client.ended = now();
+    col.oauthClients.put(client.id, client);
+  }
+}
 
 const cleanScopes = (list) => SCOPES.filter((s) => (Array.isArray(list) ? list : String(list || '').split(/[\s,]+/)).includes(s));
 
@@ -49,7 +59,7 @@ export function authenticateBearer(ctx) {
   const h = S.sha256(m[1]);
   const t = col.tokens.find((x) => x.hash === h);
   // Sign-in tokens are only good for the address they were granted for (it changes with EG_ORIGIN).
-  if (!t || (t.expires && t.expires < now()) || !forThisHub(t.resource)) {
+  if (!t || (t.expires && t.expires < now()) || (t.kind === 'oauth' && t.resource !== MCP_URL)) {
     if (!S.rateLimit(`bearer-fail:${ctx.ip}`, 20, 15 * 60_000)) throw new HttpError(429, 'rate_limited');
     throw deny();
   }
@@ -75,10 +85,11 @@ function validRedirect(u) {
 function checkRequest(q) {
   const client = col.oauthClients.get(String(q.client_id || ''));
   if (!client) throw new HttpError(400, 'unknown_client', 'This app is not registered here. In Enriched Gravity, open AI connection, press the Connect button for your AI, then connect again from there.');
-  // A connection that was revoked or ran out keeps its registration, because ChatGPT registers
-  // only once per plugin. Coming back still takes a pairing window, exactly like a new app.
-  if (client.granted && !connected(client.id) && !(pairingOpen() && (!pairingAgent || pairingAgent === agentOf(client)))) {
-    throw new HttpError(400, 'pairing_required', 'This connection was ended. In Enriched Gravity, open AI connection, press the Connect button for your AI, then connect again from there.');
+  // Registering is not enough: anything not connected right now needs an open window for its
+  // service, whether it is new, was revoked or ran out. (Ended registrations are kept because
+  // ChatGPT registers only once per plugin.)
+  if (!connected(client.id) && !(pairingOpen() && (!pairingAgent || pairingAgent === agentOf(client)))) {
+    throw new HttpError(400, 'pairing_required', 'The pairing window for this app is closed. In Enriched Gravity, open AI connection, press the Connect button for your AI, then connect again from there.');
   }
   if (!client.redirectUris.includes(q.redirect_uri)) throw new HttpError(400, 'bad_redirect', 'The return address does not match the one this app registered.');
   if (q.response_type !== 'code') throw new HttpError(400, 'unsupported_response_type');
@@ -108,22 +119,36 @@ setInterval(() => {
   const t = now();
   for (const [k, g] of codes) if (g.exp < t) codes.delete(k);
   for (const x of col.tokens.all()) {
-    if (x.kind === 'oauth' ? x.refreshExpires < t : x.expires && x.expires < t) col.tokens.del(x.id);
+    if (x.kind === 'oauth') {
+      if (x.refreshExpires < t) endConnection(x);
+    } else if (x.expires && x.expires < t) col.tokens.del(x.id);
   }
   // Apps that never completed a sign-in are forgotten after a day, ended connections after 90.
   for (const c of col.oauthClients.all()) {
-    const stale = c.granted ? t - c.granted > FORGET_ENDED_MS : t - c.created > FORGET_UNUSED_MS;
+    const stale = c.granted ? t - (c.ended || t) > FORGET_ENDED_MS : t - c.created > FORGET_UNUSED_MS;
     if (stale && !connected(c.id)) col.oauthClients.del(c.id);
   }
 }, 60_000).unref();
 
 /** "ChatGPT", then "ChatGPT 2" when a second one is connected at the same time. */
 function connectionName(client) {
-  const base = displayName(client);
+  const base = agentOf(client) ? AGENTS[agentOf(client)].name : plainName(client.name);
   const taken = new Set(col.tokens.all().map(connectionLabel));
   let name = base;
   for (let n = 2; taken.has(connectionLabel({ kind: 'oauth', agent: agentOf(client), name })); n++) name = `${base} ${n}`;
   return name;
+}
+
+// Connections made by version 0.1.0 have no address, service or label yet.
+for (const t of col.tokens.all()) {
+  const client = t.kind === 'oauth' && t.resource === undefined && col.oauthClients.get(t.clientId);
+  if (!client) continue;
+  client.granted ??= t.created;
+  col.oauthClients.put(client.id, client);
+  t.name = connectionName(client);
+  t.agent = agentOf(client);
+  t.resource = MCP_URL;
+  col.tokens.put(t.id, t);
 }
 
 export function registerOAuth(route) {
@@ -156,18 +181,16 @@ export function registerOAuth(route) {
     }
     const agent = agentForRedirects(uris);
     if (pairingAgent && agent !== pairingAgent) {
-      audit('anonymous', 'oauth_client_refused', `window is open for ${AGENTS[pairingAgent].name} only → ${new URL(uris[0]).host}`, ctx.ip);
-      return tokenError('access_denied', `The pairing window is open for ${AGENTS[pairingAgent].name} only.`, 403);
+      audit('anonymous', 'oauth_client_refused', `${new URL(uris[0]).host}: the window is open for ${AGENTS[pairingAgent].name} only`, ctx.ip);
+      return tokenError('access_denied', 'The pairing window is not open for this app.', 403);
     }
-    if (col.oauthClients.all().length >= MAX_CLIENTS) {
-      // Make room by forgetting the oldest ended connection; live and new ones stay.
-      const ended = col.oauthClients.all().filter((c) => c.granted && !connected(c.id)).sort((a, b) => a.granted - b.granted)[0];
-      if (!ended) return tokenError('access_denied', 'Too many registered apps.', 403);
-      col.oauthClients.del(ended.id);
-    }
+    // Strangers can register while a window is open, so they may only ever push out each other:
+    // the oldest app that never connected. Live and ended connections are the owner's.
+    const waiting = col.oauthClients.all().filter((c) => !c.granted).sort((a, b) => a.created - b.created);
+    for (const c of waiting.slice(0, Math.max(0, waiting.length - MAX_WAITING + 1))) col.oauthClients.del(c.id);
     const client = { id: `egc_${S.rid(12)}`, name: S.cleanText(ctx.body.client_name, 80, 'Unnamed app'), redirectUris: uris, created: now(), ip: ctx.ip };
     col.oauthClients.put(client.id, client);
-    audit('anonymous', 'oauth_client_registered', `"${client.name}" → ${new URL(uris[0]).host}`, ctx.ip);
+    audit('anonymous', 'oauth_client_registered', `${new URL(uris[0]).host}: ${appLabel(client)}`, ctx.ip);
     return {
       __status: 201,
       body: {
@@ -186,7 +209,7 @@ export function registerOAuth(route) {
   route('POST', '/api/oauth/inspect', { auth: 'session' }, (ctx) => {
     const client = checkRequest(ctx.body);
     return {
-      client: { name: displayName(client), agent: agentOf(client), redirectHost: new URL(ctx.body.redirect_uri).host, registered: client.created },
+      client: { name: agentOf(client) ? AGENTS[agentOf(client)].name : plainName(client.name), agent: agentOf(client), redirectHost: new URL(ctx.body.redirect_uri).host, registered: client.created },
       requested: cleanScopes(ctx.body.scope),
     };
   });
@@ -199,7 +222,7 @@ export function registerOAuth(route) {
     if (q.state) back.searchParams.set('state', q.state);
     if (q.approve !== true) {
       back.searchParams.set('error', 'access_denied');
-      audit('owner', 'oauth_denied', `"${displayName(client)}" → ${back.host}`, ctx.ip);
+      audit('owner', 'oauth_denied', `${back.host}: ${appLabel(client)}`, ctx.ip);
       return { redirect: back.toString() };
     }
     const scopes = cleanScopes(q.grant);
@@ -207,7 +230,7 @@ export function registerOAuth(route) {
     const code = S.rid(32);
     codes.set(S.sha256(code), { clientId: client.id, resource: MCP_URL, redirectUri: q.redirect_uri, challenge: q.code_challenge, scopes, exp: now() + 60_000 });
     back.searchParams.set('code', code);
-    audit('owner', 'oauth_approved', `"${displayName(client)}" → ${back.host} granted: ${scopes.join(', ')}`, ctx.ip);
+    audit('owner', 'oauth_approved', `${back.host}: granted ${scopes.join(', ')} to ${appLabel(client)}`, ctx.ip);
     return { redirect: back.toString() };
   });
 
@@ -231,8 +254,9 @@ export function registerOAuth(route) {
       if (!client) return tokenError('invalid_client', 'Unknown client.', 401);
       const token = { id: `t_${S.rid(9)}`, kind: 'oauth', name: connectionName(client), agent: agentOf(client), clientId: client.id, resource: g.resource, scopes: g.scopes, created: now(), lastUsed: 0 };
       client.granted = now();
+      delete client.ended;
       col.oauthClients.put(client.id, client);
-      pairingUntil = 0; // paired: nothing else gets in through this window
+      pairingUntil = 0; // paired: no other app can register or ask for approval through this window
       audit(`ai:${connectionLabel(token)}`, 'oauth_connected', `granted: ${token.scopes.join(', ')}`, ctx.ip);
       return { ...headers, ...issue(token) };
     }
@@ -241,15 +265,13 @@ export function registerOAuth(route) {
       const reused = col.tokens.find((x) => x.kind === 'oauth' && x.prevRefreshHash === h);
       if (reused) {
         // A rotated refresh token came back: assume it leaked and end the whole grant.
-        col.tokens.del(reused.id);
+        endConnection(reused);
         audit('system', 'oauth_refresh_reuse', `"${connectionLabel(reused)}" revoked`, ctx.ip);
         return tokenError('invalid_grant', 'Refresh token reuse detected. Connect again.');
       }
       const token = col.tokens.find((x) => x.kind === 'oauth' && x.refreshHash === h);
       if (!token || token.refreshExpires < now() || (b.client_id && b.client_id !== token.clientId)) return tokenError('invalid_grant', 'The refresh token is invalid or has expired.');
-      if (!forThisHub(b.resource) || !forThisHub(token.resource)) return tokenError('invalid_target', 'The resource is not this hub.');
-      token.resource = MCP_URL;
-      token.agent = agentForRedirects(col.oauthClients.get(token.clientId)?.redirectUris); // also labels connections made before labels existed
+      if (!forThisHub(b.resource) || token.resource !== MCP_URL) return tokenError('invalid_target', 'The resource is not this hub.');
       return { ...headers, ...issue(token) };
     }
     return tokenError('unsupported_grant_type', 'Use authorization_code or refresh_token.');
@@ -301,7 +323,7 @@ export function registerOAuth(route) {
   route('DELETE', '/api/ai/tokens/:id', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const t = col.tokens.get(ctx.params.id);
     if (!t) throw new HttpError(404, 'not_found');
-    col.tokens.del(t.id);
+    endConnection(t);
     audit('owner', 'token_revoked', `"${connectionLabel(t)}"`, ctx.ip);
     return { ok: true };
   });
