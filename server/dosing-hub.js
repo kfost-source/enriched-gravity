@@ -6,7 +6,7 @@ import { log } from './log.js';
 import { audit, col, db, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
-import { BY_OWNER, PlanError, checkPlan, decide, newDosing, pumpsOf } from './dosing.js';
+import { BY_OWNER, PlanError, checkPlan, decide, newDosing, pumpsOf, usedOf } from './dosing.js';
 import { Tank, tankFor } from './dosing-sim.js';
 import { newState, noteSent, step, wallClock } from './limits.js';
 
@@ -48,7 +48,7 @@ function of(project) {
     try {
       d.state = JSON.parse(r.state);
     } catch {
-      /* stays null: decide() then counts today's amounts as used up */
+      /* stays null: decide() then counts the amounts for 24 hours as used up */
     }
   }
   loaded.set(project.id, d);
@@ -121,7 +121,7 @@ function heldBy(d, { outs, manual }) {
 
 /**
  * One look, once a second and before each command from a person.
- * @param x { elapsed, date, stop, readings, usable, outs, manual, doc } usable and outs are those of the last step of limits.js
+ * @param x { elapsed, stop, readings, usable, outs, manual, doc } usable and outs are those of the last step of limits.js
  * @returns { output: { value: 0 or 1, name } } for every dosing pump, or null without a plan
  */
 export function run(project, x) {
@@ -139,7 +139,7 @@ export function run(project, x) {
   }
   const { restarted, resume } = d;
   const r = decide(d.plan, d.state, {
-    elapsed: x.elapsed, now: now(), date: x.date, on: d.enabled, stop: x.stop, resume, restarted, readings: x.readings, usable: x.usable,
+    elapsed: x.elapsed, now: now(), on: d.enabled, stop: x.stop, resume, restarted, readings: x.readings, usable: x.usable,
     ...heldBy(d, x), targets: targetsOf(project, d.plan), calibrated: calibratedAt(project),
   });
   const starts = r.state.phase === 'dosing' && d.state?.phase !== 'dosing';
@@ -213,7 +213,7 @@ export async function previewPlan(project, plan, doc, start = {}) {
     const values = { [plan.sensors.ph]: read.ph, [plan.sensors.ec]: read.ec, [plan.sensors.level]: level.max, [plan.mixer]: 1, ...doing };
     const readings = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, { v, age: 0 }]));
     const blocked = Object.fromEntries(pumps.filter((k) => limits.outs[k]?.blocked).map((k) => [k, limits.outs[k].blocked]));
-    const r = decide(plan, state, { elapsed: i ? 1000 : 0, now: t, date: at.date, on: true, readings, usable, blocked, targets, calibrated: { ph: from, ec: from } });
+    const r = decide(plan, state, { elapsed: i ? 1000 : 0, now: t, on: true, readings, usable, blocked, targets, calibrated: { ph: from, ec: from } });
     ({ state, status } = r);
     for (const e of r.events) if (events.length < 300) events.push({ ...e, t });
     const programs = pumps.filter((k) => r.outputs[k]).map((output) => ({ id: 'dosing', name: NAME, on: true, output, value: 1, type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00' }));
@@ -235,11 +235,12 @@ export async function previewPlan(project, plan, doc, start = {}) {
 
 /** What the owner and AI connections may see. */
 export function dosingView(project, { log: rows = 60 } = {}) {
-  const d = of(project), { plan } = d, day = d.state?.day;
+  const d = of(project), { plan } = d, used = plan ? usedOf(plan, d.state) : {};
   return {
     plan, enabled: d.enabled && !!project.sim?.enabled, offReason: d.enabled ? null : d.offReason, broken: d.broken, simulation: !!project.sim?.enabled, unsaved: d.unsaved,
     status: plan ? d.status : null, targets: plan ? targetsOf(project, plan) : null,
-    today: plan ? Object.fromEntries(pumpsOf(plan).map((p) => [p.output, { ml: Math.round((day?.ml?.[p.output] || 0) * 10) / 10, of: p.dailyMl }])) : {},
+    // Of the last 24 hours in which the hub ran. `ml` is never more than `of` when nobody knows how much it was.
+    used: plan ? Object.fromEntries(pumpsOf(plan).map((p) => [p.output, { ml: used[p.output] >= 1e6 ? p.dailyMl : Math.round(used[p.output] * 10) / 10, of: p.dailyMl }])) : {},
     calibration: Object.fromEntries(['ph', 'ec'].map((k) => [k, q.calibrated.get(project.id, k) ?? null])),
     log: q.recent.all(project.id, rows).map((r) => ({ ts: r.ts, type: r.type, ...JSON.parse(r.data) })),
   };
@@ -270,7 +271,7 @@ export function registerDosing(route, { docOf, stopped, look }) {
     if (isDosing(d)) refuse('dose_running', 'A dose is being given. Wait until it is over, or switch dosing off first.');
     if (plan !== null) fit(project, plan);
     if (JSON.stringify(plan) !== JSON.stringify(d.plan)) {
-      // The state stays: what was given today counts for the new plan as well.
+      // The state stays: what was given in the last 24 hours counts for the new plan as well.
       change(d, { plan, broken: false, enabled: false, previewed: null, offReason: d.enabled ? 'The plan was changed. Preview it again, then switch it on.' : null, status: null },
         () => audit('owner', plan ? 'dosing_plan_changed' : 'dosing_plan_deleted', project.name, ctx.ip));
     }

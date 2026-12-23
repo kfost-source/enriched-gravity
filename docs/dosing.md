@@ -43,9 +43,10 @@ There are two ways to dose, and they do not share a pump:
 ```
 
 - `litres` is the water in the tank at the **lowest** level at which dosing is allowed. It only guards against slips in the numbers: one dose of
-  acid or base may be at most 0.2 mL for each litre, and a day's amount 2 mL. For nutrients it is 2 and 20 mL. These caps are rough guesses,
+  acid or base may be at most 0.2 mL for each litre, and the amount for 24 hours 2 mL. For nutrients it is 2 and 20 mL. These caps are rough guesses,
   and strong acid is dangerous far below them.
 - `mlPerSec` is measured by the owner: run the pump into a measuring cylinder.
+- `dailyMl` is the most in any 24 hours in which the hub runs. It is not counted by the calendar, so midnight frees nothing.
 - `doseMl` is one dose, and always the same. The feeds' doses
   are also their ratio.
 - `mixSec` (120 to 7200): time after a dose before anything is measured. `steadySec` (30 to 600): how long both probes must
@@ -65,19 +66,20 @@ batches follows the one named here.
 2. **Choose one thing.** EC below its range comes first, because nutrients also move the pH. Then pH. A correction starts when the
    reading is outside its range, and ends when it reaches the middle.
 3. **One dose**, by one pump. For nutrients: the first concentrate, mix, the next concentrate, mix, and so on, because
-   concentrates that meet undiluted can form solids. The mixing time is never cut short.
+   concentrates that meet undiluted can form solids. The mixing time is never cut short. A round begins with the concentrate that got the fewest
+   doses in the last 24 hours, so that rounds which end early do not always leave out the same one.
 4. **Mix, wait, measure again.** Then start at 1. Only time counts in which the mixer reported that it runs, or in which new reports came
    from both probes. One call adds at most 5 seconds, so a computer that slept has not mixed or measured anything.
 
 Between two concentrates of a round nothing is measured, so that their ratio stays right. The round still ends early if the targets are gone, the EC is above
-its range, the day's amount is used up, a dose was cut short, or the hub was away for more than a minute.
+its range, the amount for 24 hours is used up, a dose was cut short, or the hub was away for more than a minute.
 
 EC above its range cannot be fixed by dosing. The app asks for fresh water and still looks after the pH.
 
 ## What stops it
 
 **It waits, and goes on by itself** when: a reading is missing, old or out of range; a probe is not steady; the mixer
-is off; the level is low; a limit blocks the pump; the day's amount is used up; the other of acid and base was used too recently; a calibration is
+is off; the level is low; a limit blocks the pump; the amount for 24 hours is used up; the other of acid and base was used too recently; a calibration is
 overdue.
 
 **It stops until the owner has looked** when:
@@ -93,16 +95,15 @@ overdue.
 | `maxDoses` did not get there | something eats the correction |
 | the hub restarted, or did not run for a minute, during a dose; or the controller stopped answering | nobody knows how much went in |
 | the plan was changed during a dose | the pump may not be the one it was. The hub should refuse such a change |
-| the saved state cannot be read, or the time is unknown | the day's amounts count as used up |
+| the saved state cannot be read, or the time is unknown | the amounts for 24 hours count as used up |
 
 Whenever it stops during a dose, the longest time that `maxOnSec` could allow is counted as given, not only the dose.
 
-The owner continues with an authenticator code. That does not give back any of the day's amount. If the clock already showed a
-later date than now, the amount counts for that date and dosing waits. The status names both dates, because either may be the wrong one. Continue then
-counts from today, with today's amount used up. When the later date comes again, what was counted for it still counts.
+The owner continues with an authenticator code. That does not give back any of the amount.
 
-If more than an hour of calendar time went by unmeasured since the last count began, because the hub was off or the clock was set, the next midnight does
-not free the day's amount: what was given then counts for the new day too. The status says so. The midnight after that counts again.
+**The amount for 24 hours** is counted in time that the hub measured itself. Setting the clock, another time zone, a restart or Continue changes nothing
+about it. While the hub is off, no time passes for this count, because nobody knows for certain how long that was. So a hub that is off for 8 hours every night
+frees an amount after about a day and a half, not after a day. While dosing waits for this, the status says how many hours of running are left.
 
 An emergency stop, switching dosing off, the owner's "off" for the pump, or another dosing pump that starts, ends a dose at once. What has gone in is counted, and the mixing time still has to
 pass before the next one. A dose that was cut short is checked afterwards like a whole one. If dosing was off or stopped for longer than
@@ -110,8 +111,8 @@ pass before the next one. A dose that was cut short is checked afterwards like a
 mixer on a timer no round and no check would ever be finished. So change the water with dosing switched off, or it may stop and ask.
 
 A change of the plan between doses starts over with mixing. A pump that was taken out is still told to be off for 10 minutes. If a
-liquid moves to another output, what it used of the day's amount moves with it, also if it was out of the plan for a while. After any change among the
-nutrients, the most that one of them used today counts for all of them, because the app cannot tell which is which.
+liquid moves to another output, what it used moves with it, also if it was out of the plan for a while. After any change among the nutrient
+pumps, the most that one of them gave before it counts for all of them, because the app cannot tell which is which.
 
 ## Through the limits, not around them
 
@@ -123,7 +124,7 @@ The decision only **wishes** for a pump to run. The wish goes the same way as an
 | `safe` 0 | off when anything is wrong |
 | `maxOnSec` from one dose and 12 s to two doses and 25 s | if the hub or its "off" is lost, this is the most that can go in. |
 | `restSec` of at least 60 | so that `maxOnSec` cannot start over at once |
-| `maxDailySec`, at most what `dailyMl` needs plus one dose | a second counter for the day, independent of this one. It counts a little more, so it can cut the last dose of a day short |
+| `maxDailySec`, at most what `dailyMl` needs plus one dose | a second counter, independent of this one. It goes by the calendar day and counts a little more, so it can cut a dose short |
 | an interlock on the mixer: `block: "off"` | no concentrate into still water |
 | an interlock on the level: `block: "below"`, at a tenth of the sensor's range or more | a small rest of water would get far too strong |
 
@@ -132,7 +133,7 @@ seconds or less: at 10 seconds the app stops at the first dose, because it can't
 slower pump or thinner acid instead of shorter doses. It may take at most 120 seconds.
 
 Amounts count while a pump **reports** that it runs, and while it was told to run and there is no report. A pump that somebody runs by hand
-counts from their command, and with the longest time its limits allow if the hub restarts meanwhile: it uses up the day's amount and needs the mixing time too, and it holds off the opposite of acid and base.
+counts from their command, and with the longest time its limits allow if the hub restarts meanwhile: it uses up the amount for 24 hours and needs the mixing time too, and it holds off the opposite of acid and base.
 
 Usable readings lie inside pH 3 to 10 and EC 0.05 to 9.9, because broken probes often report the ends of their scale. So a tank of pure water, with
 an EC near 0, needs its first nutrients by hand.
@@ -162,7 +163,7 @@ returns a new state and changes nothing it was given.
 | Input | |
 |---|---|
 | `elapsed` | ms since the last call, by a clock nobody can set. Call it every few seconds |
-| `now`, `date` | calendar time in ms and the local day: only for calibration and the day's amount. A day is over once the date is later than any seen before |
+| `now` | calendar time in ms, only for calibration |
 | `on`, `stop`, `resume` | dosing is switched on; emergency stop; the owner has just pressed Continue |
 | `readings` | `{ key: { v, age } }`, for the sensors and what the outputs report |
 | `usable` | which sensors `limits.js` finds usable |
@@ -241,5 +242,4 @@ pump, an empty bottle, a wrong or frozen probe. It is good for testing the rules
 
 # Not decided yet
 
-- where the plan, state and logs are stored. A backup must not give back the day's amount.
 - filling and draining water by itself, for EC that is too high. It risks a flood and is left out on purpose.

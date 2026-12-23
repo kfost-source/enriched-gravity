@@ -21,7 +21,8 @@ const BY_STOP = 'emergency stop', BY_SWITCH = 'dosing was switched off';
 /** The reason in `blocked` for a pump that the owner has switched off. */
 export const BY_OWNER = 'it was switched off by hand';
 const BY_PERSON = [BY_STOP, BY_SWITCH, BY_OWNER];
-const UNWATCHED_MS = 3_600_000; // more calendar time than this without a measured time beside it, and midnight is not believed
+const PIECE_MS = 1_800_000; // amounts are kept in pieces of up to this length, and each counts until all of it is a day old
+const LOST_ML = 1e6; // for an amount that nobody knows: more than any plan allows
 // The most one plan may give, in mL for each litre in the tank. Rough guards against a slip in the numbers.
 const MOST = { acid: { doseMl: 0.2, dailyMl: 2 }, base: { doseMl: 0.2, dailyMl: 2 }, feed: { doseMl: 2, dailyMl: 20 } };
 
@@ -112,12 +113,13 @@ export const newDosing = () => ({
   // `zero`: the pump still reported 0 this long after the command.
   dose: null, // { output, role, wanted, mlPerSec, ran, age, told, zero, running, seen, before, how }
   mixLeft: 0,
-  aim: null, // the correction under way: { what, range, doses, next, before, check, flat, flatFrom, cuts }
+  aim: null, // the correction under way: { what, range, doses, first, next, before, check, flat, flatFrom, cuts }
+  // `first`: the nutrient this round began with, `next`: how many the round has had, 0 when it is complete
   steady: null, // { ph: [lowest, highest], ec: [...], ages: [of the last reports], wait, ms }
   since: { acid: null, base: null }, // ms since the last one ended; null: never
-  day: { date: '', ml: {}, liquids: {}, unwatched: 0, kept: false, later: {} }, // mL for each output, and for each kind of liquid at the last change of the plan
-  clock: null, // calendar time of the last call. `unwatched` adds up what it moved on without being measured.
-  // `kept`: the amounts include the day before. `later`: { date: { ml, liquids } } of dates that the clock already showed once
+  // What was given in the last 24 hours in which the hub ran. No calendar and no clock can change it. `age`: ms since the
+  // end of this piece, `span`: ms since its beginning, `feeds`: the nutrient pumps that the plan had then.
+  used: [], // { output, role, feeds, ml, age, span }
   // Pumps that run without an order from here. `alone`: ms that nobody asked for. `grace`: ms that a pump
   // may still run after somebody ran it by hand. `quiet`: ms since then. `silent`: ms without a report. `seen`: a report said that it ran.
   other: {}, // { ms, alone, grace, quiet, silent, seen }
@@ -139,9 +141,9 @@ function isPlanText(text) {
 }
 
 /** Does the plan have the pumps that this correction goes on with? */
-function fits({ what, next }, planText) {
+function fits({ what, first, next }, planText) {
   const pumps = planText ? pumpsOf(JSON.parse(planText)).filter((p) => p.role === (what === 'ec' ? 'feed' : what)) : [];
-  return ['acid', 'base', 'ec'].includes(what) && Number.isInteger(next) && next >= 0 && next < pumps.length;
+  return ['acid', 'base', 'ec'].includes(what) && [first, next].every((n) => Number.isInteger(n) && n >= 0 && n < pumps.length);
 }
 
 /** Can this saved state be trusted? Anything unexpected counts as damage. */
@@ -158,12 +160,35 @@ function isIntact(s) {
     (a === null || (isObject(a) && fits(a, s.plan) && isPair(a.range) && Number.isInteger(a.doses) && isAmount(a.cuts) && isAmount(a.flat) && isAmount(a.flatFrom) && typeof a.check === 'boolean' && (a.before === null ? !a.check : isValues(a.before)))) &&
     (w === null || (isObject(w) && isPair(w.ph) && isPair(w.ec) && isPair(w.ages) && isAmount(w.wait) && isAmount(w.ms))) &&
     isObject(s.since) && ['acid', 'base'].every((k) => s.since[k] === null || isAmount(s.since[k])) &&
-    isObject(s.day) && typeof s.day.date === 'string' && allAmounts(s.day.ml) && allAmounts(s.day.liquids) && isAmount(s.day.unwatched) && typeof s.day.kept === 'boolean' && isObject(s.day.later) && Object.values(s.day.later).every((x) => isObject(x) && allAmounts(x.ml) && allAmounts(x.liquids)) && (s.clock === null || isAmount(s.clock)) &&
+    Array.isArray(s.used) && s.used.every((e) => isObject(e) && typeof e.output === 'string' && ['acid', 'base', 'feed'].includes(e.role) && typeof e.feeds === 'string' && [e.ml, e.age, e.span].every(isAmount)) &&
     isObject(s.other) && Object.values(s.other).every((o) => isObject(o) && [o.ms, o.alone, o.grace, o.quiet, o.silent].every(isAmount) && typeof o.seen === 'boolean') &&
     isAmount(s.away) &&
     allAmounts(s.leaving)
   );
 }
+
+/* ---------- what was given in the last 24 hours ---------- */
+
+const feedsOf = (plan) => JSON.stringify(plan.feeds.map((f) => f.output));
+
+/**
+ * The most that this pump's liquid may have had. Acid and base count on whichever output they were. Nobody says which
+ * nutrient is which: after a change among their pumps, the most that any of them gave before it counts for all.
+ */
+function usedBy(p, used, feeds) {
+  let ml = 0;
+  const before = {}; // feeds -> output -> mL
+  for (const e of used) {
+    if (p.role === 'feed' && e.role === 'feed' && e.feeds !== feeds) {
+      const was = (before[e.feeds] ||= {});
+      was[e.output] = (was[e.output] || 0) + e.ml;
+    } else if (e.output === p.output || (p.role !== 'feed' && e.role === p.role)) ml += e.ml;
+  }
+  for (const was of Object.values(before)) ml += Math.max(...Object.values(was));
+  return ml;
+}
+/** { output: mL of the last 24 hours in which the hub ran } for the pumps of a plan. */
+export const usedOf = (plan, state) => Object.fromEntries(pumpsOf(plan).map((p) => [p.output, usedBy(p, Array.isArray(state?.used) ? state.used : [], feedsOf(plan))]));
 
 /* ---------- the decision ---------- */
 
@@ -176,13 +201,20 @@ export function decide(plan, state, input) {
   const report = (key) => (Number.isFinite(readings[key]?.v) && readings[key].age >= 0 && readings[key].age <= REPORT_MS ? readings[key] : null);
   const values = () => ({ ph: readings[plan.sensors.ph]?.v ?? null, ec: readings[plan.sensors.ec]?.v ?? null });
   const isOpen = () => s.phase === 'dosing' || s.phase === 'ending';
-  const count = (output, ml) => (s.day.ml[output] = (s.day.ml[output] || 0) + ml);
+  const usedNow = (p) => usedBy(p, s.used, feedsOf(plan));
+  let feeds = s.plan === null ? feedsOf(plan) : feedsOf(JSON.parse(s.plan));
+  const count = ({ output, role }, ml) => {
+    if (!(ml > 0)) return;
+    const last = s.used.findLast((e) => e.output === output && e.role === role && e.feeds === feeds);
+    if (last && last.span < PIECE_MS) Object.assign(last, { ml: last.ml + ml, age: 0 });
+    else s.used.push({ output, role, feeds, ml, age: 0, span: 0 });
+  };
   const mix = () => Object.assign(s, { phase: 'mixing', mixLeft: plan.mixSec * 1000, steady: null });
 
   /** The dose is over, one way or another: write it down, and give it time to mix. */
   function finish(how, ran) {
     const { dose } = s, more = Math.max(0, ran - dose.ran);
-    count(dose.output, more / 1000 * dose.mlPerSec);
+    count(dose, more / 1000 * dose.mlPerSec);
     events.push({ type: 'dose', output: dose.output, role: dose.role, wanted: dose.wanted, ml: round((dose.ran + more) / 1000 * dose.mlPerSec), most: how === 'stopped', how, before: dose.before });
     if (dose.role !== 'feed') s.since[dose.role] = 0;
     s.dose = null;
@@ -203,44 +235,26 @@ export function decide(plan, state, input) {
 
   // 1. Can the state be used, and does it belong to this plan?
   if (!intact) {
-    s.day = { date: typeof input.date === 'string' ? input.date : '', ml: Object.fromEntries(pumps.map((p) => [p.output, p.dailyMl])), liquids: {}, unwatched: 0, kept: false, later: {} };
+    for (const role of ['acid', 'base', 'feed']) s.used.push({ output: '', role, feeds: '', ml: LOST_ML, age: 0, span: 0 });
     s.since = { acid: 0, base: 0 };
-    halt("What was saved about dosing cannot be read. Today's amounts count as used up.");
+    halt("What was saved about dosing cannot be read. The amounts for 24 hours count as used up.");
   }
-  // The clock went on while the hub was off, or somebody set it. How much of that time really passed is not known.
-  if (isAmount(input.now)) {
-    if (s.clock !== null) s.day.unwatched += Math.max(0, input.now - s.clock - (input.restarted ? 0 : dt));
-    s.clock = input.now;
+  for (const e of s.used) {
+    e.age += dt;
+    e.span += dt;
   }
-  if (input.date > s.day.date) {
-    // So the day before may not be over yet. Then what was given counts for this day too, until the next midnight.
-    if (s.day.unwatched > UNWATCHED_MS) Object.assign(s.day, { date: input.date, unwatched: 0, kept: true });
-    else s.day = { ...newDosing().day, date: input.date, later: s.day.later };
-    // The clock showed this date once before, and what was given then counts.
-    for (const [date, was] of Object.entries(s.day.later)) {
-      if (date === input.date) for (const k of ['ml', 'liquids']) s.day[k] = highest(s.day[k], was[k]);
-      if (date <= input.date) delete s.day.later[date];
-    }
-  }
+  s.used = s.used.filter((e) => e.age < DAY);
   for (const k of ['acid', 'base']) if (s.since[k] !== null) s.since[k] += dt;
   const planText = JSON.stringify(plan);
   if (s.plan !== planText) {
     if (s.plan !== null) {
-      for (const old of pumpsOf(JSON.parse(s.plan))) {
-        if (!pumps.some((p) => p.output === old.output)) s.leaving[old.output] = 0;
-        s.day.liquids[old.role] = Math.max(s.day.liquids[old.role] || 0, s.day.ml[old.output] || 0);
-      }
-      // The same liquid on another output does not get a second amount for today, also if it was gone meanwhile. Nobody
-      // says which nutrient is which, so after a change among them the most that any of them used counts for all.
-      const outputsOf = (list, role) => JSON.stringify(list.filter((p) => p.role === role).map((p) => p.output));
-      for (const p of pumps) {
-        if (outputsOf(pumpsOf(JSON.parse(s.plan)), p.role) !== outputsOf(pumps, p.role)) s.day.ml[p.output] = Math.max(s.day.ml[p.output] || 0, s.day.liquids[p.role] || 0);
-      }
+      for (const old of pumpsOf(JSON.parse(s.plan))) if (!pumps.some((p) => p.output === old.output)) s.leaving[old.output] = 0;
       if (s.dose) halt('The plan was changed during a dose. Look at the pump before you continue.');
       else if (s.phase !== 'stopped') mix();
       s.aim = null;
     }
     s.plan = planText;
+    feeds = feedsOf(plan);
   }
   for (const key of Object.keys(s.leaving)) {
     s.leaving[key] += dt;
@@ -255,7 +269,7 @@ export function decide(plan, state, input) {
     for (const p of pumps) {
       const o = s.other[p.output];
       if (!o?.ms) continue;
-      count(p.output, Math.max(0, worstMs(p) - o.ms) / 1000 * p.mlPerSec);
+      count(p, Math.max(0, worstMs(p) - o.ms) / 1000 * p.mlPerSec);
       if (p.role !== 'feed') s.since[p.role] = 0;
       delete s.other[p.output];
       if (s.phase === 'idle' || s.phase === 'mixing') {
@@ -277,7 +291,7 @@ export function decide(plan, state, input) {
     const runs = r ? r.v > 0 : s.phase === 'dosing';
     if (runs || dose.running) { // it may have stopped anywhere since the last look
       dose.ran += dt;
-      count(dose.output, dt / 1000 * dose.mlPerSec);
+      count(dose, dt / 1000 * dose.mlPerSec);
     }
     dose.running = runs;
   }
@@ -302,12 +316,12 @@ export function decide(plan, state, input) {
       }
       if (p.role !== 'feed') s.since[p.role] = 0;
     } else if (!s.other[p.output]) continue;
-    if (o.ms) count(p.output, dt / 1000 * p.mlPerSec); // it may have stopped anywhere since the last look
+    if (o.ms) count(p, dt / 1000 * p.mlPerSec); // it may have stopped anywhere since the last look
     if (!runs && !silent) {
       Object.assign(o, { ms: 0, silent: 0, seen: false, alone: Math.max(0, o.alone - dt / 10) }); // a relay that chatters adds up
       if (!o.alone && !o.grace) delete s.other[p.output];
       else o.grace = Math.max(0, o.grace - dt);
-    } else if (!hand && !o.grace && r?.v > 0 && (o.alone > ANSWER_MS || s.day.ml[p.output] > p.dailyMl)) halt(`The pump "${p.output}" runs although it should be off. Cut its power and look at it.`);
+    } else if (!hand && !o.grace && r?.v > 0 && (o.alone > ANSWER_MS || usedNow(p) > p.dailyMl)) halt(`The pump "${p.output}" runs although it should be off. Cut its power and look at it.`);
   }
   if (foreign && (s.phase === 'idle' || s.phase === 'mixing')) {
     s.aim = null;
@@ -315,15 +329,6 @@ export function decide(plan, state, input) {
   }
 
   if (!timed) halt('The time since the last look is not known.');
-  if (input.resume && s.day.date > input.date) {
-    // The clock was ahead once, or is behind now. The owner starts a new count, and today counts as used up.
-    const { date, ml, liquids, later } = s.day, was = later[date] || { ml: {}, liquids: {} };
-    s.day = {
-      ...newDosing().day, date: input.date, ml: Object.fromEntries(pumps.map((p) => [p.output, Math.max(p.dailyMl, ml[p.output] || 0)])), liquids,
-      later: { ...later, [date]: { ml: highest(ml, was.ml), liquids: highest(liquids, was.liquids) } },
-    };
-    events.push({ type: 'new_day_count' });
-  }
   if (input.resume && s.phase === 'stopped' && intact && timed) {
     Object.assign(s, { why: null, other: {} });
     events.push({ type: 'continued' });
@@ -404,7 +409,7 @@ export function decide(plan, state, input) {
   function begin(p) {
     s.dose = { output: p.output, role: p.role, wanted: p.doseMl, mlPerSec: p.mlPerSec, ran: 0, age: 0, told: 0, zero: 0, running: false, seen: false, before: values(), how: null };
     s.phase = 'dosing';
-    s.aim.next = s.aim.what === 'ec' ? (p.index + 1) % plan.feeds.length : 0;
+    s.aim.next = s.aim.what === 'ec' ? (s.aim.next + 1) % plan.feeds.length : 0;
     s.aim.check = s.aim.next === 0;
   }
 
@@ -412,8 +417,8 @@ export function decide(plan, state, input) {
     const now = values(), t = input.targets, targets = isRange(t?.ph) && isRange(t?.ec);
     // Finish a round of nutrients without measuring, so that their ratio stays right.
     if (s.aim?.what === 'ec' && s.aim.next > 0) {
-      const p = pumps.find((x) => x.role === 'feed' && x.index === s.aim.next);
-      if (targets && now.ec <= t.ec[1] && (s.day.ml[p.output] || 0) + p.doseMl <= p.dailyMl) {
+      const p = pumps.find((x) => x.role === 'feed' && x.index === (s.aim.first + s.aim.next) % plan.feeds.length);
+      if (targets && now.ec <= t.ec[1] && usedNow(p) + p.doseMl <= p.dailyMl) {
         if (input.blocked?.[p.output]) return `Waiting: ${input.blocked[p.output]}.`;
         begin(p);
         return null;
@@ -449,7 +454,7 @@ export function decide(plan, state, input) {
       const what = now.ec < t.ec[0] && plan.feeds.length ? 'ec' : now.ph > t.ph[1] ? 'acid' : now.ph < t.ph[0] ? 'base' : null;
       if (!what) return now.ec > t.ec[1] ? 'EC is too high. Add fresh water: dosing cannot lower it.' : now.ec < t.ec[0] ? 'EC is too low, and there is no nutrient pump.' : 'All is well.';
       if (what !== 'ec' && !plan[what]) return `pH is too ${what === 'acid' ? 'high' : 'low'}, and there is no pump for ${NAMES[what]}.`;
-      s.aim = { what, range: copy(what === 'ec' ? t.ec : t.ph), doses: 0, next: 0, before: null, check: false, flat: 0, flatFrom: what === 'ec' ? now.ec : now.ph, cuts: 0 };
+      s.aim = { what, range: copy(what === 'ec' ? t.ec : t.ph), doses: 0, first: 0, next: 0, before: null, check: false, flat: 0, flatFrom: what === 'ec' ? now.ec : now.ph, cuts: 0 };
     }
 
     const { aim } = s, needed = pumps.filter((p) => p.role === (aim.what === 'ec' ? 'feed' : aim.what));
@@ -457,13 +462,29 @@ export function decide(plan, state, input) {
     const other = { acid: 'base', base: 'acid' }[aim.what];
     if (other && s.since[other] !== null && s.since[other] < plan.oppositeSec * 1000) return `Waiting: ${NAMES[other]} was used too recently.`;
     for (const p of needed) {
-      if ((s.day.ml[p.output] || 0) + p.doseMl > p.dailyMl) return `Waiting: today's amount of ${NAMES[aim.what]} is used up.${s.day.date > input.date ? ` It counts for ${s.day.date}, but the clock of the hub now says ${input.date}. Check the clock first. If it is right now, press Continue to count from today: dosing goes on tomorrow.` : s.day.kept ? ' It includes the day before, because the hub was off or its clock was changed, and nobody knows how long ago that was. Dosing goes on tomorrow.' : ''}`;
+      if (usedNow(p) + p.doseMl > p.dailyMl) return `Waiting: the amount of ${NAMES[aim.what]} for 24 hours is used up. ${freeAgain(p)}`;
       if (input.blocked?.[p.output]) return `Waiting: ${input.blocked[p.output]}.`;
     }
     aim.doses += 1;
     aim.before = now;
-    begin(needed[0]);
+    // Rounds that end early would always leave out the last ones. So the concentrate that got the fewest doses goes first.
+    const had = needed.map((p) => s.used.reduce((ml, e) => (e.output === p.output && e.feeds === feeds ? ml + e.ml : ml), 0) / p.doseMl);
+    aim.first = had.findIndex((n) => n < Math.min(...had) + 0.5);
+    begin(needed[aim.first]);
     return null;
+  }
+  /** When there is room for a dose again. */
+  function freeAgain(p) {
+    const ages = [...new Set(s.used.map((e) => e.age))].sort((a, b) => b - a); // these go one after the other
+    const isFree = (age) => usedBy(p, s.used.filter((e) => e.age < age), feedsOf(plan)) + p.doseMl <= p.dailyMl;
+    let low = 0, high = ages.length - 1;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (isFree(ages[mid])) high = mid;
+      else low = mid + 1;
+    }
+    const minutes = Math.ceil((DAY - ages[low]) / 60_000);
+    return `Dosing can go on in ${minutes > 90 ? `about ${Math.ceil(minutes / 60)} hours` : `${minutes} min`}. Only time in which the hub runs counts.`;
   }
   function stopNow(why) {
     halt(why);
@@ -493,8 +514,6 @@ export function decide(plan, state, input) {
   return { state: s, outputs, status: { phase: s.phase, text, reminders, next: s.aim?.what ?? null }, events };
 }
 
-/** For each key, the higher of two amounts. */
-const highest = (a, b) => Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((k) => [k, Math.max(a[k] || 0, b[k] || 0)]));
 const isBelievable = (k, v) => v >= BELIEVABLE[k][0] && v <= BELIEVABLE[k][1];
 const isRange = (r) => isPair(r) && r[0] <= r[1];
 const round = (v) => Math.round(v * 100) / 100;

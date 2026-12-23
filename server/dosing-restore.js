@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What a restored backup may do to dosing: the plan and the calibrations come from the backup, dosing is off,
-// and what was given today still counts.
+// and what was given in the last 24 hours still counts.
 import path from 'node:path';
 import { migrate } from './migrations.js';
 
@@ -27,7 +27,7 @@ export function carryDosing(current, next, file) {
   for (const row of rows) {
     if (!there.get(row.project)) continue; // made after the backup
     const to = load.get(row.project);
-    // Without a plan the state is kept all the same: a plan that is saved later today does not get a new amount.
+    // Without a plan the state is kept all the same: a plan that is saved soon after does not get a new amount.
     save.run(row.project, to?.plan ?? 'null', row.state, to ? 'Older data was restored.' : null);
     for (const r of later.all(row.project, last.get(row.project).ts ?? -1)) add.run(row.project, r.ts, r.type, r.data);
   }
