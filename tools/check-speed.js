@@ -48,7 +48,7 @@ try {
   }
   got.start = starts.sort((a, b) => a - b)[2];
   await hub.claim();
-  await hub.project('Demo grow rack', 3);
+  await hub.project('Pump station');
   await new Promise((r) => setTimeout(r, 10_000));
   got.memory = hub.residentMB();
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Measures the app with a lot in it: many projects and a year of history, all made up.
+// Measures the app with a lot in it: many projects and a year of history, all simulated.
 // Goals (docs/performance.md): a click responds within 100 ms, a screen opens within 1 second,
 // and scrolling and panning stay smooth.
 //
@@ -75,9 +75,9 @@ try {
   await hub.start();
   await hub.claim();
   const projects = [];
-  for (let i = 1; i <= COUNT; i++) projects.push(await hub.project(`Demo rack ${i}`, 3, 'Made-up project used for measuring.'));
+  for (let i = 1; i <= COUNT; i++) projects.push(await hub.project(`Station ${i}`, { description: 'Used for measuring.' }));
   await hub.stop();
-  console.error('writing made-up history');
+  console.error('writing simulated history');
   const hours = yearOfHours(hub, projects);
   for (const [i, p] of projects.entries()) hub.fillHistory(p, { minutes: i ? 1440 : 30 * 1440 });
   note('Start-up to first page', [await hub.start()], 2000);
@@ -115,6 +115,7 @@ try {
     }
     await page.eval(`[...document.querySelectorAll('.modal button')].find((b) => b.textContent === 'Close').click()`);
     await wait(300);
+    await page.click('.tabs .more');
     keep('History', await click(page, `.tabs a[data-tab="history"]`, `!!document.querySelector('.chart .line')?.getAttribute('d')`));
     await page.eval(`[...document.querySelectorAll('.seg button')].find((b) => b.textContent === '1 year').id = 'year'`);
     await page.eval(`window.__old = document.querySelector('.chart .line').getAttribute('d')`);

@@ -40,16 +40,16 @@ async function openTestMode(t) {
 test('test mode opens signed in, on throwaway simulated data, and says so', async (t) => {
   const tm = await openTestMode(t);
   const page = await call(tm.port, 'GET', '/');
-  assert.match(page.text, /<body><p class="test-mode-bar"[^>]*><b>TEST MODE<\/b>/);
+  assert.match(page.text, /<body><p class="test-mode-bar"[^>]*><b>LOCAL SESSION<\/b>/);
   assert.match(page.headers['content-security-policy'], /script-src 'self'(;|$)/, 'the strict browser policy is unchanged');
   assert.equal((await call(tm.port, 'GET', '/test-mode.css')).status, 200);
 
-  for (const url of ['/index.html', '/oauth/authorize?x=1']) assert.match((await call(tm.port, 'GET', url)).text, /<b>TEST MODE<\/b>/, `${url} is marked too`);
+  for (const url of ['/index.html', '/oauth/authorize?x=1']) assert.match((await call(tm.port, 'GET', url)).text, /<b>LOCAL SESSION<\/b>/, `${url} is marked too`);
 
   // A real hub's cookies on the same computer are not used.
   const st = await call(tm.port, 'GET', '/api/state', { headers: { Cookie: 'eg_s=real-session; eg_d=real-device' } });
   assert.equal(st.data.authenticated, true);
-  assert.equal(st.data.username, 'demo-grower');
+  assert.equal(st.data.username, 'operator');
 
   // A real hub at this address may have left its offline worker, which would show the app unmarked.
   assert.doesNotMatch(page.text, /data-shell/, 'the page starts no worker of its own');
@@ -61,7 +61,7 @@ test('test mode opens signed in, on throwaway simulated data, and says so', asyn
   assert.equal((await call(tm.port, 'GET', '/api/projects', { headers: { 'X-EG-CSRF': st.data.csrf } })).status, 200);
 
   const { projects } = (await call(tm.port, 'GET', '/api/projects')).data;
-  assert.equal(projects.length, 3);
+  assert.deepEqual(projects.map((p) => p.name), ['Nutrient Dosing Machine']);
   assert.ok(projects.every((p) => p.sim && !p.nodes));
 
   const write = { Origin: tm.origin, 'X-EG-Request': 'fetch', 'X-EG-CSRF': st.data.csrf, 'Content-Type': 'application/json' };
@@ -129,7 +129,7 @@ test('test mode answers on this computer only', async (t) => {
 });
 
 test('test mode refuses real hub settings', async () => {
-  const real = [{ EG_ORIGIN: 'https://farm.example.org' }, { EG_HOST: '0.0.0.0' }, { EG_TLS_CERT: 'x.pem' }, { EG_TRUST_PROXY: '1' }, { EG_DATA_DIR: 'data' }, { EG_MASTER_KEY: 'a'.repeat(64) }, { EG_PORT: '8787' }, { NODE_ENV: 'production' }];
+  const real = [{ EG_ORIGIN: 'https://hub.example.org' }, { EG_HOST: '0.0.0.0' }, { EG_TLS_CERT: 'x.pem' }, { EG_TRUST_PROXY: '1' }, { EG_DATA_DIR: 'data' }, { EG_MASTER_KEY: 'a'.repeat(64) }, { EG_PORT: '8787' }, { NODE_ENV: 'production' }];
   for (const env of real) {
     const p = spawn(process.execPath, [launcher], { env: { ...clean(), ...env }, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
     let err = '';

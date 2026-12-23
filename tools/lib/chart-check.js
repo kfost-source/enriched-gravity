@@ -9,9 +9,9 @@ import { Hub } from './hub.js';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 
-/** A made-up rack with 30 days of pH, a year of hours, two batches and a grow log. */
+/** A simulated project with 30 days of pH, a year of hours, two batches and a grow log. */
 async function chartProject(hub) {
-  const p = await hub.project('Grow rack', 3, 'Leafy greens and herbs.');
+  const p = await hub.project('Pump station', { description: 'Two basins, a pump and its sensors.' });
   const ph = p.channelDefs.find((c) => /^ph$/i.test(c.unit));
   const base = `/api/projects/${p.id}`, now = Date.now(), at = (days) => Math.round(now - days * DAY);
   const start = async (plant, name, from, stage, since) => {

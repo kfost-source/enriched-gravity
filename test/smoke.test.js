@@ -3,6 +3,7 @@
 // Run with: npm test
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { TANK } from '../tools/lib/designs.js';
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -186,11 +187,13 @@ test('a new device must be approved with the code it displays', async () => {
   assert.equal((await again.call('POST', '/api/auth/login', { username: 'kurt', password: PASSWORD, code: recovery[0] })).status, 401);
 });
 
-test('projects start with a validated, simulated starter twin', async () => {
+test('a new project starts empty, and a design is simulated at once', async () => {
   const res = await owner.call('POST', '/api/projects', { name: 'Balcony tank', tier: 1, settings: { viz: '3d' }, brief: 'test' });
   assert.equal(res.status, 200);
   projectId = res.data.project.id;
-  assert.ok(res.data.project.scene.objects.length > 3);
+  assert.deepEqual([res.data.project.scene.objects, res.data.project.channelDefs], [[], []]);
+  assert.equal((await owner.call('POST', '/api/projects', { name: 'x', tier: 1, start: 'constructor' })).status, 400);
+  assert.equal((await owner.call('PUT', `/api/projects/${projectId}/design`, TANK)).status, 200);
   await new Promise((r) => setTimeout(r, 2300));
   const p = (await owner.call('GET', `/api/projects/${projectId}`)).data.project;
   assert.equal(typeof p.values.tank_level.v, 'number');

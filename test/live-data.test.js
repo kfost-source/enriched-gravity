@@ -4,6 +4,7 @@
 // Runs in this process with a simulated controller.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { TANK } from '../tools/lib/designs.js';
 import { EventEmitter } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import fs from 'node:fs';
@@ -42,6 +43,7 @@ const call = (key, params = {}, body = {}, more = {}) =>
 
 function setup() {
   const { id } = call('POST /api/projects', {}, { name: 'Tank', tier: 1 }).project;
+  call('PUT /api/projects/:id/design', { id }, TANK);
   const { node, key } = call('POST /api/projects/:id/nodes', { id });
   const source = (sim) => call('PATCH /api/projects/:id', { id }, { sim });
   const command = (value) => call('POST /api/projects/:id/commands', { id }, { channel: 'valve_open', value, source: sourceName(col.projects.get(id)) });
