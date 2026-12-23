@@ -76,6 +76,8 @@ before(async () => {
       [thisHour - 20 * DAY, 4], [thisHour - 20 * DAY + 60_000, 8], [thisHour - 20 * DAY + HOUR - 1, 6],
       [thisHour - 20 * DAY + HOUR, 10], [thisHour - HOUR, 1], [thisHour, 3],
     ]) add.run(p.id, key, ts, v);
+    // Without a saved date, the hub would ask about the weeks without readings before it deletes anything.
+    db.prepare("INSERT INTO docs (col, id, data) VALUES ('meta', 'clock', ?)").run(JSON.stringify({ trusted: Date.now(), date: Date.now(), seen: Date.now() }));
   });
   await start();
 });
@@ -103,7 +105,8 @@ test('days follow the time zone of the person looking', async () => {
   const hour = thisHour - 20 * DAY;
   for (const tz of ['UTC', 'Pacific/Kiritimati', 'America/Los_Angeles', 'Asia/Kolkata']) {
     const date = (ts) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(ts);
-    const points = await summary(`channel=${key}&days=30&by=day&tz=${encodeURIComponent(tz)}`);
+    const { points, first } = await (await get(`${P()}/summary?channel=${key}&days=30&by=day&tz=${encodeURIComponent(tz)}`)).json();
+    assert.equal(first, hour, 'where the readings begin, not noon of that day');
     const same = date(hour) === date(hour + HOUR);
     assert.deepEqual(points[0].slice(2), same ? [4, 10, 300_001] : [4, 8, 180_001], tz);
     assert.equal(date(points[0][0]), date(hour), 'placed on its own day');
@@ -237,6 +240,7 @@ test('a chart keeps short peaks, gets a fair average, and finer readings when zo
   await until((r) => r.some((x) => x.hour === from + 5 * HOUR));
   const hours = await (await get(`${P()}/summary?channel=${key}&days=365&by=day&from=${from + HOUR}&to=${from + 4 * HOUR}`)).json();
   assert.equal(hours.by, 'hour');
+  assert.equal(hours.first, from + HOUR);
   assert.deepEqual(hours.points.map((q) => q[0]), [1, 2, 3, 4].map((i) => from + i * HOUR));
   assert.equal((await get(`${P()}/summary?channel=${key}&from=0&to=${70 * DAY}`)).status, 400);
 });

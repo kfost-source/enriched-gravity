@@ -1,0 +1,70 @@
+{
+  "interface": 1,
+  "name": "mqtt_switch",
+  "version": "1.0.0",
+  "title": "Any plug, relay or lamp that is switched over MQTT",
+  "license": "AGPL-3.0-or-later",
+  "summary": "The network is between this program and the device. Set the device to switch off by itself as well: nothing here can do that once the network, the MQTT server or this program is gone.",
+  "uses": [
+    "mqtt"
+  ],
+  "points": {
+    "on": {
+      "kind": "actuator",
+      "type": "boolean",
+      "label": "Switched on",
+      "safe": {
+        "setting": "safe_on"
+      }
+    }
+  },
+  "settings": {
+    "state": {
+      "type": "text",
+      "help": "Where the device reports whether it is on: TOPIC or TOPIC#PATH"
+    },
+    "state_on": {
+      "type": "text",
+      "default": "ON",
+      "help": "What it reports for on"
+    },
+    "state_off": {
+      "type": "text",
+      "default": "OFF",
+      "help": "What it reports for off"
+    },
+    "command": {
+      "type": "text",
+      "help": "The topic it takes commands on"
+    },
+    "command_on": {
+      "type": "text",
+      "default": "ON",
+      "help": "What to send for on"
+    },
+    "command_off": {
+      "type": "text",
+      "default": "OFF",
+      "help": "What to send for off"
+    },
+    "online": {
+      "type": "text",
+      "help": "How the device says that it is there: TOPIC=VALUE or TOPIC#PATH=VALUE"
+    },
+    "online_too": {
+      "type": "text",
+      "default": "",
+      "help": "A second one that must hold as well, such as the program between the radio and MQTT"
+    },
+    "safe_on": {
+      "type": "boolean",
+      "default": false,
+      "help": "Safe state is on (for an air pump, say)"
+    }
+  },
+  "example": {
+    "state": "home/plug#state",
+    "command": "home/plug/set",
+    "online": "home/plug/status=online"
+  }
+}

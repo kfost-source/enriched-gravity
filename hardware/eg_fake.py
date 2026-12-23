@@ -4,6 +4,8 @@ pretend devices on them. The tests can break them, garble them, or let one call 
 import threading
 import time
 
+from eg_topics import Claimed, Topics
+
 
 class FakeIO:
     def __init__(self, real_time=False):
@@ -12,8 +14,10 @@ class FakeIO:
         self.counts = {}     # pin -> pulses so far
         self.parts = {}      # I2C address -> object with write(data) and read(length)
         self.celsius = {}    # 1-Wire serial -> degrees, or None for a failed checksum
+        self.topics = FakeTopics(self)
+        self.listeners = {}  # MQTT topic -> function(text) of the pretend device that takes commands there
         self.broken = False  # nothing answers
-        self.garbled = None  # or a byte: I2C answers hold nothing else, as from a floating or shorted bus
+        self.garbled = None  # or a byte: answers from I2C and MQTT hold nothing else, as from a floating or shorted bus
         self.real_time, self.waited = real_time, 0
         self.stuck, self.release = threading.Event(), threading.Event()
         self.stick_next = False
@@ -54,8 +58,29 @@ class FakeIO:
     def i2c(self, address):
         return FakeI2C(self, address)
 
+    def mqtt(self, claim):
+        return Claimed(self.topics, claim)
+
     def onewire(self, serial):
         return FakeThermometer(self, serial)
+
+
+class FakeTopics(Topics):
+    """A pretend MQTT server. A fake device sends with deliver(topic, bytes, kept)."""
+
+    def __init__(self, io):
+        super().__init__(io.clock_ms)
+        self.io = io
+
+    def last(self, topic):
+        self.io.touch()
+        message = super().last(topic)
+        return message if message is None or self.io.garbled is None else (bytes([self.io.garbled]) * 8,) + message[1:]
+
+    def publish(self, topic, payload):
+        self.io.touch()
+        if topic in self.io.listeners:
+            self.io.listeners[topic](payload)
 
 
 class FakePin:

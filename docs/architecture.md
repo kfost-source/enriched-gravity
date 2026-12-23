@@ -17,7 +17,7 @@ is in the [README](../README.md#project-layout), and the security rules are in
 - **The page** (`public/`) is plain JavaScript modules, sent as they are. There is no build step.
 - **A controller** (`hardware/`) calls the hub every few seconds. The hub never calls a controller, so
   nothing on the network your equipment uses has to be reachable. `devices.py` runs drivers that you approved on the
-  controller, and `micropython/` does the same on small boards. The hub never sends code. See
+  controller, `micropython/` does the same on small boards, and `home.py` offers sensors found over MQTT to a hub somewhere else. The hub never sends code. See
   [DEVICES.md](../hardware/DEVICES.md).
 
 ## The way of a request
@@ -80,6 +80,8 @@ control is on: whoever calls it for an agent has to do that first, as `send_comm
 
 Anything that expires is stored and compared with `lived()` from `server/lived.js`, never with `Date.now()`, because the
 hub's date can be changed. To show such a time, use `dateOf()`. Ask `mayClean()` before deleting anything because of its age.
+It compares the date with the one saved before, and at the first start after an update from a version that saved none, with the last reading that
+does not come alone weeks after all others.
 
 The controller collects the command with its next signed message and confirms it. A command that is not
 collected in time expires. **Switching off is different:** an "off" (the channel's safe value) is not

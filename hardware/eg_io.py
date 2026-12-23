@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Hardware access for drivers on Linux (Raspberry Pi and similar), with the standard library only.
+"""Hardware access for drivers on Linux (Raspberry Pi and similar), with the standard library only,
+and on any computer for devices on the network.
 
 It uses the kernel's own interfaces: /dev/gpiochip* (GPIO v2, Linux 5.10 or newer), /dev/i2c-*
 and the w1_therm driver. NEVER RUN ON REAL HARDWARE by this project: written from the kernel's
@@ -9,6 +10,8 @@ import errno
 import os
 import struct
 import time
+
+from eg_topics import Claimed
 
 try:
     import fcntl
@@ -107,18 +110,30 @@ class Thermometer:
         return int(lines[1].split("t=")[1]) / 1000
 
 
-class LinuxIO:
-    def __init__(self, gpiochip="/dev/gpiochip0", i2c_bus=1, **other):
+class NetworkIO:
+    """For devices on the network only: this runs on any computer. `mqtt` is a connection from eg_mqtt.py."""
+
+    def __init__(self, mqtt=None):
+        self.topics, self.sleep = mqtt, time.sleep
+
+    @staticmethod
+    def clock_ms():
+        return int(time.monotonic() * 1000)
+
+    def mqtt(self, claim):
+        if not self.topics:
+            raise OSError("devices.json does not say where the MQTT server is: \"io\": {\"mqtt\": {\"host\": \"…\"}}")
+        return Claimed(self.topics, claim)
+
+
+class LinuxIO(NetworkIO):
+    def __init__(self, gpiochip="/dev/gpiochip0", i2c_bus=1, mqtt=None, **other):
+        super().__init__(mqtt)
         if fcntl is None:
             raise OSError("real devices need Linux; try --fake here")
         if other:
             raise ValueError("not used on Linux: " + ", ".join(sorted(other)))
         self.gpiochip, self.i2c_bus = gpiochip, i2c_bus
-        self.sleep = time.sleep
-
-    @staticmethod
-    def clock_ms():
-        return int(time.monotonic() * 1000)
 
     def _line(self, pin, flags, level=None, buffered=0):
         chip = os.open(self.gpiochip, os.O_RDWR | os.O_CLOEXEC)

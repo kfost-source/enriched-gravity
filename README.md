@@ -208,13 +208,14 @@ seconds, carrying readings up and bringing commands back.
    python3 hardware/eg_node.py --env node.env --simulate
    ```
 
-3. For common sensors and relays, use a ready driver: see [hardware/DEVICES.md](hardware/DEVICES.md).
+3. For common sensors and relays, use a ready driver: see [hardware/DEVICES.md](hardware/DEVICES.md). For Zigbee2MQTT, ESPHome, Tasmota
+   and other devices with MQTT, `python3 hardware/devices.py find ADDRESS` [finds them](hardware/DEVICES.md#devices-on-your-network).
    For anything else, write a driver, or fill in `read_sensors()`, `apply_command()`, `fail_safe()` and `LIMITS` in
    [hardware/eg_node.py](hardware/eg_node.py) for your wiring, then run it without `--simulate`.
 4. Switch the project to **Live hardware**.
 
 For an ESP32 or Pico W there is a [MicroPython client](hardware/micropython/README.md). It and the
-drivers have only been tested with fake devices so far. The protocol is small enough to port to
+drivers, also those for MQTT, have only been tested with fake devices so far. The protocol is small enough to port to
 anything else: see [hardware/README.md](hardware/README.md).
 
 ## Going online
@@ -538,7 +539,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
   switches anything off. Limits come from the channel's `warnLow` and `warnHigh`: a channel without
   them only alerts when its sensor goes silent or sits at the end of its scale. Zero and percentages
   do not count as the end of a scale, because dark nights and full tanks are ordinary.
-- Old history is deleted by date. If the hub's date is suddenly more than a day later than expected, deleting pauses: for three days, or
+- Old history is deleted by date. If the hub's date is suddenly more than a day later than expected, or than the last reading when you update from 0.1.0, deleting pauses: for three days, or
   from two weeks on until you confirm the date under **Alerts**. Readings taken with a wrong date keep it. While the
   hub's date or time is wrong, codes from your authenticator app do not fit. Set the clock right first, or sign in with a recovery code.
 - This software is not a safety system. Design the hardware to fail safe on its own.
@@ -548,7 +549,6 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
 - Passkeys (WebAuthn) as a second factor
 - Trying the device drivers and the MicroPython client on real hardware
 - Schedules and rules for live hardware
-- pH and nutrient dosing with its own protection
 
 ## License
 

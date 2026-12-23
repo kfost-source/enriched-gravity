@@ -373,6 +373,8 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   emergency stops are in the audit log.
 - **All of this runs on the hub.** If the hub stops, a controller only has its own protection: `fail_safe()` after 5 failed
   syncs, which takes from about 10 seconds to 2½ minutes, and its limits on running time. It is software, and does not replace a float switch, a fuse or a switch that cuts the power.
+- **A controller whose computer sleeps protects nothing.** Its program sleeps too, so an output that is on stays on until the computer wakes,
+  whatever its limits say and whatever the hub sends. Run controllers on a board or computer that never sleeps.
 
 ## Hardware nodes
 
@@ -416,6 +418,15 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   Python modules that a driver uses are not noticed; `approve` names them. No driver is
   confined, so read it before you test or approve it: see [hardware/DEVICES.md](hardware/DEVICES.md).
 
+- **The program at home** (`hardware/home.py`) offers the hub the names of sensors that it finds over MQTT, only after a yes on that
+  computer, and sends readings only for the names that the owner added in the app. Whoever controls the hub could therefore read any sensor that was
+  offered. They can't reach an output this way: outputs need `devices.json` and its approval on that computer. The pairing code goes only to the
+  address that was typed, over HTTPS, and follows no redirect.
+- **MQTT.** What devices send is treated as data from outside: descriptions are read, never run, and what is not fully understood is not
+  used. Without TLS, the client connects only to addresses on a private network; whoever is on that network can then read the password
+  and the messages. Whoever can write to the MQTT server can send false readings and switch its devices past every limit here. A limit
+  on an MQTT switch also ends with the network, so the device needs one of its own.
+
 ## Before you go online
 
 - [ ] Use HTTPS with a real certificate, and set `EG_ORIGIN` to the exact public address.
@@ -437,6 +448,8 @@ Software cannot make an unsafe build safe. Whatever the hub, an agent or the net
 
 - Valves should close and pumps stop on loss of power or signal. Fit overflow paths and float
   switches that work with the controller unplugged.
+- Outputs should also go off by themselves when the controller's program stands still, for example while its computer sleeps or hangs:
+  the signal can stay on then. Use a timer relay or a hardware watchdog.
 - Give everything automated a manual override.
 - Keep electronics above and away from water. Use low-voltage DC where you can, with a fuse on
   every supply. Mains wiring is a job for a qualified person.

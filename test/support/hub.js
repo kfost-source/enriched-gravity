@@ -58,17 +58,26 @@ export class Hub {
   static async start(t, env = {}) {
     const hub = new Hub();
     hub.env = env;
-    hub.dataDir = tempDir();
-    hub.port = await freePort();
-    hub.origin = env.EG_ORIGIN || `http://localhost:${hub.port}`;
     hub.offset = 0;
     hub.date = 0; // how far only the date is ahead
     t.after(async () => {
       await hub.stop();
       removeDir(hub.dataDir);
     });
-    await hub.boot();
-    return hub;
+    for (let tries = 1; ; tries++) {
+      hub.dataDir = tempDir();
+      hub.port = await freePort();
+      hub.origin = env.EG_ORIGIN || `http://localhost:${hub.port}`;
+      try {
+        await hub.boot();
+        return hub;
+      } catch (e) {
+        // Another test file, running at the same time, can pick the same port just before this hub takes it.
+        if (tries === 3 || !/Port \d+ is already in use/.test(hub.log)) throw e;
+        await hub.stop();
+        removeDir(hub.dataDir);
+      }
+    }
   }
 
   /** A hub with an owner, and that owner's signed-in browser. */

@@ -334,7 +334,8 @@ One entry per sensor reading or controllable output. Fields:
   kind       "sensor" | "actuator"
   type       "number" (default) | "boolean"
   unit       e.g. "%", "°C", "L/min", "W", "pH", "mS/cm"
-  min, max   expected range (also the hard limits for actuator commands)
+  min, max   expected range (also the hard limits for actuator commands). "Off" is the value in it closest to 0. Once a controller
+             has been connected, a design keeps the "off" of every actuator: a range without it is refused
   step       actuator increment
   precision  decimals to show (0-4)
   widget     "stat" | "gauge" | "level" | "toggle" | "slider"

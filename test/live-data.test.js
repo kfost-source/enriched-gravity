@@ -25,6 +25,7 @@ const HUB_STARTED = performance.now(); // give or take the time it takes to load
 const { registerAuth, loadSession } = await import('../server/auth.js');
 const { registerMcp } = await import('../server/mcp.js');
 const { registerOAuth } = await import('../server/oauth.js');
+const { registerAutomation } = await import('../server/automation.js');
 
 after(() => {
   db.close(); // Windows cannot delete an open database
@@ -36,7 +37,7 @@ const add = (method, pattern, { before }, handler) => routes.set(`${method} ${pa
   before?.(ctx);
   return handler(ctx);
 });
-for (const register of [registerProjects, registerTelemetry, registerAuth, registerMcp, registerOAuth]) register(add);
+for (const register of [registerProjects, registerTelemetry, registerAuth, registerMcp, registerOAuth, registerAutomation]) register(add);
 const response = () => ({ getHeader: () => undefined, setHeader: () => {}, removeHeader: () => {} });
 const call = (key, params = {}, body = {}, more = {}) =>
   routes.get(key)({ params, body, session: { hash: 'h_owner', sudoUntil: Infinity }, device: { id: 'd_owner', name: 'PC' }, cookies: {}, req: { headers: {} }, res: response(), ip: '', query: new URLSearchParams(), ...more });
@@ -542,11 +543,14 @@ test('an "off" survives a visit to the simulation and a new range', () => {
   assert.deepEqual(p.sync(), [0]);
   const { channels } = col.projects.get(p.id);
   const min = (n) => call('PUT /api/projects/:id/design', { id: p.id }, { channels: channels.map((c) => (c.key === 'valve_open' ? { ...c, min: n } : c)) });
+  assert.throws(() => min(5), { code: 'off_would_move' });
+  const { doc, base } = call('GET /api/projects/:id/automation', { id: p.id });
+  call('PUT /api/projects/:id/automation', { id: p.id }, { base, doc: { ...doc, limits: { valve_open: { safe: 5 } } } });
   min(5);
   assert.deepEqual(p.sync(), [0], 'not 5, which could mean "run" to the controller');
   p.command(5);
   min(0);
-  assert.deepEqual(p.sync(), [0]);
+  assert.deepEqual(p.sync(), [5], 'where the owner set it');
 });
 
 test('a new range never turns a waiting "off" into a value that runs something backwards', () => {

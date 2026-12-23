@@ -5,7 +5,7 @@ one project. It reads sensors, drives actuators, and talks to the hub with a sin
 repeated every few seconds. This folder holds the reference client and the protocol, which is
 small on purpose so it can be ported to any microcontroller.
 
-For common sensors and relays you need no code of your own: see [DEVICES.md](DEVICES.md). For an ESP32
+For common sensors and relays, and for devices on your network, you need no code of your own: see [DEVICES.md](DEVICES.md). For an ESP32
 or Pico W, see [micropython/README.md](micropython/README.md).
 
 ## Using the reference client
@@ -106,12 +106,17 @@ lock or a device without a time limit.
 Software cannot cover everything: `kill -9`, a frozen computer, a driver that blocks all of Python,
 or a power cut stops the client without `fail_safe()`, and Windows may end a closed console window too early. Use outputs that switch off by themselves, and a hardware watchdog.
 
+**Never let the controller's computer sleep.** While it sleeps, the client sleeps too, and nothing switches an output off: neither its
+limits, nor `fail_safe()`, nor the hub. An output that is on stays on until the computer wakes. Run the controller on a board or computer that
+never sleeps, with sleep and hibernation turned off, and wire outputs so that they go off by themselves, for example with a timer relay. In a run with simulated controllers on
+a computer that slept for an hour, two outputs stayed on for that hour. The controllers' limits switched them off within a second of waking.
+
 Channel keys are the ones defined in the project (hover a widget title on the Dashboard, or ask
 the hub with `"describe": true`, below).
 
 ## The protocol (v1)
 
-One endpoint, always called by the node:
+One endpoint, always called by the node (and one more for [pairing](#pairing-and-found-sensors)):
 
 ```
 POST {hub}/api/node/v1/sync
@@ -185,6 +190,20 @@ hex( HMAC-SHA256( node_key, "v1:reply:" + request_nonce + ":" + hex(SHA-256(repl
 Because it covers your nonce, an old reply cannot be replayed to you, and a server without your
 key cannot command your hardware.
 
+### Pairing and found sensors
+
+`home.py` uses two additions. A node that doesn't need them leaves them out.
+
+**Pairing**, once: `POST {hub}/api/node/v1/pair` with `{"code": "…", "name": "Living room"}` over HTTPS. The code is from the Hardware tab. The reply is
+`{"node": "n_…", "key": "…", "url": "…"}`. Keep using the address that the owner typed; `url` is only for display. Don't follow a redirect.
+
+**Found sensors**, in the signed sync:
+
+- `found` in the request: `[{"name": "kitchen/temperature", "label": "Kitchen temperature", "unit": "°C", "type": "number"}]`, sensors only, `type` is `number` or
+  `boolean`, at most 200, names up to 120 characters. Send it when the list has changed, or after a reply with `"find": true` to a message without `found`. Never send it twice in a row, or readings would never go out.
+- `picked` in the reply: the names that the owner has added in the app. Ignore a name that you did not offer.
+- `readings` in the request: `{"kitchen/temperature": 21.5}`, for picked names only. Send it in every message without `found`, also when it is empty (`{}`): only then does the reply have `picked`. Leave out a reading that is too old or whose device is gone.
+
 **Errors**
 
 | Status | `error` | Meaning |
@@ -214,6 +233,7 @@ key cannot command your hardware.
 - Electronics above and away from water; drip loops on every cable.
 - Low-voltage DC (12/24 V) wherever possible, a fuse on every supply. Mains wiring needs a
   qualified person.
-- Normally-closed valves and pumps that stop when power or signal is lost.
+- Normally-closed valves and pumps that stop when power or signal is lost. A computer that sleeps or hangs may keep the signal on, so
+  fit something that ends a run by itself where a long one does harm: a timer relay, a float switch or a hardware watchdog.
 - A manual override for everything automated, and labels on both ends of every cable.
 - Screw terminals and standard connectors over soldered-in parts, so anyone can repair it.

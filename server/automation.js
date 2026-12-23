@@ -584,9 +584,9 @@ const guard = {
       }
     }
     dosing.settle(project);
-    const { real, parked, outs } = a.state;
+    const { real, parked, outs, kept } = a.state;
     for (const o of Object.values(outs)) Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
-    a.state = { ...newState(), real, outs: parked, parked: outs };
+    a.state = { ...newState(), real, kept, outs: parked, parked: outs };
     if (sim) {
       a.state.held = { live: hardwareView(a.doc, project.channels) };
       toRest(project, a);
@@ -655,23 +655,88 @@ setOutputGuard(guard);
 /** Did the owner set limits for this output? */
 export const hasLimits = (project, key) => !!of(project).doc.limits[key];
 
-/** Called before the channels of a project change. Throws if that would get around a limit or a stop. */
+/** Written down by the hub, not by the owner: nothing but the safe value that a design had to keep. */
+const isKept = (a, key) => {
+  const L = a.doc.limits[key], k = a.state.kept[key];
+  return !!L && !!k && k.safe === L.safe && Object.keys(L).length === 1;
+};
+const MAX_UNKNOWN = 300;
+/** Can hardware know this output? One that only ever was in Simulation, it cannot. */
+const isKnown = (project, a, kept, key) =>
+  !!kept[key]?.known || !project.sim?.enabled || !!a.state.held.live?.channels[key] || col.nodes.all().some((n) => n.projectId === project.id && n.channels?.includes(key));
+/** Remembers the "off" of an output that goes. One that hardware can know is never forgotten: only the owner's own designs
+ *  make more of them. Of the others, which an AI connection can make up without end, the oldest goes when there are too many. */
+function remember(project, a, kept, c, after) {
+  const known = isKnown(project, a, kept, c.key);
+  delete kept[c.key]; // it is the newest now
+  kept[c.key] = { safe: safeOf(a.doc, c), type: c.type, known };
+  const others = Object.keys(kept).filter((k) => !kept[k].known && !isKept(a, k) && !after.has(k));
+  for (const k of others.slice(0, Math.max(0, others.length - MAX_UNKNOWN))) delete kept[k];
+}
+/** Why this output cannot keep its "off", and what helps. */
+function wouldMove(c, was) {
+  const off = was.type !== 'boolean' ? was.safe : was.safe ? 'on' : 'off', owner = 'the owner sets another safe value on the Automation tab';
+  const help = was.type === c.type ? `Use a range that contains ${off}. To move it, first use a range that contains both ${off} and the new value; then ${owner}; then send this design again.`
+    : was.type === 'boolean' && was.safe ? `An on/off output and a range have only "off" and 0 in common, so first ${owner}: "off".`
+      : was.type === 'boolean' || was.safe === 0 ? 'Use a range that contains 0.'
+        : `An on/off output and a range have only "off" and 0 in common. First use a range that contains both ${off} and 0; then ${owner}: 0; then send this design again.`;
+  return new HttpError(409, 'off_would_move', `Nothing was changed. The safe value of ${c.label} (${c.key}) is ${off}, and a design cannot move it, because a controller has been connected to this project. ${help}`);
+}
+/**
+ * What "off" is after this design. Once a controller has ever connected, a design does not move it: a controller may go to a
+ * new "off" by itself, and the hardware would run. So an "off" that went without saying is written down where the new range
+ * would mean another one. Only the owner moves it, on the Automation tab. An output that is removed keeps it for its return.
+ * @returns { limits, kept, stays } or null if there is nothing to keep. Throws if an output cannot keep it
+ */
+function keepOffs(project, a, channels, limits) {
+  if (!project.hadController && !col.nodes.all().some((n) => n.projectId === project.id && n.lastSeen)) return null;
+  const isOutput = (c) => c?.kind === 'actuator', kept = { ...a.state.kept }, stays = [], live = a.state.held.live;
+  const before = new Map(project.channels.filter(isOutput).map((c) => [c.key, c])), after = new Set(channels.filter(isOutput).map((c) => c.key));
+  limits = { ...limits };
+  for (const c of before.values()) if (!after.has(c.key)) remember(project, a, kept, c, after);
+  for (const c of channels.filter(isOutput)) {
+    const old = before.get(c.key), then = live?.channels[c.key], gone = isOutput(then) ? { safe: safeOf(live, then), type: then.type } : null;
+    const was = old ? { safe: safeOf(a.doc, old), type: old.type } : kept[c.key] || gone;
+    if (!was) continue; // a new one
+    // On/off and a range have only 0 in common.
+    const fits = was.type === c.type ? c.type === 'boolean' || (was.safe >= c.min && was.safe <= c.max) : was.safe === 0 && (c.type === 'boolean' || (c.min <= 0 && c.max >= 0));
+    if (!fits) throw wouldMove(c, was);
+    if (safeOf({ limits }, c) === was.safe) continue;
+    const { safe: _, ...rest } = limits[c.key] || {};
+    limits[c.key] = { safe: was.safe, ...rest }; // in the order of validateAutomation()
+    kept[c.key] = { safe: was.safe, type: c.type, known: isKnown(project, a, kept, c.key) };
+    if (a.doc.limits[c.key]?.safe !== was.safe) stays.push(`${c.label} (${was.safe})`);
+  }
+  // In the order from before: automation goes on only with exactly the settings that were previewed.
+  const order = [...new Set([...Object.keys(a.doc.limits), ...Object.keys(limits)])].filter((k) => limits[k]);
+  return { limits: Object.fromEntries(order.map((k) => [k, limits[k]])), kept, stays };
+}
+/** Saves a design, with what checkDesign() returned for it. */
+export function saveDesign(project, offs, write) {
+  const a = of(project), same_ = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  if (!offs || (same_(offs.limits, a.doc.limits) && same_(offs.kept, a.state.kept))) return transaction(write);
+  change(a, { doc: { ...a.doc, limits: offs.limits }, state: { ...a.state, kept: offs.kept } }, write);
+}
+
 /** During an emergency stop nothing may start, and the design made in Simulation may have other safe values. */
 export function checkSource(project, live) {
   if (live && of(project).stop) throw new HttpError(409, 'stopped', 'Release the emergency stop before you switch to live hardware. Automation stays off.');
 }
 
+/** Called before the channels of a project change. Throws if that would get around a limit or a stop. Give what it returns to saveDesign(). */
 export function checkDesign(project, channels, actor) {
   const a = of(project), agent = actor !== 'owner', live = !project.sim?.enabled;
-  const why = designConflict(a.doc, project.channels, channels, { agent, stop: a.stop, live });
+  const limits = Object.fromEntries(Object.entries(a.doc.limits).filter(([key]) => !isKept(a, key)));
+  const why = designConflict({ ...a.doc, limits }, project.channels, channels, { agent, stop: a.stop, live });
   if (why) throw new HttpError(agent ? 403 : 409, 'design_conflict', why);
-  if (!live) return; // real outputs that still run are remembered with what they need, whatever the design says now
+  if (!live) return keepOffs(project, a, channels, limits); // real outputs that still run are remembered with what they need, whatever the design says now
   const next = new Map(channels.map((c) => [c.key, c]));
   const on = project.channels.filter((c) => {
     const b = next.get(c.key);
     return c.kind === 'actuator' && realOf(a, c.key).length && (b?.kind !== c.kind || b.type !== c.type || b.min !== c.min || b.max !== c.max);
   });
   if (on.length) throw new HttpError(409, 'output_running', `Switch these off first, because the hub could not do it afterwards: ${on.map((c) => c.label).join(', ')}. If their controller no longer exists, delete it on the Hardware tab.`);
+  return keepOffs(project, a, channels, limits);
 }
 
 function runAll() {
@@ -853,7 +918,9 @@ export function registerAutomation(route) {
     const same_ = docPrint(doc) === docPrint(a.doc);
     if (same_) return view(project);
     const newSafe = otherSafe(a.doc, doc, project.channels).length > 0;
-    const next = { doc, clock: wallClock(doc.timeZone) };
+    // What the owner sets here is the owner's, also if the hub wrote the same value down once.
+    const kept = Object.fromEntries(Object.entries(a.state.kept).filter(([k]) => !doc.limits[k] || JSON.stringify(doc.limits[k]) === JSON.stringify(a.doc.limits[k])));
+    const next = { doc, clock: wallClock(doc.timeZone), state: { ...a.state, kept } };
     if (a.enabled && !whyNot(project, a) && onlyLess(a.doc, doc)) next.enabled = next.previewed = print(project, doc);
     else if (a.enabled) Object.assign(next, { enabled: null, offReason: 'It was changed. Preview it again, then switch it on.' });
     change(a, next, () => {

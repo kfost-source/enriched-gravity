@@ -153,6 +153,51 @@ test('hardware that runs is put to rest when the restored project uses Simulatio
   assert.deepEqual((await node.sync({ values: { refill: 0 } })).data.commands, []);
 });
 
+test('a design still keeps "off" after a backup from before the first controller', async (t) => {
+  const { hub, owner, base, backup, restore } = await setUp(t);
+  const design = async (channels) => (await owner.call('PUT', `${base}/design`, { channels })).data.error ?? 'saved';
+  const fan = (min) => ({ key: 'fan', label: 'Fan', kind: 'actuator', type: 'number', min, max: 100 }), motor = (min) => ({ ...fan(min), key: 'motor' });
+  assert.equal(await design([motor(20)]), 'saved');
+  await owner.call('PUT', `${base}/design`, { channels: [motor(20)] });
+  await owner.stepUp();
+  await owner.call('PUT', `${base}/automation`, { base: (await owner.call('GET', `${base}/automation`)).data.base, doc: { ...(await owner.call('GET', `${base}/automation`)).data.doc, limits: { motor: { safe: 20 } } } });
+  await backup();
+  const node = await NodeClient.add(hub, owner, base.split('/').pop());
+  await node.sync({ values: {} });
+  assert.equal(await design([motor(20), fan(20)]), 'saved');
+  await restore();
+  assert.equal(await design([motor(20), fan(30)]), 'off_would_move', 'the fan is younger than the backup');
+  assert.equal(await design([motor(20), fan(10)]), 'saved');
+  assert.equal((await owner.call('GET', `${base}/automation`)).data.outputs.fan.safe, 20);
+});
+
+test('that a controller was connected is known after a restore, also without any automation settings', async (t) => {
+  const { hub, owner, base, backup, restore } = await setUp(t);
+  const design = async (min) => (await owner.call('PUT', `${base}/design`, { channels: [{ key: 'motor', label: 'Motor', kind: 'actuator', type: 'number', min, max: 100 }] })).data.error ?? 'saved';
+  assert.equal(await design(0), 'saved');
+  await backup();
+  await owner.stepUp();
+  await (await NodeClient.add(hub, owner, base.split('/').pop())).sync({ values: {} });
+  await restore();
+  assert.equal(await design(10), 'off_would_move');
+});
+
+test('what the hub wrote down in the backup is still not the owner\'s after a restore', async (t) => {
+  const { hub, owner, base, get, put, backup, restore } = await setUp(t);
+  const id = base.split('/').pop(), motor = (more) => ({ key: 'motor', label: 'Motor', kind: 'actuator', type: 'number', min: 0, max: 100, ...more });
+  const design = (channel) => owner.call('PUT', `${base}/design`, { channels: [channel] });
+  await design(motor({ min: 20 }));
+  await owner.stepUp();
+  await (await NodeClient.add(hub, owner, id)).sync({ values: {} });
+  await design(motor());
+  await backup();
+  assert.equal((await put({ limits: { motor: { safe: 40 } } })).status, 200);
+  await restore();
+  assert.equal((await get()).outputs.motor.safe, 20);
+  const { token } = await owner.token(['read', 'design']);
+  assert.equal((await hub.tool(token, 'set_channels', { project_id: id, channels: [motor({ max: 90 })] })).isError, false);
+});
+
 test('a running output goes to the safe value of the restored design in Live', async (t) => {
   const { hub, owner, base, post, backup, restore } = await setUp(t, { sim: false });
   await owner.stepUp();

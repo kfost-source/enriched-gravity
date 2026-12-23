@@ -6,7 +6,7 @@ import { lived } from './lived.js';
 import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
 import { designFor, TIERS } from './templates.js';
-import { checkDesign, checkSource, hasLimits } from './automation.js';
+import { checkDesign, checkSource, hasLimits, saveDesign } from './automation.js';
 import { outputFacts } from './automation-format.js';
 import { hasDosing, reliesOn } from './dosing-hub.js';
 import { latest, broadcast, deleteProjectData, forgetProject, redesignSim, switchSource, nodeView, safeUnknown, safeValues } from './telemetry.js';
@@ -161,16 +161,17 @@ export function applyDesign(p, design, actor, ip = '') {
       }
     }
   }
-  if (next.channels) checkDesign(p, next.channels, actor);
+  const offs = next.channels && checkDesign(p, next.channels, actor);
   if (!changed.length) throw new HttpError(400, 'invalid_design', 'Nothing to update: send scene, channels or guide.');
   const missing = unboundKeys(next.scene ?? p.scene, next.channels ?? p.channels);
   if (missing.length) warnings = [`The scene binds to channels that are not defined: ${missing.join(', ')}`];
+  if (offs?.stays.length) warnings.push(`“Off” stays as it was: ${offs.stays.join(', ')}. The owner can change it on the Automation tab.`);
   const before = p.channels;
   next.revision = p.revision + 1;
   if (kept.length) warnings.push(`These outputs have limits or belong to dosing, so the value they start with was not changed: ${kept.join(', ')}. Only the owner can change it.`);
   next.updated = now();
   if (actor !== 'owner') next.designedBy = actor;
-  transaction(() => {
+  saveDesign(p, offs, () => {
     col.projects.update(p.id, next);
     audit(actor, 'design_updated', `${p.name}: ${changed.join(', ')}`, ip);
   });
