@@ -612,7 +612,7 @@ class OnABoard(unittest.TestCase):
         store = rig.controller.hub.store
         kept = store.load()
         self.assertEqual(sorted(kept), ["back", "count", "own", "set", "used"])
-        self.assertEqual({len(v) for v in kept["used"].values()}, {2}, "an older program expects these two")
+        self.assertEqual([len(v) for v in kept["used"].values()], [2], "an older program expects these two")
         del kept["back"]
         store.save(kept)
         store.save(kept)

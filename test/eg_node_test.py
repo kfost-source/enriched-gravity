@@ -1178,7 +1178,7 @@ class FromTheHub(unittest.TestCase):
         saved = json.loads(self.saved())
         kept = json.loads(saved["kept"])
         self.assertEqual(sorted(kept), ["back", "safe", "used"])
-        self.assertEqual({len(v) for v in kept["used"].values()}, {2}, "an older program expects these two")
+        self.assertEqual([len(v) for v in kept["used"].values()], [2], "an older program expects these two")
         del kept["back"]
         saved["kept"] = json.dumps(kept)
         saved["keptSignature"] = eg_node.Node("http://localhost", ENV["EG_NODE_ID"], ENV["EG_NODE_KEY"]).sign_kept(saved["kept"], saved["signature"])
