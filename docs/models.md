@@ -31,8 +31,9 @@ The machine has not been built yet, so the model shows the design. The numbers o
 
 ## Size
 
-The model is about 18.5 MB. The hub sends it compressed, as about 6 MB, and only when the 3D view of a
-project that uses it opens, so it is not part of the first screen. It is also not part of the copy that opens without the hub.
+The model has about a million triangles. The file is 14.5 MB, and is sent compressed, as 4.7 MB. The hub reads
+and compresses it when somebody first opens the 3D view of a project that uses it, so it slows down neither the
+start of the hub nor the first screen. It is also not part of the copy that opens without the hub.
 
 ## The file format, EGM3
 
