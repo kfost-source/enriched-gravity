@@ -128,7 +128,7 @@ export class Hub {
   }
 
   now() {
-    return Date.now() + this.offset + this.date;
+    return Date.now() + this.offset + (this.date || 0);
   }
   async advance(ms) {
     this.offset += ms;
