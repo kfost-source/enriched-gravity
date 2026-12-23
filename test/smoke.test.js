@@ -319,6 +319,7 @@ fault = sys.argv.pop(1)
 import eg_node
 def broken(*_): raise OSError("simulated fault")
 eg_node.read_sensors = lambda: {"tank_level": lambda: 33, "water_temp": broken if fault == "sensor" else 20}
+eg_node.LIMITS = {"valve_open": {"maxOnSec": None}}
 eg_node.apply_command = broken
 eg_node.fail_safe = lambda: print("safe")
 sys.exit(eg_node.main())
