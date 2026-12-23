@@ -18,3 +18,9 @@ test('no instruction makes an owner change a file that the next update replaces'
   }
   assert.ok(found >= 2, 'the instructions are still found');
 });
+
+test('the changelog has an entry for this version', () => {
+  const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.match(version, /^1\.\d+\.\d+$/);
+  assert.ok(fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8').includes(`\n## ${version}`));
+});
