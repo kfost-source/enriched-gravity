@@ -1238,6 +1238,18 @@ class FromTheHub(unittest.TestCase):
         rig = self.rig([[], [command("c1")]] + [[]] * 6, self.sets((0, {"pump": {"safe": 1}}, {}), (4, {}, {})), limits={}, read=lambda rig: {}).run()
         self.assertEqual(rig.applied, [("pump", 1), ("pump", 0)], rig.log)
 
+    def test_an_error_while_taking_up_a_stop_makes_safe(self):
+        real = eg_node.HubLimits
+
+        def broken(data, *args):
+            if data["stop"]:
+                raise RuntimeError("simulated")
+            return real(data, *args)
+
+        with mock.patch.object(eg_node, "HubLimits", broken):
+            rig = self.rig([[], [command("c1")], [], [], [command("c2")], []], self.sets((0, {}, {}), (3, {}, {"stop": True}))).run()
+        self.assertEqual((rig.code, rig.values[4]["pump"], rig.turned_on()), (0, 0, [("pump", 1)]), rig.log)
+
     def test_after_a_set_that_goes_wrong_half_way_the_old_safe_value_counts(self):
         real = eg_node.HubLimits.sent
 
