@@ -94,18 +94,18 @@ export class Twin2D {
     this.fs = fs;
 
     // Background grid (1 m squares) and, in the front view, the floor line.
-    const defs = s('defs', null, s('pattern', { id: 'eg-grid', width: U, height: U, patternUnits: 'userSpaceOnUse' }, s('path', { d: `M${U} 0H0V${U}`, fill: 'none', stroke: '#16241f', 'stroke-width': fs * 0.06 })));
+    const defs = s('defs', null, s('pattern', { id: 'eg-grid', width: U, height: U, patternUnits: 'userSpaceOnUse' }, s('path', { class: 'g-grid', d: `M${U} 0H0V${U}`, fill: 'none', 'stroke-width': fs * 0.06 })));
     svg.append(defs, s('rect', { x: -1e5, y: -1e5, width: 2e5, height: 2e5, fill: 'url(#eg-grid)' }));
-    if (!top) svg.append(s('line', { x1: -1e5, x2: 1e5, y1: 0, y2: 0, stroke: '#2a3f38', 'stroke-width': fs * 0.12 }));
+    if (!top) svg.append(s('line', { x1: -1e5, x2: 1e5, y1: 0, y2: 0, class: 'g-floor', 'stroke-width': fs * 0.12 }));
 
     const body = s('g'), linkLayer = s('g', { fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
-    this.labelLayer = s('g', { 'font-size': fs, 'text-anchor': 'middle', 'paint-order': 'stroke', stroke: '#070b0a', 'stroke-width': fs * 0.28, 'stroke-linejoin': 'round', visibility: this.showLabels ? 'visible' : 'hidden' });
+    this.labelLayer = s('g', { class: 'g-labels', 'font-size': fs, 'text-anchor': 'middle', 'paint-order': 'stroke', 'stroke-width': fs * 0.28, 'stroke-linejoin': 'round', visibility: this.showLabels ? 'visible' : 'hidden' });
 
     // Large things first so small parts stay clickable on top of the structures that contain them.
     shapes.sort((a, b) => (b.o.type === 'frame') - (a.o.type === 'frame') || b.area - a.area || a.depth - b.depth);
     for (const sh of shapes) {
       const { o, cx, cy, rw, rh } = sh, col = o.color || COLORS[o.type] || COLORS.box, sw = fs * 0.14;
-      const g = s('g', { class: 'obj', 'data-id': o.id, transform: top && sh.yaw ? `rotate(${-sh.yaw} ${cx} ${cy})` : null });
+      const g = s('g', { class: 'obj', color: col, 'data-id': o.id, transform: top && sh.yaw ? `rotate(${-sh.yaw} ${cx} ${cy})` : null });
       const isFrame = o.type === 'frame';
       const round = top ? ROUND.has(o.type) : o.type === 'sphere' || o.type === 'sensor';
       const base = { class: 'shape', fill: col, 'fill-opacity': isFrame ? (o.opacity ? 0.04 : 0) : 0.13, stroke: col, 'stroke-width': sw, 'stroke-dasharray': isFrame ? `${fs * 0.6} ${fs * 0.4}` : null };
@@ -140,7 +140,7 @@ export class Twin2D {
         for (let i = 1; i < n; i++) g.append(s('line', { x1: cx - rw / 2 + (i * rw) / n, x2: cx - rw / 2 + (i * rw) / n, y1: cy - rh / 2, y2: cy + rh / 2, stroke: col, 'stroke-width': sw * 0.5, opacity: 0.6 }));
       }
       if (o.label) {
-        ref.text = s('text', { x: cx, y: cy + rh / 2 + fs * 1.25 }, s('tspan', null, o.label), s('tspan', { fill: '#3ddc97', 'font-family': 'ui-monospace, monospace', dx: fs * 0.4 }));
+        ref.text = s('text', { x: cx, y: cy + rh / 2 + fs * 1.25 }, s('tspan', null, o.label), s('tspan', { class: 'g-value', 'font-family': 'ui-monospace, monospace', dx: fs * 0.4 }));
         this.labelLayer.append(ref.text);
       }
       this.refs.set(o.id, ref);
@@ -153,7 +153,7 @@ export class Twin2D {
       const points = l.path.map((p) => this.pt(p).map((n) => n.toFixed(1)).join(',')).join(' ');
       linkLayer.append(s('polyline', { points, stroke: col, 'stroke-width': width, opacity: l.type === 'wire' ? 0.7 : 0.9 }));
       if (l.bind?.flow) {
-        const fl = s('polyline', { points, stroke: '#eafffa', 'stroke-width': width * 0.45, visibility: 'hidden', class: 'flow' });
+        const fl = s('polyline', { points, 'stroke-width': width * 0.45, visibility: 'hidden', class: 'flow' });
         linkLayer.append(fl);
         this.flows.push({ el: fl, key: l.bind.flow });
       }
