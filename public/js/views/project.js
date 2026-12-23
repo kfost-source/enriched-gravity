@@ -11,6 +11,7 @@ import { noteReadings } from '../offline.js';
 const TABS = [
   ['twin', 'cube', 'Twin'],
   ['dashboard', 'gauge', 'Dashboard'],
+  ['history', 'chart', 'History'],
   ['plants', 'leaf', 'Plants'],
   ['guide', 'list', 'Build guide'],
   ['hardware', 'chip', 'Hardware'],
@@ -335,7 +336,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   /* ================= Full chart of one sensor ================= */
   let chart = null;
   function openChart(ch) {
-    const c = createChart(id, ch);
+    const c = createChart(id, ch, { units: project.settings.units });
     modal({ title: ch.label, wide: true, body: h('div.mt', c.el), actions: [{ label: 'Close' }], onClose: () => { c.destroy(); chart = null; } });
     chart = c;
   }
@@ -400,7 +401,26 @@ export function projectView(main, id, firstTab, known, saved = null) {
     };
   }
 
-  /* ================= Plants (loaded when first opened) ================= */
+  /* ================= History and Plants (loaded when first opened) ================= */
+  function historyTab() {
+    let inner = null, gone = false, shown = '';
+    const draw = async () => {
+      const now = JSON.stringify([project.sim, project.settings.units, project.channelDefs]);
+      if (now === shown) return;
+      shown = now;
+      try {
+        const { historyView } = await import('./history.js');
+        if (gone || now !== shown) return;
+        inner?.destroy();
+        clear(body);
+        inner = historyView(body, project);
+      } catch (e) {
+        if (!gone) toast(e.message, 'bad');
+      }
+    };
+    draw();
+    return { onSource: draw, onDesign: draw, destroy() { gone = true; inner?.destroy(); } };
+  }
   function plantsTab() {
     let inner = null, gone = false;
     import('./plants.js').then((m) => (gone ? null : m.plantsTab(body, () => project, values, times)))
@@ -623,7 +643,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     return { onDesign() { aiSwitch.setAttribute('aria-checked', String(!!project.aiControl)); form.check(); } };
   }
 
-  const VIEWS = { twin: twinTab, dashboard: dashboardTab, plants: plantsTab, guide: guideTab, hardware: hardwareTab, ai: aiTab, settings: settingsTab };
+  const VIEWS = { twin: twinTab, dashboard: dashboardTab, history: historyTab, plants: plantsTab, guide: guideTab, hardware: hardwareTab, ai: aiTab, settings: settingsTab };
 
   /* ----- first load, and every refresh ----- */
   const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online]) });

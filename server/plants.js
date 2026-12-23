@@ -5,6 +5,7 @@ import { col, db, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { PLANTS } from './plants-catalog.js';
+import { windowOf } from './telemetry.js';
 import { photosOf, emptyTrash } from './photos.js';
 
 const now = S.now;
@@ -106,6 +107,10 @@ const newestOwn = MEASURED.map((c) => [c, newest(c, 'batch = ?')]);
 const newestShared = MEASURED.map((c) => [c, newest(c, 'project = ? AND batch IS NULL')]);
 const trendOf = Object.fromEntries(MEASURED.map((c) => [c, db.prepare(`SELECT ts, ${c} AS v FROM grow_log WHERE ${MINE} AND ${c} IS NOT NULL ORDER BY ts DESC, id DESC LIMIT 400`)]));
 const pageOf = db.prepare(`SELECT * FROM grow_log WHERE ${MINE} AND (ts < :ts OR (ts = :ts AND id < :id)) ORDER BY ts DESC, id DESC LIMIT ${PAGE + 1}`);
+
+/** Newest entries of the whole project in a stretch of time, for the marks on a chart. */
+const MOST_MARKS = 500;
+const marksOf = db.prepare(`SELECT * FROM grow_log WHERE project = ? AND ts >= ? AND ts <= ? ORDER BY ts DESC, id DESC LIMIT ${MOST_MARKS + 1}`);
 
 const EXPORT = 'SELECT g.*, b.name AS batch_name FROM grow_log g LEFT JOIN batches b ON b.id = g.batch WHERE';
 const AFTER = 'AND (g.ts > :ts OR (g.ts = :ts AND g.id > :id)) ORDER BY g.ts, g.id LIMIT 500';
@@ -286,6 +291,22 @@ export function registerPlants(route) {
   route('GET', '/api/projects/:id/batches/:batch/log', { auth: 'session' }, (ctx) => {
     const m = /^(\d{1,15})-(\d{1,15})$/.exec(ctx.query.get('before') || '') ?? bad('That page does not exist.');
     return logPage(batchOf(ctx), [Number(m[1]), Number(m[2])]);
+  });
+
+  // What a chart shows besides the readings: log entries, and the targets of what is growing now.
+  route('GET', '/api/projects/:id/marks', { auth: 'session' }, (ctx) => {
+    const p = projectOf(ctx);
+    const [from, to] = windowOf(ctx.query, 366 * DAY) ?? bad('Say from when to when.');
+    const rows = marksOf.all(p.id, from, to), batches = q.batches.all(p.id);
+    const names = new Map(batches.map((b) => [b.id, b.name]));
+    return {
+      marks: rows.slice(0, MOST_MARKS).reverse().map((e) => ({ ...entryView(e), batchName: names.get(e.batch) })),
+      more: rows.length > MOST_MARKS,
+      growing: batches.filter((b) => b.finished === null).map((b) => {
+        const stage = JSON.parse(b.stages).find((s) => s.id === b.stage);
+        return { id: b.id, name: b.name, stage: stage.name, since: b.stage_started, targets: stage.targets };
+      }),
+    };
   });
 
   route('POST', '/api/projects/:id/log', { auth: 'session' }, (ctx) => {
