@@ -365,6 +365,17 @@ test('the controller is told the true age of a press, whatever the clock of the 
   assert.ok(age() >= 0);
 });
 
+test('an older press that arrives after a newer one changes nothing', (t) => {
+  const p = later(t);
+  p.source(false);
+  press(p, 10, 1_000);
+  assert.throws(() => press(p, 100, 15_000), (e) => tooLate(e) && /newer press/.test(e.message));
+  assert.deepEqual(p.sync(), [10]);
+  press(p, 0, 20_000); // "off" always counts
+  assert.throws(() => press(p, 100, 500), (e) => tooLate(e) && /"off" reached/.test(e.message));
+  assert.deepEqual(p.sync(), [0]);
+});
+
 test('of an "off" and an "on" at the very same moment, "off" wins', (t) => {
   const p = later(t);
   t.mock.method(performance, 'now', () => 500_000);
