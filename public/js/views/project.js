@@ -27,6 +27,10 @@ const TABS = [...MAIN, ...MORE];
 export const tabName = (tab) => (TABS.find(([key]) => key === tab) ?? TABS[0])[2];
 const KIND_LABEL = { plan: 'Plan', safety: 'Safety', parts: 'Parts', build: 'Build', wiring: 'Wiring', firmware: 'Firmware', connect: 'Connect', test: 'Test' };
 
+/** The machine decides by itself, and only the red button on it stops it. */
+export const isMachine = (p) => !!p.scene?.objects.some((o) => o.props?.model === 'ndm-v3');
+export const hasOutputs = (p) => p.channelDefs.some((c) => c.kind === 'actuator');
+
 const FRESH_MS = 15_000, SILENT_MS = 25_000, DOUBT_MS = 2500;
 let machineScreen = null; // loaded only for a project that has one
 let has3d = 'WebGLRenderingContext' in window; // set to false if the 3D view then fails to start
@@ -142,17 +146,24 @@ export function projectView(main, id, firstTab, known, saved = null) {
   const estop = saved ? null : stopButton(id, () => ctl?.onAutomation?.()); // a saved copy never talks to the hub
   let behind = false; // the hub uses another data source than this page shows, and a refresh is on its way
   let linkLost = false, missed = false; // missed: something may have changed while the hub was out of reach
+  const sourceText = h('span'), sourceMark = h('a.mark', { href: `#/p/${id}/hardware` }, h('span.dot'), sourceText);
   function drawLive() {
     const fresh = !linkLost && hubNow() - lastData < FRESH_MS;
     liveDot.classList.toggle('pulse', fresh);
     liveText.textContent = linkLost ? 'Not connected' : fresh ? 'Receiving data' : lastData ? `Last data ${ago(lastData)}` : 'No data yet';
     liveChip.className = `mark ${fresh ? 'ok' : 'warn'}`;
+    const p = project || known;
+    if (!p || p.sim || saved) return;
+    // The count is the hub's. Without the hub nobody knows it.
+    sourceText.textContent = `Live hardware · ${linkLost ? 'controllers not known' : p.nodes ? `${p.nodesOnline} of ${p.nodes} online` : 'no controller yet'}`;
+    sourceMark.className = `mark ${!linkLost && p.nodesOnline ? 'ok' : 'warn'}`;
   }
   function setLink(lost) {
     if (lost) missed = true;
     if (lost === linkLost) return;
     if (lost) losses++;
     linkLost = lost;
+    ctl?.onLink?.();
     linkBar.classList.toggle('hidden', !lost);
     clear(linkBar);
     if (lost) linkBar.append(icon('offline'), h('div', h('b', 'Connection to the hub lost. '), lastData ? `The readings shown are from ${clock(lastData)}. ` : '', 'Reconnecting automatically.'));
@@ -169,10 +180,13 @@ export function projectView(main, id, firstTab, known, saved = null) {
       head.append(estop.el);
       estop.follow();
     }
-    if (p.scene?.objects.some((o) => o.props?.model === 'ndm-v3')) head.append(h('span.small.faint.at-machine', { 'data-tip': 'The machine decides and doses by itself. The app shows it and can only pass on requests.' }, icon('alert', 14), 'This app cannot stop the machine. Use its red button.'));
-    const source = p.sim ? [h('span.dot'), 'Simulation'] : [h('span.dot'), saved ? 'Live hardware' : `Live hardware · ${p.nodesOnline} of ${p.nodes} online`];
-    const about = { class: p.sim ? 'sim' : saved ? '' : 'ok', 'data-tip': p.sim ? 'The hub calculates the readings itself. No hardware is connected.' : 'Readings and commands go to and from your own controllers.' };
-    marks.append(...[h('span.mark.plain', { 'data-tip': `The size of this project.${by ? ` ${by}.` : ''}` }, p.tierName), saved ? h('span.mark', about, source) : h('a.mark', { href: `#/p/${id}/hardware`, ...about }, source), project && !saved ? liveChip : null].filter(Boolean));
+    if (isMachine(p)) head.append(h('span.small.faint.at-machine', { 'data-tip': 'The machine decides and doses by itself. The app shows it and can only pass on requests.' }, icon('alert', 14), 'This app cannot stop the machine. Use its red button.'));
+    const source = p.sim ? 'Simulation' : 'Live hardware';
+    const about = { class: p.sim ? 'sim' : '', 'data-tip': p.sim ? 'The hub calculates the readings itself. No hardware is connected.' : 'Readings and commands go to and from your own controllers.' };
+    marks.append(...[h('span.mark.plain', { 'data-tip': `The size of this project.${by ? ` ${by}.` : ''}` }, p.tierName), saved ? h('span.mark', about, h('span.dot'), source) : sourceMark, project && !saved ? liveChip : null].filter(Boolean));
+    sourceText.textContent = source;
+    sourceMark.className = `mark ${about.class}`;
+    sourceMark.dataset.tip = about['data-tip'];
     drawLive();
   }
   const link = ([t, ic, label, tip]) => h('a', { href: `#/p/${id}/${t}`, 'data-tab': t, 'data-tip': tip }, icon(ic, 16), label);
@@ -507,6 +521,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /* ================= History and Plants (loaded when first opened) ================= */
   function historyTab() {
+    let fit = true; // only the first time: never change the view under the owner's eyes
     let inner = null, gone = false, shown = '';
     const draw = async () => {
       const now = JSON.stringify([project.sim, project.settings.units, project.channelDefs]);
@@ -517,7 +532,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
         if (gone || now !== shown) return;
         inner?.destroy();
         clear(body);
-        inner = historyView(body, project);
+        inner = historyView(body, project, fit);
+        fit = false;
       } catch (e) {
         if (!gone) toast(e.message, 'bad');
       }
@@ -537,7 +553,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   /* ================= Automation (loaded when first opened) ================= */
   function automationTab() {
     let inner = null, gone = false;
-    import('./automation.js').then((m) => (gone ? null : m.automationTab(body, () => project, values, estop.refresh, press)))
+    import('./automation.js').then((m) => (gone ? null : m.automationTab(body, () => project, values, estop.refresh, press, isMachine(project))))
       .then((c) => { inner = c; if (gone) c?.destroy?.(); })
       .catch((e) => gone || toast(e.message, 'bad'));
     const readings = () => inner?.onValues(), refresh = () => inner?.refresh();
@@ -647,11 +663,11 @@ export function projectView(main, id, firstTab, known, saved = null) {
         project.nodeList.length
           ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th', h('span.sr-only', 'Actions')))),
             h('tbody', project.nodeList.map((n) => h('tr', h('td', n.name, h('div.small.faint.mono', n.id)),
-              h('td', n.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), 'Offline'), refusedLimits(n)),
+              h('td', linkLost ? h('span.chip.warn', h('span.dot'), 'Not known') : n.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), 'Offline'), refusedLimits(n)),
               h('td', ago(n.lastSeen)), h('td.small', n.channels.length ? n.channels.join(', ') : '–'),
               h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => removeNode(n) } }, icon('trash', 14), 'Remove')))))))
-          : h('p.muted.mt', 'No nodes yet. Add one when your controller is ready; until then the twin runs in simulation.')));
-    return { onDesign: drawTab, onNodes: drawTab };
+          : h('p.muted.mt', 'No nodes yet. ', project.sim ? 'Add one when your controller is ready; until then the project runs in simulation.' : 'This project uses live hardware, so nothing is measured or switched until you add one. To try the project without a controller, choose Simulation above.')));
+    return { onDesign: drawTab, onNodes: drawTab, onLink: drawTab };
   }
 
   /* ================= AI ================= */
@@ -754,7 +770,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       h('div.row.mt', h('button.btn.primary', { type: 'button', on: { click: busy(save) } }, 'Save settings')),
       h('section.card.mt-lg', h('div.row.between.top', h('div.grow', h('h2', 'Let AI agents send commands'),
         h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Off by default. When on, a connection that also holds the “control” permission can set this project’s actuators within their limits. Every command is recorded in the audit log. Turning this on asks for your authenticator code.'),
-        h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Turning it off only stops new commands from agents. What is already running keeps running: switch it off yourself, or press “Emergency stop” at the top of this page.')), aiSwitch)),
+        h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Turning it off only stops new commands from agents. What is already running keeps running: switch it off yourself', hasOutputs(project) ? ', or press “Emergency stop” at the top of this page' : '', '.', isMachine(project) ? ' This app cannot stop the machine: use the red button on it.' : '')), aiSwitch)),
       h('section.card.mt', { style: { 'border-color': 'rgba(255,107,107,0.3)' } }, h('div.row.between.wrap', h('div', h('h2', 'Delete project'), h('p.muted', { style: { 'margin-top': '6px' } }, 'Removes the twin, history and node keys from this hub.')),
         h('button.btn.danger', { type: 'button', on: { click: remove } }, icon('trash', 15), 'Delete'))));
     const form = keepForm(() => [project.name, project.description, project.settings]);
