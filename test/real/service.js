@@ -22,6 +22,14 @@ const windows = process.platform === 'win32';
 const { layout } = await import(windows ? '../../tools/service/windows.js' : '../../tools/service/linux.js');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-real-'));
 
+// What was printed is also shown on the results page if it fails, because only people who are signed in can see a log.
+let printed = '';
+const { log } = console;
+console.log = (...a) => {
+  printed += `${a.join(' ')}\n`;
+  log(...a);
+};
+
 function service(source, ...args) {
   console.log(`\n--- ${path.basename(source)}: ${args.join(' ')}`);
   const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(source, 'tools/service.js'), ...args], { encoding: 'utf8' });
@@ -170,6 +178,7 @@ try {
 } catch (e) {
   if (!windows) console.log(spawnSync('journalctl', ['-u', 'enriched-gravity', '-n', '60', '--no-pager'], { encoding: 'utf8' }).stdout);
   else if (fs.existsSync(path.join(layout.log, 'hub.log'))) console.log(fs.readFileSync(path.join(layout.log, 'hub.log'), 'utf8').slice(-6000));
+  log(`::error title=Real installation::${`${printed.slice(-6000)}\n${e.stack}`.replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A')}`);
   throw e;
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
