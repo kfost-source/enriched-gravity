@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "description": "Development only: independent, open source MCP clients that check the hub's AI connection. The app does not use them.",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/sdk": "1.32.3"
+  }
+}

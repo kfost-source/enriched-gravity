@@ -6,6 +6,7 @@
 //    owner opens a short pairing window, every grant needs the owner's explicit
 //    consent, and every grant is bound to this hub's own MCP address (RFC 8707).
 import crypto from 'node:crypto';
+import { addressProblem } from './address.js';
 import { cfg } from './config.js';
 import { col, audit, transaction } from './store.js';
 import * as S from './security.js';
@@ -16,6 +17,7 @@ const now = S.now;
 export const SCOPES = ['read', 'design', 'control'];
 const ACCESS_MS = 3_600_000;
 const REFRESH_MS = 60 * 86_400_000;
+const RETRY_MS = 60_000; // how long a lost answer to a renewal can be asked for again
 const MCP_URL = `${cfg.origin}/mcp`;
 const MAX_WAITING = 25; // apps that registered but never connected
 const FORGET_UNUSED_MS = 86_400_000; // registered, never connected
@@ -69,7 +71,9 @@ export function authenticateBearer(ctx) {
     if (!S.rateLimit(`bearer-fail:${ctx.ip}`, 20, 15 * 60_000)) throw new HttpError(429, 'rate_limited');
     throw deny();
   }
-  if (now() - (t.lastUsed || 0) > 60_000) {
+  // The app has the newest tokens, so the ones before them can never be needed again.
+  if (t.retryHash || now() - (t.lastUsed || 0) > 60_000) {
+    delete t.retryHash;
     t.lastUsed = now();
     col.tokens.put(t.id, t);
   }
@@ -88,16 +92,24 @@ function validRedirect(u) {
   }
 }
 
+/**
+ * The return address must be one the app registered. A program on the owner's own computer gets
+ * another free port each time it runs, so there, and only there, the port may differ (RFC 8252, 7.3).
+ */
+const LOOPBACK_PORT = /^(http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])):\d{1,5}(?=[/?]|$)/;
+const withoutPort = (u) => u.replace(LOOPBACK_PORT, '$1');
+const registeredRedirect = (client, uri) => validRedirect(uri) && client.redirectUris.some((r) => r === uri || withoutPort(r) === withoutPort(uri));
+
 function checkRequest(q) {
   const client = col.oauthClients.get(S.plain(q.client_id));
-  if (!client) throw new HttpError(400, 'unknown_client', 'This app is not registered here. In Enriched Gravity, open AI connection, press the Connect button for your AI, then connect again from there.');
+  if (!client) throw new HttpError(400, 'unknown_client', 'This app is not registered here, or no longer. Remove Enriched Gravity from that app first. Then open AI connection here, press the Connect button for your AI and follow its steps again.');
   // Registering is not enough: anything not connected right now needs an open window for its
   // service, whether it is new, was revoked or ran out. (Ended registrations are kept because
   // ChatGPT registers only once per plugin.)
   if (!connected(client.id) && !(pairingOpen() && (!pairingAgent || pairingAgent === agentOf(client)))) {
     throw new HttpError(400, 'pairing_required', 'The pairing window for this app is closed. In Enriched Gravity, open AI connection, press the Connect button for your AI, then connect again from there.');
   }
-  if (!client.redirectUris.includes(q.redirect_uri)) throw new HttpError(400, 'bad_redirect', 'The return address does not match the one this app registered.');
+  if (!registeredRedirect(client, q.redirect_uri)) throw new HttpError(400, 'bad_redirect', 'The return address does not match the one this app registered.');
   if (q.response_type !== 'code') throw new HttpError(400, 'unsupported_response_type');
   if (q.code_challenge_method !== 'S256' || !/^[A-Za-z0-9_-]{43,128}$/.test(S.plain(q.code_challenge))) {
     throw new HttpError(400, 'pkce_required', 'This app did not send a valid PKCE challenge.');
@@ -112,13 +124,18 @@ function checkRequest(q) {
 // part is holding a spent token, however old, so only two hashes are needed to notice.
 const familyOf = (refresh) => /^egrt_([A-Za-z0-9_-]{22})[A-Za-z0-9_-]{43}$/.exec(refresh)?.[1];
 
-/** Issues the next pair of tokens. `previous` is the refresh token just used, if any. */
-function issue(token, previous = '') {
+/**
+ * Issues the next pair of tokens, in place of the ones before. `previous` is the refresh token just
+ * used, if any. Its answer can get lost on the way, so it is remembered as the one that may be sent
+ * once more, unless this already is that second time.
+ */
+function issue(token, previous = '', again = false) {
   const family = familyOf(previous) || S.rid(16);
   const access = `egat_${S.rid(32)}`;
   const refresh = `egrt_${family}${S.rid(32)}`;
-  const { prevRefreshHash, ...rest } = token;
+  const { prevRefreshHash, retryHash, renewed, ...rest } = token;
   const next = { ...rest, familyHash: S.sha256(family), hash: S.sha256(access), refreshHash: S.sha256(refresh), expires: now() + ACCESS_MS, refreshExpires: now() + REFRESH_MS };
+  if (familyOf(previous) && !again) Object.assign(next, { retryHash: S.sha256(previous), renewed: now() });
   // Tokens from version 0.1.0 have no shared part: remember the ones still known.
   if (previous && !familyOf(previous)) next.spentRefreshHashes = [prevRefreshHash, token.refreshHash].filter(Boolean);
   col.tokens.put(token.id, next);
@@ -283,6 +300,14 @@ export function registerOAuth(route) {
       const h = S.sha256(sent);
       const family = familyOf(sent) && S.sha256(familyOf(sent));
       const reused = col.tokens.find((x) => x.kind === 'oauth' && x.refreshHash !== h && ((family && x.familyHash === family) || x.prevRefreshHash === h || x.spentRefreshHashes?.includes(h)));
+      // The answer to the last renewal may have been lost. The same app may ask once more, shortly
+      // after, while nobody has used what it was sent. That unused pair stops working.
+      if (reused && reused.retryHash === h && now() - reused.renewed >= 0 && now() - reused.renewed < RETRY_MS && b.client_id === reused.clientId && reused.resource === MCP_URL && forThisHub(b.resource)) {
+        return { ...headers, ...transaction(() => {
+          audit(`ai:${connectionLabel(reused)}`, 'oauth_refresh_retry', 'asked again for a renewal it had not used', ctx.ip);
+          return issue(reused, sent, true);
+        }) };
+      }
       if (reused) {
         // A rotated refresh token came back: assume it leaked and end the whole grant.
         transaction(() => {
@@ -302,7 +327,7 @@ export function registerOAuth(route) {
   /* ----- owner's view of connections ----- */
   route('GET', '/api/ai/connections', { auth: 'session' }, () => ({
     mcpUrl: MCP_URL,
-    reachable: !cfg.loopback,
+    address: addressProblem(cfg.origin),
     pairingUntil: pairingOpen() ? pairingUntil : 0,
     pairingAgent: pairingOpen() ? pairingAgent : null,
     scopes: SCOPES,
