@@ -109,6 +109,8 @@ function changedOutputs(before, after) {
   return [...new Set([...a.keys(), ...b.keys()])].filter((key) => a.get(key) !== b.get(key));
 }
 
+const counted = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+
 /**
  * Replace any of scene / channels / guide, all or none: every part is validated before the
  * live project changes. Used by the UI import and by the MCP tools.
@@ -120,15 +122,15 @@ export function applyDesign(p, design, actor, ip = '') {
   try {
     if (design.channels !== undefined) {
       next.channels = validateChannels(design.channels);
-      changed.push(`${next.channels.length} channels`);
+      changed.push(counted(next.channels.length, 'channel'));
     }
     if (design.scene !== undefined) {
       next.scene = validateScene(design.scene);
-      changed.push(`scene (${next.scene.objects.length} objects, ${next.scene.links.length} links)`);
+      changed.push(`scene (${counted(next.scene.objects.length, 'object')}, ${counted(next.scene.links.length, 'link')})`);
     }
     if (design.guide !== undefined) {
       next.guide = validateGuide(design.guide, p.guide);
-      changed.push(`guide (${next.guide.steps.length} steps)`);
+      changed.push(`guide (${counted(next.guide.steps.length, 'step')})`);
     }
   } catch (e) {
     if (e instanceof Invalid) throw new HttpError(400, 'invalid_design', e.message);
