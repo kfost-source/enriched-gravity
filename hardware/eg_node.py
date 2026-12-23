@@ -47,6 +47,7 @@ SWITCH_OFF_SECONDS = 3        # the same, when an output's time is up: then fail
 RESEND_SECONDS = 10           # how often an output that does not follow is told again
 CALM_SECONDS = 30             # how long nothing may run after an error in enforcing the hub's limits
 SAVE_SECONDS = 60             # how often the running time of the day is saved
+UNCERTAIN_SECONDS = 600       # how often it is saved while the date may be wrong
 RETRY_SECONDS = 1             # wait before fail_safe() is tried again, a little longer each time
 GRACE_SECONDS = 1             # how long an urgent call waits for the hardware call before it
 SYNC_SECONDS = 25             # longest wait for the hub, however slowly it answers
@@ -624,6 +625,8 @@ class HubLimits:
             return
         if o["back"]:
             o["since"] += elapsed
+        elif not o["date"]:
+            o["date"] = date  # the time so far was used without a date. In doubt it was today
         later = date > o["date"]
         if o["since"] >= cls.DAY or later and date != o["back"] and (date > o["back"] or date == day_after(o["date"])):
             o["date"], o["daily"], o["back"], o["since"] = date, 0, "", 0
@@ -794,7 +797,7 @@ class Controller:
         self.calendar = Calendar()
         self.looked, self.asked, self.saved = now, {}, now
         self.limits_file, self.unsaved, self.save_failed = limits_file, False, False
-        self.uncertain = set()  # outputs with time used, on a date that may be wrong
+        self.days = []          # which day the time of each output with a daily limit is counted for, as last saved
         self.load_limits()
 
     def check_stop(self):
@@ -891,8 +894,9 @@ class Controller:
         if not self.limits_file or not self.hub or self.disk.busy:
             return  # enforce_hub_limits() comes back to it
         self.saved, self.unsaved = time.monotonic(), False
-        used = {k: [o["date"], o["daily"]] for k, o in {**self.hub.gone, **self.hub.state}.items() if o["daily"]}
-        back = {k: [o["back"], o["since"]] for k, o in {**self.hub.gone, **self.hub.state}.items() if k in used and o["back"]}
+        states = {**self.hub.gone, **self.hub.state}
+        used = {k: [o["date"], o["daily"]] for k, o in states.items() if o["daily"] or o["date"]}
+        back = {k: [o["back"], o["since"]] for k, o in states.items() if o["back"]}
         kept = json.dumps({"used": used, "back": back, "safe": self.hub.safe if self.hub.stop else {}})
         self.disk.submit(Job(self.write_limits, {"limits": self.hub_text, "signature": self.hub_signature,
                                                  "kept": kept, "keptSignature": self.node.sign_kept(kept, self.hub_signature)}))
@@ -988,9 +992,10 @@ class Controller:
         counted = any("maxDailySec" in rules for rules in self.hub.limits.values())
         if counted and (stopped or (ran and now - self.saved >= SAVE_SECONDS)):
             self.unsaved = True
-        uncertain = {k for k, o in self.hub.state.items() if o["back"] and o["daily"]}
-        if uncertain != self.uncertain or (uncertain and now - self.saved >= 3600):
-            self.uncertain, self.unsaved = uncertain, True  # with "since", or many restarts would hold the time for ever
+        days = [(k, o["date"], o["back"]) for k, o in self.hub.state.items() if o["date"] and "maxDailySec" in self.hub.limits.get(k, {})]
+        # Also before anything has run: after a power cut the date may be wrong. And with "since", or many restarts would hold the time for ever.
+        if days != self.days or (now - self.saved >= UNCERTAIN_SECONDS and any(back for _, _, back in days)):
+            self.days, self.unsaved = days, True
         if self.unsaved or (self.save_failed and now - self.saved >= SAVE_SECONDS):
             self.save_limits()
 

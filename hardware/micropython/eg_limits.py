@@ -17,7 +17,7 @@ REPORT = 60000            # how long an output's own report counts
 SAVE_MS = 60000           # how often the time used today is saved while an output runs
 RETRY_SAVE_MS = 20000     # when to try again if that failed
 DAY = 86400000
-HOUR = 3600000
+UNCERTAIN_MS = 600000     # how often it is saved while the date may be wrong
 VERSION = 1
 NO_FILE = 2               # ENOENT
 
@@ -211,6 +211,8 @@ class Rules:
             return
         if o["back"]:
             o["since"] += elapsed
+        elif not o["date"]:
+            o["date"] = date  # the time so far was used without a date. In doubt it was today
         later = date > o["date"]
         if o["since"] >= DAY or later and date != o["back"] and (date > o["back"] or date == next_day(o["date"])):
             o["date"], o["daily"], o["back"], o["since"] = date, 0, "", 0
@@ -407,7 +409,7 @@ class Limits:
         self.unconfirmed = False  # a copy was damaged: the other may not be the newest set
         self.retry_at = None    # when to try to save again, if it failed the last time
         self.running = []       # outputs with a daily limit that were running at the last look
-        self.uncertain = []     # outputs with time used, on a date that may be wrong
+        self.days = []          # which day the time of each output with a daily limit is counted for, as last saved
         if store:
             self.load()
 
@@ -456,7 +458,7 @@ class Limits:
             used, back = {}, {}
             for states in (self.rules.gone, self.rules.state):
                 for key, o in states.items():
-                    if o["daily"] or key in self.running:
+                    if o["daily"] or o["date"] or key in self.running:
                         # If the power fails now, nobody knows how long it went on, so count until the next time.
                         used[key] = [o["date"], o["daily"] + (SAVE_MS if key in self.running else 0)]
                         if o["back"]:
@@ -553,9 +555,10 @@ class Limits:
         running = sorted(k for k, o in self.rules.state.items() if o["running"] and "maxDailySec" in self.rules.limits.get(k, ()))
         if running != self.running or running and now - self.saved >= SAVE_MS:
             self.running, self.unsaved = running, True  # save(), once nothing waits to be switched off
-        uncertain = sorted(k for k, o in self.rules.state.items() if o["back"] and o["daily"])
-        if uncertain != self.uncertain or uncertain and now - self.saved >= HOUR:
-            self.uncertain, self.unsaved = uncertain, True  # with "since", or many restarts would hold the time for ever
+        days = sorted((k, o["date"], o["back"]) for k, o in self.rules.state.items() if o["date"] and "maxDailySec" in self.rules.limits.get(k, ()))
+        # Also before anything has run: after a power cut the date may be wrong. And with "since", or many restarts would hold the time for ever.
+        if days != self.days or now - self.saved >= UNCERTAIN_MS and any(back for _, _, back in days):
+            self.days, self.unsaved = days, True
         return due
 
     def is_there(self, key, reading, safe):
