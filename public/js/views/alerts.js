@@ -57,7 +57,7 @@ export function alertsView(main, refresh) {
       icon(a.kind === 'offline' || a.kind === 'silent' ? 'offline' : 'alert'),
       h('div.grow', h('h3', title), h('p', text),
         a.recovering ? h('p.small', 'Better now. The alert ends once this has lasted a little while.') : null,
-        h('p.small.muted', h('a', { href: `#/p/${a.project}/${a.kind === 'offline' ? 'hardware' : ['stop', 'limited', 'unprotected'].includes(a.kind) ? 'automation' : 'dashboard'}` }, a.projectName), ` · Since ${dateTime(a.opened)} (`, h('span', { 'data-ago': a.opened }, ago(a.opened)), ')'),
+        h('p.small.muted', h('a.in-text', { href: `#/p/${a.project}/${a.kind === 'offline' ? 'hardware' : ['stop', 'limited', 'unprotected'].includes(a.kind) ? 'automation' : 'dashboard'}` }, a.projectName), ` · Since ${dateTime(a.opened)} (`, h('span', { 'data-ago': a.opened }, ago(a.opened)), ')'),
         h('div.row.wrap', a.simulated ? h('span.chip.aqua', 'Simulation') : null, a.acked ? h('span.chip', icon('check', 13), h('span', 'Acknowledged ', h('span', { 'data-ago': a.acked }, ago(a.acked)))) : null, quiet ? h('span.chip', `Snoozed until ${dateTime(a.snoozed)}`) : null)),
       h('div.alert-acts', a.acked ? null : h('button.btn.sm.primary', { type: 'button', on: { click: act(() => api.post(`/api/alerts/${a.id}/acknowledge`), 'Acknowledged') } }, 'Acknowledge'),
         quiet ? h('button.btn.sm', { type: 'button', on: { click: snooze(0, 'Snooze ended') } }, 'End snooze') : pick));

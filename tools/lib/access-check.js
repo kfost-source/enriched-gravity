@@ -15,7 +15,16 @@ const LOOK = `(() => {
   const seen = (e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && e.getClientRects().length > 0;
   const FOCUS = 'a[href], button, input, select, textarea, summary, [tabindex]';
   // How the element itself shows the focus. A ring nobody can see does not count.
-  const ringOf = (e) => { const c = getComputedStyle(e); return (c.outlineStyle === 'none' || !parseFloat(c.outlineWidth) || /, 0\\)$|transparent/.test(c.outlineColor) ? '' : 'ring') + c.boxShadow + c.borderColor; };
+  const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgba = (color) => { pen.clearRect(0, 0, 1, 1); pen.fillStyle = color; pen.fillRect(0, 0, 1, 1); return [...pen.getImageData(0, 0, 1, 1).data]; };
+  const light = ([r, g, b]) => { const f = (v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b) + 0.05; };
+  const plainRing = (e, color) => { // against what is behind it: at least 3 to 1
+    let back = e.parentElement;
+    while (back.parentElement && rgba(getComputedStyle(back).backgroundColor)[3] < 200) back = back.parentElement;
+    const a = light(rgba(color)), b = light(rgba(getComputedStyle(back).backgroundColor));
+    return rgba(color)[3] > 200 && Math.max(a, b) / Math.min(a, b) >= 3;
+  };
+  const ringOf = (e) => { const c = getComputedStyle(e); return (c.outlineStyle === 'none' || !parseFloat(c.outlineWidth) || !plainRing(e, c.outlineColor) ? '' : 'ring') + c.boxShadow + c.borderColor; };
   const drawn = (e) => [...e.querySelectorAll('*')].map((x) => { const c = getComputedStyle(x); return c.stroke + c.fill + c.strokeWidth; }).join();
   const been = new Set(), first = document.createElement('button'), last = document.createElement('button'); // so that Tab does not leave for the address bar
   first.textContent = last.textContent = 'end of the walk';
@@ -42,6 +51,10 @@ const LOOK = `(() => {
     rest: () => {
       const all = [...document.querySelectorAll('body *')].filter((e) => seen(e) && !e.closest('[inert]'));
       return [...all.filter((e) => e.matches(FOCUS) && !e.disabled && e.tabIndex >= 0 && e.type !== 'radio' && e !== first && e !== last && !been.has(e)).map((e) => 'not reached: ' + say(e)),
+        ...all.filter((e) => e.matches('a[href], button, input, select, textarea, summary') && !e.disabled && e.tabIndex < 0).map((e) => 'left out of the Tab order: ' + say(e)),
+        ...(all.some((e) => e.closest('.estop')) && ![...been].some((e) => e.closest('.estop')) ? ['the emergency stop was not reached'] : []),
+        ...all.filter((e) => e.matches('a[href]') && getComputedStyle(e).display === 'inline' && getComputedStyle(e).textDecorationLine === 'none' && [...e.parentElement.childNodes].some((n) => n.nodeType === 3 && /\\w/.test(n.data))).map((e) => 'a link in a sentence, told apart by color alone: ' + say(e)),
+        ...all.filter((e) => e.matches('g[data-tag]')).flatMap((e) => [e.dataset.tag, ...[...e.querySelectorAll('text')].flatMap((x) => x.textContent.match(/\\d+([.,]\\d+)?/g) ?? [])].filter((x) => !(e.getAttribute('aria-label') ?? '').includes(x)).map((x) => 'its name leaves out ' + x + ': ' + say(e))),
         // Looks as if it can be pressed, but neither it nor anything around it takes the keyboard.
         ...all.filter((e) => getComputedStyle(e).cursor === 'pointer' && getComputedStyle(e.parentElement).cursor !== 'pointer' && !e.closest(FOCUS + ', label') && !e.querySelector(FOCUS)).map((e) => 'only with a mouse: ' + say(e))];
     },
@@ -51,7 +64,8 @@ const LOOK = `(() => {
 /* What axe-core finds and the app keeps. */
 const KEPT = [
   // The visible text of a part in the drawing is its tag and its reading, with the name in between.
-  /^label-content-name-mismatch .*g\[data-tag=/,
+  // The walk with the keyboard compares the two by itself.
+  /^label-content-name-mismatch \([a-z]+\): (\S+ > )*g\[data-tag="[^"]*"\]$/,
 ];
 
 const tidy = (wrong) => { if (wrong.length) assert.fail([...new Set(wrong)].join('\n')); };

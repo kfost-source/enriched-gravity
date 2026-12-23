@@ -34,6 +34,9 @@ export async function alertChecks(fx, check, shots) {
         await check('alerts: the mark counts what needs attention, without simulations', () => page.until(`document.querySelector('.alert-flag.on')?.querySelector('.lbl').textContent === '2 alerts'`));
         await page.eval(`location.hash = '#/alerts'`);
         await page.until(`document.querySelectorAll('.alert').length === 3 && document.querySelectorAll('tbody tr').length === 50`);
+        await check('alerts: the project in the line below an alert can be told from the text around it', async () => {
+          assert.equal(await page.eval(`[...document.querySelectorAll('.alert p a')].every((a) => getComputedStyle(a).textDecorationLine === 'underline')`), true);
+        });
         if (shots) await page.screenshot(path.join(shots, 'desktop-alerts.png'));
         for (const [mode, wide] of [['full', 1280], ['icons', 1280], ['tabs', 1280], ['tabs', 900], ['full', 1280]]) {
           await check(`alerts: the mark has its place in the menu (${mode}, ${wide} wide)`, async () => {
@@ -109,6 +112,26 @@ export async function alertChecks(fx, check, shots) {
       }
       await page.close();
     }
+    // On this hub, because it ends the sign-in.
+    await check('no old project name stays in the window title or for a screen reader', async () => {
+      const page = await fx.page({ cookies: hub.cookies });
+      const named = () => page.eval(`[document.title, document.querySelector('.shell > .sr-only[role=status]')?.textContent ?? '']`);
+      await page.goto(`${hub.origin}/#/`);
+      await page.until(`document.querySelector('.pcard')`);
+      await page.eval(`location.hash = '#/p/${live.id}/dashboard'`);
+      await page.until(`document.title.includes('Line 1') && document.querySelector('.widget')`);
+      assert.deepEqual(await named(), ['Dashboard, Line 1 · Enriched Gravity', 'Dashboard, Line 1']);
+      await hub.call('PATCH', `/api/projects/${live.id}`, { name: 'Line 9' });
+      await page.until(`document.title.includes('Line 9')`, 'the new name');
+      assert.deepEqual(await named(), ['Dashboard, Line 9 · Enriched Gravity', '']);
+      await page.eval(`location.hash = '#/p/${sim.id}/dashboard'`);
+      await page.until(`document.title.includes('Line 2')`);
+      await page.click('[aria-label="Sign out"]');
+      await page.until(`document.querySelector('.gate-panel input')`);
+      assert.deepEqual(await named(), ['Sign in · Enriched Gravity', '']);
+      assert.equal(await page.eval(`document.documentElement.textContent.includes('Line 2')`), false);
+      await page.close();
+    });
   } finally {
     await hub.destroy();
   }

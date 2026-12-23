@@ -80,7 +80,9 @@ function nameWindow() {
   const [, a, b, c] = (location.hash || '#/').replace(/\?.*$/, '').split('/');
   const project = a === 'p' && projects.find((p) => p.id === b);
   const page = project ? `${tabName(c)}, ${project.name}` : a === 'p' ? 'Project' : a === 'online' ? 'Going online' : a === 'alerts' ? 'Alerts' : (NAV.find(([href]) => href === `#/${a ?? ''}`) ?? NAV[0])[2];
-  document.title = `${page} · ${APP}`;
+  const title = `${page} · ${APP}`;
+  if (document.title !== title) spoken.textContent = ''; // never an old name
+  document.title = title;
   if (a === 'p' && !project) return; // its name is on the way
   if (spokenFor !== null && spokenFor !== location.hash) spoken.textContent = page; // not for the first one, nor for a new name
   spokenFor = location.hash;
@@ -208,6 +210,7 @@ export async function start(background = false) {
   away?.destroy();
   away = null;
   document.title = APP;
+  spoken.textContent = '';
   spokenFor = null;
   let st;
   try {
