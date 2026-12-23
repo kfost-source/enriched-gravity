@@ -12,6 +12,7 @@ import { parseArgs } from 'node:util';
 import { Hub } from './lib/hub.js';
 import { Firefox } from './lib/firefox.js';
 import { offlineChecks } from './lib/offline-check.js';
+import { fullChartChecks } from './lib/chart-check.js';
 
 const { values: opt } = parseArgs({ options: { shots: { type: 'string' } } });
 if (opt.shots) fs.mkdirSync(opt.shots, { recursive: true });
@@ -47,21 +48,22 @@ try {
   }
 
   await hub.claim();
-  const rack = await hub.project('Demo grow rack', 3, 'Made-up example: a rack of leafy greens.');
-  await hub.project('Demo greenhouse', 5, 'Made-up example: a small greenhouse.');
+  const rack = await hub.project('Pump station', { description: 'Two basins, a pump and its sensors.' });
+  await hub.project('Nutrient Dosing Machine', { start: 'ndm-v3' });
   hub.fillHistory(rack, { minutes: 24 * 60, everySec: 60 });
   const P = `#/p/${rack.id}`;
   const SCREENS = [
     ['overview', '#/', '.pcard:not(.add)'], ['twin', P, '.twin-label.placed'], ['dashboard', `${P}/dashboard`, '.widget:not(.stale) .sparkline .line[d]'],
+    ['history', `${P}/history`, '.chart .line[d]'],
     ['automation', `${P}/automation`, 'main section.card h2 + .chip'], ['guide', `${P}/guide`, '.step'], ['hardware', `${P}/hardware`, '.split'], ['project-ai', `${P}/ai`, 'textarea'], ['settings', `${P}/settings`, '.form-grid'],
     ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['security', '#/security', '.table'],
   ];
 
   // Live hardware, played by a pretend controller that reports only when told to.
-  const live = await hub.project('Demo live rack', 3, 'Made-up example on live hardware.');
+  const live = await hub.project('Workshop air', { description: 'On live hardware.' });
   const report = await hub.controller(live);
   const L = `#/p/${live.id}`;
-  const written = await hub.project('Demo written rack', 3, 'Made-up example for trying the forms.');
+  const written = await hub.project('Water tank', { description: 'For trying the forms.' });
   await hub.call('PATCH', `/api/projects/${written.id}`, { sim: false });
   const sensor = live.channelDefs.find((c) => c.kind === 'sensor' && c.type === 'number'), pump = live.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean');
   const near = (f) => Math.round(sensor.min + (sensor.max - sensor.min) * f);
@@ -220,7 +222,8 @@ try {
     await page.close();
   }))]);
 
-  await offlineChecks(fx, check, opt.shots);
+  // Each has its own hub, and both spend most of their time waiting.
+  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots)]);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);

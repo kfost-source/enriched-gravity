@@ -4,6 +4,7 @@
 // replaced inside the server process.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { TANK } from '../tools/lib/designs.js';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { once } from 'node:events';
@@ -92,6 +93,7 @@ let projectId;
 before(async () => {
   owner = await claim(await startHub(PORT, { EG_TRUST_PROXY: '1' }));
   projectId = (await owner('POST', '/api/projects', { name: 'Tank', tier: 1 })).data.project.id;
+  await owner('PUT', `/api/projects/${projectId}/design`, TANK);
 });
 after(async () => {
   for (const { child } of hubs) {

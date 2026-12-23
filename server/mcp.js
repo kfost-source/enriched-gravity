@@ -52,7 +52,9 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { project_id: pid }, required: ['project_id'], additionalProperties: false },
     run: (a) => {
       const v = view(project(a));
-      return { ...v, channels: v.channelDefs, channelDefs: undefined, nodes: v.nodeList, nodeList: undefined };
+      // Plants the owner has switched off stay saved, but are not something to design for.
+      const settings = v.settings.growMethod === 'none' ? { ...v.settings, crops: '' } : v.settings;
+      return { ...v, settings, channels: v.channelDefs, channelDefs: undefined, nodes: v.nodeList, nodeList: undefined };
     },
   },
   {
@@ -161,7 +163,7 @@ function dispatch(msg, token, ip) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'enriched-gravity', title: 'Enriched Gravity', version: cfg.version },
         instructions:
-          'Enriched Gravity is the owner\'s self-hosted hub for automated hydroponic and off-grid systems. Call get_design_guide before designing. Designs are declarative JSON only. Never ask the owner to share passwords, authenticator codes or node keys.',
+          'Enriched Gravity is the owner\'s self-hosted hub for their own automated systems, whatever those do. Call get_design_guide before designing. Designs are declarative JSON only. Never ask the owner to share passwords, authenticator codes or node keys.',
       });
     case 'ping':
       return ok({});

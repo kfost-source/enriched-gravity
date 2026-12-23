@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Live data: signed ingest from hardware nodes, the built-in simulator, command
 // queueing with hard limits and expiry, history, and the browser event stream.
+import { simulateNdm3 } from './machines/ndm3.js';
 import { restValue } from './limits.js';
 import { log } from './log.js';
 import { col, db, audit, transaction } from './store.js';
@@ -37,7 +38,7 @@ export function ingest(project, values, out = {}) {
     L.values[c.key] = { v, t };
     out[c.key] = v;
     // History: every change of a switch or setpoint, otherwise one sample per 10 s.
-    const discrete = c.kind === 'actuator' || c.type === 'boolean';
+    const discrete = c.kind === 'actuator' || c.type === 'boolean' || !!c.labels;
     // (A clock that was set back must not stop the saving until it has caught up again.)
     if (!prev || (discrete && prev.v !== v) || t < L.saved[c.key] || t - (L.saved[c.key] || 0) >= 10_000) {
       L.saved[c.key] = t;
@@ -76,12 +77,44 @@ db.function('was_simulated', (pid, ts) => {
   return simulated === null ? null : Number(simulated);
 });
 
-export function history(project, channel, minutes) {
-  const since = now() - clamp(minutes, 1, 60 * 24 * 30) * 60_000;
+const readingsBetween = db.prepare('SELECT ts, value FROM samples WHERE project = ? AND channel = ? AND ts >= ? AND ts <= ? ORDER BY ts');
+
+/**
+ * Readings as [time, value]. More than `most` of them are thinned out: the lowest and the highest
+ * of each stretch of time stay, so a short peak is never lost. What is left cannot give a fair
+ * average, so `means` then has one [time, average, number of readings] for each stretch.
+ */
+function readings(project, channel, from, to, most) {
   const mine = fromCurrentSource(project);
-  const rows = db.prepare('SELECT ts, value FROM samples WHERE project = ? AND channel = ? AND ts >= ? ORDER BY ts').all(project.id, channel, since).filter((r) => mine(r.ts));
-  const stride = Math.ceil(rows.length / 600) || 1;
-  return rows.filter((_, i) => i % stride === 0 || i === rows.length - 1).map((r) => [r.ts, r.value]);
+  const rows = readingsBetween.all(project.id, channel, from, to).filter((r) => mine(r.ts));
+  if (rows.length <= most) return { points: rows.map((r) => [r.ts, r.value]) };
+  const first = rows[0].ts, width = (rows.at(-1).ts - first + 1) / (most / 2 - 1);
+  const keep = new Set([0, rows.length - 1]), means = [];
+  for (let i = 0; i < rows.length; ) {
+    const n = Math.floor((rows[i].ts - first) / width), begin = i;
+    let lo = i, hi = i, sum = 0;
+    for (; i < rows.length && Math.floor((rows[i].ts - first) / width) === n; i++) {
+      if (rows[i].value < rows[lo].value) lo = i;
+      if (rows[i].value > rows[hi].value) hi = i;
+      sum += rows[i].value;
+    }
+    keep.add(lo).add(hi);
+    means.push([rows[(begin + i - 1) >> 1].ts, sum / (i - begin), i - begin]);
+  }
+  return { points: [...keep].sort((a, b) => a - b).map((i) => [rows[i].ts, rows[i].value]), means };
+}
+
+const MAX_MINUTES = 60 * 24 * 30;
+const since = (minutes) => now() - clamp(minutes, 1, MAX_MINUTES) * 60_000;
+export const history = (project, channel, minutes) => readings(project, channel, since(minutes), Number.MAX_SAFE_INTEGER, 600).points;
+
+/** The `from` and `to` of a zoomed chart, or null when the request has none. */
+export function windowOf(query, longest) {
+  if (!query.has('from') && !query.has('to')) return null;
+  const from = Number(query.get('from') || NaN), to = Number(query.get('to') || NaN);
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to <= from) throw new HttpError(400, 'bad_window', 'That stretch of time is not valid.');
+  if (to - from > longest) throw new HttpError(400, 'too_long', 'That stretch of time is too long.');
+  return [from, to];
 }
 
 /** Saved data of a project. Call inside a transaction, then forgetProject() once it has succeeded. */
@@ -295,7 +328,8 @@ function sweepCommands() {
 
 /* ---------- built-in simulator ---------- */
 
-const sim = new Map(); // projectId -> { vals, t0 }
+const sim = new Map(); // projectId -> { vals, t0, machines }
+const MACHINES = { 'ndm-v3': simulateNdm3 };
 
 function simOf(project) {
   let st = sim.get(project.id);
@@ -312,16 +346,22 @@ function simOf(project) {
   return st;
 }
 
+/** The simulated machine of a project in Simulation, or null. It is the one that the project's readings come from. */
+export function simulatedMachine(project, name) {
+  if (!project.sim?.enabled || !project.channels.some((c) => c.sim?.machine === name)) return null;
+  return ((simOf(project).machines ||= {})[name] ||= MACHINES[name]());
+}
+
 function simStep(project, dt) {
   const st = simOf(project);
   for (const k of Object.keys(st.vals)) if (!project.channels.some((c) => c.key === k)) delete st.vals[k];
-  simulate(project.channels, st.vals, { t: (now() - st.t0) / 1000, dt });
+  simulate(project.channels, st.vals, { t: (now() - st.t0) / 1000, dt, machines: (st.machines ||= {}) });
   guard.simulated(project, st.vals, dt);
   ingest(project, st.vals);
 }
 
-/** Move simulated values on by `dt` seconds. Changes `vals` and nothing else, so a preview can use it too. */
-export function simulate(channels, vals, { t, dt, random = Math.random }) {
+/** Move simulated values on by `dt` seconds. Changes `vals` and `machines` (the simulated machines, kept from step to step) and nothing else, so a preview can use it too. */
+export function simulate(channels, vals, { t, dt, random = Math.random, machines = {} }) {
   const by = new Map(channels.map((c) => [c.key, c]));
   const frac = (key) => {
     const c = by.get(key);
@@ -329,10 +369,19 @@ export function simulate(channels, vals, { t, dt, random = Math.random }) {
     return c.type === 'boolean' ? (vals[key] ? 1 : 0) : clamp((vals[key] - c.min) / (c.max - c.min), 0, 1);
   };
   const rnd = () => random() - 0.5;
+  const read = {}; // a machine is stepped once and then read by every channel that shows one of its signals
+  const signals = (name) => { const m = (machines[name] ||= MACHINES[name]()); m.step(dt); return m.read(); };
   for (const c of channels) {
     if (c.kind === 'actuator') continue;
     const s = c.sim || { model: 'noise', base: (c.min + c.max) / 2, amplitude: (c.max - c.min) * 0.03 };
     let v = vals[c.key];
+    if (s.model === 'machine') {
+      v = (read[s.machine] ??= signals(s.machine))[s.signal];
+      if (v === undefined) { // the machine doesn't say, and nobody makes a value up
+        delete vals[c.key];
+        continue;
+      }
+    }
     if (s.model === 'constant') v = s.value ?? v;
     else if (s.model === 'noise') {
       const a = s.amplitude ?? 1;
@@ -433,7 +482,8 @@ export function registerTelemetry(route) {
     const p = projectOf(ctx);
     const channel = String(ctx.query.get('channel') || '');
     if (!p.channels.some((c) => c.key === channel)) throw new HttpError(404, 'unknown_channel');
-    return { channel, source: sourceName(p), points: history(p, channel, Number(ctx.query.get('minutes')) || 30) };
+    const part = windowOf(ctx.query, 2 * MAX_MINUTES * 60_000);
+    return { channel, source: sourceName(p), ...(part ? readings(p, channel, ...part, 1200) : readings(p, channel, since(Number(ctx.query.get('minutes')) || 30), Number.MAX_SAFE_INTEGER, 600)) };
   });
 
   route('POST', '/api/projects/:id/commands', { auth: 'session', urgent: true }, (ctx) => {

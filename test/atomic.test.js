@@ -4,6 +4,7 @@
 // Runs in this process, with its own temporary database.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { TANK } from '../tools/lib/designs.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,7 +13,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-test-'));
 process.env.EG_DATA_DIR = dataDir;
 process.env.EG_ORIGIN = '';
 const { col, db, auditTail, transaction } = await import('../server/store.js');
-const { registerProjects } = await import('../server/projects.js');
+const { registerProjects, validateSettings } = await import('../server/projects.js');
 const { registerAuth, initSetup } = await import('../server/auth.js');
 const { registerOAuth } = await import('../server/oauth.js');
 const { registerTelemetry } = await import('../server/telemetry.js');
@@ -33,6 +34,7 @@ registerTelemetry(add);
 const call = (key, params, body, session = { sudoUntil: Infinity }) => routes.get(key)({ params, body, session, ip: '' });
 
 const { id } = call('POST /api/projects', {}, { name: 'Tank', tier: 1, brief: 'first' }).project;
+call('PUT /api/projects/:id/design', { id }, TANK);
 const stored = (c, key) => JSON.parse(db.prepare('SELECT data FROM docs WHERE col = ? AND id = ?').get(c, key).data);
 const snapshot = (c, key) => structuredClone(col[c].get(key));
 
@@ -125,6 +127,7 @@ test('a revocation that cannot be saved is reported and not half done', () => {
 
 test('deleting a project is all or none', () => {
   const other = call('POST /api/projects', {}, { name: 'Other', tier: 1 }).project.id;
+  call('PUT /api/projects/:id/design', { id: other }, TANK);
   col.nodes.put('n_1', { id: 'n_1', projectId: other });
   const remove = () => call('DELETE /api/projects/:id', { id: other }, {});
   whileFailing('DELETE', 'docs', () => changesNothing(remove, disk, 'projects', other), "OLD.col = 'projects'");
@@ -251,4 +254,13 @@ test('a valid design and valid settings are applied in full, and saved', () => {
   const p = stored('projects', id);
   assert.deepEqual([p.name, p.aiControl, p.sim.enabled, p.guide.steps[0].done], ['Renamed', true, false, true]);
   assert.deepEqual(col.projects.get(id), p);
+});
+
+test('growing something is optional: new projects start without it, and saved choices stay', () => {
+  assert.equal(validateSettings({}).growMethod, 'none');
+  const saved = validateSettings({ growMethod: 'nft', crops: 'Basil' });
+  assert.deepEqual([saved.growMethod, saved.crops], ['nft', 'Basil']);
+  const later = validateSettings({ budget: 50 }, saved);
+  assert.deepEqual([later.growMethod, later.crops], ['nft', 'Basil'], 'another change leaves them alone');
+  assert.equal(validateSettings({ growMethod: 'soil' }).growMethod, 'soil');
 });

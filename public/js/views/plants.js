@@ -3,28 +3,15 @@
 // Loaded only when the tab is opened.
 import { h, clear, icon, toast, confirmDialog, dateTime, hubNow } from '../dom.js';
 import { api } from '../api.js';
-import { LABELS, TARGET_KEYS, unitsFor, day, dayNumber, plural } from '../plants/units.js';
-import { batchDialog, stagesDialog, logDialog, stageDialog, finishDialog, KINDS } from '../plants/forms.js';
+import { KINDS, LABELS, TARGET_KEYS, unitsFor, sensorFor, entryText, day, dayNumber, plural } from '../plants/units.js';
+import { batchDialog, stagesDialog, logDialog, stageDialog, finishDialog } from '../plants/forms.js';
 import { trendChart } from '../plants/trend.js';
 import { photosCard } from '../plants/photos.js';
-import { historyPage, exportUrl } from '../plants/history.js';
+import { exportUrl } from './history.js';
 
 const styled = new Promise((done) => {
   document.head.append(h('link', { rel: 'stylesheet', href: '/css/plants.css', on: { load: done, error: done } }));
 });
-
-/** Which live sensor measures what. Channels are free-form, so go by unit and name. */
-function sensorFor(key, channels) {
-  const named = (rx) => (c) => rx.test(`${c.key} ${c.label}`);
-  const match = {
-    ph: (c) => /^ph$/i.test(c.unit) || /^ph$/i.test(c.key),
-    ec: (c) => /^ms\/cm$/i.test(c.unit),
-    water_temp: (c) => c.unit === '°C' && named(/water|reservoir|nutrient|solution|tank/i)(c),
-    air_temp: (c) => c.unit === '°C' && named(/air|indoor|room|tent/i)(c),
-    humidity: (c) => c.unit === '%' && named(/humid/i)(c),
-  }[key];
-  return match && channels.find((c) => c.kind === 'sensor' && match(c));
-}
 
 export async function plantsTab(body, getProject, values, times) {
   const id = getProject().id;
@@ -88,7 +75,6 @@ export async function plantsTab(body, getProject, values, times) {
     };
     redraw(
       h('div.row.between.wrap', h('h2', { tabindex: -1 }, 'Growing now'), h('div.row.wrap',
-        h('a.btn', { href: `${home}/history` }, icon('gauge', 16), 'History'),
         h('button.btn', { type: 'button', on: { click: () => logDialog({ base, batches, units, sensors, onSaved: () => listView().catch(problem) }) } }, icon('list', 16), 'Add to log'),
         h('button.btn.primary', { type: 'button', on: { click: start } }, icon('plus', 16), 'Start a batch'))),
       active.length ? h('section.grid.mt', active.map(card))
@@ -190,17 +176,6 @@ export async function plantsTab(body, getProject, values, times) {
     const more = h('button.btn.sm.mt', { type: 'button' }, 'Show older entries');
     let cursor = first.more, lastDay = null;
     const names = new Map(batches.map((x) => [x.id, x.name]));
-    const line = (e) => {
-      const amount = e.amount !== undefined ? `${e.amount.toLocaleString()} ${e.amount_unit}` : '';
-      return [
-        e.product, amount,
-        e.volume_l !== undefined && `${units.text('volume_l', e.volume_l)} of water`,
-        e.weight_g !== undefined && units.text('weight_g', e.weight_g),
-        e.ph !== undefined && `pH ${units.num('ph', e.ph)}`,
-        e.ec !== undefined && `EC ${units.text('ec', e.ec)}`,
-        e.water_temp !== undefined && `water ${units.text('water_temp', e.water_temp)}`,
-      ].filter(Boolean).join(' · ');
-    };
     const remove = async (e) => {
       if (!(await confirmDialog('Delete this entry?', e.batch ? 'It is removed from the log for good.' : 'This entry is for the whole system, so it disappears from every batch.', 'Delete entry'))) return;
       try {
@@ -217,7 +192,7 @@ export async function plantsTab(body, getProject, values, times) {
         const [ic, name] = KINDS[e.kind], stage = e.kind === 'stage', which = `${name.toLowerCase()}, ${dateTime(e.ts)}`;
         list.append(h('li.log-entry', h('span.log-icon', icon(ic, 16)),
           h('div.grow', h('div.row.wrap', h('b', stage ? `Moved to ${e.note}` : name), h('span.small.faint', new Date(e.ts).toLocaleTimeString(undefined, { timeStyle: 'short' })), e.batch ? null : h('span.chip', 'Whole system')),
-            stage ? null : h('div.log-numbers', line(e)), !stage && e.note ? h('p.pre.small', e.note) : null),
+            stage ? null : h('div.log-numbers', entryText(e, units)), !stage && e.note ? h('p.pre.small', e.note) : null),
           h('div.row.log-tools', stage ? null : h('button.btn.sm.ghost', { type: 'button', 'aria-label': `Edit ${which}`, title: 'Edit', on: { click: () => edit(e) } }, icon('cog', 14)),
             h('button.btn.sm.ghost', { type: 'button', 'aria-label': `Delete ${which}`, title: 'Delete', on: { click: () => remove(e) } }, icon('trash', 14)))));
       }
@@ -247,11 +222,7 @@ export async function plantsTab(body, getProject, values, times) {
     charts.forEach((c) => c.destroy());
     charts = [];
     try {
-      if (selected === 'history') {
-        const page = historyPage({ base, home, channels: getProject().channelDefs });
-        charts = [page];
-        redraw(page.el);
-      } else await (selected ? batchView() : listView());
+      await (selected ? batchView() : listView());
     } catch (e) {
       if (!gone && wanted === selected) failed(e);
     }

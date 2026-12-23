@@ -4,7 +4,7 @@ import { col, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
-import { starterFor, TIERS } from './templates.js';
+import { designFor, TIERS } from './templates.js';
 import { checkDesign, checkSource } from './automation.js';
 import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView, safeValues, hubClock } from './telemetry.js';
 
@@ -12,7 +12,7 @@ const now = S.now;
 
 const ENUMS = {
   environment: ['indoor', 'greenhouse', 'outdoor', 'mixed'],
-  growMethod: ['none', 'nft', 'dwc', 'ebb_flow', 'drip', 'aeroponic', 'kratky', 'wicking', 'aquaponic'],
+  growMethod: ['none', 'soil', 'nft', 'dwc', 'ebb_flow', 'drip', 'aeroponic', 'kratky', 'wicking', 'aquaponic'],
   power: ['grid', 'solar_battery', 'hybrid', 'battery_only'],
   water: ['mains', 'rainwater', 'well', 'hauled'],
   controller: ['esp32', 'raspberry_pi', 'pi_pico', 'arduino', 'undecided'],
@@ -29,7 +29,7 @@ const FLAGS = {
   safety: ['manualOverride', 'failSafe', 'leakDetection', 'lowVoltageOnly'],
 };
 const DEFAULTS = {
-  environment: 'indoor', growMethod: 'nft', power: 'grid', water: 'mains', controller: 'esp32', connectivity: 'wifi',
+  environment: 'indoor', growMethod: 'none', power: 'grid', water: 'mains', controller: 'esp32', connectivity: 'wifi',
   viz: '3d', vizDetail: 'standard', dashboard: 'standard', automation: 'assisted', units: 'metric', skill: 'beginner',
 };
 
@@ -173,7 +173,9 @@ export function registerProjects(route) {
     if (!name) throw new HttpError(400, 'bad_name', 'Give the project a name.');
     const tier = Number(S.plain(b.tier));
     if (!Number.isInteger(tier) || tier < 1 || tier > 6) throw new HttpError(400, 'bad_tier');
-    const starter = starterFor(tier);
+    const start = b.start === undefined ? 'empty' : S.plain(b.start);
+    const design = designFor(start);
+    if (!design) throw new HttpError(400, 'bad_start');
     const p = {
       id: `p_${S.rid(9)}`,
       name,
@@ -184,12 +186,12 @@ export function registerProjects(route) {
       created: now(),
       updated: now(),
       revision: 1,
-      designedBy: 'starter',
+      designedBy: start === 'empty' ? 'owner' : 'machine',
       sim: { enabled: true },
       aiControl: false,
-      scene: validateScene(starter.scene),
-      channels: validateChannels(starter.channels),
-      guide: validateGuide(starter.guide),
+      scene: validateScene(design.scene),
+      channels: validateChannels(design.channels),
+      guide: validateGuide(design.guide),
     };
     p.scene.view = p.settings.viz;
     transaction(() => {

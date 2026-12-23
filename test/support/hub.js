@@ -10,6 +10,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { TANK } from '../../tools/lib/designs.js';
 
 export const ROOT = path.resolve(import.meta.dirname, '../..');
 export const PASSWORD = 'correct horse battery staple 42';
@@ -234,8 +235,10 @@ export class Browser {
   async stepUp() {
     return this.call('POST', '/api/auth/stepup', { code: await this.hub.code() });
   }
+  /** A new project with a small tank in it: new projects start empty. */
   async project(extra = {}) {
-    return (await this.call('POST', '/api/projects', { name: 'Tank', tier: 1, ...extra })).data.project;
+    const { id } = (await this.call('POST', '/api/projects', { name: 'Tank', tier: 1, ...extra })).data.project;
+    return (await this.call('PUT', `/api/projects/${id}/design`, TANK)).data.project;
   }
   async token(scopes, extra = {}) {
     return (await this.call('POST', '/api/ai/tokens', { name: 'Agent', scopes, ...extra })).data;

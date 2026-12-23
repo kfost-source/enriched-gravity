@@ -594,7 +594,7 @@ async function preview(project, doc, { set = {}, silent = null } = {}) {
   const quick = new Set([...pulses.map((p) => p.output), ...Object.entries(doc.limits).filter(([, L]) => short(L.maxOnSec) || short(L.minOnSec) || short(L.minOffSec) || short(L.maxDailySec)).map(([k]) => k)]);
   const total = days * 86_400, from = now();
   const current = latest(project.id);
-  const vals = {}, silentFrom = total / 2;
+  const vals = {}, machines = {}, silentFrom = total / 2;
   for (const c of channels) vals[c.key] = set[c.key] ?? current[c.key]?.v ?? c.initial ?? (c.type === 'boolean' ? 0 : (c.min + c.max) / 2);
   const targets = targetsOf(project, doc), clock = wallClock(doc.timeZone), random = dice(1), state = newState();
   const outputs = {}, traces = {}, faults = {};
@@ -608,11 +608,11 @@ async function preview(project, doc, { set = {}, silent = null } = {}) {
   let pause = performance.now();
   for (let i = 0; i < total; i += dt) {
     const t = from + i * 1000;
-    simulate(channels, vals, { t: i, dt, random }); // the time since the last look
+    simulate(channels, vals, { t: i, dt, random, machines }); // the time since the last look
     const trace = i >= nextTrace;
     if (trace) nextTrace += traceEvery;
     const readings = {};
-    for (const c of channels) readings[c.key] = { v: vals[c.key], age: c.key === silent && i >= silentFrom ? (i - silentFrom) * 1000 : 0 };
+    for (const c of channels) if (vals[c.key] !== undefined) readings[c.key] = { v: vals[c.key], age: c.key === silent && i >= silentFrom ? (i - silentFrom) * 1000 : 0 };
     const r = step(doc, channels, state, { elapsed: (i - passed) * 1000, at: clock(t), readings, programsOn: true, targets });
     passed = i;
     for (const [id, why] of Object.entries(r.faults)) faults[id] ||= { t, why };
@@ -629,7 +629,7 @@ async function preview(project, doc, { set = {}, silent = null } = {}) {
     for (const c of channels) {
       const out = outputs[c.key];
       if (!out) {
-        if (trace) traces[c.key]?.push([t, Math.round(vals[c.key] * 1e3) / 1e3]);
+        if (trace && vals[c.key] !== undefined) traces[c.key]?.push([t, Math.round(vals[c.key] * 1e3) / 1e3]);
         continue;
       }
       const o = r.outputs[c.key];

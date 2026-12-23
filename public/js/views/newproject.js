@@ -55,7 +55,7 @@ export function newProjectView(main) {
   forms.hardware.querySelector('input[type=number]').addEventListener('input', () => (budgetTouched = true));
 
   /* ----- idea ----- */
-  const name = h('input.input', { maxlength: 80, required: true, placeholder: 'e.g. Kitchen herb wall', on: { input: (e) => { draft.name = e.target.value; sync(); } } });
+  const name = h('input.input', { maxlength: 80, required: true, placeholder: 'e.g. Workshop air control', on: { input: (e) => { draft.name = e.target.value; sync(); } } });
   const vision = h('textarea.input', { rows: 4, maxlength: 600, placeholder: 'What should this system do for you? What would make it feel finished?', on: { input: (e) => { draft.description = e.target.value; sync(); } } });
   const sparks = h('div.col.gap-lg', SPARKS.map(([group, ideas]) => h('div.col', h('span.eyebrow', group), h('div.sparks', ideas.map((idea) =>
     h('button.spark', { type: 'button', 'aria-pressed': 'false', on: { click: (e) => {
@@ -77,7 +77,7 @@ export function newProjectView(main) {
     let who = assistant.providers[0];
     let history = [];
     const log = h('div.chat', { 'aria-live': 'polite' });
-    const box = h('textarea.input', { rows: 2, maxlength: 4000, 'aria-label': 'Message', placeholder: 'Ask anything: “Is a rack realistic for a first build?”' });
+    const box = h('textarea.input', { rows: 2, maxlength: 4000, 'aria-label': 'Message', placeholder: 'Ask anything: “Is a complete machine realistic for a first build?”' });
     const send = h('button.btn.primary', { type: 'button' }, 'Send');
     const say = (role, text) => {
       const el = h(`div.msg.${role}`, text);
@@ -149,7 +149,7 @@ export function newProjectView(main) {
     try {
       const { project } = await api.post('/api/projects', { name: draft.name, description: draft.description, tier: draft.tier, settings: draft.settings, brief: brief.value });
       window.dispatchEvent(new Event('eg:projects-changed'));
-      toast('Project created with a simulated starter twin', 'ok');
+      toast('Project created', 'ok');
       location.hash = `#/p/${project.id}`;
     } catch (e) {
       err.textContent = e.message;
@@ -159,8 +159,8 @@ export function newProjectView(main) {
   const section = (n, title, sub, ...body) => h('section.card.mt', h('span.eyebrow', `Step ${n}`), h('h2', { style: { 'margin-top': '6px' } }, title), sub ? h('p.muted', { style: { margin: '4px 0 16px' } }, sub) : null, ...body);
 
   main.append(
-    h('header.page-head', h('div', h('span.eyebrow', 'New project'), h('h1', { style: { 'margin-top': '6px' } }, 'What do you want to build?'),
-      h('p', 'Set the ambition, describe the idea, and the hub writes a brief for your AI. You start with a simulated twin right away and refine it together.'))),
+    h('header.page-head', h('div', h('span.crumb', 'New project'), h('h1', 'What do you want to build?'),
+      h('p', 'Set the ambition, describe the idea, and the hub writes a brief for your AI. Your AI then models it as a live digital twin that you refine together.'))),
     h('section.card.scale', h('span.eyebrow', 'Step 1'), h('h2', { style: { margin: '6px 0 18px' } }, 'How big is the idea?'), range, ticks, detail),
     section(2, 'Describe it', null, h('div.col.gap-lg', field('Project name', name), field('Your vision', vision), h('div', h('h3', 'Creative sparks'), h('p.muted.small', { style: { margin: '2px 0 12px' } }, 'Tap anything that excites you. Each one is added to the brief as an idea to explore.'), sparks))),
     section(3, 'Site and system', 'Where it lives and what it runs on.', forms.site),

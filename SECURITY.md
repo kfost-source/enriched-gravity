@@ -203,7 +203,7 @@ is exactly the kind of feature that had to change. Instead:
   control off, for a redesign. Switching it back on needs an authenticator code and accepts the limits as they are
   then, so the app lists them first.
 
-## Plant tracking
+## Plant tracking (optional)
 
 - Batches and the grow log are reachable only by the signed-in owner on a trusted device
   (`/api/projects/<id>/batches` and `/log`). Changes need the same-origin and CSRF checks like
@@ -278,6 +278,19 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - Hourly summaries are kept for five years, longer than "Keep history for" in the project
   settings, which covers single readings. Deleting a project deletes its summaries too.
 
+## Requests to the Nutrient Dosing Machine
+
+| Route (under `/api/projects/:id`) | Needs |
+|---|---|
+| `GET machine` | signed-in owner |
+| `POST machine/request` | signed-in owner and an authenticator code |
+
+- **Only two requests exist**: another EC goal for a zone, and a batch for a zone without a sensor kit. The hub builds the line itself from a checked
+  number, so no other text can reach the machine. [docs/machine.md](docs/machine.md) says when each is refused, and what is never sent.
+- **Only the simulated machine can be asked.** In a project with live hardware the request is refused.
+- **AI connections** have no tool for it.
+- **The app cannot stop the machine.** Its page says so. While the emergency stop of the project is on, no request is passed on.
+
 ## Automation
 
 Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md) has the exact meaning of each.
@@ -315,7 +328,7 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
 
 ## Hardware nodes
 
-- **Outbound only.** Controllers call the hub; nothing listens on your farm network and no
+- **Outbound only.** Controllers call the hub; nothing listens on the network your equipment uses and no
   router ports are opened.
 - **Per-node keys**, shown once, stored encrypted on the hub. Removing a node kills its key.
 - **Signed both ways.** Each request carries an HMAC-SHA256 over the node id, timestamp, a
