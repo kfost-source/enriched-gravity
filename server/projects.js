@@ -8,7 +8,7 @@ import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } 
 import { designFor, TIERS } from './templates.js';
 import { checkDesign, checkSource, saveDesign } from './automation.js';
 import { outputFacts } from './automation-format.js';
-import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView, safeUnknown, safeValues } from './telemetry.js';
+import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, linksOf, nodeView, quietOf, safeUnknown, safeValues } from './telemetry.js';
 import { hubClock } from './clock.js';
 
 const now = S.now;
@@ -64,7 +64,7 @@ export function validateSettings(input, base = {}) {
 }
 
 export function summary(p) {
-  const nodes = col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView);
+  const nodes = col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView), links = linksOf(p.id).filter((l) => !l.node); // what a controller found counts with the controller
   return {
     id: p.id,
     name: p.name,
@@ -78,6 +78,8 @@ export function summary(p) {
     objects: p.scene.objects.length,
     nodes: nodes.length,
     nodesOnline: nodes.filter((n) => n.online).length,
+    links: links.length,
+    linksOnline: links.filter((l) => l.online).length,
     guideDone: p.guide.steps.filter((s) => s.done).length,
     guideSteps: p.guide.steps.length,
   };
@@ -98,6 +100,8 @@ export function view(p) {
     plantRecords: !!hasPlants.get(p.id, p.id).n,
     guide: p.guide,
     nodeList: col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView),
+    linkList: linksOf(p.id),
+    quiet: quietOf(p.id),
     values: latest(p.id),
   };
 }

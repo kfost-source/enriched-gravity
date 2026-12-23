@@ -1,0 +1,21 @@
+# Only what the hub needs goes into the image. Data, keys and settings of a hub never do.
+*
+!server
+!public
+!tools
+!hardware
+hardware/devices.json
+hardware/node.env
+!deploy/health.js
+!package.json
+!README.md
+!SECURITY.md
+!LICENSING.md
+**/.*
+**/*.env
+**/*.key
+**/*.pem
+**/*.pyc
+**/__pycache__
+**/*.egbackup*
+**/*.limits.json*

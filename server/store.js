@@ -133,6 +133,7 @@ export const col = {
   oauthClients: new Collection('oauthClients'),
   projects: new Collection('projects'),
   nodes: new Collection('nodes'),
+  links: new Collection('links'),
 };
 
 const auditStmt = db.prepare('INSERT INTO audit (ts, actor, action, detail, ip) VALUES (?, ?, ?, ?, ?)');
