@@ -41,7 +41,7 @@ export function createWidget(ch, command, onOpen, saved = false) {
   const state = h('div.state');
   const dot = h('span.dot', { role: 'img', 'aria-label': 'No reading yet', style: { color: 'var(--faint)' } });
   const card = h('div.card.flat.widget.stale', { 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label), dot));
-  let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, target = null, pendingUntil = 0;
+  let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, target = null, unsure = false, pendingUntil = 0;
 
   if (ch.kind === 'sensor') {
     if (ch.widget === 'gauge' && ch.type === 'number') {
@@ -58,13 +58,16 @@ export function createWidget(ch, command, onOpen, saved = false) {
     }
   } else {
     const send = async (value) => {
+      unsure = false;
       state.textContent = 'Sending…';
       pendingUntil = Date.now() + 4000;
       try {
         const r = await command(ch.key, value);
         state.textContent = r.status === 'acked' ? 'Applied' : 'Sent, waiting for the controller…';
       } catch (e) {
-        state.textContent = `Not sent: ${e.message}`;
+        // Without an answer nobody can tell, so do not claim either.
+        state.textContent = e.code === 'offline' ? 'No answer from the hub. This may or may not have been applied.' : `Not sent: ${e.message}`;
+        unsure = e.code === 'offline';
         putBack();
       }
     };
@@ -143,7 +146,7 @@ export function createWidget(ch, command, onOpen, saved = false) {
         target.textContent = '';
       }
       if (on) putBack();
-      if (!saved) state.textContent = on ? 'Not connected to the hub' : '';
+      if (!saved && !unsure) state.textContent = on ? 'Not connected to the hub' : '';
     },
     get time() { return lastT; },
   };

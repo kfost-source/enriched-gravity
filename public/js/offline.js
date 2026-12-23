@@ -23,24 +23,44 @@ async function startWorker() {
   }
 }
 
-const within = (ms, promise) => Promise.race([promise, new Promise((r) => { setTimeout(r, ms, false); })]);
+/** Open the page again by itself, which must not count as someone using it. */
+function reopen() {
+  sessionStorage.setItem('eg-unattended', '1');
+  location.reload();
+}
+
+// Another tab can switch the browser to a new version of the app. This page would then load the rest
+// of its files from that version, so it opens again too: at once, or if something has been typed
+// here, when the owner moves on to another screen.
+let typed = false, outdated = false;
+document.addEventListener('input', () => (typed = true), true);
+window.addEventListener('hashchange', () => { typed = false; if (outdated) reopen(); }, true);
+navigator.serviceWorker?.addEventListener('controllerchange', async () => {
+  const kept = await caches.keys().catch(() => []);
+  // (The files of this version may still be there: the browser says this before they are removed.)
+  if (!mine || !kept.some((k) => k.startsWith('eg-app-') && k !== `eg-app-${mine}`)) return;
+  outdated = true;
+  if (!typed) reopen();
+});
 /** True if the hub has another version of the app and this page is about to reload into it. */
 export async function updateApp(version) {
   const sw = navigator.serviceWorker;
   if (!version || !mine || version === mine || !sw?.controller || sessionStorage.getItem('eg-updated') === version) return false;
   sessionStorage.setItem('eg-updated', version); // try once, so a failed update cannot reload for ever
   const changed = new Promise((r) => sw.addEventListener('controllerchange', () => r(true), { once: true }));
+  let late = false;
   const swap = async () => {
     const reg = await sw.getRegistration();
     await reg.update();
     const next = reg.waiting || reg.installing;
     if (!next) return true; // another tab has already switched
     if (next.state === 'installing') await new Promise((r) => next.addEventListener('statechange', r, { once: true }));
+    if (late) return false; // this page is in use by now; the new version waits for the next start
     next.postMessage('use-now');
     return changed;
   };
-  const done = await within(10_000, swap().catch(() => false));
-  if (done) location.reload();
+  const done = await Promise.race([swap().catch(() => false), new Promise((r) => { setTimeout(() => { late = true; r(false); }, 10_000); })]);
+  if (done) reopen();
   return done;
 }
 
@@ -100,8 +120,10 @@ export async function save() {
     const p = remembered(`/api/projects/${s.id}`)?.project;
     if (!p) return null;
     const newer = live.get(s.id);
-    // Readings of a simulation and of real hardware are never mixed.
-    return pick({ ...p, ...some(s, PROJECT), values: { ...(p.sim === s.sim ? p.values : {}), ...(newer?.sim === s.sim ? newer.values : {}) } });
+    // Readings of a simulation and of real hardware are never mixed, and the newest one of each counts.
+    const values = {};
+    for (const from of [p, newer]) if (from?.sim === s.sim) for (const [k, x] of Object.entries(from.values)) if (!(values[k]?.t > x.t)) values[k] = x;
+    return pick({ ...p, ...some(s, PROJECT), values });
   }).filter(Boolean);
   const until = Math.min(lastUse + idleMs, endsAt);
   if (id !== signIn || until <= now) return;
@@ -122,6 +144,10 @@ export async function savedCopy() {
   return last;
 }
 
+/** Remove the copy at the owner's wish. It is made again once the hub is back, unless keeping is off. */
+export const removeCopy = () => inStore((store) => store.delete('last')).catch(() => {});
+
+const markEnded = (store, get, ...ids) => get('ended', (ended = []) => store.put([...new Set([...ended, ...ids.filter(Boolean)])].slice(-20), 'ended'));
 /** Erase the copy, and stop any other tab from writing it back for a sign-in that has ended. */
 export async function eraseCopy() {
   const id = signIn;
@@ -130,7 +156,7 @@ export async function eraseCopy() {
   live.clear();
   await inStore((store, get) => {
     store.delete('last');
-    get('owner', (owner) => get('ended', (ended = []) => store.put([...ended.slice(-20), id, owner].filter(Boolean), 'ended')));
+    get('owner', (owner) => markEnded(store, get, id, owner));
   }).catch(() => {});
 }
 
@@ -141,8 +167,12 @@ export async function keepCopy(st) {
   endsAt = Date.now() + (st.endsAt - hubNow());
   lastUse = Date.now() + (st.lastUse - hubNow());
   live.clear();
-  // A copy from another sign-in has no business here.
-  await inStore((store, get) => get('last', (x) => { store.put(st.signIn, 'owner'); if (x && x.signIn !== st.signIn) store.delete('last'); })).catch(() => {});
+  // A browser has one sign-in at a time, so this one ends any other, also in tabs that do not know yet.
+  await inStore((store, get) => get('owner', (owner) => get('last', (x) => {
+    markEnded(store, get, ...[owner, x?.signIn].filter((other) => other !== st.signIn));
+    store.put(st.signIn, 'owner');
+    if (x && x.signIn !== st.signIn) store.delete('last');
+  }))).catch(() => {});
   await startWorker();
   if (signIn !== st.signIn) return;
   clearInterval(timer);

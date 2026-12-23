@@ -51,6 +51,13 @@ test('test mode opens signed in, on throwaway simulated data, and says so', asyn
   assert.equal(st.data.authenticated, true);
   assert.equal(st.data.username, 'demo-grower');
 
+  // A real hub at this address may have left its offline worker, which would show the app unmarked.
+  assert.doesNotMatch(page.text, /data-shell/, 'the page starts no worker of its own');
+  const worker = (await call(tm.port, 'GET', '/sw.js')).text;
+  assert.match(worker, /registration\.unregister\(\)/);
+  assert.doesNotMatch(worker, /addEventListener\('fetch'/);
+  assert.equal(st.data.shell, 'test-mode', 'never the version of a saved page');
+
   const { projects } = (await call(tm.port, 'GET', '/api/projects')).data;
   assert.equal(projects.length, 3);
   assert.ok(projects.every((p) => p.sim && !p.nodes));

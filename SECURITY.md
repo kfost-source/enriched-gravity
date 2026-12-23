@@ -80,24 +80,28 @@ The app can open when the hub cannot be reached and show the last known readings
 this only over trusted HTTPS or on the hub's own computer.
 
 - **App files.** The offline worker (`public/sw.js`) keeps the public files of one version of the
-  app. The hub gives it an exact list with checksums. It never handles API, AI, sign-in or live
-  stream requests, so no reply from the hub ends up in its cache.
-- **Saved readings.** The browser keeps, for each project: its name, scale, whether it is
-  simulated, the number of controllers, the twin model with its labels and notes, the channel
+  app. The hub gives it an exact list with checksums. It never handles API, AI, token or live
+  stream requests, so no reply from the hub ends up in its cache. (The page on which you approve an AI
+  connection is one of the app's own files too; its address, with what the AI service put in it, is not kept.)
+- **Saved readings.** The browser keeps, for each project: its id, name, scale, whether it is
+  simulated, how many controllers it has and had online, the twin model with its labels and notes, the channel
   definitions, and the latest value of each channel with its time. It does not keep descriptions,
   briefs, settings, guides, plant records or photos, controller names or keys, tokens, your
-  username, or any sign-in secret.
+  username, or any sign-in secret. Beside them it keeps when they were saved and expire, the clock
+  difference with the hub, and the ids of the last sign-ins on this browser, which open nothing.
 - **When they are erased.** On sign-out (even if the hub cannot be told), when the hub ends the
   sign-in, when someone else signs in, and when the sign-in would have expired from lack of use.
-  "Remove saved readings" on the offline screen erases them at once, and a switch on the Security
-  page stops them from being kept.
+  "Remove saved readings" on the offline screen erases them at once (they are kept again after the
+  hub is back), and a switch on the Security page stops them from being kept.
 - **What this does not protect against.** The copy is not encrypted, so anyone who can use that
   browser profile can read it. Expiry is checked when the app is opened. Revoking a lost device
   cannot erase a copy on it while it is out of reach of the hub.
-- **Hardware commands are never saved up.** Controls are switched off while the hub is out of reach,
-  "off" included. A press is sent once, straight away, and given up after 10 seconds. There is no
-  queue, no retry and no background sending. **If you must stop something while the hub is out of
-  reach, do it at the equipment.**
+- **Hardware commands are never saved up by the app.** Controls are switched off, "off" included, as
+  soon as the app knows the hub is out of reach. When a connection dies without a word, that can take
+  up to half a minute, or 10 seconds after a press. A press is sent once, straight away: no queue, no
+  retry, no background sending. If no answer comes, the app says it does not know whether the press
+  was applied, because a slow network can still deliver what was already on its way. **If you must
+  stop something while the hub is out of reach, do it at the equipment.**
 
 ## Browser surface
 

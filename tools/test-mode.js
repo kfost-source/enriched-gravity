@@ -92,6 +92,13 @@ const json = (res, status, message) => {
   res.end(JSON.stringify({ error: 'test_mode', message }));
 };
 
+const fetchJson = (hub, url, headers) => new Promise((resolve, reject) => {
+  http.get({ host: '127.0.0.1', port: hub.port, path: url.pathname + url.search, headers }, (r) => {
+    const parts = [];
+    r.on('data', (c) => parts.push(c)).on('error', reject).on('end', () => { try { resolve({ status: r.statusCode, data: JSON.parse(Buffer.concat(parts).toString('utf8')) }); } catch (e) { reject(e); } });
+  }).on('error', reject);
+});
+
 let ready = false;
 
 async function relay(hub, req, res) {
@@ -138,6 +145,13 @@ async function relay(hub, req, res) {
   const { cookie, connection, 'transfer-encoding': _te, 'content-length': _cl, ...headers } = req.headers;
   headers.cookie = hub.cookieHeader;
   if (size) headers['content-length'] = String(size);
+  // A page saved from a real hub at this address compares versions before it draws anything. This is
+  // never its version, so it fetches the app again and gets the page with the notice.
+  if (url.pathname === '/api/state' && req.method === 'GET') {
+    const r = await fetchJson(hub, url, headers);
+    res.writeHead(r.status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(JSON.stringify({ ...r.data, shell: 'test-mode' }));
+  }
   // Anything that could be a page is fetched whole and uncompressed, so the notice can be added.
   if (!/^\/(api|js|css)\//.test(url.pathname)) {
     delete headers['if-none-match'];
