@@ -629,11 +629,11 @@ const isKnown = (project, a, kept, key) =>
   !!kept[key]?.known || !project.sim?.enabled || !!a.state.held.live?.channels[key] || col.nodes.all().some((n) => n.projectId === project.id && n.channels?.includes(key));
 /** Remembers the "off" of an output that goes. One that hardware can know is never forgotten: only the owner's own designs
  *  make more of them. Of the others, which an AI connection can make up without end, the oldest goes when there are too many. */
-function remember(project, a, kept, c) {
+function remember(project, a, kept, c, after) {
   const known = isKnown(project, a, kept, c.key);
   delete kept[c.key]; // it is the newest now
   kept[c.key] = { safe: safeOf(a.doc, c), type: c.type, known };
-  const others = Object.keys(kept).filter((k) => !kept[k].known && !isKept(a, k));
+  const others = Object.keys(kept).filter((k) => !kept[k].known && !isKept(a, k) && !after.has(k));
   for (const k of others.slice(0, Math.max(0, others.length - MAX_UNKNOWN))) delete kept[k];
 }
 /** Why this output cannot keep its "off", and what helps. */
@@ -656,7 +656,7 @@ function keepOffs(project, a, channels, limits) {
   const isOutput = (c) => c?.kind === 'actuator', kept = { ...a.state.kept }, stays = [], live = a.state.held.live;
   const before = new Map(project.channels.filter(isOutput).map((c) => [c.key, c])), after = new Set(channels.filter(isOutput).map((c) => c.key));
   limits = { ...limits };
-  for (const c of before.values()) if (!after.has(c.key)) remember(project, a, kept, c);
+  for (const c of before.values()) if (!after.has(c.key)) remember(project, a, kept, c, after);
   for (const c of channels.filter(isOutput)) {
     const old = before.get(c.key), then = live?.channels[c.key], gone = isOutput(then) ? { safe: safeOf(live, then), type: then.type } : null;
     const was = old ? { safe: safeOf(a.doc, old), type: old.type } : kept[c.key] || gone;
