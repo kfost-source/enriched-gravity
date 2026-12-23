@@ -895,7 +895,7 @@ class Controller:
             return  # enforce_hub_limits() comes back to it
         self.saved, self.unsaved = time.monotonic(), False
         states = {**self.hub.gone, **self.hub.state}
-        used = {k: [o["date"], o["daily"]] for k, o in states.items() if o["daily"] or "maxDailySec" in self.hub.limits.get(k, {})}
+        used = {k: [o["date"], o["daily"]] for k, o in states.items() if o["daily"] or o["back"] or "maxDailySec" in self.hub.limits.get(k, {})}
         back = {k: [o["back"], o["since"]] for k, o in states.items() if k in used and o["back"]}
         kept = json.dumps({"used": used, "back": back, "safe": self.hub.safe if self.hub.stop else {}})
         self.disk.submit(Job(self.write_limits, {"limits": self.hub_text, "signature": self.hub_signature,

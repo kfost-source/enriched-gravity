@@ -1164,6 +1164,11 @@ class FromTheHub(unittest.TestCase):
         rig = self.rig([[]] * 40 + [[command("c1")]] + [[]] * 40 + [[command("c2")]] * 30, {0: {"day": old}, 80: {"day": right}}).run()
         self.assertEqual([a for acks in rig.acks for a in acks], ["c1"], rig.log)
 
+    def test_an_uncertain_day_is_kept_while_there_is_no_daily_limit(self):
+        old, right, limits = {"date": "2024-06-01", "left": 40_000}, {"date": "2026-03-10", "left": 40_000}, {"pump": {"maxDailySec": 60}}
+        self.rig([[]] * 9, {0: {"limits": signed(hub_set(limits)), "day": right}, 3: {"day": old}, 6: {"limits": signed(hub_set({}, revision=6)), "day": old}}).run()
+        self.assertEqual(json.loads(json.loads(self.saved())["kept"])["back"]["pump"][0], "2026-03-10")
+
     def test_time_used_without_a_date_counts_for_the_first_one(self):
         hub = eg_node.HubLimits(eg_node.check_set(hub_set({"pump": {"maxDailySec": 20}})))
         hub.sent("pump", 1)
