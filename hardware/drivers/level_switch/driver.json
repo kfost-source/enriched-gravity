@@ -1,0 +1,18 @@
+{
+  "interface": 1,
+  "name": "level_switch",
+  "version": "1.0.0",
+  "title": "Water level: float switch",
+  "license": "AGPL-3.0-or-later",
+  "summary": "A switch between the pin and ground. Mount it so that it closes in water: then a broken wire reads as dry.",
+  "uses": ["gpio"],
+  "points": {
+    "wet": {"kind": "sensor", "type": "boolean", "label": "Water at the switch"}
+  },
+  "settings": {
+    "pin": {"type": "integer", "min": 0, "max": 511, "help": "GPIO number"},
+    "pull": {"type": "text", "default": "up", "choices": ["up", "down", "none"], "help": "Built-in resistor: up, down or none"},
+    "wet_when_low": {"type": "boolean", "default": true, "help": "The pin is low while the switch is in water"}
+  },
+  "example": {"pin": 27}
+}

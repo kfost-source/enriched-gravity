@@ -1,0 +1,17 @@
+{
+  "interface": 1,
+  "name": "sht31",
+  "version": "1.0.0",
+  "title": "Air temperature and humidity: Sensirion SHT30, SHT31 or SHT35",
+  "license": "AGPL-3.0-or-later",
+  "summary": "Written from the maker's datasheet.",
+  "uses": ["i2c"],
+  "points": {
+    "temperature": {"kind": "sensor", "type": "number", "label": "Air temperature", "unit": "°C", "min": -40, "max": 125},
+    "humidity": {"kind": "sensor", "type": "number", "label": "Relative humidity", "unit": "%", "min": 0, "max": 100}
+  },
+  "settings": {
+    "address": {"type": "integer", "min": 68, "max": 69, "default": 68, "help": "I2C address: 68 or 69"}
+  },
+  "example": {}
+}
