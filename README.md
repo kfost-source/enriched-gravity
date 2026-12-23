@@ -294,7 +294,10 @@ If you have used the hub before, stop it and add `--data data` to take a copy of
 
 - **It downloads nothing and opens nothing.** It installs the files next to it, and only this computer can reach the hub until you change the settings.
 - **It leaves what belongs to others alone.** If one of these folders, or a service with this name, was there before, or if others than the
-  administrator could change a folder with the program or the settings, it stops and names it. It never deletes a folder that it did not make.
+  administrator could change a folder with the program or the settings, it stops and names it. "remove" goes on without that folder and says so.
+  It never deletes a folder that it did not make.
+- **On Windows, edit the settings with an editor that you started with "Run as administrator".** If you open the folder in the Explorer and let it give you
+  access, your own account may change the settings from then on. The installer then stops and shows the command that takes this back.
 - **Going back** after an update that changed the database puts the copy from before the update in place. What you recorded since then is no longer
   shown. It is kept in a folder `database-set-aside-…` inside the data folder. Delete such folders yourself when you no longer need them.
   Your password and authenticator are the ones from before the update. Browsers that you trust now stay trusted, and AI agents have to be connected again.

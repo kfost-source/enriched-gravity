@@ -226,6 +226,7 @@ async function computer(t) {
   const sys = {
     layout, logHint: 'the log', isProtected: () => true, settingsMode: 0o600, folders: [layout.app, at('own')], entry: 'a service "test"', byHand: ['stop the test'],
     problemWith: (dir) => (dir === broken.rights ? 'others may write to it' : null),
+    correction: (dir) => [`correct ${path.basename(dir)}`],
     problemAbove: () => broken.above || null,
     isRegistered: () => broken.entry || (registered && 'ours'),
     close: (act, dir) => act.dry || broken.close?.(dir),
@@ -239,6 +240,7 @@ async function computer(t) {
       if (act.dry) return true;
       if (broken.start === registered.supervisor) return false;
       if (broken.ignoresSecondStart && proc) return wait(hasStarted, 3000);
+      if (broken.lateRestart) await new Promise((r) => setTimeout(r, broken.lateRestart));
       proc?.kill();
       await proc?.over;
       const mine = (proc = spawn(process.execPath, [registered.supervisor, '--app', layout.app, '--data', layout.data, '--settings', layout.settings], { env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] }));
@@ -469,6 +471,8 @@ test('who may change a folder, on this system and as Windows writes it down', { 
   assert.equal(windows.problemIn(`O:BAD:AI${usual}\r\n`), null);
   assert.equal(windows.problemIn('O:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;LS)'), null);
   assert.match(windows.problemIn(`O:S-1-5-21-1-2-3-1001D:AI${usual}`), /belong/);
+  assert.deepEqual(windows.correctionOf('C:\\x y', `O:S-1-5-21-1-2-3-1001D:AI${usual}(A;OICI;FA;;;S-1-5-21-1-2-3-1001)(A;;FA;;;BU)(A;;FA;;;BU)`), ['icacls "C:\\x y" /setowner *S-1-5-32-544', 'icacls "C:\\x y" /remove:g *S-1-5-21-1-2-3-1001', 'icacls "C:\\x y" /remove:g *S-1-5-32-545']);
+  for (const text of ['', 'O:BAD:P', `O:BAD:AI${usual}(A;;FA;;;QQ)`, `O:BAD:AI${usual}`]) assert.deepEqual(windows.correctionOf('C:\\x', text), []);
   for (const entry of ['(A;OICI;FA;;;S-1-5-21-1-2-3-1001)', '(A;OICI;0x1301bf;;;AU)', '(A;CI;DCLCRP;;;BU)', '(A;;WD;;;WD)', '(A;OICIIO;GW;;;BU)', '(A;;FA;;;CO)', '(A;;ZZ;;;BU)', '(XA;;FR;;;BU)']) assert.match(windows.problemIn(`O:BAD:AI${usual}${entry}`), /may change it/, entry);
   for (const text of ['', 'O:BA', 'O:BAD:NO_ACCESS_CONTROL', 'O:BAD:P']) assert.ok(windows.problemIn(text), text);
 });
@@ -540,6 +544,95 @@ test('somebody who puts a folder or files in the place of ours while it installs
   assert.equal(fs.readFileSync(c.at('own/hub.env'), 'utf8'), 'EG_HOST=0.0.0.0\n');
   assert.match(c.said.at(-1), /still there.*own/);
   assert.equal(fs.existsSync(c.layout.app), false);
+});
+
+test('a folder that is there already is never used or closed, only replaced if it is empty', async (t) => {
+  const c = await computer(t), one = c.release('1.0.0', { schema: 1 });
+  const install = () => c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
+  let made;
+  const closed = [];
+  const between = (fn) => (c.broken.close = (dir) => (closed.push(dir), dir === c.layout.app && fn()));
+  fs.mkdirSync(c.at('valuable'));
+  between(() => fs.symlinkSync(c.at('valuable'), c.at('own'), 'junction'));
+  await assert.rejects(install(), /own is a link or a file/);
+  assert.deepEqual(closed, [c.layout.app], 'the rights of what the link leads to are not touched');
+  fs.unlinkSync(c.at('own'));
+  fs.rmSync(c.layout.app, { recursive: true });
+  between(() => {
+    fs.mkdirSync(c.at('own'));
+    made = fs.statSync(c.at('own'), { bigint: true }).birthtimeNs;
+  });
+  await install();
+  assert.notEqual(fs.statSync(c.at('own'), { bigint: true }).birthtimeNs, made, 'a new folder');
+  assert.deepEqual(closed.slice(1), [c.layout.app, c.at('own')]);
+});
+
+test('changed rights on the folder with the settings: every command says how to correct them, and stop works', async (t) => {
+  const c = await computer(t), one = c.release('1.0.0', { schema: 1 }), two = c.release('2.0.0', { schema: 1 });
+  await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
+  c.broken.rights = c.at('own');
+  const before = fs.readFileSync(c.at('app/state.json'), 'utf8');
+  for (const command of ['update', 'back', 'start', 'restart', 'remove']) for (const deleteData of [true, false]) await assert.rejects(c.using(two)[command]({ deleteData }), /others may write[^]*correct own/, command);
+  assert.equal(fs.readFileSync(c.at('app/state.json'), 'utf8'), before, 'nothing was changed');
+  assert.ok(await c.answers());
+  await c.using(one).stop();
+  assert.equal(await c.answers(), false);
+  c.broken.rights = null;
+  await c.using(one).start();
+  await c.using(one).remove({ deleteData: true });
+  assert.deepEqual([fs.existsSync(c.at('own')), fs.existsSync(c.layout.app)], [false, false]);
+});
+
+test('an update whose own supervisor does not run is undone, also if the one before is still there', async (t) => {
+  const c = await computer(t), one = c.release('1.0.0', { schema: 1 }), two = c.release('2.0.0', { schema: 1 });
+  await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
+  fs.writeFileSync(path.join(two, 'tools/service/supervisor.js'), 'process.exit(1);\n');
+  c.broken.lateRestart = 1500; // time enough for the old one to see the new state
+  await assert.rejects(c.using(two).update(), /did not start[^]*1\.0\.0\S* runs again/);
+  assert.ok(await c.answers());
+
+  // The installer was cut off right after it wrote the change. "restart" gives it up.
+  const { service, current, id, madeBy } = c.state(), broken = fs.readdirSync(c.at('app/versions')).find((n) => n.startsWith('2.'));
+  assert.ok(broken);
+  fs.writeFileSync(c.at('app/state.json'), JSON.stringify({ current, previous: null, id, madeBy, change: { id: 'cut', from: current, to: broken, before: service }, service: { ...service, version: broken } }));
+  await assert.rejects(c.using(one).restart(), /did not start[^]*1\.0\.0\S* runs again/);
+  assert.ok(await c.answers());
+  assert.deepEqual([c.state().change, c.state().service], [undefined, service]);
+});
+
+test('the three moments at which only an unfinished settings folder is left', async (t) => {
+  for (const left of [[], ['installer-id.txt.new']]) {
+    for (const next of ['install', 'remove']) {
+      const c = await computer(t), one = c.release('1.0.0', { schema: 1 });
+      await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
+      const { id, madeBy } = c.state();
+      await c.kill();
+      fs.rmSync(c.at('own'), { recursive: true });
+      fs.mkdirSync(c.at('own'));
+      for (const n of left) fs.writeFileSync(c.at('own', n), id);
+      if (next === 'install') {
+        fs.writeFileSync(c.at('app/state.json'), JSON.stringify({ current: null, previous: null, id, madeBy }));
+        await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
+        assert.ok(await c.answers());
+      }
+      await c.using(one).remove({ deleteData: true });
+      assert.deepEqual([fs.existsSync(c.at('own')), fs.existsSync(c.layout.app)], [false, false]);
+    }
+  }
+});
+
+test('a lock that cannot be written says why, and an old one does not count', async (t) => {
+  const c = await computer(t), one = c.release('1.0.0', { schema: 1 });
+  await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
+  fs.writeFileSync(c.at('app/installer.lock'), '99999999 old');
+  await c.using(one).stop();
+  assert.deepEqual(fs.readdirSync(c.layout.app).filter((n) => /lock/.test(n)), []);
+  const { writeFileSync } = fs;
+  t.mock.method(fs, 'writeFileSync', (file, ...rest) => {
+    if (/installer\.lock$/.test(file)) throw Object.assign(new Error('no space left'), { code: 'ENOSPC' });
+    return writeFileSync(file, ...rest);
+  });
+  await assert.rejects(c.using(one).start(), /no space left/);
 });
 
 test('a removal always ends the service, also after an installation that was cut off', async (t) => {

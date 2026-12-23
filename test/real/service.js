@@ -73,8 +73,6 @@ try {
   const one = release('one', '1.0.1'), two = release('two', '1.0.2', 1);
   const broken = release('broken', '1.0.3', 2, (code) => `${code}\nsetTimeout(() => { throw new Error('broken on purpose'); }, 500);\n`);
 
-  ok(service(one, 'install', '--dry-run'));
-  assert.ok(!fs.existsSync(layout.app), 'a dry run changes nothing');
 
   // Folders of somebody else are left alone, whatever is asked.
   const refused = (reason, ...args) => {
@@ -89,6 +87,8 @@ try {
     fs.chownSync('/opt', 0, 0);
     fs.chmodSync('/opt', 0o755);
   }
+  ok(service(one, 'install', '--dry-run'));
+  assert.ok(!fs.existsSync(layout.app), 'a dry run changes nothing');
   refused(/deletes nothing/, 'remove', '--delete-data', '--yes');
   for (const folder of [layout.app, base]) {
     fs.cpSync(one, folder, { recursive: true });

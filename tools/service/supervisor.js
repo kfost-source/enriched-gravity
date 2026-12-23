@@ -10,7 +10,7 @@
 //   <app>/state.json     what the owner wants. Written by tools/service.js with administrator rights:
 //                        { current, previous, change: { id, from, to, restore }, stop: { id, until }, run, service }
 //   <data>/service.json  what happened. Written here, with the few rights of the service:
-//                        { trial, done, copies, swap, stopped, seen }
+//                        { trial, done, copies, swap, stopped, seen, by }: `by` is the version whose supervisor.js has seen it
 //                        One version may have to finish or undo what another one began. So change the
 //                        meaning of these fields only in a way that the versions before also understand.
 //
@@ -30,6 +30,7 @@ const COPY = /^before-upgrade-[\w-]{1,80}\.db$/; // see KEEP_BACKUPS in server/m
 const VERSION = /^[\w.+-]{1,80}$/;
 const DAY = 86_400_000;
 const LOG_LIMIT = 5_000_000;
+const BY = path.basename(path.resolve(import.meta.dirname, '..', '..')); // the version that this file belongs to
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -367,7 +368,7 @@ export async function supervise({ app, data, settings, write, timing, stopped })
     try {
       const { run } = readState();
       if (!run || run === mine.seen) return;
-      mine.seen = run;
+      Object.assign(mine, { seen: run, by: BY });
     } catch {
       return; // it is being written
     }
@@ -455,8 +456,8 @@ export async function supervise({ app, data, settings, write, timing, stopped })
   };
 
   try {
-    if (state.run && mine.seen !== state.run) {
-      mine.seen = state.run; // tools/service.js waits for this sign of life
+    if (state.run && (mine.seen !== state.run || mine.by !== BY)) {
+      Object.assign(mine, { seen: state.run, by: BY }); // tools/service.js waits for this sign of life
       tell();
     }
     const stop = request();

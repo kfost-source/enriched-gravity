@@ -32,7 +32,12 @@ export function isRegistered() {
     const text = execFileSync(system('schtasks.exe'), ['/Query', '/TN', NAME, '/XML'], { encoding: 'latin1', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     return text.replaceAll('\0', '').includes(WRITTEN_BY) ? 'ours' : 'foreign';
   } catch {
-    return null;
+    // There is none, or it cannot be read. The message differs between languages, but every task is also a file.
+    try {
+      return fs.lstatSync(system(`Tasks\\${NAME}`), { throwIfNoEntry: false }) ? 'foreign' : null;
+    } catch {
+      return isAdmin() ? 'foreign' : null; // without administrator rights this is only a dry run
+    }
   }
 }
 
@@ -42,29 +47,48 @@ const TRUSTED = new Set(['SY', 'S-1-5-18', 'BA', 'S-1-5-32-544', 'S-1-5-80-95600
 const RIGHTS = { CC: 0x1, DC: 0x2, LC: 0x4, SW: 0x8, RP: 0x10, WP: 0x20, DT: 0x40, LO: 0x80, CR: 0x100, SD: 0x10000, RC: 0x20000, WD: 0x40000, WO: 0x80000, FA: 0x1f01ff, FR: 0x120089, FW: 0x120116, FX: 0x1200a0, GA: 0x10000000, GX: 0x20000000, GW: 0x40000000, GR: 0x80000000 };
 const CHANGES = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x10000 | 0x40000 | 0x80000 | 0x10000000 | 0x40000000; // write, delete, give rights, take it over
 /** Why a folder with these access rights cannot be trusted, or null. */
-export function problemIn(sddl) {
+export const problemIn = (sddl) => problemsIn(sddl)[0]?.text ?? null;
+/** Everything that is wrong with them: { text, who } */
+function problemsIn(sddl) {
+  const found = [];
   const owner = /^O:(S-[\d-]+|[A-Z]{2})/.exec(sddl)?.[1], list = /D:[A-Z]*((?:\([^()]*\))+)$/.exec(sddl.trim())?.[1];
-  if (!TRUSTED.has(owner)) return 'it does not belong to the administrators';
-  if (!list) return 'its access rights cannot be read';
+  if (!TRUSTED.has(owner)) found.push({ text: 'it does not belong to the administrators', who: null });
+  if (!list) return [...found, { text: 'its access rights cannot be read' }];
   for (const [, entry] of list.matchAll(/\(([^()]*)\)/g)) {
     const [type, flags, rights, , , who] = entry.split(';');
     if (type === 'D' || TRUSTED.has(who) || (who === 'CO' && flags.includes('IO'))) continue; // CO: whoever makes something in it
     const mask = /^0x/.test(rights) ? Number(rights) : (rights.match(/../g) || []).reduce((sum, r) => sum | (RIGHTS[r] ?? CHANGES), 0);
-    if (type !== 'A' || !Number.isFinite(mask) || (mask & CHANGES) !== 0) return `others than administrators may change it (${who})`;
+    if (type !== 'A' || !Number.isFinite(mask) || (mask & CHANGES) !== 0) found.push({ text: `others than administrators may change it (${who})`, who });
   }
-  return null;
+  return found;
+}
+const NUMBERS = { BU: 'S-1-5-32-545', WD: 'S-1-1-0', AU: 'S-1-5-11', IU: 'S-1-5-4', LS: 'S-1-5-19', PU: 'S-1-5-32-547', CO: 'S-1-3-0' };
+/** The commands that take these rights away, or none if it is not that simple. */
+export function correctionOf(dir, sddl) {
+  const found = problemsIn(sddl), numbers = [...new Set(found.filter((p) => p.who).map((p) => NUMBERS[p.who] ?? p.who))];
+  if (found.some((p) => p.who === undefined) || !numbers.every((n) => /^S-1-[\d-]+$/.test(n))) return [];
+  return [...(found.some((p) => p.who === null) ? [`icacls "${dir}" /setowner ${ADMINS}`] : []), ...numbers.map((n) => `icacls "${dir}" /remove:g *${n}`)];
 }
 /** Why nothing can be installed safely there, or null. Users may make folders in "ProgramData", so ours are closed there. */
 export const problemAbove = () => {
   const problem = problemWith(programs);
   return problem && `${programs}: ${problem}`;
 };
+// .NET itself, because modules of a newer PowerShell can get in the way of this one.
+const sddlOf = (dir) => execFileSync(system('WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', "[IO.Directory]::GetAccessControl($env:EG_FOLDER).GetSecurityDescriptorSddlForm('Owner,Access')"], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, EG_FOLDER: dir } });
+/** What a person can type to correct the rights of a folder of ours. */
+export function correction(dir) {
+  try {
+    return fs.lstatSync(dir).isDirectory() ? correctionOf(dir, sddlOf(dir)) : [];
+  } catch {
+    return [];
+  }
+}
 /** Why this folder cannot be trusted, or null. */
 export function problemWith(dir) {
   if (!fs.lstatSync(dir).isDirectory()) return 'it is a link or a file, not a folder';
   try {
-    // .NET itself, because modules of a newer PowerShell can get in the way of this one.
-    return problemIn(execFileSync(system('WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', "[IO.Directory]::GetAccessControl($env:EG_FOLDER).GetSecurityDescriptorSddlForm('Owner,Access')"], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, EG_FOLDER: dir } }));
+    return problemIn(sddlOf(dir));
   } catch {
     return 'its access rights cannot be read';
   }

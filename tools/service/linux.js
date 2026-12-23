@@ -76,6 +76,12 @@ export function problemWith(dir) {
   return isUnsafe(dir);
 }
 
+/** What a person can type to correct the rights of a folder of ours. */
+export function correction(dir) {
+  const at = fs.lstatSync(dir).isDirectory() && othersMayChange(dir);
+  return at === dir ? [`chown root:root ${dir}`, `chmod go-w ${dir}`] : [];
+}
+
 export function definition({ node, supervisor, port }) {
   const low = port < 1024 ? 'CAP_NET_BIND_SERVICE' : '';
   return `# ${WRITTEN_BY}. Changes here are lost with the next update.
