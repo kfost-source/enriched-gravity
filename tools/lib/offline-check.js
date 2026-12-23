@@ -279,6 +279,19 @@ async function silentLink(fx, check) {
       await page.until(`${ready} && document.querySelector('.linkbar.hidden')`, 'the page to recover', 40_000);
       await report({ ph: 6, [pump.key]: 0 });
     });
+    await check('offline: the warning that an "off" was never confirmed stays when the connection drops and returns', async () => {
+      const state = () => page.eval(`document.querySelector('.widget[data-key="${pump.key}"] .state').innerText`);
+      // The hub gives up on an "off" after five minutes. To save that time, its message is put into the live stream here.
+      const frame = `event: command\ndata: ${JSON.stringify({ id: 'made-up', channel: pump.key, value: 0, status: 'expired', by: 'owner' })}\n\n`;
+      for (const x of pairs) if (x.live) x[0].write(`${Buffer.byteLength(frame).toString(16)}\r\n${frame}\r\n`);
+      await page.until(`/never confirmed.*Check at the equipment/.test(document.querySelector('.widget[data-key="${pump.key}"] .state').innerText)`, 'the warning');
+      hush(true);
+      await page.until(`document.querySelector('${SWITCH}').disabled && document.querySelector('.linkbar:not(.hidden)')`, 'the silence to be noticed', 40_000);
+      assert.match(await state(), /never confirmed/, 'wiped off when the connection dropped');
+      hush(false);
+      await page.until(`${ready} && document.querySelector('.linkbar.hidden')`, 'the page to recover', 30_000);
+      assert.match(await state(), /never confirmed/, 'wiped off when the connection returned');
+    });
     const light = p.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'number'), CARD = `.widget[data-key="${light.key}"]`;
     const setting = (v) => `(() => { const c = document.querySelector('${CARD}'), r = c.querySelector('input'); r.value = ${v}; r.dispatchEvent(new Event('input')); c.querySelector('.primary').click(); return 1; })()`;
     const set = (v) => page.eval(setting(v));
