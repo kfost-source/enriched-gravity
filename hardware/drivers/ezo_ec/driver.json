@@ -1,0 +1,17 @@
+{
+  "interface": 1,
+  "name": "ezo_ec",
+  "version": "1.0.0",
+  "title": "EC: Atlas Scientific EZO-EC circuit",
+  "license": "AGPL-3.0-or-later",
+  "summary": "In I2C mode. Calibrate the probe with the maker's instructions first. Written from the maker's datasheet; needs firmware 2.13 or newer.",
+  "uses": ["i2c"],
+  "points": {
+    "ec": {"kind": "sensor", "type": "number", "label": "Conductivity", "unit": "µS/cm", "min": 0, "max": 500000}
+  },
+  "settings": {
+    "address": {"type": "integer", "min": 1, "max": 127, "default": 100, "help": "I2C address"},
+    "water_celsius": {"type": "number", "min": 0, "max": 60, "default": 25, "help": "Usual water temperature, to compensate for it"}
+  },
+  "example": {}
+}

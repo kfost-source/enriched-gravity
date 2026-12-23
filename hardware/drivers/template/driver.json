@@ -1,0 +1,18 @@
+{
+  "interface": 1,
+  "name": "template",
+  "version": "1.0.0",
+  "title": "Template: say what the device is, with maker and model",
+  "license": "AGPL-3.0-or-later",
+  "summary": "A heater with its own thermometer: one sensor and one output. Copy this folder and change it.",
+  "uses": ["i2c", "gpio"],
+  "points": {
+    "temperature": {"kind": "sensor", "type": "number", "label": "Temperature", "unit": "°C", "min": 0, "max": 100},
+    "heater": {"kind": "actuator", "type": "boolean", "label": "Heater", "safe": false}
+  },
+  "settings": {
+    "address": {"type": "integer", "min": 1, "max": 127, "default": 72, "help": "I2C address of the thermometer"},
+    "pin": {"type": "integer", "min": 0, "max": 511, "help": "GPIO number of the heater"}
+  },
+  "example": {"pin": 5}
+}
