@@ -53,6 +53,23 @@ export const MIGRATIONS = [
       END;
     `),
   },
+  {
+    version: 3,
+    name: 'plant photos',
+    up: (db) => db.exec(`
+      CREATE TABLE photos (
+        id TEXT PRIMARY KEY, project TEXT NOT NULL, batch TEXT NOT NULL REFERENCES batches (id) ON DELETE CASCADE,
+        ts INTEGER NOT NULL, note TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, bytes INTEGER NOT NULL
+      );
+      CREATE INDEX photos_batch_idx ON photos (batch, ts);
+      CREATE INDEX photos_project_idx ON photos (project);
+      -- Files to remove from data/photos. Filled however a photo goes: alone, with its batch or project.
+      CREATE TABLE photo_trash (id TEXT PRIMARY KEY);
+      CREATE TRIGGER photo_deleted AFTER DELETE ON photos BEGIN
+        INSERT OR IGNORE INTO photo_trash (id) VALUES (OLD.id);
+      END;
+    `),
+  },
 ];
 
 const KEEP_BACKUPS = 3;

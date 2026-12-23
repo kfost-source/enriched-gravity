@@ -9,6 +9,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { cleanJpeg } from '../server/jpeg.js';
 import { createV010 } from './fixtures/v0.1.0.js';
 import { unitsFor, daysBetween, dayNumber, toDateInput, fromDateInput, endOfDateInput } from '../public/js/plants/units.js';
 
@@ -173,6 +174,83 @@ test('plants need a sign-in, a CSRF token and the right project', async () => {
   assert.equal((await call('GET', `/api/projects/${second}/batches/${b.id}`)).status, 404);
   assert.equal((await call('DELETE', `/api/projects/${second}/log/${entry.id}`)).status, 404);
   assert.equal((await call('POST', `/api/projects/${second}/log`, { kind: 'note', note: 'x', batch: b.id })).status, 404);
+});
+
+/* ---------- photos ---------- */
+
+/** A made-up JPEG: the right parts in the right order. `extra` goes in front, `tail` behind. */
+function jpeg({ width = 8, height = 8, extra = [], tail = '', marker = 0xc0 } = {}) {
+  const seg = (m, body) => Buffer.concat([Buffer.from([0xff, m, (body.length + 2) >> 8, (body.length + 2) & 255]), body]);
+  return Buffer.concat([
+    Buffer.from([0xff, 0xd8]), ...extra.map(([m, text]) => seg(m, Buffer.from(text))),
+    seg(0xdb, Buffer.alloc(65, 1)),
+    seg(marker, Buffer.from([8, height >> 8, height & 255, width >> 8, width & 255, 1, 1, 0x11, 0])),
+    seg(0xc4, Buffer.concat([Buffer.from([0, 1]), Buffer.alloc(15), Buffer.from([0])])),
+    seg(0xda, Buffer.from([1, 1, 0, 0, 63, 0])), Buffer.from([0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56]), Buffer.from([0xff, 0xd9]), Buffer.from(tail),
+  ]);
+}
+const SECRET = 'GPS 12.3456N 65.4321W';
+const photoBody = (o, more) => ({ image: jpeg(o).toString('base64'), thumb: jpeg(o).toString('base64'), ...more });
+const files = () => (fs.existsSync(path.join(dir, 'photos')) ? fs.readdirSync(path.join(dir, 'photos')) : []);
+const getPhoto = (url, headers) => fetch(origin + url, { headers: { Cookie: `eg_d=${cookies.eg_d}; eg_s=${cookies.eg_s}`, ...headers } });
+
+test('photos lose location and other hidden data, and can be dated, described and removed', async () => {
+  const b = await newBatch({ started: Date.now() - 20 * DAY });
+  const ts = Date.now() - 3 * DAY;
+  const dirty = { extra: [[0xe1, `Exif\0\0${SECRET}`], [0xe2, SECRET], [0xed, SECRET], [0xfe, SECRET]], tail: SECRET };
+  const r = await call('POST', `${P()}/batches/${b.id}/photos`, photoBody(dirty, { ts, note: 'First leaves' }));
+  assert.equal(r.status, 200, r.data.message);
+  assert.deepEqual([r.data.photo.ts, r.data.photo.note, r.data.photo.width], [ts, 'First leaves', 8]);
+  const url = `${P()}/photos/${r.data.photo.id}`;
+  for (const u of [url, `${url}/thumb`]) {
+    const res = await getPhoto(u);
+    const body = Buffer.from(await res.arrayBuffer());
+    assert.equal(res.headers.get('content-type'), 'image/jpeg');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.ok(!body.includes('GPS') && !body.includes('Exif'));
+    assert.deepEqual(body, cleanJpeg(jpeg(), 100).data, 'the picture itself is unchanged');
+    assert.equal((await getPhoto(u, { 'If-None-Match': res.headers.get('etag') })).status, 304);
+  }
+  assert.equal((await fetch(origin + url)).status, 401);
+  assert.equal((await fetch(origin + url, { headers: { 'If-None-Match': `"${r.data.photo.id}"` } })).status, 401);
+
+  assert.equal((await call('PATCH', url, { note: 'Second' })).data.photo.note, 'Second');
+  assert.equal((await call('PATCH', url, { ts: Date.now() + DAY })).status, 400);
+  assert.match((await call('PATCH', url, { ts: Date.UTC(1998, 0, 1) })).data.message, /2000 or later/);
+  assert.deepEqual((await detail(b)).photos.map((p) => [p.note, p.ts]), [['Second', ts]]);
+  const other = (await call('POST', '/api/projects', { name: 'Photos', tier: 1 })).data.project.id;
+  assert.equal((await getPhoto(`/api/projects/${other}/photos/${r.data.photo.id}`)).status, 404);
+  assert.equal((await call('DELETE', `/api/projects/${other}/photos/${r.data.photo.id}`)).status, 404);
+  assert.equal(files().length, 2);
+  assert.equal((await call('DELETE', url)).status, 200);
+  assert.deepEqual(files(), []);
+});
+
+test('uploads that are not plain photos are refused and leave nothing behind', async () => {
+  const b = await newBatch();
+  const good = jpeg().toString('base64'), b64 = (x) => Buffer.from(x).toString('base64');
+  const send = (image, thumb = good) => call('POST', `${P()}/batches/${b.id}/photos`, { image, thumb });
+  const cut = jpeg();
+  for (const image of [
+    undefined, '', 'not base64!', b64('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>'), b64('<html><script>1</script>'), b64('\x89PNG\r\n'),
+    ...Array.from({ length: cut.length - 1 }, (_, i) => b64(cut.subarray(0, i))).filter((_, i) => i % 7 === 0), b64([0xff, 0xd8, 0xff, 0xd9]),
+    b64(jpeg({ width: 5000 })), b64(jpeg({ width: 0 })), b64(jpeg({ marker: 0xc3 })), b64(jpeg({ extra: [[0xdb, SECRET]] })), b64(jpeg({ extra: [[0xc4, SECRET.repeat(5)]] })),
+  ]) assert.equal((await send(image)).status, 400, String(image).slice(0, 60));
+  assert.equal((await send(good, b64(jpeg({ width: 700 })))).status, 400, 'an oversized preview');
+  assert.equal((await send(Buffer.alloc(4.2 * 1024 * 1024).toString('base64'))).status, 413);
+  assert.equal((await call('POST', `${P()}/batches/b_missing/photos`, photoBody())).status, 404);
+  assert.equal((await call('POST', `${P()}/batches/${b.id}/photos`, photoBody(), { 'X-EG-CSRF': 'wrong' })).status, 403);
+  assert.deepEqual((await detail(b)).photos, []);
+  assert.deepEqual(files(), []);
+});
+
+test('deleting a batch removes its photo files too', async () => {
+  const b = await newBatch(), keep = await newBatch();
+  await call('POST', `${P()}/batches/${b.id}/photos`, photoBody());
+  await call('POST', `${P()}/batches/${keep.id}/photos`, photoBody());
+  assert.equal(files().length, 4);
+  assert.equal((await call('DELETE', `${P()}/batches/${b.id}`)).status, 200);
+  assert.equal(files().length, 2);
 });
 
 test('deleting a batch or a project removes its log', async () => {

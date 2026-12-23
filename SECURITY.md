@@ -147,6 +147,27 @@ is exactly the kind of feature that had to change. Instead:
   limits (200 batches and 50,000 log entries per project). Text is shown as text, never as markup.
 - Deleting a project deletes its batches and log, in the same step.
 
+### Photos
+
+An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as untrusted:
+
+- **Same checks as any write**: signed-in owner, same origin, CSRF token, JSON body. This route
+  accepts up to 6 MB; the limits of other routes are unchanged. At most 60 uploads a minute.
+- **Rebuilt, not trusted.** The browser redraws the photo before sending it. The hub then accepts
+  only JPEG and writes a new file from the parts needed to draw it. Every metadata section
+  (location, camera details, comments, embedded previews) and anything after the end of the
+  picture is left out, also when something other than the app sends it. The hub never decodes
+  the picture, so there is no image library to attack.
+- **Limits**: 4 MB and 4,096 pixels a side, 1,000 photos per project, and no upload when less than
+  500 MB of disk space is left.
+- **Stored** in `data/photos` under random names chosen by the hub; no name or path from the
+  sender is used. Files are not encrypted, so protect `data/` like the database.
+- **Shown** only to the signed-in owner, always as `image/jpeg` with `nosniff`. A browser may keep
+  a copy, but has to ask the hub, signed in, before using it again after a reload.
+- Deleting a photo or a batch removes the files at once, deleting a project within a minute, or
+  as soon as no other program has them open. Files the database does not know are left alone, for
+  example after restoring an older backup: remove those from `data/photos` by hand.
+
 ## Hardware nodes
 
 - **Outbound only.** Controllers call the hub; nothing listens on your farm network and no

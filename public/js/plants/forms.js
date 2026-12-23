@@ -9,20 +9,20 @@ const number = (props) => h('input.input', { type: 'number', step: 'any', inputm
 /** A dialog with a form: Enter saves, problems show inside it, and a slow save cannot run twice. */
 function formDialog({ title, body, label, wide, save }) {
   const err = h('p.error', { role: 'alert' });
-  let busy = false;
+  let busy = false, closed = false;
   const run = async (close) => {
     if (busy) return;
     busy = true;
     err.textContent = '';
     try {
       await save();
-      close(true);
+      if (!closed) close(true); // Escape may have been faster
     } catch (e) {
       err.textContent = e.message;
     }
     busy = false;
   };
-  const m = modal({ title, wide, body: h('div.col.gap-lg.mt', body, err), actions: [{ label: 'Cancel' }, { label, kind: 'primary', run }] });
+  const m = modal({ title, wide, onClose: () => (closed = true), body: h('div.col.gap-lg.mt', body, err), actions: [{ label: 'Cancel' }, { label, kind: 'primary', run }] });
   m.card.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
     e.preventDefault();

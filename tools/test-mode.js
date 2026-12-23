@@ -39,7 +39,7 @@ const hosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`
 
 /* ---------- what test mode does not do ---------- */
 
-const MAX_BODY = 1024 * 1024;
+const MAX_BODY = 6 * 1024 * 1024; // as much as the hub accepts for a photo
 
 /** Returns why a request is not available in test mode, or null when it is. */
 function refusal(method, pathname, body) {
