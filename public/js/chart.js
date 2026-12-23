@@ -195,7 +195,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     const series = new Series(some ? Infinity : minutes * MIN, Math.max(10_000, long / (some ? 1200 : 600)));
     if (summary) series.gap = 1.6 * (r.by === 'day' ? DAY : HOUR);
     series.merge(share ? r.points.map(([t, v, , , ms]) => [t, v * 100, v * 100, v * 100, ms]) : r.points);
-    return { series, means: r.means?.map(([t, v, n]) => [t, v, , , n]), by: r.by, from: some ? from : -Infinity, to: some ? to : Infinity, piece: r.means ? long / (some ? 600 : 300) : 0, finest: summary ? r.by === 'hour' : !r.means };
+    return { series, means: r.means?.map(([t, v, n]) => [t, v, , , n]), by: r.by, first: r.first, from: some ? from : -Infinity, to: some ? to : Infinity, piece: r.means ? long / (some ? 600 : 300) : 0, finest: summary ? r.by === 'hour' : !r.means };
   }
   const covers = (set, [a, b]) => !!set && set.from <= a && set.to >= b;
   const enough = (set, w) => covers(set, w) && (set.finest || (summary ? w[1] - w[0] > 30 * DAY : set.piece <= (w[1] - w[0]) / 200));
@@ -233,7 +233,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   }
   /** A few hours in the corner of a month look like an empty chart. */
   function showReadings() {
-    const end = hubNow(), first = whole.series.points.find((q) => q[0] >= end - minutes * MIN)?.[0];
+    const end = hubNow(), first = whole.first ?? whole.series.points.find((q) => q[0] >= end - minutes * MIN)?.[0];
     if (first === undefined || end - first > (minutes * MIN) / 10) return;
     win = [end - Math.max(least, (end - first) * 1.1), end];
     settle();
