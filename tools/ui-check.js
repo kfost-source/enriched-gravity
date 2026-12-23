@@ -15,6 +15,7 @@ import { Firefox, lastUsed } from './lib/firefox.js';
 import { offlineChecks } from './lib/offline-check.js';
 import { alertChecks } from './lib/alerts-check.js';
 import { fullChartChecks } from './lib/chart-check.js';
+import { twinChecks } from './lib/twin-check.js';
 
 const { values: opt } = parseArgs({ options: { shots: { type: 'string' }, failed: { type: 'string' } } });
 if (opt.shots) fs.mkdirSync(opt.shots, { recursive: true });
@@ -264,7 +265,7 @@ try {
     await page.close();
   }
 
-  await Promise.all([liveChecks(), formChecks(), chartChecks(), ...[['desktop', 1280, 800], ['phone', 390, 844]].flatMap(([size, width, height]) => ['dark', 'light'].map(async (theme) => {
+  await Promise.all([liveChecks(), formChecks(), chartChecks(), twinChecks(fx, hub, machine, check), ...[['desktop', 1280, 800], ['phone', 390, 844]].flatMap(([size, width, height]) => ['dark', 'light'].map(async (theme) => {
     const page = await fx.page({ width, height, cookies: hub.cookies, preload: `() => { try { localStorage.setItem('eg-theme', '${theme}'); } catch {} }` });
     await page.goto(`${hub.origin}/`);
     for (const [name, hash, ready] of SCREENS) {
