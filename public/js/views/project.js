@@ -55,9 +55,10 @@ export function projectView(main, id, firstTab, known, saved = null) {
   /**
    * What goes with a press: when it was made, in the hub's time, and which source the page showed.
    * Take it in the click itself, before waiting for anything. The hub refuses a press that comes too
-   * late or was meant for the other source. Without the hub's time there is no saying, so: null.
+   * late or was meant for the other source. Until the hub has told its time, `pressed` is left out: only
+   * "off" may then be sent.
    */
-  const press = () => (clockAhead === null ? null : { pressed: Math.round(clockAhead + performance.now()), source: project.sim ? 'simulation' : 'live hardware' });
+  const press = () => ({ source: project.sim ? 'simulation' : 'live hardware', ...(clockAhead === null ? {} : { pressed: Math.round(clockAhead + performance.now()) }) });
   const command = async (key, value, pressed) => {
     try {
       const r = await api.post(`${path}/commands`, { channel: key, value, ...pressed });

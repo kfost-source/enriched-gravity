@@ -98,9 +98,10 @@ this only over trusted HTTPS or on the hub's own computer.
   cannot erase a copy on it while it is out of reach of the hub.
 - **Hardware commands are never saved up by the app.** Controls are switched off, "off" included, as
   soon as the app knows the hub is out of reach. When a connection dies without a word, that can take
-  up to half a minute, or 10 seconds after a press. A press is sent once, straight away: no queue, no
-  retry, no background sending. Each press carries the time it was made, and the hub refuses one that
-  arrives more than 30 seconds later, except "off". If no answer comes, the app says it does not know
+  up to half a minute, or 10 seconds after a press. "Off" is sent straight away. Any other
+  press waits for the answer to the one before it, at most about 10 seconds, and only while the page
+  is open and connected; a newer press replaces it. Nothing is sent twice or in the background. Each press carries the time it was made, and the hub refuses one that
+  arrives more than 30 seconds later, or after a newer one, except "off". If no answer comes, the app says it does not know
   whether the press was applied, because a slow network can still deliver it within that time. **If you must
   stop something while the hub is out of reach, do it at the equipment.**
 

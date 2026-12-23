@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Dashboard widgets: one card per channel. Sensors show a value with a trend;
 // actuators add a control that sends a bounded command to the hub.
-import { h, s, toggle, busy, fmtValue, withUnit, ago, hubNow } from './dom.js';
+import { h, s, toggle, fmtValue, withUnit, ago, hubNow } from './dom.js';
 import { sparkline } from './chart.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -65,11 +65,11 @@ export function createWidget(ch, to, onOpen, saved = false) {
     let newest = 0, onItsWay = Promise.resolve();
     const send = async (value) => {
       const press = to.press(), turn = ++newest, before = losses;
-      if (!press) {
-        state.textContent = 'Not sent: still connecting to the hub. Try again in a moment.';
-        return putBack();
-      }
       if (value !== safeValue(ch)) {
+        if (press.pressed === undefined) {
+          state.textContent = 'Not sent: still connecting to the hub. Try again in a moment.';
+          return putBack();
+        }
         state.textContent = 'Sending…';
         pendingUntil = Date.now() + 12_000;
         await onItsWay;
@@ -100,7 +100,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
       card.append(h('div.body', control, h('div.val', valueEl)));
     } else {
       const range = h('input.range.plain', { type: 'range', min: ch.min, max: ch.max, step: ch.step, 'aria-label': ch.label });
-      apply = h('button.btn.sm.primary', { type: 'button', disabled: true, on: { click: busy(async () => { apply.disabled = true; target.textContent = ''; await send(Number(range.value)); }) } }, 'Apply');
+      apply = h('button.btn.sm.primary', { type: 'button', disabled: true, on: { click: () => { apply.disabled = true; target.textContent = ''; send(Number(range.value)); } } }, 'Apply');
       target = h('span.num.small.muted');
       range.addEventListener('input', () => { target.textContent = `Set to ${withUnit(ch, Number(range.value))}`; apply.disabled = false; pendingUntil = Date.now() + 15000; });
       control = range;
