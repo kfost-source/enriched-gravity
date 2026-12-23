@@ -953,3 +953,34 @@ test('an output that ends up somewhere else after every "off" is not told again 
   }
   assert.ok(offs >= 2 && offs <= 4, `told ${offs} times`);
 });
+
+test('where an output ended up once says nothing about the next time it is switched off', async (t) => {
+  for (const between of ['off', 'running']) {
+    const { put, command, controller, redesign } = await setUp(t, { sim: false });
+    assert.equal((await redesign({ valve_open: { min: -100, max: 100, initial: 0 } })).status, 200);
+    const { hw, sync } = await controller({ valve_open: 50 });
+    await put({ limits: { valve_open: { maxOnSec: 1 } } });
+    const switchedOff = async (what) => {
+      for (let i = 0; i < 30 && hw.valve_open; i++) {
+        await wait(500);
+        await sync();
+      }
+      assert.equal(hw.valve_open, 0, `${between}: ${what}`);
+    };
+    await command('valve_open', 0);
+    await sync(); // told, and confirmed with the next one
+    await sync();
+    hw.valve_open = 10; // moved at the device
+    await sync(); // so it is told a second time
+    assert.equal(hw.valve_open, 0);
+    if (between === 'off') for (let i = 0; i < 2; i++) await sync();
+    else await sync({ report: [] }); // confirmed, but its value is not seen before it runs
+    hw.valve_open = 80;
+    await sync();
+    await switchedOff('the limit');
+    await sync({ report: [] });
+    hw.valve_open = 10; // the same as the first time
+    await sync();
+    await switchedOff('moved again');
+  }
+});
