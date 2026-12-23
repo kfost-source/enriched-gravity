@@ -825,8 +825,10 @@ class Controller:
                 self.hub.sent(channel, self.last[channel])
                 stated = "maxOnSec" in self.hub.limits.get(channel, {}) or (channel in self.outputs and self.outputs[channel].stated)
                 # A run that lost its limit. A new safe value alone is no reason to switch something on.
-                lost = safe == rest_value(self.hub.outputs[channel]) or (
-                    old and "maxOnSec" in old.limits.get(channel, {}) and self.last[channel] != was_safe[channel])
+                was_off = self.last[channel] == was_safe[channel]
+                nearer = safe == 0 or (safe * self.last[channel] > 0 and abs(safe) < abs(self.last[channel]))  # to 0 than now
+                lost = (safe == rest_value(self.hub.outputs[channel]) and (nearer or not was_off)) or (
+                    old and "maxOnSec" in old.limits.get(channel, {}) and not was_off)
                 if self.last[channel] != safe and lost and not stated and not self.demo and channel not in self.offs:
                     self.switch_off(channel, safe, "nothing says any more how long it may run")
 
