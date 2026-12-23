@@ -146,6 +146,14 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   as soon as no other program has them open. Files the database does not know are left alone, for
   example after restoring an older backup: remove those from `data/photos` by hand.
 
+### History and downloads
+
+- `/api/projects/<id>/summary` and `/export` only read, and only for the signed-in owner from the
+  app's own pages. Each download is written to the audit log; at most 10 start per minute.
+- In CSV files, text that a spreadsheet would run as a formula gets a leading apostrophe.
+- Hourly summaries are kept for five years, longer than "Keep history for" in the project
+  settings, which covers single readings. Deleting a project deletes its summaries too.
+
 ## Hardware nodes
 
 - **Outbound only.** Controllers call the hub; nothing listens on your farm network and no

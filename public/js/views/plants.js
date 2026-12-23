@@ -7,6 +7,7 @@ import { LABELS, TARGET_KEYS, unitsFor, day, dayNumber, plural } from '../plants
 import { batchDialog, stagesDialog, logDialog, stageDialog, finishDialog, KINDS } from '../plants/forms.js';
 import { trendChart } from '../plants/trend.js';
 import { photosCard } from '../plants/photos.js';
+import { historyPage, exportUrl } from '../plants/history.js';
 
 const styled = new Promise((done) => {
   document.head.append(h('link', { rel: 'stylesheet', href: '/css/plants.css', on: { load: done, error: done } }));
@@ -85,7 +86,8 @@ export async function plantsTab(body, getProject, values, times) {
         h('div.row.wrap', { style: { 'margin-top': 'auto' } }, chips.length ? chips : h('span.small.faint', 'No water test logged yet')));
     };
     redraw(
-      h('div.row.between.wrap', h('h2', { tabindex: -1 }, 'Growing now'), h('div.row',
+      h('div.row.between.wrap', h('h2', { tabindex: -1 }, 'Growing now'), h('div.row.wrap',
+        h('a.btn', { href: `${home}/history` }, icon('gauge', 16), 'History'),
         h('button.btn', { type: 'button', on: { click: () => logDialog({ base, batches, units, sensors, onSaved: () => listView().catch(problem) }) } }, icon('list', 16), 'Add to log'),
         h('button.btn.primary', { type: 'button', on: { click: start } }, icon('plus', 16), 'Start a batch'))),
       active.length ? h('section.grid.mt', active.map(card))
@@ -233,7 +235,7 @@ export async function plantsTab(body, getProject, values, times) {
       more.disabled = false;
     });
     add(first.entries);
-    return h('section.card', h('h2', 'Grow log'), first.entries.length ? list : h('p.muted.mt', 'Nothing logged yet. Add a water test, a feeding or a note.'), more);
+    return h('section.card', h('div.row.between.wrap', h('h2', 'Grow log'), first.entries.length ? h('a.btn.sm', { href: exportUrl(base, 'log', 1, first.batch.id), download: '' }, 'Download CSV') : null), first.entries.length ? list : h('p.muted.mt', 'Nothing logged yet. Add a water test, a feeding or a note.'), more);
   }
 
   const problem = (e) => toast(e.message, 'bad');
@@ -241,8 +243,14 @@ export async function plantsTab(body, getProject, values, times) {
     const wanted = (selected = chosen());
     live = null;
     older = 0;
+    charts.forEach((c) => c.destroy());
+    charts = [];
     try {
-      await (selected ? batchView() : listView());
+      if (selected === 'history') {
+        const page = historyPage({ base, home, channels: getProject().channelDefs });
+        charts = [page];
+        redraw(page.el);
+      } else await (selected ? batchView() : listView());
     } catch (e) {
       if (!gone && wanted === selected) failed(e);
     }

@@ -4,7 +4,7 @@
 import { h, s, clear, dateTime } from '../dom.js';
 
 const shortDay = (ts) => new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-const H = 120, TOP = 10, BOTTOM = 10;
+const TOP = 10, BOTTOM = 10;
 
 /**
  * @param title   what is measured, with its unit
@@ -12,14 +12,19 @@ const H = 120, TOP = 10, BOTTOM = 10;
  * @param range   [low, high] in display units, or null
  * @param rangeText the same range in words
  * @param format  value => text with unit
+ * @param spread  [[low, high], ...] for each point, shaded around the line
+ * @param gap     a longer time without points breaks the line
+ * @param when    time => text
+ * @param label   description for screen readers
  */
-export function trendChart({ title, points, range, rangeText, format }) {
+export function trendChart({ title, points, range, rangeText, format, spread, gap = Infinity, when = dateTime, tall, label }) {
+  const H = tall ? 220 : 120;
   const read = h('span.num.small');
-  const plot = h('div.trend-plot', { tabindex: 0, role: 'img', 'aria-label': `${title}: ${points.length} readings, latest ${format(points.at(-1)[1])}. The same numbers are in the log below.` });
+  const plot = h('div.trend-plot', { tabindex: 0, role: 'img', style: { height: `${H}px` }, 'aria-label': label ?? `${title}: ${points.length} readings, latest ${format(points.at(-1)[1])}. The same numbers are in the log below.` });
   const showLatest = () => (read.textContent = `Latest ${format(points.at(-1)[1])}`);
   showLatest();
 
-  const values = points.map((p) => p[1]).concat(range || []);
+  const values = points.map((p) => p[1]).concat(range || [], ...(spread || []));
   let lo = Math.min(...values), hi = Math.max(...values);
   const room = (hi - lo || 1) * 0.12;
   lo -= room;
@@ -31,12 +36,15 @@ export function trendChart({ title, points, range, rangeText, format }) {
 
   function draw() {
     const xy = points.map(([t, v]) => [x(t).toFixed(1), y(v).toFixed(1)]);
+    const runs = []; // stretches without a gap
+    points.forEach(([t], i) => (i && t - points[i - 1][0] <= gap ? runs.at(-1).push(i) : runs.push([i])));
     guide = s('line', { class: 'trend-guide', y1: 0, y2: H, visibility: 'hidden' });
     marker = s('circle', { class: 'trend-marker', r: 5, visibility: 'hidden' });
     clear(plot).append(s('svg', { width, height: H, 'aria-hidden': 'true' },
       range ? s('rect', { class: 'trend-band', x: 0, width, y: y(range[1]), height: Math.max(1, y(range[0]) - y(range[1])) }) : null,
       guide,
-      s('polyline', { class: 'trend-line', points: xy.map((p) => p.join()).join(' ') }),
+      spread ? runs.map((r) => s('polygon', { class: 'trend-spread', points: [...r.map((i) => `${xy[i][0]},${y(spread[i][1]).toFixed(1)}`), ...[...r].reverse().map((i) => `${xy[i][0]},${y(spread[i][0]).toFixed(1)}`)].join(' ') })) : null,
+      runs.map((r) => (r.length > 1 ? s('polyline', { class: 'trend-line', points: r.map((i) => xy[i].join()).join(' ') }) : s('circle', { class: 'trend-dot', cx: xy[r[0]][0], cy: xy[r[0]][1], r: 3 }))),
       points.length <= 40 ? xy.map(([cx, cy]) => s('circle', { class: 'trend-dot', cx, cy, r: 3 })) : null,
       marker));
     if (picked >= 0) pick(picked);
@@ -49,7 +57,7 @@ export function trendChart({ title, points, range, rangeText, format }) {
     marker.setAttribute('cy', y(v));
     guide.setAttribute('visibility', 'visible');
     marker.setAttribute('visibility', 'visible');
-    read.textContent = `${format(v)} · ${dateTime(t)}`;
+    read.textContent = `${format(v)}${spread ? ` (${format(spread[i][0])} to ${format(spread[i][1])})` : ''} · ${when(t)}`;
   }
   function leave() {
     picked = -1;

@@ -13,6 +13,7 @@ import { registerProjects } from './projects.js';
 import { registerTelemetry, startTelemetry } from './telemetry.js';
 import { registerPlants } from './plants.js';
 import { registerPhotos } from './photos.js';
+import { registerHistory, startHistory } from './history.js';
 import { registerMcp } from './mcp.js';
 import { registerOAuth } from './oauth.js';
 import { registerAi } from './ai.js';
@@ -42,6 +43,7 @@ registerProjects(route);
 registerTelemetry(route);
 registerPlants(route);
 registerPhotos(route);
+registerHistory(route);
 registerMcp(route);
 registerOAuth(route);
 registerAi(route);
@@ -207,6 +209,7 @@ server.listen(cfg.port, cfg.host, () => {
   if (!cfg.secure) console.log('[enriched-gravity] loopback development mode (plain HTTP). Use HTTPS for anything reachable from a network.');
   initSetup();
   startTelemetry();
+  startHistory();
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) {

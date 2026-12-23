@@ -107,6 +107,21 @@ const newestShared = MEASURED.map((c) => [c, newest(c, 'project = ? AND batch IS
 const trendOf = Object.fromEntries(MEASURED.map((c) => [c, db.prepare(`SELECT ts, ${c} AS v FROM grow_log WHERE ${MINE} AND ${c} IS NOT NULL ORDER BY ts DESC, id DESC LIMIT 400`)]));
 const pageOf = db.prepare(`SELECT * FROM grow_log WHERE ${MINE} AND (ts < :ts OR (ts = :ts AND id < :id)) ORDER BY ts DESC, id DESC LIMIT ${PAGE + 1}`);
 
+const EXPORT = 'SELECT g.*, b.name AS batch_name FROM grow_log g LEFT JOIN batches b ON b.id = g.batch WHERE';
+const AFTER = 'AND (g.ts > :ts OR (g.ts = :ts AND g.id > :id)) ORDER BY g.ts, g.id LIMIT 500';
+const exportAll = db.prepare(`${EXPORT} g.project = :project ${AFTER}`);
+const exportBatch = db.prepare(`${EXPORT} g.project = :project AND (g.batch = :batch OR (g.batch IS NULL AND g.ts >= :from AND g.ts <= :to)) ${AFTER}`);
+/** The log oldest first, in pages: everything, or what belongs to one batch. */
+export function* logPages(project, batch) {
+  const find = batch ? exportBatch : exportAll, what = batch ? mine(q.batch.get(project, batch)) : { project };
+  for (let ts = 0, id = 0; ; ) {
+    const rows = find.all({ ...what, ts, id });
+    if (!rows.length) return;
+    ({ ts, id } = rows.at(-1));
+    yield rows;
+  }
+}
+
 /** Several writes that must all happen or not at all. */
 function together(fn) {
   db.exec('BEGIN IMMEDIATE');

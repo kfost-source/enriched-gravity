@@ -70,6 +70,20 @@ export const MIGRATIONS = [
       END;
     `),
   },
+  {
+    version: 4,
+    name: 'hourly history',
+    // Filled by history.js in the background, so that a month of readings does not delay the start.
+    up: (db) => db.exec(`
+      CREATE TABLE hourly (
+        project TEXT NOT NULL, channel TEXT NOT NULL, hour INTEGER NOT NULL, n INTEGER NOT NULL, ms INTEGER NOT NULL,
+        avg REAL NOT NULL, min REAL NOT NULL, max REAL NOT NULL, PRIMARY KEY (project, channel, hour)
+      ) WITHOUT ROWID;
+      CREATE TRIGGER project_deleted_history AFTER DELETE ON docs WHEN OLD.col = 'projects' BEGIN
+        DELETE FROM hourly WHERE project = OLD.id;
+      END;
+    `),
+  },
 ];
 
 const KEEP_BACKUPS = 3;
