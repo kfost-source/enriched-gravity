@@ -33,9 +33,10 @@ async function refreshProjects(background = false) {
   return projects;
 }
 
-/* ---------- alerts: the number on the menu, and a notice when a new one arrives ---------- */
+/* ---------- alerts: the mark on every page, and a notice when a new one arrives ---------- */
 
-let alerts = null, countEl = h('span.count'), told = new Set();
+let alerts = null, told = new Set();
+const flagText = h('span'), flagEl = h('a.alert-flag.hidden', { href: '#/alerts' }, icon('alert', 15), flagText);
 async function refreshAlerts(background = false) {
   const mine = run;
   let open;
@@ -47,9 +48,9 @@ async function refreshAlerts(background = false) {
   }
   if (mine !== run) return;
   const waiting = open.filter(needsAttention);
-  countEl.textContent = waiting.length ? String(waiting.length) : '';
-  countEl.setAttribute('aria-label', `${waiting.length} need${waiting.length === 1 ? 's' : ''} attention`);
-  // Those that were already there when the app opened are on the menu; only new ones speak up.
+  flagText.textContent = `${waiting.length} alert${waiting.length === 1 ? '' : 's'}`;
+  flagEl.classList.toggle('hidden', !waiting.length);
+  // Those that were already there when the app opened are in the mark; only new ones speak up.
   if (alerts) for (const a of waiting) if (!told.has(a.id) && current?.key !== 'alerts') toast(`${a.projectName}: ${words(a)[0]}`, 'bad');
   told = new Set(open.map((a) => a.id));
   alerts = open;
@@ -94,7 +95,7 @@ function themeButton() {
 
 function shell() {
   const st = session.state;
-  navEl = h('nav.nav.primary', { 'aria-label': 'Main' }, NAV.map(([href, ic, label]) => h('a', { href }, icon(ic), h('span.lbl', label), href === '#/alerts' ? h('span.tail', countEl) : null)));
+  navEl = h('nav.nav.primary', { 'aria-label': 'Main' }, NAV.map(([href, ic, label]) => h('a', { href }, icon(ic), h('span.lbl', label))));
   projectNavEl = h('nav.nav.projects', { 'aria-label': 'Projects' });
   mainEl = h('main.main');
   const signOut = busy(async () => {
@@ -111,6 +112,7 @@ function shell() {
   return h('div.shell',
     h('aside.side',
       h('a.brand', { href: '#/' }, 'Enriched Gravity'),
+      flagEl,
       navEl,
       h('div.eyebrow', 'Projects'),
       projectNavEl,
@@ -202,7 +204,7 @@ export async function start(background = false) {
   forgetAll();
   projects = [];
   alerts = null;
-  countEl.textContent = '';
+  flagEl.classList.add('hidden');
   try {
     if (!st.authenticated) {
       const { gateView } = await later.auth();

@@ -31,13 +31,13 @@ export async function alertChecks(fx, check, shots) {
       const text = (sel) => page.eval(`document.querySelector('${sel}')?.innerText ?? ''`);
       await page.goto(`${hub.origin}/`);
       if (size === 'desktop') {
-        await check('alerts: the menu counts what needs attention, without simulations', () => page.until(`document.querySelector('.nav .count').innerText === '2'`));
+        await check('alerts: the mark counts what needs attention, without simulations', () => page.until(`document.querySelector('.alert-flag:not(.hidden)')?.innerText === '2 alerts'`));
         await page.eval(`location.hash = '#/alerts'`);
         await page.until(`document.querySelectorAll('.alert').length === 3 && document.querySelectorAll('tbody tr').length === 50`);
         if (shots) await page.screenshot(path.join(shots, 'desktop-alerts.png'));
         await check('alerts: acknowledging keeps the alert but stops counting it', async () => {
           await page.click('.alert.new .btn.primary');
-          await page.until(`document.querySelector('.nav .count').innerText === '1'`);
+          await page.until(`document.querySelector('.alert-flag:not(.hidden)')?.innerText === '1 alert'`);
           assert.equal(await page.eval(`document.querySelectorAll('.alert').length`), 3);
           assert.match(await text('main'), /Acknowledged just now/);
         });
@@ -51,11 +51,11 @@ export async function alertChecks(fx, check, shots) {
         await check('alerts: a snooze moves the alert aside, and can be ended', async () => {
           await page.click('.alert.new .snooze summary');
           await page.click('.alert.new .snooze button');
-          await page.until(`document.querySelector('.nav .count').innerText === ''`);
+          await page.until(`!document.querySelector('.alert-flag:not(.hidden)')`);
           assert.match(await text('main'), /Snoozed until/);
           if (shots) await page.screenshot(path.join(shots, 'desktop-alerts-snoozed.png'));
           await page.eval(`[...document.querySelectorAll('.alert button')].find((b) => b.innerText === 'End snooze').click()`);
-          await page.until(`document.querySelector('.nav .count').innerText === '1'`);
+          await page.until(`document.querySelector('.alert-flag:not(.hidden)')?.innerText === '1 alert'`);
         });
         await check('alerts: an alert that ends moves to the history, and older ones can be shown', async () => {
           await hub.call('DELETE', `/api/nodes/${node.id}`);
@@ -72,6 +72,18 @@ export async function alertChecks(fx, check, shots) {
           await page.eval(`location.hash = '#/alerts'`);
           await page.until(`document.querySelector('main').innerText.includes('The emergency stop is on') && document.querySelector('tbody tr')`);
           assert.ok(await page.eval('document.documentElement.scrollWidth <= innerWidth'), 'scrolls sideways');
+          for (const [name, hash] of [['overview', '#/'], ['project', `#/p/${live.id}/dashboard`], ['security', '#/security']]) {
+            await page.eval(`location.hash = '${hash}'`);
+            await wait(700);
+            await page.eval('scrollTo(0, document.documentElement.scrollHeight)');
+            await wait(100);
+            const [seen, text] = await page.eval(`(() => { const f = document.querySelector('.alert-flag'), r = f.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return [f.contains(top) && r.right <= innerWidth, f.innerText]; })()`);
+            assert.ok(seen && text === '1 alert', `${name}: the mark is not in sight at the end of the page (${text})`);
+            if (shots && name === 'project') await page.screenshot(path.join(shots, 'phone-alert-mark.png'));
+          }
+          assert.ok(await page.eval('document.documentElement.scrollWidth <= innerWidth'), 'scrolls sideways');
+          await page.click('.alert-flag');
+          await page.until(`location.hash === '#/alerts' && document.querySelector('.alert')`);
           if (shots) await page.screenshot(path.join(shots, 'phone-alerts.png'));
         });
       }

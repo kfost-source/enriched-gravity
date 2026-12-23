@@ -62,6 +62,18 @@ test('an agent never sees keys, passwords or codes', async (t) => {
   assert.equal(/"(key|hash|tokenHash|pwHash|totp|recovery)"/.test(seen.replace(/"key":"[a-z][a-z0-9_]*"/g, '')), false);
 });
 
+test('an agent is told what grows only while the owner has that switched on', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const { id } = await owner.project();
+  const { token } = await owner.token(['read']);
+  const seen = async () => (await hub.tool(token, 'get_project', { project_id: id })).text.includes('Strawberries');
+  await owner.call('PATCH', `/api/projects/${id}`, { settings: { growMethod: 'drip', crops: 'Strawberries' } });
+  assert.equal(await seen(), true);
+  await owner.call('PATCH', `/api/projects/${id}`, { settings: { growMethod: 'none' } });
+  assert.equal(await seen(), false);
+  assert.equal((await owner.call('GET', `/api/projects/${id}`)).data.project.settings.crops, 'Strawberries', 'nothing the owner wrote is lost');
+});
+
 test('an agent cannot tick off build steps or reach a project that does not exist', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const { id } = await owner.project();

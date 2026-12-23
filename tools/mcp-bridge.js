@@ -4,7 +4,7 @@
 // Claude Desktop). Relays each JSON-RPC message to your hub's /mcp endpoint with
 // an access token. Node standard library only.
 //
-//   EG_URL=https://farm.example.org EG_TOKEN=eg_... node tools/mcp-bridge.js
+//   EG_URL=https://hub.example.org EG_TOKEN=eg_... node tools/mcp-bridge.js
 import readline from 'node:readline';
 
 const base = String(process.env.EG_URL || '').replace(/\/+$/, '');

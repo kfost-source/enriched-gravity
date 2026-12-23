@@ -282,7 +282,8 @@ export function validateGuide(input, previous) {
 export const DESIGN_GUIDE = `# Enriched Gravity — design guide for AI agents
 
 You are helping the owner of a self-hosted Enriched Gravity instance design, simulate and build an
-automated system (anything from one valve on a tank to an off-grid tiny house with hydroponics).
+automated system (anything from one valve on a tank, through a complete machine, to an off-grid home). Design for the
+purpose the owner gives you, and do not assume one.
 You shape a project with three tools. Everything you send is validated declarative JSON: the app
 draws it with its own renderer. You cannot send code, HTML, scripts, URLs to load, or images.
 
@@ -346,8 +347,8 @@ Object types and how bindings animate them:
   reservoir    rectangular vessel; bind.level fills it
   valve        inline valve (flow axis = local X); bind.state (0-100 % or boolean) turns the handle
   pump         bind.state lights it while running
-  grow_tray    tray with plants (props.plants=false for an empty tray)
-  grow_light   panel that glows with bind.state (boolean or 0-100 %); props.throw = light cone length
+  grow_tray    shallow tray filled with soil; send props.plants=false unless it holds plants
+  grow_light   any light panel; glows with bind.state (boolean or 0-100 %); props.throw = light cone length
   solar_panel  props.tilt in degrees; bind.state = power channel makes it glow with output
   battery      bind.level = state of charge
   sensor       small probe; bind.value shows its reading in the label
