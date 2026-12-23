@@ -180,6 +180,10 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - The reference client drops stale commands and never acknowledges a failed one. It calls
   `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.
   It ends runs that reach their longest time by itself, also without the hub.
+- **Limits on the controller.** The limits and the emergency stop are sent as one set, signed for that
+  node. The client keeps it with the signature, checks it again after a restart, and refuses a set that is older, altered,
+  for another node or project, or not fully understood. If the saved set is damaged, nothing may run until the
+  hub has sent it again. Whoever can read the node key can also forge a set.
 
 ## Before you go online
 

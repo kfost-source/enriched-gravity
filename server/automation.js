@@ -80,6 +80,19 @@ export function limitSet(project) {
   return { ...set, revision: a.revision };
 }
 
+/** For a controller that has revision `held`: the set if it needs one, and the local day, for daily limits. */
+function limitsFor(project, held) {
+  const a = of(project);
+  let set = limitSet(project);
+  // The hub was restored from an older backup: what it has now must count as newer than what it sent then.
+  if (held > set.revision) {
+    change(a, { revision: Math.max(held + 1, now()) });
+    set = { ...set, revision: a.revision };
+  }
+  const { date, sec } = a.clock(now());
+  return { set: held < set.revision ? set : null, day: { date, left: 86_400 - sec } };
+}
+
 /* ---------- running ---------- */
 
 /** Target ranges of the batches that rules follow, for the stage each is in now. */
@@ -171,6 +184,7 @@ const programmed = (a, key) => !!a.enabled && a.doc.programs.some((p) => p.on &&
 let manualMs = MANUAL_MS; // set for the length of one call by the route below
 
 setOutputGuard({
+  limitsFor,
   isSafe: (project, c, value) => value === safeOf(of(project).doc, c),
   /** Why this output may not be set to this value now, or null. */
   refuse(project, c, value) {

@@ -3,6 +3,7 @@ data/
 
 # Hardware node keys
 node.env
+*.limits.json*
 *.env
 .env*
 

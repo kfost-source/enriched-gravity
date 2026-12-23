@@ -122,7 +122,7 @@ export function closeEndedStreams() {
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 /** automation.js checks every command here, and once more just before it is delivered. */
-let guard = { isSafe: (_project, c, value) => value === (c.type === 'boolean' ? 0 : c.min), refuse: () => null, sent: () => {} };
+let guard = { isSafe: (_project, c, value) => value === (c.type === 'boolean' ? 0 : c.min), refuse: () => null, sent: () => {}, limitsFor: () => null };
 export const setOutputGuard = (g) => (guard = g);
 
 const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must never fire later
@@ -444,6 +444,16 @@ export function registerTelemetry(route) {
     const reply = { ok: true, serverTime: t, mode: project.sim?.enabled ? 'simulation' : 'live', accepted, commands: commandsOut };
     // On request, tell the node which channels its project defines (used by the client's --demo link test).
     if (body.describe === true) reply.channels = project.channels.map((c) => ({ key: c.key, kind: c.kind, type: c.type, min: c.min, max: c.max, initial: c.initial, warnLow: c.warnLow, warnHigh: c.warnHigh }));
+    // A controller that keeps the limits itself says which revision it has. The set has a signature of
+    // its own, over the exact text, so that the controller can still check it after a restart.
+    if (Number.isSafeInteger(body.limits) && body.limits >= 0) {
+      const { set, day } = guard.limitsFor(project, body.limits) || {};
+      if (day) reply.day = day;
+      if (set) {
+        const text = JSON.stringify(set);
+        reply.limits = { set: text, signature: S.hmacHex(key, `v1:limits:${node.id}:${S.sha256(text)}`) };
+      }
+    }
     const payload = JSON.stringify(reply);
     ctx.res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
