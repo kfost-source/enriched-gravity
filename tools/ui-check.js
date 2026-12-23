@@ -12,6 +12,7 @@ import { parseArgs } from 'node:util';
 import { Hub } from './lib/hub.js';
 import { Firefox } from './lib/firefox.js';
 import { offlineChecks } from './lib/offline-check.js';
+import { fullChartChecks } from './lib/chart-check.js';
 
 const { values: opt } = parseArgs({ options: { shots: { type: 'string' } } });
 if (opt.shots) fs.mkdirSync(opt.shots, { recursive: true });
@@ -220,7 +221,8 @@ try {
     await page.close();
   }))]);
 
-  await offlineChecks(fx, check, opt.shots);
+  // Each has its own hub, and both spend most of their time waiting.
+  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots)]);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);

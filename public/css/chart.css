@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* The full-size chart: zoom, target range and log entries. Its frame and all colours come from app.css. */
+
+.chart > svg { user-select: none; -webkit-user-select: none; }
+.chart > svg.zoomed { cursor: grab; }
+.chart > svg.zoomed:active { cursor: grabbing; }
+.chart .band { fill: var(--accent); fill-opacity: 0.09; }
+.chart .band-edge { stroke: var(--accent); stroke-opacity: 0.35; }
+.chart .spread { fill: var(--series); fill-opacity: 0.2; }
+.chart .entry circle { fill: var(--panel-3); stroke: var(--line-3); }
+.chart .entry { color: var(--text-2); }
+.chart .entry text { fill: var(--text-2); font-size: 11px; }
+.chart .entry.on circle { stroke: var(--text-2); }
+.chart-tools { gap: 2px; }
+.chart-tools .btn { min-width: 36px; min-height: 36px; justify-content: center; }
+.chart-tools .btn[aria-disabled='true'] { opacity: 0.4; cursor: default; }
+.chart-where { min-height: 20px; margin: 10px 0 6px; }
+.chart-key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; min-height: 38px; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.chart-key > span { display: inline-flex; align-items: center; gap: 8px; }
+.chart-key i { width: 14px; height: 10px; border-radius: 2px; background: var(--accent); opacity: 0.3; }
+.chart-key i.spread { background: var(--series); opacity: 0.45; }
+.chart-key select { width: auto; padding: 4px 28px 4px 8px; font-size: 12.5px; }
+.chart .tip > div > div { width: max-content; max-width: 240px; margin-top: 6px; white-space: normal; overflow-wrap: anywhere; }
+.chart .tip div b { display: block; font: 550 12px var(--sans); color: var(--text); }
+.chart-stats.n1, .chart-stats.n3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* Blurring the page behind the dialog again for every picture takes six times as long as drawing the chart. */
+.overlay:has(.chart) { backdrop-filter: none; }
+@media (max-width: 560px) {
+  .chart-stats.n1, .chart-stats.n3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

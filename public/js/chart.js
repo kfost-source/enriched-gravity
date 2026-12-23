@@ -114,12 +114,16 @@ function niceTicks(lo, hi, n) {
 /** Hours, and a date where a day begins. When clocks change, a day begins an hour off the grid. */
 function timeText(t, step) {
   const d = new Date(step >= DAY ? t + 90 * MIN : t);
-  return d.toLocaleString(undefined, step >= DAY || !(d.getHours() || d.getMinutes()) ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
+  return format(step >= DAY || !(d.getHours() || d.getMinutes()) ? DATE : { hour: 'numeric', minute: '2-digit' }).format(d);
 }
 const TIME = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
-const timeOf = { day: (t) => new Date(t).toLocaleDateString(undefined, { dateStyle: 'medium' }), hour: (t) => new Date(t).toLocaleString(undefined, TIME) };
-const fullTime = (t) => new Date(t).toLocaleString(undefined, { ...TIME, second: '2-digit' });
-const spanText = (a, b) => new Intl.DateTimeFormat(undefined, b - a > 3 * DAY ? { month: 'short', day: 'numeric', year: 'numeric' } : TIME).formatRange(a, b);
+// Making a formatter takes far longer than using it, and a chart that moves needs several in each picture.
+const made = new Map();
+const format = (kind) => { const k = JSON.stringify(kind); return made.get(k) || made.set(k, new Intl.DateTimeFormat(undefined, kind)).get(k); };
+const DATE = { month: 'short', day: 'numeric' };
+const timeOf = { day: (t) => format({ dateStyle: 'medium' }).format(t), hour: (t) => format(TIME).format(t) };
+const fullTime = (t) => format({ ...TIME, second: '2-digit' }).format(t);
+const spanText = (a, b) => format(b - a > 3 * DAY ? { ...DATE, year: 'numeric' } : TIME).formatRange(a, b);
 
 /** Each reading counts once; a sum over an hour or a day counts for the time it covers. */
 function average(list) {
@@ -267,7 +271,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   }
   function drawTools(settled) {
     for (const b of [back, on, out, full]) b.setAttribute('aria-disabled', String(!win));
-    if (settled || !win) where.textContent = !win ? 'Drag to move and pinch, double-click or Ctrl + scroll to zoom.' : `${spanText(...win)}${failed ? '. Finer readings could not be loaded.' : ''}`;
+    if (settled || !win) where.textContent = !win ? 'Zoom with a pinch, a double-click or Ctrl + scroll. Drag to move.' : `${spanText(...win)}${failed ? '. Finer readings could not be loaded.' : ''}`;
     svg.classList.toggle('zoomed', !!win);
   }
 

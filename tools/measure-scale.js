@@ -59,7 +59,7 @@ const PROBE = `() => {
   addEventListener('click', (e) => { if (armed && !armed.t0) { armed.t0 = e.timeStamp; } }, true);
   window.__arm = (ready) => { armed = window.__click = { ready, t0: 0 }; };
   // The time between frames while something moves: \`step\` is called before each frame.
-  window.__frames = (n, step) => new Promise((done) => { const times = []; let last = 0, i = 0; const go = (t) => { if (last) times.push(t - last); last = t; if (i++ >= n) return done(times); step(i); requestAnimationFrame(go); }; requestAnimationFrame(go); });
+  window.__frames = (n, step) => new Promise((done, stuck) => { setTimeout(() => stuck(new Error("The browser stopped drawing.")), 20_000); const times = []; let last = 0, i = 0; const go = (t) => { if (last) times.push(t - last); last = t; if (i++ >= n) return done(times); step(i); requestAnimationFrame(go); }; requestAnimationFrame(go); });
 }`;
 async function click(page, selector, ready) {
   await page.until(`document.querySelector(${JSON.stringify(selector)})`, selector);
@@ -98,6 +98,7 @@ try {
   const seen = {}, keep = (name, [response, took]) => { (seen[name] ||= { response: [], took: [] }).response.push(response); seen[name].took.push(took); };
   await page.goto(`${hub.origin}/#/security`);
   await page.until(`document.querySelector('.table')`);
+  let moving;
   for (let i = 0; i < RUNS; i++) {
     keep('Overview', await click(page, 'nav a[href="#/"]', `document.querySelectorAll('a.pcard:not(.add)').length === ${COUNT}`));
     keep('A project', await click(page, `a.pcard[href="#/p/${first.id}"]`, `!!document.querySelector('.twin canvas, .twin svg.plan')`));
@@ -107,13 +108,18 @@ try {
       await page.eval(`[...document.querySelectorAll('.modal .seg button')].find((b) => b.textContent === '${label}').id = 'pick${n}'`);
       keep(`Chart: ${label}`, await click(page, `#pick${n}`, `!!document.querySelector('.modal .chart > svg:not(.hidden) .line') && document.querySelector('.modal .chart > .skel').classList.contains('hidden')`));
     }
+    if (!i) {
+      await page.click('.chart-tools [aria-label="Zoom in"]');
+      await wait(600);
+      moving = await page.eval(`(() => { const svg = document.querySelector('.modal .chart > svg'), r = svg.getBoundingClientRect(); return __frames(120, (n) => svg.dispatchEvent(new WheelEvent('wheel', { deltaX: n % 60 < 30 ? 12 : -12, clientX: r.x + 200, clientY: r.y + 100, cancelable: true }))); })()`);
+    }
     await page.eval(`[...document.querySelectorAll('.modal button')].find((b) => b.textContent === 'Close').click()`);
     await wait(300);
     await page.eval(`location.hash = '#/p/${first.id}/plants'`);
     keep('History of plants', await click(page, `a[href$="/plants/history"]`, `!!document.querySelector('.chart .line')?.getAttribute('d')`));
     await page.eval(`[...document.querySelectorAll('.seg button')].find((b) => b.textContent === '1 year').id = 'year'`);
     await page.eval(`window.__old = document.querySelector('.chart .line').getAttribute('d')`);
-    keep('History: 1 year', await click(page, '#year', `document.querySelector('.chart .line')?.getAttribute('d') && document.querySelector('.trend-line') !== window.__old`));
+    keep('History: 1 year', await click(page, '#year', `document.querySelector('.chart .line')?.getAttribute('d') && document.querySelector('.chart .line').getAttribute('d') !== window.__old`));
   }
   for (const [name, s] of Object.entries(seen)) { note(`${name}: responds`, s.response, 100); note(`${name}: ready`, s.took, 1000); }
   await page.eval(`location.hash = '#/'`);
@@ -121,6 +127,7 @@ try {
   await wait(500);
   const frames = await page.eval(`__frames(120, (i) => scrollTo(0, i * 25))`);
   note('Scrolling the overview: time per frame', frames, 34);
+  note('Moving a zoomed chart: time per frame', moving, 34);
   await page.close();
   console.log(`${COUNT} projects, ${hours.toLocaleString('en-US')} hourly rows, ${RUNS} runs each, ${fx.version}\n`);
   for (const r of rows) console.log(`${r.goal === undefined ? '      ' : r.middle <= r.goal ? 'ok    ' : 'MISSED'}  ${r.name.padEnd(42)}${`${r.middle.toFixed(r.middle < 10 ? 1 : 0)} ms`.padStart(9)}   slowest ${`${r.worst.toFixed(0)} ms`.padStart(8)}${r.goal === undefined ? '' : `   goal ${r.goal} ms`}`);

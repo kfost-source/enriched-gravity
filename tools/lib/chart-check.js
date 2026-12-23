@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { Hub } from './hub.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -35,7 +36,18 @@ async function chartProject(hub) {
   return { p, ph, lettuce, basil };
 }
 
-export async function chartChecks(hub, fx, check, shots) {
+export async function fullChartChecks(fx, check, shots) {
+  const hub = await Hub.create();
+  try {
+    await hub.start();
+    await hub.claim();
+    await checks(hub, fx, check, shots);
+  } finally {
+    await hub.destroy();
+  }
+}
+
+async function checks(hub, fx, check, shots) {
   const { p, ph, lettuce, basil } = await chartProject(hub);
   const page = await fx.page({ cookies: hub.cookies, height: 900 });
   const C = `document.querySelector('.chart')`, ROOT = `${C}.parentElement`;
