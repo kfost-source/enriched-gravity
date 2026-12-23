@@ -147,6 +147,10 @@ class Node:
         expected = self._sign(f"v1:limits:{self.node_id}:{hashlib.sha256(text.encode()).hexdigest()}")
         return hmac.compare_digest(str(signature).encode(), expected.encode())
 
+    def sign_kept(self, text, signature):
+        """For what this program saves next to a set of limits. The hub never sees it."""
+        return self._sign(f"v1:kept:{signature}:{hashlib.sha256(text.encode()).hexdigest()}")
+
     def sync(self, values, acks=(), describe=False, limits=None, _retry=True):
         message = {"values": values, "acks": list(acks)}
         if limits is not None:
@@ -493,7 +497,8 @@ def check_set(data):
 
 class HubLimits:
     """The limits set in the hub, enforced here. Specification: docs/automation.md. This decides
-    exactly like server/limits.js (without its programs): both must pass test/limits-cases.json."""
+    like server/limits.js (without its programs): both must pass test/limits-cases.json. It is
+    stricter in one way: maxOnSec also holds if the hardware always reports that the output is off."""
 
     SETTLE = 30      # seconds a sensor must be good for after a fault
     TRUST_SENT = 30  # how long a command counts as running although the hardware says otherwise
@@ -505,12 +510,16 @@ class HubLimits:
         self.safe = {k: self.limits.get(k, {}).get("safe", 0 if c["type"] == "boolean" else c["min"]) for k, c in self.outputs.items()}
         self.safe.update({k: v for k, v in (own_safe or {}).items() if k in self.outputs})
         self.sensors, self.locks = (before.sensors if before else {}), {}
-        self.state = {}
-        for key in self.outputs:
-            fresh = {"sent": None, "sent_age": 0, "running": False, "run": 0, "off": None, "date": "", "daily": 0, "blocked": None, "ending": False}
-            if after_restart:
-                fresh.update(run=math.inf, off=0)  # it may have run until just now, so begin with the break
-            self.state[key] = before.state.get(key, fresh) if before else fresh
+        # An output that is missing from a set may come back in a later one: its times still count.
+        self.gone = {**before.gone, **before.state} if before else {}
+        self.state = {key: self.gone.pop(key, None) or self.fresh(after_restart) for key in self.outputs}
+
+    @staticmethod
+    def fresh(after_restart):
+        o = {"sent": None, "sent_age": 0, "told": 0, "running": False, "run": 0, "off": None, "date": "", "daily": 0, "blocked": None, "ending": False}
+        if after_restart:
+            o.update(run=math.inf, off=0)  # it may have run until just now, so begin with the break
+        return o
 
     def same(self, key, a, b):
         c = self.outputs[key]
@@ -591,6 +600,11 @@ class HubLimits:
             if running != o["running"]:
                 o["off"] = 0
             o["running"] = running
+            # The reading may be wrong, so the time since it was told to run has a say, too.
+            o["told"] = o["told"] + elapsed if sent_on else 0
+            overdue = not running and o["told"] >= rules.get("maxOnSec", math.inf)
+            if overdue:
+                o.update(run=math.inf, off=0)
 
             blocked = self.interlocked(key, readings, trouble)  # always, to keep its memory up to date
             if self.stop:
@@ -604,7 +618,7 @@ class HubLimits:
             elif not running and o["off"] is not None and o["off"] < rules.get("minOffSec", 0):
                 blocked = "it has only just stopped"
             o["blocked"] = blocked
-            if blocked and (self.stop or running):
+            if blocked and (self.stop or running or overdue):
                 o["ending"] = not self.stop
                 result[key] = blocked
             elif o["ending"]:
@@ -623,9 +637,11 @@ class HubLimits:
         c = self.outputs.get(key)
         if not c:
             return "it is not an output of this project"
+        if value == self.safe[key]:
+            return None
         if not c["min"] <= value <= c["max"] or (c["type"] == "boolean" and value not in (0, 1)):
             return f"{value} is outside its range in the hub"
-        return None if value == self.safe[key] else self.state[key]["blocked"]
+        return self.state[key]["blocked"]
 
     @property
     def watching(self):
@@ -696,6 +712,9 @@ class Controller:
         self.failures = 0
         self.hung = {}          # sensor -> its call that has not come back
         self.readings = {}      # channel -> (value, when), as last read
+        self.last = {}          # channel -> the value it was last set to
+        self.mine = set()       # channels that this controller has reported or carried out a command for
+        self.others = set()     # outputs of the project that apply_command() does not know
         self.hub, self.hub_text, self.hub_signature = None, "", ""  # the limits set in the hub
         self.distrust = False   # the saved limits were altered or damaged
         self.calendar = Calendar()
@@ -719,7 +738,7 @@ class Controller:
 
     # -- limits set in the hub ----------------------------------------------- #
 
-    def accept_limits(self, text, signature, after_restart=False):
+    def accept_limits(self, text, signature, after_restart=False, held_safe=None):
         """Use this set if the hub signed it for this node, it is newer, and all of it is understood."""
         if not isinstance(text, str) or not self.node.signed_limits(text, signature):
             raise ValueError("the signature is not the hub's")
@@ -728,18 +747,31 @@ class Controller:
             raise ValueError("they are for another project")
         if self.hub and data["revision"] <= self.hub.data["revision"]:
             raise ValueError("they are older than the ones in use")
-        old, own_safe = self.hub, {}
-        if old and (data["stop"] or old.stop):
-            own_safe.update(old.safe)  # during a stop, nothing may change which value is safe
-        own_safe.update({k: o.own_safe for k, o in self.outputs.items() if o.own_safe is not None})
-        self.hub = HubLimits(data, old, after_restart or old is None, own_safe)
+        old = self.hub
+        # During a stop, nothing may change which value is safe. After it, the new ones count.
+        held = (old.safe if old else held_safe) if data["stop"] else None
+        self.hub = HubLimits(data, old, after_restart or old is None, held)
         for channel in old.outputs if old else ():
             if channel not in self.hub.outputs and old.state[channel]["sent"] not in (None, old.safe[channel]):
                 self.switch_off(channel, old.safe[channel], "the hub no longer knows this output")
         self.hub_text, self.hub_signature, self.distrust = text, signature, False
         for channel, output in self.outputs.items():
-            if output.own_safe is None:
-                output.safe = self.hub.safe.get(channel, 0)
+            safe = self.hub.safe.get(channel, 0) if output.own_safe is None else output.own_safe
+            if not output.min <= safe <= output.max:
+                log(f"[limits] {channel}: the safe value from the hub, {safe}, is outside this controller's own limits, so 0 is used")
+                safe = 0
+            if channel in self.hub.safe:
+                self.hub.safe[channel] = safe
+            if safe != output.safe:
+                output.safe = safe
+                # What was off may count as running now, and the other way round.
+                if self.last.get(channel, safe) == safe:
+                    output.stop(time.monotonic(), True)
+                else:
+                    output.start(time.monotonic())
+        for channel in self.hub.outputs:
+            if channel in self.last:
+                self.hub.sent(channel, self.last[channel])
 
     def load_limits(self):
         if not self.limits_file:
@@ -747,10 +779,13 @@ class Controller:
         try:
             with open(self.limits_file, encoding="utf-8") as fh:
                 saved = json.load(fh)
-            self.accept_limits(saved["limits"], saved["signature"], after_restart=True)
-            for key, (date, daily) in saved["used"].items():
-                if key in self.hub.state:
-                    self.hub.state[key].update(date=str(date), daily=float(daily))
+            if not hmac.compare_digest(str(saved["keptSignature"]).encode(), self.node.sign_kept(saved["kept"], saved["signature"]).encode()):
+                raise ValueError("the running times were altered")
+            kept = json.loads(saved["kept"])
+            self.accept_limits(saved["limits"], saved["signature"], after_restart=True, held_safe=kept["safe"])
+            for key, (date, daily) in kept["used"].items():
+                state = self.hub.state.get(key) or self.hub.gone.setdefault(key, self.hub.fresh(True))
+                state.update(date=date, daily=daily)
         except FileNotFoundError:
             pass  # none yet
         except Exception as e:
@@ -762,8 +797,10 @@ class Controller:
         if not self.limits_file or not self.hub or self.disk.busy:
             return  # enforce_hub_limits() comes back to it
         self.saved, self.unsaved = time.monotonic(), False
-        used = {k: [o["date"], o["daily"]] for k, o in self.hub.state.items() if o["daily"]}
-        self.disk.submit(Job(self.write_limits, {"limits": self.hub_text, "signature": self.hub_signature, "used": used}))
+        used = {k: [o["date"], o["daily"]] for k, o in {**self.hub.gone, **self.hub.state}.items() if o["daily"]}
+        kept = json.dumps({"used": used, "safe": self.hub.safe if self.hub.stop else {}})
+        self.disk.submit(Job(self.write_limits, {"limits": self.hub_text, "signature": self.hub_signature,
+                                                 "kept": kept, "keptSignature": self.node.sign_kept(kept, self.hub_signature)}))
 
     def write_limits(self, content):
         new = self.limits_file + ".new"
@@ -864,7 +901,8 @@ class Controller:
 
     def switch_off(self, channel, value, reason):
         self.interventions += 1
-        log(f"[limits] switching {channel} to its safe value: {reason}")
+        if channel not in self.others:
+            log(f"[limits] switching {channel} to its safe value: {reason}")
         self.note(channel, value, sure=False)  # before it happens: it may not go on even if switching it off fails
         self.offs[channel] = SwitchOff(value, time.monotonic(), alone=True)
 
@@ -873,6 +911,7 @@ class Controller:
         self.offs[channel] = SwitchOff(self.safe_value(channel), time.monotonic(), alone=True)
         if channel in self.outputs:
             self.outputs[channel].unsure = True
+        self.last[channel] = value
         if self.hub:
             self.hub.sent(channel, value)
         self.want_safe(reason)
@@ -886,8 +925,10 @@ class Controller:
             output.start(time.monotonic())
         if value != self.safe_value(channel):
             self.asked.pop(channel, None)
-        if self.hub and sure:  # until then, it goes on counting as running
-            self.hub.sent(channel, value)
+        if sure:  # until then, it goes on counting as running
+            self.last[channel] = value
+            if self.hub:
+                self.hub.sent(channel, value)
 
     def watch_offs(self):
         for channel, off in list(self.offs.items()):
@@ -899,7 +940,12 @@ class Controller:
             elif off.job.done.is_set():
                 del self.offs[channel]
                 problem = off.job.error and why(off.job.error)
-                if not problem:
+                if isinstance(off.job.error, CommandRefused) and channel not in self.mine and channel not in self.outputs:
+                    problem = None  # it is still told again, but this is no reason for fail_safe()
+                    if channel not in self.others:
+                        self.others.add(channel)
+                        log(f"[limits] apply_command() does not know {channel}: it must belong to another controller")
+                elif not problem:
                     self.note(channel, off.value)
             elif now - off.started >= SWITCH_OFF_SECONDS and not off.late:
                 off.late, problem = True, "it does not answer"
@@ -1051,6 +1097,8 @@ class Controller:
                 if not isinstance(key, str) or not usable(value):
                     raise ValueError("the reading is not a finite number or True/False")
                 values[key] = value
+                self.mine.add(key)
+                self.others.discard(key)
                 self.readings[key] = (value, time.monotonic())
             except Exception as e:
                 self.readings.pop(key, None)
@@ -1139,7 +1187,7 @@ class Controller:
         self.check_command(channel, value)
         output, interventions = self.outputs.get(channel), self.interventions
         state = self.hub.state[channel] if self.hub else {}
-        before = (dict(vars(output)) if output else {}, dict(state))
+        before, last = (dict(vars(output)) if output else {}, dict(state)), self.last.get(channel)
         safe = self.safe_value(channel)
         if value != safe:
             self.note(channel, value)  # from before the switch, so that a slow one counts too
@@ -1147,11 +1195,16 @@ class Controller:
             state["ending"] = False
         try:
             self.drive(channel, value)
+            self.mine.add(channel)
+            self.others.discard(channel)
         except CommandRefused:
             if self.interventions == interventions:  # nothing happened, so it does not count
                 if output:
                     vars(output).update(before[0])
                 state.update({k: before[1][k] for k in ("sent", "sent_age", "ending") if state})
+                self.last.pop(channel, None)
+                if last is not None:
+                    self.last[channel] = last
             raise
         if value == safe:
             self.note(channel, value)
@@ -1250,9 +1303,10 @@ class Controller:
         safe = self.is_safe and not self.unfinished()
         if not safe:
             log("[fail-safe] OUTPUTS MAY STILL BE ON. Check the hardware now.")
+        self.enforce_hub_limits()  # count up to this moment
         if self.disk.busy:
             self.disk.last.done.wait(2)
-        if self.unsaved:
+        if self.unsaved or (self.hub and any(o["daily"] for o in self.hub.state.values())):
             self.save_limits()
             self.disk.last and self.disk.last.done.wait(2)
         LOGGER.flush()
