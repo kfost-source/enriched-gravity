@@ -143,6 +143,7 @@ test('a source that is switched while a long chart is being read does not get in
     a.tool('get_telemetry', { project_id: p.id, channel: 'valve_open', minutes: 43_200 }).then((r) => [r.source, r.history]),
   ];
   p.source(false);
+  for (const t = Date.now(); Date.now() < t + 3; ); // not in the same millisecond, and without giving the charts a turn
   p.sync({ valve_open: 11 });
   for (const [source, points] of await Promise.all(charts)) assert.deepEqual([source, points.map((x) => x[1])], ['simulation', [60]]);
   assert.deepEqual(await p.history(), [11]);
