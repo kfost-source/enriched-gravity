@@ -72,6 +72,17 @@ class Browser {
   }
 }
 
+/** Runs Python without blocking this process: while blocked, it can't notice that the server closed an idle connection, and the next request fails. */
+async function python(args, options) {
+  const child = spawn('python3', args, { timeout: 20_000, stdio: ['ignore', 'pipe', 'pipe'], ...options });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8').on('data', (text) => (stdout += text));
+  child.stderr.setEncoding('utf8').on('data', (text) => (stderr += text));
+  const [status] = await once(child, 'close');
+  return { status, stdout, stderr };
+}
+
 function totp(secretB32, counter) {
   const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   let bits = '';
@@ -298,16 +309,15 @@ test('hardware nodes: signed, replay-proof sync with signed command delivery', a
   assert.deepEqual(Object.keys(described[0]).sort(), ['initial', 'key', 'kind', 'max', 'min', 'type', 'warnHigh', 'warnLow'].filter((k) => described[0][k] !== undefined).sort());
 
   // The reference Python client, end to end: signed sync, verified reply, command applied.
-  const python = spawnSync('python3', ['--version']).status === 0;
-  if (!python) return;
+  if (spawnSync('python3', ['--version']).status !== 0) return;
   const envFile = path.join(dataDir, 'node.env');
   fs.writeFileSync(envFile, `EG_URL=${ORIGIN}\nEG_NODE_ID=${id}\nEG_NODE_KEY=${key}\n`, { mode: 0o600 });
   await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 60 });
-  const run = spawnSync('python3', [path.join(root, 'hardware/eg_node.py'), '--env', envFile, '--demo', '--once'], { encoding: 'utf8', timeout: 20_000 });
+  const run = await python([path.join(root, 'hardware/eg_node.py'), '--env', envFile, '--demo', '--once']);
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /simulating \d+ channels/);
   assert.match(run.stdout, /valve_open -> 60/);
-  const bad = spawnSync('python3', [path.join(root, 'hardware/eg_node.py'), '--demo', '--once'], { encoding: 'utf8', timeout: 20_000, env: { ...process.env, EG_URL: ORIGIN, EG_NODE_ID: id, EG_NODE_KEY: 'not-the-key' } });
+  const bad = await python([path.join(root, 'hardware/eg_node.py'), '--demo', '--once'], { env: { ...process.env, EG_URL: ORIGIN, EG_NODE_ID: id, EG_NODE_KEY: 'not-the-key' } });
   assert.equal(bad.status, 1, 'a wrong key is refused');
 
   // Simulated hardware with one broken sensor and a jammed valve, against the real hub.
@@ -324,12 +334,12 @@ eg_node.apply_command = broken
 eg_node.fail_safe = lambda: print("safe")
 sys.exit(eg_node.main())
 `);
-  const faulty = (fault) => spawnSync('python3', [rig, path.join(root, 'hardware'), fault, '--env', envFile, '--once'], { encoding: 'utf8', timeout: 20_000 });
-  const sensor = faulty('sensor');
+  const faulty = (fault) => python([rig, path.join(root, 'hardware'), fault, '--env', envFile, '--once']);
+  const sensor = await faulty('sensor');
   assert.match(sensor.stderr, /sensor fault: water_temp: OSError: simulated fault/);
   assert.equal((await owner.call('GET', `/api/projects/${projectId}`)).data.project.values.tank_level.v, 33, 'the working sensor still arrives');
   await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 50 });
-  const valve = faulty('valve');
+  const valve = await faulty('valve');
   assert.match(valve.stderr, /command failed: OSError: simulated fault/);
   assert.deepEqual([sensor, valve].map((r) => [r.status, r.stdout.match(/^safe/gm).length]), [[1, 3], [1, 3]], 'safe on start, on the fault and on stop');
 });

@@ -5,6 +5,7 @@ import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { cfg } from './config.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
@@ -71,8 +72,11 @@ const statics = new Map();
     if (ent.isDirectory()) walk(full, `${prefix}${ent.name}/`);
     else if (ent.isFile() && TYPES[path.extname(ent.name)]) {
       const buf = fs.readFileSync(full);
+      // Compressed once here. Only these fixed public files are: replies that hold private data never are.
+      const gz = /\.(html|css|js|svg|json|webmanifest)$/.test(ent.name) ? zlib.gzipSync(buf, { level: 9 }) : null;
       statics.set(`${prefix}${ent.name}`, {
         buf,
+        gz: gz && gz.length < buf.length ? gz : null,
         type: TYPES[path.extname(ent.name)],
         etag: `"${crypto.createHash('sha256').update(buf).digest('base64url').slice(0, 22)}"`,
       });
@@ -85,12 +89,16 @@ function serveStatic(req, res, pathname) {
   const f = statics.get(SPA_PATHS.has(pathname) ? '/index.html' : pathname);
   if (!f) return plain(res, 404, 'Not found');
   if (req.method !== 'GET' && req.method !== 'HEAD') return plain(res, 405, 'Method not allowed');
-  if (req.headers['if-none-match'] === f.etag) {
-    res.writeHead(304, { ETag: f.etag, 'Cache-Control': 'no-cache' });
+  const gz = f.gz && /\bgzip\b(?!\s*;\s*q=0(\.0*)?\s*(,|$))/.test(String(req.headers['accept-encoding'] || ''));
+  const etag = gz ? `${f.etag.slice(0, -1)}-gz"` : f.etag;
+  const headers = { ETag: etag, 'Cache-Control': 'no-cache', ...(f.gz ? { Vary: 'Accept-Encoding' } : {}) };
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, headers);
     return res.end();
   }
-  res.writeHead(200, { 'Content-Type': f.type, 'Content-Length': f.buf.length, ETag: f.etag, 'Cache-Control': 'no-cache' });
-  res.end(req.method === 'HEAD' ? undefined : f.buf);
+  const body = gz ? f.gz : f.buf;
+  res.writeHead(200, { ...headers, 'Content-Type': f.type, 'Content-Length': body.length, ...(gz ? { 'Content-Encoding': 'gzip' } : {}) });
+  res.end(req.method === 'HEAD' ? undefined : body);
 }
 
 function plain(res, status, text) {
@@ -147,7 +155,7 @@ async function handle(req, res) {
         if (!cfg.allowedOrigins.has(req.headers.origin)) throw new HttpError(403, 'bad_origin');
         if (req.headers['x-eg-request'] !== 'fetch') throw new HttpError(403, 'csrf');
       }
-      loadSession(ctx);
+      loadSession(ctx, req.headers['x-eg-background'] === '1' || /\/stream$/.test(url.pathname));
       if (opts.auth === 'session' || opts.auth === 'sudo') {
         if (!ctx.session) throw new HttpError(401, 'unauthenticated');
         if (UNSAFE.has(req.method) && !S.safeEqual(req.headers['x-eg-csrf'] || '', ctx.session.csrf)) throw new HttpError(403, 'csrf');

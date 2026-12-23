@@ -43,7 +43,7 @@ export function historyPage({ base, home, channels }) {
       });
     }
     clear(plot).append(
-      h('dl.stats', stats.map(([k, v]) => h('div', h('dt', k), h('dd.num', v)))),
+      h('dl.history-stats', stats.map(([k, v]) => h('div', h('dt', k), h('dd.num', v)))),
       chart?.el ?? '',
       h('details.mt', h('summary', 'Show as a table'), h('div.table-wrap.history-table', h('table.table',
         h('thead', h('tr', [by === 'day' ? 'Day' : 'Hour starting', ...(onOff ? ['On'] : ['Average', 'Lowest', 'Highest'])].map((t) => h('th', { scope: 'col' }, t)))),
