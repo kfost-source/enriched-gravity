@@ -32,7 +32,7 @@ export const TIERS = [
 export const METERS = ['Complexity', 'Energy autonomy', 'Automation depth', 'Skills needed'];
 
 export const OPTIONS = {
-  environment: ['Where it lives', [['indoor', 'Indoors'], ['greenhouse', 'Greenhouse'], ['outdoor', 'Outdoors'], ['mixed', 'Indoor + outdoor']]],
+  environment: ['Where it lives', [['indoor', 'Indoors'], ['outdoor', 'Outdoors'], ['mixed', 'Indoor + outdoor'], ['greenhouse', 'Greenhouse']]],
   growMethod: ['Growing method', [['soil', 'Soil or pots'], ['nft', 'NFT channels'], ['dwc', 'Deep water culture'], ['ebb_flow', 'Ebb and flow'], ['drip', 'Drip'], ['aeroponic', 'Aeroponic'], ['kratky', 'Kratky (passive)'], ['wicking', 'Wicking bed'], ['aquaponic', 'Aquaponic']]],
   power: ['Power', [['grid', 'Grid'], ['hybrid', 'Grid + solar'], ['solar_battery', 'Solar + battery (off-grid)'], ['battery_only', 'Battery only']]],
   water: ['Water source', [['mains', 'Mains'], ['rainwater', 'Rainwater'], ['well', 'Well'], ['hauled', 'Hauled / tank']]],

@@ -14,7 +14,7 @@ test('unsafe or broken settings stop the start-up with a reason', (t) => {
   // Port 1 with a non-local host: if a check were missing, the hub still could not listen.
   const start = (env) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'server/index.js')], { env: cleanEnv({ EG_DATA_DIR: dir, EG_HOST: '192.0.2.1', EG_PORT: '1', ...env }), encoding: 'utf8', timeout: 20_000 });
   const cases = [
-    [{ EG_ORIGIN: 'http://farm.example.org' }, /plain HTTP/],
+    [{ EG_ORIGIN: 'http://hub.example.org' }, /plain HTTP/],
     [{ EG_ORIGIN: 'http://192.168.1.20:8787' }, /plain HTTP/],
     [{ EG_ORIGIN: 'http://localhost.example.org' }, /plain HTTP/],
     [{ EG_ORIGIN: 'not an address' }, /not a valid URL/],
@@ -41,7 +41,7 @@ test('the database holds no readable password, code, token or key', async (t) =>
   await hub.stop();
   const files = fs.readdirSync(hub.dataDir).filter((f) => f.startsWith('enriched-gravity.db'));
   const bytes = Buffer.concat(files.map((f) => fs.readFileSync(path.join(hub.dataDir, f))));
-  assert.ok(bytes.includes('grower') && bytes.includes(node.id), 'looking in the right place');
+  assert.ok(bytes.includes('operator') && bytes.includes(node.id), 'looking in the right place');
   const master = fs.readFileSync(path.join(hub.dataDir, 'master.key'), 'utf8').trim();
   for (const secret of [PASSWORD, hub.secret, token, node.key, owner.jar.eg_s, owner.jar.eg_d, master, ...hub.recovery, ...hub.recovery.map((c) => c.replaceAll('-', ''))]) {
     assert.equal(bytes.includes(secret), false);
@@ -70,16 +70,16 @@ test('projects, connections and controllers survive a restart; another master ke
 });
 
 test('on a public address: secure cookies, HSTS, and only that address', async (t) => {
-  const { hub, owner } = await Hub.claimed(t, { EG_ORIGIN: 'https://farm.example.org', EG_TRUST_PROXY: '1' });
+  const { hub, owner } = await Hub.claimed(t, { EG_ORIGIN: 'https://hub.example.org', EG_TRUST_PROXY: '1' });
   assert.deepEqual(Object.keys(owner.jar).sort(), ['__Host-eg_d', '__Host-eg_s']);
   const login = await owner.signIn(await hub.code());
   for (const c of login.headers['set-cookie']) assert.match(c, /; Path=\/; HttpOnly; SameSite=Strict; .*Secure$/);
   assert.match(login.headers['strict-transport-security'], /max-age=\d{8}/);
-  for (const Host of ['localhost', `127.0.0.1:${hub.port}`, 'farm.example.org.evil.example', '']) {
+  for (const Host of ['localhost', `127.0.0.1:${hub.port}`, 'hub.example.org.evil.example', '']) {
     assert.equal((await hub.request('GET', '/', { headers: { Host } })).status, 421, Host);
   }
   // Behind a proxy, limits count the visitor's address: the last one, which the proxy itself added.
-  const guess = (ip) => new Browser(hub).call('POST', '/api/auth/login', { username: 'grower', password: 'x', code: '000000' }, { 'X-Forwarded-For': ip });
+  const guess = (ip) => new Browser(hub).call('POST', '/api/auth/login', { username: 'operator', password: 'x', code: '000000' }, { 'X-Forwarded-For': ip });
   for (let i = 0; i < 10; i++) assert.equal((await guess(`10.0.0.${i}, 203.0.113.5`)).status, 401);
   assert.equal((await guess('10.0.0.99, 203.0.113.5')).status, 429);
   assert.equal((await guess('203.0.113.6')).status, 401);
@@ -87,7 +87,7 @@ test('on a public address: secure cookies, HSTS, and only that address', async (
 
 test('without a proxy setting, a visitor cannot pretend to have another address', async (t) => {
   const { hub } = await Hub.claimed(t);
-  const guess = (i) => new Browser(hub).call('POST', '/api/auth/login', { username: 'grower', password: 'x', code: '000000' }, { 'X-Forwarded-For': `203.0.113.${i}` });
+  const guess = (i) => new Browser(hub).call('POST', '/api/auth/login', { username: 'operator', password: 'x', code: '000000' }, { 'X-Forwarded-For': `203.0.113.${i}` });
   for (let i = 0; i < 10; i++) assert.equal((await guess(i)).status, 401);
   assert.equal((await guess(99)).status, 429);
 });
