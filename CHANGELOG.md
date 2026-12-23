@@ -21,6 +21,7 @@ Tested with simulated hardware only.
 - **Limits for each output:** longest run and break, most per day, and conditions such as no pump while the tank is
   low. `eg_node.py` and the client for small boards also keep them without the hub.
 - **Emergency stop** on every project page, always in sight. Releasing it needs a code from your authenticator app.
+- **A hub on a computer that sleeps** counts the time asleep: a press from before it is refused, and run times and breaks go on.
 - **An "Off" button** next to every slider. It sends exactly the safe value of that output, which the steps of a slider can miss.
 - **Outputs keep their names:** while AI control is on, or the project uses live hardware, an AI connection cannot change the name, unit, step or number of
   decimals of an output either.
@@ -52,6 +53,8 @@ Tested with simulated hardware only.
 
 ### Safer
 
+- Controllers stay connected when the hub's clock is corrected.
+- Restarting the hub no longer forgets the last few seconds of running time, also after a crash or a power cut.
 - The controller client now also runs your safe-state step when a sensor or a command fails, and at start and
   stop. After a power cut it cannot, so the wiring has to be safe by itself.
 - An "off" is sent again until the controller confirms it, for up to 5 minutes, and an agent cannot replace it.

@@ -193,6 +193,29 @@ try {
       assert.deepEqual(seen, [['Off', 'Valve: Off', '0', ...rest], ['Off', 'Valve: Off', '0', ...rest], ['Set to 10 %', 'Valve: Set to 10 %', '10', ...rest],
         ['Set to 40 %', 'Valve: Set to 40 %', '40', ...rest], ['Set to 0.123 %', 'Valve: Set to 0.123 %', '0.123', ...rest]]);
     });
+    await check('while the hub does not know the safe values, nothing claims that an output is off', async () => {
+      const seen = await page.eval(`import('/js/widgets.js').then(async ({ createWidget }) => {
+        const seen = [];
+        for (const type of ['number', 'boolean']) {
+          let unknown = true; const sent = [];
+          const w = createWidget({ key: 'x', label: 'Air pump', kind: 'actuator', type, unit: type === 'number' ? '%' : '', min: 0, max: type === 'number' ? 100 : 1, step: 1 }, { losses: () => 0, off: () => 0, safeUnknown: () => unknown, press: () => ({ source: 'live hardware', pressed: 1 }), command: async (key, value) => { sent.push(value); return { status: 'acked' }; } });
+          document.body.append(w.el);
+          const b = w.el.querySelector('[data-off]') ?? w.el.querySelector('.switch'), state = w.el.querySelector('.state');
+          w.update(1, Date.now());
+          const label = b.textContent;
+          b.click();
+          await new Promise((r) => setTimeout(r, 20));
+          const said = state.textContent;
+          unknown = false;
+          w.tick(Date.now());
+          seen.push([label, said, b.textContent, sent.join()]);
+          w.el.remove();
+        }
+        return seen;
+      })`);
+      const said = 'Each controller used its own safe value, which may not be off.';
+      assert.deepEqual(seen, [['Set to safe value', said, 'Off', '0'], ['', said, '', '0']]);
+    });
     await page.close();
   }
   async function formChecks() {

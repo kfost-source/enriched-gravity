@@ -9,6 +9,9 @@ const STALE_MS = 20_000;
 /** The value that switches an output off, unless the owner set another safe value: the one closest to 0, as in server/limits.js. The hub accepts it always, however late and for either source. */
 export const safeValue = (ch) => (ch.type === 'boolean' ? 0 : Math.min(ch.max, Math.max(ch.min, 0)));
 
+/** What an "off" did while the hub cannot read which value is safe. */
+export const OWN_SAFE = 'Each controller used its own safe value, which may not be off.';
+
 function gauge(ch) {
   // 240° arc, r = 40, centred at (50, 50).
   const R = 40, START = 150, SWEEP = 240;
@@ -37,7 +40,8 @@ function limitText(ch) {
  * @param to       { press, command, losses, off }: press() is taken at the moment of the click, and
  *                 command(key, value, press) => Promise<{status, elsewhere}> sends it (actuators only);
  *                 losses() is how often the connection was lost, so that a press never waits across that;
- *                 off() is the safe value the owner set
+ *                 off() is the safe value the owner set; safeUnknown() tells that the hub cannot read it,
+ *                 and every controller uses its own
  * @param onOpen   opens the full chart (number sensors only)
  * @param saved    the value is a saved copy, so it is old however recent it looks
  */
@@ -94,7 +98,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
       try {
         const r = await to.command(ch.key, value, press);
         if (turn !== newest) return;
-        state.textContent = r.elsewhere ? `This went to the ${r.elsewhere}, because the project was switched. Check the current values.` : r.status === 'acked' ? 'Applied' : 'Sent, waiting for the controller…';
+        state.textContent = r.elsewhere ? `This went to the ${r.elsewhere}, because the project was switched. Check the current values.` : r.status === 'acked' ? (value === offNow() && to.safeUnknown?.() ? OWN_SAFE : 'Applied') : 'Sent, waiting for the controller…';
       } catch (e) {
         if (turn !== newest) return;
         // Without an answer nobody can tell, so do not claim either.
@@ -127,11 +131,11 @@ export function createWidget(ch, to, onOpen, saved = false) {
   }
   /** Say what the button does. The owner can set another safe value while the page is open. */
   function nameOff() {
-    const v = offNow(), text = v === 0 ? 'Off' : `Set to ${v}${ch.unit ? ` ${ch.unit}` : ''}`;
+    const v = offNow(), unknown = !!to.safeUnknown?.(), text = unknown ? 'Set to safe value' : v === 0 ? 'Off' : `Set to ${v}${ch.unit ? ` ${ch.unit}` : ''}`;
     if (off.textContent === text) return;
     off.textContent = text;
     off.setAttribute('aria-label', `${ch.label}: ${text}`);
-    off.setAttribute('data-tip', v === 0 ? 'Switches this output off now.' : 'Sets this output to its safe value now, the same as an emergency stop does.');
+    off.setAttribute('data-tip', unknown ? 'The hub cannot read its settings, so each controller uses its own safe value. That may not be off.' : v === 0 ? 'Switches this output off now.' : 'Sets this output to its safe value now, the same as an emergency stop does.');
   }
   /** A command that never took effect must not leave the control looking as if it had. */
   function putBack() {
