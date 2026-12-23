@@ -88,6 +88,9 @@ export async function onlineView(main) {
     h('p', h('b', 'Put your machines into a safe state first.'), ' From now on the hub only answers at the new address. Controllers cannot reach it until they are given that address, and switch to their safe state.'),
     h('p', 'Stop the hub, then start it again with its new address. On Mac and Linux:'), copyRow(`EG_ORIGIN=https://${host} EG_TRUST_PROXY=1 npm start`),
     h('p', 'On Windows, in PowerShell:'), copyRow(`$env:EG_ORIGIN='https://${host}'; $env:EG_TRUST_PROXY='1'; npm start`),
+    h('p', h('b', 'If the hub runs as a service'), ', put these two lines into its settings file instead, with administrator rights. On Linux that is ', h('code', '/etc/enriched-gravity/hub.env'), ', on Windows ', h('code', 'C:\\ProgramData\\Enriched Gravity\\hub.env'), '.'),
+    copyRow(`EG_ORIGIN=https://${host}`), copyRow('EG_TRUST_PROXY=1'),
+    h('p', 'Then run this in the folder you installed it from, also with administrator rights:'), copyRow('npm run service -- restart'),
     h('p.muted', 'Afterwards, give each controller the new address (a small MicroPython board also needs the certificate file its guide describes), and connect AI apps again. Controllers at home then depend on your router leading back to its own public address. Some do not, so test this before you rely on it.'));
   const signIn = h('span', h('b', 'Have a recovery code ready.'), ' At the new address your browser counts as a new device, and the old address no longer works to approve it. Sign in with your password and a recovery code instead of the authenticator code. If you have none left, make new ones under ', h('a.in-text', { href: '#/security' }, 'Security'), ' first.');
   const ways = {
@@ -131,7 +134,7 @@ export async function onlineView(main) {
   const how = h('section.card.mt', h('span.eyebrow', 'How'), h('h2', { style: { margin: '6px 0 14px' } }, 'Two ways'),
     segmented([['caddy', 'Your own router and name'], ['funnel', 'Without touching the router']], way, (v) => { way = v; drawWay(); }),
     h('div.mt', field('The address you will use', name, 'Only used to fill in the commands below. It is not sent anywhere.')), steps,
-    h('p.hint.mt', 'To go offline again, stop Caddy or Funnel, close the ports in the router, and start the hub in a new terminal window with only npm start. The old window still remembers the public address.'));
+    h('p.hint.mt', 'To go offline again, stop Caddy or Funnel, close the ports in the router, and start the hub in a new terminal window with only npm start. The old window still remembers the public address. If the hub runs as a service, take the two lines out of its settings file and restart it instead.'));
 
   /* ----- the check ----- */
   const result = h('div.col.gap-lg.mt', { 'aria-live': 'polite' });

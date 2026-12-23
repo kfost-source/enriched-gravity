@@ -93,6 +93,8 @@ this only over trusted HTTPS or on the hub's own computer.
   sign-in, when someone else signs in, and when the sign-in would have expired from lack of use.
   "Remove saved readings" on the offline screen erases them at once (they are kept again after the
   hub is back), and a switch on the Security page stops them from being kept.
+- **Names of pages.** Every page names its browser window, with the name of the open project. The browser keeps
+  these names in its own history, also after sign-out. On a shared computer, delete the history or use a private window.
 - **What this does not protect against.** The copy is not encrypted, so anyone who can use that
   browser profile can read it. Expiry is checked when the app is opened. Revoking a lost device
   cannot erase a copy on it while it is out of reach of the hub.

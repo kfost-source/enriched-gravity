@@ -153,7 +153,11 @@ export async function accessChecks({ fx, hub, screens, check, axe }) {
           page = null;
           await old.close();
         }
-        if (!page) page = await start(options, screen);
+        if (!page) {
+          page = await start(options, screen);
+          // A browser of its own can stop drawing in a window that is not in front.
+          if (options.browser) await options.browser.send('browsingContext.activate', { context: page.context });
+        }
         else {
           await page.eval(`location.hash = ${JSON.stringify(screen[1])}`);
           await ready(page, screen);
