@@ -173,7 +173,7 @@ function targetsOf(project, doc) {
  */
 function settledAt(a, c, v) {
   const x = a.acked[c.key];
-  if (!x?.safe || a.stop || c.type === 'boolean') return false;
+  if (!x?.safe || a.stop || c.type === 'boolean' || x.value !== safeOf(a.doc, c)) return false; // or the safe value was changed since
   const off = Math.abs(v - x.value), range = c.max - c.min;
   return off <= range / 20 && off <= Math.abs((x.settled ?? x.value) - x.value) + range / 100;
 }

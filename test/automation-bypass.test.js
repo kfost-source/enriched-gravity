@@ -919,3 +919,19 @@ test('an output that was off and is moved a little at the device is not taken fo
     }
   }
 });
+
+test('an output that confirmed the old safe value is still told the new one in Simulation', async (t) => {
+  const { owner, base, put, command, controller } = await setUp(t, { sim: false });
+  const { hw, sync } = await controller({ valve_open: 50 });
+  await command('valve_open', 0);
+  for (let i = 0; i < 4; i++) {
+    await sync();
+    await wait(800);
+  }
+  await owner.stepUp();
+  assert.equal((await put({ limits: { valve_open: { safe: 100 } } })).status, 200);
+  await sync();
+  await owner.call('PATCH', base, { sim: true });
+  for (let i = 0; i < 4 && hw.valve_open !== 100; i++) await sync();
+  assert.equal(hw.valve_open, 100);
+});
