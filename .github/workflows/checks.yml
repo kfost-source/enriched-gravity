@@ -60,6 +60,33 @@ jobs:
         if: runner.os == 'Linux'
         run: grep -E '^(#|ℹ) skipped 0$' "$RUNNER_TEMP/results.txt"
 
+  mcp-clients:
+    name: AI connection with independent clients
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: test/mcp-client
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      # Only for this check: the app itself has no dependencies. Versions and checksums are in package-lock.json.
+      - name: Get the official MCP client libraries (MIT and Apache licences)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Connect them to a hub
+        run: node --test connect.js | tee "$RUNNER_TEMP/results.txt"
+      - name: Put the results on the results page
+        if: always()
+        run: |
+          show() { head -c 4000 | sed 's/%/%25/g' | awk -v kind="$1" 'NR == 1 { printf "::%s::", kind } { printf "%s%%0A", $0 } END { if (NR) print "" }'; }
+          grep -E '^(✔|✖|ℹ (version|protocol|[A-Za-z]*Error))' "$RUNNER_TEMP/results.txt" | show notice
+          sed -n '/failing tests:/,$p' "$RUNNER_TEMP/results.txt" | grep -vE '^ +at .*(node:internal|node_modules)' | show error
+
   private-data:
     name: No private data or secrets
     runs-on: ubuntu-latest
