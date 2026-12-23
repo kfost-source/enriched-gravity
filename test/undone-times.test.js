@@ -92,6 +92,12 @@ test('the larger running times hold, for each output and day', (t) => {
   assert.deepEqual([moved.outs.pump.run, moved.parked.pump.run], [40, 30]);
   const crashed = undo(t, { closed: true, sim: true, outs: {} }, { sim: false, outs: { pump: out({ run: 60_000, daily: 70_000, running: true, off: 0, sent: 1 }) } }).parked.pump;
   assert.deepEqual([crashed.run, crashed.daily, crashed.running, crashed.sent], [70_000, 80_000, false, null]);
+  // The date went back during the trial: the time still belongs to the day before that.
+  const wrong = undo(t, { closed: true, outs: { pump: out({ run: 1, daily: 5000 }) } }, { closed: true, outs: { pump: out({ run: 1, daily: 9000, date: '2024-01-01', back: out().date }) } }).outs.pump;
+  assert.deepEqual([wrong.daily, wrong.date, wrong.back], [9000, out().date, undefined]);
+  // An honest new day during the trial, although the date had been far ahead before.
+  const ahead = undo(t, { closed: true, outs: { pump: out({ run: 1, daily: 5000, back: '2028-01-01' }) } }, { closed: true, outs: { pump: out({ run: 1, daily: 3000, date: '2026-05-05' }) } }).outs.pump;
+  assert.deepEqual([ahead.daily, ahead.date, ahead.back], [3000, '2026-05-05', undefined]);
   // Whatever stands there, the update can be undone.
   for (const odd of [5, null, 'x', [], {}, { run: null, date: 5 }]) for (const swap of [false, true]) {
     const a = { closed: true, outs: { pump: odd } }, b = { closed: true, outs: { pump: out({ run: 5, daily: 6 }) } };
