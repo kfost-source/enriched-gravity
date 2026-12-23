@@ -291,6 +291,25 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - **AI connections** have no tool for it.
 - **The app cannot stop the machine.** Its page says so. While the emergency stop of the project is on, no request is passed on.
 
+## Dosing
+
+Small pumps that keep the pH and EC of a tank in range, in Simulation only. [docs/dosing.md](docs/dosing.md) has the rules.
+
+| Route (under `/api/projects/:id`) | Needs |
+|---|---|
+| `GET dosing`, `POST dosing/preview`, `POST dosing/off` | signed-in owner |
+| `PUT dosing`, `POST dosing/on`, `POST dosing/continue`, `POST dosing/calibrations` | signed-in owner and an authenticator code |
+
+- **It has no way of its own to an output.** It only wishes for a pump to run, and that wish is treated like one of a schedule: the emergency
+  stop, limits, conditions and the owner's hand come first.
+- **Refused without limits.** Every pump needs a longest run, a longest time per day and conditions on the mixer and the level. If one of
+  them, a channel or the plan no longer fits, dosing switches itself off. No output has both a dosing plan and a schedule or rule.
+- **It can only be switched on** after a preview of exactly this plan and these limits. It is off after a restored backup, a press of the emergency stop or a
+  change to live hardware, and what was given in the last 24 hours still counts.
+- **The state is saved before a pump is told to run.** If that fails, there is no dose. When nobody knows how much was given, the most it could be is counted.
+- **AI connections** can read the plan, the state and the log with `get_dosing`. They cannot change the plan, switch it on, continue after a stop, or command
+  a pump of the plan, also not where the owner allows AI control.
+
 ## Automation
 
 Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md) has the exact meaning of each.

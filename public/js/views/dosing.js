@@ -153,7 +153,7 @@ export async function dosingTab(body, getProject, values) {
       const late = !c || due <= hubNow();
       return h('li.auto-out', h('div.grow', h('b', `${name} probe`), h('div.small', { class: late ? 'warn-text' : 'muted' }, !c ? 'Not calibrated yet' : late ? `Due since ${dateTime(due)}` : `Next calibration by ${dateTime(due)}`),
         c ? h('div.small.faint', `Last: ${dateTime(c.ts)}, ${c.note}${c.before === null || c.after === null ? '' : `, it read ${c.before} before and ${c.after} after`}`) : null),
-      h('button.btn.sm', { type: 'button', 'aria-label': `${name} probe: write down a calibration`, on: { click: () => calibrationDialog({ probe: k, save: async (data) => { take(await api.post(`${base}/dosing/calibrations`, data)); toast('Saved', 'ok'); } }) } }, 'Calibrated'));
+      h('button.btn.sm', { type: 'button', 'aria-label': `${name} probe: write down a calibration`, on: { click: () => calibrationDialog({ probe: k, save: async (data) => { take(await api.post(`${base}/dosing/calibrations`, data)); toast('Saved', 'ok'); } }) } }, 'Enter calibration'));
     }))));
   }
   function line(e) {

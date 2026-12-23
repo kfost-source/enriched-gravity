@@ -1,20 +1,20 @@
-# pH and nutrient dosing: the design
+# pH and nutrient dosing
 
-**Status: a design with a tested decision and a simulated tank. It is not connected to the app yet, and it has never moved
-a real pump or met a real probe.** If the code and this document disagree, one of them has a bug.
+**Status: it runs in the app, in Simulation only, with a simulated tank. It has never moved a real pump or met a real probe.** The Dosing
+page appears in a project once it has a dosing plan; the first one is made from a link on the Automation page. If the code and this document disagree, one of them has a bug.
 
 Acid, base and concentrates can hurt people and kill a crop within minutes. So the rule behind everything here is: a
 tank that is a little off can wait. When anything is unclear, no dose is given.
 
-There are two ways to dose, and they do not share a pump:
+There are two ways to dose, and they do not share a pump. This document is about the first, and [machine.md](machine.md) about the second:
 
 | | A. A tank with small dosing pumps | B. The [Nutrient Dosing Machine](https://github.com/kfost-source/nutrient-dosing-machine) |
 |---|---|---|
 | Who decides on a dose | the app: `server/dosing.js` | the machine |
 | Who stops a dose that goes wrong | the app's limits, later also the controller, then a small bottle | the machine's own controller, safety board and emergency stop |
-| What the app does | everything below under A | shows status, and passes on two kinds of request |
+| What the app does | everything below | shows status, and passes on two kinds of request |
 
-# A. A tank with small dosing pumps
+# A tank with small dosing pumps
 
 ## What it needs
 
@@ -154,8 +154,8 @@ Each probe has a record: when, which solutions, what the probe read before and a
 ## The dose log
 
 One line for each dose: when, which pump, wanted and counted millilitres, readings before, readings after mixing, and
-how it ended. Doses by hand and doses that were cut short are in it too. Stops and "continue" are lines of their own. The log also shows in the batch's
-grow log as feeding, so that there is one history of the plants.
+how it ended. Doses by hand and doses that were cut short are in it too. Stops and "continue" are lines of their own. Simulated doses are
+not copied into the log of the batch, which is about what really happened.
 
 ## The decision
 
