@@ -140,7 +140,8 @@ Strict-Transport-Security: max-age=63072000; includeSubDomains      (over HTTPS)
 - Requests are limited per sign-in or trusted browser for the owner, and per address for everybody
   else, with agents counted apart. So neither an agent nor a stranger can use up the allowance you need
   to switch something off, even from the same address. Only a browser that is not trusted yet shares it.
-  Controllers are limited one by one, after their signature is checked. The health check is not limited.
+  Accepted requests from controllers are limited one by one. App files, the health check and refused
+  controller requests are not limited: they cost little.
 - Further rate limits apply per address and per action (sign-in, step-up, approval codes, tokens,
   agent calls, commands, node sync).
 
