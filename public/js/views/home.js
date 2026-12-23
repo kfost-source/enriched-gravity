@@ -46,11 +46,11 @@ export async function homeView(main, projects) {
         h('div', h('h3', projects.length ? 'New project' : 'Create your first project'), h('p.small.mt', { style: { 'margin-top': '4px' } }, 'From one valve on a tank to an off-grid tiny house.')))),
     h('section.card.mt-lg',
       h('div.row.between.wrap.top',
-        h('div.grow', h('span.eyebrow', 'AI connection'), h('h2', { style: { 'margin-top': '6px' } }, 'Use this hub as a connector for Claude'),
+        h('div.grow', h('span.eyebrow', 'AI connection'), h('h2', { style: { 'margin-top': '6px' } }, 'Work with Claude or ChatGPT'),
           h('p.muted.mt', { style: { 'margin-top': '6px', 'max-width': '62em' } },
             conn.tokens.length
-              ? `${conn.tokens.length} connection${conn.tokens.length === 1 ? '' : 's'} can reach your projects. Claude reads your brief, models the digital twin and writes the build guide. Everything it sends is validated data, never code.`
-              : 'Connect Claude (or Claude Duet) to brainstorm, model your system as a live digital twin and get a step-by-step hardware guide. You choose exactly what it may read, design or control.')),
-        h('a.btn', { href: '#/ai' }, icon('spark', 16), conn.tokens.length ? 'Manage connections' : 'Connect Claude'))));
+              ? `${conn.tokens.length} connection${conn.tokens.length === 1 ? '' : 's'} can reach your projects. Your AI reads the brief, models the digital twin and writes the build guide. Everything it sends is validated data, never code.`
+              : 'Connect the AI you already use to brainstorm, model your system as a live digital twin and get a step-by-step hardware guide. You choose exactly what it may read, design or control.')),
+        h('a.btn', { href: '#/ai' }, icon('spark', 16), conn.tokens.length ? 'Manage connections' : 'Connect your AI'))));
   return {};
 }

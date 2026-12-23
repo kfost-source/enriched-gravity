@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Starter concepts. A new project is never empty: it opens with a working,
-// simulated twin at roughly the chosen scale, which Claude then tailors.
+// simulated twin at roughly the chosen scale, which an AI agent then tailors.
 
 export const TIERS = [
   null,
@@ -24,7 +24,7 @@ const micro = {
     version: 1,
     title: 'Gravity-fed tank with a metering valve',
     view: '3d',
-    notes: 'Starter concept. Ask Claude to tailor it to your space and parts.',
+    notes: 'Starter concept. Ask your AI to tailor it to your space and parts.',
     ground: { size: 3, grid: true },
     objects: [
       O('stand', 'frame', 'Stand', [0, 0, 0], [0.5, 0.6, 0.5], { info: 'Raises the tank so gravity does the pumping: no energy used to move water.' }),
@@ -69,7 +69,7 @@ const rack = {
     version: 1,
     title: 'Two-tier recirculating grow rack',
     view: '3d',
-    notes: 'Starter concept. Ask Claude to tailor it to your space and parts.',
+    notes: 'Starter concept. Ask your AI to tailor it to your space and parts.',
     ground: { size: 4, grid: true },
     objects: [
       O('rack', 'frame', 'Rack', [0, 0, 0], [1.2, 1.9, 0.5], { info: 'Standard wire or slotted-angle shelving: cheap, strong, repairable.' }),
@@ -126,7 +126,7 @@ const house = {
     version: 1,
     title: 'Off-grid tiny house with integrated hydroponics',
     view: '3d',
-    notes: 'Starter concept. Ask Claude to tailor it to your site, climate and loads.',
+    notes: 'Starter concept. Ask your AI to tailor it to your site, climate and loads.',
     ground: { size: 12, grid: true },
     objects: [
       O('shell', 'frame', 'Tiny house', [0, 0, 0], [6, 2.6, 2.4], { opacity: 0.07, info: 'Insulated shell, 6 × 2.4 m.' }),
@@ -188,14 +188,14 @@ function guide(t, tierName) {
   };
   return {
     title: `Starter build guide — ${tierName}`,
-    summary: 'A generic path from idea to live dashboard. Connect Claude (AI connection page) and ask it to rewrite this guide for your exact parts, space and skill level.',
+    summary: 'A generic path from idea to live dashboard. Connect your AI (AI connection page) and ask it to rewrite this guide for your exact parts, space and skill level.',
     steps: [
-      { id: 'plan', kind: 'plan', title: 'Explore the simulated twin', body: '1. Open the Twin tab and orbit around the model.\n2. Open the Dashboard tab: the simulation is running, so try the controls and watch the twin react.\n3. Note what you would change. That list is your brief for Claude.' },
+      { id: 'plan', kind: 'plan', title: 'Explore the simulated twin', body: '1. Open the Twin tab and orbit around the model.\n2. Open the Dashboard tab: the simulation is running, so try the controls and watch the twin react.\n3. Note what you would change. That list is your brief for the AI.' },
       { id: 'safety', kind: 'safety', title: 'Plan for safety', body: '1. Keep all electronics above and away from water; add drip loops to every cable.\n2. Use low-voltage DC (12/24 V) wherever you can, with a fuse on every supply.\n3. Choose actuators that fail safe: valves that close and pumps that stop when power or signal is lost.\n4. Keep a manual override (switch or hand valve) for everything automated.', warning: 'Mains-voltage wiring must be done or checked by a qualified electrician.' },
       partsStep,
       { id: 'build', kind: 'build', title: 'Assemble and leak-test', body: '1. Assemble the structure and plumbing dry.\n2. Fill with plain water and run everything by hand for an hour.\n3. Fix every drip before any electronics go near it.' },
       { id: 'wiring', kind: 'wiring', title: 'Wire sensors and actuators', body: '1. Mount the controller in a splash-proof, ventilated box.\n2. Wire each sensor and actuator, labelling both ends of every cable.\n3. Test each output on the bench before connecting the real load.' },
-      { id: 'connect', kind: 'connect', title: 'Connect the controller to this hub', body: '1. Open the Hardware tab and create a node. The key is shown once: put it straight onto the controller.\n2. Copy hardware/eg_node.py to the controller (or ask Claude to port it to your board).\n3. Fill in read_sensors() and apply_command() for your wiring.\n4. Switch the project from Simulation to Live hardware. The node only makes outbound HTTPS requests, so no ports are opened on your network.' },
+      { id: 'connect', kind: 'connect', title: 'Connect the controller to this hub', body: '1. Open the Hardware tab and create a node. The key is shown once: put it straight onto the controller.\n2. Copy hardware/eg_node.py to the controller (or ask your AI to port it to your board).\n3. Fill in read_sensors() and apply_command() for your wiring.\n4. Switch the project from Simulation to Live hardware. The node only makes outbound HTTPS requests, so no ports are opened on your network.' },
       { id: 'test', kind: 'test', title: 'Verify against the dashboard', body: '1. Check each reading on the dashboard against a hand measurement.\n2. Send each command and confirm the real device responds, then confirm it stops when the controller loses power.\n3. Watch a full day of data before you trust any automation.' },
     ],
   };

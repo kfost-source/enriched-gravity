@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// One project: digital twin, live dashboard, build guide, hardware, Claude, settings.
+// One project: digital twin, live dashboard, build guide, hardware, AI, settings.
 import { h, clear, icon, field, toast, modal, confirmDialog, copyText, segmented, toggle, ago, fmtValue, money } from '../dom.js';
 import { api, session } from '../api.js';
 import { Twin3D } from '../twin3d.js';
@@ -12,7 +12,7 @@ const TABS = [
   ['dashboard', 'gauge', 'Dashboard'],
   ['guide', 'list', 'Build guide'],
   ['hardware', 'chip', 'Hardware'],
-  ['claude', 'spark', 'Claude'],
+  ['ai', 'spark', 'AI'],
   ['settings', 'cog', 'Settings'],
 ];
 const KIND_LABEL = { plan: 'Plan', safety: 'Safety', parts: 'Parts', build: 'Build', wiring: 'Wiring', firmware: 'Firmware', connect: 'Connect', test: 'Test' };
@@ -160,7 +160,7 @@ export async function projectView(main, id, tab) {
     const widgets = new Map();
     const groups = new Map();
     for (const c of project.channelDefs) (groups.get(c.group) || groups.set(c.group, []).get(c.group)).push(c);
-    if (!project.channelDefs.length) body.append(h('div.card', h('p.muted', 'No channels yet. Ask Claude to define them, or import a design on the Claude tab.')));
+    if (!project.channelDefs.length) body.append(h('div.card', h('p.muted', 'No channels yet. Ask your AI to define them, or import a design on the AI tab.')));
     if (!project.sim && !project.nodesOnline) {
       body.append(h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project is set to live hardware but no node is online. ', h('a', { href: `#/p/${id}/hardware` }, 'Connect a node or switch to simulation →'))));
     }
@@ -238,7 +238,7 @@ export async function projectView(main, id, tab) {
             total ? h('tr', h('td', h('b', 'Estimated total')), h('td'), h('td.num', h('b', money(total, project.settings.currency)))) : null))) : null));
       body.append(row);
     });
-    if (!g.steps.length) body.append(h('div.card.mt', h('p.muted', 'No steps yet. Ask Claude to write the build guide for this project.')));
+    if (!g.steps.length) body.append(h('div.card.mt', h('p.muted', 'No steps yet. Ask your AI to write the build guide for this project.')));
     refresh();
     return { onDesign: drawTab };
   }
@@ -310,29 +310,29 @@ export async function projectView(main, id, tab) {
     return { onDesign: drawTab, onNodes: drawTab };
   }
 
-  /* ================= Claude ================= */
-  function claudeTab() {
+  /* ================= AI ================= */
+  function aiTab() {
     const brief = h('textarea.input.mono', { rows: 18, spellcheck: 'false', maxlength: 12000, value: project.brief });
-    const prompt = `Use the Enriched Gravity connector. Open my project "${project.name}" (id ${project.id}), read the design guide and my brief, then ask me your questions before you design anything.`;
+    const prompt = `Use Enriched Gravity. Open my project "${project.name}" (id ${project.id}), read the design guide and my brief, then ask me your questions before you design anything.`;
     const importBox = h('textarea.input.mono', { rows: 10, spellcheck: 'false', placeholder: '{ "channels": [...], "scene": {...}, "guide": {...} }' });
     const importErr = h('p.error', { role: 'alert' });
     const exportJson = () => JSON.stringify({ channels: project.channelDefs, scene: project.scene, guide: project.guide }, null, 2);
     body.append(h('div.split',
-      h('section.card', h('div.row.between.wrap', h('div', h('span.eyebrow', 'Brief'), h('h2', { style: { 'margin-top': '6px' } }, 'What Claude reads first')),
+      h('section.card', h('div.row.between.wrap', h('div', h('span.eyebrow', 'Brief'), h('h2', { style: { 'margin-top': '6px' } }, 'What your AI reads first')),
         h('div.row', h('button.btn.sm', { type: 'button', on: { click: () => copyText(brief.value, 'Brief copied') } }, icon('copy', 14), 'Copy'),
           h('button.btn.sm.primary', { type: 'button', on: { click: async () => { try { await api.patch(`/api/projects/${id}`, { brief: brief.value }); toast('Brief saved', 'ok'); } catch (e) { toast(e.message, 'bad'); } } } }, 'Save'))),
         h('div.mt', brief)),
       h('div.col.gap-lg',
-        h('section.card', h('span.eyebrow', 'With the connector'), h('h2', { style: { margin: '6px 0 10px' } }, 'Design it with Claude'),
+        h('section.card', h('span.eyebrow', 'With a connection'), h('h2', { style: { margin: '6px 0 10px' } }, 'Design it with Claude or ChatGPT'),
           h('ol.muted', { style: { margin: 0, 'padding-left': '18px' } },
-            h('li', h('a', { href: '#/ai' }, 'Connect Claude'), ' to this hub (once).'),
+            h('li', h('a', { href: '#/ai' }, 'Connect Claude or ChatGPT'), ' to this hub (once).'),
             h('li', 'Start a conversation with the prompt below.'),
-            h('li', 'Watch the Twin tab: the model, dashboard and build guide update here as Claude works.')),
+            h('li', 'Watch the Twin tab: the model, dashboard and build guide update here as it works.')),
           h('pre.codeblock.mt', prompt),
           h('button.btn.sm.mt', { type: 'button', on: { click: () => copyText(prompt, 'Prompt copied') } }, icon('copy', 14), 'Copy prompt'),
-          h('p.hint.mt', 'Claude can only send validated design data (shapes, channels, steps). It cannot run code here, and it cannot control hardware unless you allow that in Settings.')),
-        h('section.card', h('span.eyebrow', 'Without the connector'), h('h2', { style: { margin: '6px 0 10px' } }, 'Import or export a design'),
-          h('p.muted', 'Paste JSON that Claude wrote in a normal chat. It passes the same checks as the connector before anything changes.'),
+          h('p.hint.mt', 'A connected AI can only send validated design data (shapes, channels, steps). It cannot run code here, and it cannot control hardware unless you allow that in Settings.')),
+        h('section.card', h('span.eyebrow', 'Without a connection'), h('h2', { style: { margin: '6px 0 10px' } }, 'Import or export a design'),
+          h('p.muted', 'Paste JSON that an AI wrote in a normal chat. It passes the same checks as a connected AI before anything changes.'),
           h('div.mt', importBox), importErr,
           h('div.row.wrap', h('button.btn.primary', { type: 'button', on: { click: async () => {
             importErr.textContent = '';
@@ -402,7 +402,7 @@ export async function projectView(main, id, tab) {
     return {};
   }
 
-  const VIEWS = { twin: twinTab, dashboard: dashboardTab, guide: guideTab, hardware: hardwareTab, claude: claudeTab, settings: settingsTab };
+  const VIEWS = { twin: twinTab, dashboard: dashboardTab, guide: guideTab, hardware: hardwareTab, ai: aiTab, settings: settingsTab };
   drawHead();
   drawTab();
 

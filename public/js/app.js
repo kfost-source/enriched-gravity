@@ -105,7 +105,7 @@ export async function start() {
     root.append(gateView(st, start));
     return;
   }
-  // A Claude connector sends the owner here to approve access.
+  // Claude or ChatGPT sends the owner here to approve access.
   if (location.pathname === '/oauth/authorize') {
     root.append(await consentView());
     return;

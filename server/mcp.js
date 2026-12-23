@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Model Context Protocol endpoint (Streamable HTTP, stateless, JSON responses).
-// This is what turns the instance into a connector/plugin for Claude.
+// This is what turns the instance into a connector for Claude and a plugin for
+// ChatGPT. Both get the same tools, permissions and limits.
 import { cfg } from './config.js';
 import { col, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { authenticateBearer } from './oauth.js';
+import { connectionLabel } from './agents.js';
 import { DESIGN_GUIDE } from './schema.js';
 import { applyDesign, summary, view } from './projects.js';
 import { history, latest, queueCommand } from './telemetry.js';
@@ -13,9 +15,17 @@ import { history, latest, queueCommand } from './telemetry.js';
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const pid = { type: 'string', description: 'Project id from list_projects.' };
 
+// Hints for the agent's own confirmation prompts: ChatGPT, for one, asks its user before
+// any tool that is not marked read-only. They describe the tools; they enforce nothing.
+const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const WRITE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
+const ACT = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+
 const TOOLS = [
   {
     name: 'get_design_guide',
+    title: 'Read the design guide',
+    annotations: READ,
     scope: 'read',
     description: 'Read this first. Explains how to design for Enriched Gravity: the scene format for the 2D/3D digital twin, channels, simulation models, the build guide, and the security rules.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -23,6 +33,8 @@ const TOOLS = [
   },
   {
     name: 'list_projects',
+    title: 'List projects',
+    annotations: READ,
     scope: 'read',
     description: "List the owner's projects with their scale, data source and build progress.",
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -30,6 +42,8 @@ const TOOLS = [
   },
   {
     name: 'get_project',
+    title: 'Read a project',
+    annotations: READ,
     scope: 'read',
     description: "Get one project in full: the owner's settings and brief, the current scene, channels, build guide, connected hardware nodes and latest readings.",
     inputSchema: { type: 'object', properties: { project_id: pid }, required: ['project_id'], additionalProperties: false },
@@ -40,6 +54,8 @@ const TOOLS = [
   },
   {
     name: 'set_channels',
+    title: 'Replace channels',
+    annotations: WRITE,
     scope: 'design',
     description: 'Replace the project\'s channel list (sensors and actuators, with optional simulation models). Send the complete list. See get_design_guide.',
     inputSchema: { type: 'object', properties: { project_id: pid, channels: { type: 'array', items: { type: 'object' } } }, required: ['project_id', 'channels'], additionalProperties: false },
@@ -47,6 +63,8 @@ const TOOLS = [
   },
   {
     name: 'set_scene',
+    title: 'Replace the digital twin',
+    annotations: WRITE,
     scope: 'design',
     description: "Replace the project's digital-twin scene. The owner's browser redraws it immediately. Send the complete scene as declarative JSON. See get_design_guide.",
     inputSchema: { type: 'object', properties: { project_id: pid, scene: { type: 'object' } }, required: ['project_id', 'scene'], additionalProperties: false },
@@ -54,6 +72,8 @@ const TOOLS = [
   },
   {
     name: 'set_build_guide',
+    title: 'Replace the build guide',
+    annotations: WRITE,
     scope: 'design',
     description: "Replace the project's step-by-step build guide (parts, safety, wiring, firmware, connecting the controller, testing). Send the complete guide. See get_design_guide.",
     inputSchema: { type: 'object', properties: { project_id: pid, guide: { type: 'object' } }, required: ['project_id', 'guide'], additionalProperties: false },
@@ -61,6 +81,8 @@ const TOOLS = [
   },
   {
     name: 'get_telemetry',
+    title: 'Read live values',
+    annotations: READ,
     scope: 'read',
     description: 'Latest value of every channel, plus recent history when a channel is named.',
     inputSchema: {
@@ -81,6 +103,8 @@ const TOOLS = [
   },
   {
     name: 'send_command',
+    title: 'Send a hardware command',
+    annotations: ACT,
     scope: 'control',
     description: 'Set an actuator channel (for example open a valve to 40 %). Only works when the owner enabled AI control for the project. Values outside the channel limits are refused. Confirm with the owner before actuating real hardware.',
     inputSchema: {
@@ -103,6 +127,12 @@ function project(a) {
   return p;
 }
 
+/** The public description of a tool. securitySchemes is also mirrored in _meta, where typed SDKs keep it. */
+function describe({ name, title, description, inputSchema, annotations, scope }) {
+  const securitySchemes = [{ type: 'oauth2', scopes: scope === 'read' ? ['read'] : ['read', scope] }];
+  return { name, title, description, inputSchema, annotations: { title, ...annotations }, securitySchemes, _meta: { securitySchemes } };
+}
+
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
 
 function dispatch(msg, token, ip) {
@@ -110,7 +140,7 @@ function dispatch(msg, token, ip) {
   const { id, method, params } = msg;
   const isNotification = id === undefined || id === null;
   const ok = (result) => (isNotification ? null : { jsonrpc: '2.0', id, result });
-  const who = `ai:${token.name}`;
+  const who = `ai:${connectionLabel(token)}`;
 
   switch (method) {
     case 'initialize':
@@ -124,7 +154,7 @@ function dispatch(msg, token, ip) {
     case 'ping':
       return ok({});
     case 'tools/list':
-      return ok({ tools: TOOLS.filter((t) => token.scopes.includes(t.scope)).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
+      return ok({ tools: TOOLS.filter((t) => token.scopes.includes(t.scope)).map(describe) });
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params?.name);
       if (!tool) return rpcError(id, -32602, `Unknown tool: ${params?.name}`);
