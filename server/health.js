@@ -11,9 +11,18 @@ const KEEP = 5000; // asking more often than this costs nothing
 const file = path.join(cfg.dataDir, 'enriched-gravity.db');
 let last = { at: -Infinity, ok: true };
 
+/** Some network and virtual disks do not say. That is no reason to call a working hub broken. */
+function freeSpace() {
+  try {
+    const disk = fs.statfsSync(cfg.dataDir);
+    return disk.blocks ? disk.bavail * disk.bsize : Infinity;
+  } catch {
+    return Infinity;
+  }
+}
+
 function tryDatabase() {
-  const disk = fs.statfsSync(cfg.dataDir);
-  if (disk.bavail * disk.bsize < 1024 * 1024) throw new Error('The disk is full.');
+  if (freeSpace() < 1024 * 1024) throw new Error('The disk is full.');
   fs.accessSync(file, fs.constants.W_OK); // on Linux an open file can be deleted
   // The hub does nothing else while it waits here, so it waits only briefly for the write lock.
   const { timeout } = db.prepare('PRAGMA busy_timeout').get();

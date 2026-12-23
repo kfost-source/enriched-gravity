@@ -45,6 +45,41 @@ test('the health check says whether the hub works, and nothing else', async (t) 
   assert.match(hub.log, /The database cannot be used/);
 });
 
+test('the health check notices a full disk, but not a disk that does not say how full it is', () => {
+  const ask = (disk) => {
+    const dir = tempDir();
+    const code = `
+      import fs from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      const { registerHealth } = await import('./server/health.js');
+      fs.statfsSync = () => (${disk});
+      syncBuiltinESMExports();
+      registerHealth((_m, _p, _o, handler) => console.log('answer', handler().status));
+      process.exit();`;
+    const { stdout, stderr } = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', code], { cwd: ROOT, env: cleanEnv({ EG_DATA_DIR: dir }), encoding: 'utf8' });
+    removeDir(dir);
+    return /answer (\S+)/.exec(stdout)?.[1] ?? stderr;
+  };
+  assert.equal(ask('{ blocks: 1000, bavail: 0, bsize: 4096 }'), 'failing');
+  assert.equal(ask('{ blocks: 0, bavail: 0, bsize: 0 }'), 'ok');
+  assert.equal(ask("(() => { throw new Error('ENOSYS'); })()"), 'ok');
+});
+
+test('after an unexpected error nothing more is answered while the hub closes', () => {
+  const code = `
+    import http from 'node:http';
+    import { stopOnSignal } from './server/shutdown.js';
+    const server = http.createServer((_q, r) => r.end('x')).listen(0, '127.0.0.1', () => {
+      const address = 'http://127.0.0.1:' + server.address().port;
+      const ask = () => fetch(address).then(() => 'answered', () => 'refused');
+      stopOnSignal({ server, live: new Set(), finish: [async () => console.log('while closing:', await ask())] });
+      ask().then((before) => { console.log('before:', before); setTimeout(() => { throw new Error('made-up'); }); });
+    });`;
+  const { stdout, status } = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: ROOT, env: cleanEnv({}), encoding: 'utf8', timeout: 20_000 });
+  assert.match(stdout, /before: answered[^]*while closing: refused/);
+  assert.equal(status, 1);
+});
+
 test('stopping: requests finish, live views end, and everything is in one file', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const { id } = await owner.project();
@@ -180,7 +215,7 @@ test('secrets that reach the log by mistake are blanked, and nobody can fake a l
     const { log } = await import('./server/log.js');
     const secrets = JSON.parse(process.env.SECRETS);
     for (const s of secrets) { log.info('x', 'value ' + s, { field: s }); log.error('x', 'y', { error: new Error('bad ' + s) }); log.warn('x', s, { header: 'Bearer ' + s }); }
-    log.info('x', 'kept in /opt/farm-data-blue/x');
+    log.info('x', 'kept in /opt/farm-data-blue/x and /home/pi/veg_hydroponic_system_data/y');
     log.info('x', 'one\\n[enriched-gravity] faked\\r\\u001b[2J', { name: 'a\\n[enriched-gravity] faked' });
     log.error('x', 'y', { error: Object.assign(new Error('short'), { body: 'private words' }) });`;
   for (const EG_LOG of ['', 'json']) {
@@ -189,7 +224,7 @@ test('secrets that reach the log by mistake are blanked, and nobody can fake a l
     const all = stdout + stderr;
     for (const s of secrets) assert.equal(all.includes(s), false, s);
     assert.equal(all.includes('private words'), false);
-    assert.ok(all.includes('/opt/farm-data-blue/x'), 'folders stay readable');
+    assert.ok(all.includes('/opt/farm-data-blue/x and /home/pi/veg_hydroponic_system_data/y'), 'folders stay readable');
     assert.doesNotMatch(all, /^\[enriched-gravity\] faked/m);
     assert.doesNotMatch(all, /[\r\u001b]/);
     if (EG_LOG) for (const line of all.trim().split('\n')) JSON.parse(line);

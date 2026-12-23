@@ -50,6 +50,8 @@ export function stopOnSignal({ server, live, finish }) {
   process.on('uncaughtException', (error) => {
     exitCode = 1;
     log.error('crashed', 'The hub has to stop because of an unexpected error.', { error });
+    server.close();
+    server.closeAllConnections();
     end();
   });
 }

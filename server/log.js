@@ -11,8 +11,8 @@
 const json = process.env.EG_LOG === 'json';
 
 const SECRETS = [
-  /eg[a-z]{0,2}_[A-Za-z0-9_-]{20,}/g, // access and renewal tokens
-  /(?<=\bBearer\s+)[^\s"',]+/gi,
+  /(?<![A-Za-z0-9])eg[a-z]{0,2}_[A-Za-z0-9_-]{20,}/g, // access and renewal tokens
+  /(?<=\bBearer\s{1,8})[^\s"',]+/gi,
   /(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/gi, // master key, hashes
   /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, // cookies, controller keys
   /(?<![A-Z0-9-])[A-Z0-9]{5}(-[A-Z0-9]{5}){3}(?![A-Z0-9-])/gi, // setup token
@@ -21,7 +21,7 @@ const SECRETS = [
 ];
 /** Blank secrets, and control characters that could fake a line or steer a terminal. */
 export function clean(value) {
-  let s = String(value);
+  let s = String(value).slice(0, 16_000); // a very long text must not hold up the hub
   for (const rx of SECRETS) s = s.replace(rx, '[hidden]');
   // eslint-disable-next-line no-control-regex
   return s.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, 8000);
