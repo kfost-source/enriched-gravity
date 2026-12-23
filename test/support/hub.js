@@ -105,10 +105,11 @@ export class Hub {
     }
   }
 
-  /** End the hub at once, as a power cut does, and start it again. Its stopwatch starts at zero, and the date goes on. */
-  async cutOff() {
+  /** End the hub at once, as a power cut does, and start it again. Its stopwatch starts at zero, and the date goes on.
+   * @param jump how much earlier or later the date is afterwards, on a computer without a battery for its clock */
+  async cutOff(jump = 0) {
     await this.stop('SIGKILL');
-    this.date += this.offset;
+    this.date += this.offset + jump;
     this.offset = 0;
     await this.boot();
   }

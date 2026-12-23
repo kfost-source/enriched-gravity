@@ -375,6 +375,40 @@ test('a dose that a power cut ends counts as given in full, at whatever second i
   assert.ok(before >= 50);
 });
 
+test('a power cut that also changes the date frees nothing and starts nothing', async (t) => {
+  for (const jump of [-400 * DAY, -HOUR, 2 * DAY, 400 * DAY]) {
+    const { hub, owner, id, phase, until, value } = await setUp(t), what = `the date moved by ${jump / DAY} days`;
+    await phase('dosing');
+    await hub.live(4);
+    await hub.cutOff(jump);
+    await hub.live(2);
+    let saved = savedState(hub, id);
+    assert.deepEqual([saved.phase, total(saved, 'acid')], ['stopped', 25], what);
+    // The date may have ended the sign-in. An authenticator code would not fit either.
+    if ((await owner.call('GET', '/api/state')).data.authenticated !== true) assert.equal((await owner.signIn(hub.recovery[0])).status, 200, what);
+    await owner.refresh();
+    assert.equal(await value('acid'), 0, what);
+    const { stopId } = await until((d) => d.status?.phase === 'stopped', 'stopped');
+    assert.ok(stopId);
+
+    // A time server sets it right, and that is no time that has passed either.
+    await hub.setClock(-jump);
+    await hub.live(2);
+    await hub.advance(HOUR);
+    await hub.live(1);
+    saved = savedState(hub, id);
+    assert.deepEqual([saved.phase, total(saved, 'acid')], ['stopped', 25], `${what} and back`);
+    // Cut off once more, before anybody has looked.
+    await hub.cutOff(jump);
+    await hub.live(2);
+    assert.equal(total(savedState(hub, id), 'acid'), 25, `${what}, cut off again`);
+    // 24 hours that the hub has really run free it, whatever the date says.
+    await hub.advance(DAY);
+    await hub.live(12);
+    assert.equal(total(savedState(hub, id), 'acid'), 0, `${what}, a day later`);
+  }
+});
+
 test('mixing takes as long as planned, whatever sleeps or whoever sets the date', async (t) => {
   const { hub, id, phase } = await setUp(t);
   await phase('mixing');
