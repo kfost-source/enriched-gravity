@@ -93,6 +93,7 @@ class Home:
         self.share, self.log = share, log
         self.finder, self.mqtt, self.lock = Finder(), None, threading.Lock()
         self.offered, self.confirmed, self.sent_at, self.turn = {}, None, None, True
+        self.found = []
         self.looked, self.picked, self.readings, self.left_out = 0, [], {}, 0
 
     def feed(self, topic, payload):
@@ -112,7 +113,9 @@ class Home:
             raise
 
     def offer(self, found):
-        good = [f for f in found if "problem" not in f and not f["output"] and len(f["name"]) <= 120]
+        """Make the list for the hub. Picked ones go first, so that none of them is cut off."""
+        self.found, picked = found, set(self.picked)
+        good = [f for f in sorted(found, key=lambda f: f.get("name") not in picked) if "problem" not in f and not f["output"] and len(f["name"]) <= 120]
         offered, size = {}, 0
         for f in good:
             size += len(json.dumps(self.public(f))) + 2
@@ -182,6 +185,8 @@ class Home:
             picked = [name for name in picked[:MOST_FOUND] if isinstance(name, str) and len(name) <= 120]
             new = [name for name in picked if name not in self.picked]
             self.picked = picked
+            if any(name not in self.offered for name in new):
+                self.offer(self.found)  # after a restart, it may have been cut off
             if new:
                 self.log("[home] now sending: %s" % ", ".join(clean(name) for name in new))
 

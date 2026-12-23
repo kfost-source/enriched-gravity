@@ -571,6 +571,24 @@ class AtHome(unittest.TestCase):
         it.looked = 0
         self.assertEqual(it.outgoing(), {"found": []})
 
+    def test_picked_ones_are_never_cut_off(self):
+        it = self.made()
+        for i in range(300):
+            self.say(it, "s%d" % i, {"stat_t": "s/%d" % i, "avty_t": "s/online", "unit_of_meas": "W", "name": "A %03d" % i})
+        last = "s/299"
+        it.mqtt.deliver(last, b"7")
+        it.mqtt.deliver("s/online", b"online")
+        out = it.outgoing()
+        self.assertNotIn(last, [f["name"] for f in out["found"]])
+        it.incoming({"picked": [last, "s/0"]}, out)  # the hub remembers it from before a restart
+        self.assertEqual(it.outgoing()["readings"], {last: 7})
+        for state in (b"offline", b"online"):
+            it.mqtt.deliver("s/online", state)
+            it.confirmed, it.sent_at, it.turn = None, None, True
+            self.say(it, "new" + state.decode(), {"stat_t": "n", "unit_of_meas": "W", "name": "A 000"})
+            names = [f["name"] for f in it.outgoing()["found"]]
+            self.assertEqual((set(names[:2]), len(names) <= 200), ({last, "s/0"}, True))
+
     def test_lists_leave_room_for_readings(self):
         it = self.made()
         kinds = []
