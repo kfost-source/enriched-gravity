@@ -735,3 +735,16 @@ test('the controller program accepts every set the hub sends, whatever was redes
   assert.deepEqual([status, stdout.trim(), stderr], [0, '', '']);
   assert.equal(sets.length, 9);
 });
+
+test('a waiting "off" of a reversible output stays at its safe value of 0, whatever happens to its range', async (t) => {
+  const { owner, command, controller, redesign, put } = await setUp(t, { sim: false });
+  const { node } = await controller({ valve_open: 0 });
+  assert.equal((await redesign({ valve_open: { min: -100, initial: 0 } })).status, 200);
+  await owner.stepUp();
+  assert.equal((await put({ limits: { valve_open: { safe: 0 } } })).status, 200);
+  await command('valve_open', 0);
+  const values = async (limits) => (await node.sync({ values: {}, ...(limits !== undefined && { limits }) })).data.commands.map((c) => c.value);
+  assert.deepEqual([await values(0), await values()], [[0], [0]]);
+  assert.equal((await redesign({ valve_open: { min: -50 } })).status, 200);
+  assert.deepEqual([await values(0), await values()], [[0], [0]]);
+});

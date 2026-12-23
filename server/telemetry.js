@@ -415,7 +415,7 @@ export function registerTelemetry(route) {
       const c = p.channels.find((x) => x.key === ctx.body.channel && x.kind === 'actuator');
       if (!c || !guard.isSafe(p, c, Number(ctx.body.value))) throw new HttpError(429, 'rate_limited', 'Too many requests.');
     }
-    return queueCommand(p, String(ctx.body.channel || ''), ctx.body.value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source });
+    return queueCommand(p, S.plain(ctx.body.channel), ctx.body.value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source });
   });
 
   route('POST', '/api/projects/:id/nodes', { auth: 'sudo' }, (ctx) => {
@@ -532,11 +532,13 @@ export function registerTelemetry(route) {
         c.sentAt ??= hubClock();
         c.nodes.add(node.id);
         const value = valueOf(c);
-        guard.delivered(project, project.channels.find((x) => x.key === c.channel), value, node.id, c.id);
-        // The minimum may have changed since an "off" was given. The lower one is off for the controller as well,
-        // except for one that keeps the limits: it refuses what is outside the range it has just been given.
         const def = project.channels.find((x) => x.key === c.channel);
-        const sent = c.off && value === def.min && node.limits === null ? Math.min(c.value, value) : value;
+        guard.delivered(project, def, value, node.id, c.id);
+        // The minimum may have changed since an "off" was given. Of the values from the old one to the new one, send
+        // the one closest to 0: a higher one, or a negative one, could mean "run" to the controller. One that keeps
+        // the limits gets the safe value that holds now, because it refuses what is outside the range in its set.
+        const closest = c.off && value === def.min && node.limits === null;
+        const sent = closest ? clamp(0, Math.min(c.value, def.min), Math.max(c.value, def.min)) : value;
         commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: t - (hubClock() - c.created) });
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }

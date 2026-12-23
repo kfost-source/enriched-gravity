@@ -120,7 +120,7 @@ test('stopping does not wait for ever, and a backup it interrupts leaves no copy
   db.close();
   await hub.boot();
   await owner.stepUp();
-  assert.equal((await owner.call('POST', '/api/backups', { passphrase: PASSWORD })).status, 202);
+  assert.equal((await owner.call('POST', '/api/backups', { passphrase: PASSWORD, password: PASSWORD })).status, 202);
   const partial = () => fs.readdirSync(hub.dataDir, { recursive: true }).filter((f) => f.includes('.partial'));
   for (let i = 0; i < 200 && !partial().length; i++) await new Promise((r) => setTimeout(r, 5));
   assert.ok(partial().length, 'it is running');
