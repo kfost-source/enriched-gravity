@@ -104,8 +104,9 @@ interlock that depends on it blocks.
   before, so setting the clock back does not free anything. If the clock was more than two days ahead for a while, the time used
   still counts, and the next midnight ends the day as usual. The same holds if the clock is more than two days behind for a while, as on a
   small computer without a battery for its clock, and is then set right. Until the date is right
-  again, a new day begins with the very next date, for example if midnight passes meanwhile, or after 24 hours of running. Then the time can be free again when the date is set right.
-  The controllers count by the date alone: for them, every later date begins a new day.
+  again, a new day begins with the very next date, for example if midnight passes meanwhile, or after the hub has run for 24 hours. Then the time can be free again when the date is set right.
+  The controllers count by the date alone: for them, every later date begins a new day, so a date that is set right can free
+  the time once more there. The hub's own limit still holds for every command that goes through the hub.
 - Counters survive a restart. The time in between does not count, neither as running nor as a break.
   They are saved, and on the disk, when an output starts or stops, every 10 seconds, and when the hub is stopped. After a crash or a power cut,
   10 seconds are added for an output that was running, the most that can be missing. The time while the hub is off is not known,

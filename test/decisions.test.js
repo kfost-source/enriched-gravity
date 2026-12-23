@@ -220,6 +220,20 @@ test('a date that goes back and is set right again frees no daily time, and the 
   }
 });
 
+test('a damaged note about an uncertain date holds the daily time for 24 hours at most', () => {
+  for (const since of ['x', '5', {}, [], null, -1e15, undefined]) {
+    const rig = new Rig({ limits: { pump: { maxDailySec: 60 } } }), clock = '2026-03-10T12:00:00Z';
+    rig.at(0, { set: { pump: 0 }, clock });
+    rig.at(1, { send: { pump: 1 }, clock });
+    rig.at(70, { clock });
+    Object.assign(rig.state.outs.pump, { back: '2090-01-01', since });
+    for (let h = 1; h <= 23; h++) rig.at(70 + h * HOUR, { clock });
+    assert.equal(rig.refused('pump'), true, JSON.stringify(since));
+    rig.at(70 + 24 * HOUR, { clock });
+    assert.equal(rig.refused('pump'), false, JSON.stringify(since));
+  }
+});
+
 test('after a date that was far ahead, a hub that runs only now and then frees the daily time again', () => {
   const rig = new Rig({ limits: { pump: { maxDailySec: 60 } } });
   rig.at(0, { set: { pump: 0 }, clock: '2028-01-01T12:00:00Z' });

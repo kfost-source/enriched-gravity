@@ -166,8 +166,8 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     const running = saidOn || (sentOn && (!fresh || r.age >= o.sentAge || o.sentAge < TRUST_SENT_MS));
     // `back`: the day that this output's time was counted for, before the date went back by more than two days. Either that day
     // was wrong, or the date is wrong now, as after a power cut on a computer without a battery for its clock. So until the date
-    // is there again, only the very next day or 24 hours of running (`since`) begin a new one, however the date is corrected.
-    if (o.back) o.since = (o.since || 0) + dt;
+    // is there again, only the very next day or 24 hours of the hub running (`since`) begin a new one, however the date is corrected.
+    if (o.back) o.since = (Number.isFinite(o.since) && o.since > 0 ? o.since : 0) + dt;
     const later = at.date > o.date, isNext = () => Date.parse(at.date) - Date.parse(o.date) === DAY_SEC * 1000;
     const newDay = o.since >= DAY_SEC * 1000 || (later && at.date !== o.back && (!o.back || at.date > o.back || isNext()));
     if (newDay) Object.assign(o, { date: at.date, daily: 0, back: undefined, since: undefined });

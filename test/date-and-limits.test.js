@@ -16,6 +16,7 @@ test('a power cut and an old date do not free the running time of a day', async 
     };
     // Late in the day, the pretend minutes of this test could go past midnight.
     await hub.setClock((((12 * 3600_000 - (hub.now() % DAY)) % DAY) + DAY) % DAY);
+    await signIn(); // that can be longer than a sign-in lasts
     await owner.stepUp();
     const { doc, base } = (await owner.call('GET', `${P}/automation`)).data;
     assert.equal((await owner.call('PUT', `${P}/automation`, { base, doc: { ...doc, limits: { refill: { maxDailySec: 30 } } } })).status, 200);
