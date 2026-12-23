@@ -56,7 +56,7 @@ try {
     ['overview', '#/', '.pcard:not(.add)'], ['twin', P, '.twin-label.placed'], ['dashboard', `${P}/dashboard`, '.widget:not(.stale) .sparkline .line[d]'],
     ['history', `${P}/history`, '.chart .line[d]'],
     ['guide', `${P}/guide`, '.step'], ['plants', `${P}/plants`, '.btn.primary'], ['hardware', `${P}/hardware`, '.split'], ['project-ai', `${P}/ai`, 'textarea'], ['settings', `${P}/settings`, '.form-grid'],
-    ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['security', '#/security', '.table'],
+    ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['online', '#/online', '.split'], ['security', '#/security', '.table'],
   ];
 
   // Live hardware, played by a pretend controller that reports only when told to.
