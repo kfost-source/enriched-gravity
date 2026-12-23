@@ -71,7 +71,7 @@ The limits are in `tools/check-speed.js`.
 
 ## Method
 
-`npm run measure` does all of this with throwaway made-up data and an installed copy of Firefox:
+`npm run measure` does all of this with temporary simulated data and an installed copy of Firefox:
 
 1. **Start-up:** starts the hub and asks for the first page until it answers.
 2. **Memory:** the hub's resident memory after 10 seconds with one simulated project and no page open.

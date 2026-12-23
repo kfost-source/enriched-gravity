@@ -3,6 +3,8 @@
 import { h, clear, field, select } from './dom.js';
 
 export const TAGLINE = 'A self-hosted hub for your own automated systems.';
+/** The project that comes with the app. Its design is made by the hub (server/machines). */
+export const MACHINE = { name: 'Nutrient Dosing Machine', description: 'Mixes, checks and delivers batches for up to eight zones by itself.' };
 
 // Cost ranges are rough, hardware-only guides in USD so the owner can calibrate
 // ambition. They are deliberately wide: the budget field is what the AI agent designs to.

@@ -2,7 +2,8 @@
 // 3D digital twin. A small, dependency-free WebGL renderer that draws a validated
 // scene description (see server/schema.js) from built-in procedural parts.
 // The scene is data: nothing in it is executed, and all text goes through textContent.
-import { h } from './dom.js';
+import { h, withUnit } from './dom.js';
+import { MARK, STRIDE, loadModel } from './models.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -137,12 +138,72 @@ void main() {
 const LVS = 'attribute vec3 aPos; uniform mat4 uVP; uniform mat4 uM; void main() { gl_Position = uVP * uM * vec4(aPos, 1.0); }';
 const LFS = 'precision mediump float; uniform vec4 uColor; void main() { gl_FragColor = uColor; }';
 
+// Detailed models: real materials (roughness, metal, clear plastic) under an even studio light.
+const MVS = `
+attribute vec3 aPos; attribute vec3 aNor; attribute vec4 aCol; attribute vec4 aPar;
+uniform mat4 uVP; uniform mat4 uM; uniform mat3 uN; uniform vec3 uLo; uniform vec3 uSpan;
+varying vec3 vN; varying vec3 vW; varying vec3 vL; varying vec4 vC; varying vec4 vP;
+void main() {
+  vL = uLo + aPos * 65535.0 / 16383.0 * uSpan;
+  vec4 w = uM * vec4(vL, 1.0);
+  vW = w.xyz; vN = uN * aNor; vC = vec4(aCol.rgb * aCol.rgb, aCol.a); vP = aPar;
+  gl_Position = uVP * w;
+}`;
+const MFS = `
+precision highp float;
+uniform vec3 uEye; uniform vec3 uKey; uniform vec3 uSide; uniform vec4 uTint; uniform vec4 uFill; uniform vec3 uFillAt; uniform vec4 uLamp; uniform vec4 uScreen; uniform float uHasScreen; uniform sampler2D uTex; uniform float uAmbient;
+varying vec3 vN; varying vec3 vW; varying vec3 vL; varying vec4 vC; varying vec4 vP;
+// What a surface mirrors: a dark floor, a light wall and two long lamps overhead.
+vec3 studio(vec3 r, float rough) {
+  float soft = 0.06 + rough * 0.5;
+  float up = smoothstep(-0.25 - soft, 0.35 + soft, r.y);
+  float lampA = smoothstep(0.16 + soft, 0.02, abs(r.x * 0.75 + r.z * 0.35 - 0.42)) * smoothstep(0.1, 0.55, r.y);
+  float lampB = smoothstep(0.12 + soft, 0.02, abs(r.x * 0.9 - r.z * 0.2 + 0.55)) * smoothstep(0.0, 0.5, r.y);
+  return mix(vec3(0.24, 0.245, 0.25), vec3(0.8, 0.83, 0.86), up) + (vec3(1.5) * lampA + vec3(0.9, 0.95, 1.0) * lampB) * (1.0 - rough * 0.75);
+}
+float gloss(vec3 n, vec3 l, vec3 v, float rough) {
+  float a = max(rough * rough, 0.01), d = max(dot(n, normalize(l + v)), 0.0);
+  float k = d * d * (a * a - 1.0) + 1.0;
+  return a * a / (3.14159 * k * k) * 0.25;
+}
+void main() {
+  float mark = vP.w * 255.0;
+  vec3 n = normalize(vN), v = normalize(uEye - vW);
+  if (dot(n, v) < 0.0) n = -n;
+  vec3 base = vC.rgb;
+  float alpha = vC.a, rough = vP.y, metal = vP.z, ao = vP.x, glow = 0.0;
+  if (mark > ${MARK.display - 20}.0 && uHasScreen > 0.5) {
+    vec2 uv = vec2((vL.z - uScreen.z) / (uScreen.w - uScreen.z), (vL.y - uScreen.x) / (uScreen.y - uScreen.x));
+    base = texture2D(uTex, clamp(uv, 0.0, 1.0)).rgb; base *= base * 1.35; glow = 1.0;
+  } else if (mark > ${MARK.fill - 20}.0 && uFill.a > 0.0) {
+    float under = smoothstep(uFillAt.z + 0.0015, uFillAt.z - 0.0015, vL.y) * step(uFillAt.x - 0.03, vL.y);
+    base = mix(base, uFill.rgb, under * uFill.a);
+    base = mix(base, base * 0.45, smoothstep(0.0025, 0.001, abs(vL.y - uFillAt.z)) * uFill.a);
+  } else if (mark > ${MARK.light - 20}.0 && mark < ${MARK.light + 20}.0) glow = 0.9;
+  else if (mark > ${MARK.lamp - 20}.0 && mark < ${MARK.lamp + 20}.0) { if (uLamp.a > 0.0) base = uLamp.rgb; glow = mix(0.25, 0.85, uLamp.a); }
+  vec3 k1 = uKey, k2 = uSide;
+  float d1 = max(dot(n, k1), 0.0), d2 = max(dot(n, k2), 0.0), nv = max(dot(n, v), 0.0);
+  float open = mix(1.0, ao, 0.92);
+  vec3 light = vec3(1.0, 0.985, 0.96) * d1 * 0.85 * mix(open, 1.0, 0.35) + vec3(0.86, 0.93, 1.0) * d2 * 0.42 * open + mix(vec3(0.34, 0.34, 0.345), vec3(0.6, 0.61, 0.63), 0.5 + 0.5 * n.y) * open * uAmbient;
+  vec3 f0 = mix(vec3(0.04), base, metal);
+  vec3 fres = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
+  vec3 shine = studio(reflect(-v, n), rough) * fres * mix(open, 1.0, 0.15) * mix(1.0, 0.55, rough * (1.0 - metal));
+  shine += (gloss(n, k1, v, rough) * d1 * 1.6 + gloss(n, k2, v, rough) * d2 * 0.6) * fres * open;
+  vec3 col = base * (1.0 - metal) * light + shine;
+  col = mix(col, base * 1.15, glow);
+  float edge = pow(1.0 - nv, 2.0);
+  col = mix(col, uTint.rgb, uTint.a * (0.35 + 0.65 * edge));
+  if (alpha < 0.99) alpha = clamp(alpha + max(shine.r, max(shine.g, shine.b)) * 0.6, 0.0, 1.0);
+  col = col / (1.0 + max(max(col.r, max(col.g, col.b)) - 0.8, 0.0));
+  gl_FragColor = vec4(pow(col, vec3(1.0 / 2.2)), alpha);
+}`;
+
 /* ---------- colours ---------- */
 const hex = (s) => [parseInt(s.slice(1, 3), 16) / 255, parseInt(s.slice(3, 5), 16) / 255, parseInt(s.slice(5, 7), 16) / 255];
 const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const C = {
   body: hex('#5f7d73'), dark: hex('#222d2a'), metal: hex('#8b9a95'), steel: hex('#50645d'), glass: hex('#a8dce4'), water: hex('#2bb3c9'),
-  accent: hex('#3ddc97'), aqua: hex('#36c5d6'), amber: hex('#f2b84b'), danger: hex('#ff6b6b'), leaf: hex('#3fae5a'), soil: hex('#3a2f26'),
+  accent: hex('#4ecca3'), aqua: hex('#5aa9f0'), amber: hex('#f5c542'), danger: hex('#ff6161'), leaf: hex('#3fae5a'), soil: hex('#3a2f26'),
   lamp: hex('#fff0c9'), pv: hex('#10294a'), pvLit: hex('#2f7de0'), pipe: hex('#3d8fa0'), wire: hex('#f2b84b'), duct: hex('#6d7f79'),
 };
 const hash = (i) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
@@ -152,6 +213,7 @@ const P = (g, p, s, c, extra) => ({ g, p, s, c, ...extra });
 const BUILD = {
   box: (o, w, hh, d) => [P('box', [0, hh / 2, 0], [w, hh, d], o.c || C.body, { a: o.opacity })],
   cylinder: (o, w, hh, d) => [P('cyl', [0, hh / 2, 0], [w, hh, d], o.c || C.body, { a: o.opacity })],
+  model: (o, w, hh, d) => [P('box', [0, hh / 2, 0], [w, hh, d], C.metal, { a: 0.12 })], // only until the model has arrived
   sphere: (o, w, hh, d) => [P('sph', [0, hh / 2, 0], [w, hh, d], o.c || C.body, { a: o.opacity })],
   frame(o, w, hh, d) {
     const t = clamp(Math.min(w, hh, d) * 0.035, 0.012, 0.09), c = o.c || C.metal, out = [];
@@ -250,15 +312,19 @@ function vessel(g, o, w, hh, d, x) {
 }
 
 export class Twin3D {
-  constructor(host, { onSelect } = {}) {
+  constructor(host, { onSelect, onMissing } = {}) {
     this.host = host;
     this.onSelect = onSelect;
+    this.onMissing = onMissing;
     this.canvas = h('canvas', { tabindex: 0, 'aria-label': 'Interactive 3D model. Drag to orbit, scroll to zoom, arrow keys to rotate.' });
     this.labels = h('div.twin-labels');
     const gl = (this.gl = this.canvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'low-power' }));
     if (!gl) throw new Error('This browser cannot show 3D.');
     this.prog = this.program(VS, FS, ['uVP', 'uM', 'uN', 'uColor', 'uEmit', 'uEye', 'uFog', 'uRim', 'uFogRange']);
     this.lprog = this.program(LVS, LFS, ['uVP', 'uM', 'uColor']);
+    this.modelProg = null;
+    this.models = new Map();
+    this.covers = true;
     this.geo = { box: this.mesh(boxGeo()), cyl: this.mesh(cylGeo()), sph: this.mesh(sphereGeo()) };
     host.append(this.canvas, this.labels);
     this.edgeBuf = gl.createBuffer();
@@ -293,11 +359,61 @@ export class Twin3D {
   /** Background, grid and outline colours come from the page's light or dark look. */
   readTheme() {
     const css = getComputedStyle(document.documentElement), pick = (name) => hex(css.getPropertyValue(name).trim());
-    this.look = { bg: pick('--twin-bg'), grid: pick('--twin-grid'), hover: pick('--aqua'), chosen: pick('--accent'), rim: document.documentElement.dataset.theme === 'light' ? [0, 0, 0] : [0.1, 0.3, 0.24] };
+    this.look = { bg: pick('--twin-bg'), grid: pick('--twin-grid'), hover: pick('--muted'), chosen: pick('--accent'), running: pick('--good'), light: document.documentElement.dataset.theme === 'light', rim: document.documentElement.dataset.theme === 'light' ? [0, 0, 0] : [0.2, 0.2, 0.2] };
     this.dirty = true;
   }
 
-  program(vs, fs, uniforms) {
+  /** Fetch a detailed model for this drawing. Until it is there its parts are shown as see-through boxes. */
+  needModel(name) {
+    if (this.models.has(name)) return;
+    this.models.set(name, null);
+    loadModel(name).then(({ head, vertices, indices }) => {
+      if (this.gone) return;
+      const gl = this.gl;
+      this.modelProg ||= this.program(MVS, MFS, ['uVP', 'uM', 'uN', 'uLo', 'uSpan', 'uEye', 'uKey', 'uSide', 'uTint', 'uFill', 'uFillAt', 'uLamp', 'uScreen', 'uHasScreen', 'uTex', 'uAmbient'], ['aPos', 'aNor', 'aCol', 'aPar']);
+      const vb = gl.createBuffer(), ib = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+      gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+      this.models.set(name, { head, vb, ib });
+      this.dirty = true;
+      if (head.display) this.needScreen(name);
+    }).catch(() => {
+      if (this.gone) return;
+      this.models.delete(name); // tried again the next time the design is drawn
+      this.onMissing?.();
+    });
+  }
+
+  /** The machine's own touchscreen shows its control screen, painted from the same readings as the dashboard. */
+  async needScreen(name) {
+    if (name !== 'ndm-v3') return;
+    const { paintScreen } = await import('./ndm3.js');
+    if (this.gone) return;
+    const gl = this.gl, canvas = h('canvas', { width: 2048, height: 1024 }), g = canvas.getContext('2d'), texture = gl.createTexture();
+    let at = 0;
+    this.paint = (now) => {
+      if (!this.newValues || now - at < 400) return;
+      at = now;
+      this.newValues = false;
+      g.setTransform(canvas.width / 1280, 0, 0, canvas.height / 800, 0, 0);
+      paintScreen(g, this.values, [...this.channels.values()], now / 1000);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.screenTexture = texture;
+    };
+    this.newValues = this.dirty = true;
+    // The app's font may still be on its way.
+    document.fonts?.load("600 20px 'DM Sans'").then(() => { this.newValues = this.dirty = true; }).catch(() => {});
+  }
+
+  program(vs, fs, uniforms, attributes = ['aPos', 'aNor']) {
     const gl = this.gl;
     const make = (type, src) => {
       const sh = gl.createShader(type);
@@ -309,8 +425,7 @@ export class Twin3D {
     const p = gl.createProgram();
     gl.attachShader(p, make(gl.VERTEX_SHADER, vs));
     gl.attachShader(p, make(gl.FRAGMENT_SHADER, fs));
-    gl.bindAttribLocation(p, 0, 'aPos');
-    gl.bindAttribLocation(p, 1, 'aNor');
+    attributes.forEach((name, i) => gl.bindAttribLocation(p, i, name));
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
     const u = {};
@@ -334,10 +449,12 @@ export class Twin3D {
   setScene(scene, channels, keepCamera = false) {
     this.scene = scene;
     this.channels = new Map(channels.map((c) => [c.key, c]));
+    this.newValues = true;
     this.items = scene.objects.map((o, i) => {
       const rot = typeof o.rotation === 'number' ? ry(o.rotation * DEG) : Array.isArray(o.rotation) ? mul3(mul3(ry(o.rotation[1] * DEG), rx(o.rotation[0] * DEG)), rz(o.rotation[2] * DEG)) : I3;
       return { o: { ...o, c: o.color ? hex(o.color) : null, seed: i * 1.7 }, R: rot, pos: o.position };
     });
+    for (const { o } of this.items) if (o.type === 'model') this.needModel(o.props.model);
     this.links = scene.links.map((l) => {
       const seg = [];
       let total = 0;
@@ -393,6 +510,7 @@ export class Twin3D {
   setValues(values, live) {
     this.values = values;
     this.live = live;
+    this.newValues = true;
     this.updateLabelText();
     this.dirty = true;
   }
@@ -408,7 +526,9 @@ export class Twin3D {
       const el = this.labelEls.get(o.id);
       if (!el) continue;
       const key = o.bind?.value || o.bind?.level || o.bind?.state, c = this.channels.get(key), v = this.values[key];
-      el.lastChild.textContent = !c || v === undefined ? '' : c.type === 'boolean' ? (v ? 'on' : 'off') : `${Number(v).toFixed(c.precision ?? 1)}${c.unit ? ' ' + c.unit : ''}`;
+      el.lastChild.textContent = !c || v === undefined ? '' : c.type === 'boolean' && !c.labels ? (v ? 'on' : 'off') : withUnit(c, v);
+      // A detailed model has dozens of parts, so only tanks and what is running or open carry a label.
+      el.classList.toggle('quiet', o.type === 'model' && o.id !== this.selected && o.id !== this.hovered && !(o.bind?.level || (o.bind?.state && this.frac(o.bind.state) > 0)));
       el.classList.toggle('sel', o.id === this.selected);
     }
   }
@@ -421,6 +541,28 @@ export class Twin3D {
   setLabels(on) {
     this.showLabels = on;
     this.labels.classList.toggle('hidden', !on);
+    this.dirty = true;
+  }
+  /** Doors and panels that hide what is inside can be taken off the picture. */
+  setCovers(on) {
+    this.covers = on;
+    this.dirty = true;
+  }
+  shown(o) {
+    return this.covers || !o.props?.cover;
+  }
+  /** Bring one part close, seen from the side it is on. */
+  focus(id) {
+    const it = this.items.find(({ o }) => o.id === id);
+    if (!it) return;
+    const c = this.bounds.centre, at = add(it.pos, [0, it.o.size[1] / 2, 0]), dx = at[0] - c[0], dz = at[2] - c[2];
+    const az = Math.hypot(dx, dz) > this.bounds.radius * 0.12 ? Math.atan2(dx, dz) : this.cam.az;
+    this.cam = { az, el: 16 * DEG, dist: Math.max(...it.o.size, this.bounds.radius * 0.12) * 2.4, target: at };
+    this.dirty = true;
+  }
+  /** Straight from the front or from above. */
+  lookFrom(side) {
+    this.cam = { ...structuredClone(this.home), az: 0, el: (side === 'top' ? 88 : 3) * DEG, target: [...this.bounds.centre], dist: this.bounds.radius * 3 };
     this.dirty = true;
   }
   resetView() {
@@ -445,7 +587,7 @@ export class Twin3D {
       const prev = pts.get(e.pointerId);
       if (!prev) {
         const id = this.pick(e);
-        if (id !== this.hovered) { this.hovered = id; cv.style.setProperty('cursor', id ? 'pointer' : ''); this.dirty = true; }
+        if (id !== this.hovered) { this.hovered = id; cv.style.setProperty('cursor', id ? 'pointer' : ''); this.updateLabelText(); this.dirty = true; }
         return;
       }
       const dx = e.clientX - prev[0], dy = e.clientY - prev[1];
@@ -475,6 +617,7 @@ export class Twin3D {
     };
     on(cv, 'pointerup', up);
     on(cv, 'pointercancel', up);
+    on(cv, 'pointerleave', () => { if (this.hovered) { this.hovered = null; this.updateLabelText(); this.dirty = true; } });
     on(cv, 'contextmenu', (e) => e.preventDefault());
     on(cv, 'wheel', (e) => { e.preventDefault(); this.zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
     on(cv, 'keydown', (e) => {
@@ -528,6 +671,7 @@ export class Twin3D {
     // Frames are open structures: they are only selectable where nothing else is under the pointer.
     let best = null, bestT = Infinity, shell = null, shellT = Infinity;
     for (const { o, R, pos } of this.items) {
+      if (!this.shown(o)) continue;
       const lo = appT3(R, sub(eye, pos)), ld = appT3(R, dir);
       const pad = 0.012, mn = [-o.size[0] / 2 - pad, -pad, -o.size[2] / 2 - pad], mx = [o.size[0] / 2 + pad, o.size[1] + pad, o.size[2] / 2 + pad];
       let t0 = 0, t1 = Infinity;
@@ -538,7 +682,7 @@ export class Twin3D {
         t1 = Math.min(t1, Math.max(a, b));
       }
       if (t0 > t1) continue;
-      if (o.type === 'frame') { if (t0 < shellT) { shellT = t0; shell = o.id; } }
+      if (o.type === 'frame' || o.props?.shell) { if (t0 < shellT) { shellT = t0; shell = o.id; } }
       else if (t0 < bestT) { bestT = t0; best = o.id; }
     }
     return best ?? shell;
@@ -550,10 +694,11 @@ export class Twin3D {
     this.raf = requestAnimationFrame(this.loop);
     if (!this.visible || document.hidden) return;
     const now = performance.now();
-    // Animate at ~30 fps while on screen; with reduced motion, draw only when something changed.
-    if (!this.dirty && (this.reduced || now - (this.last || 0) < 33)) return;
+    // About 30 pictures a second while something moves; otherwise only when something changed.
+    if (!this.dirty && (this.reduced || !this.moves || now - (this.last || 0) < 33)) return;
     this.last = now;
     this.dirty = false;
+    this.paint?.(now);
     this.draw((now - this.t0) / 1000);
   }
 
@@ -569,22 +714,33 @@ export class Twin3D {
     gl.disable(gl.CULL_FACE);
 
     // Collect every piece in world space.
-    const x = { t: this.reduced ? 0 : t, frac: (k) => this.frac(k), live: this.live };
+    this.moves = false;
+    const twin = this;
+    const x = { get t() { twin.moves = true; return twin.reduced ? 0 : t; }, frac: (k) => this.frac(k), live: this.live };
     const solid = [], clear = [];
     const put = (g, pos, R, s, c, a = 1, e = 0) => (a < 0.995 ? clear : solid).push({ g, pos, R, s, c, a, e });
+    const detailed = [];
     for (const { o, R, pos } of this.items) {
+      if (!this.shown(o)) continue;
+      if (o.type === 'model') {
+        const model = this.models.get(o.props.model), part = model?.head.parts[o.props.part];
+        if (part) { detailed.push({ o, R, pos, model, part }); continue; }
+      }
       for (const p of (BUILD[o.type] || BUILD.box)(o, o.size[0], o.size[1], o.size[2], x)) {
         put(p.g, add(pos, app3(R, p.p)), p.r ? mul3(R, p.r) : R, p.s, p.c, p.a ?? 1, p.e ?? 0);
       }
     }
     for (const { l, seg, total, r, c } of this.links) {
       const flowing = l.bind?.flow ? this.frac(l.bind.flow) > 0 : false;
-      for (let i = 0; i < seg.length; i++) {
+      if (flowing) this.moves = true;
+      // The tubes of a detailed model are part of it already: then only what moves in them is drawn.
+      const drawn = l.style !== 'flow' || !this.items.some(({ o }) => o.type === 'model' && this.models.get(o.props.model));
+      for (let i = 0; drawn && i < seg.length; i++) {
         const a = l.path[i], b = l.path[i + 1];
         if (seg[i] > 1e-6) put('cyl', scale(add(a, b), 0.5), alongY(sub(b, a)), [r * 2, seg[i], r * 2], c, 1, flowing ? 0.25 : 0.05);
         put('sph', a, I3, [r * 2.25, r * 2.25, r * 2.25], c, 1, flowing ? 0.25 : 0.05);
       }
-      put('sph', l.path.at(-1), I3, [r * 2.25, r * 2.25, r * 2.25], c, 1, 0.05);
+      if (drawn) put('sph', l.path.at(-1), I3, [r * 2.25, r * 2.25, r * 2.25], c, 1, 0.05);
       if (flowing && total > 0 && !this.reduced) {
         const n = clamp(Math.floor(total / 0.22), 1, 14);
         for (let k = 0; k < n; k++) {
@@ -615,6 +771,7 @@ export class Twin3D {
     for (const [id, col] of [[this.hovered, look.hover], [this.selected, look.chosen]]) {
       const it = id && this.items.find((i) => i.o.id === id);
       if (!it) continue;
+      if (it.o.type === 'model' && this.models.get(it.o.props.model)) continue; // tinted instead
       const s = it.o.size.map((v) => v * 1.06 + 0.02);
       gl.uniformMatrix4fv(lprog.u.uM, false, this.model(add(it.pos, app3(it.R, [0, it.o.size[1] / 2, 0])), it.R, s));
       gl.uniform4f(lprog.u.uColor, ...col, 1);
@@ -649,10 +806,14 @@ export class Twin3D {
     gl.disable(gl.BLEND);
     gl.depthMask(true);
     solid.forEach(drawPiece);
+    if (detailed.length) this.drawModels(detailed, 0, { eye, vp, x });
+    gl.useProgram(prog.p);
+    bound = null;
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
     clear.forEach(drawPiece);
+    if (detailed.length) this.drawModels(detailed, 1, { eye, vp, x });
     gl.depthMask(true);
 
     // Labels are ordinary DOM text positioned over the canvas.
@@ -667,7 +828,9 @@ export class Twin3D {
         const sx = ((vp[0] * w[0] + vp[4] * w[1] + vp[8] * w[2] + vp[12]) / cw * 0.5 + 0.5) * this.w;
         const sy = (0.5 - (vp[1] * w[0] + vp[5] * w[1] + vp[9] * w[2] + vp[13]) / cw * 0.5) * this.h;
         const show = cw > 0 && sx > -40 && sx < this.w + 40 && sy > 0 && sy < this.h + 20;
-        if (show) spots.push({ el, x: sx, y: sy - 12, half: el.textContent.length * 3.2 + 11, rank: (o.id === this.selected ? 0 : el.lastChild.textContent ? 1e6 : 2e6) + cw });
+        // Close up, names of parts behind the one looked at would only cover it.
+        const behind = this.cam.dist < this.home.dist * 0.7 && cw > this.cam.dist * 1.12 && o.id !== this.selected && o.id !== this.hovered;
+        if (show && !behind && this.shown(o) && !el.classList.contains('quiet')) spots.push({ el, x: sx, y: sy - 12, half: el.textContent.length * 3.2 + 11, rank: (o.id === this.selected || o.id === this.hovered ? 0 : el.lastChild.textContent ? 1e6 : 2e6) + cw });
         else el.classList.remove('placed');
       }
       spots.sort((a, b) => a.rank - b.rank);
@@ -682,11 +845,68 @@ export class Twin3D {
     }
   }
 
+  /** Draw the parts of detailed models: solid surfaces first (clear = 0), see-through ones later (clear = 1). */
+  drawModels(list, clear, { eye, vp, x }) {
+    const gl = this.gl, { p, u } = this.modelProg, { look } = this;
+    gl.useProgram(p);
+    gl.uniformMatrix4fv(u.uVP, false, vp);
+    gl.uniform3f(u.uEye, ...eye);
+    // The lamps stand beside the viewer and turn along, so every side of a model is lit well.
+    const lamp = (turn, lift) => norm([Math.sin(this.cam.az + turn), lift, Math.cos(this.cam.az + turn)]);
+    gl.uniform3f(u.uKey, ...lamp(0.55, 1.15));
+    gl.uniform3f(u.uSide, ...lamp(-1.1, 0.45));
+    gl.uniform1f(u.uAmbient, look.light ? 1.05 : 0.9);
+    gl.uniform1i(u.uTex, 0);
+    for (const i of [0, 1, 2, 3]) gl.enableVertexAttribArray(i);
+    if (clear) list = list.filter((d) => [...d.part.ranges, ...(d.model.head.parts[d.part.like]?.ranges || [])].some((r) => r[3])).sort((a, b) => len(sub(b.pos, eye)) - len(sub(a.pos, eye)));
+    for (const { o, R, pos, model, part } of list) {
+      const { head } = model, span = sub(head.hi, head.lo);
+      gl.bindBuffer(gl.ARRAY_BUFFER, model.vb);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, model.ib);
+      gl.uniform3f(u.uLo, ...head.lo);
+      gl.uniform3f(u.uSpan, ...span);
+      const chosen = o.id === this.selected, running = !part.fill && o.props.part !== head.lamp && o.bind?.state && x.frac(o.bind.state) > 0;
+      gl.uniform4f(u.uTint, ...(chosen ? look.chosen : o.id === this.hovered ? look.hover : look.running), chosen ? 0.5 : o.id === this.hovered ? 0.28 : running ? 0.4 : 0);
+      if (part.fill) {
+        const [y0, y1] = part.fill, f = o.bind?.level ? x.frac(o.bind.level) : 0;
+        gl.uniform4f(u.uFill, ...(o.c || C.water).map((v) => v ** 2.2), o.bind?.level && f > 0 ? 0.8 : 0);
+        gl.uniform3f(u.uFillAt, y0, y1, y0 + (y1 - y0) * f);
+      } else gl.uniform4f(u.uFill, 0, 0, 0, 0);
+      const signal = o.props.part === head.lamp && o.bind?.state ? x.frac(o.bind.state) : null;
+      gl.uniform4f(u.uLamp, ...(signal === null ? [0, 0, 0, 0] : [...(signal > 0.6 ? [0.85, 0.04, 0.02] : signal > 0.1 ? [0.95, 0.45, 0.02] : [0.05, 0.6, 0.15]), 1]));
+      const screen = o.props.part === 'screen' && this.screenTexture;
+      gl.uniform4f(u.uScreen, ...(head.display || [0, 1, 0, 1]));
+      gl.uniform1f(u.uHasScreen, screen ? 1 : 0);
+      if (screen) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, screen); }
+      const ref = head.parts[part.like];
+      for (const [from, ranges] of [[part.box, part.ranges], [ref?.box, ref?.ranges || []]]) {
+        if (!ranges.some((r) => Number(r[3]) === clear)) continue;
+        // The part is moved from its place in the model to its place in the scene.
+        const s = [0, 1, 2].map((i) => o.size[i] / from[i + 3]);
+        const at = sub(pos, app3(R, [from[0] * s[0], from[1] * s[1], from[2] * s[2]]));
+        gl.uniformMatrix4fv(u.uM, false, this.model(at, R, s));
+        gl.uniformMatrix3fv(u.uN, false, [R[0] / s[0], R[3] / s[0], R[6] / s[0], R[1] / s[1], R[4] / s[1], R[7] / s[1], R[2] / s[2], R[5] / s[2], R[8] / s[2]]);
+        for (const [v0, i0, count, see] of ranges) {
+          if (Number(see) !== clear) continue;
+          const at0 = v0 * STRIDE;
+          gl.vertexAttribPointer(0, 3, gl.UNSIGNED_SHORT, true, STRIDE, at0);
+          gl.vertexAttribPointer(1, 3, gl.BYTE, true, STRIDE, at0 + 8);
+          gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, STRIDE, at0 + 12);
+          gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, true, STRIDE, at0 + 16);
+          gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, i0 * 2);
+        }
+      }
+    }
+    gl.disableVertexAttribArray(2);
+    gl.disableVertexAttribArray(3);
+  }
+
   model(pos, R, s) {
     return new Float32Array([R[0] * s[0], R[3] * s[0], R[6] * s[0], 0, R[1] * s[1], R[4] * s[1], R[7] * s[1], 0, R[2] * s[2], R[5] * s[2], R[8] * s[2], 0, pos[0], pos[1], pos[2], 1]);
   }
 
   destroy() {
+    this.gone = true;
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
     this.io.disconnect();
