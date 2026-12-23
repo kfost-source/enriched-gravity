@@ -3,7 +3,7 @@
 // The calendar (Date.now) can be set to anything. The stopwatch (uptime) cannot, but it starts
 // again with the hub. Both are used together here.
 import { log } from './log.js';
-import { audit, col } from './store.js';
+import { audit, col, db } from './store.js';
 import { HttpError } from './security.js';
 import { uptime } from './clock.js';
 
@@ -47,7 +47,27 @@ export const dateOf = (t) => t - lived() + Date.now();
 
 /* ---------- is the date good enough to delete by? ---------- */
 
-let trusted = finite(kept.trusted, wall); // the latest date that is not in doubt
+/**
+ * Version 0.1.0 and others saved no date, so the first start goes by the last reading. A reading that comes weeks after all
+ * others, with no day of readings before it, may be from a wrong date: the one before counts, and at worst the owner is asked once.
+ * Without any readings, summaries and alerts are all that could be deleted, so the newest of them counts.
+ */
+function lastReading() {
+  const next = db.prepare('SELECT project, channel FROM samples WHERE (project, channel) > (?, ?) ORDER BY project, channel LIMIT 1');
+  const newest = db.prepare('SELECT MAX(ts) AS ts FROM samples WHERE project = ? AND channel = ? AND ts < ?');
+  const all = [];
+  for (let s = next.get('', ''); s; s = next.get(s.project, s.channel)) all.push(s);
+  const before = (t) => all.reduce((max, s) => Math.max(max, newest.get(s.project, s.channel, t).ts ?? 0), 0);
+  let last = before(Number.MAX_SAFE_INTEGER);
+  if (!last) return db.prepare('SELECT MAX(t) AS t FROM (SELECT MAX(hour) AS t FROM hourly UNION ALL SELECT MAX(opened) FROM alerts)').get().t || Date.now();
+  for (;;) {
+    const older = before(last - DAY);
+    if (!older || last - older <= ASK_FROM) return last;
+    last = older;
+  }
+}
+
+let trusted = finite(kept.trusted, null) ?? lastReading(); // the latest date that is not in doubt
 let before = finite(kept.date, trusted), checked = uptime(); // the date at the last check, also before a restart
 let behind = finite(kept.behind, 0); // how long the hub has run with a date well before that
 // The date has jumped ahead. since: how long the hub has run in all since then. lived: how long with nothing new to doubt.

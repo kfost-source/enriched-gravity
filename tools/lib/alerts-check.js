@@ -1,13 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Browser checks of the Alerts screen, on its own hub with made-up alerts.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { axeCheck } from './access-check.js';
 import { Hub } from './hub.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function alertChecks(fx, check, shots) {
+const KINDS = ['low', 'high', 'end', 'silent', 'offline', 'stop', 'limited', 'unprotected'];
+const STATES = [{}, { acked: -1 }, { snoozed: 1 }, { acked: -1, snoozed: 1 }, { recovering: true }, { simulated: true }];
+
+/** The page is given these alerts in place of the hub's. axe-core then looks at them all. */
+async function everyAlert(fx, hub, project, check, source) {
+  const t = Date.now(), at = (hours) => (hours ? t + hours * 3_600_000 : null);
+  const one = { project: project.id, projectName: project.name, label: 'pH', value: 7.24, bound: 6.5, unit: 'pH', opened: at(-2), acked: null, snoozed: null, detail: null, recovering: false, simulated: false };
+  const all = KINDS.flatMap((kind) => STATES.map((s) => ({ ...one, ...s, kind, value: ['silent', 'offline'].includes(kind) ? at(-3) : 7.24, detail: kind === 'limited' ? 'its longest run is over' : null, acked: at(s.acked), snoozed: at(s.snoozed) })))
+    .map((a, i) => ({ id: i + 1, ...a }));
+  all.push({ ...one, id: 'date', project: null, projectName: 'Hub', kind: 'date', value: t, bound: at(-1500) });
+  const quiet = all.filter((a) => a.snoozed);
+  for (const [size, width, height] of [['desktop', 1280, 800], ['phone', 390, 844]]) for (const theme of ['dark', 'light']) {
+    const page = await fx.page({ width, height, cookies: hub.cookies, preload: `() => { try { localStorage.setItem('eg-theme', '${theme}'); } catch {} }` });
+    await page.goto(`${hub.origin}/#/alerts`);
+    await page.until(`document.querySelector('.alert') && document.querySelector('tbody tr')`);
+    await page.eval(`import('/js/api.js').then(({ api }) => { const get = api.get; api.get = async (...a) => (a[0] === '/api/alerts' ? { open: window.__open } : get(...a)); return 1; })`);
+    for (const [name, open] of [['every kind', all], ['only snoozed ones', quiet], ['none', []]]) {
+      await check(`axe, ${size}, ${theme}: open alerts, ${name}`, async () => {
+        await page.eval(`(window.__open = ${JSON.stringify(open)}, window.dispatchEvent(new Event('eg:alerts')), 1)`);
+        await page.until(`document.querySelectorAll('.alert').length === ${open.length}`, 'the alerts');
+        await axeCheck(page, source);
+      });
+    }
+    await page.close();
+  }
+}
+
+export async function alertChecks(fx, check, shots, axe) {
   const hub = await Hub.create();
   try {
     await hub.start();
@@ -133,7 +162,10 @@ export async function alertChecks(fx, check, shots) {
       await page.close();
     }
 
-    // On this hub, because it ends the sign-in.
+    // Which alerts are open during the checks of all screens depends on the time they take, so here is every kind in every state.
+    if (axe) await everyAlert(fx, hub, live, check, fs.readFileSync(axe, 'utf8'));
+
+    // On this hub and last, because it ends the sign-in.
     await check('no old project name stays in the window title or for a screen reader', async () => {
       const page = await fx.page({ cookies: hub.cookies });
       const named = () => page.eval(`[document.title, document.querySelector('.shell > .sr-only[role=status]')?.textContent ?? '']`);

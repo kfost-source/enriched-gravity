@@ -76,6 +76,8 @@ before(async () => {
       [thisHour - 20 * DAY, 4], [thisHour - 20 * DAY + 60_000, 8], [thisHour - 20 * DAY + HOUR - 1, 6],
       [thisHour - 20 * DAY + HOUR, 10], [thisHour - HOUR, 1], [thisHour, 3],
     ]) add.run(p.id, key, ts, v);
+    // Without a saved date, the hub would ask about the weeks without readings before it deletes anything.
+    db.prepare("INSERT INTO docs (col, id, data) VALUES ('meta', 'clock', ?)").run(JSON.stringify({ trusted: Date.now(), date: Date.now(), seen: Date.now() }));
   });
   await start();
 });
