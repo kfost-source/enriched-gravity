@@ -81,7 +81,7 @@ export function sparkline(ch, onOpen) {
   const line = s('path', { class: 'line' }), area = s('path', { class: 'area' }), low = s('path', { class: 'limit' }), high = s('path', { class: 'limit' });
   const svg = s('svg', { class: 'sparkline', viewBox: '0 0 100 30', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, area, low, high, line);
   const text = h('span', 'Collecting readings…');
-  const el = h('button.spark-btn', { type: 'button', 'aria-label': `Open the ${ch.label} chart`, on: { click: onOpen } }, svg, h('span.range-text', h('span', `Last ${SPARK_MINUTES} min`), text));
+  const el = h('button.spark-btn', { type: 'button', on: { click: onOpen } }, svg, h('span.sr-only', `Open the ${ch.label} chart. `), h('span.range-text', h('span', `Last ${SPARK_MINUTES} min`), ' ', text));
   const series = new Series(SPARK_MINUTES * MIN, 10_000);
   const redraw = perFrame(el, () => {
     const p = series.points;
@@ -157,7 +157,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   const inside = s('svg', {}, band, edges, area, spread, line); // cuts off what lies outside the window
   const limits = [['warnLow', 'Low limit'], ['warnHigh', 'High limit']].map(([k, name]) => ({ v: ch[k], name, path: s('path', { class: 'limit' }), text: s('text', { class: 'limit-text', 'text-anchor': 'end' }) }));
   const cross = s('path', { class: 'cross' }), mark = s('circle', { class: 'mark', r: 5 }), entries = s('g'), none = s('text', { 'text-anchor': 'middle' });
-  const svg = s('svg', { role: 'img', tabindex: 0 }, grid, inside, limits.map((l) => [l.path, l.text]), cross, mark, entries, none);
+  const svg = s('svg', { role: 'img', 'aria-label': `${ch.label} chart`, tabindex: 0 }, grid, inside, limits.map((l) => [l.path, l.text]), cross, mark, entries, none);
   const tipValue = h('b'), tipTime = h('span'), tipMarks = h('div'), tip = h('div.tip.hidden', { role: 'status' }, tipValue, tipTime, tipMarks);
   const cover = h('div.skel', { 'aria-hidden': 'true' });
   const plot = h('div.chart', svg, tip, cover);

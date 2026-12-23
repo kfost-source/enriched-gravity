@@ -6,18 +6,21 @@
 //   npm run check:ui                      checks only
 //   npm run check:ui -- --shots <folder>  also saves a picture of each screen
 //   npm run check:ui -- --failed <folder> saves a picture of the screen when a check fails
+//   npm run check:ui -- --axe <file>      also runs the accessibility checker axe-core, see test/axe
+// A new screen only has to be added to SCREENS: every check of all screens then includes it.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { Hub } from './lib/hub.js';
 import { Firefox, lastUsed } from './lib/firefox.js';
+import { accessChecks } from './lib/access-check.js';
 import { offlineChecks } from './lib/offline-check.js';
 import { alertChecks } from './lib/alerts-check.js';
 import { fullChartChecks } from './lib/chart-check.js';
 import { twinChecks } from './lib/twin-check.js';
 
-const { values: opt } = parseArgs({ options: { shots: { type: 'string' }, failed: { type: 'string' } } });
+const { values: opt } = parseArgs({ options: { shots: { type: 'string' }, failed: { type: 'string' }, axe: { type: 'string' } } });
 if (opt.shots) fs.mkdirSync(opt.shots, { recursive: true });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
@@ -283,6 +286,8 @@ try {
     }
     await page.close();
   }))]);
+
+  await accessChecks({ fx, hub, screens: SCREENS, check, axe: opt.axe });
 
   // Each has its own hub, and all spend most of their time waiting.
   await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots)]);

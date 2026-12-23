@@ -50,6 +50,8 @@ Tested with simulated hardware only.
 
 - The first screen is a much smaller download, and screens open faster on a slow connection.
 - The database is upgraded in one step when a new version starts, after a copy of it has been saved.
+- Easier to use without a mouse, with large text or with a screen reader. What you have selected is no longer
+  hidden under a menu, and every page names its window.
 
 ### Safer
 

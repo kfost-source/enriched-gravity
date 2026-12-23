@@ -24,6 +24,7 @@ const MORE = [
   ['settings', 'cog', 'Settings', 'Name, site, appearance, and deleting the project.'],
 ];
 const TABS = [...MAIN, ...MORE];
+export const tabName = (tab) => (TABS.find(([key]) => key === tab) ?? TABS[0])[2];
 const KIND_LABEL = { plan: 'Plan', safety: 'Safety', parts: 'Parts', build: 'Build', wiring: 'Wiring', firmware: 'Firmware', connect: 'Connect', test: 'Test' };
 
 const FRESH_MS = 15_000, SILENT_MS = 25_000, DOUBT_MS = 2500;
@@ -410,7 +411,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       onPick: (part) => { picked = part; },
     });
     if (!saved) draw(CHARTS[0][0]);
-    const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but no controller is online. ', h('a', { href: `#/p/${id}/hardware` }, 'Connect a controller or switch to simulation →')));
+    const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but no controller is online. ', h('a.in-text', { href: `#/p/${id}/hardware` }, 'Connect a controller or switch to simulation →')));
     const age = () => { noData.classList.toggle('hidden', !!saved || !!project.sim || project.nodesOnline > 0); screen.el.classList.toggle('stale', !!saved || hubNow() - lastData > FRESH_MS); };
     const show = () => { screen.update(values); age(); };
     body.append(noData, screen.el);
@@ -440,7 +441,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       }
     }
     if (!project.channelDefs.length) body.append(h('div.card', blank({ ic: 'gauge', title: 'Nothing to show yet', text: 'This project has no sensors or controls. Ask your AI to add them, or paste a design on the AI tab.', action: h('a.btn', { href: `#/p/${id}/ai` }, 'Go to the AI tab') })));
-    const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but no controller is online. ', h('a', { href: `#/p/${id}/hardware` }, 'Connect a controller or switch to simulation →')));
+    const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but no controller is online. ', h('a.in-text', { href: `#/p/${id}/hardware` }, 'Connect a controller or switch to simulation →')));
     const drawNoData = () => noData.classList.toggle('hidden', !!saved || !!project.sim || project.nodesOnline > 0);
     drawNoData();
     body.append(noData);
@@ -644,7 +645,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       h('section.card.mt',
         h('div.row.between', h('div', h('span.eyebrow', 'Nodes'), h('h2', { style: { 'margin-top': '6px' } }, 'Controllers in this project')), h('button.btn.primary', { type: 'button', on: { click: addNode } }, icon('plus', 16), 'Add node')),
         project.nodeList.length
-          ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th'))),
+          ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th', h('span.sr-only', 'Actions')))),
             h('tbody', project.nodeList.map((n) => h('tr', h('td', n.name, h('div.small.faint.mono', n.id)),
               h('td', n.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), 'Offline'), refusedLimits(n)),
               h('td', ago(n.lastSeen)), h('td.small', n.channels.length ? n.channels.join(', ') : '–'),
@@ -668,7 +669,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       h('div.col.gap-lg',
         h('section.card', h('span.eyebrow', 'With a connection'), h('h2', { style: { margin: '6px 0 10px' } }, 'Design it with Claude or ChatGPT'),
           h('ol.muted', { style: { margin: 0, 'padding-left': '18px' } },
-            h('li', h('a', { href: '#/ai' }, 'Connect Claude or ChatGPT'), ' to this hub (once).'),
+            h('li', h('a.in-text', { href: '#/ai' }, 'Connect Claude or ChatGPT'), ' to this hub (once).'),
             h('li', 'Start a conversation with the prompt below.'),
             h('li', 'Watch the Twin tab: the model, dashboard and build guide update here as it works.')),
           h('pre.codeblock.mt', prompt),

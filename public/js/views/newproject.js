@@ -45,7 +45,7 @@ export function newProjectView(main) {
       h('div.col',
         h('div', h('span.eyebrow', 'Typical hardware cost'), h('div.price', `${money(t.low)} – ${money(t.high)}${n === 6 ? '+' : ''}`),
           h('p.hint', 'A rough guide, not a quote. The software is free; set your own budget below.')),
-        h('div.kv', h('dt', 'Build time'), h('dd', t.time), h('dt', 'Live channels'), h('dd', t.channels)),
+        h('dl.kv', { style: { margin: 0 } }, h('dt', 'Build time'), h('dd', t.time), h('dt', 'Live channels'), h('dd', t.channels)),
         h('div.col', { style: { gap: '7px' } }, METERS.map((m, i) => h('div.meter', h('span', m), h('div.progress', h('i', { style: { width: `${(t.meters[i] / 6) * 100}%` } })))))));
     sync();
   }
