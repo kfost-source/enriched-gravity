@@ -344,6 +344,12 @@ function simOf(project) {
   return st;
 }
 
+/** The simulated machine of a project in Simulation, or null. It is the one that the project's readings come from. */
+export function simulatedMachine(project, name) {
+  if (!project.sim?.enabled || !project.channels.some((c) => c.sim?.machine === name)) return null;
+  return ((simOf(project).machines ||= {})[name] ||= MACHINES[name]());
+}
+
 function simStep(project, dt) {
   const st = simOf(project);
   for (const k of Object.keys(st.vals)) if (!project.channels.some((c) => c.key === k)) delete st.vals[k];
@@ -366,8 +372,14 @@ export function simulate(channels, vals, { t, dt, random = Math.random, machines
     if (c.kind === 'actuator') continue;
     const s = c.sim || { model: 'noise', base: (c.min + c.max) / 2, amplitude: (c.max - c.min) * 0.03 };
     let v = vals[c.key];
-    if (s.model === 'machine') v = (read[s.machine] ??= signals(s.machine))[s.signal] ?? v;
-    else if (s.model === 'constant') v = s.value ?? v;
+    if (s.model === 'machine') {
+      v = (read[s.machine] ??= signals(s.machine))[s.signal];
+      if (v === undefined) { // the machine doesn't say, and nobody makes a value up
+        delete vals[c.key];
+        continue;
+      }
+    }
+    if (s.model === 'constant') v = s.value ?? v;
     else if (s.model === 'noise') {
       const a = s.amplitude ?? 1;
       v += ((s.base ?? v) - v) * Math.min(1, 0.08 * dt) + rnd() * a * 0.35 * Math.sqrt(dt);

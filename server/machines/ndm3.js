@@ -95,6 +95,8 @@ const S = {
 export function readNdm3(state) {
   const out = {};
   for (const [key, [, , , , , read]] of Object.entries(S)) {
+    const [, n] = /^zone_(\d)_(?:ec|tank)$/.exec(key) || [];
+    if (n && state.zones[n - 1].link === 0) continue; // without a sensor kit there is nothing to read in that tank
     const v = read(state);
     if (typeof v === 'number' && Number.isFinite(v)) out[key] = v;
   }
@@ -104,9 +106,11 @@ export const NDM3_SIGNALS = Object.keys(S);
 
 /** A new project's machine has been running for this long, in seconds, and is just sending a batch. */
 export const NDM3_START = 35_820;
+/** One zone has no sensor kit, so the machine sends it nothing by itself during the day: that is the owner's to ask for. */
+export const NDM3_UNLINKED = [4];
 export function simulateNdm3() {
-  const machine = createNdm3({ seconds: NDM3_START });
-  return { step: (dt) => machine.step(dt), read: () => readNdm3(machine.state()) };
+  const machine = createNdm3({ seconds: NDM3_START, unlinked: NDM3_UNLINKED });
+  return { step: (dt) => machine.step(dt), read: () => readNdm3(machine.state()), state: machine.state, request: machine.request };
 }
 
 function channels() {

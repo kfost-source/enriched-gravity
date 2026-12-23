@@ -154,7 +154,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
     estop?.el.classList.toggle('hidden', !!p.channelDefs && !p.channelDefs.some((c) => c.kind === 'actuator')); // nothing here that it could stop
     head.append(h('div.row.wrap', h('span.chip', p.tierName),
       p.sim ? h('span.chip.aqua', h('span.dot'), 'Simulation') : saved ? h('span.chip', h('span.dot'), 'Live hardware') : h('span.chip.ok', h('span.dot'), `Live hardware · ${p.nodesOnline} of ${p.nodes} online`),
-      saved || !by ? null : h('span.chip', by), project && !saved ? liveChip : null, saved ? null : estop.el));
+      saved || !by ? null : h('span.chip', by), project && !saved ? liveChip : null, saved ? null : estop.el,
+      p.scene?.objects.some((o) => o.props?.model === 'ndm-v3') ? h('span.small.faint.at-machine', icon('alert', 14), 'This app cannot stop the machine. Use its red button.') : null));
     drawLive();
   }
   tabsEl.append(...TABS.filter(([t]) => !saved || t === 'twin' || t === 'dashboard').map(([t, ic, label]) => h('a', { href: `#/p/${id}/${t}`, 'data-tab': t }, icon(ic, 16), label)));
@@ -359,7 +360,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /* ================= Dashboard ================= */
   /** This machine has a control screen of its own, with its real devices and flow. */
-  function machineTab({ ndm3Dashboard }) {
+  function machineTab({ ndm3Dashboard, machineRequests }) {
     let trend = null;
     const holder = h('div.trend-chart'), draw = (key) => {
       trend?.destroy();
@@ -367,7 +368,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
       clear(holder).append(trend.el);
     };
     const CHARTS = [['outlet_ec', 'Outlet EC'], ['outlet_ph', 'Outlet pH'], ['tank_m_level', 'Mixing tank'], ['tank_w_level', 'Water tank']].filter(([k]) => project.channelDefs.some((c) => c.key === k));
+    const requests = saved || !machineRequests ? null : machineRequests(id, () => project);
     const screen = ndm3Dashboard(project, {
+      requests,
       openChart: saved ? null : openChart, chosen: picked,
       chart: saved ? null : h('div', h('div.row.between.wrap', h('h2', 'Readings over time'), segmented(CHARTS, CHARTS[0][0], draw)), holder),
       onModel: (part) => { picked = part; location.hash = `#/p/${id}/twin`; },
@@ -382,7 +385,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const design = JSON.stringify([project.channelDefs, project.scene]);
     return {
       onDesign: () => { if (JSON.stringify([project.channelDefs, project.scene]) !== design) drawTab(); else age(); },
-      onNodes: age, onSource: drawTab, onTick: age, onSync: show,
+      onNodes: age, onSource: drawTab, onSync: () => { show(); requests?.refresh(); }, onMachine: () => requests?.refresh(),
+      onTick: () => { age(); requests?.refresh(); }, onAutomation: () => requests?.refresh(),
       onValues(v, t) { show(); for (const c of CHARTS) if (v[c[0]] !== undefined) trend?.key === c[0] && trend.add(t, v[c[0]]); },
       destroy() { trend?.destroy(); },
     };
@@ -394,7 +398,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       if (!machineScreen) {
         const mine = {};
         body.append(loadingNote('Loading the control screen'), h('div.widgets', skeletonCards(6, 'widget')));
-        import('../ndm3.js').then((m) => { machineScreen = m; if (ctl === mine) drawTab(); }).catch((e) => { machineScreen = { isNdm3: () => false }; if (ctl === mine) { toast(e.message, 'bad'); drawTab(); } });
+        Promise.all([import('../ndm3.js'), import('../machine-requests.js')]).then(([m, r]) => { machineScreen = { ...m, ...r }; if (ctl === mine) drawTab(); }).catch((e) => { machineScreen = { isNdm3: () => false }; if (ctl === mine) { toast(e.message, 'bad'); drawTab(); } });
         return mine;
       }
     }
@@ -820,6 +824,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     on('design', refresh((changed) => ctl?.onDesign?.(changed)));
     on('nodes', refresh(() => ctl?.onNodes?.()));
     on('command', (c) => ctl?.onCommand?.(c));
+    on('machine', () => ctl?.onMachine?.());
     on('automation', (d) => { estop.set(d.stop); ctl?.onAutomation?.(); });
     es.onerror = () => {
       if (!alive) return;

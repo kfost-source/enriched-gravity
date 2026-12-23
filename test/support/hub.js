@@ -123,6 +123,14 @@ export class Hub {
     await done;
   }
 
+  /** Let seconds pass one by one: the hub does all that it does in each of them. */
+  async live(seconds) {
+    this.offset += seconds * 1000;
+    const done = once(this.proc, 'message');
+    this.proc.send({ seconds });
+    await done;
+  }
+
   /** The authenticator's next code. Each code works once, so time moves on first. */
   async code() {
     await this.advance(30 * SECOND);

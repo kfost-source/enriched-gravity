@@ -9,7 +9,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { NDM3_START, readNdm3 } from '../../server/machines/ndm3.js';
+import { NDM3_START, NDM3_UNLINKED, readNdm3 } from '../../server/machines/ndm3.js';
 import { createNdm3 } from '../../server/machines/ndm3-sim.js';
 import { STATION } from './designs.js';
 
@@ -152,11 +152,12 @@ export class Hub {
     const end = Date.now() - 1000;
     db.exec('BEGIN');
     if (project.channelDefs[0]?.sim?.model === 'machine') {
-      const machine = createNdm3(), last = {};
+      const machine = createNdm3({ unlinked: NDM3_UNLINKED }), last = {};
       for (let ago = Math.min(NDM3_START, minutes * 60); ago > 0; ago -= everySec) {
         machine.step(everySec);
         const now = readNdm3(machine.state());
         for (const c of project.channelDefs) {
+          if (now[c.key] === undefined) continue; // no sensor there
           // Like the hub itself: every change of a switch, and one sample of everything else each time.
           if ((c.type === 'boolean' || c.labels) && last[c.key] === now[c.key]) continue;
           add.run(project.id, c.key, end - ago * 1000, now[c.key]);
