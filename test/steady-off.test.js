@@ -5,8 +5,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
 import path from 'node:path';
 import { cleanEnv, Hub, NodeClient, MINUTE, ROOT, SECOND } from './support/hub.js';
+import { keepStops } from '../server/automation-restore.js';
 import { confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -321,6 +323,52 @@ test('when its settings cannot be read, the hub leaves it to each controller wha
   await damage(JSON.stringify(doc));
   await wait(1200);
   assert.equal((await off())?.safe, undefined);
+});
+
+test('an "off" pressed while a version was tried is repeated after that version is undone', async (t) => {
+  for (const how of ['not confirmed', 'then Simulation', 'confirmed', 'taken back']) {
+    const { hub, owner, base, command, byAgent, sync } = await setUp(t);
+    const file = path.join(hub.dataDir, 'enriched-gravity.db'), before = path.join(hub.dataDir, 'before.db'), tried = path.join(hub.dataDir, 'tried.db');
+    await wait(1200); // what the hub saves once a second
+    const complete = () => {
+      const db = new DatabaseSync(file, { timeout: 5000 });
+      db.exec('PRAGMA journal_mode = DELETE'); // no changes left in a file beside it
+      db.close();
+    };
+    await hub.restart(() => {
+      complete();
+      fs.copyFileSync(file, before);
+    });
+    await owner.refresh();
+    await command(0);
+    const [off] = await sync(1);
+    if (how === 'confirmed') await sync(0, [off.id]);
+    if (how === 'taken back') await command(1);
+    if (how === 'then Simulation') await owner.call('PATCH', base, { sim: true });
+    await wait(1200);
+    // What the service does with the two databases. Twice, as after a power cut.
+    await hub.restart(() => {
+      complete();
+      fs.renameSync(file, tried);
+      const db = new DatabaseSync(before);
+      const state = () => db.prepare('SELECT state FROM automation').get().state;
+      assert.equal(keepStops(() => new DatabaseSync(tried, { readOnly: true }), db), null);
+      const once = state();
+      keepStops(() => new DatabaseSync(tried, { readOnly: true }), db);
+      assert.equal(state(), once);
+      db.close();
+      fs.renameSync(before, file);
+    });
+    await wait(1200);
+    const holds = ['not confirmed', 'then Simulation'].includes(how);
+    if (holds) {
+      assert.match(await byAgent(1), WAITS, how);
+      const [again] = await sync(1);
+      assert.equal(again?.value, 0, how);
+      await sync(0, [again.id]);
+      assert.match(await byAgent(1), /"status":"pending"/, 'confirmed now');
+    } else assert.deepEqual(told(await sync(1)), [], how);
+  }
 });
 
 const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys; sys.exit(sys.version_info < (3, 8))']).status === 0);

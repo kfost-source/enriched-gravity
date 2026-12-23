@@ -3,7 +3,7 @@
 // An emergency stop, running times and what real hardware is doing are facts of today, so they stay.
 import path from 'node:path';
 import { checkSaved } from './automation-format.js';
-import { endLater, hardwareView, newState, oweRest, resumeOwed, safeOf } from './limits.js';
+import { endLater, hardwareView, newState, oweOff, oweRest, resumeOwed, safeOf } from './limits.js';
 import { migrate } from './migrations.js';
 
 const hasTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'automation'").get();
@@ -126,9 +126,10 @@ export function keepStops(current, next, { checked = false } = {}) {
       const stop = was.stop || (unknown ? hasOutputs : now?.stop) ? 1 : 0;
       // Going back switches schedules off by itself, so there that says nothing about what the owner wants.
       const off = stop || (!unknown && !tried.isOlder && !now?.enabled);
-      if (stop === was.stop && !(off && was.enabled)) return;
+      const state = unknown ? was.state : keepOffs(was.state, now, parse(data), parse(tried.projects.get(id)));
+      if (stop === was.stop && state === was.state && !(off && was.enabled)) return;
       const reason = !off || !was.enabled ? was.off_reason : unknown ? 'Nobody can tell what was stopped while another version was tried.' : 'It was off, or stopped, when the other version was given up.';
-      const { set_print: _, ...values } = { ...was, stop, enabled: off ? null : was.enabled, off_reason: reason, revision: Math.max(was.revision, now?.revision ?? 0) };
+      const { set_print: _, ...values } = { ...was, state, stop, enabled: off ? null : was.enabled, off_reason: reason, revision: Math.max(was.revision, now?.revision ?? 0) };
       save.run(values);
     });
   }
@@ -141,6 +142,27 @@ const CANNOT_TELL = 'The newer or tried database cannot be read properly, so nob
 export const DAMAGED = 'Part of the database is damaged, so an emergency stop may be lost. Look at your hardware, and press the emergency stop again where you need it. Then restore a backup.';
 export const isDamage = (e) => [11, 26].includes(e.errcode & 0xff); // SQLITE_CORRUPT, SQLITE_NOTADB
 const versionOf = (db) => db.prepare('PRAGMA user_version').get().user_version;
+/**
+ * What the owner switched off meanwhile, and no controller has confirmed, is still to be done. An older version may
+ * not know of it, or save it in another way: then there is nothing to add.
+ * @returns the state for the project as it was before, as text
+ */
+function keepOffs(before, now, project, triedProject) {
+  const state = parse(before), then = parse(now?.state);
+  // The outputs of real hardware are parked while a project is in Simulation.
+  const live = (s, p) => (p?.sim?.enabled ? s.parked : s.outs), isMap = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!state || !then || !project || !triedProject || !isMap(live(state, project)) || !isMap(live(then, triedProject))) return before;
+  const outs = live(state, project);
+  let news = false;
+  for (const [key, o] of Object.entries(live(then, triedProject))) {
+    // Without "once" it is not the owner's, but hardware that going back would have put to rest.
+    if (o?.owed !== true || o.once !== true || outs[key]?.owed === true) continue;
+    if (!Array.isArray(project.channels) || !project.channels.some((c) => c?.key === key && c.kind === 'actuator')) continue;
+    oweOff({ outs }, key);
+    news = true;
+  }
+  return news ? JSON.stringify(state) : before;
+}
 function isReadable(row, project) {
   try {
     checkSaved(row, parse(project).channels);
