@@ -7,6 +7,7 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 import { broadcast, latest, queueCommand, setOutputGuard, simulate } from './telemetry.js';
 import { endLater, endManual, hardwareView, newState, noteSent, refusal, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
+import * as dosing from './dosing-hub.js';
 import { EMPTY, Refused, channelPrint, designConflict, loosened, otherSafe, validateAutomation } from './automation-format.js';
 
 const now = S.now;
@@ -57,7 +58,7 @@ function of(project) {
     }
     a = {
       project: project.id, enabled: null, offReason: null, stop: false, previewed: null, setPrint: '', revision: 0, broken: false, ...saved,
-      clock: wallClock(saved.doc.timeZone), last: performance.now(), outputs: {}, faults: {}, asked: {}, acked: {}, gaveUp: {}, told: {}, savedAt: 0, rows: 0, unsaved: false,
+      clock: wallClock(saved.doc.timeZone), last: performance.now(), outputs: {}, faults: {}, usable: {}, asked: {}, acked: {}, gaveUp: {}, told: {}, savedAt: 0, rows: 0, unsaved: false,
     };
     loaded.set(project.id, a);
     if (project.sim?.enabled) toRest(project, a); // in case the hub stopped in the middle of a switch
@@ -222,7 +223,7 @@ function whyNot(project, a) {
 }
 
 const warn = (what, e) => log.warn('automation_problem', `automation: ${what}: ${e.message}`);
-const isActive = (a) => a.stop || a.enabled || Object.keys(a.doc.limits).length > 0 || Object.values(a.state.outs).some((o) => o.ending || o.by) || Object.keys(a.state.real).length > 0;
+const isActive = (project, a) => a.stop || dosing.isPresent(project) || a.enabled || Object.keys(a.doc.limits).length > 0 || Object.values(a.state.outs).some((o) => o.ending || o.by) || Object.keys(a.state.real).length > 0;
 
 /** Bring counters, timers and decisions up to this moment. */
 function look(project, a) {
@@ -230,7 +231,10 @@ function look(project, a) {
   a.last = t;
   const on = !!a.enabled && !whyNot(project, a);
   const readings = readingsOf(project);
-  return { t, readings, r: step(a.doc, project.channels, a.state, { elapsed, at: a.clock(now()), readings, stop: a.stop, programsOn: on, targets: on ? targetsOf(project, a.doc) : {} }) };
+  const wishes = dosing.run(project, { elapsed, stop: a.stop, readings, usable: a.usable, outs: a.state.outs, manual: a.state.manual, doc: a.doc }) || {};
+  const r = step(a.doc, project.channels, a.state, { elapsed, at: a.clock(now()), readings, stop: a.stop, programsOn: on, targets: on ? targetsOf(project, a.doc) : {}, wishes });
+  a.usable = r.usable;
+  return { t, readings, r };
 }
 
 function tick(project) {
@@ -251,7 +255,8 @@ function tick(project) {
       warn('could not save that it is off', e); // its programs do not run all the same
     }
   }
-  if (!isActive(a)) {
+  if (!a.enabled) endManual(a.state, (key) => programmed(project, a, key)); // dosing ran it and is off now, so nobody would mind its timer
+  if (!isActive(project, a)) {
     if (a.savedAt === -Infinity && !a.broken && !a.unsaved) {
       try {
         save(a);
@@ -318,11 +323,11 @@ function tick(project) {
 
 function switchOff(project, a, reason, actor, ip = '') {
   change(a, { enabled: null, offReason: reason }, () => audit(actor, 'automation_off', `${project.name}: ${reason}`, ip));
-  endManual(a.state);
+  endManual(a.state, (key) => programmed(project, a, key));
   broadcast(project.id, 'automation', { stop: a.stop });
 }
 
-const programmed = (project, a, key) => !!a.enabled && !!project.sim?.enabled && a.doc.programs.some((p) => p.on && p.output === key);
+const programmed = (project, a, key) => dosing.runsOutput(project, key) || !!a.enabled && !!project.sim?.enabled && a.doc.programs.some((p) => p.on && p.output === key);
 let manualMs = MANUAL_MS; // set for the length of one call by the route below
 
 /**
@@ -382,7 +387,7 @@ const guard = {
     if (actor === 'automation') return noteSent(a.state, c.key, value);
     delete a.gaveUp[c.key];
     // Count up to this moment and again from it, so that short pulses between two rounds count too.
-    const count = isActive(a);
+    const count = isActive(project, a);
     if (count) look(project, a);
     noteSent(a.state, c.key, value);
     if (programmed(project, a, c.key)) {
@@ -466,7 +471,7 @@ const guard = {
         endLater(a.state, c.key); // from here on the design counts again, and nobody has set this output since
       }
     }
-    Object.assign(a, { asked: {}, acked: {}, gaveUp: {}, told: {}, outputs: {}, faults: {}, last: performance.now() });
+    Object.assign(a, { asked: {}, acked: {}, gaveUp: {}, told: {}, outputs: {}, faults: {}, usable: {}, last: performance.now() });
     look(project, a); // a limit that was used up holds from the first command on
     try {
       if (!a.broken) save(a);
@@ -512,6 +517,9 @@ const guard = {
   },
   safeOf: (project, c) => safeOf(of(project).doc, c),
   stopped: (project) => of(project).stop,
+  /** AI connections never run a dosing pump. */
+  forPeople: (project, key) => dosing.usesOutput(project, key),
+  simulated: dosing.simulateTank,
 };
 setOutputGuard(guard);
 
@@ -544,6 +552,7 @@ function runAll() {
     }
   }
   if (loaded.size > all.length) for (const id of loaded.keys()) if (!col.projects.get(id)) loaded.delete(id);
+  dosing.forgetDeleted();
 }
 
 export function startAutomation() {
@@ -654,6 +663,14 @@ async function preview(project, doc, { set = {}, silent = null } = {}) {
 /* ---------- routes ---------- */
 
 export function registerAutomation(route) {
+  dosing.registerDosing(route, {
+    docOf: (project) => of(project).doc,
+    stopped: (project) => of(project).stop,
+    look(project) {
+      tick(project);
+      broadcast(project.id, 'automation', { stop: of(project).stop });
+    },
+  });
   const get = (ctx) => col.projects.get(ctx.params.id) || (() => { throw new HttpError(404, 'not_found'); })();
   const checked = (project, input) => {
     try {
@@ -686,6 +703,8 @@ export function registerAutomation(route) {
     if (a.broken) throw unreadable();
     if (ctx.body.base !== docPrint(a.doc)) throw new HttpError(409, 'automation_changed', 'The automation was changed in another window. Load it again, then make your change.');
     const doc = checked(project, ctx.body.doc);
+    const taken = doc.programs.find((p) => dosing.usesOutput(project, p.output));
+    if (taken) throw new HttpError(400, 'bad_automation', `"${taken.name}" uses "${taken.output}", which is a dosing pump. Only the dosing plan may run it.`);
     if (a.stop && otherSafe(a.doc, doc, project.channels).length) throw new HttpError(409, 'stopped', 'Release the emergency stop before you change a safe value.');
     const weaker = loosened(a.doc, doc, project.channels);
     if (weaker.length && ctx.session.sudoUntil < now()) throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
@@ -700,7 +719,7 @@ export function registerAutomation(route) {
       if (a.enabled === null && next.offReason) audit('owner', 'automation_off', `${project.name}: ${next.offReason}`, ctx.ip);
     });
     a.state.locks = {}; // numbered by place in the list, so they start over
-    if (!a.enabled) endManual(a.state);
+    if (!a.enabled) endManual(a.state, (key) => programmed(project, a, key));
     for (const id of Object.keys(a.state.rules)) if (!doc.programs.some((p) => p.id === id)) delete a.state.rules[id];
     tick(project);
     broadcast(project.id, 'automation', { stop: of(project).stop });
@@ -760,7 +779,7 @@ export function registerAutomation(route) {
   route('POST', '/api/projects/:id/automation/manual', { auth: 'session' }, (ctx) => {
     const project = get(ctx), a = of(project);
     const { channel, value, minutes } = ctx.body;
-    if (typeof channel !== 'string' || !programmed(project, a, channel)) throw new HttpError(409, 'not_automatic', 'No schedule or rule is running this output.');
+    if (typeof channel !== 'string' || !programmed(project, a, channel)) throw new HttpError(409, 'not_automatic', 'No schedule, rule or dosing plan is running this output.');
     if (value === undefined) delete a.state.manual[channel];
     else {
       if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) throw new HttpError(400, 'bad_minutes', 'Choose from 1 minute to 24 hours.');

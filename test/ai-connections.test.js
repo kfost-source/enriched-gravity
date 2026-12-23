@@ -181,7 +181,7 @@ for (const [agent, name, uri] of [['claude', 'Claude', CLAUDE_CB], ['chatgpt', '
     const init = (await rpc(tokens.access_token, 'initialize', { protocolVersion: '2025-06-18' })).data.result;
     assert.equal(init.protocolVersion, '2025-06-18');
     const { tools } = (await rpc(tokens.access_token, 'tools/list')).data.result;
-    assert.deepEqual(tools.map((t) => t.name).sort(), ['get_design_guide', 'get_project', 'get_telemetry', 'list_projects', 'set_build_guide', 'set_channels', 'set_scene']);
+    assert.deepEqual(tools.map((t) => t.name).sort(), ['get_design_guide', 'get_dosing', 'get_project', 'get_telemetry', 'list_projects', 'set_build_guide', 'set_channels', 'set_scene']);
     for (const t of tools) {
       const reads = !t.name.startsWith('set_');
       assert.equal(t.annotations.readOnlyHint, reads, t.name);

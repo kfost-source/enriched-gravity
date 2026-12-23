@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Dosing in a running hub: a pretend tank, with the limits, the emergency stop and people in between.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Hub, DAY, HOUR, MINUTE } from './support/hub.js';
+
+const sensor = (key, max, base) => ({ key, label: key, kind: 'sensor', type: 'number', unit: '', min: 0, max, sim: { model: 'constant', value: base } });
+const output = (key, initial = 0) => ({ key, label: key, kind: 'actuator', type: 'boolean', unit: '', min: 0, max: 1, initial });
+const CHANNELS = [sensor('ph', 14, 7.2), sensor('ec', 10, 1.5), sensor('level', 100, 80), output('mixer', 1), output('acid'), output('base'), output('feed_a'), output('feed_b'), output('light')];
+const pump = (out, doseMl, dailyMl, mlPerSec = 0.5) => ({ output: out, mlPerSec, doseMl, dailyMl });
+const held = (sec, daily) => ({ safe: 0, maxOnSec: sec, restSec: 60, maxDailySec: daily, interlocks: [{ sensor: 'mixer', block: 'off' }, { sensor: 'level', block: 'below', at: 30, clear: 35 }] });
+const LIMITS = { acid: held(25, 130), base: held(25, 130), feed_a: held(40, 420), feed_b: held(40, 420) };
+const STAGES = [{ id: 'one', name: 'One', days: 100, targets: { ph: [5.5, 6.5], ec: [1.2, 1.8] } }];
+
+async function setUp(t, { on = true } = {}) {
+  const { hub, owner } = await Hub.claimed(t);
+  const { id } = await owner.project(), P = `/api/projects/${id}`;
+  const ok = (r) => (assert.equal(r.status, 200, JSON.stringify(r.data)), r.data);
+  ok(await owner.call('PUT', `${P}/design`, { scene: { objects: [] }, channels: CHANNELS }));
+  const { batch } = ok(await owner.call('POST', `${P}/batches`, { plant: 'basil', stages: STAGES }));
+  const plan = {
+    version: 1, sensors: { ph: 'ph', ec: 'ec', level: 'level' }, mixer: 'mixer', batch: batch.id, litres: 100,
+    acid: pump('acid', 5, 60), base: pump('base', 5, 60), feeds: [pump('feed_a', 20, 400, 1), pump('feed_b', 20, 400, 1)],
+    mixSec: 120, steadySec: 30, oppositeSec: 14_400, maxDoses: 10, calibrateDays: 30,
+  };
+  const get = async () => ok(await owner.call('GET', `${P}/dosing`));
+  const post = (what, body = {}) => owner.call('POST', `${P}/dosing/${what}`, body);
+  const automation = async (patch) => {
+    const { doc, base } = ok(await owner.call('GET', `${P}/automation`));
+    return owner.call('PUT', `${P}/automation`, { base, doc: { ...doc, ...patch } });
+  };
+  const put = async (next) => owner.call('PUT', `${P}/dosing`, { base: (await get()).base, plan: next });
+  const command = (channel, value) => owner.call('POST', `${P}/commands`, { channel, value, source: 'simulation' });
+  const value = async (key) => ok(await owner.call('GET', P)).project.values[key]?.v;
+  /** Let time pass until something is true. */
+  const until = async (check, what) => {
+    for (let i = 0; i < 400; i++) {
+      const d = await get();
+      if (await check(d)) return d;
+      await hub.live(d.status?.phase === 'mixing' ? 10 : 1);
+    }
+    return assert.fail(`did not happen: ${what}: ${JSON.stringify(await get())}`);
+  };
+  const phase = (name) => until((d) => d.status?.phase === name, name);
+  await owner.stepUp();
+  ok(await automation({ limits: LIMITS }));
+  if (on) {
+    ok(await put(plan));
+    for (const probe of ['ph', 'ec']) ok(await post('calibrations', { probe, note: 'two solutions' }));
+    ok(await post('preview'));
+    await owner.stepUp();
+    ok(await post('on'));
+  }
+  return { hub, owner, id, P, plan, ok, get, post, put, automation, command, value, until, phase };
+}
+
+test('a plan needs its limits, a preview and a code, and then doses into the pretend tank', async (t) => {
+  const { hub, owner, plan, P, ok, get, post, put, automation, value, until, phase } = await setUp(t, { on: false });
+  assert.equal((await get()).plan, null);
+  assert.equal((await post('on')).data.error, 'no_plan');
+  ok(await automation({ limits: { ...LIMITS, acid: { safe: 0 } } }));
+  assert.match((await put(plan)).data.message, /longest running time/);
+  ok(await automation({ limits: LIMITS }));
+  assert.equal((await put({ ...plan, surprise: 1 })).status, 400);
+  await hub.advance(HOUR);
+  assert.equal((await put(plan)).data.error, 'step_up_required');
+  await owner.stepUp();
+  ok(await put(plan));
+  assert.equal((await owner.call('PUT', `${P}/dosing`, { base: 'old', plan })).data.error, 'dosing_changed');
+  assert.equal((await post('on')).data.error, 'preview_first');
+  const { preview } = ok(await post('preview'));
+  assert.ok(preview.given.acid > 0 && preview.given.acid <= 60, JSON.stringify(preview.given));
+  assert.equal(await value('acid') || 0, 0, 'a preview moves nothing');
+  await owner.stepUp();
+  ok(await post('on'));
+  await until((d) => /calibrated/.test(d.status?.text), 'it waits for a calibration');
+  for (const probe of ['ph', 'ec']) ok(await post('calibrations', { probe, note: 'two solutions' }));
+  assert.equal((await post('calibrations', { probe: 'ph', note: 'x', ts: Date.now() + 2 * DAY })).status, 400);
+
+  await phase('dosing');
+  assert.equal(await value('acid'), 1);
+  assert.equal((await put({ ...plan, litres: 90 })).data.error, 'dose_running');
+  const d = await until((x) => x.log.some((e) => e.type === 'dose'), 'the dose is over');
+  assert.equal(await value('acid'), 0);
+  const dose = d.log.find((e) => e.type === 'dose');
+  assert.deepEqual([dose.output, dose.how], ['acid', 'complete']);
+  assert.ok(dose.ml >= 5 && dose.ml <= 12 && d.used.acid.ml >= dose.ml - 0.1, JSON.stringify([dose, d.used]));
+});
+
+test('the emergency stop, a person and a limit end a dose at once', async (t) => {
+  const { hub, owner, P, ok, get, post, command, value, until, phase } = await setUp(t);
+  const at = (d) => d.log.find((e) => e.type === 'dose');
+  await phase('dosing');
+  ok(await command('acid', 0));
+  assert.equal(await value('acid'), 0);
+  let d = await until(at, 'written down');
+  assert.match(at(d).how, /by hand/);
+  assert.ok(d.enabled && at(d).ml < 12);
+  // The owner's "off" holds, and is not taken back by a change on the Automation page.
+  const a = ok(await owner.call('POST', `${P}/automation/off`));
+  assert.ok(a.outputs.acid.automatic && a.outputs.acid.manualLeftMs > 0);
+  ok(await owner.call('POST', `${P}/automation/manual`, { channel: 'acid' }));
+
+  await phase('dosing');
+  ok(await command('mixer', 0));
+  await hub.live(1);
+  assert.equal(await value('acid'), 0, 'still water');
+  await until((x) => x.status.phase !== 'dosing' && x.status.phase !== 'ending', 'over');
+  ok(await command('mixer', 1));
+
+  await phase('dosing');
+  ok(await owner.call('POST', `${P}/stop`));
+  assert.equal(await value('acid'), 0);
+  d = await get();
+  assert.deepEqual([d.enabled, d.offReason], [false, 'The emergency stop was pressed.']);
+  assert.equal((await post('on')).data.error, 'stopped');
+  assert.equal((await command('acid', 1)).data.error, 'output_blocked');
+  ok(await owner.call('POST', `${P}/stop/release`));
+  d = await until((x) => x.log.filter((e) => e.type === 'dose').length === 3, 'the third dose is written down');
+  assert.equal(at(d).how, 'emergency stop');
+  assert.equal(d.enabled, false, 'it does not go on by itself');
+  assert.equal(await value('acid'), 0);
+});
+
+test('a restart during a dose stops dosing until the owner continues, and the most is counted', async (t) => {
+  const { hub, owner, ok, get, post, value, until, phase } = await setUp(t);
+  await phase('dosing');
+  await hub.restart();
+  const d = await until((x) => x.status?.phase === 'stopped', 'stopped');
+  assert.match(d.status.text, /restarted/);
+  assert.ok(d.used.acid.ml >= 12.5, JSON.stringify(d.used));
+  assert.equal(await value('acid'), 0);
+  await hub.advance(HOUR);
+  assert.equal((await post('continue')).data.error, 'step_up_required');
+  await owner.stepUp();
+  ok(await post('continue'));
+  assert.notEqual((await get()).status.phase, 'stopped');
+  assert.ok((await get()).used.acid.ml >= 12.5);
+});
+
+test('dosing is switched off when something it needs changes, and its pumps have no schedule or rule', async (t) => {
+  const { owner, id, ok, get, post, put, automation, value, phase } = await setUp(t);
+  const program = { id: 'x', name: 'Mine', on: true, output: 'acid', value: 1, type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00' };
+  assert.match((await automation({ programs: [program] })).data.message, /dosing pump/);
+  ok(await automation({ programs: [{ ...program, output: 'light' }] }));
+  assert.equal((await get()).enabled, true, 'another output does not matter');
+
+  await phase('dosing');
+  const { acid, ...rest } = LIMITS;
+  ok(await automation({ limits: rest }));
+  let d = await get();
+  assert.equal(d.enabled, false);
+  assert.match(d.offReason, /acid/);
+  assert.equal(await value('acid'), 0);
+  ok(await automation({ limits: LIMITS }));
+  ok(await post('preview'));
+  await owner.stepUp();
+  ok(await post('on'));
+
+  // Live hardware is never dosed.
+  ok(await owner.call('PATCH', `/api/projects/${id}`, { sim: false }));
+  d = await get();
+  assert.equal(d.enabled, false);
+  await owner.stepUp();
+  assert.equal((await post('on')).data.error, 'simulation_only');
+  // Without a plan the pumps are ordinary outputs again.
+  ok(await put(null));
+  assert.equal((await get()).plan, null);
+});
+
+test('an AI connection reads everything and runs nothing', async (t) => {
+  const { hub, owner, id, P, ok, get, phase } = await setUp(t);
+  ok(await owner.call('PATCH', P, { aiControl: true }));
+  const { token } = await owner.token(['read', 'design', 'control']);
+  const ai = (name, args) => hub.tool(token, name, { project_id: id, ...args });
+  const send = (channel, value) => ai('send_command', { channel, value, source: 'simulation' });
+  const seen = await ai('get_dosing');
+  assert.match(JSON.stringify(seen), /dailyMl/);
+  assert.match(JSON.stringify(await send('acid', 1)), /dosing_pump/);
+  assert.match(JSON.stringify(await send('light', 1)), /acked/);
+  await phase('dosing');
+  assert.match(JSON.stringify(await send('acid', 0)), /acked/, 'off is always possible');
+  await hub.json('POST', `${P}/dosing/on`, {}, { Authorization: `Bearer ${token}` }).then((r) => assert.notEqual(r.status, 200));
+  assert.equal((await get()).enabled, true);
+});
+
+test('a computer that sleeps during a dose stops dosing, and the most is counted', async (t) => {
+  const { hub, ok, get, post, until, phase } = await setUp(t);
+  await phase('dosing');
+  await hub.advance(10 * MINUTE); // the computer slept
+  const d = await until((x) => x.status?.phase === 'stopped', 'stopped');
+  assert.match(d.status.text, /was not running/);
+  assert.ok(d.used.acid.ml >= 12.5);
+  ok(await post('off'));
+  assert.equal((await get()).offReason, 'You switched it off.');
+});

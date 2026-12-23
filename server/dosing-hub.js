@@ -9,6 +9,7 @@ import { HttpError } from './security.js';
 import { BY_OWNER, PlanError, checkPlan, decide, newDosing, pumpsOf, usedOf } from './dosing.js';
 import { Tank, tankFor } from './dosing-sim.js';
 import { newState, noteSent, step, wallClock } from './limits.js';
+import { broadcast } from './telemetry.js';
 
 const now = S.now;
 const SAVE_MS = 10_000; // while a pump runs or liquid mixes; a crash during a dose counts the most it could be
@@ -122,7 +123,7 @@ function heldBy(d, { outs, manual }) {
 /**
  * One look, once a second and before each command from a person.
  * @param x { elapsed, stop, readings, usable, outs, manual, doc } usable and outs are those of the last step of limits.js
- * @returns { output: { value: 0 or 1, name } } for every dosing pump, or null without a plan
+ * @returns { output: { value: 0 or 1, name } } for every dosing pump, or null while dosing is off
  */
 export function run(project, x) {
   const d = of(project);
@@ -134,7 +135,7 @@ export function run(project, x) {
   }
   if (!d.plan) return null;
   if (d.enabled) {
-    const why = unfit(d.plan, project.channels, x.doc);
+    const why = x.stop ? 'The emergency stop was pressed.' : unfit(d.plan, project.channels, x.doc);
     if (why) switchOff(project, d, why);
   }
   const { restarted, resume } = d;
@@ -158,15 +159,19 @@ export function run(project, x) {
         // First written down, then dosed: otherwise a restart would forget that it was given.
         d.state = before;
         d.status = { ...r.status, phase: before.phase, text: 'Waiting: the hub cannot save anything. Is the disk full?' };
-        return d.wish = wishes(d, {});
+        d.wish = {};
+        return wishes(d);
       }
       log.warn('dosing_not_saved', `dosing: could not save its state: ${e.message}`);
     }
   }
-  Object.assign(d, { restarted: false, resume: false, status: r.status });
-  return d.wish = wishes(d, r.outputs);
+  const said = d.status?.text;
+  Object.assign(d, { restarted: false, resume: false, status: r.status, wish: r.outputs });
+  if (news || said !== r.status.text) broadcast(project.id, 'dosing', { phase: r.state.phase });
+  return wishes(d);
 }
-const wishes = (d, outputs) => ({ ...Object.fromEntries(pumpKeys(d).map((k) => [k, 0])), ...outputs });
+/** Only while it is on. After that, automation.js stops what it left running. */
+const wishes = (d) => (d.enabled ? Object.fromEntries(pumpKeys(d).map((k) => [k, { value: d.wish[k] || 0, name: NAME }])) : null);
 
 function switchOff(project, d, reason, actor = 'hub', ip = '') {
   try {
@@ -179,6 +184,8 @@ function switchOff(project, d, reason, actor = 'hub', ip = '') {
 
 /** Does dosing use this output? Then no schedule, rule or AI connection may. */
 export const usesOutput = (project, key) => pumpKeys(of(project)).includes(key);
+/** Is there anything to look after? */
+export const isPresent = (project) => !!project.sim?.enabled && !!of(project).plan;
 /** Is dosing on, so that a person who sets this output does so for a limited time? */
 export const runsOutput = (project, key) => !!project.sim?.enabled && of(project).enabled && usesOutput(project, key);
 
@@ -216,8 +223,8 @@ export async function previewPlan(project, plan, doc, start = {}) {
     const r = decide(plan, state, { elapsed: i ? 1000 : 0, now: t, on: true, readings, usable, blocked, targets, calibrated: { ph: from, ec: from } });
     ({ state, status } = r);
     for (const e of r.events) if (events.length < 300) events.push({ ...e, t });
-    const programs = pumps.filter((k) => r.outputs[k]).map((output) => ({ id: 'dosing', name: NAME, on: true, output, value: 1, type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00' }));
-    const s = step({ ...doc, programs }, project.channels, limits, { elapsed: i ? 1000 : 0, at, readings, programsOn: true });
+    const wishes = Object.fromEntries(pumps.map((k) => [k, { value: r.outputs[k] || 0, name: NAME }]));
+    const s = step({ ...doc, programs: [] }, project.channels, limits, { elapsed: i ? 1000 : 0, at, readings, wishes });
     ({ usable } = s);
     const told = Object.fromEntries(pumps.map((k) => [k, s.outputs[k]?.value ?? 0]));
     for (const k of pumps) noteSent(limits, k, told[k]);

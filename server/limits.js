@@ -57,10 +57,13 @@ export function noteSent(state, key, value) {
 export function setManual(state, key, value, ms) {
   state.manual[key] = { value, left: ms };
 }
-/** End every manual run now. What it left running is switched off, because its timer is gone. */
-export function endManual(state) {
-  for (const key of Object.keys(state.manual)) outOf(state, key).ending = true;
-  state.manual = {};
+/** End every manual run now, except of the outputs that `but` names. What it left running is switched off, because its timer is gone. */
+export function endManual(state, but = () => false) {
+  for (const key of Object.keys(state.manual)) {
+    if (but(key)) continue;
+    outOf(state, key).ending = true;
+    delete state.manual[key];
+  }
 }
 
 const secs = (n) => (n === undefined ? Infinity : n * 1000);
@@ -143,9 +146,10 @@ function ruled(p, byKey, state, usable, readings, targets) {
  * One moment. Changes `state` and returns, for every output it has an opinion about,
  * { value, by, reason, name }: `by` is stop, limit, manual, program or idle.
  * @param input { elapsed: ms since the last call, at: wallClock(zone)(now), readings: {key: {v, age}},
- *   stop, programsOn, targets: {batch: {measure: [low, high]}} }
+ *   stop, programsOn, targets: {batch: {measure: [low, high]}},
+ *   wishes: {output: {value, name}} of dosing: each counts like one more program for its output }
  */
-export function step(doc, channels, state, { elapsed, at, readings, stop = false, programsOn = false, targets = {} }) {
+export function step(doc, channels, state, { elapsed, at, readings, stop = false, programsOn = false, targets = {}, wishes = {} }) {
   const byKey = new Map(channels.map((c) => [c.key, c]));
   const dt = Math.max(0, elapsed);
   const usable = sensorState(doc, byKey, state, readings, dt);
@@ -155,7 +159,7 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
   for (const c of channels) {
     if (c.kind !== 'actuator') continue;
     const { key } = c, L = doc.limits[key], safe = safeOf(doc, c), o = outOf(state, key);
-    const programs = programsOn ? doc.programs.filter((p) => p.on && p.output === key) : [];
+    const programs = programsOn ? doc.programs.filter((p) => p.on && p.output === key) : [], wish = wishes[key], isProgrammed = programs.length > 0 || !!wish;
 
     // How long it has been running, by what was sent or what the hardware reports.
     const r = readings[key], fresh = r && r.age >= 0 && r.age <= REPORT_MS;
@@ -195,7 +199,7 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     }
 
     // Every program is asked every time, so that rules keep their memory.
-    let want = null, fault = null;
+    let want = wish && wish.value !== safe ? wish : null, fault = null;
     for (const p of programs) {
       const w = p.type === 'schedule' ? { want: scheduled(p, at) } : ruled(p, byKey, state, usable, readings, targets);
       if (w.fault) fault = faults[p.id] = w.fault;
@@ -207,9 +211,9 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     const say = (value, by, reason, name) => (result[key] = { value, by, reason, name });
     const wasProgram = o.by === 'program';
     const isManual = !!state.manual[key];
-    if (blocked && (stop || running || programs.length) && !(isManual && !running)) {
+    if (blocked && (stop || running || isProgrammed) && !(isManual && !running)) {
       say(safe, stop ? 'stop' : 'limit', blocked);
-      o.ending = !stop && !programs.length;
+      o.ending = !stop && !isProgrammed;
     } else if (isManual) {
       say(state.manual[key].value, 'manual');
       o.ending = false;
@@ -217,8 +221,8 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
       say(want.value, 'program', undefined, want.name);
       o.ending = false;
       o.lastValue = want.value;
-    } else if (programs.length) {
-      const keep = wasProgram && !fault && running && o.on < secs(L?.minOnSec ?? 0);
+    } else if (isProgrammed) {
+      const keep = !wish && wasProgram && !fault && running && o.on < secs(L?.minOnSec ?? 0);
       say(keep ? o.lastValue : safe, keep ? 'program' : 'idle', keep ? 'it runs a little longer, so that it does not switch too often' : fault || undefined);
     } else if (wasProgram || o.ending) {
       // Nobody is in charge any more: stop what a program or a limit left behind.

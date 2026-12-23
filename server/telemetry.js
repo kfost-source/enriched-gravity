@@ -149,7 +149,7 @@ function tryWrite(fn) {
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 /** automation.js checks every command here, and once more just before it is delivered. */
-let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, safeOf: (_project, c) => restValue(c), stopped: () => false };
+let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, safeOf: (_project, c) => restValue(c), stopped: () => false, forPeople: () => false, simulated: () => {} };
 export const setOutputGuard = (g) => (guard = g);
 /** What "off" means for each output: { channel: value }. */
 export const safeValues = (project) => Object.fromEntries(project.channels.filter((c) => c.kind === 'actuator').map((c) => [c.key, guard.safeOf(project, c)]));
@@ -206,6 +206,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   sweepCommands();
   const ofOwner = project.sim?.enabled ? null : commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.forOwner);
   if (byAgent && !isOff) {
+    if (guard.forPeople(project, c.key)) throw new HttpError(403, 'dosing_pump', `${c.label} is a dosing pump. Only the dosing plan and the owner can run it.`);
     if (ofOwner) {
       throw new HttpError(409, 'owner_command_waiting', 'The owner has just set this output, and the controller has not confirmed it yet. Look at the new value before you change it.');
     }
@@ -251,6 +252,7 @@ function stillAllowed(project, cmd) {
   if (c.type === 'boolean' && cmd.value !== 0 && cmd.value !== 1) return false;
   if (cmd.tokenId && !col.tokens.get(cmd.tokenId)) return false;
   if (guard.refuse(project, c, cmd.value)) return false;
+  if (cmd.by.startsWith('ai:') && guard.forPeople(project, cmd.channel)) return false;
   return project.aiControl || !cmd.by.startsWith('ai:');
 }
 
@@ -314,6 +316,7 @@ function simStep(project, dt) {
   const st = simOf(project);
   for (const k of Object.keys(st.vals)) if (!project.channels.some((c) => c.key === k)) delete st.vals[k];
   simulate(project.channels, st.vals, { t: (now() - st.t0) / 1000, dt });
+  guard.simulated(project, st.vals, dt);
   ingest(project, st.vals);
 }
 
