@@ -104,10 +104,10 @@ class Requests(unittest.TestCase):
         self.assertNotEqual(first["nonce"], second["nonce"])
 
     def test_plain_http_is_refused_except_on_this_computer(self):
-        for url in ("http://farm.example.org", "http://192.168.1.20:8787", "http://localhost.example.org", "ftp://localhost", "farm.example.org", ""):
+        for url in ("http://hub.example.org", "http://192.168.1.20:8787", "http://localhost.example.org", "ftp://localhost", "hub.example.org", ""):
             with self.subTest(url), self.assertRaises(eg_node.NodeError):
                 eg_node.Node(url, "n", KEY)
-        node = eg_node.Node("https://farm.example.org", "n", KEY)
+        node = eg_node.Node("https://hub.example.org", "n", KEY)
         self.assertTrue(node.tls.check_hostname, "certificates are checked")
         self.assertEqual(node.tls.verify_mode, eg_node.ssl.CERT_REQUIRED)
 
@@ -181,8 +181,8 @@ class Settings(unittest.TestCase):
             return dict(os.environ), err.getvalue()
 
     def test_settings_file(self):
-        env, _ = self.load("# comment\n\nEG_URL = https://farm.example.org \nEG_NODE_KEY='a=b'\nEG_NODE_ID=\"n_1\"\nnonsense\n", env={"EG_NODE_ID": "n_env"})
-        self.assertEqual({k.upper(): v for k, v in env.items()}, {"EG_URL": "https://farm.example.org", "EG_NODE_KEY": "a=b", "EG_NODE_ID": "n_env"})
+        env, _ = self.load("# comment\n\nEG_URL = https://hub.example.org \nEG_NODE_KEY='a=b'\nEG_NODE_ID=\"n_1\"\nnonsense\n", env={"EG_NODE_ID": "n_env"})
+        self.assertEqual({k.upper(): v for k, v in env.items()}, {"EG_URL": "https://hub.example.org", "EG_NODE_KEY": "a=b", "EG_NODE_ID": "n_env"})
 
     @unittest.skipIf(os.name == "nt", "Windows has no such file modes")
     def test_a_key_file_others_can_read_gets_a_warning(self):

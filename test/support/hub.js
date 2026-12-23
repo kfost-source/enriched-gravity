@@ -185,7 +185,7 @@ export class Hub {
   async claim() {
     const owner = new Browser(this);
     const setupToken = this.setupToken();
-    const begin = await owner.call('POST', '/api/setup/begin', { setupToken, username: 'grower', password: PASSWORD });
+    const begin = await owner.call('POST', '/api/setup/begin', { setupToken, username: 'operator', password: PASSWORD });
     this.secret = begin.data.totpSecret;
     const done = await owner.call('POST', '/api/setup/complete', { setupToken, code: totp(this.secret, this.now()), deviceName: 'First device' });
     if (done.status !== 200) throw new Error(`setup failed: ${done.text}`);
@@ -230,7 +230,7 @@ export class Browser {
     return data;
   }
   signIn(code, extra = {}) {
-    return this.call('POST', '/api/auth/login', { username: 'grower', password: PASSWORD, code, ...extra });
+    return this.call('POST', '/api/auth/login', { username: 'operator', password: PASSWORD, code, ...extra });
   }
   async stepUp() {
     return this.call('POST', '/api/auth/stepup', { code: await this.hub.code() });
