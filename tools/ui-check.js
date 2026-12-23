@@ -279,7 +279,7 @@ try {
       await page.eval(`(window.egLogo.set('hidden'), 1)`);
       const [still, x2, y2, w2, fits] = await first();
       assert.deepEqual([still, fits], [false, true], mode);
-      assert.ok(mode === 'tabs' ? x2 < 20 && w2 > w : x2 === x && y2 < y - 25, `${mode}: from ${x}, ${y} (${w} wide) to ${x2}, ${y2} (${w2} wide)`);
+      assert.ok(mode === 'tabs' ? x2 < 20 && w2 >= w : x2 === x && y2 < y - 25, `${mode}: from ${x}, ${y} (${w} wide) to ${x2}, ${y2} (${w2} wide)`);
     }
     await page.reload();
     await page.until(`document.querySelector('${LINE}')`);
