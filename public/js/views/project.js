@@ -6,6 +6,7 @@ import { Twin2D } from '../twin2d.js';
 import { createWidget, safeValue } from '../widgets.js';
 import { createChart } from '../chart.js';
 import { settingsForm } from '../catalog.js';
+import { stopButton } from '../automation/stop.js';
 import { noteReadings } from '../offline.js';
 
 const TABS = [
@@ -13,6 +14,7 @@ const TABS = [
   ['dashboard', 'gauge', 'Dashboard'],
   ['history', 'chart', 'History'],
   ['plants', 'leaf', 'Plants'],
+  ['automation', 'bolt', 'Automation'],
   ['guide', 'list', 'Build guide'],
   ['hardware', 'chip', 'Hardware'],
   ['ai', 'spark', 'AI'],
@@ -51,7 +53,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   let locked = !!saved;
   let losses = 0; // counted here, because a press can outlive the card it was made on
   const setLocked = (on) => { if (on && !locked) losses++; locked = on || !!saved; ctl?.onLock?.(); };
-  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
+  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses, off: () => offValue(c) }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
   // The hub's own clock minus this page's stopwatch, as [when heard, difference]; empty until the hub has
   // said. A message that came late makes the difference too small, so the largest of the last minute counts.
   let clocks = [], lastPress = 0;
@@ -65,6 +67,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     // Far behind the last press, it is the hub's clock that was changed.
     return (lastPress = lastPress - t > 10_000 ? t : Math.max(t, lastPress));
   };
+  const offValue = (c) => project.safe?.[c.key] ?? safeValue(c); // a safe value the owner set comes from the hub
   /**
    * What goes with a press: when it was made, in the hub's time, and which source the page showed.
    * Take it in the click itself, before waiting for anything. The hub refuses a press that comes too
@@ -123,6 +126,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   };
   const reload = async (background) => { if (await fetchProject(background)) { drawHead(); sync(); } };
   const liveDot = h('span.dot'), liveText = h('span'), liveChip = h('span.chip', liveDot, liveText);
+  const estop = saved ? null : stopButton(id, () => ctl?.onAutomation?.()); // a saved copy never talks to the hub
   let behind = false; // the hub uses another data source than this page shows, and a refresh is on its way
   let linkLost = false, missed = false; // missed: something may have changed while the hub was out of reach
   function drawLive() {
@@ -148,7 +152,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const by = p.designedBy === 'starter' ? 'Starter concept' : p.designedBy?.startsWith('ai:') ? `Designed with ${p.designedBy.slice(3)}` : 'Edited by you';
     head.append(h('div.row.wrap', h('span.chip', `Scale ${p.tier} · ${p.tierName}`),
       p.sim ? h('span.chip.aqua', h('span.dot'), 'Simulation') : saved ? h('span.chip', h('span.dot'), 'Live hardware') : h('span.chip.ok', h('span.dot'), `Live hardware · ${p.nodesOnline} of ${p.nodes} online`),
-      saved ? null : h('span.chip', by), project && !saved ? liveChip : null));
+      saved ? null : h('span.chip', by), project && !saved ? liveChip : null, saved ? null : estop.el));
     drawLive();
   }
   tabsEl.append(...TABS.filter(([t]) => !saved || t === 'twin' || t === 'dashboard').map(([t, ic, label]) => h('a', { href: `#/p/${id}/${t}`, 'data-tab': t }, icon(ic, 16), label)));
@@ -392,7 +396,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         for (const [k, val] of Object.entries(v)) widgets.get(k)?.update(val, t);
       },
       onCommand(c) {
-        const off = c.value === safeValue(project.channelDefs.find((x) => x.key === c.channel) || {});
+        const def = project.channelDefs.find((x) => x.key === c.channel), off = !!def && c.value === offValue(def);
         const text = { sent: 'Delivered to the controller…', acked: 'Applied', superseded: '',
           expired: off ? 'The controller never confirmed this. Check at the equipment that it is off.' : 'Not confirmed: cancelled, or the controller did not answer within 30 s' }[c.status];
         if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired');
@@ -428,6 +432,16 @@ export function projectView(main, id, firstTab, known, saved = null) {
       .catch((e) => gone || toast(e.message, 'bad'));
     const readings = () => inner?.onValues?.();
     return { onValues: readings, onSync: readings, onSource: () => inner?.onSource?.(), destroy() { gone = true; inner?.destroy?.(); } };
+  }
+
+  /* ================= Automation (loaded when first opened) ================= */
+  function automationTab() {
+    let inner = null, gone = false;
+    import('./automation.js').then((m) => (gone ? null : m.automationTab(body, () => project, values, estop.refresh, press)))
+      .then((c) => { inner = c; if (gone) c?.destroy?.(); })
+      .catch((e) => gone || toast(e.message, 'bad'));
+    const readings = () => inner?.onValues(), refresh = () => inner?.refresh();
+    return { onValues: readings, onSync: readings, onAutomation: refresh, onDesign: refresh, onSource: refresh, onBack: refresh, destroy() { gone = true; inner?.destroy(); } };
   }
 
   /* ================= Build guide ================= */
@@ -643,7 +657,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     return { onDesign() { aiSwitch.setAttribute('aria-checked', String(!!project.aiControl)); form.check(); } };
   }
 
-  const VIEWS = { twin: twinTab, dashboard: dashboardTab, history: historyTab, plants: plantsTab, guide: guideTab, hardware: hardwareTab, ai: aiTab, settings: settingsTab };
+  const VIEWS = { twin: twinTab, dashboard: dashboardTab, history: historyTab, plants: plantsTab, automation: automationTab, guide: guideTab, hardware: hardwareTab, ai: aiTab, settings: settingsTab };
 
   /* ----- first load, and every refresh ----- */
   const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online]) });
@@ -727,6 +741,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     on('beat', hearClock);
     on('hello', (d) => {
       hearClock(d);
+      estop.refresh(); // it may have been pressed while this page was disconnected
       sure();
       if (d.sim !== project.sim) missed = true; // switched while this page was disconnected
       else merge(d.values);
@@ -755,6 +770,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     on('design', refresh((changed) => ctl?.onDesign?.(changed)));
     on('nodes', refresh(() => ctl?.onNodes?.()));
     on('command', (c) => ctl?.onCommand?.(c));
+    on('automation', (d) => { estop.set(d.stop); ctl?.onAutomation?.(); });
     es.onerror = () => {
       if (!alive) return;
       // The browser reconnects by itself, unless the hub refused the stream.

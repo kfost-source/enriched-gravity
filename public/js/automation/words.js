@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Schedules, rules and limits in plain words.
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+export const dayNames = DAYS;
+
+export const amount = (c, v) => (c.type === 'boolean' ? (v ? 'on' : 'off') : `${Number(v.toFixed(c.precision ?? 1))}${c.unit ? ` ${c.unit}` : ''}`);
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** 5400 → "1 h 30 min" */
+export function duration(sec) {
+  const s = Math.max(0, Math.round(sec));
+  if (s < 60) return plural(s, 'second');
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), rest = s % 60;
+  return [h && `${h} h`, m && `${m} min`, rest && `${rest} s`].filter(Boolean).join(' ');
+}
+/** Time left on a timer: 24:09 or 1:05:00 */
+export function countdown(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000)), two = (n) => String(n).padStart(2, '0');
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+}
+
+function days(list) {
+  if (list.length === 7) return 'Every day';
+  if (list.join() === '1,2,3,4,5') return 'Monday to Friday';
+  if (list.join() === '6,7') return 'Weekends';
+  return list.map((d) => DAYS[d - 1]).join(', ');
+}
+
+/** When a program runs, as a sentence. `channel` finds a channel by key, `batches` lists the batches. */
+export function describe(p, channel, batches = []) {
+  const out = channel(p.output);
+  const does = out ? `${out.label} ${out.type === 'boolean' ? amount(out, p.value) : `at ${amount(out, p.value)}`}` : `"${p.output}" (removed)`;
+  if (p.type === 'schedule') {
+    const when = p.from === p.to ? (p.from === '00:00' ? 'all day' : `from ${p.from} for 24 hours`) : `${p.from} to ${p.to}`;
+    return `${does}. ${days(p.days)}, ${when}${p.everySec ? `, ${duration(p.forSec)} every ${duration(p.everySec)}` : ''}.`;
+  }
+  const s = channel(p.sensor);
+  if (!s) return `${does}, but the sensor "${p.sensor}" was removed.`;
+  if (s.type === 'boolean') return `${does} while ${s.label} is ${p.when}.`;
+  if (p.target) {
+    const b = batches.find((x) => x.id === p.target.batch);
+    return `${does} when ${s.label} reaches the ${p.when === 'above' ? 'top' : 'bottom'} of the target range of ${b ? b.name : 'a batch that is gone'}, until it is ${amount(s, p.target.band)} ${p.when === 'above' ? 'below' : 'above'} that.`;
+  }
+  return p.when === 'above'
+    ? `${does} when ${s.label} rises to ${amount(s, p.start)}, until it falls to ${amount(s, p.stop)}.`
+    : `${does} when ${s.label} falls to ${amount(s, p.start)}, until it rises to ${amount(s, p.stop)}.`;
+}
+
+export function describeLock(x, channel) {
+  const s = channel(x.sensor);
+  if (!s) return `Blocked: the sensor "${x.sensor}" was removed`;
+  if (x.block === 'on' || x.block === 'off') return `Not while ${s.label} is ${x.block}`;
+  return `Not when ${s.label} is ${x.block === 'below' ? 'at or below' : 'at or above'} ${amount(s, x.at)}, until it is back ${x.block === 'below' ? 'up' : 'down'} to ${amount(s, x.clear)}`;
+}
+
+/** The limits of one output as short lines. */
+export function describeLimits(L, c, channel) {
+  if (!L) return [];
+  return [
+    L.maxOnSec && `At most ${duration(L.maxOnSec)} of running, then a break of ${duration(Math.max(L.restSec ?? 60, L.minOffSec ?? 0))}`,
+    L.maxDailySec && `At most ${duration(L.maxDailySec)} a day`,
+    L.minOnSec && `Runs for at least ${duration(L.minOnSec)}`,
+    L.minOffSec && `Stays off for at least ${duration(L.minOffSec)}`,
+    ...(L.interlocks || []).map((x) => describeLock(x, channel)),
+    L.safe !== undefined && `Safe value: ${amount(c, L.safe)}`,
+  ].filter(Boolean);
+}

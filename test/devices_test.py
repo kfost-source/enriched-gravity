@@ -396,7 +396,7 @@ class Rig:
             self.controller.faults = {}  # a fault is logged when it is new: for the tests that is the next round
             eg_node.LOGGER.flush()
 
-    def sync(self, values, acks=(), describe=False):
+    def sync(self, values, acks=(), describe=False, limits=None):
         self.values.append(values)
         self.acks.append(list(acks))
         commands = [{"id": "c%d" % n, "channel": c, "value": v, "issued": 0} for n, (c, v) in enumerate(self.hub)]
