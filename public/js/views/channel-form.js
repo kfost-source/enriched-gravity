@@ -24,14 +24,19 @@ function refusals(err, { reload, off }) {
       latest();
     }
     if (e.code !== 'output_not_off' || !off) return;
-    const b = h('button.btn.sm', { type: 'button' }, 'Switch it off now');
-    b.addEventListener('click', () => {
-      const sent = off(); // the time of the press is taken at once
-      b.disabled = true;
-      sent.then((r) => err.replaceChildren(r.status === 'acked' ? 'It is off. Try again.' : '“Off” is sent. Wait until the dashboard says that it is applied, then try again.'), (x) => err.replaceChildren(x.message));
-    });
-    err.append(' ', b);
+    err.append(' ', offButton(err, off));
   };
+}
+
+/** Says "off" also for an output that looks off already, when no controller has confirmed it. */
+function offButton(err, off) {
+  const b = h('button.btn.sm', { type: 'button' }, 'Switch it off now');
+  b.addEventListener('click', () => {
+    const sent = off(); // the time of the press is taken at once
+    b.disabled = true;
+    sent.then((r) => err.replaceChildren(r.status === 'acked' ? 'It is off. Try again.' : '“Off” is sent. Wait until the dashboard says that it is applied, then try again.'), (x) => err.replaceChildren(x.message)).finally(() => (b.disabled = false));
+  });
+  return b;
 }
 
 /**
@@ -94,10 +99,14 @@ export function channelForm(kind, { project, reload, done, old, off }) {
         if (!(channel.step > 0)) return wrong('The step has to be more than 0.', step);
       }
     } else if (sensor && !simulated) channel.usual = Number(usualOn.value);
+    // Only what was changed here, so that a change made elsewhere meanwhile stays.
+    const now = old && inputs();
+    const news = old && Object.fromEntries(Object.keys(now).filter((k) => now[k] !== shown[k] && (k in channel || k === 'group')).map((k) => [k, channel[k] ?? null]));
+    if (old && !Object.keys(news).length) return close();
     busy = true;
     try {
       const url = `/api/projects/${project().id}/channels`;
-      await (old ? api.patch(`${url}/${old.key}`, { revision, channel }) : api.post(url, { revision, channel }));
+      await (old ? api.patch(`${url}/${old.key}`, { revision, channel: news }) : api.post(url, { revision, channel }));
       close();
       toast(`“${channel.label}” ${old ? 'changed' : 'added'}`, 'ok');
       done();
@@ -114,6 +123,7 @@ export function channelForm(kind, { project, reload, done, old, off }) {
     }
   };
 
+  const inputs = () => ({ label: name.value, group: group.value, unit: unit.value, min: min.value, max: max.value, step: step.value, usual: type === 'number' ? usual.value : usualOn.value, warnLow: warnLow.value, warnHigh: warnHigh.value });
   const fixed = !!old?.labels; // its range comes from the names of its states
   const simulated = old?.sim && !['noise', 'constant'].includes(old.sim.model); // worked out from others
   if (old) {
@@ -124,6 +134,7 @@ export function channelForm(kind, { project, reload, done, old, off }) {
     ownKey = true;
     for (const el of [unit, min, max, step]) el.disabled = fixed;
   }
+  const shown = inputs();
   draw();
   const types = segmented(sensor ? [['number', 'A number'], ['boolean', 'On or off']] : [['boolean', 'On or off'], ['number', 'A range']], type, (v) => { type = v; draw(); });
   types.setAttribute('aria-label', sensor ? 'What it measures' : 'How it is set');
@@ -132,7 +143,7 @@ export function channelForm(kind, { project, reload, done, old, off }) {
     old ? null : h('div', types),
     range, sensor ? (simulated || fixed ? null : usualField) : old ? h('p.small.muted', type === 'number' ? 'The range and the step can change only while it is off.' : 'What “off” means, and limits, are on the Automation tab.') : offText,
     row(field('Group on the dashboard (optional)', group), old ? h('div.field', 'Key', h('p.mono', old.key), h('span.hint', 'Your controller uses this name.')) : field('Key', key, 'Your controller uses this name. It cannot be changed later.')),
-    old ? h('div', h('button.btn.sm.danger', { type: 'button', on: { click: () => { dialog.close(); removeChannel(old, { project, reload, done, off }); } } }, icon('trash', 14), sensor ? 'Remove sensor' : 'Remove output')) : null,
+    old ? h('div.row.wrap', off ? offButton(err, off) : null, h('button.btn.sm.danger', { type: 'button', on: { click: () => { dialog.close(); removeChannel(old, { project, reload, done, off }); } } }, icon('trash', 14), sensor ? 'Remove sensor' : 'Remove output')) : null,
     !old && !sensor && project().aiControl ? h('div.notice.warn', icon('alert'), h('div', 'AI control is on in this project, so an AI connection with permission may switch this output, too.')) : null,
     datalist('units', UNITS), datalist('groups', [...new Set(project().channelDefs.map((c) => c.group))]), err),
   actions: [{ label: 'Cancel' }, { label: old ? 'Save' : sensor ? 'Add sensor' : 'Add output', kind: 'primary', run: save }] });
@@ -144,7 +155,7 @@ function removeChannel(old, { project, reload, done, off }) {
   let { revision } = project(), busy = false;
   modal({ title: `Remove “${old.label}”?`, body: h('div.col.mt',
     h('p.muted', old.kind === 'sensor' ? 'It leaves the dashboard, and its readings are no longer taken.' : 'It leaves the dashboard, and the hub can no longer switch it. An output can be removed only while it is off.'),
-    h('p.muted', `What was recorded is kept until the project is deleted, so the key “${old.key}” cannot be used again here.`), err),
+    h('p.muted', `What was recorded is kept for as long as that of the others, so the key “${old.key}” cannot be used again here.`), err),
   actions: [{ label: 'Cancel' }, { label: 'Remove', kind: 'danger', run: async (close) => {
     if (busy) return;
     busy = true;

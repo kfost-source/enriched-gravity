@@ -199,6 +199,11 @@ const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must 
 const CONFIRM_TTL = 5 * 60_000;
 const commands = new Map(); // projectId -> [cmd]
 
+/** Real hardware has done it already, as it said while the project was in Simulation. */
+export function dropOff(pid, key) {
+  for (const c of commands.get(pid) || []) if (c.channel === key && c.off && waiting(c)) c.status = 'superseded';
+}
+
 /**
  * When a button was pressed, in hubClock() time. The browser works it out from the last time the hub
  * told it (`clock` in the live stream and with the project) plus what its own stopwatch measured since, so a wrong

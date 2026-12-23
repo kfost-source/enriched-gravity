@@ -115,3 +115,94 @@ test('in Simulation, an "off" that real hardware has not confirmed keeps the out
   await sync({ motor: 0 });
   assert.equal(await remove('motor'), 200);
 });
+
+test('in Simulation, a real "off" is done once the controller says so, also when the output did not run', async (t) => {
+  const { owner, base, add, remove, command, sync } = await setUp(t);
+  await add(motor);
+  await command('motor', 40);
+  const { commands: [on] } = await sync();
+  await sync({ motor: 40 }, { acks: [on.id] });
+  await command('motor', 0);
+  await owner.call('PATCH', base, { sim: true });
+  assert.equal(await remove('motor'), 'output_not_off', 'pressed, but not confirmed');
+  const [rest] = (await sync({ motor: 40 })).commands;
+  assert.deepEqual([rest.channel, rest.value], ['motor', 0]);
+  await sync({}, { acks: [rest.id] }); // an output that is never reported
+  assert.equal(await remove('motor'), 200);
+});
+
+test('an "off" of an emergency stop is done in Simulation, too, once the controller reports it', async (t) => {
+  const { owner, base, add, remove, sync } = await setUp(t);
+  await add(motor);
+  await sync({ motor: 0 });
+  assert.equal((await owner.call('POST', `${base}/stop`, {})).status, 200);
+  await owner.call('PATCH', base, { sim: true });
+  await owner.stepUp();
+  assert.equal((await owner.call('POST', `${base}/stop/release`, {})).status, 200);
+  await sync({ motor: 0 });
+  assert.equal(await remove('motor'), 200);
+});
+
+test('a new range never moves "off", and a mistaken safe value is undone without running the output', async (t) => {
+  const { owner, base, add, edit, sync } = await setUp(t);
+  await add(motor);
+  await add({ key: 'pump', label: 'Pump', kind: 'actuator', type: 'boolean' });
+  const rest = () => sync({ motor: 0, pump: 0 });
+  await rest();
+  assert.equal(await edit('motor', { min: 10 }), 'off_would_move');
+  assert.equal(await edit('motor', { max: 50 }), 200);
+  const put = async (limits) => {
+    const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
+    await owner.stepUp(); // takes half a minute
+    await rest();
+    return (await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, limits } })).status;
+  };
+  assert.equal(await put({ pump: { safe: 1 } }), 200);
+  assert.equal(await put({}), 200, 'it never ran');
+});
+
+test('what was changed in Simulation has to reach the controller before the output runs', async (t) => {
+  const { owner, base, add, edit, command, sync } = await setUp(t);
+  await add(motor);
+  const take = async (held) => { const { limits } = await sync({ motor: 0 }, { limits: held }); return limits ? JSON.parse(limits.set).revision : held; };
+  const held = await take(0);
+  await take(held);
+  await owner.call('PATCH', base, { sim: true });
+  assert.equal(await edit('motor', { max: 50 }), 200);
+  await owner.call('PATCH', base, { sim: false });
+  await take(held);
+  assert.match(await command('motor', 40), /not taken over the new settings/);
+  await take(await take(held));
+  assert.equal(await command('motor', 40), 200);
+});
+
+test('with two controllers, one that never answers does not keep the output for good', async (t) => {
+  const { hub, owner, base, add, remove, command, node } = await setUp(t);
+  const other = await NodeClient.add(hub, owner, base.split('/').pop(), 'Second');
+  await add(motor);
+  const both = async () => {
+    const { commands } = (await node.sync({ values: {} })).data;
+    await node.sync({ values: {}, acks: commands.map((c) => c.id) });
+    await other.sync({ values: {} });
+  };
+  await command('motor', 0);
+  await both();
+  assert.equal(await remove('motor'), 'output_not_off');
+  for (let i = 0; i < 80; i++) {
+    await both();
+    await hub.advance(10_000);
+  }
+  await hub.live(3); // the hub gives up asking
+  await hub.advance(6 * MINUTE); // and the last "off" that it sent ends
+  await both();
+  assert.equal(await remove('motor'), 200);
+});
+
+test('a report from before the clock was set back does not count', async (t) => {
+  const { hub, add, remove, sync } = await setUp(t);
+  await add(motor);
+  await sync({ motor: 0 });
+  await hub.advance(MINUTE);
+  await hub.setClock(-60 * MINUTE);
+  assert.equal(await remove('motor'), 'output_not_off');
+});

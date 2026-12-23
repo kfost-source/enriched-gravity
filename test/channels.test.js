@@ -219,6 +219,13 @@ test('in Simulation, the range of an output changes only while it is off, and it
   assert.throws(() => add(id, motor), { code: 'key_used' });
 });
 
+test('a cleared usual value or group is the ordinary one again', () => {
+  const { id } = create();
+  add(id, { ...level, group: 'Tanks' });
+  edit(id, 'tank_level', { usual: null, group: null });
+  assert.deepEqual([defOf(id, 'tank_level').sim.base, defOf(id, 'tank_level').group], [50, 'Sensors']);
+});
+
 test('removing keeps the history, and says what still needs it', () => {
   const { id } = create();
   add(id, level);

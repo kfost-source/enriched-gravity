@@ -41,8 +41,11 @@ A project has one automation document:
   20 for 20 to 100, and -20 for -100 to -20. A heater that is set from -5 to 20 degrees rests at 0, so set -5 if
   that is meant. A vent that must stay open has the safe value 100.
   It cannot be changed while the emergency stop is on.
-- On live hardware, the safe value, the range and the step of an output change only while its controller confirms that it is off,
-  and it may run again only once a controller that keeps the limits has the new ones.
+  On live hardware it changes only while the controller confirms that the output is off, or is at the new safe value already.
+- **Range and step** of an output: changed by hand on live hardware only while its controller confirms that it is off, and never
+  so that the safe value would move with it. A design that is imported whole is refused only while an output it changes runs.
+  After a change of either kind, or of the safe value, the output may run again only once a controller that keeps the limits
+  has the new ones.
 - **Running**: the output has any value other than its safe value.
 
 ## Who decides

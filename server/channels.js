@@ -6,7 +6,7 @@ import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateChannels } from './schema.js';
-import { checkDesign, followNewSettings, forgetFollow, programsWith, remembersOutput, whyNotOff } from './automation.js';
+import { checkDesign, followNewSettings, forgetFollow, offWouldMove, programsWith, remembersOutput, whyNotOff } from './automation.js';
 import { restValue } from './limits.js';
 import { broadcast, commandWaits, forgetReading, restSimulated } from './telemetry.js';
 import { view } from './projects.js';
@@ -66,12 +66,13 @@ function channelFrom(input) {
 const CHANGES = ['label', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'usual'];
 const SOURCES = ['source', 'requires', 'fillBy', 'drainBy'];
 
-/** The channel `old` with what the owner changed. Fields that are not sent stay; a warning goes with null. */
+/** The channel `old` with what the owner changed. Fields that are not sent stay. With null, a warning goes, and the group and the usual value are the ordinary ones again. */
 function changed(old, input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) refuse(400, 'bad_channel', 'Say what to change.');
   const odd = Object.keys(input).find((k) => !CHANGES.includes(k));
   if (odd) refuse(400, 'bad_channel', `"${odd.slice(0, 40)}" cannot be changed here.`);
-  const { usual, ...rest } = input, c = structuredClone({ ...old, ...rest }), sensor = old.kind === 'sensor';
+  const { usual: asked, ...rest } = input, c = structuredClone({ ...old, ...rest }), sensor = old.kind === 'sensor';
+  const usual = asked === null && sensor && c.sim?.model === 'noise' ? (c.min + c.max) / 2 : asked;
   if (!S.cleanText(c.label, 60, '')) refuse(400, 'bad_channel', 'Give it a name.');
   const only = (names, why) => { if (names.some((k) => input[k] != null && input[k] !== old[k])) refuse(400, 'bad_channel', why); };
   if (old.type === 'boolean') only(['unit', 'min', 'max', 'step', 'warnLow', 'warnHigh'], 'On or off has no range and no warnings.');
@@ -119,11 +120,11 @@ export function registerChannels(route) {
     const why = c.kind === 'actuator' && whyNotOff(p, c);
     if (why) refuse(409, 'output_not_off', why);
   };
-  const save = (p, channels, detail, ip, also) => {
+  const save = (p, channels, detail, ip, follow = []) => {
     transaction(() => {
       col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
-      if (also) also();
       audit('owner', 'design_updated', `${p.name}: ${detail}`, ip);
+      for (const key of follow) followNewSettings(p, key);
     });
     broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
   };
@@ -140,9 +141,12 @@ export function registerChannels(route) {
     }
     const c = channels.find((x) => x.key === old.key);
     const range = c.kind === 'actuator' && ['min', 'max', 'step'].some((k) => c[k] !== old[k]);
-    if (range) mustBeOff(p, old);
-    checkDesign(p, channels, 'owner');
-    save(p, channels, `${named(c)} changed`, ctx.ip, range && (() => followNewSettings(p, c.key)));
+    if (range) {
+      mustBeOff(p, old);
+      const moved = offWouldMove(p, old, c);
+      if (moved) refuse(409, 'off_would_move', moved);
+    }
+    save(p, channels, `${named(c)} changed`, ctx.ip, checkDesign(p, channels, 'owner'));
     if (range && p.sim?.enabled) restSimulated(p, c);
     return { project: view(p) };
   });
