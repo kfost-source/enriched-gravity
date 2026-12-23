@@ -77,6 +77,23 @@ test('only the two requests the hub may ever make are known, and only when they 
   assert.deepEqual(calm({ locked: true }).request('ec 1 1.60'), { ok: false, why: 'locked' });
 });
 
+test('a zone without a sensor kit: 24 L, never less than 12 and never far more than its daily amount', () => {
+  const m = createNdm3({ unlinked: [4] });
+  let sent = 0, before = 0;
+  for (let i = 0; i < 3 * 1440; i++) {
+    m.step(60);
+    const s = m.state(), z = s.zones[3];
+    if (s.state === 'IDLE') m.request('sendnow 4');
+    assert.ok([s.ec, s.ph1, s.outec, s.outph, z.today].every(Number.isFinite), JSON.stringify([i, s.ec, s.ph1]));
+    if (z.today > before) {
+      sent++;
+      assert.ok(z.today - before >= 11 && z.today - before <= 25 && z.today <= z.cap + 6, `${before} and then ${z.today} L`);
+    }
+    before = z.today;
+  }
+  assert.ok(sent > 6, `${sent} batches`);
+});
+
 test('every reading of the project comes from the machine\'s state', () => {
   const { channels } = ndm3Project(), d = calm({ seconds: 1900 }).state(), values = readNdm3(d);
   assert.deepEqual(Object.keys(values), NDM3_SIGNALS);
