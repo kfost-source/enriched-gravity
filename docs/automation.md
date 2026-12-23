@@ -98,13 +98,15 @@ interlock that depends on it blocks.
   emergency stop. A **command** has to be exactly the safe value.
 - The break and `minOffSec` begin when the output has really stopped.
 - Commands from people and agents count from the moment they are given, so pulses shorter than a second add up as well.
-- `maxOnSec`, `restSec`, `minOnSec`, `minOffSec` and the age of readings use a clock that nobody can set.
+- `maxOnSec`, `restSec`, `minOnSec`, `minOffSec` and the age of readings use a clock that nobody can set. If the hub's computer
+  sleeps, that time counts too, as if the output went on doing what it did; of a night asleep, only the part since midnight counts for the new day.
   Only `maxDailySec` and schedules use the date and time. A day is over once the date is later than any seen
   before, so setting the clock back does not free anything. If the clock was more than two days ahead for a while, the time used
   still counts, and the next midnight ends the day as usual.
 - Counters survive a restart. The time in between does not count, neither as running nor as a break.
   They are saved when an output starts or stops, every 10 seconds, and when the hub is stopped. After a crash or a power cut,
-  10 seconds are added for an output that was running, so that it never gets more time than its limits allow.
+  10 seconds are added for an output that was running, the most that can be missing. The time while the hub is off is not known,
+  so a controller that keeps the limits by itself is what holds them then.
 
 An **interlock** is one of:
 

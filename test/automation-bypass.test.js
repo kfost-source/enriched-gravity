@@ -985,9 +985,15 @@ test('where an output ended up once says nothing about the next time it is switc
   }
 });
 
+/** A time zone in which it is about noon, so that no day ends during a test. */
+const noon = () => {
+  const k = 12 - new Date().getUTCHours();
+  return `Etc/GMT${k > 0 ? `-${k}` : k < 0 ? `+${-k}` : ''}`;
+};
+
 test('no restart of the hub forgets running time, not even a crash', async (t) => {
   const { hub, get, put, command, until } = await setUp(t);
-  await put({ limits: { refill: { maxOnSec: 600 } } });
+  await put({ timeZone: noon(), limits: { refill: { maxOnSec: 600 } } });
   await command('refill', 1);
   await until(async () => (await get()).outputs.refill?.todayMs > 0, 'it runs');
   await hub.live(8); // less than the time between two saves
@@ -999,33 +1005,47 @@ test('no restart of the hub forgets running time, not even a crash', async (t) =
   assert.ok(after >= before && after < before + 5000, `${before} ms before, ${after} ms after`);
   await hub.live(8);
   const again = (await get()).outputs.refill.todayMs;
-  await hub.restart(); // ended at once, as in a power cut
+  await hub.cutOff();
   const crashed = (await get()).outputs.refill.todayMs;
   assert.ok(crashed >= again && crashed < again + 15_000, `${again} ms before, ${crashed} ms after`);
   await command('refill', 0);
   await hub.live(2);
   const stopped = (await get()).outputs.refill.todayMs;
-  await hub.restart();
+  await hub.cutOff();
   assert.equal((await get()).outputs.refill.todayMs, stopped, 'nothing is added for an output that was off');
 });
 
 test('a hub that is cut off again right after a start still counts all running time', async (t) => {
   const { hub, get, put, command, controller, until } = await setUp(t, { sim: false });
   const { sync } = await controller({ refill: 0, tank_level: 50 });
-  await put({ limits: { refill: { maxOnSec: 600 } } });
+  await put({ timeZone: noon(), limits: { refill: { maxOnSec: 600 } } });
   await command('refill', 1);
   await until(async () => (await sync()) && (await get()).outputs.refill.todayMs > 0, 'it runs');
   const today = async () => (await get()).outputs.refill.todayMs;
-  for (const [how, stop] of [['a hard stop', () => hub.stop()], ['an ordinary stop', () => hub.stopCleanly()]]) {
-    await hub.live(12); // saved on the way
-    await stop();
+  for (const [how, startAgain] of [['a hard stop', () => hub.cutOff()], ['an ordinary stop', async () => {
+    await hub.stopCleanly();
     hub.offset = 0; // the stopwatch starts at zero, as it really does
     await hub.boot();
+  }]]) {
+    await hub.live(12); // saved on the way
+    await startAgain();
     await sync();
     await wait(2500); // a few looks, but less than the time between two saves
     const before = await today();
-    await hub.restart();
+    await hub.cutOff();
     const after = await today();
     assert.ok(after >= before, `after ${how}: ${before} ms before, ${after} ms after`);
   }
+});
+
+test('an ordinary stop right after a sleep of the computer counts the time asleep', async (t) => {
+  const { hub, get, put, command, controller, until } = await setUp(t, { sim: false });
+  const { sync } = await controller({ refill: 0, tank_level: 50 });
+  await put({ timeZone: noon(), limits: { refill: { maxOnSec: 3600 } } });
+  await command('refill', 1);
+  await until(async () => (await sync()) && (await get()).outputs.refill.todayMs > 0, 'it runs');
+  await Promise.all([hub.sleep(300 * SECOND), hub.stopCleanly()]);
+  await hub.boot();
+  const { todayMs } = (await get()).outputs.refill;
+  assert.ok(todayMs >= 300 * SECOND, `${todayMs} ms`);
 });

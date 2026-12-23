@@ -2,6 +2,7 @@
 // Cryptographic and HTTP hardening primitives. Node built-ins only.
 import crypto from 'node:crypto';
 import { cfg, masterKey } from './config.js';
+import { uptime } from './clock.js';
 
 export const now = () => Date.now();
 export const rid = (bytes = 32) => crypto.randomBytes(bytes).toString('base64url');
@@ -152,9 +153,9 @@ export function parseJson(raw) {
 }
 
 const buckets = new Map();
-/** Counts by the stopwatch. By the calendar, a clock that is set back would lock everybody out until the old time comes round. */
+/** Not by the date and time: once they are set back, everybody would be locked out until the old time comes round. */
 export function rateLimit(key, max, windowMs) {
-  const t = performance.now();
+  const t = uptime();
   let b = buckets.get(key);
   if (!b || b.reset <= t) {
     b = { n: 0, reset: t + windowMs };
@@ -164,7 +165,7 @@ export function rateLimit(key, max, windowMs) {
   return b.n <= max;
 }
 setInterval(() => {
-  const t = performance.now();
+  const t = uptime();
   for (const [k, b] of buckets) if (b.reset <= t) buckets.delete(k);
 }, 60_000).unref();
 

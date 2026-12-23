@@ -173,4 +173,19 @@ test('a clock that was ahead and is set right does not lock controllers out', as
   for (let i = 0; i < 20; i++) assert.equal((await node.sync({ values: {} })).status, 200, `request ${i + 1} of the next minute`);
   const nodes = (await owner.call('GET', `/api/projects/${id}`)).data.project.nodeList;
   assert.deepEqual(nodes.map((n) => [n.name, n.online]).sort(), [['Goes', false], ['Stays', true]]);
+  await hub.setClock(3 * HOUR - 61 * SECOND); // the very time it was last heard from
+  await node.sync({ values: {} });
+  const again = (await owner.call('GET', `/api/projects/${id}`)).data.project.nodeList;
+  assert.deepEqual(again.map((n) => [n.name, n.online]).sort(), [['Goes', false], ['Stays', true]], 'not back because the date is');
+});
+
+test('the wait after too many requests goes on while the computer of the hub sleeps', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const { id } = await owner.project();
+  const node = await NodeClient.add(hub, owner, id);
+  let status = 200;
+  for (let i = 0; i < 301; i++) ({ status } = await node.sync({ values: {} }));
+  assert.equal(status, 429);
+  await hub.sleep(61 * SECOND);
+  assert.equal((await node.sync({ values: {} })).status, 200);
 });

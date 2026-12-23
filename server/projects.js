@@ -7,7 +7,8 @@ import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } 
 import { designFor, TIERS } from './templates.js';
 import { checkDesign, checkSource } from './automation.js';
 import { outputFacts } from './automation-format.js';
-import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView, safeValues, hubClock } from './telemetry.js';
+import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView, safeUnknown, safeValues } from './telemetry.js';
+import { hubClock } from './clock.js';
 
 const now = S.now;
 const hasPlants = db.prepare('SELECT EXISTS (SELECT 1 FROM batches WHERE project = ?) OR EXISTS (SELECT 1 FROM grow_log WHERE project = ?) AS n');
@@ -92,6 +93,7 @@ export function view(p) {
     scene: p.scene,
     channelDefs: p.channels,
     safe: safeValues(p),
+    safeUnknown: safeUnknown(p),
     plantRecords: !!hasPlants.get(p.id, p.id).n,
     guide: p.guide,
     nodeList: col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView),
