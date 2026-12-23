@@ -282,7 +282,7 @@ If you have used the hub before, stop it and add `--data data` to take a copy of
 | `update` | Installs the version in this folder. If it does not work, the version before runs again, with your data as it was. The hub is off for a short time, up to 10 minutes if the new version hangs |
 | `back` | Goes back to the version before the last update, once |
 | `status`, `start`, `stop`, `restart` | Use `restart` after changing the settings, and to put a chosen backup in place |
-| `remove` | Removes the program and keeps your data. With `--delete-data` the data and the backups in it go too |
+| `remove` | Removes the program and keeps your data. With `--delete-data` the data and the backups in it go too. It deletes only what the installer made |
 
 | | Linux | Windows |
 |---|---|---|
@@ -293,6 +293,8 @@ If you have used the hub before, stop it and add `--data data` to take a copy of
 | Runs as | a user of its own, only while it runs | LOCAL SERVICE, through a scheduled task |
 
 - **It downloads nothing and opens nothing.** It installs the files next to it, and only this computer can reach the hub until you change the settings.
+- **It leaves folders of others alone.** If one of the folders above was there before, or if others than the administrator could change the program, it stops and
+  names the folder.
 - **Going back** after an update that changed the database puts the copy from before the update in place. What you recorded since then is no longer
   shown. It is kept in a folder `database-set-aside-…` inside the data folder. Delete such folders yourself when you no longer need them.
   Your password and authenticator are the ones from before the update. Browsers that you trust now stay trusted, and AI agents have to be connected again.

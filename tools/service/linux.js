@@ -12,6 +12,12 @@ export const layout = {
   unit: '/etc/systemd/system/enriched-gravity.service',
 };
 const NAME = 'enriched-gravity.service';
+const PRIVATE = '/var/lib/private/enriched-gravity'; // where systemd really keeps the data
+const SETTINGS = path.dirname(layout.settings);
+/** Every folder that is only for the hub. */
+export const folders = [layout.app, SETTINGS, layout.data, PRIVATE];
+/** Those that only the administrator may change. */
+export const guarded = [layout.app, SETTINGS];
 
 export const isAdmin = () => process.getuid() === 0;
 export const adminHint = 'Run it with sudo.';
@@ -27,11 +33,22 @@ export function check(read) {
 /** Can only the administrator change this program? Then it may be used where it is. */
 export function isProtected(file) {
   if (/^\/(home|root|tmp|var\/tmp|run|mnt|media)\//.test(file)) return false; // the service cannot see most of these
+  if (!/^[\w./+-]+$/.test(file)) return false; // other characters can mean something to systemd
+  return !othersMayChange(file);
+}
+/** The file or folder that somebody else could change on the way to this one, or null. */
+function othersMayChange(file) {
   for (let at = file; ; at = path.dirname(at)) {
     const s = fs.statSync(at);
-    if (s.uid !== 0 || (s.mode & 0o022) !== 0) return false;
-    if (at === path.dirname(at)) return true;
+    if (s.uid !== 0 || (s.mode & 0o022) !== 0) return at;
+    if (at === path.dirname(at)) return null;
   }
+}
+/** Why this folder cannot be trusted, or null. */
+export function problemWith(dir) {
+  if (!fs.lstatSync(dir).isDirectory()) return 'it is a link or a file, not a folder';
+  const at = othersMayChange(dir);
+  return at && `${at === dir ? 'it' : at} does not belong to root, or others may write to it`;
 }
 
 export function definition({ node, supervisor, port }) {
@@ -42,7 +59,7 @@ Description=Enriched Gravity hub
 After=network.target
 
 [Service]
-ExecStart=${node} --disable-warning=ExperimentalWarning ${supervisor} --app ${layout.app} --data ${layout.data} --settings \${CREDENTIALS_DIRECTORY}/hub.env
+ExecStart="${node}" --disable-warning=ExperimentalWarning "${supervisor}" --app ${layout.app} --data ${layout.data} --settings \${CREDENTIALS_DIRECTORY}/hub.env
 # Only root can read the settings. systemd hands the service a copy.
 LoadCredential=hub.env:${layout.settings}
 Restart=on-failure
@@ -120,6 +137,7 @@ export async function stop(act, { hasStopped, wait, stay }) {
 
 export function removeData(act) {
   act.remove(layout.data);
-  act.remove('/var/lib/private/enriched-gravity'); // where systemd really keeps it
-  act.remove(path.dirname(layout.settings));
+  act.remove(PRIVATE);
+  for (const file of [layout.settings, `${layout.settings}.new`]) act.remove(file);
+  act.removeEmpty(SETTINGS);
 }

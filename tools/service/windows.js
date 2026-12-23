@@ -3,6 +3,7 @@
 // LOCAL SERVICE, a built-in account with few rights. A real Windows service would need a program of
 // somebody else around it. Only tools that come with Windows are used: icacls and schtasks.
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 
 const programs = process.env.ProgramFiles || 'C:\\Program Files';
@@ -18,6 +19,39 @@ export const layout = {
   settings: path.win32.join(common, 'hub.env'),
   log: path.win32.join(common, 'logs'),
 };
+
+/** Every folder that is only for the hub, and those that only administrators may change. */
+export const folders = [layout.app, common];
+export const guarded = [layout.app, common];
+
+// Who may change our folders, as Windows writes it in the text form of access rights (SDDL): SYSTEM, administrators, and the
+// Windows installer, which owns "Program Files".
+const TRUSTED = new Set(['SY', 'S-1-5-18', 'BA', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464']);
+const RIGHTS = { CC: 0x1, DC: 0x2, LC: 0x4, SW: 0x8, RP: 0x10, WP: 0x20, DT: 0x40, LO: 0x80, CR: 0x100, SD: 0x10000, RC: 0x20000, WD: 0x40000, WO: 0x80000, FA: 0x1f01ff, FR: 0x120089, FW: 0x120116, FX: 0x1200a0, GA: 0x10000000, GX: 0x20000000, GW: 0x40000000, GR: 0x80000000 };
+const CHANGES = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x10000 | 0x40000 | 0x80000 | 0x10000000 | 0x40000000; // write, delete, give rights, take it over
+/** Why a folder with these access rights cannot be trusted, or null. */
+export function problemIn(sddl) {
+  const owner = /^O:(S-[\d-]+|[A-Z]{2})/.exec(sddl)?.[1], list = /D:[A-Z]*((?:\([^()]*\))+)$/.exec(sddl.trim())?.[1];
+  if (!TRUSTED.has(owner)) return 'it does not belong to the administrators';
+  if (!list) return 'its access rights cannot be read';
+  for (const [, entry] of list.matchAll(/\(([^()]*)\)/g)) {
+    const [type, flags, rights, , , who] = entry.split(';');
+    if (type === 'D' || TRUSTED.has(who) || (who === 'CO' && flags.includes('IO'))) continue; // CO: whoever makes something in it
+    const mask = /^0x/.test(rights) ? Number(rights) : (rights.match(/../g) || []).reduce((sum, r) => sum | (RIGHTS[r] ?? CHANGES), 0);
+    if (type !== 'A' || !Number.isFinite(mask) || (mask & CHANGES) !== 0) return `others than administrators may change it (${who})`;
+  }
+  return null;
+}
+/** Why this folder cannot be trusted, or null. */
+export function problemWith(dir) {
+  if (!fs.lstatSync(dir).isDirectory()) return 'it is a link or a file, not a folder';
+  try {
+    // .NET itself, because modules of a newer PowerShell can get in the way of this one.
+    return problemIn(execFileSync(system('WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', "[IO.Directory]::GetAccessControl($env:EG_FOLDER).GetSecurityDescriptorSddlForm('Owner,Access')"], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, EG_FOLDER: dir } }));
+  } catch {
+    return 'its access rights cannot be read';
+  }
+}
 
 export function isAdmin() {
   try {
@@ -72,8 +106,11 @@ export function definition({ node, supervisor }) {
 
 /** The folders of a first installation, closed to other users before anything is put in. */
 export function prepare(act) {
+  const own = (folder) => act.run(system('icacls.exe'), [folder, '/setowner', ADMINS]); // not the one person who installs it
   act.mkdir(layout.app);
+  own(layout.app);
   act.mkdir(common); // all of this may be repeated
+  own(common);
   act.run(system('icacls.exe'), [common, '/inheritance:r', '/grant:r', `${SYSTEM}:(OI)(CI)F`, `${ADMINS}:(OI)(CI)F`, `${SERVICE}:(RX)`]);
   for (const folder of [layout.data, layout.log]) {
     act.mkdir(folder);
@@ -112,5 +149,6 @@ export async function stop(act, { hasStopped, wait }) {
 }
 
 export function removeData(act) {
-  act.remove(common);
+  for (const target of [layout.data, layout.log, layout.settings, `${layout.settings}.new`]) act.remove(target);
+  act.removeEmpty(common);
 }

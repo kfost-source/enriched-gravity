@@ -223,7 +223,8 @@ async function computer(t) {
   let proc = null, registered = null;
   const layout = { app: at('app'), data: at('own/data'), settings: at('own/hub.env'), log: null };
   const sys = {
-    layout, logHint: 'the log', isProtected: () => true, settingsMode: 0o600,
+    layout, logHint: 'the log', isProtected: () => true, settingsMode: 0o600, folders: [layout.app, at('own')], guarded: [layout.app, at('own')],
+    problemWith: (dir) => (dir === broken.rights ? 'others may write to it' : null),
     prepare: (act) => [layout.app, at('own'), layout.data].forEach((d) => act.mkdir(d, 0o700)),
     register: (act, options) => {
       if (broken.register-- > 0) throw new Error('no rights');
@@ -245,7 +246,10 @@ async function computer(t) {
       assert.ok(await wait(hasStopped, 20_000), 'it answers');
       if (stay) await proc?.over; // otherwise it stays idle, as on Linux, until it is started again
     },
-    removeData: (act) => act.remove(at('own')),
+    removeData: (act) => {
+      for (const target of [layout.data, layout.settings]) act.remove(target);
+      act.removeEmpty(at('own'));
+    },
   };
   t.after(async () => {
     if (proc?.connected) proc.disconnect();
@@ -305,9 +309,12 @@ test('install, update, go back, stop, start and remove', async (t) => {
   assert.equal(c.db(count), 1);
   await assert.rejects(c.using(two).back(), /no earlier version/);
 
+  await c.using(one).start();
+  assert.match(c.said.at(-1), /already runs at/);
   await c.using(one).stop();
   assert.equal(await c.answers(), false);
   await c.using(one).start();
+  assert.match(c.said.at(-1), /is running at/);
   await c.using(one).restart();
   for (let i = 0; i < 100 && !(await c.answers()); i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(await c.answers());
@@ -342,6 +349,7 @@ test('an installation that does not work leaves nothing running, and can be repe
   const c = await computer(t);
   await assert.rejects(c.using(c.release('1.0.0', { schema: 1, after: 'process.exit(1);' })).install({ isNew: true, settingsFile: c.settingsFile }), /Nothing runs now/);
   assert.equal(c.isRegistered(), false);
+  for (const command of ['restart', 'start', 'stop', 'update', 'back']) await assert.rejects(c.using(c.at('releases/1.0.0'))[command](), (e) => e instanceof ServiceError && /nothing to run/.test(e.message));
   await c.using(c.release('1.0.1', { schema: 1 })).install({});
   assert.ok(await c.answers());
 });
@@ -360,6 +368,109 @@ test('taking data along: a copy, never while a hub uses it, and never by acciden
   assert.equal(c.db(count), 1);
   assert.equal(fs.readFileSync(path.join(c.layout.data, 'master.key'), 'utf8'), 'c'.repeat(64));
   assert.ok(fs.existsSync(path.join(old, DB)));
+});
+
+/** Every file and link below a folder, with its content. */
+const contents = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory()).map((e) => [path.join(e.parentPath, e.name), e.isFile() ? fs.readFileSync(path.join(e.parentPath, e.name), 'utf8') : 'link']).sort();
+
+test('a folder that the installer did not make is never taken over, written to or deleted', async (t) => {
+  const c = await computer(t), one = c.release('1.0.0', { schema: 1 });
+  const refused = async (command, options = {}, reason = /did not make|not made by|has not installed/) => {
+    const before = contents(c.at('.'));
+    for (const dry of [true, false]) await assert.rejects(c.using(one, { dry })[command]({ isNew: true, settingsFile: c.settingsFile, ...options }), (e) => e instanceof ServiceError && reason.test(e.message));
+    assert.deepEqual(contents(c.at('.')), before, command);
+    assert.equal(c.isRegistered(), false);
+  };
+  const all = async () => {
+    await refused('install');
+    for (const command of ['update', 'back', 'start', 'stop', 'restart', 'remove']) await refused(command, {}, /did not make|not installed/);
+    await refused('remove', { deleteData: true });
+  };
+  await refused('remove', { deleteData: true }); // nothing there at all
+
+  // Somebody's own copy of the app, with data, also with a state.json of something else, or a damaged one.
+  fs.cpSync(one, c.layout.app, { recursive: true });
+  fs.writeFileSync(c.at('app/data/mine.db'), 'mine');
+  await all();
+  for (const text of ['{"current":null}', '{"removed":true}', '{', '[]', 'null', '']) {
+    fs.writeFileSync(c.at('app/state.json'), text);
+    await all();
+  }
+  // An empty folder, a link to a folder with an installation of ours, and a link that leads nowhere.
+  fs.renameSync(c.layout.app, c.at('elsewhere'));
+  fs.mkdirSync(c.layout.app);
+  await refused('install');
+  fs.rmdirSync(c.layout.app);
+  fs.symlinkSync(c.at('nowhere'), c.layout.app, 'junction');
+  await refused('install');
+  fs.unlinkSync(c.layout.app);
+  // The other folder.
+  fs.mkdirSync(c.at('own'));
+  fs.writeFileSync(c.at('own/notes.txt'), 'mine');
+  await refused('install');
+  await refused('remove', { deleteData: true });
+  fs.renameSync(c.at('own'), c.at('own-before'));
+  await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
+  assert.ok(await c.answers());
+});
+
+test('rights that let others change the program stop everything, also after the folder is made', async (t) => {
+  const c = await computer(t), one = c.release('1.0.0', { schema: 1 });
+  c.broken.rights = c.at('own');
+  await assert.rejects(c.using(one).install({ isNew: true, settingsFile: c.settingsFile }), /others may write/);
+  assert.equal(c.isRegistered(), false);
+  c.broken.rights = null;
+  await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
+  c.broken.rights = c.layout.app;
+  for (const command of ['update', 'back', 'stop', 'restart', 'remove']) await assert.rejects(c.using(one)[command]({ deleteData: true }), /others may write/);
+  assert.ok(await c.answers());
+});
+
+test('removing deletes only what the installer made, after a question that names every folder', async (t) => {
+  const c = await computer(t), one = c.release('1.0.0', { schema: 1 });
+  await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
+  fs.writeFileSync(c.at('app/mine.txt'), 'mine');
+  fs.mkdirSync(c.at('valuable'));
+  fs.writeFileSync(c.at('valuable/mine.txt'), 'mine');
+  fs.symlinkSync(c.at('valuable'), c.at('app/node'), 'junction');
+  let asked;
+  const no = async (folders) => {
+    asked = folders;
+    throw new ServiceError('Stopped.');
+  };
+  await assert.rejects(c.using(one).remove({ deleteData: true, confirm: no }), /Stopped/);
+  assert.deepEqual(asked, [c.layout.app, c.at('own')]);
+  assert.ok(await c.answers(), 'nothing happened');
+  await c.using(one).remove({});
+  assert.deepEqual(fs.readdirSync(c.layout.app).sort(), ['mine.txt', 'state.json']);
+  fs.writeFileSync(c.at('own/notes.txt'), 'mine');
+  await c.using(one).remove({ deleteData: true, confirm: async () => {} });
+  assert.deepEqual([fs.readdirSync(c.layout.app), fs.readdirSync(c.at('own')), fs.readFileSync(c.at('valuable/mine.txt'), 'utf8')], [['mine.txt'], ['notes.txt'], 'mine']);
+  assert.ok(c.said.some((x) => /app stays.*mine\.txt/.test(x)));
+});
+
+test('who may change a folder, on this system and as Windows writes it down', { skip: process.getuid?.() === 0 && 'everything here belongs to root' }, (t) => {
+  const { problemWith } = process.platform === 'win32' ? windows : linux;
+  const dir = tempDir();
+  t.after(() => removeDir(dir));
+  fs.mkdirSync(path.join(dir, 'mine'));
+  fs.symlinkSync(path.join(dir, 'mine'), path.join(dir, 'link'), 'junction');
+  assert.match(problemWith(path.join(dir, 'mine')), /belong/);
+  assert.match(problemWith(path.join(dir, 'link')), /link/);
+  assert.equal(problemWith(process.platform === 'win32' ? process.env.ProgramFiles : '/usr'), null);
+
+  const TI = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', usual = `(A;ID;FA;;;${TI})(A;OICIIOID;GA;;;SY)(A;OICIID;FA;;;BA)(A;OICIIOID;GXGR;;;BU)(A;ID;0x1200a9;;;BU)(A;OICIIOID;GA;;;CO)(A;ID;0x1200a9;;;AC)`;
+  assert.equal(windows.problemIn(`O:BAD:AI${usual}\r\n`), null);
+  assert.equal(windows.problemIn('O:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;LS)'), null);
+  assert.match(windows.problemIn(`O:S-1-5-21-1-2-3-1001D:AI${usual}`), /belong/);
+  for (const entry of ['(A;OICI;FA;;;S-1-5-21-1-2-3-1001)', '(A;OICI;0x1301bf;;;AU)', '(A;CI;DCLCRP;;;BU)', '(A;;WD;;;WD)', '(A;OICIIO;GW;;;BU)', '(A;;FA;;;CO)', '(A;;ZZ;;;BU)', '(XA;;FR;;;BU)']) assert.match(windows.problemIn(`O:BAD:AI${usual}${entry}`), /may change it/, entry);
+  for (const text of ['', 'O:BA', 'O:BAD:NO_ACCESS_CONTROL', 'O:BAD:P']) assert.ok(windows.problemIn(text), text);
+});
+
+test('deleting data needs --yes where nobody can be asked, and a node program with a strange name is copied', () => {
+  const at = process.platform === 'win32' ? '/usr/bin/node' : null;
+  if (!at) for (const name of ['/usr/my node/node', '/usr/$HOME/node', '/usr/50%/node']) assert.equal(linux.isProtected(name), false);
+  assert.match(linux.definition({ node: '/usr/bin/node', supervisor: '/s.js', port: 80 }), /^ExecStart="\/usr\/bin\/node" /m);
 });
 
 test('a dry run changes nothing', async (t) => {
@@ -523,7 +634,7 @@ test('taking data along that was cut off starts over, and links are refused', as
   fs.rmSync(path.join(old, 'more'));
 
   fs.mkdirSync(c.layout.app, { recursive: true });
-  fs.writeFileSync(c.at('app/state.json'), '{"current":null}');
+  fs.writeFileSync(c.at('app/state.json'), '{"current":null,"madeBy":"Enriched Gravity installer"}');
   fs.mkdirSync(c.layout.data, { recursive: true });
   for (const f of ['copy-unfinished', DB]) fs.writeFileSync(path.join(c.layout.data, f), '');
   await assert.rejects(c.using(one).install({ isNew: true }), /cut off/);
@@ -547,7 +658,7 @@ test('an update waits for a backup that is being restored, and for another insta
 
 test('what would be registered with the operating system', () => {
   const unit = linux.definition({ node: '/usr/bin/node', supervisor: '/opt/enriched-gravity/versions/1/tools/service/supervisor.js', port: 8787 });
-  assert.match(unit, /^ExecStart=\/usr\/bin\/node .*supervisor\.js --app \/opt\/enriched-gravity --data \/var\/lib\/enriched-gravity --settings \$\{CREDENTIALS_DIRECTORY\}\/hub\.env$/m);
+  assert.match(unit, /^ExecStart="\/usr\/bin\/node" .*"\/opt\/.*supervisor\.js" --app \/opt\/enriched-gravity --data \/var\/lib\/enriched-gravity --settings \$\{CREDENTIALS_DIRECTORY\}\/hub\.env$/m);
   for (const line of ['DynamicUser=yes', 'NoNewPrivileges=yes', 'ProtectSystem=strict', 'CapabilityBoundingSet=']) assert.ok(unit.split('\n').includes(line), line);
   assert.match(linux.definition({ node: '/usr/bin/node', supervisor: '/s.js', port: 443 }), /^CapabilityBoundingSet=CAP_NET_BIND_SERVICE$/m);
   const task = windows.definition({ node: 'C:\\R&D\\node.exe', supervisor: 'C:\\s.js' });

@@ -75,7 +75,47 @@ try {
 
   ok(service(one, 'install', '--dry-run'));
   assert.ok(!fs.existsSync(layout.app), 'a dry run changes nothing');
+
+  // Folders of somebody else are left alone, whatever is asked.
+  const refused = (reason, ...args) => {
+    const r = service(one, ...args);
+    assert.equal(r.code, 1, r.text);
+    assert.match(r.text, reason);
+  };
+  const base = path.dirname(layout.settings);
+  refused(/deletes nothing/, 'remove', '--delete-data', '--yes');
+  for (const folder of [layout.app, base]) {
+    fs.cpSync(one, folder, { recursive: true });
+    fs.mkdirSync(path.join(folder, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'data', 'mine.txt'), 'mine');
+    const before = fs.readdirSync(folder, { recursive: true }).sort();
+    refused(/not made by|did not make/, 'install', '--new');
+    refused(/not installed|did not make/, 'remove');
+    refused(/deletes nothing|did not make/, 'remove', '--delete-data', '--yes');
+    assert.deepEqual(fs.readdirSync(folder, { recursive: true }).sort(), before);
+    assert.equal(fs.readFileSync(path.join(folder, 'data', 'mine.txt'), 'utf8'), 'mine');
+    fs.rmSync(folder, { recursive: true });
+  }
+  assert.ok(!layout.unit || !fs.existsSync(layout.unit));
+
+  // A first installation that does not work, and what can be done then.
+  const first = service(broken, 'install');
+  assert.equal(first.code, 1);
+  assert.match(first.text, /broken on purpose[^]*Nothing runs now/);
+  refused(/nothing to run/, 'restart');
   ok(service(one, 'install'));
+  await healthy();
+  const again = service(one, 'start');
+  ok(again);
+  assert.match(again.text, /already runs/);
+  refused(/needs --yes/, 'remove', '--delete-data');
+  await healthy();
+  // Rights that would let others change the program.
+  const open = windows ? () => execFileSync('icacls', [layout.app, '/grant', '*S-1-5-32-545:(OI)(CI)M']) : () => fs.chownSync(layout.app, 1000, 1000);
+  const close = windows ? () => execFileSync('icacls', [layout.app, '/remove:g', '*S-1-5-32-545']) : () => fs.chownSync(layout.app, 0, 0);
+  open();
+  for (const command of ['update', 'restart', 'remove']) refused(/cannot be used/, command);
+  close();
   await healthy();
   const key = fs.readFileSync(path.join(layout.data, 'master.key'), 'utf8');
   // Set it up as its owner would. The hub of the tests, but this one was not started by the test.
