@@ -322,6 +322,7 @@ test('the installed program has rights of its own, whatever those of its source 
     }
     assert.deepEqual([...new Set(rights(c.at('app/versions')))].sort(), ['file 644', 'folder 755']);
     assert.deepEqual([...new Set(rights(c.at('app/node')))].sort(), ['file 755', 'folder 755']);
+    for (const dir of ['app', 'app/versions', 'app/node']) assert.equal(fs.statSync(c.at(dir)).mode & 0o777, 0o755, dir);
     assert.equal(fs.statSync(c.layout.settings).mode & 0o777, 0o600);
     assert.equal(fs.statSync(c.layout.data).mode & 0o777, 0o700);
     await c.using(from).remove({ deleteData: true });
