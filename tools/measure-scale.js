@@ -115,8 +115,7 @@ try {
     }
     await page.eval(`[...document.querySelectorAll('.modal button')].find((b) => b.textContent === 'Close').click()`);
     await wait(300);
-    await page.eval(`location.hash = '#/p/${first.id}/plants'`);
-    keep('History of plants', await click(page, `a[href$="/plants/history"]`, `!!document.querySelector('.chart .line')?.getAttribute('d')`));
+    keep('History', await click(page, `.tabs a[data-tab="history"]`, `!!document.querySelector('.chart .line')?.getAttribute('d')`));
     await page.eval(`[...document.querySelectorAll('.seg button')].find((b) => b.textContent === '1 year').id = 'year'`);
     await page.eval(`window.__old = document.querySelector('.chart .line').getAttribute('d')`);
     keep('History: 1 year', await click(page, '#year', `document.querySelector('.chart .line')?.getAttribute('d') && document.querySelector('.chart .line').getAttribute('d') !== window.__old`));

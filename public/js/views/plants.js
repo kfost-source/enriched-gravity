@@ -7,7 +7,7 @@ import { KINDS, LABELS, TARGET_KEYS, unitsFor, sensorFor, entryText, day, dayNum
 import { batchDialog, stagesDialog, logDialog, stageDialog, finishDialog } from '../plants/forms.js';
 import { trendChart } from '../plants/trend.js';
 import { photosCard } from '../plants/photos.js';
-import { historyPage, exportUrl } from '../plants/history.js';
+import { exportUrl } from './history.js';
 
 const styled = new Promise((done) => {
   document.head.append(h('link', { rel: 'stylesheet', href: '/css/plants.css', on: { load: done, error: done } }));
@@ -75,7 +75,6 @@ export async function plantsTab(body, getProject, values, times) {
     };
     redraw(
       h('div.row.between.wrap', h('h2', { tabindex: -1 }, 'Growing now'), h('div.row.wrap',
-        h('a.btn', { href: `${home}/history` }, icon('gauge', 16), 'History'),
         h('button.btn', { type: 'button', on: { click: () => logDialog({ base, batches, units, sensors, onSaved: () => listView().catch(problem) }) } }, icon('list', 16), 'Add to log'),
         h('button.btn.primary', { type: 'button', on: { click: start } }, icon('plus', 16), 'Start a batch'))),
       active.length ? h('section.grid.mt', active.map(card))
@@ -223,11 +222,7 @@ export async function plantsTab(body, getProject, values, times) {
     charts.forEach((c) => c.destroy());
     charts = [];
     try {
-      if (selected === 'history') {
-        const page = historyPage({ id, base, home, channels: getProject().channelDefs, units: getProject().settings.units });
-        charts = [page];
-        redraw(page.el);
-      } else await (selected ? batchView() : listView());
+      await (selected ? batchView() : listView());
     } catch (e) {
       if (!gone && wanted === selected) failed(e);
     }

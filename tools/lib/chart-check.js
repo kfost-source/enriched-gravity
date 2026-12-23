@@ -193,7 +193,8 @@ async function checks(hub, fx, check, shots) {
     await page.until(`!document.querySelector('.modal')`);
   });
   await check('long-term history: a year, then its hours when zoomed in', async () => {
-    await page.eval(`(location.hash = '#/p/${p.id}/plants/history', 1)`);
+    await page.eval(`(location.hash = '#/p/${p.id}/plants/history', 1)`); // its old address
+    await page.until(`location.hash === '#/p/${p.id}/history' && document.querySelector('.tabs a.active')?.dataset.tab === 'history'`);
     await page.until(`document.querySelector('.chart .line')`);
     await page.eval(`(() => { const s = [...document.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === '${ph.key}')); s.value = '${ph.key}'; s.dispatchEvent(new Event('change')); [...document.querySelectorAll('.seg button')].find((b) => b.textContent === '1 year').click(); return 1; })()`);
     await page.until(`${C}.querySelector('.spread')?.getAttribute('d')`);
