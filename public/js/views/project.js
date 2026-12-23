@@ -23,6 +23,7 @@ const TABS = [
 const KIND_LABEL = { plan: 'Plan', safety: 'Safety', parts: 'Parts', build: 'Build', wiring: 'Wiring', firmware: 'Firmware', connect: 'Connect', test: 'Test' };
 
 const FRESH_MS = 15_000, SILENT_MS = 25_000, DOUBT_MS = 2500;
+let machineScreen = null; // loaded only for a project that has one
 let has3d = 'WebGLRenderingContext' in window; // set to false if the 3D view then fails to start
 /** Starting the 3D view takes a moment, so let the browser show the rest of the page first. */
 const afterPaint = () => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))); });
@@ -147,12 +148,13 @@ export function projectView(main, id, firstTab, known, saved = null) {
   }
   function drawHead() {
     const p = project || known;
-    clear(head).append(h('div', h('a.eyebrow', { href: '#/' }, '← Overview'), h('h1', { style: { 'margin-top': '6px' } }, p?.name || 'Project'), p?.description ? h('p', p.description) : null));
+    clear(head).append(h('div', h('a.crumb', { href: '#/' }, 'Overview', h('span', ' / '), TABS.find(([t]) => t === tab)[2]), h('h1', p?.name || 'Project'), p?.description ? h('p', p.description) : null));
     if (!p) return;
-    const by = p.designedBy === 'starter' ? 'Starter concept' : p.designedBy?.startsWith('ai:') ? `Designed with ${p.designedBy.slice(3)}` : 'Edited by you';
-    head.append(h('div.row.wrap', h('span.chip', `Scale ${p.tier} · ${p.tierName}`),
+    const by = p.designedBy?.startsWith('ai:') ? `Designed with ${p.designedBy.slice(3)}` : null; // a project's own design needs no label
+    estop?.el.classList.toggle('hidden', !!p.channelDefs && !p.channelDefs.some((c) => c.kind === 'actuator')); // nothing here that it could stop
+    head.append(h('div.row.wrap', h('span.chip', p.tierName),
       p.sim ? h('span.chip.aqua', h('span.dot'), 'Simulation') : saved ? h('span.chip', h('span.dot'), 'Live hardware') : h('span.chip.ok', h('span.dot'), `Live hardware · ${p.nodesOnline} of ${p.nodes} online`),
-      saved ? null : h('span.chip', by), project && !saved ? liveChip : null, saved ? null : estop.el));
+      saved || !by ? null : h('span.chip', by), project && !saved ? liveChip : null, saved ? null : estop.el));
     drawLive();
   }
   tabsEl.append(...TABS.filter(([t]) => !saved || t === 'twin' || t === 'dashboard').map(([t, ic, label]) => h('a', { href: `#/p/${id}/${t}`, 'data-tab': t }, icon(ic, 16), label)));
@@ -165,6 +167,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       if (on) tabsEl.scrollLeft = a.offsetLeft - tabsEl.offsetLeft - (tabsEl.clientWidth - a.offsetWidth) / 2;
     }
   }
+  let picked = null; // the part chosen on the twin or on the dashboard, so that both show the same one
   let touched = false; // whether a form on the open tab has been used since it was drawn
   for (const ev of ['input', 'change', 'click', 'focusin']) body.addEventListener(ev, () => (touched = true));
   /**
@@ -223,7 +226,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const selCard = h('section.card.tight'), liveCard = h('section.card.tight');
     const wait = h('div.twin-msg.hidden', { role: 'status' }, 'Loading the 3D view…');
     const can3d = has3d;
-    let twin = null, mode = null, labels = true, selected = null, selWidgets = [], lastExtent = '', Twin3D = null, wanted = null, open = true;
+    let twin = null, mode = null, labels = true, covers = true, selected = project.scene.objects.some((o) => o.id === picked) ? picked : null, selWidgets = [], lastExtent = '', Twin3D = null, wanted = null, open = true;
 
     async function mount(next) {
       wanted = next;
@@ -257,17 +260,19 @@ export function projectView(main, id, firstTab, known, saved = null) {
       lastExtent = extentKey(project.scene);
       twin.setValues(values, !saved && hubNow() - lastData < FRESH_MS);
       twin.setLabels(labels);
+      twin.setCovers?.(covers);
       twin.select(selected);
+      if (selected) twin.focus?.(selected);
     }
 
     function select(oid) {
-      selected = oid;
+      selected = picked = oid;
       const o = project.scene.objects.find((x) => x.id === oid);
       selWidgets = [];
       clear(selCard);
       if (!o) {
         selCard.append(h('span.eyebrow', project.scene.title || 'Digital twin'),
-          h('p.muted.mt', { style: { 'margin-top': '8px' } }, `Select any part of the model to see what it is${saved ? '' : ' and control it'}.`),
+          h('p.muted.mt', { style: { 'margin-top': '8px' } }, `Select any part of the model to see what it is${saved || !project.channelDefs.some((c) => c.kind === 'actuator') ? '' : ' and control it'}.`),
           project.scene.notes ? h('p.small.faint.mt', { style: { 'margin-top': '8px' } }, project.scene.notes) : null);
         return;
       }
@@ -276,7 +281,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       selWidgets = chans.map(widget);
       selWidgets.forEach((w) => values[w.key] !== undefined && w.update(values[w.key], times[w.key]));
       selCard.append(
-        h('div.row.between', h('span.eyebrow', o.type.replace('_', ' ')), h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Clear selection', on: { click: () => { twin?.select(null); select(null); } } }, icon('x', 14))),
+        h('div.row.between', h('span.eyebrow.grow', o.type === 'model' ? 'Part' : o.type.replace('_', ' ')), has3d ? h('button.btn.sm.ghost', { type: 'button', title: 'Bring it closer', 'aria-label': 'Bring it closer', on: { click: () => twin?.focus?.(oid) } }, icon('eye', 14)) : null, h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Clear selection', on: { click: () => { twin?.select(null); select(null); } } }, icon('x', 14))),
         h('h2', { style: { 'margin-top': '6px' } }, o.label || o.id),
         o.info ? h('p.muted.mt', { style: { 'margin-top': '6px' } }, o.info) : null,
         h('dl.kv.mt', h('dt', 'Size (W × H × D)'), h('dd', o.size.map((n) => `${+n.toFixed(2)}`).join(' × ') + ' m'), h('dt', 'Position'), h('dd', o.position.map((n) => `${+n.toFixed(2)}`).join(', ') + ' m')),
@@ -300,12 +305,13 @@ export function projectView(main, id, firstTab, known, saved = null) {
     host.append(
       h('div.twin-tools', modes,
         h('button.btn.sm', { type: 'button', on: { click: () => { labels = !labels; twin?.setLabels(labels); } } }, icon('eye', 14), 'Labels'),
+        project.scene.objects.some((o) => o.props?.cover) ? h('button.btn.sm', { type: 'button', on: { click: () => { covers = !covers; twin?.setCovers?.(covers); } } }, icon('door', 14), 'Covers') : null,
         h('button.btn.sm', { type: 'button', on: { click: () => twin?.resetView() } }, icon('refresh', 14), 'Reset view')),
       wait,
       h('div.twin-help', !can3d ? '3D is not available in this browser. Drag to move, scroll to zoom.' : matchMedia('(pointer: coarse)').matches ? 'Swipe sideways to turn, pinch to zoom, tap a part' : 'Drag to turn, scroll to zoom, click a part'));
     body.append(h('div.two', host, h('aside.col', selCard, liveCard)));
     mount(start);
-    select(null);
+    select(selected);
     drawLiveCard();
 
     return {
@@ -346,7 +352,46 @@ export function projectView(main, id, firstTab, known, saved = null) {
   }
 
   /* ================= Dashboard ================= */
+  /** This machine has a control screen of its own, with its real devices and flow. */
+  function machineTab({ ndm3Dashboard }) {
+    let trend = null;
+    const holder = h('div.trend-chart'), draw = (key) => {
+      trend?.destroy();
+      trend = createChart(id, project.channelDefs.find((c) => c.key === key), { units: project.settings.units, start: 360 });
+      clear(holder).append(trend.el);
+    };
+    const CHARTS = [['outlet_ec', 'Outlet EC'], ['outlet_ph', 'Outlet pH'], ['tank_m_level', 'Mixing tank'], ['tank_w_level', 'Water tank']].filter(([k]) => project.channelDefs.some((c) => c.key === k));
+    const screen = ndm3Dashboard(project, {
+      openChart: saved ? null : openChart, chosen: picked,
+      chart: saved ? null : h('div', h('div.row.between.wrap', h('h2', 'Readings over time'), segmented(CHARTS, CHARTS[0][0], draw)), holder),
+      onModel: (part) => { picked = part; location.hash = `#/p/${id}/twin`; },
+      onPick: (part) => { picked = part; },
+    });
+    if (!saved) draw(CHARTS[0][0]);
+    const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but no controller is online. ', h('a', { href: `#/p/${id}/hardware` }, 'Connect a controller or switch to simulation →')));
+    const age = () => { noData.classList.toggle('hidden', !!saved || !!project.sim || project.nodesOnline > 0); screen.el.classList.toggle('stale', !!saved || hubNow() - lastData > FRESH_MS); };
+    const show = () => { screen.update(values); age(); };
+    body.append(noData, screen.el);
+    show();
+    const design = JSON.stringify([project.channelDefs, project.scene]);
+    return {
+      onDesign: () => { if (JSON.stringify([project.channelDefs, project.scene]) !== design) drawTab(); else age(); },
+      onNodes: age, onSource: drawTab, onTick: age, onSync: show,
+      onValues(v, t) { show(); for (const c of CHARTS) if (v[c[0]] !== undefined) trend?.key === c[0] && trend.add(t, v[c[0]]); },
+      destroy() { trend?.destroy(); },
+    };
+  }
+
   function dashboardTab() {
+    if (project.scene.objects.some((o) => o.props?.model === 'ndm-v3')) {
+      if (machineScreen?.isNdm3(project)) return machineTab(machineScreen);
+      if (!machineScreen) {
+        const mine = {};
+        body.append(loadingNote('Loading the control screen'), h('div.widgets', skeletonCards(6, 'widget')));
+        import('../ndm3.js').then((m) => { machineScreen = m; if (ctl === mine) drawTab(); }).catch((e) => { machineScreen = { isNdm3: () => false }; if (ctl === mine) { toast(e.message, 'bad'); drawTab(); } });
+        return mine;
+      }
+    }
     const widgets = new Map();
     const groups = new Map();
     for (const c of project.channelDefs) (groups.get(c.group) || groups.set(c.group, []).get(c.group)).push(c);
@@ -534,7 +579,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
           source,
           h('p.muted.mt', project.sim
             ? 'The hub is running the simulation models defined for each channel, so the twin and dashboard behave like the real system before you build it. Commands act on the simulation.'
-            : 'The dashboard shows what your controllers report, and commands are queued for them. Simulation is off, so nothing here is made up.'),
+            : 'The dashboard shows what your controllers report, and commands are queued for them. Simulation is off.'),
           h('p.hint.mt', 'The two never mix: while simulating, readings from nodes are ignored and no commands are sent to hardware.')),
         h('section.card', h('span.eyebrow', 'How nodes connect'), h('h2', { style: { margin: '6px 0 10px' } }, 'Outbound only, signed both ways'),
           h('ul.muted', { style: { margin: 0, 'padding-left': '18px' } },
@@ -550,7 +595,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
               h('td', n.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), 'Offline')),
               h('td', ago(n.lastSeen)), h('td.small', n.channels.length ? n.channels.join(', ') : '–'),
               h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => removeNode(n) } }, icon('trash', 14), 'Remove')))))))
-          : h('p.muted.mt', 'No nodes yet. Add one when your controller is ready; until then the simulation keeps the twin alive.')));
+          : h('p.muted.mt', 'No nodes yet. Add one when your controller is ready; until then the twin runs in simulation.')));
     return { onDesign: drawTab, onNodes: drawTab };
   }
 
@@ -812,6 +857,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       tab = valid(next);
       window.scrollTo(0, 0);
       drawTabs();
+      drawHead();
       drawTab();
     },
     destroy,

@@ -6,9 +6,9 @@ import { s } from './dom.js';
 const U = 100; // SVG units per metre
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const COLORS = {
-  box: '#5f7d73', cylinder: '#5f7d73', sphere: '#5f7d73', frame: '#8b9a95', tank: '#36c5d6', reservoir: '#36c5d6', valve: '#f2b84b',
-  pump: '#3ddc97', grow_tray: '#3fae5a', grow_light: '#ffe2a0', solar_panel: '#4f8fe6', battery: '#3ddc97', sensor: '#36c5d6',
-  controller: '#9fb3ac', fan: '#36c5d6', pipe: '#3d8fa0', wire: '#f2b84b', duct: '#6d7f79',
+  box: '#7d7d80', cylinder: '#7d7d80', sphere: '#7d7d80', frame: '#98989c', tank: '#5aa9f0', reservoir: '#5aa9f0', valve: '#e0b04a',
+  pump: '#4ecca3', grow_tray: '#3fae5a', grow_light: '#ffe2a0', solar_panel: '#4f8fe6', battery: '#4ecca3', sensor: '#5aa9f0',
+  controller: '#acacb0', fan: '#5aa9f0', pipe: '#5f8fb8', wire: '#e0b04a', duct: '#7c7c80',
 };
 const ROUND = new Set(['cylinder', 'sphere', 'tank', 'sensor']);
 const LEVEL = new Set(['tank', 'reservoir', 'battery']);

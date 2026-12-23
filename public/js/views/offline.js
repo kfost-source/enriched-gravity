@@ -46,9 +46,9 @@ export function offlineView(root, copy, retry) {
         projects.length ? h('section.grid.mt', projects.map(card)) : h('div.card', blank({ ic: 'offline', title: 'Nothing is saved', text: 'Readings are shown here after the app has been open while connected to the hub.' })));
       } else page.append(h('div.card', blank({ ic: 'offline', title: 'This screen needs the hub', text: 'It opens again when the connection is back.', action: h('a.btn', { href: '#/' }, 'Last known readings') })));
     }
-    clear(nav).append(...[['#/', 'grid', 'Readings'], ...projects.map((x) => [`#/p/${x.id}`, x.sim ? 'cube' : 'chip', x.name])].map(([href, ic, label]) => {
+    clear(nav).append(...[['#/', 'home', 'Readings'], ...projects.map((x) => [`#/p/${x.id}`, x.sim ? 'cube' : 'chip', x.name])].map(([href, ic, label]) => {
       const on = href === '#/' ? !a : a === 'p' && href === `#/p/${id}`;
-      return h('a', { href, class: on ? 'active' : '', ...(on ? { 'aria-current': 'page' } : {}) }, icon(ic), h('span.lbl', label));
+      return h('a', { href, class: on ? 'active' : '', ...(on ? { 'aria-current': 'page' } : {}) }, icon(ic, 20), h('span.lbl', label));
     }));
     drawAge();
   }

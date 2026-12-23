@@ -2,7 +2,7 @@
 // 3D digital twin. A small, dependency-free WebGL renderer that draws a validated
 // scene description (see server/schema.js) from built-in procedural parts.
 // The scene is data: nothing in it is executed, and all text goes through textContent.
-import { h } from './dom.js';
+import { h, withUnit } from './dom.js';
 import { MARK, STRIDE, loadModel } from './models.js';
 
 const DEG = Math.PI / 180;
@@ -174,7 +174,7 @@ void main() {
   float alpha = vC.a, rough = vP.y, metal = vP.z, ao = vP.x, glow = 0.0;
   if (mark > ${MARK.display - 20}.0 && uHasScreen > 0.5) {
     vec2 uv = vec2((vL.z - uScreen.z) / (uScreen.w - uScreen.z), (vL.y - uScreen.x) / (uScreen.y - uScreen.x));
-    base = texture2D(uTex, clamp(uv, 0.0, 1.0)).rgb; base *= base; glow = 1.0; 
+    base = texture2D(uTex, clamp(uv, 0.0, 1.0)).rgb; base *= base * 1.35; glow = 1.0;
   } else if (mark > ${MARK.fill - 20}.0 && uFill.a > 0.0) {
     float under = smoothstep(uFillAt.z + 0.0015, uFillAt.z - 0.0015, vL.y) * step(uFillAt.x - 0.03, vL.y);
     base = mix(base, uFill.rgb, under * uFill.a);
@@ -203,7 +203,7 @@ const hex = (s) => [parseInt(s.slice(1, 3), 16) / 255, parseInt(s.slice(3, 5), 1
 const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const C = {
   body: hex('#5f7d73'), dark: hex('#222d2a'), metal: hex('#8b9a95'), steel: hex('#50645d'), glass: hex('#a8dce4'), water: hex('#2bb3c9'),
-  accent: hex('#3ddc97'), aqua: hex('#36c5d6'), amber: hex('#f2b84b'), danger: hex('#ff6b6b'), leaf: hex('#3fae5a'), soil: hex('#3a2f26'),
+  accent: hex('#4ecca3'), aqua: hex('#5aa9f0'), amber: hex('#f5c542'), danger: hex('#ff6161'), leaf: hex('#3fae5a'), soil: hex('#3a2f26'),
   lamp: hex('#fff0c9'), pv: hex('#10294a'), pvLit: hex('#2f7de0'), pipe: hex('#3d8fa0'), wire: hex('#f2b84b'), duct: hex('#6d7f79'),
 };
 const hash = (i) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
@@ -358,7 +358,7 @@ export class Twin3D {
   /** Background, grid and outline colours come from the page's light or dark look. */
   readTheme() {
     const css = getComputedStyle(document.documentElement), pick = (name) => hex(css.getPropertyValue(name).trim());
-    this.look = { bg: pick('--twin-bg'), grid: pick('--twin-grid'), hover: pick('--aqua'), chosen: pick('--accent'), running: pick('--accent'), light: document.documentElement.dataset.theme === 'light', rim: document.documentElement.dataset.theme === 'light' ? [0, 0, 0] : [0.1, 0.3, 0.24] };
+    this.look = { bg: pick('--twin-bg'), grid: pick('--twin-grid'), hover: pick('--muted'), chosen: pick('--accent'), running: pick('--good'), light: document.documentElement.dataset.theme === 'light', rim: document.documentElement.dataset.theme === 'light' ? [0, 0, 0] : [0.2, 0.2, 0.2] };
     this.dirty = true;
   }
 
@@ -377,7 +377,35 @@ export class Twin3D {
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
       this.models.set(name, { head, vb, ib });
       this.dirty = true;
+      if (head.display) this.needScreen(name);
     }).catch(() => {});
+  }
+
+  /** The machine's own touchscreen shows its control screen, painted from the same readings as the dashboard. */
+  async needScreen(name) {
+    if (name !== 'ndm-v3') return;
+    const { paintScreen } = await import('./ndm3.js');
+    if (this.gone) return;
+    const gl = this.gl, canvas = h('canvas', { width: 2048, height: 1024 }), g = canvas.getContext('2d'), texture = gl.createTexture();
+    let at = 0;
+    this.paint = (now) => {
+      if (!this.newValues || now - at < 400) return;
+      at = now;
+      this.newValues = false;
+      g.setTransform(canvas.width / 1280, 0, 0, canvas.height / 800, 0, 0);
+      paintScreen(g, this.values, [...this.channels.values()], now / 1000);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.screenTexture = texture;
+    };
+    this.newValues = this.dirty = true;
+    // The app's font may still be on its way.
+    document.fonts?.load("600 20px 'DM Sans'").then(() => { this.newValues = this.dirty = true; }).catch(() => {});
   }
 
   program(vs, fs, uniforms, attributes = ['aPos', 'aNor']) {
@@ -416,6 +444,7 @@ export class Twin3D {
   setScene(scene, channels, keepCamera = false) {
     this.scene = scene;
     this.channels = new Map(channels.map((c) => [c.key, c]));
+    this.newValues = true;
     this.items = scene.objects.map((o, i) => {
       const rot = typeof o.rotation === 'number' ? ry(o.rotation * DEG) : Array.isArray(o.rotation) ? mul3(mul3(ry(o.rotation[1] * DEG), rx(o.rotation[0] * DEG)), rz(o.rotation[2] * DEG)) : I3;
       return { o: { ...o, c: o.color ? hex(o.color) : null, seed: i * 1.7 }, R: rot, pos: o.position };
@@ -476,6 +505,7 @@ export class Twin3D {
   setValues(values, live) {
     this.values = values;
     this.live = live;
+    this.newValues = true;
     this.updateLabelText();
     this.dirty = true;
   }
@@ -491,7 +521,9 @@ export class Twin3D {
       const el = this.labelEls.get(o.id);
       if (!el) continue;
       const key = o.bind?.value || o.bind?.level || o.bind?.state, c = this.channels.get(key), v = this.values[key];
-      el.lastChild.textContent = !c || v === undefined ? '' : c.type === 'boolean' ? (v ? 'on' : 'off') : `${Number(v).toFixed(c.precision ?? 1)}${c.unit ? ' ' + c.unit : ''}`;
+      el.lastChild.textContent = !c || v === undefined ? '' : c.type === 'boolean' ? (v ? 'on' : 'off') : withUnit(c, v);
+      // A detailed model has dozens of parts, so only those with something to say carry a label.
+      el.classList.toggle('quiet', o.type === 'model' && o.id !== this.selected && !(o.bind?.value || o.bind?.level || (o.bind?.state && this.frac(o.bind.state) > 0)));
       el.classList.toggle('sel', o.id === this.selected);
     }
   }
@@ -513,6 +545,15 @@ export class Twin3D {
   }
   shown(o) {
     return this.covers || !o.props?.cover;
+  }
+  /** Bring one part close, seen from the side it is on. */
+  focus(id) {
+    const it = this.items.find(({ o }) => o.id === id);
+    if (!it) return;
+    const c = this.bounds.centre, at = add(it.pos, [0, it.o.size[1] / 2, 0]), dx = at[0] - c[0], dz = at[2] - c[2];
+    const az = Math.hypot(dx, dz) > this.bounds.radius * 0.12 ? Math.atan2(dx, dz) : this.cam.az;
+    this.cam = { az, el: 16 * DEG, dist: Math.max(...it.o.size, this.bounds.radius * 0.12) * 2.4, target: at };
+    this.dirty = true;
   }
   resetView() {
     this.cam = structuredClone(this.home);
@@ -642,10 +683,11 @@ export class Twin3D {
     this.raf = requestAnimationFrame(this.loop);
     if (!this.visible || document.hidden) return;
     const now = performance.now();
-    // Animate at ~30 fps while on screen; with reduced motion, draw only when something changed.
-    if (!this.dirty && (this.reduced || now - (this.last || 0) < 33)) return;
+    // About 30 pictures a second while something moves; otherwise only when something changed.
+    if (!this.dirty && (this.reduced || !this.moves || now - (this.last || 0) < 33)) return;
     this.last = now;
     this.dirty = false;
+    this.paint?.(now);
     this.draw((now - this.t0) / 1000);
   }
 
@@ -661,7 +703,9 @@ export class Twin3D {
     gl.disable(gl.CULL_FACE);
 
     // Collect every piece in world space.
-    const x = { t: this.reduced ? 0 : t, frac: (k) => this.frac(k), live: this.live };
+    this.moves = false;
+    const twin = this;
+    const x = { get t() { twin.moves = true; return twin.reduced ? 0 : t; }, frac: (k) => this.frac(k), live: this.live };
     const solid = [], clear = [];
     const put = (g, pos, R, s, c, a = 1, e = 0) => (a < 0.995 ? clear : solid).push({ g, pos, R, s, c, a, e });
     const detailed = [];
@@ -677,12 +721,15 @@ export class Twin3D {
     }
     for (const { l, seg, total, r, c } of this.links) {
       const flowing = l.bind?.flow ? this.frac(l.bind.flow) > 0 : false;
-      for (let i = 0; i < seg.length; i++) {
+      if (flowing) this.moves = true;
+      // The tubes of a detailed model are part of it already: then only what moves in them is drawn.
+      const drawn = l.style !== 'flow' || !this.items.some(({ o }) => o.type === 'model' && this.models.get(o.props.model));
+      for (let i = 0; drawn && i < seg.length; i++) {
         const a = l.path[i], b = l.path[i + 1];
         if (seg[i] > 1e-6) put('cyl', scale(add(a, b), 0.5), alongY(sub(b, a)), [r * 2, seg[i], r * 2], c, 1, flowing ? 0.25 : 0.05);
         put('sph', a, I3, [r * 2.25, r * 2.25, r * 2.25], c, 1, flowing ? 0.25 : 0.05);
       }
-      put('sph', l.path.at(-1), I3, [r * 2.25, r * 2.25, r * 2.25], c, 1, 0.05);
+      if (drawn) put('sph', l.path.at(-1), I3, [r * 2.25, r * 2.25, r * 2.25], c, 1, 0.05);
       if (flowing && total > 0 && !this.reduced) {
         const n = clamp(Math.floor(total / 0.22), 1, 14);
         for (let k = 0; k < n; k++) {
@@ -770,7 +817,7 @@ export class Twin3D {
         const sx = ((vp[0] * w[0] + vp[4] * w[1] + vp[8] * w[2] + vp[12]) / cw * 0.5 + 0.5) * this.w;
         const sy = (0.5 - (vp[1] * w[0] + vp[5] * w[1] + vp[9] * w[2] + vp[13]) / cw * 0.5) * this.h;
         const show = cw > 0 && sx > -40 && sx < this.w + 40 && sy > 0 && sy < this.h + 20;
-        if (show) spots.push({ el, x: sx, y: sy - 12, half: el.textContent.length * 3.2 + 11, rank: (o.id === this.selected ? 0 : el.lastChild.textContent ? 1e6 : 2e6) + cw });
+        if (show && this.shown(o) && !el.classList.contains('quiet')) spots.push({ el, x: sx, y: sy - 12, half: el.textContent.length * 3.2 + 11, rank: (o.id === this.selected ? 0 : el.lastChild.textContent ? 1e6 : 2e6) + cw });
         else el.classList.remove('placed');
       }
       spots.sort((a, b) => a.rank - b.rank);

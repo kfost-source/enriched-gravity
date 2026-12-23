@@ -62,6 +62,7 @@ registerAi(route);
 /* ---------- static files: an exact allow-list built at start-up, so no path can escape ---------- */
 
 const TYPES = {
+  '.bin': 'application/octet-stream',
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -75,7 +76,7 @@ const TYPES = {
 const statics = new Map();
 function addStatic(name, buf) {
   // Compressed once here. Only these fixed public files are: replies that hold private data never are.
-  const gz = /\.(html|css|js|svg|json|webmanifest)$/.test(name) ? zlib.gzipSync(buf, { level: 9 }) : null;
+  const gz = /\.(html|css|js|svg|json|webmanifest|bin)$/.test(name) ? zlib.gzipSync(buf, { level: name.endsWith('.bin') ? 6 : 9 }) : null;
   statics.set(name, {
     buf,
     gz: gz && gz.length < buf.length ? gz : null,
@@ -104,7 +105,8 @@ const fillIn = (name, from, to) => {
 fillIn('/index.html', '<html lang="en">', `<html lang="en" data-shell="${shell}">`);
 fillIn('/sw.js', 'const SHELL = null;', `const SHELL = ${JSON.stringify({
   version: shell,
-  files: Object.fromEntries([...statics].filter(([name]) => name !== '/sw.js').map(([name, f]) => [name === '/index.html' ? '/' : name, f.etag.slice(1, -1)])),
+  files: Object.fromEntries([...statics].filter(([name]) => name !== '/sw.js' && !name.startsWith('/models/')) // a model is large and loaded only with its 3D view
+    .map(([name, f]) => [name === '/index.html' ? '/' : name, f.etag.slice(1, -1)])),
 })};`);
 const SPA_PATHS = new Set(['/', '/oauth/authorize']);
 

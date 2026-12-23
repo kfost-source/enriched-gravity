@@ -102,9 +102,10 @@ export function readNdm3(state) {
 }
 export const NDM3_SIGNALS = Object.keys(S);
 
-/** A machine that has been running for a while, so that its first batch is on its way out. */
+/** A new project's machine has been running for this long, in seconds, and is just sending a batch. */
+export const NDM3_START = 35_820;
 export function simulateNdm3() {
-  const machine = createNdm3({ seconds: 1860 });
+  const machine = createNdm3({ seconds: NDM3_START });
   return { step: (dt) => machine.step(dt), read: () => readNdm3(machine.state()) };
 }
 
@@ -212,7 +213,7 @@ function scene() {
     title: 'Nutrient Dosing Machine V3',
     view: '3d',
     notes: 'The model is made from the CAD file of version 3.11.0. The machine is a design and has not been built yet.',
-    camera: { azimuth: 33, elevation: 14, distance: 2.05, target: [0, 0.55, 0] },
+    camera: { azimuth: -40, elevation: 14, distance: 2.1, target: [0, 0.55, 0] },
     ground: { size: 3, grid: true },
     objects: Object.entries(NDM3_PARTS).map(([part, box]) => {
       const [label, info, bind] = PARTS[part];
@@ -251,4 +252,4 @@ const guide = {
 
 export const ndm3Project = () => ({ scene: scene(), channels: channels(), guide: structuredClone(guide) });
 export const NDM3_NAME = 'Nutrient Dosing Machine';
-export const NDM3_DESCRIPTION = 'Mixes, checks and delivers batches for up to eight zones by itself. Version 3.11.0.';
+export const NDM3_DESCRIPTION = 'Mixes, checks and delivers batches for up to eight zones by itself.';

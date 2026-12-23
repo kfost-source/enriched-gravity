@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A throwaway hub for developing and testing: the ordinary server on its own port, with its
-// own temporary data folder, a made-up owner and simulated projects. Never touches ./data.
+// own temporary data folder, an owner and simulated projects. Never touches ./data.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -9,6 +9,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { NDM3_START, readNdm3 } from '../../server/machines/ndm3.js';
+import { createNdm3 } from '../../server/machines/ndm3-sim.js';
 import { STATION } from './designs.js';
 
 export const ROOT = path.resolve(import.meta.dirname, '../..');
@@ -143,12 +145,27 @@ export class Hub {
     this.confirmed = Date.now();
   }
 
-  /** Made-up past readings for a project's sensors, ending at their current values. */
+  /** Simulated past readings for a project's sensors, ending near their current values. */
   fillHistory(project, { minutes = 30, everySec = 10 } = {}) {
     const db = new DatabaseSync(path.join(this.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
     const add = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
     const end = Date.now() - 1000;
     db.exec('BEGIN');
+    if (project.channelDefs[0]?.sim?.model === 'machine') {
+      const machine = createNdm3(), last = {};
+      for (let ago = Math.min(NDM3_START, minutes * 60); ago > 0; ago -= everySec) {
+        machine.step(everySec);
+        const now = readNdm3(machine.state());
+        for (const c of project.channelDefs) {
+          // Like the hub itself: every change of a switch, and one sample of everything else each time.
+          if ((c.type === 'boolean' || c.labels) && last[c.key] === now[c.key]) continue;
+          add.run(project.id, c.key, end - ago * 1000, now[c.key]);
+        }
+        Object.assign(last, now);
+      }
+      db.exec('COMMIT');
+      return db.close();
+    }
     for (const c of project.channelDefs) {
       if (c.kind !== 'sensor' || c.type !== 'number') continue;
       const now = c.sim?.initial ?? c.sim?.value ?? c.sim?.base ?? (c.min + c.max) / 2, swing = (c.max - c.min) * 0.06;

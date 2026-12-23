@@ -35,23 +35,23 @@ export const DEVICES = [
   D('AT-01A', 'batch_cell', 'probe', 0, 0, ['batch_ph_a'], { cell: 'FC-01', name: 'pH A' }),
   D('AT-01B', 'batch_cell', 'probe', 0, 0, ['batch_ph_b'], { cell: 'FC-01', name: 'pH B' }),
   D('AT-02', 'batch_cell', 'probe', 0, 0, ['batch_ec'], { cell: 'FC-01', name: 'EC' }),
-  D('RV-01', 'valve_rv', 'valve', 800, 340, ['rv_01'], { up: true, name: 'Mixing loop' }),
+  D('RV-01', 'valve_rv', 'valve', 800, 340, ['rv_01'], { up: true, name: 'Mixing loop', side: 'left' }),
   D('FT-02', 'meter_conc', 'meter', 660, 580, ['flow_conc'], { name: 'Concentrate', side: 'top' }),
   D('CV-01', 'valve_cv', 'valve', 770, 580, ['cv_01'], { name: 'Concentrate', side: 'top' }),
 
-  D('LT-A', 'tank_a', 'tank', 484, 44, ['stock_a'], { vessel: 'TK-A', name: 'Stock A', w: 52, hh: 76, ink: 'a' }),
-  D('LT-B', 'tank_b', 'tank', 556, 44, ['stock_b'], { vessel: 'TK-B', name: 'Stock B', w: 52, hh: 76, ink: 'b' }),
-  D('LT-C', 'tank_c', 'tank', 628, 44, ['stock_c'], { vessel: 'TK-C', name: 'Stock C', w: 52, hh: 76, ink: 'c' }),
-  D('BT-E', 'ec_bottle', 'tank', 700, 64, ['stock_ec'], { vessel: 'BT-E', passive: true, name: 'EC stock', w: 40, hh: 56, ink: 'c' }),
+  D('LT-A', 'tank_a', 'tank', 474, 44, ['stock_a'], { vessel: 'TK-A', name: 'Stock A', w: 52, hh: 76, ink: 'a' }),
+  D('LT-B', 'tank_b', 'tank', 544, 44, ['stock_b'], { vessel: 'TK-B', name: 'Stock B', w: 52, hh: 76, ink: 'b' }),
+  D('LT-C', 'tank_c', 'tank', 614, 44, ['stock_c'], { vessel: 'TK-C', name: 'Stock C', w: 52, hh: 76, ink: 'c' }),
+  D('BT-E', 'ec_bottle', 'tank', 684, 64, ['stock_ec'], { vessel: 'BT-E', passive: true, name: 'EC stock', w: 40, hh: 56, ink: 'c' }),
   D('WT-02', 'ph_down', 'tank', 838, 54, ['stock_ph_down'], { vessel: 'BT-D', name: 'pH down', w: 48, hh: 66, ink: 'acid' }),
-  D('BT-U', 'ph_up', 'tank', 928, 64, ['stock_ph_up'], { vessel: 'BT-U', passive: true, name: 'pH up', w: 40, hh: 56, ink: 'up' }),
-  D('DP-A', 'pump_a', 'pump', 510, 164, ['dp_a'], { small: true, name: 'Stock A' }),
-  D('DP-B', 'pump_b', 'pump', 582, 164, ['dp_b'], { small: true, name: 'Stock B' }),
-  D('DP-C', 'pump_c', 'pump', 654, 164, ['dp_c'], { small: true, name: 'Stock C' }),
-  D('DP-E', 'pump_e', 'pump', 720, 164, ['dp_e'], { small: true, name: 'EC stock' }),
-  D('DP-D', 'pump_d', 'pump', 780, 164, ['dp_d'], { small: true, name: 'Acid into the batch' }),
+  D('BT-U', 'ph_up', 'tank', 952, 64, ['stock_ph_up'], { vessel: 'BT-U', passive: true, name: 'pH up', w: 40, hh: 56, ink: 'up' }),
+  D('DP-A', 'pump_a', 'pump', 500, 164, ['dp_a'], { small: true, name: 'Stock A' }),
+  D('DP-B', 'pump_b', 'pump', 570, 164, ['dp_b'], { small: true, name: 'Stock B' }),
+  D('DP-C', 'pump_c', 'pump', 640, 164, ['dp_c'], { small: true, name: 'Stock C' }),
+  D('DP-E', 'pump_e', 'pump', 704, 164, ['dp_e'], { small: true, name: 'EC stock' }),
+  D('DP-D', 'pump_d', 'pump', 774, 164, ['dp_d'], { small: true, name: 'Acid into the batch' }),
   D('DP-F', 'pump_f', 'pump', 862, 300, ['dp_f', 'dose_fine_acid'], { small: true, name: 'Fine acid' }),
-  D('DP-U', 'pump_u', 'pump', 948, 300, ['dp_u', 'dose_ph_up'], { small: true, name: 'pH up' }),
+  D('DP-U', 'pump_u', 'pump', 972, 300, ['dp_u', 'dose_ph_up'], { small: true, name: 'pH up' }),
 
   D('AT-04', 'outlet_cell', 'probe', 0, 0, ['outlet_ec'], { cell: 'OC-01', name: 'EC' }),
   D('AT-03', 'outlet_cell', 'probe', 0, 0, ['outlet_ph'], { cell: 'OC-01', name: 'pH' }),
@@ -60,11 +60,11 @@ export const DEVICES = [
   D('PT-01', 'outlet_manifold', 'flag', 1190, 36, [], { quiet: true, name: 'Pressure switch' }),
   ...ZONES.map((name, i) => D(`ZV-${i + 1}`, `zone_${i + 1}`, 'valve', 1222, 70 + i * 36, name ? [`zv_${i + 1}`, `zone_${i + 1}_ec`, `zone_${i + 1}_goal`, `zone_${i + 1}_tank`, `zone_${i + 1}_today`] : [], { small: true, zone: i + 1, name: name || 'Spare, capped', quiet: !name })),
   D('ZV-9', 'drain', 'valve', 1222, 70 + 8 * 36, ['zv_9'], { small: true, name: 'Drain', zone: 9 }),
-  D('LS-T', 'tray', 'flag', 1062, 300, [], { quiet: true, name: 'Drip tray' }),
+  D('LS-T', 'tray', 'flag', 40, 586, [], { quiet: true, name: 'Drip tray' }),
 ];
 /** Fixed equipment without a signal of its own. */
 const MANIFOLDS = [{ tag: 'MX-01', part: 'dosing_manifold', x: 484, y: 208, w: 316, hh: 14 }, { tag: 'MF-01', part: 'outlet_manifold', x: 1183, y: 58, w: 14, hh: 312 }, { tag: 'MX-03', part: 'mixer', x: 988, y: 498, w: 44, hh: 24 }];
-const CELLS = [{ tag: 'FC-01', part: 'batch_cell', name: 'Batch check', x: 502, y: 290, w: 236, hh: 74 }, { tag: 'OC-01', part: 'outlet_cell', name: 'Outlet check', x: 1052, y: 470, w: 122, hh: 80 }];
+const CELLS = [{ tag: 'FC-01', part: 'batch_cell', name: 'Batch check', x: 502, y: 290, w: 236, hh: 74 }, { tag: 'OC-01', part: 'outlet_cell', name: 'Outlet', x: 1052, y: 470, w: 122, hh: 80 }];
 
 /* ---------- tubes: colour, when something flows in them, corner points ---------- */
 const at = (v, k) => (v[k] ?? 0) > 0;
@@ -78,39 +78,40 @@ export const PIPES = [
   ['water', wand, [[330, 510], [330, 580], [462, 580]]],
   ['water', waterOut, [[330, 510], [988, 510]]],
   ['air', (v) => at(v, 'ap_01'), [[308, 370], [350, 370]]],
-  ['batch', (v) => at(v, 'p_01'), [[400, 390], [400, 450], [480, 450]]],
-  ['batch', batchRuns, [[480, 450], [800, 450], [800, 215]]],
+  ['batch', (v) => at(v, 'p_01'), [[400, 390], [400, 450], [560, 450]]],
+  ['batch', (v) => batchRuns(v) || sending(v), [[560, 450], [610, 450]]],
+  ['batch', batchRuns, [[610, 450], [800, 450], [800, 215]]],
   ['batch', batchRuns, [[484, 215], [420, 215], [420, 260]]],
   ['batch', (v) => at(v, 'p_01'), [[560, 450], [560, 364]]],
   ['batch', (v) => at(v, 'p_01'), [[502, 340], [450, 340]]],
   ['batch', sending, [[610, 450], [610, 580], [1010, 580], [1010, 522]]],
-  ...[['a', 510, 120], ['b', 582, 120], ['c', 654, 120], ['c', 720, 120, 'e']].map(([ink, x, y, k = ink]) => [ink, (v) => at(v, `dp_${k}`), [[x, y], [x, 208]]]),
-  ['acid', (v) => at(v, 'dp_d'), [[852, 120], [852, 134], [780, 134], [780, 208]]],
+  ...[['a', 500, 120], ['b', 570, 120], ['c', 640, 120], ['c', 704, 120, 'e']].map(([ink, x, y, k = ink]) => [ink, (v) => at(v, `dp_${k}`), [[x, y], [x, 208]]]),
+  ['acid', (v) => at(v, 'dp_d'), [[852, 120], [852, 134], [774, 134], [774, 208]]],
   ['acid', (v) => at(v, 'dp_f'), [[862, 120], [862, 510]]],
-  ['up', (v) => at(v, 'dp_u'), [[948, 120], [948, 510]]],
+  ['up', (v) => at(v, 'dp_u'), [[972, 120], [972, 510]]],
   ['out', (v) => waterOut(v) || sending(v), [[1032, 510], [1052, 510]]],
   ['out', leaving, [[1174, 510], [1190, 510], [1190, 370]]],
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ['out', (v) => leaving(v) && at(v, `zv_${n}`), [[1197, 34 + n * 36], [1250, 34 + n * 36]]]),
 ];
 const NOTES = [
-  [24, 74, 'House water', 'start'], [184, 146, 'air gap', 'start'], [470, 584, 'to the wand', 'start'],
+  [8, 74, 'House water', 'start'], [218, 146, 'air gap', 'start'], [470, 584, 'to the wand', 'start'],
   [620, 238, 'MX-01  dosing manifold', 'middle'], [1010, 490, 'MX-03', 'middle'], [1176, 206, 'MF-01', 'end'],
 ];
 
 /* ---------- the drawing, as plain shapes ----------
    Every device gives the same list of shapes whatever its readings, so an update only changes attributes. */
 const P = (d, o) => ({ t: 'path', d, ...o });
-const T = (x, y, text, o) => ({ t: 'text', x, y, text, size: 11, fill: 'text', ...o });
+const T = (x, y, text, o) => ({ t: 'text', x, y, text, size: 12.5, fill: 'text', ...o });
 const box = (x, y, w, hh, r = 0) => `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${hh - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${2 * r - w}a${r} ${r} 0 0 1 ${-r} ${-r}v${2 * r - hh}a${r} ${r} 0 0 1 ${r} ${-r}z`;
 const ring = (x, y, r) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0z`;
 
 /** Where the name and value of a symbol go. */
 function caption(d, r, value) {
   const { x, y } = d, side = d.side || (d.up || d.small ? 'right' : 'top');
-  if (side === 'right') return [T(x + r + 6, y - 2, d.tag, { fill: 'dim' }), T(x + r + 6, y + 11, value, { bold: true })];
-  if (side === 'left') return [T(x - r - 6, y - 2, d.tag, { fill: 'dim', align: 'end' }), T(x - r - 6, y + 11, value, { bold: true, align: 'end' })];
-  const dy = side === 'top' ? -r - 18 : r + 13;
-  return [T(x, y + dy, d.tag, { fill: 'dim', align: 'middle' }), T(x, y + dy + 13, value, { bold: true, align: 'middle' })];
+  if (side === 'right') return [T(x + r + 6, y - 2, d.tag, { fill: 'dim' }), T(x + r + 6, y + 13, value, { bold: true })];
+  if (side === 'left') return [T(x - r - 6, y - 2, d.tag, { fill: 'dim', align: 'end' }), T(x - r - 6, y + 13, value, { bold: true, align: 'end' })];
+  const dy = side === 'top' ? -r - 20 : r + 13;
+  return [T(x, y + dy, d.tag, { fill: 'dim', align: 'middle' }), T(x, y + dy + 14, value, { bold: true, align: 'middle' })];
 }
 function shapes(d, v, channel) {
   const key = d.keys[0], value = v[key], known = value !== undefined, on = known && value > 0, { x, y } = d;
@@ -119,7 +120,7 @@ function shapes(d, v, channel) {
     const { w, hh } = d, c = channel(key), f = c && known ? Math.min(1, Math.max(0, (value - c.min) / (c.max - c.min))) : 0, low = known && c?.warnLow !== undefined && value < c.warnLow;
     const fill = Math.max(0, (hh - 6) * f);
     return [P(box(x, y, w, hh, 7), { fill: 'well', stroke: low ? 'warn' : 'edge', width: 1.5 }), P(`M${x + 3} ${y + hh - 3 - fill}h${w - 6}v${fill}h${6 - w}z`, { fill: low ? 'warn' : d.ink, alpha: 0.6 }),
-      T(x + w / 2, y - 8, d.vessel, { align: 'middle', fill: 'dim' }), T(x + w / 2, y + hh / 2 + 4, say(), { align: 'middle', bold: true, size: w > 70 ? 15 : 11 }), ...(w > 70 ? [T(x + w / 2, y + hh - 10, d.tag, { align: 'middle', fill: 'dim', size: 10 })] : [])];
+      T(x + w / 2, y - 8, d.vessel, { align: 'middle', fill: 'dim' }), T(x + w / 2, y + hh / 2 + 4, say(), { align: 'middle', bold: true, size: w > 70 ? 17 : 12.5 }), ...(w > 70 ? [T(x + w / 2, y + hh - 10, d.tag, { align: 'middle', fill: 'dim', size: 11.5 })] : [])];
   }
   if (d.kind === 'pump') {
     const r = d.small ? 11 : 17, k = r * 0.5, text = !known ? '–' : channel(key)?.type === 'boolean' ? (d.keys[1] && on ? say(d.keys[1]) : on ? 'Runs' : 'Off') : on ? say() : 'Off';
@@ -130,29 +131,29 @@ function shapes(d, v, channel) {
     const symbol = [P(ring(x, y, r + 2), { fill: 'card' }), P(body, { fill: on ? 'on' : 'node', stroke: on ? 'on' : 'edge', width: 1.5 })];
     if (d.zone) {
       const ec = `zone_${d.zone}_ec`, spare = !d.keys.length;
-      return [...symbol, T(x + 34, y - 2, d.zone < 9 ? `${d.zone}  ${spare ? 'Spare' : d.name}` : 'Drain', { fill: spare ? 'dim' : 'text', bold: on }), T(x + 34, y + 11, spare ? 'capped' : d.zone < 9 ? (on ? 'Filling now' : `EC ${say(ec, false)}`) : on ? 'Open' : 'Closed', { fill: on ? 'on' : 'dim', size: 10.5 })];
+      return [...symbol, T(x + 34, y - 2, d.zone < 9 ? `${d.zone}  ${spare ? 'Spare' : d.name}` : 'Drain', { fill: spare ? 'dim' : 'text', bold: on }), T(x + 34, y + 12, spare ? 'capped' : d.zone < 9 ? (on ? 'Filling now' : `EC ${say(ec, false)}`) : on ? 'Open' : 'Closed', { fill: on ? 'on' : 'dim', size: 12 })];
     }
     return [...symbol, ...caption(d, r, !known ? '–' : on ? 'Open' : 'Closed')];
   }
   if (d.kind === 'meter') return [P(ring(x, y, 13), { fill: 'node', stroke: on ? 'on' : 'edge', width: 1.5 }), T(x, y + 4, 'F', { align: 'middle', bold: true, fill: on ? 'on' : 'dim' }), ...caption(d, 13, say())];
   if (d.kind === 'strainer') return [P(box(x - 10, y - 10, 20, 20, 5), { fill: 'node', stroke: 'edge', width: 1.5 }), P(`M${x - 5} ${y - 6}L${x + 5} ${y + 6}M${x + 5} ${y - 6}L${x - 5} ${y + 6}`, { stroke: 'dim', width: 1.2 }), T(x, y + 26, d.tag, { align: 'middle', fill: 'dim' })];
-  if (d.kind === 'flag') return [P(box(x - 6, y - 6, 12, 12, 3), { fill: 'node', stroke: 'edge', width: 1.5 }), T(x + 12, y + 4, d.tag, { fill: 'dim' })];
+  if (d.kind === 'flag') return [P(box(x - 6, y - 6, 12, 12, 3), { fill: 'node', stroke: 'edge', width: 1.5 }), T(x + 12, y + 4, `${d.tag}  ${d.name}`, { fill: 'dim' })];
   // A probe in a flow cell.
   const cell = CELLS.find((c) => c.tag === d.cell), row = DEVICES.filter((o) => o.cell === d.cell), i = row.indexOf(d);
   if (cell.w > 200) {
     const cx = cell.x + (cell.w / row.length) * (i + 0.5);
-    return [T(cx, cell.y + 34, `${d.tag} ${d.name.split(' ')[0]}`, { align: 'middle', fill: 'dim', size: 10.5 }), T(cx, cell.y + 58, say(key, false), { align: 'middle', bold: true, size: 20 })];
+    return [T(cx, cell.y + 34, `${d.tag} ${d.name.split(' ')[0]}`, { align: 'middle', fill: 'dim', size: 12 }), T(cx, cell.y + 58, say(key, false), { align: 'middle', bold: true, size: 20 })];
   }
   const cy = cell.y + 34 + i * 19;
-  return [T(cell.x + 10, cy, d.name, { fill: 'dim', size: 10.5 }), T(cell.x + cell.w - 10, cy, say(key, false), { align: 'end', bold: true, size: 14 })];
+  return [T(cell.x + 10, cy, d.name, { fill: 'dim', size: 12 }), T(cell.x + cell.w - 10, cy, say(key, false), { align: 'end', bold: true, size: 14 })];
 }
 /** Everything that never changes. */
 function backdrop() {
   return [
     ...MANIFOLDS.map((m) => P(box(m.x, m.y, m.w, m.hh, 5), { fill: 'node', stroke: 'edge', width: 1.5 })),
     P('M996 504l8 12l8 -12l8 12', { stroke: 'dim', width: 1.4 }),
-    ...CELLS.flatMap((c) => [P(box(c.x, c.y, c.w, c.hh, 9), { fill: 'well', stroke: 'edge', width: 1.5 }), T(c.x + 10, c.y + 15, `${c.tag}  ${c.name}`, { fill: 'dim', size: 10.5 })]),
-    ...NOTES.map(([x, y, text, align]) => T(x, y, text, { align, fill: 'dim', size: 10.5 })),
+    ...CELLS.flatMap((c) => [P(box(c.x, c.y, c.w, c.hh, 9), { fill: 'well', stroke: 'edge', width: 1.5 }), T(c.x + 10, c.y + 15, `${c.tag}  ${c.name}`, { fill: 'dim', size: 12 })]),
+    ...NOTES.map(([x, y, text, align]) => T(x, y, text, { align, fill: 'dim', size: 12 })),
   ];
 }
 const pathOf = (pts) => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x} ${y}`).join('');
@@ -184,8 +185,7 @@ const make = (sh) => { const el = document.createElementNS(NS, sh.t === 'text' ?
 export function mimic(channels, onPick) {
   const known = new Map(channels.map((c) => [c.key, c])), channel = (k) => known.get(k);
   const pipes = PIPES.map(([ink, flows, pts]) => {
-    const moving = s('path', { class: 'moving', d: pathOf(pts), stroke: TOKEN(ink) });
-    return { flows, moving, el: s('g', { class: 'tube' }, s('path', { d: pathOf(pts) }), moving) };
+    return { flows, el: s('g', { class: 'tube', stroke: TOKEN(ink) }, s('path', { d: pathOf(pts) }), s('path', { class: 'moving', d: pathOf(pts) })) };
   });
   const devices = DEVICES.map((d) => {
     const el = s('g', { class: 'device', tabindex: 0, role: 'button', 'data-tag': d.tag }), first = shapes(d, {}, channel), nodes = first.map(make);
@@ -292,8 +292,9 @@ export const isNdm3 = (project) => project.scene.objects.some((o) => o.type === 
  * @param project   the project
  * @param openChart opens the full chart of one reading, or null for a saved copy
  * @param onModel   shows a part on the 3D model
+ * @param onPick    is told which part was chosen
  */
-export function ndm3Dashboard(project, { openChart, onModel, chart, chosen }) {
+export function ndm3Dashboard(project, { openChart, onModel, onPick, chart, chosen }) {
   const channels = project.channelDefs, known = new Map(channels.map((c) => [c.key, c])), channel = (k) => known.get(k);
   const parts = new Map(project.scene.objects.map((o) => [o.props?.part, o]));
   let v = {}, picked = null;
@@ -315,11 +316,11 @@ export function ndm3Dashboard(project, { openChart, onModel, chart, chosen }) {
     alarmCard.classList.toggle('good', !level && v.alarm_level !== undefined);
     alarmCard.classList.toggle('warn', level === 1);
     alarmCard.classList.toggle('bad', level > 1);
-    ecSub.textContent = v.outlet_ec_stop > 0 ? `OS-1 stops above ${say('outlet_ec_stop')}` : 'Nothing is being sent';
-    phSub.textContent = 'OS-1 stops below 5.0';
+    ecSub.textContent = v.outlet_ec_stop > 0 ? `Stops above ${fmtValue(channel('outlet_ec_stop'), v.outlet_ec_stop)}` : 'Nothing sent now';
+    phSub.textContent = 'Stops below 5.0';
     tankSub.textContent = `${v.batches_sent ?? '–'} batches sent`;
   });
-  const summary = h('div.stats', h('div.card.stat.wide', h('span.round.hot', icon('cycle', 20)), h('div.grow', h('span.label', 'Batch'), h('div.value.words', stepText), stepZone)),
+  const summary = h('div.stats', h('div.card.stat.wide', h('span.round.hot', icon('refresh', 20)), h('div.grow', h('span.label', 'Batch'), h('div.value.words', stepText), stepZone)),
     card('bolt', 'Outlet EC', [live('outlet_ec'), unit('outlet_ec')], ecSub), card('drop', 'Outlet pH', live('outlet_ph'), phSub), card('scale', 'Mixing tank', [live('tank_m_level'), unit('tank_m_level')], tankSub), alarmCard);
 
   /* batch steps */
@@ -331,6 +332,7 @@ export function ndm3Dashboard(project, { openChart, onModel, chart, chosen }) {
   const picture = mimic(channels, (d) => pick(d === picked ? null : d));
   function pick(d) {
     picked = d;
+    onPick?.(d?.part ?? null);
     picture.choose(d?.tag);
     clear(detail);
     detail.classList.toggle('hidden', !d);
@@ -343,7 +345,7 @@ export function ndm3Dashboard(project, { openChart, onModel, chart, chosen }) {
         h('button.btn.sm', { type: 'button', on: { click: () => onModel(d.part) } }, icon('cube', 14), 'Show on the model'), h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Close', on: { click: () => pick(null) } }, icon('x', 14))));
   }
   updates.push(() => { picture.update(v); for (const dd of detail.querySelectorAll('[data-k]')) dd.textContent = withUnit(channel(dd.dataset.k), v[dd.dataset.k]); });
-  const flow = h('section.card.flow', h('div.row.between.wrap', h('h2', 'Process flow'), h('span.small.faint', 'Select a device for its readings')), stages, h('div.mimic-wrap', { tabindex: 0, 'aria-label': 'Process flow, scrolls sideways' }, picture.el), detail);
+  const flow = h('section.card.flow', h('div.row.between.wrap', h('h2', 'Process flow'), h('span.small.faint', 'The machine\'s own controller and stop button are in charge. This screen only shows.')), stages, h('div.mimic-wrap', { tabindex: 0, 'aria-label': 'Process flow, scrolls sideways' }, picture.el), detail);
 
   /* zones */
   const zones = h('section.card', h('h2', 'Zones'), h('div.zones', ZONES.map((name, i) => {
@@ -372,5 +374,5 @@ export function ndm3Dashboard(project, { openChart, onModel, chart, chosen }) {
 
   const el = h('div.hmi', summary, flow, h('div.hmi-low', chart ? h('section.card.trend', chart) : null, stock), zones);
   pick(chosen ? DEVICES.find((d) => d.part === chosen) || null : null);
-  return { el, update(values) { v = values; for (const f of updates) f(); }, get part() { return picked?.part ?? null; } };
+  return { el, update(values) { v = values; for (const f of updates) f(); } };
 }

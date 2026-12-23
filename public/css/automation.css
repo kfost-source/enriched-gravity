@@ -15,7 +15,7 @@ ul.plain.mt { margin-top: 12px; }
 .lanes { display: grid; gap: 14px; }
 .lane { position: relative; margin-top: 6px; border-radius: 6px; background: var(--panel-3); overflow: hidden; touch-action: pan-y; }
 .lane svg { display: block; width: 100%; height: 26px; }
-.lane-run { fill: var(--accent); }
+.lane-run { fill: var(--series); }
 .lane-mark { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--text); pointer-events: none; }
 .auto-log { max-height: 340px; overflow-y: auto; }
 .auto-log li { padding: 5px 0; font-size: 13.5px; }

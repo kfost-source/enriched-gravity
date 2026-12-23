@@ -33,10 +33,10 @@ async function refreshProjects(background = false) {
 }
 
 const NAV = [
-  ['#/', 'grid', 'Overview'],
-  ['#/new', 'plus', 'New project'],
-  ['#/ai', 'spark', 'AI connection'],
-  ['#/security', 'shield', 'Security'],
+  ['#/', 'home', 'Overview'],
+  ['#/new', 'add', 'New project'],
+  ['#/ai', 'agent', 'AI connection'],
+  ['#/security', 'guard', 'Security'],
 ];
 let navEl, projectNavEl, mainEl;
 
@@ -48,7 +48,7 @@ function drawProjectNav() {
   if (projectNavEl.dataset.sig !== sig) {
     projectNavEl.dataset.sig = sig;
     clear(projectNavEl).append(...projects.map((p) => h('a', { href: `#/p/${p.id}` },
-      h('span.dot', { style: { color: p.sim ? 'var(--aqua)' : p.nodesOnline ? 'var(--accent)' : 'var(--faint)' } }), h('span.name', p.name))));
+      h('span.dot', { style: { color: p.sim ? 'var(--muted)' : p.nodesOnline ? 'var(--good)' : 'var(--faint)' } }), h('span.name', p.name))));
   }
   for (const a of projectNavEl.children) mark(a, here === a.hash || here.startsWith(`${a.hash}/`));
   for (const a of navEl.children) mark(a, a.getAttribute('href') === here);
@@ -69,7 +69,7 @@ function themeButton() {
 
 function shell() {
   const st = session.state;
-  navEl = h('nav.nav.primary', { 'aria-label': 'Main' }, NAV.map(([href, ic, label]) => h('a', { href }, icon(ic), h('span.lbl', label))));
+  navEl = h('nav.nav.primary', { 'aria-label': 'Main' }, NAV.map(([href, ic, label]) => h('a', { href }, icon(ic, 20), h('span.lbl', label))));
   projectNavEl = h('nav.nav.projects', { 'aria-label': 'Projects' });
   mainEl = h('main.main');
   const signOut = busy(async () => {
@@ -91,7 +91,7 @@ function shell() {
       projectNavEl,
       h('div.side-foot',
         h('div.who.col', { style: { gap: '4px' } },
-          h('span.chip', { class: st.secure ? 'ok' : 'warn', title: st.secure ? 'Encrypted connection' : 'Only reachable from this computer. Not encrypted.' }, icon('lock', 13), st.secure ? 'Encrypted (HTTPS)' : 'This computer only (HTTP)'),
+          h('span.chip', { class: st.secure ? 'ok' : '', title: st.secure ? 'Encrypted connection' : 'Only reachable from this computer. Not encrypted.' }, icon('lock', 13), st.secure ? 'Encrypted (HTTPS)' : 'This computer only (HTTP)'),
           h('span.muted', `${st.username} · ${st.device.name}`)),
         h('div.row', themeButton(), h('button.btn.sm.ghost', { type: 'button', on: { click: signOut } }, icon('out', 15), 'Sign out')))),
     mainEl);
