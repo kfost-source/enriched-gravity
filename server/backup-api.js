@@ -7,6 +7,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Worker } from 'node:worker_threads';
 import { cfg, masterKey, masterKeyIsFixed } from './config.js';
+import { log } from './log.js';
 import { audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
@@ -32,27 +33,41 @@ setInterval(() => {
   cancelRestore(cfg.dataDir).then(() => (expires = Infinity), () => {}); // in use: try again
 }, 5000).unref();
 
+let stopWork = () => {};
+/** The hub is stopping: end what is running and leave no unencrypted copy behind. */
+export function stopBackups() {
+  stopWork();
+  if (upload) fs.rmSync(upload.file, { force: true });
+}
+
 function start(kind, args, ctx, done) {
   if (job?.running) throw new HttpError(409, 'busy', job.kind === 'backup' ? 'A backup is being made. Wait until it is done.' : 'A backup is being checked. Wait until it is done.');
   const mine = (job = { kind, running: true, id: args.id });
   const { ip } = ctx;
   const end = (error) => {
     if (!mine.running) return;
+    stopWork = () => {};
     mine.running = false;
     if (error) {
       mine.error = error;
       audit('owner', `${kind}_failed`, error, ip);
     }
   };
-  const worker = new Worker(new URL('./backup-worker.js', import.meta.url), { workerData: { task: kind, args: { ...args, dataDir: cfg.dataDir, app: cfg.version } }, execArgv: ['--disable-warning=ExperimentalWarning'] });
+  const tag = crypto.randomBytes(6).toString('hex');
+  const worker = new Worker(new URL('./backup-worker.js', import.meta.url), { workerData: { task: kind, args: { ...args, tag, dataDir: cfg.dataDir, app: cfg.version } }, execArgv: ['--disable-warning=ExperimentalWarning'] });
+  stopWork = () => {
+    worker.terminate();
+    const left = [path.join(cfg.dataDir, `${kind}-${tag}.partial`), ...(args.out ? [`${args.out}.partial`] : [])];
+    for (const p of left) fs.rmSync(p, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }); // waits for the thread to let go
+  };
   worker.once('message', ({ result, error, forOwner }) => {
-    if (error && !forOwner) console.error(`[enriched-gravity] ${kind} failed:`, error);
+    if (error && !forOwner) log.error(`${kind}_failed`, `${kind} failed.`, { error });
     if (error) return end(forOwner ? error : `It did not work: ${error}`);
     try {
       done(result);
       end();
     } catch (e) {
-      console.error(`[enriched-gravity] ${kind} failed:`, e);
+      log.error(`${kind}_failed`, `${kind} failed.`, { error: e });
       end('It did not work. The log of the hub says why.');
     }
   });
