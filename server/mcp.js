@@ -5,7 +5,7 @@
 import { setImmediate as breathe } from 'node:timers/promises';
 import { log } from './log.js';
 import { cfg } from './config.js';
-import { col, audit } from './store.js';
+import { col, audit, dispensable } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { authenticateBearer } from './oauth.js';
@@ -182,7 +182,7 @@ function dispatch(msg, token, ip) {
       if (!S.rateLimit(`mcp:${token.id}`, 120, 60_000)) return text('rate_limited: At most 120 tool calls a minute. Wait a moment.', true);
       const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
       const done = (result) => {
-        if (tool.scope === 'read') audit(who, `mcp:${tool.name}`, S.plain(args.project_id), ip);
+        if (tool.scope === 'read') dispensable(() => audit(who, `mcp:${tool.name}`, S.plain(args.project_id), ip));
         return text(result);
       };
       const failed = (e) => {

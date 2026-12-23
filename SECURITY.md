@@ -352,6 +352,10 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   runs, or if the limits would no longer fit. Any other redesign of a channel in use switches automation off.
 - **The emergency stop** needs no code to press, survives a restart, and starts nothing when released. If it cannot be
   saved, for example on a full disk, it holds all the same, the page says so, and the hub keeps trying to save it.
+- **Saved means on the disk.** The hub answers a change only after the system reports it as written, so a power cut does not take it
+  back: the emergency stop, an "off", limits, running times, passwords, codes, devices and connections. Readings, the entries for
+  what an agent only read, and the worst value of an open alert do not wait: a power cut can lose the last of them. A disk or memory card that reports writes too early can
+  still lose more. This was checked by the setting in force at each change, not by cutting the power.
 - **Commands to switch off** go out with every sync until the controller confirms them, for at most 5 minutes. After that, the hub begins
   again for an output that it knows to be running, for as long as the hardware does not report the value. Every controller that ran the output has to confirm. If none is known to have it, all of the project's controllers are told. On a full disk, readings
   and commands go on without being written down.

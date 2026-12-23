@@ -104,7 +104,7 @@ interlock that depends on it blocks.
   before, so setting the clock back does not free anything. If the clock was more than two days ahead for a while, the time used
   still counts, and the next midnight ends the day as usual.
 - Counters survive a restart. The time in between does not count, neither as running nor as a break.
-  They are saved when an output starts or stops, every 10 seconds, and when the hub is stopped. After a crash or a power cut,
+  They are saved, and on the disk, when an output starts or stops, every 10 seconds, and when the hub is stopped. After a crash or a power cut,
   10 seconds are added for an output that was running, the most that can be missing. The time while the hub is off is not known,
   so a controller that keeps the limits by itself is what holds them then.
 

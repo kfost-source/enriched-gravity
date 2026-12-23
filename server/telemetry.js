@@ -4,7 +4,7 @@
 import { simulateNdm3 } from './machines/ndm3.js';
 import { restValue } from './limits.js';
 import { log } from './log.js';
-import { col, db, audit, transaction } from './store.js';
+import { col, db, audit, dispensable, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { hubClock, STARTED, uptime } from './clock.js';
@@ -39,7 +39,7 @@ export function ingest(project, values, out = {}) {
     // (A clock that was set back must not stop the saving until it has caught up again.)
     if (!prev || (discrete && prev.v !== v) || t < L.saved[c.key] || t - (L.saved[c.key] || 0) >= 10_000) {
       L.saved[c.key] = t;
-      tryWrite(() => insertSample.run(project.id, c.key, t, v)); // a full disk must not hold up readings or commands
+      tryWrite(() => dispensable(() => insertSample.run(project.id, c.key, t, v))); // a full disk must not hold up readings or commands
     }
   }
   if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, clock: hubClock(), sim: !!project.sim?.enabled, v: out });

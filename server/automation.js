@@ -249,16 +249,24 @@ function look(project, a) {
 
 const runningOf = (state) => Object.keys(state.outs).filter((k) => state.outs[k].running).join();
 
+/** Commands first: a slow or full disk must not hold up an "off". */
 function tick(project) {
   const a = of(project);
-  if (a.unsaved) {
-    try {
-      save(a);
-      broadcast(project.id, 'automation', { stop: a.stop });
-    } catch {
-      /* still full: tried again next time */
+  try {
+    act(project, a);
+  } finally {
+    if (a.unsaved) {
+      try {
+        save(a);
+        broadcast(project.id, 'automation', { stop: a.stop });
+      } catch {
+        /* still full: tried again next time */
+      }
     }
   }
+}
+
+function act(project, a) {
   const why = a.enabled ? whyNot(project, a) : null;
   if (why) {
     try {
@@ -332,11 +340,19 @@ function tick(project) {
     }
   }
   if (news) broadcast(project.id, 'automation', { stop: a.stop });
-  for (const n of notes) q.log.run(project.id, now(), ...n);
-  if (notes.length && a.rows++ % 50 === 0) q.trim.run({ project: project.id, keep: LOG_ROWS });
-  if (!a.broken && !a.unsaved && (news || turned || t - a.savedAt >= SAVE_MS)) {
-    if (q.saveState.run(JSON.stringify(a.state), project.id).changes === 0) save(a);
-    a.savedAt = t;
+  const due = !a.broken && !a.unsaved && (news || turned || t - a.savedAt >= SAVE_MS);
+  if (!notes.length && !due) return;
+  const { savedAt } = a;
+  try {
+    transaction(() => { // one wait for the disk instead of one for each output
+      if (due && q.saveState.run(JSON.stringify(a.state), project.id).changes === 0) save(a);
+      for (const n of notes) q.log.run(project.id, now(), ...n);
+      if (notes.length && a.rows++ % 50 === 0) q.trim.run({ project: project.id, keep: LOG_ROWS });
+    });
+    if (due) a.savedAt = t;
+  } catch (e) {
+    a.savedAt = savedAt;
+    throw e;
   }
 }
 
