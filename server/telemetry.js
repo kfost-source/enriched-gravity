@@ -144,7 +144,7 @@ const commands = new Map(); // projectId -> [cmd]
 
 /**
  * When a button was pressed, in hubClock() time. The browser works it out from the last time the hub
- * told it (`clock` in "hello" and "telemetry") plus what its own stopwatch measured since, so a wrong
+ * told it (`clock` in the live stream and with the project) plus what its own stopwatch measured since, so a wrong
  * clock on the phone does not matter. Any delay in between makes a press look older, never newer.
  * The safe value is accepted however late it is, and nothing pressed before it arrived can undo it.
  * Any other press only counts if the owner has not made a newer one that was accepted already.
