@@ -70,6 +70,13 @@ const KEPT = [
 
 const tidy = (wrong) => { if (wrong.length) assert.fail([...new Set(wrong)].join('\n')); };
 
+/** What axe-core finds wrong on this page. `source` is the text of axe.min.js. */
+export async function axeCheck(page, source) {
+  await page.eval(`window.axe || (() => { ${source}; })(); 1`);
+  const wrong = await page.eval(`axe.run(document, { resultTypes: ['violations'], runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] }).then((r) => r.violations.flatMap((v) => v.nodes.map((n) => { const c = n.any[0]?.data; return v.id + ' (' + v.impact + '): ' + n.target.join(' ') + (v.id === 'color-contrast' ? ' ' + c?.fgColor + ' on ' + c?.bgColor + ' = ' + c?.contrastRatio : ''); })))`);
+  tidy(wrong.filter((x) => !KEPT.some((k) => k.test(x))));
+}
+
 export async function accessChecks({ fx, hub, screens, check, axe }) {
   const source = axe ? fs.readFileSync(axe, 'utf8') : null;
   /** A window with the app in it. Without `screen` it is the sign-in page. */
@@ -203,11 +210,7 @@ export async function accessChecks({ fx, hub, screens, check, axe }) {
     }
   };
 
-  const checker = (size, theme, options) => visit(`axe, ${size}, ${theme}`, { ...options, theme }, async (page) => {
-    await page.eval(`window.axe || (() => { ${source}; })(); 1`);
-    const wrong = await page.eval(`axe.run(document, { resultTypes: ['violations'], runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] }).then((r) => r.violations.flatMap((v) => v.nodes.map((n) => { const c = n.any[0]?.data; return v.id + ' (' + v.impact + '): ' + n.target.join(' ') + (v.id === 'color-contrast' ? ' ' + c?.fgColor + ' on ' + c?.bgColor + ' = ' + c?.contrastRatio : ''); })))`);
-    tidy(wrong.filter((x) => !KEPT.some((k) => k.test(x))));
-  });
+  const checker = (size, theme, options) => visit(`axe, ${size}, ${theme}`, { ...options, theme }, (page) => axeCheck(page, source));
 
   const runs = await Promise.allSettled([ // so that none is left behind when another one stops
     large(200, { width: 640, height: 400 }), large(400, { width: 320, height: 256 }), calm(),
