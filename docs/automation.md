@@ -235,6 +235,7 @@ The hub sends one complete set:
   another project, in an unknown version, or has unknown fields, and goes on with the one it has.
 - `stop` is the emergency stop. The controller remembers it across its own restart. Only a newer signed set releases it.
   While it is on, the controller keeps the safe values from before, whatever a new set says. The new ones count once it is released.
+- When `safe` changes, an output that is not at the new value counts as running from then on, so a limit can move it there soon after.
 - Limits written into the controller's own program hold as well. The stricter one wins. A `safe` outside the controller's own range is
   not used.
 - On the controller, `maxOnSec` also holds if the output always reports that it is off: the time since the command to run counts.

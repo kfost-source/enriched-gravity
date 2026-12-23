@@ -516,7 +516,7 @@ class HubLimits:
 
     @staticmethod
     def fresh(after_restart):
-        o = {"sent": None, "sent_age": 0, "told": 0, "running": False, "run": 0, "off": None, "date": "", "daily": 0, "blocked": None, "ending": False}
+        o = {"sent": None, "sent_age": 0, "ordered": False, "told": 0, "still": 0, "running": False, "run": 0, "off": None, "date": "", "daily": 0, "blocked": None, "ending": False}
         if after_restart:
             o.update(run=math.inf, off=0)  # it may have run until just now, so begin with the break
         return o
@@ -601,8 +601,14 @@ class HubLimits:
                 o["off"] = 0
             o["running"] = running
             # The reading may be wrong, so the time since it was told to run has a say, too.
-            o["told"] = o["told"] + elapsed if sent_on else 0
-            overdue = not running and o["told"] >= rules.get("maxOnSec", math.inf)
+            if o["ordered"]:
+                o.update(told=o["told"] + elapsed, still=0)
+            else:
+                o["still"] += elapsed
+                if o["still"] >= max(rules.get("restSec", 60), rules.get("minOffSec", 0)):
+                    o["told"] = 0
+            o["ordered"] = sent_on
+            overdue = sent_on and o["told"] >= rules.get("maxOnSec", math.inf)
             if overdue:
                 o.update(run=math.inf, off=0)
 
@@ -756,7 +762,7 @@ class Controller:
                 self.switch_off(channel, old.safe[channel], "the hub no longer knows this output")
         self.hub_text, self.hub_signature, self.distrust = text, signature, False
         for channel, output in self.outputs.items():
-            safe = self.hub.safe.get(channel, 0) if output.own_safe is None else output.own_safe
+            safe = self.hub.safe.get(channel, output.safe) if output.own_safe is None else output.own_safe
             if not output.min <= safe <= output.max:
                 log(f"[limits] {channel}: the safe value from the hub, {safe}, is outside this controller's own limits, so 0 is used")
                 safe = 0

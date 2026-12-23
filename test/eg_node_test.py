@@ -852,6 +852,18 @@ class FromTheHub(unittest.TestCase):
         self.assertAlmostEqual(off - on[0], 60, delta=3)
         self.assertEqual(len(on), 1, "and the break counts")
 
+    def test_short_pauses_do_not_help_if_the_output_always_reports_off(self):
+        run = [[command("on")]] + [[]] * 24 + [[command("off", 0)]] + [[]] * 4  # 50 s on, 10 s off
+        rig = self.rig([[]] * 38 + run + run, self.sets((0, {"pump": {"maxOnSec": 60}}, {})), limits={}, read=lambda rig: {"pump": 0}).run()
+        first, second = [t for t, v in rig.pump_log if v]
+        self.assertAlmostEqual(next(t for t, v in rig.pump_log if not v and t > second) - second, 10, delta=3)
+
+    def test_an_output_that_leaves_the_set_keeps_its_safe_value(self):
+        rest = [c for c in CHANNELS if c["key"] != "vent"]
+        rig = self.rig([[]] * 38 + [[command("open", 100, "vent")]] + [[]] * 45, self.sets((0, {"vent": {"safe": 100}}, {}), (41, {}, {"channels": rest})),
+                       limits={"vent": {"maxOnSec": 60}}).run()
+        self.assertNotIn(("vent", 0), rig.applied)
+
     def test_an_output_that_was_away_keeps_the_time_it_used(self):
         daily = {"pump": {"maxDailySec": 30}}
         rest = [c for c in CHANNELS if c["key"] != "pump"]
