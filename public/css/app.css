@@ -534,7 +534,18 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .stages .done { color: var(--text-2); } .stages .done i { background: var(--good); }
 .stages .now { color: var(--text); font-weight: 600; } .stages .now i { background: var(--accent); }
 .mimic-wrap { overflow-x: auto; }
-svg.mimic { display: block; width: 100%; min-width: 980px; height: auto; font-family: var(--sans); font-variant-numeric: tabular-nums; }
+/* Two drawings of the same flow: a wide one, and one with the zones at the bottom. No word gets smaller than 11 px:
+   where the room is too small even for the second one, it scrolls and says so. */
+svg.mimic.wide { display: none; }
+svg.mimic.narrow { min-width: 850px; max-width: 1080px; margin: 0 auto; }
+svg.mimic text[font-size='11.5'], svg.mimic text[font-size='12'] { font-size: 12.5px; }
+@container hmi (min-width: 1222px) { svg.mimic.wide { display: block; } svg.mimic.narrow { display: none; } }
+.flow-more { display: none; align-items: center; gap: 7px; margin: 14px 0 4px; font-size: 13px; color: var(--accent); }
+@container hmi (max-width: 891px) {
+  .flow-more { display: flex; }
+  .mimic-wrap { background: linear-gradient(var(--card), var(--card)) right / 28px 100% no-repeat local, linear-gradient(to left, var(--line-2), transparent) right / 28px 100% no-repeat; /* the shade ends where the flow ends */ padding-bottom: 8px; }
+}
+svg.mimic { width: 100%; height: auto; font-family: var(--sans); font-variant-numeric: tabular-nums; }
 .tube path { fill: none; stroke: var(--hmi-idle); stroke-width: 5; stroke-linejoin: round; }
 .tube .moving { display: none; }
 .tube.flows path { stroke: inherit; }
@@ -566,22 +577,16 @@ svg.mimic { display: block; width: 100%; min-width: 980px; height: auto; font-fa
 .bar i.low { background: var(--amber) !important; }
 /* The room depends on the menu too, so what counts is the width of this screen, not of the window. */
 @media (min-width: 861px) {
-  svg.mimic { min-width: 660px; }
   .hmi .value:not(.words) { white-space: nowrap; }
   @container hmi (max-width: 1089px) { .hmi .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } .hmi .stat.wide { grid-column: 1 / -1; } }
   @container hmi (max-width: 939px) { .zones { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hmi-low { grid-template-columns: minmax(0, 1fr); } }
   @container hmi (max-width: 819px) { .hmi .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @container hmi (min-width: 700px) and (max-width: 819px) { /* the picture is small here, so its words get a little more room */
-    .mimic-wrap, svg.mimic { overflow: visible; }
-    svg.mimic text[font-size='12.5'] { font-size: 14px; } svg.mimic text[font-size='11.5'] { font-size: 13px; }
-  }
 }
 @media (max-width: 860px) {
   .hmi .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hmi .stat.wide { grid-column: 1 / -1; } .zones { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hmi-low { grid-template-columns: minmax(0, 1fr); }
   .stages span { display: none; } .stages .now { grid-column: span 3; } .stages .now span { display: block; }
   .stages { grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 5px; }
   .hmi .stat { padding: 12px; gap: 10px; } .round { width: 38px; height: 38px; }
-  svg.mimic { min-width: 860px; }
 }
 @media (max-width: 560px) { .zones { grid-template-columns: minmax(0, 1fr); } }
 
