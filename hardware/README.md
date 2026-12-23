@@ -139,7 +139,7 @@ The key is the `EG_NODE_KEY` string, used as UTF-8 bytes. The timestamp is the e
 }
 ```
 
-- `mode` is `"live"` or `"simulation"`. In simulation the hub ignores readings and sends no commands.
+- `mode` is `"live"` or `"simulation"`. In simulation the hub ignores readings, and the only commands it sends switch off what still runs.
 - `commands`: apply each one, then include its `id` in `acks` on the next sync. Drop any command
   where `serverTime - issued` is more than 30 000 ms.
 - With `limits`, `day`: `{ "date": "2026-03-10", "left": 3600 }`, the date in the project's time zone and the

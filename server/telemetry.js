@@ -80,6 +80,7 @@ export function forgetProject(pid) {
   live.delete(pid);
   sim.delete(pid);
   lastOffs.delete(pid);
+  leftOn.delete(pid);
   for (const res of streams.get(pid) || []) closeStream(res);
 }
 
@@ -122,7 +123,7 @@ export function closeEndedStreams() {
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 /** automation.js checks every command here, and once more just before it is delivered. */
-let guard = { isSafe: (_project, c, value) => value === (c.type === 'boolean' ? 0 : c.min), refuse: () => null, sent: () => {}, limitsFor: () => null };
+let guard = { isSafe: (_project, c, value) => value === (c.type === 'boolean' ? 0 : c.min), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => {}, limitsFor: () => null, resting: () => true, safeOf: () => 0, stopped: () => false, running: () => false };
 export const setOutputGuard = (g) => (guard = g);
 
 const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must never fire later
@@ -163,7 +164,10 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
 
   const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, status: 'pending' };
   if (actor !== 'automation') audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip); // automation keeps its own log
-  if (isOff) offs[c.key] = created;
+  if (isOff) {
+    offs[c.key] = created;
+    cmd.safe = true;
+  }
   guard.sent(project, c, value, actor);
 
   if (project.sim?.enabled) {
@@ -195,9 +199,34 @@ function expire(pid, c) {
   broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by });
 }
 
+/**
+ * In Simulation the only thing real hardware is told is to switch off, on every sync until it
+ * reports that it has: what runs when the owner leaves Live, or presses the emergency stop, must not go on unseen.
+ */
+const leftOn = new Map(); // projectId -> outputs that ran when it left Live and have not confirmed since
+/** Real outputs that still have to be switched off, as long as a controller is there to do it. */
+export const stillOn = (project) => (col.nodes.all().some((n) => n.projectId === project.id && nodeView(n).online) && leftOn.get(project.id)) || new Set();
+function restHardware(project, body, node) {
+  const said = body.values && typeof body.values === 'object' && !Array.isArray(body.values) ? body.values : {};
+  const waiting = leftOn.get(project.id) || new Set();
+  if (Array.isArray(body.acks)) for (const id of body.acks.slice(0, 50)) if (typeof id === 'string' && id.startsWith(`rest:${node.id}:`)) waiting.delete(id.slice(`rest:${node.id}:`.length));
+  const out = [];
+  for (const c of project.channels) {
+    if (c.kind !== 'actuator') continue;
+    const v = typeof said[c.key] === 'boolean' ? Number(said[c.key]) : said[c.key];
+    const known = typeof v === 'number' && Number.isFinite(v);
+    if (known && guard.resting(project, c, v)) waiting.delete(c.key);
+    else if (known || waiting.has(c.key) || guard.stopped(project)) out.push({ id: `rest:${node.id}:${c.key}`, channel: c.key, value: guard.safeOf(project, c), issued: now() });
+  }
+  return out;
+}
+
 /** The project now uses its other data source: nothing from the old one may carry over. */
 export function switchSource(project) {
   const pid = project.id;
+  // Real outputs that still run have to stop, although the hub now looks at the simulator.
+  if (project.sim?.enabled) leftOn.set(pid, new Set(project.channels.filter((c) => c.kind === 'actuator' && guard.running(project, c)).map((c) => c.key)));
+  else leftOn.delete(pid);
   resetSim(pid);
   live.delete(pid);
   for (const c of commands.get(pid) || []) if (c.status === 'pending' || c.status === 'sent') expire(pid, c);
@@ -348,8 +377,12 @@ export function registerTelemetry(route) {
     return { channel, points: history(p, channel, Number(ctx.query.get('minutes')) || 30) };
   });
 
-  route('POST', '/api/projects/:id/commands', { auth: 'session' }, (ctx) => {
+  route('POST', '/api/projects/:id/commands', { auth: 'session', urgent: true }, (ctx) => {
     const p = projectOf(ctx);
+    if (ctx.crowded) {
+      const c = p.channels.find((x) => x.key === ctx.body.channel && x.kind === 'actuator');
+      if (!c || !guard.isSafe(p, c, Number(ctx.body.value))) throw new HttpError(429, 'rate_limited', 'Too many requests.');
+    }
     return queueCommand(p, String(ctx.body.channel || ''), ctx.body.value, 'owner', ctx.ip, null, ctx.body.pressed);
   });
 
@@ -401,7 +434,8 @@ export function registerTelemetry(route) {
     let accepted = 0;
     let commandsOut = [];
     if (project.sim?.enabled) {
-      // Simulation and live hardware never mix: readings are ignored and nothing is commanded.
+      // Simulation and live hardware never mix: readings are ignored and nothing is switched on.
+      commandsOut = restHardware(project, body, node);
     } else {
       if (body.values && typeof body.values === 'object' && !Array.isArray(body.values)) {
         accepted = ingest(project, body.values);
@@ -411,9 +445,10 @@ export function registerTelemetry(route) {
       const q = commands.get(project.id) || [];
       if (Array.isArray(body.acks)) {
         for (const id of body.acks.slice(0, 50)) {
-          const c = q.find((x) => x.id === id && x.status === 'sent' && x.node === node.id);
+          const c = q.find((x) => x.id === id && ((x.status === 'sent' && x.node === node.id) || (x.status === 'pending' && x.given?.has(node.id))));
           if (c) {
             c.status = 'acked';
+            guard.acked(project, c.channel, c.value);
             broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'acked', by: c.by });
           }
         }
@@ -424,13 +459,16 @@ export function registerTelemetry(route) {
       for (const c of commands.get(project.id) || []) {
         if (c.status !== 'pending') continue;
         const owner = siblings.find((n) => (n.channels || []).includes(c.channel));
-        if (owner ? owner.id !== node.id : siblings.length > 1) continue;
+        // An output that no controller reports, for example because reading it failed: switching off goes to all of them.
+        const all = c.safe && !owner && siblings.length > 1;
+        if (all ? c.given?.has(node.id) : owner ? owner.id !== node.id : siblings.length > 1) continue;
         if (!stillAllowed(project, c)) {
           expire(project.id, c);
           continue;
         }
-        c.status = 'sent';
-        c.node = node.id;
+        if (all) (c.given ||= new Set()).add(node.id);
+        else Object.assign(c, { status: 'sent', node: node.id });
+        guard.delivered(project, c.channel, c.value);
         commandsOut.push({ id: c.id, channel: c.channel, value: c.value, issued: c.created });
         broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }

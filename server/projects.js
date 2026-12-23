@@ -5,6 +5,7 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
 import { starterFor, TIERS } from './templates.js';
+import { checkDesign } from './automation.js';
 import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView } from './telemetry.js';
 
 const now = S.now;
@@ -136,6 +137,7 @@ export function applyDesign(p, design, actor, ip = '') {
       throw new HttpError(403, 'output_limits', `While AI control is on, a connection cannot add or remove outputs or change their type, min or max: ${keys.join(', ')}. Ask the owner to make this change, or to switch AI control off in the project Settings tab while you redesign.`);
     }
   }
+  if (next.channels) checkDesign(p, next.channels, actor);
   if (!changed.length) throw new HttpError(400, 'invalid_design', 'Nothing to update: send scene, channels or guide.');
   const missing = unboundKeys(next.scene ?? p.scene, next.channels ?? p.channels);
   if (missing.length) warnings = [`The scene binds to channels that are not defined: ${missing.join(', ')}`];

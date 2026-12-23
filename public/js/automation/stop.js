@@ -17,8 +17,11 @@ export function stopButton(id, onChange) {
     const b = e.currentTarget;
     b.disabled = true;
     try {
-      stopped = (await api.post(`/api/projects/${id}/stop`)).stop;
-      toast('Emergency stop: every output was told to go to its safe value.', 'bad');
+      const late = new Promise((_, no) => setTimeout(() => no(new Error('The hub did not answer in time.')), 10_000));
+      const a = await Promise.race([api.post(`/api/projects/${id}/stop`), late]);
+      asked++;
+      stopped = a.stop;
+      toast(`Emergency stop: every output was told to go to its safe value.${a.unsaved ? ' It could not be saved, so do not restart the hub now.' : ''}`, 'bad');
       draw();
       onChange?.();
     } catch (err) {
@@ -34,7 +37,15 @@ export function stopButton(id, onChange) {
     stopped = a.stop;
     draw();
   }
+  /** The hub said so by itself. */
+  function set(value) {
+    if (typeof value !== 'boolean') return refresh();
+    asked++; // an answer that is still on its way is older
+    if (value === stopped) return;
+    stopped = value;
+    draw();
+  }
   draw(); // usable at once, whatever the hub answers later
   refresh();
-  return { el, refresh };
+  return { el, refresh, set };
 }

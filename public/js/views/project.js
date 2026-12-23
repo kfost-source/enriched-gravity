@@ -233,7 +233,7 @@ export async function projectView(main, id, tab) {
     import('./automation.js').then((m) => (gone ? null : m.automationTab(body, () => project, values, estop.refresh)))
       .then((c) => { inner = c; if (gone) c?.destroy?.(); })
       .catch((e) => toast(e.message, 'bad'));
-    return { onAutomation: () => inner?.refresh(), onDesign: () => inner?.refresh(), destroy() { gone = true; inner?.destroy(); } };
+    return { onValues: () => inner?.onValues(), onAutomation: () => inner?.refresh(), onDesign: () => inner?.refresh(), destroy() { gone = true; inner?.destroy(); } };
   }
 
   /* ================= Build guide ================= */
@@ -465,7 +465,7 @@ export async function projectView(main, id, tab) {
   on('design', async () => { const before = project.revision; await reload(); ctl?.onDesign?.(project.revision !== before); });
   on('nodes', async () => { await reload(); ctl?.onNodes?.(); });
   on('command', (c) => ctl?.onCommand?.(c));
-  on('automation', () => { estop.refresh(); ctl?.onAutomation?.(); });
+  on('automation', (d) => { estop.set(d.stop); ctl?.onAutomation?.(); });
   const liveTimer = setInterval(drawLive, 4000);
 
   return {

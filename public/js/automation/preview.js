@@ -65,6 +65,6 @@ export function drawPreview(host, r, { channel, programs }) {
     r.events.length
       ? h('ul.plain', r.events.slice(0, 12).map((e) => h('li', h('span.num.muted', clock(e.t)), ` ${channel(e.output)?.label ?? e.output}: ${e.reason}`)), r.events.length + r.moreEvents > 12 ? h('li.muted', `and ${r.events.length + r.moreEvents - 12}${r.moreEvents ? ' or more' : ''} times later`) : null)
       : h('p.muted', 'Nowhere in this time.'),
-    r.stepSec > 1 ? h('p.hint', `Played in steps of ${r.stepSec} seconds, so times can be off by that much.`) : null));
+    r.stepSec > 1 ? h('p.hint', `Times can be off by up to ${r.stepSec} seconds.`) : null));
   return { destroy: () => charts.forEach((c) => c.destroy()) };
 }

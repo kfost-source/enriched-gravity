@@ -180,5 +180,5 @@ test('what is refused, and what counts as weaker', () => {
     [doc({ maxOnSec: 100, interlocks: [lock] }), 1],
     [doc({ maxOnSec: 100, restSec: 90, interlocks: [{ ...lock, at: 10 }] }), 1],
     [doc({ maxOnSec: 100, restSec: 90, interlocks: [lock] }, { sensors: { level: { maxAgeSec: 600 } } }), 1],
-  ]) assert.equal(loosened(a, b).length, weak, JSON.stringify(b));
+  ]) assert.equal(loosened(a, b, channels).length, weak, JSON.stringify(b));
 });

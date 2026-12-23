@@ -123,7 +123,8 @@ async function handle(req, res) {
   const ip = S.clientIp(req);
   const ctx = { req, res, url, query: url.searchParams, params: {}, body: null, raw: null, ip, cookies: S.parseCookies(req) };
   try {
-    if (!S.rateLimit(`ip:${ip}`, 600, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many requests.');
+    const crowded = !S.rateLimit(`ip:${ip}`, 600, 60_000);
+    const tooMany = () => new HttpError(429, 'rate_limited', 'Too many requests.');
 
     let match = null;
     let pathKnown = false;
@@ -136,6 +137,9 @@ async function handle(req, res) {
       r.keys.forEach((k, i) => (ctx.params[k] = m[i + 1]));
       break;
     }
+    // The emergency stop and switching off still work for the signed-in owner, whoever else keeps the hub busy.
+    if (crowded && !match?.opts.urgent) throw tooMany();
+    ctx.crowded = crowded;
     if (!match) throw new HttpError(pathKnown ? 405 : 404, pathKnown ? 'method_not_allowed' : 'not_found');
     const { opts } = match;
 
@@ -149,7 +153,7 @@ async function handle(req, res) {
       }
       loadSession(ctx);
       if (opts.auth === 'session' || opts.auth === 'sudo') {
-        if (!ctx.session) throw new HttpError(401, 'unauthenticated');
+        if (!ctx.session) throw crowded ? tooMany() : new HttpError(401, 'unauthenticated');
         if (UNSAFE.has(req.method) && !S.safeEqual(req.headers['x-eg-csrf'] || '', ctx.session.csrf)) throw new HttpError(403, 'csrf');
         if (opts.auth === 'sudo' && ctx.session.sudoUntil < S.now()) {
           throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');

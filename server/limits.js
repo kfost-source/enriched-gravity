@@ -7,6 +7,7 @@
 
 const SETTLE_MS = 30_000; // a sensor must be good for this long after a fault
 const TRUST_SENT_MS = 30_000; // how long a command counts as running although the hardware says otherwise
+const REPORT_MS = 60_000; // how long an output's own report counts
 const DAY_SEC = 86_400;
 
 /** Local calendar and time of day in a zone. Looked up once per quarter of an hour. */
@@ -28,7 +29,12 @@ export function wallClock(timeZone) {
 export const newState = () => ({ sensors: {}, outs: {}, locks: {}, rules: {}, manual: {} });
 const outOf = (state, key) => (state.outs[key] ||= { sent: null, sentAge: 0, running: false, on: 0, run: 0, off: null, date: '', daily: 0, by: null, ending: false });
 
-export const safeOf = (doc, c) => doc.limits[c.key]?.safe ?? (c.type === 'boolean' ? 0 : c.min);
+/** Always a value the output accepts, whatever the document says: a stop must never be refused for its value. */
+export function safeOf(doc, c) {
+  const v = doc.limits[c.key]?.safe;
+  if (c.type === 'boolean') return v ? 1 : 0;
+  return Math.min(c.max, Math.max(c.min, v ?? c.min));
+}
 /** Only for what hardware reports, never for what is commanded: within 1 % of its range counts as the same. */
 export const same = (c, a, b) => (c.type === 'boolean' ? !!a === !!b : Math.abs(a - b) <= (c.max - c.min) / 100);
 
@@ -40,6 +46,11 @@ export function noteSent(state, key, value) {
 }
 export function setManual(state, key, value, ms) {
   state.manual[key] = { value, left: ms };
+}
+/** End every manual run now. What it left running is switched off, because its timer is gone. */
+export function endManual(state) {
+  for (const key of Object.keys(state.manual)) outOf(state, key).ending = true;
+  state.manual = {};
 }
 
 const secs = (n) => (n === undefined ? Infinity : n * 1000);
@@ -73,6 +84,11 @@ function interlocked(doc, byKey, state, usable, readings, key) {
       reason ||= c ? `${c.label} ${usable[k.sensor].why}` : `the sensor "${k.sensor}" no longer exists`;
       continue;
     }
+    if ((c.type === 'boolean') !== (k.block === 'on' || k.block === 'off')) {
+      state.locks[id] = true;
+      reason ||= `${c.label} was changed, so its condition no longer fits`;
+      continue;
+    }
     const v = readings[k.sensor].v;
     const locked = k.block === 'on' ? v !== 0 : k.block === 'off' ? v === 0 : band(v, k.block === 'below', k.at, k.clear, state.locks[id] ?? true);
     state.locks[id] = locked;
@@ -81,7 +97,7 @@ function interlocked(doc, byKey, state, usable, readings, key) {
   return reason;
 }
 
-function scheduled(p, at) {
+export function scheduled(p, at) {
   const [from, to] = [p.from, p.to].map((s) => Number(s.slice(0, 2)) * 3600 + Number(s.slice(3)) * 60);
   const length = to > from ? to - from : to - from + DAY_SEC;
   for (const back of [0, 1]) {
@@ -132,7 +148,7 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     const programs = programsOn ? doc.programs.filter((p) => p.on && p.output === key) : [];
 
     // How long it has been running, by what was sent or what the hardware reports.
-    const r = readings[key], fresh = r && r.age >= 0 && r.age <= (doc.sensors[key]?.maxAgeSec ?? 60) * 1000;
+    const r = readings[key], fresh = r && r.age >= 0 && r.age <= REPORT_MS;
     o.sentAge += dt;
     const sentOn = o.sent !== null && o.sent !== safe, saidOn = !!r && !same(c, r.v, safe);
     const running = saidOn || (sentOn && (!fresh || r.age >= o.sentAge || o.sentAge < TRUST_SENT_MS));
@@ -162,7 +178,10 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     const m = state.manual[key];
     if (m) {
       m.left -= dt;
-      if (m.left <= 0 || (blocked && m.value !== safe)) delete state.manual[key];
+      if (m.left <= 0 || (blocked && m.value !== safe)) {
+        delete state.manual[key];
+        o.ending = true; // if no program takes over, it must not stay on without a timer
+      }
     }
 
     // Every program is asked every time, so that rules keep their memory.
@@ -205,7 +224,11 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
 export function refusal(doc, c, state, value, stop) {
   if (value === safeOf(doc, c)) return null;
   if (stop) return 'emergency stop';
-  return outOf(state, c.key).blocked || null;
+  const L = doc.limits[c.key], o = outOf(state, c.key);
+  if (!L) return null;
+  // Switched off a moment ago, and the hardware has not even reported it yet.
+  if (L.minOffSec && o.running && o.sent === safeOf(doc, c)) return 'it has only just stopped';
+  return o.blocked || null;
 }
 
 /** Forget that a limit or a program ended this output: somebody has set it since. */

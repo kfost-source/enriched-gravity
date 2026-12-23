@@ -11,7 +11,7 @@ export function duration(sec) {
   const s = Math.max(0, Math.round(sec));
   if (s < 60) return plural(s, 'second');
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), rest = s % 60;
-  return [h && `${h} h`, m && `${m} min`, rest && !h && `${rest} s`].filter(Boolean).join(' ');
+  return [h && `${h} h`, m && `${m} min`, rest && `${rest} s`].filter(Boolean).join(' ');
 }
 /** Time left on a timer: 24:09 or 1:05:00 */
 export function countdown(ms) {

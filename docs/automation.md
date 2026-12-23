@@ -38,6 +38,7 @@ A project has one automation document:
 
 - **Safe value**: what an output is set to when nothing may run. If not given, it is off for an
   on/off output and the lowest allowed value for any other. A vent that must stay open has the safe value 100.
+  It cannot be changed while the emergency stop is on.
 - **Running**: the output has any value other than its safe value.
 
 ## Who decides
@@ -92,6 +93,7 @@ interlock that depends on it blocks.
 - A number output that **reports** a value within 1 % of its range from the safe value counts as being there, because hardware rarely
   reports a dial back exactly. A **command** has to be exactly the safe value.
 - The break and `minOffSec` begin when the output has really stopped.
+- Commands from people and agents count from the moment they are given, so pulses shorter than a second add up as well.
 - `maxOnSec`, `restSec`, `minOnSec`, `minOffSec` and the age of readings use a clock that nobody can set.
   Only `maxDailySec` and schedules use the date and time. A day is over once the date is later than any seen
   before, so setting the clock back does not free anything.
@@ -157,7 +159,9 @@ far, the higher one wins.
 
 Setting an output that has a switched-on program puts it in manual mode for a time the owner picks: 1 minute to
 24 hours, normally 30 minutes. The time left is always shown, and the owner can return to
-automatic sooner. When the time is up, or a limit stops the output, automatic takes over again.
+automatic sooner. When the time is up, or a limit stops the output, automatic takes over again. If its program or
+automation as a whole is off by then, the output goes to its safe value: nothing started with a timer stays on without one.
+Switching automation off ends all manual overrides at once.
 A command from an AI connection does the same, always for 30 minutes.
 
 For an output without a switched-on program there is no timer: it keeps the value it was given, within its limits.
@@ -166,11 +170,11 @@ For an output without a switched-on program there is no timer: it keeps the valu
 
 Any signed-in browser can press it, without a code. It works with or without automation. It
 
-- sends every output its safe value, again and again until the hardware reports it;
+- sends every output its safe value, again and again until the hardware reports it. In Simulation, real controllers of the project are told as well;
 - ends all manual overrides and refuses every command that would make something run;
 - switches automation off.
 
-It outlasts a restart. Only the owner can release it, with an authenticator code. Releasing it starts nothing:
+It outlasts a restart. If it cannot be saved, it holds anyway, and the hub keeps trying. Only the owner can release it, with an authenticator code. Releasing it starts nothing:
 automation has to be switched on again.
 
 This is a stop by software. It does not replace a switch that cuts the power.
@@ -186,7 +190,7 @@ Automation is off until the owner switches it on, and:
 
 It switches itself off, and says so, when
 
-- the document is changed, other than switching a single program off;
+- the document is changed, other than switching programs off, renaming or deleting them;
 - a channel it uses is removed or gets another type, unit, `min` or `max`, for example in a redesign by an AI;
 - the project changes between Simulation and Live hardware.
 
@@ -194,6 +198,29 @@ Limits and the emergency stop are not part of this switch. **Limits work as soon
 while automation is off. A change that loosens or removes a limit takes an authenticator code.
 
 For now, programs run in **Simulation** only. Live hardware follows once the controller enforces the limits itself.
+
+## When the channels change
+
+Everything here works through the project's channels, so a redesign must not be a way around it.
+
+| Refused | For the owner | For an AI connection |
+|---|---|---|
+| any change to outputs while the emergency stop is on | yes | yes |
+| any change to outputs of live hardware | while that output runs | always |
+| removing or changing an output that has limits | if the limits no longer fit | always |
+| removing a sensor that an interlock depends on, or changing its type or unit | removing it, or type and unit | always, also its range |
+
+A change to an output means adding or removing it, or another type, `min` or `max`. A program whose channel is gone or no longer fits
+stays in the document, switched off, until the owner deletes or repairs it.
+
+When a project goes from Live hardware to Simulation, outputs that still run are told to go to their safe value, until the controller
+reports or confirms it.
+
+## Settings that cannot be read
+
+If the saved document or its counters are damaged, the project counts as stopped: only safe values are accepted, and because the saved ones are
+lost, these are off or the lowest value. The controller gets no new set and keeps the last good one, with its safe values. The damaged settings stay
+untouched until the owner starts over with empty ones, with an authenticator code. The emergency stop then stays on until the owner releases it.
 
 ## What the controller will enforce
 

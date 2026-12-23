@@ -30,8 +30,14 @@ const time = (v, what) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : bad(`${what
 const compact = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 const isDosing = (c) => /^(ph|ec|orp|ms\/cm|[µμu]s\/cm)$/i.test(c.unit.trim()) || /^(ph|ec|orp)(_|$)|_(ph|ec|orp)$/.test(c.key);
 
-/** @returns the checked document, with the plausible range of every sensor it depends on written out. */
-export function validateAutomation(input, channels) {
+const usual = (p) => JSON.stringify({ ...p, on: 0, name: 0 });
+
+/**
+ * @param before the saved document. What a redesign broke in it may stay, switched off, so that the
+ *   owner can still change everything else.
+ * @returns the checked document, with the plausible range of every sensor it depends on written out.
+ */
+export function validateAutomation(input, channels, before = EMPTY) {
   const d = fields(input, 'Automation', ['version', 'timeZone', 'sensors', 'limits', 'programs']);
   if (d.version !== 1) bad('This automation format is not supported.');
   let timeZone;
@@ -90,6 +96,15 @@ export function validateAutomation(input, channels) {
   if (!Array.isArray(programs) || programs.length > 50) bad('A project can have up to 50 schedules and rules.');
   const ids = new Set();
   doc.programs = programs.map((p) => {
+    const old = isObject(p) && before.programs.find((x) => x.id === p.id);
+    try {
+      return program(p);
+    } catch (e) {
+      if (!(e instanceof Refused) || !old || usual(old) !== usual(p) || (p.on && !old.on) || programs.filter((x) => x?.id === p.id).length > 1) throw e;
+      return { ...old, on: false };
+    }
+  });
+  function program(p) {
     if (!isObject(p)) bad('A schedule or rule is not in the right format.');
     const name = cleanText(p.name, 60) || bad('Give every schedule and rule a name.');
     const common = ['id', 'name', 'on', 'output', 'value', 'type'];
@@ -138,26 +153,36 @@ export function validateAutomation(input, channels) {
     r.stop = number(p.stop, `${name}: the value to stop at`, s.min, s.max);
     if (p.when === 'above' ? r.stop >= r.start : r.stop <= r.start) bad(`${name}: it must stop at a ${p.when === 'above' ? 'lower' : 'higher'} value than it starts at. The space between them keeps it from switching all the time.`);
     return r;
-  });
+  }
 
-  const sensors = fields(d.sensors ?? {}, 'Sensors', [...byKey.keys()]);
+  const sensors = fields(d.sensors ?? {}, 'Sensors', [...byKey.keys(), ...Object.keys(before.sensors)]);
   for (const key of new Set([...Object.keys(sensors), ...used])) {
-    const c = byKey.get(key), s = fields(sensors[key] ?? {}, c.label, ['maxAgeSec', 'min', 'max']);
+    const c = byKey.get(key);
+    if (!c) continue; // removed by a redesign
+    let s = fields(sensors[key] ?? {}, c.label, ['maxAgeSec', 'min', 'max']);
+    if (before.sensors[key] && JSON.stringify(s) === JSON.stringify(before.sensors[key])) {
+      // Saved for the range this sensor had then; keep what still lies within the new one.
+      const [lo, hi] = [Math.max(s.min, c.min), Math.min(s.max, c.max)];
+      s = lo < hi ? { ...s, min: lo, max: hi } : { maxAgeSec: s.maxAgeSec };
+    }
     const min = number(s.min ?? c.min, `${c.label}: the lowest believable reading`, c.min, c.max), max = number(s.max ?? c.max, `${c.label}: the highest believable reading`, c.min, c.max);
     if (max <= min) bad(`${c.label}: the highest believable reading must be above the lowest.`);
-    doc.sensors[key] = { maxAgeSec: whole(s.maxAgeSec ?? 60, `${c.label}: how old a reading may be`, 5, 3600), min, max };
+    const checked = { maxAgeSec: whole(s.maxAgeSec ?? 60, `${c.label}: how old a reading may be`, 5, 3600), min, max };
+    if (used.has(key)) doc.sensors[key] = checked;
   }
   return doc;
 }
 
+/** Outputs that would go to another value when nothing may run. */
+export const otherSafe = (before, after, channels) => channels.filter((c) => c.kind === 'actuator' && safeOf(before, c) !== safeOf(after, c)).map((c) => c.key);
+
 /** Which protections the new document weakens. Those need an authenticator code. */
-export function loosened(before, after) {
-  const out = new Set();
+export function loosened(before, after, channels) {
+  const out = new Set(otherSafe(before, after, channels));
   const at = (v, other) => v ?? other;
   for (const [key, a] of Object.entries(before.limits)) {
     const b = after.limits[key] || {};
     const weaker =
-      (a.safe !== undefined || b.safe !== undefined ? a.safe !== b.safe : false) ||
       at(b.maxOnSec, Infinity) > at(a.maxOnSec, Infinity) ||
       at(b.maxDailySec, Infinity) > at(a.maxDailySec, Infinity) ||
       (a.maxOnSec !== undefined && at(b.restSec, 60) < at(a.restSec, 60)) ||
@@ -181,4 +206,35 @@ export function channelPrint(doc, channels) {
     const c = channels.find((x) => x.key === k);
     return c ? [k, c.kind, c.type, c.unit, c.min, c.max] : [k, null];
   }));
+}
+
+/**
+ * Why the channels may not be changed like this, or null. Limits and the emergency stop work through
+ * the channels, so a redesign must not be a way around them.
+ * @param agent whether an AI connection asks, not the owner
+ */
+export function designConflict(doc, before, after, { agent, stop, live }) {
+  const next = new Map(after.map((c) => [c.key, c]));
+  const shape = (c) => c && [c.kind, c.type, c.min, c.max].join(' ');
+  const outputs = [...before, ...after].filter((c) => c.kind === 'actuator' && shape(before.find((x) => x.key === c.key)) !== shape(next.get(c.key)));
+  const names = [...new Set(outputs.map((c) => c.label))].join(', ');
+  if (outputs.length && stop) return `The emergency stop is on, so outputs cannot be added, removed or changed now: ${names}. The owner has to release it first.`;
+  if (outputs.length && agent && live) return `This project controls live hardware, so a connection cannot add, remove or change its outputs: ${names}. Ask the owner to make this change, or to switch to Simulation while you redesign.`;
+  const limited = outputs.filter((c) => doc.limits[c.key]);
+  if (limited.length && agent) return `The owner has set limits for ${limited.map((c) => c.label).join(', ')}. A connection cannot remove or change an output that has limits.`;
+  for (const [key, L] of Object.entries(doc.limits)) {
+    const out = before.find((c) => c.key === key);
+    for (const { sensor } of L.interlocks || []) {
+      const a = before.find((c) => c.key === sensor), b = next.get(sensor);
+      if (!a || (b && a.type === b.type && a.unit === b.unit && a.kind === b.kind && (!agent || shape(a) === shape(b)))) continue;
+      return `${out?.label ?? key} has a condition that depends on ${a.label}. ${agent ? 'Ask the owner to change that condition' : 'Change that condition on the Automation page'} first.`;
+    }
+  }
+  try {
+    validateAutomation({ ...doc, programs: [] }, after, doc);
+  } catch (e) {
+    if (!(e instanceof Refused)) throw e;
+    return `The saved limits no longer fit these channels. ${e.message} Change the limits on the Automation page first.`;
+  }
+  return null;
 }

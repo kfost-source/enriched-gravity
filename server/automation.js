@@ -4,15 +4,16 @@
 import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
-import { broadcast, latest, queueCommand, setOutputGuard, simulate } from './telemetry.js';
-import { newState, noteSent, refusal, safeOf, same, setManual, step, takeOver, wallClock } from './limits.js';
-import { EMPTY, Refused, channelPrint, loosened, validateAutomation } from './automation-format.js';
+import { broadcast, latest, queueCommand, setOutputGuard, simulate, stillOn } from './telemetry.js';
+import { endManual, newState, noteSent, refusal, safeOf, same, scheduled, setManual, step, takeOver, wallClock } from './limits.js';
+import { EMPTY, Refused, channelPrint, designConflict, loosened, otherSafe, validateAutomation } from './automation-format.js';
 
 const now = S.now;
 const MANUAL_MS = 30 * 60_000;
 const RESEND_MS = 10_000;
 const SAVE_MS = 10_000; // running times are saved this often; a crash can forget at most this much
 const LOG_ROWS = 500;
+const MAX_REVISION = 2 ** 52; // a controller that reports more is broken, and SQLite could not hand it back
 
 const q = {
   load: db.prepare('SELECT * FROM automation WHERE project = ?'),
@@ -27,24 +28,49 @@ const q = {
 
 const loaded = new Map(); // projectId -> everything about its automation, as saved plus what only matters now
 
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** What is saved about a project, or an error if any of it cannot be relied on. */
+function read(project) {
+  const r = q.load.get(project.id);
+  if (!r) return { doc: structuredClone(EMPTY), state: newState() };
+  const doc = JSON.parse(r.doc), state = JSON.parse(r.state);
+  if (!isObject(doc) || !isObject(doc.sensors) || !isObject(doc.limits) || !Array.isArray(doc.programs) || !doc.programs.every(isObject)) throw new Error('the settings are incomplete');
+  if (!isObject(state) || !Object.keys(newState()).every((k) => isObject(state[k]) && Object.values(state[k]).every((v) => v !== null))) throw new Error('the running times are incomplete');
+  // Limits always fit the channels, because a redesign that breaks them is refused.
+  validateAutomation({ ...doc, programs: [] }, project.channels, doc);
+  return { doc, state, enabled: r.enabled, offReason: r.off_reason, stop: !!r.stop, previewed: r.previewed, setPrint: r.set_print, revision: r.revision };
+}
+
 function of(project) {
   let a = loaded.get(project.id);
   if (!a) {
-    const r = q.load.get(project.id);
-    const doc = r ? JSON.parse(r.doc) : structuredClone(EMPTY);
+    let saved;
+    try {
+      saved = read(project);
+    } catch (e) {
+      // Without its limits nothing may run. The damaged row stays as it is until the owner decides.
+      console.error(`[enriched-gravity] the automation settings of project ${project.id} cannot be read, so it is stopped: ${e.message}`);
+      saved = { doc: structuredClone(EMPTY), state: newState(), stop: true, broken: true };
+    }
     a = {
-      project: project.id, doc, state: r ? JSON.parse(r.state) : newState(), enabled: r?.enabled ?? null, offReason: r?.off_reason ?? null,
-      stop: !!r?.stop, previewed: r?.previewed ?? null, setPrint: r?.set_print ?? '', revision: r?.revision ?? 0,
-      clock: wallClock(doc.timeZone), last: performance.now(), outputs: {}, faults: {}, asked: {}, told: {}, savedAt: 0, rows: 0,
+      project: project.id, enabled: null, offReason: null, stop: false, previewed: null, setPrint: '', revision: 0, broken: false, ...saved,
+      clock: wallClock(saved.doc.timeZone), last: performance.now(), outputs: {}, faults: {}, asked: {}, acked: {}, told: {}, savedAt: 0, rows: 0, unsaved: false,
+      // What each output was last given by a controller's sync. After a restart, what it was last told.
+      given: Object.fromEntries(Object.entries(saved.state.outs).map(([k, o]) => [k, { value: o.sent, t: now() }])),
     };
     loaded.set(project.id, a);
   }
   return a;
 }
 
+const unreadable = () => new HttpError(409, 'automation_unreadable', 'The saved automation settings of this project cannot be read. Start over with empty settings on the Automation page.');
+
 function save(a) {
+  if (a.broken) throw unreadable();
   q.save.run({ project: a.project, doc: JSON.stringify(a.doc), state: JSON.stringify(a.state), enabled: a.enabled, offReason: a.offReason, stop: a.stop ? 1 : 0, previewed: a.previewed, setPrint: a.setPrint, revision: a.revision });
   a.savedAt = performance.now();
+  a.unsaved = false;
 }
 
 /** Save a change to the settings, or leave everything as it was. */
@@ -83,9 +109,10 @@ export function limitSet(project) {
 /** For a controller that has revision `held`: the set if it needs one, and the local day, for daily limits. */
 function limitsFor(project, held) {
   const a = of(project);
+  if (a.broken) return null; // it keeps the last good set
   let set = limitSet(project);
   // The hub was restored from an older backup: what it has now must count as newer than what it sent then.
-  if (held > set.revision) {
+  if (held > set.revision && held < MAX_REVISION) {
     change(a, { revision: Math.max(held + 1, now()) });
     set = { ...set, revision: a.revision };
   }
@@ -118,18 +145,42 @@ function whyNot(project, a) {
   return null;
 }
 
-function tick(project) {
-  const a = of(project);
+const warn = (what, e) => console.error(`[enriched-gravity] automation: ${what}: ${e.message}`);
+const isActive = (a) => a.stop || a.enabled || Object.keys(a.doc.limits).length > 0 || Object.values(a.state.outs).some((o) => o.ending || o.by);
+
+/** Bring counters, timers and decisions up to this moment. */
+function look(project, a) {
   const t = performance.now(), elapsed = t - a.last;
   a.last = t;
-  if (a.enabled) {
-    const why = whyNot(project, a);
-    if (why) switchOff(project, a, why, 'hub');
-  }
-  const active = a.stop || a.enabled || Object.keys(a.doc.limits).length || Object.values(a.state.outs).some((o) => o.ending || o.by);
-  if (!active) return;
+  const on = !!a.enabled && !whyNot(project, a);
   const readings = readingsOf(project);
-  const r = step(a.doc, project.channels, a.state, { elapsed, at: a.clock(now()), readings, stop: a.stop, programsOn: !!a.enabled, targets: a.enabled ? targetsOf(project, a.doc) : {} });
+  return { t, readings, r: step(a.doc, project.channels, a.state, { elapsed, at: a.clock(now()), readings, stop: a.stop, programsOn: on, targets: on ? targetsOf(project, a.doc) : {} }) };
+}
+
+function tick(project) {
+  const a = of(project);
+  if (a.unsaved) {
+    try {
+      save(a);
+      broadcast(project.id, 'automation', { stop: a.stop });
+    } catch {
+      /* still full: tried again next time */
+    }
+  }
+  const why = a.enabled ? whyNot(project, a) : null;
+  if (why) {
+    try {
+      switchOff(project, a, why, 'hub');
+    } catch (e) {
+      warn('could not save that it is off', e); // its programs do not run all the same
+    }
+  }
+  if (!isActive(a)) {
+    a.last = performance.now();
+    a.outputs = {};
+    return;
+  }
+  const { t, readings, r } = look(project, a);
   a.outputs = r.outputs;
   let news = JSON.stringify(a.faults) !== JSON.stringify(r.faults);
   a.faults = r.faults;
@@ -146,13 +197,14 @@ function tick(project) {
     const asked = t - (a.asked[c.key] ?? -Infinity);
     const sent = a.state.outs[c.key].sent;
     const first = sent !== o.value;
-    if (first ? !(fresh && sent === null && same(c, seen.v, o.value)) : asked >= RESEND_MS && (fresh ? !same(c, seen.v, o.value) : a.stop)) {
+    // Said again until the hardware reports it. An output that is never reported needs a confirmation instead.
+    const done = fresh ? same(c, seen.v, o.value) : a.acked[c.key] === o.value && !a.stop;
+    if (first ? !(fresh && sent === null && done) : asked >= RESEND_MS && !done) {
       a.asked[c.key] = t;
       try {
         queueCommand(project, c.key, o.value, 'automation');
       } catch (e) {
-        if (!(e instanceof HttpError)) throw e;
-        console.error(`[enriched-gravity] automation: ${c.key}: ${e.message}`);
+        warn(c.key, e); // and on to the next output, whatever it was
       }
     }
     // Note every change of value, and every time a limit or the emergency stop steps in.
@@ -165,25 +217,25 @@ function tick(project) {
       }
     }
   }
+  if (news) broadcast(project.id, 'automation', { stop: a.stop });
   for (const n of notes) q.log.run(project.id, now(), ...n);
   if (notes.length && a.rows++ % 50 === 0) q.trim.run({ project: project.id, keep: LOG_ROWS });
-  if (news || t - a.savedAt >= SAVE_MS) {
+  if (!a.broken && !a.unsaved && (news || t - a.savedAt >= SAVE_MS)) {
     if (q.saveState.run(JSON.stringify(a.state), project.id).changes === 0) save(a);
     a.savedAt = t;
   }
-  if (news) broadcast(project.id, 'automation', {});
 }
 
 function switchOff(project, a, reason, actor, ip = '') {
   change(a, { enabled: null, offReason: reason }, () => audit(actor, 'automation_off', `${project.name}: ${reason}`, ip));
-  a.state.manual = {};
-  broadcast(project.id, 'automation', {});
+  endManual(a.state);
+  broadcast(project.id, 'automation', { stop: a.stop });
 }
 
 const programmed = (a, key) => !!a.enabled && a.doc.programs.some((p) => p.on && p.output === key);
 let manualMs = MANUAL_MS; // set for the length of one call by the route below
 
-setOutputGuard({
+const guard = {
   limitsFor,
   isSafe: (project, c, value) => value === safeOf(of(project).doc, c),
   /** Why this output may not be set to this value now, or null. */
@@ -193,13 +245,48 @@ setOutputGuard({
   },
   sent(project, c, value, actor) {
     const a = of(project);
+    delete a.acked[c.key];
+    if (actor === 'automation') return noteSent(a.state, c.key, value);
+    // Count up to this moment and again from it, so that short pulses between two rounds count too.
+    const count = isActive(a);
+    if (count) look(project, a);
     noteSent(a.state, c.key, value);
-    if (actor === 'automation') return;
-    if (programmed(a, c.key)) setManual(a.state, c.key, value, manualMs);
-    else takeOver(a.state, c.key);
-    broadcast(project.id, 'automation', {});
+    if (programmed(a, c.key)) {
+      setManual(a.state, c.key, value, manualMs);
+      broadcast(project.id, 'automation', { stop: a.stop });
+    } else takeOver(a.state, c.key);
+    if (count) look(project, a);
   },
-});
+  /** A controller was given this command, and later confirmed it. */
+  delivered: (project, key, value) => (of(project).given[key] = { value, t: now() }),
+  acked: (project, key, value) => (of(project).acked[key] = value),
+  /** What an output that has not left its safe value does not need: in Simulation, real outputs are switched off. */
+  resting: (project, c, value) => same(c, value, safeOf(of(project).doc, c)),
+  safeOf: (project, c) => safeOf(of(project).doc, c),
+  stopped: (project) => of(project).stop,
+  /** Whether an output runs or was told to, as far as the hub knows. */
+  running(project, c) {
+    const a = of(project), seen = latest(project.id)[c.key], safe = safeOf(a.doc, c);
+    if (seen && !same(c, seen.v, safe)) return true;
+    const given = a.given[c.key];
+    return !!given && (given.value ?? safe) !== safe && !(seen && seen.t > given.t && now() - seen.t <= 60_000);
+  },
+};
+setOutputGuard(guard);
+
+/** Called before the channels of a project change. Throws if that would get around a limit or a stop. */
+export function checkDesign(project, channels, actor) {
+  const a = of(project), agent = actor !== 'owner', live = !project.sim?.enabled;
+  const why = designConflict(a.doc, project.channels, channels, { agent, stop: a.stop, live });
+  if (why) throw new HttpError(agent ? 403 : 409, 'design_conflict', why);
+  const left = live ? null : stillOn(project); // ran when the owner went to Simulation, and its controller is there to switch it off
+  const next = new Map(channels.map((c) => [c.key, c]));
+  const on = project.channels.filter((c) => {
+    const b = next.get(c.key);
+    return c.kind === 'actuator' && (b?.kind !== c.kind || b.type !== c.type || b.min !== c.min || b.max !== c.max) && (live ? guard.running(project, c) : left.has(c.key));
+  });
+  if (on.length) throw new HttpError(409, 'output_running', `Switch these off first, because the hub could not do it afterwards: ${on.map((c) => c.label).join(', ')}.`);
+}
 
 function runAll() {
   const all = col.projects.all();
@@ -233,6 +320,12 @@ function dice(seed) {
   };
 }
 
+/** Whether a schedule begins a run within the next 5 seconds. */
+function startsSoon(p, clock, t) {
+  for (let k = 0; k <= 5; k++) if (scheduled(p, clock(t + k * 1000))) return true;
+  return false;
+}
+
 /**
  * Play the document against the simulator, starting now: a day, or a week if a schedule skips days.
  * @param what { set: {sensor: value} to start with, silent: a sensor that fails half way }
@@ -240,11 +333,13 @@ function dice(seed) {
 async function preview(project, doc, { set = {}, silent = null } = {}) {
   const { channels } = project;
   const days = doc.programs.some((p) => p.on && p.type === 'schedule' && p.days.length < 7) ? 7 : 1;
-  const shortest = Math.min(...Object.values(doc.limits).flatMap((L) => [L.maxOnSec, L.minOnSec, L.minOffSec]), ...doc.programs.map((p) => p.forSec), Infinity);
-  const dt = days === 7 || !(shortest < 20) ? 5 : 1;
-  const steps = (days * 86_400) / dt, from = now();
+  // Steps of 5 seconds, or of 1 second while an output with short times runs, rests or is about to start.
+  const short = (n) => n > 0 && n < 20;
+  const pulses = doc.programs.filter((p) => p.on && short(p.forSec));
+  const quick = new Set([...pulses.map((p) => p.output), ...Object.entries(doc.limits).filter(([, L]) => short(L.maxOnSec) || short(L.minOnSec) || short(L.minOffSec) || short(L.maxDailySec)).map(([k]) => k)]);
+  const total = days * 86_400, from = now();
   const current = latest(project.id);
-  const vals = {}, silentFrom = steps / 2;
+  const vals = {}, silentFrom = total / 2;
   for (const c of channels) vals[c.key] = set[c.key] ?? current[c.key]?.v ?? c.initial ?? (c.type === 'boolean' ? 0 : (c.min + c.max) / 2);
   const targets = targetsOf(project, doc), clock = wallClock(doc.timeZone), random = dice(1), state = newState();
   const outputs = {}, traces = {}, faults = {};
@@ -253,33 +348,43 @@ async function preview(project, doc, { set = {}, silent = null } = {}) {
     if (c.kind === 'actuator') outputs[c.key] = { runSec: 0, starts: 0, spans: [] };
     else if (doc.sensors[c.key]) traces[c.key] = [];
   }
-  const traceEvery = Math.ceil(steps / 288);
-  let missed = 0;
+  const traceEvery = total / 288;
+  let missed = 0, nextTrace = 0, dt = 1, passed = 0;
   let pause = performance.now();
-  for (let i = 0; i < steps; i++) {
-    const t = from + i * dt * 1000;
-    simulate(channels, vals, { t: i * dt, dt, random });
+  for (let i = 0; i < total; i += dt) {
+    const t = from + i * 1000;
+    simulate(channels, vals, { t: i, dt, random }); // the time since the last look
+    const trace = i >= nextTrace;
+    if (trace) nextTrace += traceEvery;
     const readings = {};
-    for (const c of channels) readings[c.key] = { v: vals[c.key], age: c.key === silent && i >= silentFrom ? (i - silentFrom) * dt * 1000 : 0 };
-    const r = step(doc, channels, state, { elapsed: i ? dt * 1000 : 0, at: clock(t), readings, programsOn: true, targets });
+    for (const c of channels) readings[c.key] = { v: vals[c.key], age: c.key === silent && i >= silentFrom ? (i - silentFrom) * 1000 : 0 };
+    const r = step(doc, channels, state, { elapsed: (i - passed) * 1000, at: clock(t), readings, programsOn: true, targets });
+    passed = i;
     for (const [id, why] of Object.entries(r.faults)) faults[id] ||= { t, why };
+    for (const c of channels) {
+      const o = r.outputs[c.key];
+      if (!o || c.kind !== 'actuator') continue;
+      noteSent(state, c.key, o.value);
+      vals[c.key] = o.value;
+    }
+    // How long this moment lasts, now that it is known what runs.
+    dt = 5;
+    for (const c of channels) if (quick.has(c.key) && (!same(c, vals[c.key], safeOf(doc, c)) || state.outs[c.key].running || (state.outs[c.key].off ?? Infinity) < 20_000)) dt = 1;
+    if (dt === 5) for (const p of pulses) if (startsSoon(p, clock, t)) dt = 1;
     for (const c of channels) {
       const out = outputs[c.key];
       if (!out) {
-        if (i % traceEvery === 0) traces[c.key]?.push([t, Math.round(vals[c.key] * 1e3) / 1e3]);
+        if (trace) traces[c.key]?.push([t, Math.round(vals[c.key] * 1e3) / 1e3]);
         continue;
       }
       const o = r.outputs[c.key];
-      if (o) {
-        noteSent(state, c.key, o.value);
-        vals[c.key] = o.value;
-      }
-      const running = !same(c, vals[c.key], safeOf(doc, c)), last = out.spans.at(-1);
+      const running = !same(c, vals[c.key], safeOf(doc, c)), { last } = out;
       if (running) out.runSec += dt;
-      if (last && last.to === t && last.value === vals[c.key]) last.to = t + dt * 1000;
+      if (running && last?.to === t && last.value === vals[c.key]) last.to = t + dt * 1000;
       else if (running) {
         if (!last || last.to !== t) out.starts++;
-        if (out.spans.length < 2000) out.spans.push({ from: t, to: t + dt * 1000, value: vals[c.key] });
+        out.last = { from: t, to: t + dt * 1000, value: vals[c.key] };
+        if (out.spans.length < 2000) out.spans.push(out.last);
       }
       if (o?.by === 'limit' && out.limit !== o.reason) {
         if (events.length < 100) events.push({ t, output: c.key, reason: o.reason });
@@ -294,9 +399,10 @@ async function preview(project, doc, { set = {}, silent = null } = {}) {
   }
   for (const o of Object.values(outputs)) {
     delete o.limit;
+    delete o.last;
     o.spans = o.spans.map((s) => [s.from, s.to, s.value]);
   }
-  return { from, to: from + days * 86_400_000, days, stepSec: dt, outputs, traces, events, moreEvents: missed, faults };
+  return { from, to: from + days * 86_400_000, days, stepSec: 5, outputs, traces, events, moreEvents: missed, faults };
 }
 
 /* ---------- routes ---------- */
@@ -305,7 +411,7 @@ export function registerAutomation(route) {
   const get = (ctx) => col.projects.get(ctx.params.id) || (() => { throw new HttpError(404, 'not_found'); })();
   const checked = (project, input) => {
     try {
-      return validateAutomation(input, project.channels);
+      return validateAutomation(input, project.channels, of(project).doc);
     } catch (e) {
       if (e instanceof Refused) throw new HttpError(400, 'bad_automation', e.message);
       throw e;
@@ -322,7 +428,7 @@ export function registerAutomation(route) {
       }];
     });
     return {
-      doc: a.doc, base: docPrint(a.doc), enabled: !!a.enabled, offReason: a.enabled ? null : a.offReason, stop: a.stop, previewed: a.previewed === print(project, a.doc),
+      doc: a.doc, base: docPrint(a.doc), enabled: !!a.enabled, offReason: a.enabled ? null : a.offReason, stop: a.stop, unsaved: a.unsaved, broken: a.broken, previewed: a.previewed === print(project, a.doc),
       simulation: !!project.sim?.enabled, outputs: Object.fromEntries(outs), faults: a.enabled ? a.faults : {}, log: q.recent.all(project.id),
     };
   };
@@ -331,9 +437,11 @@ export function registerAutomation(route) {
 
   route('PUT', '/api/projects/:id/automation', { auth: 'session', limit: 128 * 1024 }, (ctx) => {
     const project = get(ctx), a = of(project);
+    if (a.broken) throw unreadable();
     if (ctx.body.base !== docPrint(a.doc)) throw new HttpError(409, 'automation_changed', 'The automation was changed in another window. Load it again, then make your change.');
     const doc = checked(project, ctx.body.doc);
-    const weaker = loosened(a.doc, doc);
+    if (a.stop && otherSafe(a.doc, doc, project.channels).length) throw new HttpError(409, 'stopped', 'Release the emergency stop before you change a safe value.');
+    const weaker = loosened(a.doc, doc, project.channels);
     if (weaker.length && ctx.session.sudoUntil < now()) throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
     const same_ = docPrint(doc) === docPrint(a.doc);
     if (same_) return view(project);
@@ -345,10 +453,10 @@ export function registerAutomation(route) {
       if (a.enabled === null && next.offReason) audit('owner', 'automation_off', `${project.name}: ${next.offReason}`, ctx.ip);
     });
     a.state.locks = {}; // numbered by place in the list, so they start over
-    if (!a.enabled) a.state.manual = {};
+    if (!a.enabled) endManual(a.state);
     for (const id of Object.keys(a.state.rules)) if (!doc.programs.some((p) => p.id === id)) delete a.state.rules[id];
     tick(project);
-    broadcast(project.id, 'automation', {});
+    broadcast(project.id, 'automation', { stop: of(project).stop });
     return view(project);
   });
 
@@ -387,7 +495,7 @@ export function registerAutomation(route) {
     if (a.previewed !== p) throw new HttpError(409, 'preview_first', 'Run a preview of exactly these settings first.');
     if (!a.enabled) change(a, { enabled: p, offReason: null }, () => audit('owner', 'automation_on', project.name, ctx.ip));
     tick(project);
-    broadcast(project.id, 'automation', {});
+    broadcast(project.id, 'automation', { stop: of(project).stop });
     return view(project);
   });
 
@@ -414,32 +522,46 @@ export function registerAutomation(route) {
       }
     }
     tick(project);
-    broadcast(project.id, 'automation', {});
+    broadcast(project.id, 'automation', { stop: of(project).stop });
     return view(project);
   });
 
-  route('POST', '/api/projects/:id/stop', { auth: 'session', emptyOk: true }, (ctx) => {
+  route('POST', '/api/projects/:id/stop', { auth: 'session', emptyOk: true, urgent: true }, (ctx) => {
     const project = get(ctx), a = of(project);
-    if (!a.stop) {
-      // Stop first and write it down second: a full disk must not keep the pumps running.
-      a.stop = true;
-      a.enabled = null;
-      a.offReason = 'The emergency stop was pressed.';
+    // Stop first and write it down second: a full disk must not keep the pumps running.
+    const news = !a.stop;
+    if (news) Object.assign(a, { stop: true, enabled: null, offReason: 'The emergency stop was pressed.', unsaved: !a.broken });
+    try {
+      tick(project); // also saves it, or tries again
+    } catch (e) {
+      warn('emergency stop', e);
+    }
+    if (news) {
+      broadcast(project.id, 'automation', { stop: true });
       try {
-        tick(project);
-      } finally {
-        change(a, {}, () => audit('owner', 'emergency_stop', project.name, ctx.ip));
-        broadcast(project.id, 'automation', {});
+        audit('owner', 'emergency_stop', project.name, ctx.ip);
+      } catch (e) {
+        warn('could not log the emergency stop', e);
       }
     }
     return view(project);
   });
 
+  /** Give up settings that cannot be read. The emergency stop stays on until the owner releases it. */
+  route('POST', '/api/projects/:id/automation/reset', { auth: 'sudo', emptyOk: true }, (ctx) => {
+    const project = get(ctx), a = of(project);
+    if (!a.broken) throw new HttpError(409, 'not_broken', 'The settings can be read, so there is nothing to start over.');
+    change(a, { broken: false, offReason: 'The saved settings could not be read.' }, () => audit('owner', 'automation_reset', project.name, ctx.ip));
+    broadcast(project.id, 'automation', { stop: a.stop });
+    return view(project);
+  });
+
   route('POST', '/api/projects/:id/stop/release', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const project = get(ctx), a = of(project);
+    if (a.broken) throw unreadable();
     if (a.stop) change(a, { stop: false }, () => audit('owner', 'emergency_stop_released', project.name, ctx.ip));
     tick(project);
-    broadcast(project.id, 'automation', {});
+    broadcast(project.id, 'automation', { stop: of(project).stop });
     return view(project);
   });
 }

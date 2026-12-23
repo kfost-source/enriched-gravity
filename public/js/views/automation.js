@@ -7,8 +7,8 @@ import { amount, countdown, describe, describeLimits, duration } from '../automa
 import { limitsDialog, manualDialog, ruleDialog, scheduleDialog } from '../automation/forms.js';
 import { drawPreview } from '../automation/preview.js';
 
-const sheets = ['plants', 'automation'].filter((n) => !document.querySelector(`link[href="/css/${n}.css"]`)).map((n) => new Promise((done) => {
-  document.head.append(h('link', { rel: 'stylesheet', href: `/css/${n}.css`, on: { load: done, error: done } }));
+const sheets = ['plants', 'automation'].filter((n) => ![...document.querySelectorAll('link')].some((l) => l.getAttribute('href') === `/css/${n}.css`)).map((n) => new Promise((done) => {
+  document.head.append(h('link', { rel: 'stylesheet', href: '/css/' + n + '.css', on: { load: done, error: done } }));
 }));
 
 const isDosing = (c) => /^(ph|ec|orp|ms\/cm|[µμu]s\/cm)$/i.test(c.unit.trim()) || /^(ph|ec|orp)(_|$)|_(ph|ec|orp)$/.test(c.key);
@@ -20,7 +20,7 @@ export async function automationTab(body, getProject, values, onStopChange) {
   const outputs = () => channels().filter((c) => c.kind === 'actuator');
   const host = body.appendChild(h('div', h('p.muted', 'Loading…')));
   const now = h('div'), list = h('div'), previewBox = h('div'), logBox = h('div');
-  let a, batches = [], gone = false, got = 0, shown = null, timers = [];
+  let a, batches = [], gone = false, got = 0, shown = null, timers = [], chips = [], whatIf = false;
   let set = {}, silent = '';
 
   const say = (e) => e.code !== 'cancelled' && toast(e.message, 'bad');
@@ -58,8 +58,12 @@ export async function automationTab(body, getProject, values, onStopChange) {
 
   /* ---------- now ---------- */
   function status() {
+    if (a.broken) {
+      return h('section.card.estop-card', h('div.row.between.wrap', h('div.grow', h('h2', 'The saved automation settings cannot be read'), h('p.muted', 'The hub no longer knows your limits, so it has stopped this project. You can switch outputs off, but nothing can be started. The damaged settings are kept. A backup of the hub may still have good ones. Or start over with empty settings: you then set your limits again, and release the emergency stop when you are ready.')),
+        h('button.btn', { type: 'button', on: { click: async () => { if (await confirmDialog('Start over?', 'The damaged limits, schedules and rules are deleted for good. The emergency stop stays on until you release it.', 'Start over')) await run('automation/reset', {}, 'Settings are empty now. Set your limits before you release the stop.'); } } }, 'Start over')));
+    }
     if (a.stop) {
-      return h('section.card.estop-card', h('div.row.between.wrap', h('div.grow', h('h2', 'Emergency stop is on'), h('p.muted', 'Every output was told to go to its safe value, and nothing can be started. Check your system before you release it. Automation stays off afterwards.')),
+      return h('section.card.estop-card', h('div.row.between.wrap', h('div.grow', h('h2', 'Emergency stop is on'), h('p.muted', 'Every output was told to go to its safe value, and nothing can be started. Check your system before you release it. Automation stays off afterwards.'), a.unsaved ? h('p.small.warn-text', 'The stop could not be saved, so a restart of the hub would forget it. Is the disk full? The hub keeps trying.') : null),
         h('button.btn', { type: 'button', on: { click: async () => { await run('stop/release', {}, 'Released. Nothing was started.'); onStopChange?.(); } } }, 'Release')));
     }
     const programs = a.doc.programs.filter((p) => p.on);
@@ -84,7 +88,15 @@ export async function automationTab(body, getProject, values, onStopChange) {
       timers.push(tick);
     } else why.textContent = o.by === 'stop' ? 'Emergency stop' : o.by === 'limit' ? `Held back: ${o.reason}` : o.by === 'program' ? o.reason ? `Running a little longer, so that it does not switch too often` : `Set by “${o.name}”` : o.automatic ? o.reason ? `Waiting: ${o.reason}` : 'Waiting for its next turn' : o.refused ? `May not run: ${o.refused}` : 'Not automatic';
     const lines = describeLimits(L, c, channel);
-    return h('li.auto-out', h('div.grow', h('div.row.wrap', h('b', c.label), h('span.chip', { class: v !== undefined && v !== o.safe ? 'ok' : '' }, v === undefined ? 'No reading' : amount(c, v))), h('div.small', why),
+    const chip = h('span.chip');
+    const show = () => {
+      const x = values[c.key];
+      chip.classList.toggle('ok', x !== undefined && x !== o.safe);
+      chip.textContent = x === undefined ? 'No reading' : amount(c, x);
+    };
+    show();
+    chips.push(show);
+    return h('li.auto-out', h('div.grow', h('div.row.wrap', h('b', c.label), chip), h('div.small', why),
       h('div.small.faint', lines.length ? lines.join(' · ') : 'No limits', L ? ` · Ran ${duration(o.todayMs / 1000)} today` : '')),
     h('div.row.wrap', o.manualLeftMs !== null ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: back to automatic`, on: { click: () => run('automation/manual', { channel: c.key }, 'Automatic again') } }, 'Back to automatic')
       : o.automatic ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: set by hand`, on: { click: () => manualDialog({ output: c, current: v, save: async (value, minutes) => take(await api.post(`${base}/automation/manual`, { channel: c.key, value, minutes })) }) } }, 'By hand') : null,
@@ -125,7 +137,7 @@ export async function automationTab(body, getProject, values, onStopChange) {
     } } }, icon('play', 15), 'Run a preview');
     clear(previewBox).append(h('section.card.mt-lg', h('h2', 'Preview'),
       h('p.muted', 'Plays a day of these settings against the simulator, or a week if a schedule skips days. It is a rehearsal with simple made-up physics, not a forecast for your room.'),
-      watched.length ? h('details', h('summary', 'What if…'), h('div.form-grid.mt',
+      watched.length ? h('details', { open: whatIf, on: { toggle: (e) => (whatIf = e.currentTarget.open) } }, h('summary', 'What if…'), h('div.form-grid.mt',
         watched.filter((c) => c.type !== 'boolean').map((c) => field(`${c.label} starts at${c.unit ? ` (${c.unit})` : ''}`, h('input.input', { type: 'number', step: 'any', min: c.min, max: c.max, value: set[c.key] ?? '', placeholder: 'As it is now', on: { input: (e) => (set[c.key] = e.target.value) } }))),
         field('A sensor stops working half way', select([['', 'None'], ...watched.map((c) => [c.key, c.label])], silent, (v) => (silent = v))))) : null,
       h('div.mt', button), result));
@@ -141,6 +153,7 @@ export async function automationTab(body, getProject, values, onStopChange) {
     if (!host.contains(now)) clear(host).append(now, list, previewBox, logBox);
     const at = document.activeElement, label = host.contains(at) && !previewBox.contains(at) ? at.getAttribute('aria-label') || at.textContent : null;
     timers = [];
+    chips = [];
     clear(now).append(status(), outputs().length ? h('section.card.mt-lg', h('h2', 'Outputs'), h('ul.plain.mt', outputs().map(outputRow))) : h('div.card.mt-lg', h('p.muted', 'This project has no outputs yet.')));
     const add = (dialog, extra) => dialog({ outputs: outputs(), limits: a.doc.limits, batches, save: putProgram, ...extra });
     clear(list).append(h('section.card.mt-lg', h('div.row.between.wrap', h('h2', 'Schedules and rules'),
@@ -159,10 +172,15 @@ export async function automationTab(body, getProject, values, onStopChange) {
   const beat = setInterval(() => timers.forEach((t) => t()), 1000);
   // Running times move without an event.
   const poll = setInterval(() => document.visibilityState === 'visible' && !document.querySelector('.modal') && refresh().catch(() => {}), 15_000);
-  let soon = 0;
+  let soon = 0, asked = -Infinity;
   const later = () => {
-    clearTimeout(soon);
-    soon = setTimeout(() => refresh().catch(() => {}), 150);
+    // At most once a second, however many events arrive, and not under an open dialog.
+    soon ||= setTimeout(() => {
+      soon = 0;
+      if (document.querySelector('.modal')) return later();
+      asked = performance.now();
+      refresh().catch(() => {});
+    }, Math.max(150, 1000 - (performance.now() - asked)));
   };
   try {
     [, batches] = await Promise.all([Promise.all(sheets), api.get(`${base}/batches`).then((r) => r.batches, () => [])]);
@@ -172,6 +190,7 @@ export async function automationTab(body, getProject, values, onStopChange) {
   }
   return {
     refresh: later,
+    onValues: () => chips.forEach((f) => f()),
     destroy() {
       gone = true;
       clearInterval(beat);

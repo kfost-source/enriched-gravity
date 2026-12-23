@@ -167,16 +167,24 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
 |---|---|
 | `GET automation`, `POST automation/preview`, `POST automation/off`, `POST automation/manual`, `POST stop` | signed-in owner |
 | `PUT automation` | signed-in owner; an authenticator code if a limit gets weaker |
-| `POST automation/on`, `POST stop/release` | signed-in owner and an authenticator code |
+| `POST automation/on`, `POST automation/reset`, `POST stop/release` | signed-in owner and an authenticator code |
 
 - **Off by default.** It can only be switched on after a preview of exactly these settings, and in Simulation only. It switches
   itself off when the settings, a channel it uses or the data source change.
 - **Every command passes the same check**, from the owner, an AI connection or a schedule: when it is given, and again just
   before it is delivered to a controller. Limits and the emergency stop therefore hold for all of them. Setting an output to its safe value is
-  always allowed and skips the limit on the number of commands.
-- **AI connections** have no tool to read or change automation, to switch it on or off, or to release the emergency stop. A redesign
-  by an AI that changes a channel in use switches automation off. A sensor that a limit needs and that was removed blocks the output.
-- **The emergency stop** needs no code to press, survives a restart, and starts nothing when released.
+  always allowed and skips the limit on the number of commands. For the signed-in owner, that and the emergency stop also skip
+  the limit on requests per address.
+- **AI connections** have no tool to read or change automation, to switch it on or off, or to release the emergency stop. Nor can a
+  redesign get around them: an AI cannot add, remove or change outputs while the emergency stop is on or the project uses live
+  hardware, nor outputs that have limits, nor the sensors their conditions depend on. The owner cannot either while the stop is on, while the output
+  runs, or if the limits would no longer fit. Any other redesign of a channel in use switches automation off.
+- **The emergency stop** needs no code to press, survives a restart, and starts nothing when released. If it cannot be
+  saved, for example on a full disk, it holds all the same, the page says so, and the hub keeps trying to save it.
+- **Commands to switch off** are repeated until the hardware reports the value, or confirms it if it reports none. If no controller is known to have an
+  output, all of the project's controllers are told.
+- **Settings that cannot be read** stop the project: only safe values are accepted, and controllers keep the last limits they have. The damaged
+  settings are not overwritten until the owner starts over, with an authenticator code.
 - **An old or impossible reading** never keeps anything running. This cannot detect a sensor that is wrong but believable.
 - Settings are checked field by field, and unknown fields are refused. Sizes are limited: 128 KB, 40 outputs, 50 schedules and rules.
   One preview runs at a time, in short steps, so that it does not hold up the hub.
@@ -201,7 +209,7 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   the press, and one that arrives later is refused, so a slow network cannot act on it late.
   Switching an output off is accepted however late it is, and nothing pressed earlier can undo it.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
-  and no commands are sent. Switching cancels waiting commands and clears the current values, and
+  and nothing is switched on. The only commands sent switch off outputs that still run. Switching cancels waiting commands and clears the current values, and
   history shows only samples from the source in use.
 - The reference client drops stale commands and never acknowledges a failed one. It calls
   `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.
