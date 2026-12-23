@@ -60,6 +60,52 @@ jobs:
         if: runner.os == 'Linux'
         run: grep -E '^(#|ℹ) skipped 0$' "$RUNNER_TEMP/results.txt"
 
+  speed:
+    name: Size, start-up and memory (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - name: Compare with the limits
+        run: npm run check:speed
+
+  # Installs the app as a service, for real. Only ever on these throwaway machines, which GitHub
+  # deletes afterwards: the script must refuse to run anywhere else, or without the option given here.
+  installation:
+    name: Real installation (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - name: Say so when there is nothing to test yet
+        if: hashFiles('test/real/service.js') == ''
+        shell: bash
+        run: echo "::notice::Skipped, because test/real/service.js does not exist in this version."
+      - name: Install, use and remove it (Linux)
+        if: runner.os == 'Linux' && hashFiles('test/real/service.js') != ''
+        run: sudo --preserve-env=GITHUB_ACTIONS "$(command -v node)" test/real/service.js --yes-change-this-computer
+      - name: Install, use and remove it (Windows)
+        if: runner.os == 'Windows' && hashFiles('test/real/service.js') != ''
+        run: node test/real/service.js --yes-change-this-computer
+
   private-data:
     name: No private data or secrets
     runs-on: ubuntu-latest

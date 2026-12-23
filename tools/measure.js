@@ -5,7 +5,6 @@
 //   npm run measure                       this version
 //   npm run measure -- --root <folder>    another copy of the hub, measured the same way
 //   npm run measure -- --runs 9 --json    more repeats, machine-readable output
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,14 +23,6 @@ const stats = (list) => {
   const a = [...list].sort((x, y) => x - y);
   return { median: Math.round(a[a.length >> 1]), worst: Math.round(a.at(-1)) };
 };
-
-function residentMB(pid) {
-  if (process.platform === 'win32') {
-    const bytes = execFileSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Process -Id ${pid}).WorkingSet64`], { encoding: 'utf8' });
-    return Number(bytes) / 1048576;
-  }
-  return Number(execFileSync('ps', ['-o', 'rss=', '-p', String(pid)], { encoding: 'utf8' })) / 1024;
-}
 
 // Runs before the page's own code. `__watch(name, test)` notes when `test` first became true and
 // the browser had painted it; `__arm(test)` does the same from the next click onwards.
@@ -128,13 +119,13 @@ try {
   out.startMs = stats(starts);
   say(`start-up ${out.startMs.median} ms; waiting ${opt.idle} s for idle memory`);
   await wait(Number(opt.idle) * 1000);
-  out.idleMB = Math.round(residentMB(local.hub.proc.pid) * 10) / 10;
+  out.idleMB = Math.round(local.hub.residentMB() * 10) / 10;
 
   fx = await Firefox.launch();
   out.browser = fx.version;
   say('same computer');
   out.sameComputer = await screens(fx, local.hub, local.project.id);
-  out.afterUseMB = Math.round(residentMB(local.hub.proc.pid) * 10) / 10;
+  out.afterUseMB = Math.round(local.hub.residentMB() * 10) / 10;
   say(`slower connection (+${SLOW} ms per reply)`);
   const slow = await prepared(SLOW);
   await slow.hub.start();

@@ -75,7 +75,7 @@ try {
   await hub.start();
   await hub.claim();
   const projects = [];
-  for (let i = 1; i <= COUNT; i++) projects.push(await hub.project(`Demo rack ${i}`, 3, 'Made-up project used for measuring.'));
+  for (let i = 1; i <= COUNT; i++) projects.push(await hub.project(`Station ${i}`, { description: 'Used for measuring.' }));
   await hub.stop();
   console.error('writing made-up history');
   const hours = yearOfHours(hub, projects);
