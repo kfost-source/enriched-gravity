@@ -280,7 +280,7 @@ public/      index.html, css/, js/ (dom, api, app, catalog, twin3d, twin2d, widg
 hardware/    eg_node.py (reference node client), README.md (protocol)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)
 test/        smoke.test.js (end-to-end security and behaviour checks)
-             agents.test.js (Claude and ChatGPT sign-in, limits and labels)
+             ai-connections.test.js (Claude and ChatGPT sign-in, limits, labels)
 ```
 
 ## Honest limits
