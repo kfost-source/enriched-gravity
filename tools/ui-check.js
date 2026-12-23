@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { Hub } from './lib/hub.js';
+import { Hub, running as started } from './lib/hub.js';
 import { Firefox, asked, lastUsed } from './lib/firefox.js';
 import { accessChecks } from './lib/access-check.js';
 import { offlineChecks } from './lib/offline-check.js';
@@ -25,6 +25,8 @@ import { twinChecks } from './lib/twin-check.js';
 
 const { values: opt } = parseArgs({ options: { shots: { type: 'string' }, failed: { type: 'string' }, axe: { type: 'string' }, minutes: { type: 'string', default: '10' } } });
 if (opt.shots) fs.mkdirSync(opt.shots, { recursive: true });
+const minutes = Number(opt.minutes);
+if (!(minutes > 0)) throw new Error('--minutes needs a number above 0.');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
 const says = (e) => String(e?.message ?? e);
@@ -56,12 +58,14 @@ async function check(name, fn) {
 
 // A step between two checks can hang as well. Then this says where, instead of leaving no result at all.
 const whole = setTimeout(async () => {
-  console.log(`FAIL  not done after ${opt.minutes} minutes\n      ${running.size ? `Still running: ${[...running].join('; ')}` : 'No check was running.'}\n      The last one that ended: ${finished}`);
+  failed++;
+  console.log(`FAIL  not done after ${minutes} minutes\n      ${running.size ? `Still running: ${[...running].join('; ')}` : 'No check was running.'}\n      The last one that ended: ${finished}`);
   await picture('not done');
-  fx?.proc.kill();
-  hub.proc?.kill();
+  // Every check has hubs of its own. What does not end by itself is ended, so that nothing goes on after this.
+  await Promise.race([Promise.allSettled([...started].map((x) => (x instanceof Hub ? x.destroy() : x.close()))), wait(10_000)]);
+  for (const x of started) x.proc?.kill('SIGKILL');
   process.exit(1);
-}, Number(opt.minutes) * 60_000);
+}, minutes * 60_000);
 
 /** An owner and projects for a started hub, and every screen with them: its name, its address and what it shows when it is ready. */
 async function furnish(hub) {
