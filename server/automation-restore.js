@@ -168,9 +168,10 @@ function keepTimes(was, now, project, tried) {
       const larger = (a, b) => Math.max(isTime(a) ? a : 0, b + missing);
       if (isTime(x.run)) o.run = larger(o.run, x.run);
       if (isTime(x.daily) && isDay(x.date)) {
-        const before = dayOf(o), day = dayOf(x);
-        if (day > before) Object.assign(o, { date: day, daily: x.daily + missing, back: undefined });
-        else if (day === before) o.daily = larger(o.daily, x.daily);
+        const before = isDay(o.date) ? o.date : '';
+        // It went on from here, so a later date there is the newer truth, also if the day it once came from is given up.
+        if (x.date > before || dayOf(x) > dayOf(o)) Object.assign(o, { date: x.date, daily: x.daily + missing, back: isDay(x.back) ? x.back : undefined, since: isTime(x.since) ? x.since : undefined });
+        else if (dayOf(x) === dayOf(o)) o.daily = larger(o.daily, x.daily);
       }
       // The break since then, or the hub would take the run for over and done.
       if (isTime(x.off)) o.off = Math.min(isTime(o.off) ? o.off : Infinity, x.off);

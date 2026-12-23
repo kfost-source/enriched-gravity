@@ -220,6 +220,24 @@ test('a date that goes back and is set right again frees no daily time, and the 
   }
 });
 
+test('after a date that was far ahead, a hub that runs only now and then frees the daily time again', () => {
+  const rig = new Rig({ limits: { pump: { maxDailySec: 60 } } });
+  rig.at(0, { set: { pump: 0 }, clock: '2028-01-01T12:00:00Z' });
+  rig.at(1, { send: { pump: 1 }, clock: '2028-01-01T12:00:01Z' });
+  rig.at(70, { clock: '2028-01-01T12:01:10Z' });
+  let sec = 80, freed = null;
+  // 8 hours on every second or third day. The stopwatch stands still while the hub is off.
+  for (const [n, day] of ['09', '11', '13', '16', '18'].entries()) {
+    for (let minute = 0; minute <= 480; minute++) {
+      rig.at((sec += 60), { clock: new Date(Date.parse(`2026-03-${day}T08:00:00Z`) + minute * 60_000).toISOString() });
+      if (freed === null && !rig.refused('pump')) freed = n;
+    }
+    sec -= 60;
+    rig.at(sec);
+  }
+  assert.ok(freed !== null && freed <= 3, `free on working day ${freed}`);
+});
+
 test('a date that was wrong for a while does not use up the daily time for ever', () => {
   for (const wrong of ['2090-01-01T12:00:00Z', '2026-03-14T12:00:00Z']) {
     const rig = new Rig({ limits: { pump: { maxDailySec: 60 } } });
