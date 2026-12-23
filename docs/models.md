@@ -7,6 +7,7 @@ machine can also have a detailed model that ships with the app. The first is the
 | File | What it holds |
 |---|---|
 | `public/models/ndm-v3.bin` | The shape, materials and shading of every part. Plain data, no program code. |
+| `public/models/ndm-v3-light.bin` | The same parts in the same places with about half the triangles, for devices that draw slowly. |
 | `public/js/models.js` | The list of models, and the code that unpacks one. |
 | `server/machines/ndm3-parts.js` | Where each part is, in metres. |
 | `server/machines/ndm3.js` | The project: the parts, the machine's signals, the pipes and the build guide. |
@@ -34,6 +35,17 @@ The machine has not been built yet, so the model shows the design. The numbers o
 The model has about a million triangles. The file is 14.5 MB, and is sent compressed, as 4.7 MB. The hub reads
 and compresses it when somebody first opens the 3D view of a project that uses it, so it slows down neither the
 start of the hub nor the first screen. It is also not part of the copy that opens without the hub.
+
+## Devices that draw slowly
+
+- The light version (520,000 triangles, 8.1 MB, sent as 2.7 MB) is fetched first. The page measures how long
+  the device takes to draw it. If that is more than 34 ms, the fine one is never fetched.
+- Otherwise the fine one takes its place. If the fine one takes more than 34 ms, the light one is shown while the
+  view turns, and the fine one again as soon as it is still. This ends only when the fine one takes less than
+  20 ms, so the picture does not flip back and forth. What counts is the measured time, never the kind of device.
+- While the view is still, a finished picture is kept. Only the moving drops and the touchscreen are drawn over it.
+  When nothing moves, nothing is drawn.
+- A new model needs both versions, listed in `public/js/models.js`, with the same parts and boxes.
 
 ## The file format, EGM3
 

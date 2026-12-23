@@ -122,12 +122,15 @@ const SPA_PATHS = new Set(['/', '/oauth/authorize']);
 /** Only the compressed form is kept, and it is always sent that way: every browser understands it. */
 async function serveModel(req, res, m) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return plain(res, 405, 'Method not allowed');
-  m.body ??= fs.promises.readFile(m.file).then((file) => promisify(zlib.gzip)(file)); // once, away from the main thread
+  // Whoever opens one version may want the other next, so both are made ready, away from the main thread.
+  for (const any of new Set([m, ...models.values()])) {
+    any.body ??= fs.promises.readFile(any.file).then((file) => promisify(zlib.gzip)(file));
+    any.body.catch(() => (any.body = null)); // the next request tries again
+  }
   let body;
   try {
     body = await m.body;
   } catch (e) {
-    m.body = null; // the next request tries again
     log.error('model_unreadable', 'A 3D model could not be read.', { error: e });
     return plain(res, 500, 'The 3D model could not be read');
   }
