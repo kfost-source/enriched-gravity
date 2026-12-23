@@ -98,11 +98,15 @@ interlock that depends on it blocks.
   emergency stop. A **command** has to be exactly the safe value.
 - The break and `minOffSec` begin when the output has really stopped.
 - Commands from people and agents count from the moment they are given, so pulses shorter than a second add up as well.
-- `maxOnSec`, `restSec`, `minOnSec`, `minOffSec` and the age of readings use a clock that nobody can set.
+- `maxOnSec`, `restSec`, `minOnSec`, `minOffSec` and the age of readings use a clock that nobody can set. If the hub's computer
+  sleeps, that time counts too, as if the output went on doing what it did; of a night asleep, only the part since midnight counts for the new day.
   Only `maxDailySec` and schedules use the date and time. A day is over once the date is later than any seen
   before, so setting the clock back does not free anything. If the clock was more than two days ahead for a while, the time used
   still counts, and the next midnight ends the day as usual.
 - Counters survive a restart. The time in between does not count, neither as running nor as a break.
+  They are saved when an output starts or stops, every 10 seconds, and when the hub is stopped. After a crash or a power cut,
+  10 seconds are added for an output that was running, the most that can be missing. The time while the hub is off is not known,
+  so a controller that keeps the limits by itself is what holds them then.
 
 An **interlock** is one of:
 
@@ -169,6 +173,11 @@ automation as a whole is off by then, the output goes to its safe value: nothing
 Switching automation off ends all manual overrides at once.
 A command from an AI connection does the same, always for 30 minutes.
 
+When the owner switches an output of live hardware off, an AI connection cannot switch it on again before its controller has confirmed that. The same
+goes for an emergency stop that was released. The hub remembers it over a restart, and only a newer press of the owner takes it back. If no controller has ever said
+anything about the output, that ends after each of them was told sixty times. A controller that is out of order for good can hold it up: delete
+it from the project, or set the output yourself.
+
 For an output without a switched-on program there is no timer: it keeps the value it was given, within its limits.
 
 ## Emergency stop
@@ -177,11 +186,13 @@ Any signed-in browser can press it, without a code. It works with or without aut
 
 - sends every output its safe value, again and again until the hardware reports it. In Simulation, real controllers are told to put
   what they report as running back to the safe value it had in Live hardware, or to 0 if the project was never Live;
-- ends all manual overrides and refuses every command that would make something run;
+- ends all manual overrides and refuses every command that would make something run, also one that was given before the stop and arrives
+  after it was released;
 - switches automation off.
 
 It outlasts a restart. If it cannot be saved, it holds anyway, and the hub keeps trying. Only the owner can release it, with an authenticator code. Releasing it starts nothing:
-automation has to be switched on again.
+automation has to be switched on again. Every output that has not shown since the stop that it is off is then told again to go to its safe value, for as long as
+it takes, until its controller confirms it or the owner sets it to something else.
 
 This is a stop by software. It does not replace a switch that cuts the power.
 
@@ -226,7 +237,7 @@ When a project goes from Live hardware to Simulation, outputs that still run are
 reports or confirms it, also after a restart of the hub. This is the safe value that held at the switch: nothing that is designed or set in
 Simulation reaches the hardware. For the same reason controllers keep the set of limits from Live hardware meanwhile, and one that was never
 Live gets a set in which the safe value of every output is 0, so that only the emergency stop counts. An output "runs" as long as its controller has not said
-otherwise. The hub forgets about it if that controller is deleted from the project, or was told to switch it off sixty times and has never confirmed
+otherwise. The hub forgets about it if that controller is deleted from the project, or was told to switch it off sixty times and has never reported or confirmed
 anything about it. Back in Live hardware, what still runs is switched off by the design that holds then. This switch is refused during an
 emergency stop.
 
@@ -235,7 +246,9 @@ Simulation and Live hardware have their own running times. Going back and forth 
 ## Settings that cannot be read
 
 If the saved document or its counters are damaged, the project counts as stopped: only safe values are accepted, and because the saved ones are
-lost, these are off or the value closest to 0. The controller gets no new set and keeps the last good one, with its safe values. The damaged settings stay
+lost, these are off or the value closest to 0. The controller gets no new set and keeps the last good one, with its safe values: every "off" is marked
+`"safe": true` then, which means "your own safe value". So a circulation pump with the safe value 1 keeps running. A controller program from before this
+mark takes it as 0. Starting over with empty settings also forgets the safe values, so a pump whose safe value was only set in the hub goes off then. The damaged settings stay
 untouched until the owner starts over with empty ones, with an authenticator code. The emergency stop then stays on until the owner releases it.
 
 ## After restoring a backup
@@ -293,8 +306,9 @@ The hub sends one complete set:
 - `revision` only goes up, whenever anything else in the set changes. It is the time of the change in milliseconds, or one more than
   the last one if that is higher, so that it also goes up after an older backup was restored. Removing all limits is a new
   set in which every output has only `safe`, with a higher revision.
-- The controller keeps the set together with the hub's signature. It refuses a set that is older, altered, for
-  another project, in an unknown version, or has unknown fields, and goes on with the one it has.
+- The controller keeps the set together with the hub's signature. It refuses a set that is older, altered, or for
+  another project, and goes on with the one it has. If a set is genuine but has an unknown version or unknown fields, nothing may be switched on until
+  the hub sends one that the controller understands. What runs stays under the limits it has.
 - `stop` is the emergency stop. The controller remembers it across its own restart. Only a newer signed set releases it.
   The set that begins the stop says which values are safe. Until the stop is released, a later set cannot change them.
 - When `safe` changes, an output that is not at the new value counts as running from then on, so a limit can move it there soon after.

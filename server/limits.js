@@ -147,10 +147,10 @@ function ruled(p, byKey, state, usable, readings, targets) {
  * One moment. Changes `state` and returns, for every output it has an opinion about,
  * { value, by, reason, name }: `by` is stop, limit, manual, program or idle.
  * @param input { elapsed: ms since the last call, at: wallClock(zone)(now), readings: {key: {v, age}},
- *   stop, programsOn, targets: {batch: {measure: [low, high]}},
+ *   stop, programsOn, targets: {batch: {measure: [low, high]}}, today: ms since midnight, the most that can count for the new day,
  *   wishes: {output: {value, name}} of dosing: each counts like one more program for its output }
  */
-export function step(doc, channels, state, { elapsed, at, readings, stop = false, programsOn = false, targets = {}, wishes = {} }) {
+export function step(doc, channels, state, { elapsed, at, readings, stop = false, programsOn = false, targets = {}, today = Infinity, wishes = {} }) {
   const byKey = new Map(channels.map((c) => [c.key, c]));
   const dt = Math.max(0, elapsed);
   const usable = sensorState(doc, byKey, state, readings, dt);
@@ -167,13 +167,14 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     o.sentAge += dt;
     const sentOn = o.sent !== null && o.sent !== safe, saidOn = !!r && !same(c, r.v, safe);
     const running = saidOn || (sentOn && (!fresh || r.age >= o.sentAge || o.sentAge < TRUST_SENT_MS));
-    if (at.date > o.date) Object.assign(o, { date: at.date, daily: 0 });
+    const newDay = at.date > o.date;
+    if (newDay) Object.assign(o, { date: at.date, daily: 0 });
     else if (Date.parse(o.date) - Date.parse(at.date) > 2 * DAY_SEC * 1000) o.date = at.date; // the date was wrong for a while. The next midnight must count again
     // The time since the last look belongs to what the output was doing then.
     if (o.running) {
       o.on += dt; // this run
       o.run += dt; // since the last full break, so that a short pause cannot get around the longest run
-      o.daily += dt;
+      o.daily += newDay ? Math.min(dt, today) : dt;
     } else if (o.off !== null) o.off += dt; // null: it has not run yet, so there is nothing to wait for
     if (o.off >= restMs(L)) o.run = 0;
     if (running !== o.running) Object.assign(o, running ? { on: 0, off: 0 } : { off: 0 });
@@ -253,3 +254,11 @@ export function takeOver(state, key) {
 }
 /** Put it back to its safe value, unless somebody sets it first. */
 export const endLater = (state, key) => (outOf(state, key).ending = true);
+/** The owner switched it off, also by a stop. Said until it is confirmed, and only the owner can take it back before that. */
+export const oweOff = (state, key) => Object.assign(outOf(state, key), { ending: true, once: true, owed: true });
+/** The same without a press: real hardware that still runs from before. It goes on until the reports say so. */
+export const oweRest = (state, key) => Object.assign(outOf(state, key), { ending: true, owed: true });
+/** Back in Live hardware: what the owner switched off there, and nobody confirmed, is still to be done. */
+export function resumeOwed(state) {
+  for (const [key, o] of Object.entries(state.outs)) if (o.owed) oweOff(state, key);
+}

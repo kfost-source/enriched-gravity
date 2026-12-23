@@ -72,14 +72,15 @@ Hourly summaries store the source themselves. `server/telemetry.js` handles read
 A command from the owner or an agent goes through one function, `queueCommand`. It checks the channel,
 its minimum and maximum, that the sender knows whether the project is live, and how many were sent. A
 command names the source it is meant for, and one for live hardware is refused without it. The page also
-sends when the button was pressed, in the hub's time; a press older than 30 seconds, or older than a newer
+sends when the button was pressed, in the hub's time (`hubClock()` in `server/clock.js`, which counts a sleep of the computer); a press older than 30 seconds, or older than a newer
 one, is refused. "Off" is always accepted. An
-agent cannot replace a command of the owner that is still on its way. It does **not** check whether AI
+agent cannot replace a command of the owner that is still on its way, nor switch on what the owner or an emergency stop switched off until that is
+confirmed (`owed`, saved with the state of the automation). It does **not** check whether AI
 control is on: whoever calls it for an agent has to do that first, as `send_command` in `server/mcp.js` does.
 
 The controller collects the command with its next signed message and confirms it. A command that is not
-collected in time expires. **Switching off is different:** an "off" (the channel's lowest value) is not
-counted, and is sent again until the controller confirms it, for up to 5 minutes after it was first sent. On delivery the limits and AI control are
+collected in time expires. **Switching off is different:** an "off" (the channel's safe value) is not
+counted, and is sent again until the controller confirms it. After 5 minutes the command itself ends, which the page shows, and a new one takes its place at once. On delivery the limits and AI control are
 checked once more. The controller client checks the signature and the age, and has run limits of its own; your
 `apply_command()` should check the range again.
 

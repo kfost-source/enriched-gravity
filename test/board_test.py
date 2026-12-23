@@ -285,6 +285,13 @@ class Loop(unittest.TestCase):
         self.assertLessEqual(off_at, 123_000)
         self.assertTrue(rig.controller.is_safe)
 
+    def test_when_the_hub_does_not_know_what_is_safe_the_own_safe_value_counts(self):
+        rig = BoardRig(FAN)
+        rig.sync = lambda values, acks=(), limits=None, refused=None: {"serverTime": rig.now, "commands": [{"id": "x", "channel": "fan_on", "value": 0, "safe": True, "issued": rig.now}]}
+        rig.cycle()
+        self.assertTrue(rig.io.levels[18])
+        self.assertEqual(rig.controller.acks, ["x"])
+
     def test_a_repeated_command_cannot_undo_a_safe_state(self):
         rig = BoardRig(RELAY, FAN, PH)
         issued = [rig.now]

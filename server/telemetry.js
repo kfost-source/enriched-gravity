@@ -7,12 +7,9 @@ import { log } from './log.js';
 import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
+import { hubClock, STARTED, uptime } from './clock.js';
 
 const now = S.now;
-const STARTED = now();
-/** Like now(), but nobody can set it. Browsers get it as `clock`, to say when a button was pressed. */
-export const hubClock = () => Math.round(STARTED + performance.now() - BOOT);
-const BOOT = performance.now();
 /** What a project's readings come from and its commands go to. Commands name it too. */
 export const sourceName = (project) => (project.sim?.enabled ? 'simulation' : 'live hardware');
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -189,8 +186,10 @@ function tryWrite(fn) {
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 /** automation.js checks every command here, and once more just before it is delivered. */
-let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, safeOf: (_project, c) => restValue(c), stopped: () => false, forPeople: () => false, simulated: () => {} };
+let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, offConfirmed: () => {}, owed: () => false, unreadable: () => false, safeOf: (_project, c) => restValue(c), stopped: () => false, forPeople: () => false, simulated: () => {} };
 export const setOutputGuard = (g) => (guard = g);
+/** The settings cannot be read, so only the controllers know what is safe for real hardware. */
+export const safeUnknown = (project) => !project.sim?.enabled && guard.unreadable(project);
 /** What "off" means for each output: { channel: value }. */
 export const safeValues = (project) => Object.fromEntries(project.channels.filter((c) => c.kind === 'actuator').map((c) => [c.key, guard.safeOf(project, c)]));
 
@@ -223,6 +222,11 @@ function pressTime(pressed, lastOff, lastPress) {
 const lastOffs = new Map(); // projectId -> { channel: when its safe value was last commanded }
 const lastPresses = new Map(); // projectId -> { channel: when the owner made the newest press that was accepted }
 const timesOf = (map, pid) => map.get(pid) || map.set(pid, Object.create(null)).get(pid);
+/** After an emergency stop, or its end: a press from before it changes nothing any more. */
+export function noPressBefore(project) {
+  const offs = timesOf(lastOffs, project.id);
+  for (const c of project.channels) if (c.kind === 'actuator') offs[c.key] = hubClock();
+}
 const waiting = (x) => x.status === 'pending' || x.status === 'sent';
 
 export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source } = {}) {
@@ -248,7 +252,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   const ofOwner = project.sim?.enabled ? null : commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.forOwner);
   if (byAgent && !isOff) {
     if (guard.forPeople(project, c.key)) throw new HttpError(403, 'dosing_pump', `${c.label} is a dosing pump. Only the dosing plan and the owner can run it.`);
-    if (ofOwner) {
+    if (ofOwner || guard.owed(project, c.key)) {
       throw new HttpError(409, 'owner_command_waiting', 'The owner has just set this output, and the controller has not confirmed it yet. Look at the new value before you change it.');
     }
   }
@@ -258,7 +262,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending', off: isOff, forOwner: actor === 'owner', nodes: new Set(), to: new Set(), confirmed: new Set() };
   const note = () => audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
   if (actor !== 'automation' && !isOff) note(); // automation keeps its own log
-  guard.sent(project, c, value, actor);
+  guard.sent(project, c, value, actor, actor === 'owner' || !!ofOwner);
   // An "off" that waits is sent with every sync already. Automation only has to begin one.
   const same = actor === 'automation' && isOff && !project.sim?.enabled && commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.off);
   if (isOff && !same) offs[c.key] = created;
@@ -319,7 +323,7 @@ export function switchSource(project) {
 }
 
 function sweepCommands() {
-  // The hub's clock can stand still while the computer sleeps, so the ordinary one has a say, too.
+  // The ordinary clock has a say, too, in case a sleep of the computer went unnoticed.
   const t = hubClock();
   for (const [pid, q] of commands) {
     if (!col.projects.get(pid)) {
@@ -327,10 +331,22 @@ function sweepCommands() {
       continue;
     }
     const late = (x) => (x.off ? t - (x.sentAt ?? t) > CONFIRM_TTL : t - x.created > COMMAND_TTL || now() - x.wall > COMMAND_TTL);
+    const again = [];
     for (const c of q) {
-      if (waiting(c) && late(c)) expire(pid, c);
+      if (!waiting(c) || !late(c)) continue;
+      expire(pid, c);
+      if (c.off && guard.owed(col.projects.get(pid), c.channel)) again.push(c);
     }
     commands.set(pid, q.filter(waiting));
+    // What the owner switched off goes on without a gap: a controller may ask at this very moment.
+    for (const c of again) {
+      try {
+        const project = col.projects.get(pid);
+        queueCommand(project, c.channel, guard.safeOf(project, project.channels.find((x) => x.key === c.channel)), 'automation');
+      } catch {
+        /* the automation tries again within a second */
+      }
+    }
   }
 }
 
@@ -471,8 +487,14 @@ function authenticateNode(ctx) {
   return { node, key, nonce };
 }
 
+const heard = new Map(); // node id -> uptime() of its last sync. By the date, one that is gone could seem to be back
+/** Until its first sync after a start of the hub, the saved date has to do. */
+function online(n) {
+  const age = heard.has(n.id) ? uptime() - heard.get(n.id) : now() - (n.lastSeen || -Infinity);
+  return age >= 0 && age < 20_000;
+}
 export function nodeView(n) {
-  return { id: n.id, name: n.name, created: n.created, lastSeen: n.lastSeen || null, online: !!n.lastSeen && now() - n.lastSeen < 20_000, channels: n.channels || [], refusedLimits: n.refusedLimits ?? null };
+  return { id: n.id, name: n.name, created: n.created, lastSeen: n.lastSeen || null, online: online(n), channels: n.channels || [], refusedLimits: n.refusedLimits ?? null };
 }
 
 /** What a controller may name as the reason why it cannot keep the limits. */
@@ -565,8 +587,9 @@ export function registerTelemetry(route) {
     if (!project) throw new HttpError(404, 'not_found');
     const body = S.parseJson(ctx.raw);
     const t = now();
-    const firstContact = !node.lastSeen || t - node.lastSeen > 20_000;
+    const firstContact = !online(node);
     node.lastSeen = t;
+    heard.set(node.id, uptime());
 
     node.limits = Number.isSafeInteger(body.limits) && body.limits >= 0 ? body.limits : null; // the revision it keeps, if it can
     // Why it cannot keep them. The owner must hear of it: until that is solved, it lets nothing be switched on.
@@ -612,6 +635,7 @@ export function registerTelemetry(route) {
       const confirm = (c) => {
         if (c.off && !targetsOf(c).every((n) => c.confirmed.has(n.id))) return;
         c.status = 'acked';
+        if (c.off) guard.offConfirmed(project, c.channel);
         broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'acked', by: c.by });
       };
       if (Array.isArray(body.acks)) {
@@ -652,9 +676,9 @@ export function registerTelemetry(route) {
         const sent = closest ? clamp(0, Math.min(c.value, value), Math.max(c.value, value)) : value;
         // Older programs drop whatever is over 30 seconds old, so an "off" always looks new to them. One that keeps the limits
         // takes its safe value at any age. It gets the real one: by its own limits, an air pump may be safe when it is on.
-        // hubClock() can stand still while the computer sleeps. The controller must not take an old command for a new one.
+        // The ordinary clock has a say, too, in case a sleep of the computer went unnoticed. The controller must not take an old command for a new one.
         const age = Math.max(hubClock() - c.created, t - c.wall);
-        commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: c.off && node.limits === null ? t : t - age });
+        commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: c.off && node.limits === null ? t : t - age, ...(c.off && guard.unreadable(project) && { safe: true }) });
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
     }

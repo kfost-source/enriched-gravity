@@ -3,7 +3,7 @@
 import { h, clear, icon, field, toast, modal, confirmDialog, copyText, segmented, toggle, ago, clock, withUnit, money, blank, errorState, skeletonCards, loadingNote, busy, hubNow } from '../dom.js';
 import { api, session, remembered } from '../api.js';
 import { Twin2D } from '../twin2d.js';
-import { createWidget, safeValue } from '../widgets.js';
+import { createWidget, safeValue, OWN_SAFE } from '../widgets.js';
 import { createChart } from '../chart.js';
 import { settingsForm } from '../catalog.js';
 import { stopButton } from '../automation/stop.js';
@@ -65,7 +65,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   let locked = !!saved;
   let losses = 0; // counted here, because a press can outlive the card it was made on
   const setLocked = (on) => { if (on && !locked) losses++; locked = on || !!saved; ctl?.onLock?.(); };
-  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses, off: () => offValue(c) }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
+  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses, off: () => offValue(c), safeUnknown: () => !!project.safeUnknown }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
   // The hub's own clock minus this page's stopwatch, as [when heard, difference]; empty until the hub has
   // said. A message that came late makes the difference too small, so the largest of the last minute counts.
   let clocks = [], lastPress = 0;
@@ -468,9 +468,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
       },
       onCommand(c) {
         const def = project.channelDefs.find((x) => x.key === c.channel), off = !!def && c.value === offValue(def);
-        const text = { sent: 'Delivered to the controller…', acked: 'Applied', superseded: '',
+        const text = { sent: 'Delivered to the controller…', acked: off && project.safeUnknown ? OWN_SAFE : 'Applied', superseded: '',
           expired: off ? 'The controller never confirmed this. Check at the equipment that it is off.' : 'Not confirmed: cancelled, or the controller did not check in or did not carry it out' }[c.status];
-        if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired');
+        if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' && text !== OWN_SAFE ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired');
       },
       destroy: () => (open = false),
     };
@@ -705,12 +705,12 @@ export function projectView(main, id, firstTab, known, saved = null) {
           const { project: fresh } = await api.get(`/api/projects/${id}`);
           revision = fresh.revision;
           const limits = fresh.channelDefs.filter((c) => c.kind === 'actuator').map((c) => `${c.label} (${c.key}): ${c.type === 'boolean' ? 'on/off' : `${c.min} to ${c.max} ${c.unit}`.trim()}`);
-          const text = `Agents with the control permission will be able to set: ${limits.join('; ') || 'no outputs yet'}. They cannot change these limits, or add or remove outputs, while AI control is on.`;
+          const text = `Agents with the control permission will be able to set: ${limits.join('; ') || 'no outputs yet'}. They cannot change these limits, or add, remove or rename outputs, while AI control is on.`;
           if (!(await confirmDialog('Let AI agents send commands?', text, 'Turn on'))) return;
         }
         await api.patch(`/api/projects/${id}`, { aiControl: on, revision });
         btn.setAttribute('aria-checked', String(on));
-        toast(on ? 'AI control enabled for this project' : 'AI control disabled', on ? 'bad' : 'ok');
+        toast(on ? 'AI control enabled for this project' : 'AI control is off. What is already running keeps running.', on ? 'bad' : 'ok');
       } catch (e) {
         if (e.code !== 'cancelled') toast(e.message, 'bad');
       }
@@ -734,7 +734,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
       card('Site and system', forms.site), card('Hardware and budget', forms.hardware), card('Twin and dashboard', forms.twin), card('Principles', forms.principles),
       h('div.row.mt', h('button.btn.primary', { type: 'button', on: { click: busy(save) } }, 'Save settings')),
       h('section.card.mt-lg', h('div.row.between.top', h('div.grow', h('h2', 'Let AI agents send commands'),
-        h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Off by default. When on, a connection that also holds the “control” permission can set this project’s actuators within their limits. Every command is recorded in the audit log. Turning this on asks for your authenticator code.')), aiSwitch)),
+        h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Off by default. When on, a connection that also holds the “control” permission can set this project’s actuators within their limits. Every command is recorded in the audit log. Turning this on asks for your authenticator code.'),
+        h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Turning it off only stops new commands from agents. What is already running keeps running: switch it off yourself, or press “Emergency stop” at the top of this page.')), aiSwitch)),
       h('section.card.mt', { style: { 'border-color': 'rgba(255,107,107,0.3)' } }, h('div.row.between.wrap', h('div', h('h2', 'Delete project'), h('p.muted', { style: { 'margin-top': '6px' } }, 'Removes the twin, history and node keys from this hub.')),
         h('button.btn.danger', { type: 'button', on: { click: remove } }, icon('trash', 15), 'Delete'))));
     const form = keepForm(() => [project.name, project.description, project.settings]);
@@ -851,7 +852,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       lastData = t;
       ctl?.onValues?.(v, t);
     });
-    const refresh = (then) => async () => { try { const before = project.revision; await reload(true); if (alive) then(project.revision !== before); } catch { if (alive) tryAgainSoon(); } };
+    const refresh = (then) => async () => { try { const before = project.revision; await reload(true); if (!alive) return; then(project.revision !== before); ctl?.onTick?.(hubNow()); } catch { if (alive) tryAgainSoon(); } };
     on('design', refresh((changed) => ctl?.onDesign?.(changed)));
     on('nodes', refresh(() => ctl?.onNodes?.()));
     on('alerts', () => window.dispatchEvent(new Event('eg:alerts')));

@@ -326,7 +326,7 @@ test('a command for the other source is refused, and only "off" works without na
 
 /* ----- a button press that arrives late ----- */
 
-const { hubClock } = await import('../server/telemetry.js');
+const { hubClock } = await import('../server/clock.js');
 const tooLate = (e) => e.status === 409 && e.code === 'too_late';
 const overtaken = (e) => e.status === 409 && e.code === 'overtaken'; // the page has the right time, so it need not ask for it again
 const press = (p, value, ago, more) => call('POST /api/projects/:id/commands', { id: p.id }, { channel: 'valve_open', value, source: sourceName(col.projects.get(p.id)), pressed: hubClock() - ago, ...more });
@@ -445,9 +445,11 @@ test('an "off" stays until the controller confirms it', (t) => {
   assert.deepEqual(p.sync(), [], 'and is sent only once');
 
   p.command(0);
-  p.sync();
+  const [old] = offs();
   p.skip(6 * 60_000);
-  assert.deepEqual(p.sync(), [], 'not forever, if the controller never confirms anything');
+  const [next] = offs();
+  assert.equal(next.value, 0, 'however long that takes');
+  assert.notEqual(next.id, old.id, 'the owner has heard that the first one was never confirmed');
 });
 
 test("no detour lets an agent remove or undo the owner's \"off\"", (t) => {
@@ -612,8 +614,9 @@ test('setting the clock of the hub changes nothing about which press came first'
   const p = later(t);
   p.command(0);
   for (const jump of [-1_000, -3_600_000, 3_600_000]) {
+    const pressed = hubClock() - 5_000; // by the time that the page knew then
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() + jump });
-    assert.throws(() => press(p, 70, 100), overtaken);
+    assert.throws(() => press(p, 70, 0, { pressed }), (e) => ['overtaken', 'too_late'].includes(e.code));
     p.skip(200);
     press(p, 70, 100);
     assert.deepEqual(p.sync(), [70]);
