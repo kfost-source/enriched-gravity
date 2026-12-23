@@ -332,10 +332,12 @@ class Hub {
   /** Null when it works, otherwise why not. */
   async trial({ patience, steady }) {
     const end = Date.now() + patience;
+    // Windows can take two seconds to refuse a connection. Once the hub is gone, no answer is worth waiting for.
+    const answers = () => Promise.race([works(this.own), this.gone.then(() => false)]);
     while (!this.ended && Date.now() < end) {
-      if (await works(this.own)) {
+      if (await answers()) {
         await Promise.race([this.gone, sleep(steady)]);
-        if (!this.ended && (await works(this.own))) return null;
+        if (!this.ended && (await answers())) return null;
       }
       await Promise.race([this.gone, sleep(250)]);
     }
