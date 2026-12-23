@@ -45,11 +45,15 @@ export async function twinChecks(fx, hub, machine, check) {
     await turn(page);
     await page.close();
   });
-  await check('3D view: draws nothing while it is out of sight, and goes on when it is back', async () => {
+  for (const [what, hide, show] of [
+    ['it is out of sight', `document.querySelector('.twin').style.setProperty('transform', 'translateX(-10000px)')`, `document.querySelector('.twin').style.removeProperty('transform')`],
+    // The browser is told what a tab in the background sees; it can't put a tab there itself.
+    ['its tab is hidden', `Object.defineProperty(document, 'hidden', { value: true, configurable: true }), document.dispatchEvent(new Event('visibilitychange'))`, `delete document.hidden, document.dispatchEvent(new Event('visibilitychange'))`],
+  ]) await check(`3D view: draws nothing while ${what}, and goes on when it is back`, async () => {
     const page = await open(`() => { const P = WebGLRenderingContext.prototype, real = P.drawElements; window.__drawn = 0;
       P.drawElements = function (...a) { __drawn++; return real.apply(this, a); }; }`);
     await page.until(`document.querySelector('${NAMES}')`, 'the names on the model');
-    await page.eval(`(document.querySelector('.twin').style.setProperty('transform', 'translateX(-10000px)'), 1)`);
+    await page.eval(`(${hide}, 1)`);
     let drawn = 1;
     for (let i = 0; drawn && i < 10; i++) {
       const before = await page.eval('__drawn');
@@ -57,7 +61,7 @@ export async function twinChecks(fx, hub, machine, check) {
       drawn = await page.eval('__drawn') - before;
     }
     assert.equal(drawn, 0, 'it never stops drawing');
-    await page.eval(`(window.__drawn = 0, document.querySelector('.twin').style.removeProperty('transform'), 1)`);
+    await page.eval(`(window.__drawn = 0, ${show}, 1)`);
     await page.until('__drawn > 0', 'the next picture');
     await page.close();
   });

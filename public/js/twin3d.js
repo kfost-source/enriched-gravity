@@ -395,7 +395,7 @@ export class Twin3D {
 
   /** Look again in `ms`. Nothing runs while nothing changes. */
   wake(ms = 0) {
-    if (this.gone || this.raf) return;
+    if (this.gone || this.raf || document.hidden) return;
     const at = performance.now() + ms;
     if (ms > 4 && this.timer && this.timerAt <= at) return;
     clearTimeout(this.timer);
@@ -736,6 +736,7 @@ export class Twin3D {
       this.dirty = true;
     });
     on(window, 'eg:theme', () => this.readTheme());
+    on(document, 'visibilitychange', () => { if (!document.hidden) this.dirty = true; }); // a hidden tab draws nothing
     // The browser takes the 3D view away when the graphics driver restarts, and at times when the computer slept.
     on(cv, 'webglcontextlost', () => this.onLost?.());
     this.ro = new ResizeObserver(() => this.resize());
@@ -797,7 +798,7 @@ export class Twin3D {
 
   loop() {
     this.raf = 0;
-    if (!this.visible || !this.w) return; // both wake it again when they change
+    if (document.hidden || !this.visible || !this.w) return; // each wakes it again when it changes
     const now = performance.now(), turn = JSON.stringify(this.cam), animated = this.moves && !this.reduced;
     if (turn !== this.lastTurn) { this.lastTurn = turn; this.turnedAt = now; }
     const turning = this.held || now - this.turnedAt < STILL;

@@ -44,7 +44,7 @@ start of the hub nor the first screen. It is also not part of the copy that open
   view turns, and the fine one again as soon as it is still. This ends only when the fine one takes less than
   20 ms, so the picture does not flip back and forth. What counts is the measured time, never the kind of device.
 - While the view is still, a finished picture is kept. Only the moving drops and the touchscreen are drawn over it.
-  When nothing moves, nothing is drawn, and neither is a view that is out of sight.
+  When nothing moves, nothing is drawn, and neither is a view that is out of sight or in a hidden tab.
 - While a level moves, the whole picture is drawn at most once a second. A lamp or valve shows at once, and on a
   slow device within a second. The drops move 20 times a second, on a slow device 10 times.
 - A new model needs both versions, listed in `public/js/models.js`, with the same parts and boxes.
