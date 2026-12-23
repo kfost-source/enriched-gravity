@@ -515,7 +515,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         const a = await api.get(`${path}/automation`, { background: true });
         if (!open) return;
         for (const c of outputs) {
-          const o = a.outputs[c.key], text = !o || a.stop ? '' : o.by === 'limit' ? `Held back: ${o.reason}` : o.refused ? `May not run: ${o.refused}` : '';
+          const o = a.outputs[c.key], text = !o ? '' : a.stop ? 'Held back: the emergency stop is on. Release it first.' : o.by === 'limit' ? `Held back: ${o.reason}` : o.refused ? `May not run: ${o.refused}` : '';
           widgets.get(c.key).why(text);
           if (text) askAgain = performance.now() + 5000;
         }

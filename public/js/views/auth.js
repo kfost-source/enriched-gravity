@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Signed-out screens: first-run setup, sign in, and waiting for device approval.
-import { h, s, clear, icon, field, copyText, dateTime } from '../dom.js';
+import { h, s, clear, icon, field, copyText } from '../dom.js';
 import { api } from '../api.js';
 import { TAGLINE } from '../catalog.js';
 import { qrMatrix, qrPath } from '../qr.js';
@@ -143,9 +143,8 @@ function pendingPanel(info, done) {
 
 /** Whoever restores a backup comes here next, and the sign-in may be an older one. */
 function restoring() {
-  const created = chosenRestore();
-  return created && h('div.notice.mt', { role: 'status' }, icon('refresh'), h('div', h('b', `You chose to go back to ${dateTime(created)}.`),
-    h('div.small.muted', 'Once the hub has restarted, sign in with the password and the authenticator from that time. A browser that the backup does not know needs a recovery code from that time instead of the authenticator code.')));
+  return chosenRestore() && h('div.notice.mt', { role: 'status' }, icon('refresh'), h('div', h('b', 'You are restoring a backup.'),
+    h('div.small.muted', 'Once the hub has restarted, sign in with the password and the authenticator you had when it was made. A browser that the backup does not know needs a recovery code from then instead of the authenticator code.')));
 }
 
 function loginPanel(done) {

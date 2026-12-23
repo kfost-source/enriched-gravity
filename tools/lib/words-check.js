@@ -66,7 +66,7 @@ export async function wordsChecks(fx, check, shots) {
       await open(`#/p/${project.id}`, says('Nothing here yet'));
       assert.equal(await page.eval(`!!document.querySelector('.twin')`), false);
       await picture('project-empty');
-      await page.click('main .blank a');
+      await page.click('main .blank a.btn');
       await page.until(`location.hash.endsWith('/ai') && document.querySelectorAll('main textarea').length === 2`);
       const paste = async (value) => {
         await page.eval(`(() => { const t = document.querySelectorAll('main textarea')[1]; t.value = ${JSON.stringify(value)}; const b = [...document.querySelectorAll('main button')].find((x) => x.innerText.trim() === 'Validate and apply'); b.id = 'apply'; return 1; })()`);
@@ -149,7 +149,8 @@ export async function wordsChecks(fx, check, shots) {
       await picture('restore-ready');
       await hub.stop();
       await hub.start();
-      await page.until(`${says('You chose to go back to')} && document.querySelector('form')`, 'the sign-in page', 30_000);
+      await page.until(`${says('You are restoring a backup')} && document.querySelector('form')`, 'the sign-in page', 30_000);
+      assert.doesNotMatch(await text('body'), /20\d\d/, 'nobody who is not signed in learns when');
       await picture('restore-sign-in');
       // A code works once, so the one from the last half minute may be refused.
       for (let i = 0; i < 8; i++) {
