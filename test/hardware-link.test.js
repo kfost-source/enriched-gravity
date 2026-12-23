@@ -142,6 +142,31 @@ test('the live stream shows readings as they arrive and ends with the project', 
   assert.equal((await node.sync({ values: {} })).status, 401, 'its controllers are gone too');
 });
 
+test('the live stream begins with what an open page may have missed', async (t) => {
+  const { hub, owner, id, node } = await live(t);
+  // As public/js/views/project.js compares it with the project it has read.
+  const read = async () => { const p = (await owner.call('GET', `/api/projects/${id}`)).data.project; return [p.revision, p.updated, p.safe, p.safeUnknown, p.nodeList.map((n) => [n.id, n.name, n.online, n.refusedLimits])]; };
+  const told = async () => { const s = await owner.listen(t, id), { data } = await s.until(() => s.all.find((e) => e.event === 'hello')); s.res.destroy(); return data.facts; };
+  const seen = [];
+  const same = async (what) => { const now = await told(); assert.deepEqual(now, await read(), what); assert.ok(!seen.includes(JSON.stringify(now)), `${what} makes no difference`); seen.push(JSON.stringify(now)); };
+  await same('at first');
+  await hub.advance(SECOND);
+  await owner.call('PATCH', `/api/projects/${id}`, { name: 'Another name' });
+  await same('a new name');
+  const { data: { base, doc } } = await owner.call('GET', `/api/projects/${id}/automation`);
+  await owner.stepUp();
+  assert.equal((await owner.call('PUT', `/api/projects/${id}/automation`, { base, doc: { ...doc, limits: { valve_open: { safe: 100 } } } })).status, 200);
+  await same('another safe value');
+  await node.sync({ values: {}, refusedLimits: 'too_large' });
+  await same('a controller that cannot keep the limits');
+  await hub.advance(30 * SECOND);
+  await same('a controller that is gone');
+  await node.sync({ values: {} });
+  await same('a controller that is back');
+  await owner.call('POST', `/api/projects/${id}/nodes`, { name: 'Second' });
+  await same('one more controller');
+});
+
 test('history: sampled every ten seconds, and kept only as long as the project says', async (t) => {
   const { hub, owner, id, node } = await live(t);
   await owner.call('PATCH', `/api/projects/${id}`, { settings: { retentionDays: 1 } });

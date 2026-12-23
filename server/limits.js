@@ -27,7 +27,7 @@ export function wallClock(timeZone) {
 }
 
 export const SAVE_MS = 10_000; // running times are saved this often, and whenever an output starts or stops. After a hard stop, up to this much is missing
-export const newState = () => ({ sensors: {}, outs: {}, locks: {}, rules: {}, manual: {}, parked: {}, real: {}, held: {} }); // the last three belong to automation.js
+export const newState = () => ({ sensors: {}, outs: {}, locks: {}, rules: {}, manual: {}, parked: {}, real: {}, held: {}, kept: {} }); // the last four belong to automation.js
 export const outOf = (state, key) => (state.outs[key] ||= { sent: null, sentAge: 0, running: false, on: 0, run: 0, off: null, date: '', daily: 0, by: null, ending: false });
 
 export const shape = ({ key, kind, type, min, max }) => ({ key, kind, type, min, max });
@@ -164,9 +164,15 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     o.sentAge += dt;
     const sentOn = o.sent !== null && o.sent !== safe, saidOn = !!r && !same(c, r.v, safe);
     const running = saidOn || (sentOn && (!fresh || r.age >= o.sentAge || o.sentAge < TRUST_SENT_MS));
-    const newDay = at.date > o.date;
-    if (newDay) Object.assign(o, { date: at.date, daily: 0 });
-    else if (Date.parse(o.date) - Date.parse(at.date) > 2 * DAY_SEC * 1000) o.date = at.date; // the date was wrong for a while. The next midnight must count again
+    // `back`: the day that this output's time was counted for, before the date went back by more than two days. Either that day
+    // was wrong, or the date is wrong now, as after a power cut on a computer without a battery for its clock. So until the date
+    // is there again, only the very next day or 24 hours of the hub running (`since`) begin a new one, however the date is corrected.
+    if (o.back) o.since = (Number.isFinite(o.since) && o.since > 0 ? o.since : 0) + dt;
+    const later = at.date > o.date, isNext = () => Date.parse(at.date) - Date.parse(o.date) === DAY_SEC * 1000;
+    const newDay = o.since >= DAY_SEC * 1000 || (later && at.date !== o.back && (!o.back || at.date > o.back || isNext()));
+    if (newDay) Object.assign(o, { date: at.date, daily: 0, back: undefined, since: undefined });
+    else if (later) Object.assign(o, { date: at.date }, at.date === o.back && { back: undefined, since: undefined });
+    else if (Date.parse(o.date) - Date.parse(at.date) > 2 * DAY_SEC * 1000) Object.assign(o, { back: o.back > o.date ? o.back : o.date, since: o.since || 0, date: at.date });
     // The time since the last look belongs to what the output was doing then.
     if (o.running) {
       o.on += dt; // this run
