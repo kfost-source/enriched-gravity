@@ -44,7 +44,8 @@ export function projectView(main, id, firstTab, known) {
   const linkBar = h('div.notice.warn.linkbar.hidden', { role: 'status' });
   main.append(head, linkBar, tabsEl, body);
 
-  const command = (key, value) => api.post(`${path}/commands`, { channel: key, value });
+  // It says which source this page shows, so that a page left on Simulation can never move real hardware.
+  const command = (key, value) => api.post(`${path}/commands`, { channel: key, value, source: project.sim ? 'simulation' : 'live hardware' });
   /** Pass on readings that came with an answer instead of the live stream, each with its own time. */
   const sync = () => {
     if (chart && values[chart.key] !== undefined) chart.add(times[chart.key], values[chart.key]);

@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { cfg } from './config.js';
 import { log } from './log.js';
-import { db } from './store.js';
+import { col, db } from './store.js';
 import { stopOnSignal } from './shutdown.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
@@ -171,6 +171,7 @@ async function handle(req, res) {
       }
     }
 
+    opts.before?.(ctx); // refuses before the body is taken in
     if (UNSAFE.has(req.method)) {
       ctx.raw = await S.readBody(req, opts.limit || 64 * 1024);
       const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
@@ -186,6 +187,8 @@ async function handle(req, res) {
       } else if (ctx.raw.length || !opts.emptyOk) {
         throw new HttpError(415, 'unsupported_media_type', 'Send application/json.');
       } else ctx.body = {};
+      // The body can take a while to arrive. The sign-in may have ended since it was checked.
+      if (ctx.session && !col.sessions.get(ctx.session.hash)) throw new HttpError(401, 'unauthenticated');
     }
 
     const out = await match.handler(ctx);

@@ -31,8 +31,26 @@ small on purpose so it can be ported to any microcontroller.
    | Function | Your job |
    |---|---|
    | `read_sensors()` | Return `{channel_key: value}` for everything this node measures, including the *actual* state of its actuators. A value can be a function that takes the reading; then one broken sensor does not hide the others. |
-   | `apply_command(channel, value)` | Drive the actuator. Check the value again here: it is the last line of defence. Returning tells the hub "done"; raise `CommandRefused` to decline. |
+   | `apply_command(channel, value)` | Drive the actuator. Check the value again here: it is the last line of defence. Returning tells the hub "done"; raise `CommandRefused` to decline, also for a channel this controller does not have: with several controllers, an "off" can go to all of them. |
    | `fail_safe()` | Put outputs in a safe state (valves closed, pumps off). It must be safe to call at any time, more than once. |
+
+   Then say in `LIMITS`, just above them, how long each output may run. An output you do not
+   list there only accepts its safe value:
+
+   ```python
+   LIMITS = {
+       "pump": {"maxOnSec": 900, "restSec": 300},   # 15 minutes, then a break of 5
+       "vent": {"safe": 100, "maxOnSec": None},     # open when in doubt, no time limit
+   }
+   ```
+
+   | Setting | Meaning | If left out |
+   |---|---|---|
+   | `maxOnSec` | longest run, in whole seconds, or `None` for no limit | the output may not run |
+   | `restSec` | break after which the run time starts over | 60, or `minOffSec` if that is longer |
+   | `minOffSec` | shortest time off after any stop | 0 |
+   | `safe` | the safe value, always accepted; any other value counts as running | 0 |
+   | `min`, `max` | range of accepted values. Do not set `min` above the channel's minimum in the hub, or its "off" is refused | only the hub's range applies |
 
 4. Run it for real, ideally as a service that restarts on boot:
 
@@ -48,17 +66,26 @@ and exit; exit code 1 on failure).
 | Event | Response |
 |---|---|
 | Start (even with broken settings), and stop (Ctrl+C, `SIGTERM` from a service manager, closed terminal) | `fail_safe()` runs. A second Ctrl+C cannot interrupt it. |
-| A sensor raises an error or returns something that is not a number | Logged and left out; the other readings are still sent. `fail_safe()` runs once, when the fault appears. |
-| `apply_command()` raises an error | Logged, `fail_safe()` runs, and the rest of that batch is dropped. The hub is never told the command was done, so it expires there. |
+| A sensor raises an error, returns something that is not a number, or does not answer within 10 seconds | Logged and left out; the other readings are still sent. `fail_safe()` runs once, when the fault appears. While any sensor is broken, outputs only accept their safe value. |
+| An output reaches `maxOnSec`, whether or not the hub can be reached | It is switched to its safe value. If that fails or takes over 3 seconds, `fail_safe()` runs. Sending "on" again, a short break or a restart does not give it more time. |
+| A command beyond `LIMITS` | Refused, and never reported as done. |
+| `apply_command()` raises an error or hangs | Logged, `fail_safe()` runs, and the rest of that batch is dropped. The hub is never told the command was done, so it expires there. While a hung command has not come back, no other is accepted; if it comes through late, `fail_safe()` runs again. |
+| A command for an output's safe value ("off") | Always accepted, whatever else is wrong and however old it is. |
 | 5 failed syncs in a row | `fail_safe()` runs. |
-| `fail_safe()` itself raises an error | It is tried again every cycle, and commands are ignored until it works. |
+| The project is switched to Simulation | `fail_safe()` runs, because the hub no longer shows or commands these outputs. |
+| `fail_safe()` itself raises an error or hangs | Every output in `LIMITS` is set to its safe value with `apply_command()`, again and again: after 1 second at first, later every 10. An error in `fail_safe()` also has it tried again. Until it works, outputs only accept their safe value. |
 
 The loop keeps running through all of these. After a fault, outputs stay in their safe state until
-you send a new command, even if the sensor is still broken; if an actuator must not run without a
-certain sensor, enforce that in `apply_command()`.
+you send a new command, and that is refused while a sensor is still broken. If you take a sensor out
+of use, remove it from `read_sensors()`.
 
-Software cannot cover everything: a sensor call that never returns, `kill -9`, or a power cut stops
-the client without `fail_safe()`, and Windows may end a closed console window too early. Use outputs that switch off by themselves, and a hardware watchdog.
+To get past a call that hangs, the client leaves it behind in its thread and goes on in a new one. An
+output is switched off at most a second late because of a slow sensor call. So `fail_safe()`, and
+`apply_command()` with the safe value, can run while an older call is still stuck: never wait for a
+lock or a device without a time limit.
+
+Software cannot cover everything: `kill -9`, a frozen computer, a driver that blocks all of Python,
+or a power cut stops the client without `fail_safe()`, and Windows may end a closed console window too early. Use outputs that switch off by themselves, and a hardware watchdog.
 
 Channel keys are the ones defined in the project (hover a widget title on the Dashboard, or ask
 the hub with `"describe": true`, below).
@@ -107,7 +134,7 @@ The key is the `EG_NODE_KEY` string, used as UTF-8 bytes. The timestamp is the e
 }
 ```
 
-- `mode` is `"live"` or `"simulation"`. In simulation the hub ignores readings and sends no commands.
+- `mode` is `"live"` or `"simulation"`. In simulation the hub ignores readings and sends no commands, so put outputs in their safe state when it begins.
 - `commands`: apply each one, then include its `id` in `acks` on the next sync. Drop any command
   where `serverTime - issued` is more than 30 000 ms.
 - With `describe`, a `channels` array of `{key, kind, type, min, max, initial, warnLow, warnHigh}`.
@@ -138,7 +165,8 @@ key cannot command your hardware.
 4. **Re-check every command** against your own limits, and drop stale ones.
 5. **Fail safe.** On boot, on a sensor or actuator error, and after repeated failed syncs, put
    outputs in their safe state. Never acknowledge a command that failed.
-   Keep hard limits (maximum run time, minimum level) in firmware, independent of the hub.
+   Keep hard limits (maximum run time, minimum level) in firmware, independent of the hub, and
+   measure run times with a clock that nobody can set.
 6. **Report reality.** Send the measured actuator state, not the last requested value.
 7. **Protect the key.** Store it in the controller's protected storage where the board has one,
    never in a public repository, and never paste it into a chat with an AI agent. If it may have
