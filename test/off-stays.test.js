@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Once a controller has ever connected, a design keeps what "off" means for each output.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { cleanEnv, Hub, NodeClient, ROOT, MINUTE } from './support/hub.js';
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const motor = (more) => ({ key: 'motor', label: 'Motor', kind: 'actuator', type: 'number', min: 0, max: 100, step: 1, ...more });
+const level = { key: 'level', label: 'Level', kind: 'sensor', type: 'number', min: 0, max: 100 };
+
+async function setUp(t, { sim = true, connected = true, first = motor() } = {}) {
+  const { hub, owner } = await Hub.claimed(t);
+  const { id } = (await owner.call('POST', '/api/projects', { name: 'Motor', tier: 1 })).data.project;
+  const base = `/api/projects/${id}`, { token } = await owner.token(['read', 'design']);
+  const project = async () => (await owner.call('GET', base)).data.project;
+  const owned = async (...channels) => { const r = await owner.call('PUT', `${base}/design`, { channels }); return r.status === 200 ? 200 : r.data; };
+  const byAgent = async (...channels) => { const r = await hub.tool(token, 'set_channels', { project_id: id, channels }); return r.isError ? r.text : ''; };
+  assert.equal(await owned(first), 200);
+  if (!sim) await owner.call('PATCH', base, { sim: false });
+  const node = connected ? await NodeClient.add(hub, owner, id) : null;
+  if (node) await node.sync({ values: {}, limits: 0 });
+  const put = async (limits) => {
+    const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
+    await owner.stepUp();
+    return (await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, limits } })).status;
+  };
+  return {
+    hub, owner, base, id, node, project, owned, byAgent, put,
+    safe: async () => (await owner.call('GET', `${base}/automation`)).data.outputs.motor?.safe,
+    limits: async () => (await owner.call('GET', `${base}/automation`)).data.doc.limits,
+  };
+}
+
+for (const sim of [true, false]) {
+  const where = sim ? 'Simulation' : 'Live';
+  test(`${where}: a design whose range is without the old "off" is refused as a whole`, async (t) => {
+    const { owned, safe, project } = await setUp(t, { sim });
+    const before = await project();
+    const no = await owned(motor({ min: 10 }), level);
+    assert.equal(no.error, 'off_would_move');
+    assert.match(no.message, /Motor.*0.*Automation tab/s);
+    const after = await project();
+    assert.deepEqual([after.revision, after.channelDefs], [before.revision, before.channelDefs]);
+    assert.equal(await safe(), 0);
+  });
+
+  test(`${where}: a design whose range has the old "off" in it keeps it, and may change again`, async (t) => {
+    const { hub, owned, safe, limits, node } = await setUp(t, { sim, first: motor({ min: 20 }) });
+    assert.equal(await owned(motor({ min: 0 })), 200);
+    assert.equal(await safe(), 20);
+    if (!sim) assert.equal(JSON.parse((await node.sync({ values: {}, limits: 0 })).data.limits.set).limits.motor.safe, 20);
+    await hub.restart();
+    assert.equal(await safe(), 20, 'also after a restart');
+    assert.equal((await owned(motor({ min: 30 }))).error, 'off_would_move');
+    assert.equal(await owned(motor({ min: 20, max: 50 })), 200);
+    assert.deepEqual([await safe(), await limits()], [20, {}], 'nothing has to be written down any more');
+  });
+}
+
+test('an AI connection is held to it in Simulation, is told why, and can go on designing', async (t) => {
+  const { byAgent, safe } = await setUp(t, { first: motor({ min: 20 }) });
+  const no = await byAgent(motor({ min: 30 }));
+  assert.match(no, /Motor.*20.*owner/s);
+  assert.deepEqual(await byAgent(motor({ min: 0 })), '');
+  assert.equal(await safe(), 20);
+  assert.deepEqual(await byAgent(motor({ min: 5, label: 'Main motor' })), '', 'what the hub wrote down is no limit of the owner');
+  assert.equal(await safe(), 20);
+  assert.match((await byAgent({ ...motor(), safe: 0 })), /safe/, 'a design has no safe value in it');
+  assert.equal(await safe(), 20);
+});
+
+test('an output that is removed and comes back has the same "off"', async (t) => {
+  const { hub, owned, byAgent, safe, limits } = await setUp(t, { first: motor({ min: 20 }) });
+  assert.equal(await owned(level), 200);
+  await hub.restart();
+  assert.equal((await owned(motor({ min: 30 }))).error, 'off_would_move');
+  assert.equal(await owned(motor()), 200);
+  assert.equal(await safe(), 20);
+  assert.deepEqual(await byAgent(level), '', 'what the hub wrote down does not keep it from being removed');
+  assert.deepEqual(await limits(), {});
+  assert.deepEqual(await byAgent(motor({ min: 10 })), '');
+  assert.equal(await safe(), 20);
+});
+
+test('it holds across Simulation and Live', async (t) => {
+  const { owner, base, owned, safe } = await setUp(t, { sim: false, first: motor({ min: 20 }) });
+  await owner.call('PATCH', base, { sim: true });
+  assert.equal(await owned(level), 200);
+  await owner.call('PATCH', base, { sim: false });
+  assert.equal((await owned(motor({ min: 30 }))).error, 'off_would_move');
+  assert.equal(await owned(motor()), 200);
+  assert.equal(await safe(), 20);
+});
+
+test('another kind of output follows the same rule', async (t) => {
+  const { owned, safe, put } = await setUp(t);
+  const relay = { key: 'motor', label: 'Motor', kind: 'actuator', type: 'boolean' };
+  assert.equal(await owned(relay), 200, '0 is off for both');
+  assert.equal((await owned(motor({ min: 1 }))).error, 'off_would_move');
+  assert.equal(await owned(motor({ min: -10 })), 200);
+  assert.equal(await put({ motor: { safe: 1 } }), 200);
+  assert.equal((await owned(relay)).error, 'off_would_move', '1 of 100 is not the same as on');
+  assert.equal(await put({}), 200);
+  assert.equal(await owned(relay), 200);
+  assert.equal(await put({ motor: { safe: 1 } }), 200);
+  assert.equal((await owned(motor())).error, 'off_would_move');
+  assert.equal(await safe(), 1);
+});
+
+test('the owner moves "off" on the Automation tab, and a design keeps that too', async (t) => {
+  const { owned, put, safe } = await setUp(t);
+  assert.equal(await put({ motor: { safe: 10 } }), 200);
+  assert.equal(await owned(motor({ min: 10 })), 200);
+  assert.equal(await safe(), 10);
+  assert.equal(await owned(motor({ min: 0 })), 200);
+  assert.equal(await safe(), 10);
+});
+
+test('without a controller, "off" is worked out from the range as before', async (t) => {
+  const { owned, safe, hub, owner, id } = await setUp(t, { connected: false });
+  assert.equal(await owned(motor({ min: 10 })), 200);
+  assert.equal(await safe(), 10);
+  const node = await NodeClient.add(hub, owner, id);
+  assert.equal(await owned(motor({ min: 20 })), 200, 'it has a key, but never connected');
+  await node.sync({ values: {} });
+  assert.equal((await owned(motor({ min: 30 }))).error, 'off_would_move');
+  await owner.stepUp();
+  assert.equal((await owner.call('DELETE', `/api/nodes/${node.id}`)).status, 200);
+  assert.equal((await owned(motor({ min: 30 }))).error, 'off_would_move', 'one was there once');
+});
+
+test('eg_node.py switches nothing on by itself when a design changes (simulated)', { timeout: 60_000 }, async (t) => {
+  const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys; sys.exit(sys.version_info < (3, 8))']).status === 0);
+  if (!python) return t.skip('Python 3.8 or newer is not available');
+  for (const [from, to] of [[0, 10], [20, 0], [-100, 0]]) {
+    const { hub, owner, id, owned } = await setUp(t, { sim: false, connected: false, first: motor({ min: from }) });
+    const node = await NodeClient.add(hub, owner, id), rest = Math.max(from, 0);
+    const run = spawn(python, [path.join(ROOT, 'test/support/motor_run.py')], { env: cleanEnv({ EG_URL: hub.origin, EG_NODE_ID: node.id, EG_NODE_KEY: node.key, LIMITS_FILE: path.join(hub.dataDir, 'limits.json'), MOTOR_REST: String(rest) }) });
+    t.after(() => run.kill());
+    let said = '';
+    for (const s of [run.stdout, run.stderr]) s.on('data', (d) => (said += d));
+    for (let i = 0; i < 200 && !/limits are in force/.test(said); i++) await wait(50);
+    assert.match(said, /limits are in force/);
+    assert.equal((await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'motor', value: rest, source: 'live hardware' })).status, 200);
+    await wait(1500); // "off" is confirmed
+    said = '';
+    await owned(motor({ min: to }));
+    await wait(2500);
+    assert.doesNotMatch(said, /motor is at/, `${from} to ${to}:\n${said}`);
+    run.kill();
+    await hub.stop();
+  }
+});

@@ -231,6 +231,12 @@ Everything here works through the project's channels, so a redesign must not be 
 | removing or changing an output that has limits | if the limits no longer fit | always |
 | removing a sensor that an interlock depends on, or changing its type or unit | removing it, or type and unit | always, also its range |
 
+**A design does not move the safe value** once a controller has ever connected to the project, whoever sends it, in Simulation too. Where a new range
+would mean another "off", the hub writes the old one down as the safe value of that output. A range without the old "off" is refused,
+and nothing of the design is applied. The same holds for an output that changes between on/off and a range, where only 0 means the
+same in both, and for one that is removed and comes back later. The owner sets another safe value on the Automation tab, with a code.
+What the hub wrote down is no limit of the owner: an AI connection may still change or remove that output in Simulation.
+
 A change to an output means adding or removing it, or another type, `min` or `max`. A program whose channel is gone or no longer fits
 stays in the document, switched off, until the owner deletes or repairs it.
 

@@ -555,9 +555,9 @@ const guard = {
         warn('could not save that it is off', e);
       }
     }
-    const { real, parked, outs } = a.state;
+    const { real, parked, outs, kept } = a.state;
     for (const o of Object.values(outs)) Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
-    a.state = { ...newState(), real, outs: parked, parked: outs };
+    a.state = { ...newState(), real, kept, outs: parked, parked: outs };
     if (sim) {
       a.state.held = { live: hardwareView(a.doc, project.channels) };
       toRest(project, a);
@@ -618,23 +618,68 @@ const guard = {
 };
 setOutputGuard(guard);
 
-/** Called before the channels of a project change. Throws if that would get around a limit or a stop. */
+/** Written down by the hub, not by the owner: nothing but the safe value that a design had to keep. */
+const isKept = (a, key) => {
+  const L = a.doc.limits[key], k = a.state.kept[key];
+  return !!L && !!k && k.safe === L.safe && Object.keys(L).length === 1;
+};
+const MAX_KEPT = 300;
+/**
+ * What "off" is after this design. Once a controller has ever connected, a design does not move it: a controller may go to a
+ * new "off" by itself, and the hardware would run. So an "off" that went without saying is written down where the new range
+ * would mean another one. Only the owner moves it, on the Automation tab. An output that is removed keeps it for its return.
+ * @returns { limits, kept, stays } or null if there is nothing to keep. Throws if an output cannot keep it
+ */
+function keepOffs(project, a, channels, limits) {
+  if (!project.hadController && !col.nodes.all().some((n) => n.projectId === project.id && n.lastSeen)) return null;
+  const isOutput = (c) => c?.kind === 'actuator', kept = { ...a.state.kept }, stays = [], live = a.state.held.live;
+  const before = new Map(project.channels.filter(isOutput).map((c) => [c.key, c])), after = new Set(channels.filter(isOutput).map((c) => c.key));
+  limits = { ...limits };
+  for (const c of before.values()) if (!after.has(c.key)) kept[c.key] = { safe: safeOf(a.doc, c), type: c.type };
+  if (Object.keys(kept).length > MAX_KEPT) throw new HttpError(409, 'too_many_outputs', 'This project has had too many different outputs. Use the key of an earlier one again.');
+  for (const c of channels.filter(isOutput)) {
+    const old = before.get(c.key), gone = old || !live?.channels[c.key] ? null : { safe: safeOf(live, live.channels[c.key]), type: live.channels[c.key].type };
+    const was = old ? { safe: safeOf(a.doc, old), type: old.type } : kept[c.key] || gone;
+    if (!was) continue; // a new one
+    // On/off and a range have only 0 in common.
+    const fits = was.type === c.type ? c.type === 'boolean' || (was.safe >= c.min && was.safe <= c.max) : was.safe === 0 && (c.type === 'boolean' || (c.min <= 0 && c.max >= 0));
+    if (!fits) {
+      const off = was.type === 'boolean' ? (was.safe ? 'on' : 'off') : was.safe;
+      throw new HttpError(409, 'off_would_move', `Nothing was changed. The safe value of ${c.label} (${c.key}) is ${off}, and a design cannot move it, because a controller has been connected to this project. ${was.type === c.type ? `Keep ${off} inside the range of this output` : `Keep this output ${was.type === 'boolean' ? 'on/off' : 'a range'}`}, or ask the owner to set another safe value on the Automation tab first.`);
+    }
+    if (safeOf({ limits }, c) === was.safe) continue;
+    limits[c.key] = { ...limits[c.key], safe: was.safe };
+    kept[c.key] = { safe: was.safe, type: c.type };
+    if (a.doc.limits[c.key]?.safe !== was.safe) stays.push(`${c.label} (${was.safe})`);
+  }
+  return { limits, kept, stays };
+}
+/** Saves a design, with what checkDesign() returned for it. */
+export function saveDesign(project, offs, write) {
+  const a = of(project), same_ = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  if (!offs || (same_(offs.limits, a.doc.limits) && same_(offs.kept, a.state.kept))) return transaction(write);
+  change(a, { doc: { ...a.doc, limits: offs.limits }, state: { ...a.state, kept: offs.kept } }, write);
+}
+
 /** During an emergency stop nothing may start, and the design made in Simulation may have other safe values. */
 export function checkSource(project, live) {
   if (live && of(project).stop) throw new HttpError(409, 'stopped', 'Release the emergency stop before you switch to live hardware. Automation stays off.');
 }
 
+/** Called before the channels of a project change. Throws if that would get around a limit or a stop. Give what it returns to saveDesign(). */
 export function checkDesign(project, channels, actor) {
   const a = of(project), agent = actor !== 'owner', live = !project.sim?.enabled;
-  const why = designConflict(a.doc, project.channels, channels, { agent, stop: a.stop, live });
+  const limits = Object.fromEntries(Object.entries(a.doc.limits).filter(([key]) => !isKept(a, key)));
+  const why = designConflict({ ...a.doc, limits }, project.channels, channels, { agent, stop: a.stop, live });
   if (why) throw new HttpError(agent ? 403 : 409, 'design_conflict', why);
-  if (!live) return; // real outputs that still run are remembered with what they need, whatever the design says now
+  if (!live) return keepOffs(project, a, channels, limits); // real outputs that still run are remembered with what they need, whatever the design says now
   const next = new Map(channels.map((c) => [c.key, c]));
   const on = project.channels.filter((c) => {
     const b = next.get(c.key);
     return c.kind === 'actuator' && realOf(a, c.key).length && (b?.kind !== c.kind || b.type !== c.type || b.min !== c.min || b.max !== c.max);
   });
   if (on.length) throw new HttpError(409, 'output_running', `Switch these off first, because the hub could not do it afterwards: ${on.map((c) => c.label).join(', ')}. If their controller no longer exists, delete it on the Hardware tab.`);
+  return keepOffs(project, a, channels, limits);
 }
 
 function runAll() {

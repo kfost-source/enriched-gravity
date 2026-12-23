@@ -337,12 +337,13 @@ test('nothing that is designed or set in Simulation ever reaches real hardware',
   await command('refill', 1);
   await sync();
   await owner.call('PATCH', base, { sim: true });
-  const { token } = await owner.token(['read', 'design']);
-  assert.equal((await redesign({ refill: { type: 'number', min: 1, max: 2, initial: 1 }, valve_open: { min: 60, initial: 60 } }, token)).isError, false);
+  await owner.stepUp();
+  assert.equal((await put({ limits: { refill: { safe: 1 }, valve_open: { safe: 60 } } })).status, 200);
+  assert.equal((await redesign({ valve_open: { min: 60, initial: 60 } })).status, 200);
   assert.deepEqual(told(await sync()), [['refill', 0]], 'back to rest by the settings that held for the hardware');
   assert.deepEqual(await sync(), []);
   await owner.stepUp();
-  await put({ limits: { refill: { safe: 2 }, valve_open: { safe: 100 } } });
+  assert.equal((await put({ limits: { refill: { safe: 1, maxOnSec: 60 }, valve_open: { safe: 100 } } })).status, 200);
   assert.deepEqual(await sync(), []);
   await post('stop');
   assert.deepEqual(await sync(), []);
@@ -518,9 +519,12 @@ const setOf = (reply) => JSON.parse(reply.data.limits.set);
 test('a controller never gets safe values that were designed or set in Simulation', async (t) => {
   const { owner, base, put, post, redesign, command, controller } = await setUp(t);
   const { node, hw, sync } = await controller({ valve_open: 0, refill: 0 });
-  const { token } = await owner.token(['read', 'design']);
-  const trick = { refill: { type: 'number', min: 1, max: 2, initial: 1 }, valve_open: { min: 60, initial: 60 } };
-  assert.equal((await redesign(trick, token)).isError, false);
+  await owner.stepUp();
+  const trick = async () => {
+    assert.equal((await put({ limits: { refill: { safe: 1 }, valve_open: { safe: 60 } } })).status, 200);
+    assert.equal((await redesign({ valve_open: { min: 60, initial: 60 } })).status, 200);
+  };
+  await trick();
   await post('stop');
   let set = setOf(await node.sync({ values: {}, limits: 0 }));
   assert.deepEqual([set.stop, set.limits], [true, { refill: { safe: 0 }, valve_open: { safe: 0 } }], 'never Live: off is safe, whatever the design says');
@@ -528,16 +532,16 @@ test('a controller never gets safe values that were designed or set in Simulatio
   assert.equal((await owner.call('PATCH', base, { sim: false })).data.error, 'stopped', 'and these cannot become the safe values of a stopped project');
   await owner.stepUp();
   await post('stop/release');
-  await redesign({ refill: { type: 'boolean', min: 0, max: 1, initial: 0 }, valve_open: { min: 0, initial: 0 } });
+  await redesign({ valve_open: { min: 0, initial: 0 } });
+  assert.equal((await put({ limits: {} })).status, 200);
   await owner.call('PATCH', base, { sim: false });
   await sync();
   await command('valve_open', 80);
   await sync();
   await sync();
   await owner.call('PATCH', base, { sim: true });
-  assert.equal((await redesign({ valve_open: { min: 60, initial: 60 } }, token)).isError, false);
   await owner.stepUp();
-  await put({ limits: { refill: { safe: 1 } } });
+  await trick();
   await post('stop');
   set = setOf(await node.sync({ values: { valve_open: 80 }, limits: 0 }));
   assert.deepEqual([set.stop, set.limits, set.channels.find((c) => c.key === 'valve_open').min], [true, { refill: { safe: 0 }, valve_open: { safe: 0 } }, 0], 'as it was in Live');
@@ -704,11 +708,12 @@ test('saved states of an earlier version are read, and damaged ones stop the pro
 });
 
 test('a waiting "off" follows a new range on a controller that keeps the limits', async (t) => {
-  const { command, controller, redesign } = await setUp(t, { sim: false });
+  const { command, controller, redesign, put } = await setUp(t, { sim: false });
   const { node } = await controller({ valve_open: 0 });
   await command('valve_open', 0);
   const values = async (limits) => (await node.sync({ values: {}, ...(limits !== undefined && { limits }) })).data.commands.map((c) => c.value);
   assert.deepEqual(await values(0), [0]);
+  assert.equal((await put({ limits: { valve_open: { safe: 5 } } })).status, 200);
   assert.equal((await redesign({ valve_open: { min: 5, initial: 5 } })).status, 200);
   assert.deepEqual([await values(0), await values()], [[5], [0]]);
 });
@@ -718,7 +723,7 @@ test('the controller program accepts every set the hub sends, whatever was redes
   if (!python) return t.skip('Python 3.8 or newer is not available');
   const sets = [];
   for (const sim of [true, false]) {
-    const { owner, base, put, post, redesign, controller } = await setUp(t, { sim });
+    const { owner, base, get, put, post, redesign, controller } = await setUp(t, { sim });
     const { node } = await controller({ refill: 0 });
     const keep = async (what, stop) => {
       const set = setOf(await node.sync({ values: {}, limits: 0 }));
@@ -737,6 +742,7 @@ test('the controller program accepts every set the hub sends, whatever was redes
     await keep('a smaller range for a sensor', false);
     assert.equal((await redesign({ air: null })).status, 200);
     await keep('a sensor removed that only a rule used', false);
+    assert.equal((await put({ limits: { ...(await get()).doc.limits, valve_open: { safe: 5 } } })).status, 200);
     assert.equal((await redesign({ valve_open: { min: 5, initial: 5 } })).status, 200);
     await post('stop');
     await keep('stopped', true);
@@ -791,11 +797,12 @@ test('without a safe value, "off" and the emergency stop mean the value closest 
 });
 
 test('a waiting "off" does not become an "on" through a design made in Simulation', async (t) => {
-  const { owner, base, command, controller, redesign } = await setUp(t, { sim: false });
+  const { owner, base, command, controller, redesign, put } = await setUp(t, { sim: false });
   const { node } = await controller({}, 'keeps the limits');
   await command('valve_open', 0);
   await command('refill', 0);
   await owner.call('PATCH', base, { sim: true });
+  assert.equal((await put({ limits: { valve_open: { safe: 60 } } })).status, 200);
   assert.equal((await redesign({ valve_open: { min: 60, initial: 60 } })).status, 200);
   await owner.call('PATCH', base, { sim: false });
   assert.deepEqual(told((await node.sync({ values: {}, limits: 0 })).data.commands), [['refill', 0]]);

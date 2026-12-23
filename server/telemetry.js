@@ -548,6 +548,7 @@ export function registerTelemetry(route) {
     if (!n) throw new HttpError(404, 'not_found');
     transaction(() => {
       col.nodes.del(n.id);
+      if (n.lastSeen && col.projects.get(n.projectId)) col.projects.update(n.projectId, { hadController: true }); // what "off" means still holds for its hardware
       audit('owner', 'node_removed', `"${n.name}"`, ctx.ip);
     });
     broadcast(n.projectId, 'nodes', {});

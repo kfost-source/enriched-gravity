@@ -25,6 +25,8 @@ Tested with simulated hardware only.
 - **An "Off" button** next to every slider. It sends exactly the safe value of that output, which the steps of a slider can miss.
 - **Outputs keep their names:** while AI control is on, or the project uses live hardware, an AI connection cannot change the name, unit, step or number of
   decimals of an output either.
+- **A design keeps what "off" means:** once a controller has been connected, an imported design or an AI connection cannot move the safe value of an
+  output. You change it on the Automation tab.
 - **"Off" holds:** when you switch an output off, or press the emergency stop, controllers are told until they confirm it, also after a restart of
   the hub, and an AI connection cannot switch it on again before that. Update `eg_node.py` for the rest: it accepts nothing but the safe value in
   Simulation, and switches nothing on under limits it does not understand.
