@@ -16,10 +16,9 @@ export const latest = (pid) => Object.fromEntries(Object.entries(liveOf(pid).val
 
 const insertSample = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
 
-export function ingest(project, values) {
+export function ingest(project, values, out = {}) {
   const L = liveOf(project.id);
   const t = now();
-  const out = {};
   for (const c of project.channels) {
     let v = values[c.key];
     if (typeof v === 'boolean') v = v ? 1 : 0;
@@ -33,8 +32,8 @@ export function ingest(project, values) {
     const discrete = c.kind === 'actuator' || c.type === 'boolean';
     // (A clock that was set back must not stop the saving until it has caught up again.)
     if (!prev || (discrete && prev.v !== v) || t < L.saved[c.key] || t - (L.saved[c.key] || 0) >= 10_000) {
-      insertSample.run(project.id, c.key, t, v);
       L.saved[c.key] = t;
+      tryWrite(() => insertSample.run(project.id, c.key, t, v)); // a full disk must not hold up readings or commands
     }
   }
   if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, sim: !!project.sim?.enabled, v: out });
@@ -87,7 +86,6 @@ export function forgetProject(pid) {
   live.delete(pid);
   sim.delete(pid);
   lastOffs.delete(pid);
-  leftOn.delete(pid);
   for (const res of streams.get(pid) || []) closeStream(res);
 }
 
@@ -127,10 +125,22 @@ export function closeEndedStreams() {
   for (const [res, v] of viewers) if (!col.sessions.get(v.hash)) closeStream(res);
 }
 
+/** Write something the hub can do without for now. A full disk is reported once a minute, not on every reading. */
+let complained = -Infinity;
+function tryWrite(fn) {
+  try {
+    fn();
+  } catch (e) {
+    if (performance.now() - complained < 60_000) return;
+    complained = performance.now();
+    console.error(`[enriched-gravity] could not save (is the disk full?): ${e.message}`);
+  }
+}
+
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 /** automation.js checks every command here, and once more just before it is delivered. */
-let guard = { isSafe: (_project, c, value) => value === (c.type === 'boolean' ? 0 : c.min), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => {}, limitsFor: () => null, resting: () => true, safeOf: () => 0, stopped: () => false, running: () => false };
+let guard = { isSafe: (_project, c, value) => value === (c.type === 'boolean' ? 0 : c.min), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holder: () => undefined, rest: () => [], switched: () => {}, limitsFor: () => null, safeOf: () => 0, stopped: () => false };
 export const setOutputGuard = (g) => (guard = g);
 
 const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must never fire later
@@ -170,7 +180,8 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (actor !== 'automation' && !isOff && !S.rateLimit(`cmd:${project.id}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
 
   const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, status: 'pending' };
-  if (actor !== 'automation') audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip); // automation keeps its own log
+  const note = () => audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
+  if (actor !== 'automation' && !isOff) note(); // automation keeps its own log
   if (isOff) {
     offs[c.key] = created;
     cmd.safe = true;
@@ -187,6 +198,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
     for (const old of q) if (old.channel === c.key && old.status !== 'acked') old.status = 'superseded';
     q.push(cmd);
   }
+  if (actor !== 'automation' && isOff) tryWrite(note); // off first, written down second
   broadcast(project.id, 'command', { id: cmd.id, channel: cmd.channel, value, status: cmd.status, by: actor });
   return { id: cmd.id, status: cmd.status };
 }
@@ -206,38 +218,14 @@ function expire(pid, c) {
   broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by });
 }
 
-/**
- * In Simulation the only thing real hardware is told is to switch off, on every sync until it
- * reports that it has: what runs when the owner leaves Live, or presses the emergency stop, must not go on unseen.
- */
-const leftOn = new Map(); // projectId -> outputs that ran when it left Live and have not confirmed since
-/** Real outputs that still have to be switched off, as long as a controller is there to do it. */
-export const stillOn = (project) => (col.nodes.all().some((n) => n.projectId === project.id && nodeView(n).online) && leftOn.get(project.id)) || new Set();
-function restHardware(project, body, node) {
-  const said = body.values && typeof body.values === 'object' && !Array.isArray(body.values) ? body.values : {};
-  const waiting = leftOn.get(project.id) || new Set();
-  if (Array.isArray(body.acks)) for (const id of body.acks.slice(0, 50)) if (typeof id === 'string' && id.startsWith(`rest:${node.id}:`)) waiting.delete(id.slice(`rest:${node.id}:`.length));
-  const out = [];
-  for (const c of project.channels) {
-    if (c.kind !== 'actuator') continue;
-    const v = typeof said[c.key] === 'boolean' ? Number(said[c.key]) : said[c.key];
-    const known = typeof v === 'number' && Number.isFinite(v);
-    if (known && guard.resting(project, c, v)) waiting.delete(c.key);
-    else if (known || waiting.has(c.key) || guard.stopped(project)) out.push({ id: `rest:${node.id}:${c.key}`, channel: c.key, value: guard.safeOf(project, c), issued: now() });
-  }
-  return out;
-}
-
 /** The project now uses its other data source: nothing from the old one may carry over. */
 export function switchSource(project) {
   const pid = project.id;
-  // Real outputs that still run have to stop, although the hub now looks at the simulator.
-  if (project.sim?.enabled) leftOn.set(pid, new Set(project.channels.filter((c) => c.kind === 'actuator' && guard.running(project, c)).map((c) => c.key)));
-  else leftOn.delete(pid);
   resetSim(pid);
   live.delete(pid);
   for (const c of commands.get(pid) || []) if (c.status === 'pending' || c.status === 'sent') expire(pid, c);
   commands.delete(pid);
+  guard.switched(project);
   if (project.sim?.enabled) trySimStep(project, 0.1); // show simulated values at once
 }
 
@@ -264,7 +252,8 @@ function simOf(project) {
   for (const c of project.channels) {
     if (st.vals[c.key] !== undefined) continue;
     const s = c.sim || {};
-    st.vals[c.key] = c.initial ?? s.initial ?? s.value ?? s.base ?? s.offset ?? (c.type === 'boolean' ? 0 : (c.min + c.max) / 2);
+    if (c.kind === 'actuator' && guard.stopped(project)) st.vals[c.key] = guard.safeOf(project, c);
+    else st.vals[c.key] = c.initial ?? s.initial ?? s.value ?? s.base ?? s.offset ?? (c.type === 'boolean' ? 0 : (c.min + c.max) / 2);
   }
   return st;
 }
@@ -440,22 +429,26 @@ export function registerTelemetry(route) {
 
     let accepted = 0;
     let commandsOut = [];
+    const taken = {}; // the readings that were accepted
+    const said = body.values && typeof body.values === 'object' && !Array.isArray(body.values) ? body.values : {};
+    const acks = Array.isArray(body.acks) ? body.acks.slice(0, 50) : [];
     if (project.sim?.enabled) {
       // Simulation and live hardware never mix: readings are ignored and nothing is switched on.
-      commandsOut = restHardware(project, body, node);
+      commandsOut = guard.rest(project, said, acks, node.id);
     } else {
       if (body.values && typeof body.values === 'object' && !Array.isArray(body.values)) {
-        accepted = ingest(project, body.values);
+        accepted = ingest(project, body.values, taken);
         const keys = Object.keys(body.values).filter((k) => project.channels.some((c) => c.key === k)).sort();
         if (keys.join() !== (node.channels || []).join()) node.channels = keys;
       }
+      guard.reported(project, taken, node.id);
+      commandsOut = guard.rest(project, said, acks, node.id);
       const q = commands.get(project.id) || [];
       if (Array.isArray(body.acks)) {
         for (const id of body.acks.slice(0, 50)) {
           const c = q.find((x) => x.id === id && ((x.status === 'sent' && x.node === node.id) || (x.status === 'pending' && x.given?.has(node.id))));
-          if (c) {
+          if (c && guard.acked(project, c.channel, c.value, node.id)) {
             c.status = 'acked';
-            guard.acked(project, c.channel, c.value);
             broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'acked', by: c.by });
           }
         }
@@ -465,7 +458,7 @@ export function registerTelemetry(route) {
       const siblings = col.nodes.all().filter((n) => n.projectId === project.id);
       for (const c of commands.get(project.id) || []) {
         if (c.status !== 'pending') continue;
-        const owner = siblings.find((n) => (n.channels || []).includes(c.channel));
+        const owner = siblings.find((n) => (n.channels || []).includes(c.channel)) || siblings.find((n) => n.id === guard.holder(project, c.channel));
         // An output that no controller reports, for example because reading it failed: switching off goes to all of them.
         const all = c.safe && !owner && siblings.length > 1;
         if (all ? c.given?.has(node.id) : owner ? owner.id !== node.id : siblings.length > 1) continue;
@@ -475,14 +468,14 @@ export function registerTelemetry(route) {
         }
         if (all) (c.given ||= new Set()).add(node.id);
         else Object.assign(c, { status: 'sent', node: node.id });
-        guard.delivered(project, c.channel, c.value);
+        guard.delivered(project, project.channels.find((x) => x.key === c.channel), c.value, node.id);
         commandsOut.push({ id: c.id, channel: c.channel, value: c.value, issued: c.created });
         broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
     }
     if (firstContact || t - (node.saved || 0) > 60_000) {
       node.saved = t;
-      col.nodes.put(node.id, node);
+      tryWrite(() => col.nodes.put(node.id, node));
       if (firstContact) broadcast(project.id, 'nodes', {});
     }
 

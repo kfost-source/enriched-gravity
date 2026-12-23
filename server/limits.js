@@ -26,7 +26,7 @@ export function wallClock(timeZone) {
   };
 }
 
-export const newState = () => ({ sensors: {}, outs: {}, locks: {}, rules: {}, manual: {} });
+export const newState = () => ({ sensors: {}, outs: {}, locks: {}, rules: {}, manual: {}, parked: {}, real: {} }); // the last two belong to automation.js
 const outOf = (state, key) => (state.outs[key] ||= { sent: null, sentAge: 0, running: false, on: 0, run: 0, off: null, date: '', daily: 0, by: null, ending: false });
 
 /** Always a value the output accepts, whatever the document says: a stop must never be refused for its value. */
@@ -227,7 +227,7 @@ export function refusal(doc, c, state, value, stop) {
   const L = doc.limits[c.key], o = outOf(state, c.key);
   if (!L) return null;
   // Switched off a moment ago, and the hardware has not even reported it yet.
-  if (L.minOffSec && o.running && o.sent === safeOf(doc, c)) return 'it has only just stopped';
+  if (L.minOffSec && o.running && o.sent === safeOf(doc, c) && o.sentAge < TRUST_SENT_MS) return 'it has only just stopped';
   return o.blocked || null;
 }
 
