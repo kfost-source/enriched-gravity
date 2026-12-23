@@ -65,7 +65,8 @@ const LOOK = `(() => {
 const KEPT = [
   // The visible text of a part in the drawing is its tag and its reading, with the name in between.
   // The walk with the keyboard compares the two by itself.
-  /^label-content-name-mismatch \([a-z]+\): (\S+ > )*g\[data-tag="[^"]*"\]$/,
+  // Each part is in both drawings, wide and narrow, so axe-core adds the drawing and one more attribute to its tag.
+  /^label-content-name-mismatch \([a-z]+\): (\S+ > )*(g|\.device)\[data-tag="[^"]*"\](\[(aria-label|role)="[^"]*"\])?$/,
 ];
 
 const tidy = (wrong) => { if (wrong.length) assert.fail([...new Set(wrong)].join('\n')); };
