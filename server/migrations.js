@@ -88,6 +88,8 @@ export const MIGRATIONS = [
     version: 5,
     name: 'schedules, rules and limits',
     up: (db) => db.exec(`
+      -- automation-restore.js of older versions reads this table when somebody goes back or restores. Never rename
+      -- the table, or its columns project, doc, state, enabled, stop and revision: an emergency stop would be lost.
       -- enabled and previewed hold a fingerprint of the settings they were given for.
       CREATE TABLE automation (
         project TEXT PRIMARY KEY, doc TEXT NOT NULL, state TEXT NOT NULL, enabled TEXT, off_reason TEXT, stop INTEGER NOT NULL,

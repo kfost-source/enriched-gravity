@@ -2,10 +2,12 @@
 // What a restored backup may do to automation: nothing by itself. Settings come from the backup.
 // An emergency stop, running times and what real hardware is doing are facts of today, so they stay.
 import path from 'node:path';
+import { checkSaved } from './automation-format.js';
 import { endLater, hardwareView, newState, safeOf } from './limits.js';
 import { migrate } from './migrations.js';
 
 const hasTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'automation'").get();
+const EMPTY_DOC = '{"version":1,"timeZone":"UTC","sensors":{},"limits":{},"programs":[]}';
 const parse = (text) => {
   try {
     const v = JSON.parse(text);
@@ -33,6 +35,123 @@ export function pauseAutomation(db) {
   }
 }
 
+/**
+ * For going back to an earlier version of the app, with its database. That version may be older than this file, so
+ * its database is not upgraded: one without automation has nothing that could switch by itself, and no emergency stop.
+ * @param current opens the database in use until now. It may fail
+ * @returns null, or what the owner has to know
+ */
+export function keepAutomationSafe(current, next, file) {
+  if (!hasTable(next)) return stopLost(current);
+  pauseAutomation(next);
+  let db;
+  try {
+    db = current();
+    // Can it be read, and is everything there? A problem with `next` is another matter.
+    const rows = new Set(db.prepare('SELECT * FROM automation').all().map((r) => r.project));
+    const projects = new Set(db.prepare("SELECT id FROM docs WHERE col = 'projects'").all().map((r) => r.id));
+    for (const { project } of next.prepare('SELECT project FROM automation').all()) if (projects.has(project) && !rows.has(project)) throw new Error('settings are missing');
+  } catch {
+    close(db);
+    return keepStops(current, next);
+  }
+  try {
+    carryAutomation(db, next, file);
+  } finally {
+    close(db);
+  }
+  return null;
+}
+const close = (db) => {
+  try {
+    db?.close();
+  } catch {
+    /* it was only read */
+  }
+};
+/** For a version without an emergency stop: was one on? */
+function stopLost(current) {
+  let db;
+  try {
+    db = current();
+    if (!hasTable(db) || !db.prepare('SELECT 1 FROM automation WHERE stop <> 0').get()) return null;
+  } catch {
+    return null;
+  } finally {
+    close(db);
+  }
+  return 'An emergency stop was on. The version that runs now has none, so nothing holds it any more. Look at your hardware. Schedules and rules do not run in that version either.';
+}
+
+/**
+ * For a change of version that did not work: `next` is the database from before it, `current` the one that was tried.
+ * All goes on as before, but what the owner stopped or switched off meanwhile stays so. Where nobody can tell, a
+ * project with outputs is stopped. Doing it again changes nothing and returns the same.
+ * @param current opens the tried database. It may fail
+ * @returns null, or what the owner has to know
+ */
+export function keepStops(current, next) {
+  if (!hasTable(next)) return stopLost(current);
+  const tried = readTried(current, versionOf(next));
+  const known = { projects: null, unknown: 0, damaged: 0 };
+  const load = next.prepare('SELECT * FROM automation WHERE project = ?');
+  const save = next.prepare(`INSERT OR REPLACE INTO automation (project, doc, state, enabled, off_reason, stop, previewed, set_print, revision)
+    VALUES (:project, :doc, :state, :enabled, :off_reason, :stop, :previewed, '', :revision)`);
+  // One by one: a damaged page must not lose the stop of another project, nor keep the hub from starting for good.
+  const attempt = (fn) => {
+    try {
+      fn();
+    } catch (e) {
+      if (!isDamage(e)) throw e; // a full disk may pass, so that is tried again
+      known.damaged++;
+    }
+  };
+  attempt(() => (known.projects = next.prepare("SELECT id, data FROM docs WHERE col = 'projects'").all()));
+  for (const { id, data } of known.projects || []) {
+    attempt(() => {
+      const row = load.get(id), now = tried?.rows.get(id);
+      const was = row || { project: id, doc: EMPTY_DOC, state: JSON.stringify(newState()), enabled: null, off_reason: null, stop: 0, previewed: null, revision: 0 };
+      const channels = parse(data)?.channels, hasOutputs = !Array.isArray(channels) || channels.some((c) => c?.kind === 'actuator');
+      // Its settings were there before, and are gone although the project is not.
+      const unknown = !tried || (!!row && !now && tried.hasTable && tried.projects.has(id));
+      if (unknown && hasOutputs) known.unknown++;
+      const stop = was.stop || (unknown ? hasOutputs : now?.stop) ? 1 : 0;
+      // Going back switches schedules off by itself, so there that says nothing about what the owner wants.
+      const off = stop || (!unknown && !tried.isOlder && !now?.enabled);
+      if (stop === was.stop && !(off && was.enabled)) return;
+      const reason = !off || !was.enabled ? was.off_reason : unknown ? 'Nobody can tell what was stopped while another version was tried.' : 'It was off, or stopped, when the other version was given up.';
+      const { set_print: _, ...values } = { ...was, stop, enabled: off ? null : was.enabled, off_reason: reason, revision: Math.max(was.revision, now?.revision ?? 0) };
+      save.run(values);
+    });
+  }
+  return [
+    known.unknown ? CANNOT_TELL : null,
+    known.damaged ? DAMAGED : null,
+  ].filter(Boolean).join(' ') || null;
+}
+const CANNOT_TELL = 'The newer or tried database cannot be read properly, so nobody can tell whether an emergency stop was on. It is on now in every project with outputs where that is so. Look at your hardware before you release it.';
+export const DAMAGED = 'Part of the database is damaged, so an emergency stop may be lost. Look at your hardware, and press the emergency stop again where you need it. Then restore a backup.';
+export const isDamage = (e) => [11, 26].includes(e.errcode & 0xff); // SQLITE_CORRUPT, SQLITE_NOTADB
+const versionOf = (db) => db.prepare('PRAGMA user_version').get().user_version;
+/** Null if it cannot be relied on. */
+function readTried(open, version) {
+  let db;
+  try {
+    db = open();
+    const projects = new Set(db.prepare("SELECT id FROM docs WHERE col = 'projects'").all().map((r) => r.id)); // an empty file has no such table
+    // Only a version from before the table can be without it. Otherwise it is damaged, or has another form.
+    const isOlder = versionOf(db) < version, has = hasTable(db);
+    if (!has && !isOlder) return null;
+    const list = has ? db.prepare('SELECT project, stop, enabled, revision FROM automation').all() : [];
+    if (!list.every((r) => [0, 1].includes(r.stop) && Number.isSafeInteger(r.revision))) return null;
+    return { projects, isOlder, hasTable: has, rows: new Map(list.map((r) => [r.project, r])) };
+  } catch {
+    return null;
+  } finally {
+    close(db);
+  }
+}
+
 /** @param current the database in use until now @param next the one that takes its place, in the file `file` */
 export function carryAutomation(current, next, file) {
   if (!hasTable(current)) return;
@@ -44,23 +163,33 @@ export function carryAutomation(current, next, file) {
   const save = next.prepare(`INSERT OR REPLACE INTO automation (project, doc, state, enabled, off_reason, stop, previewed, set_print, revision)
     VALUES (:project, :doc, :state, NULL, :off_reason, :stop, :previewed, '', :revision)`);
   next.exec('BEGIN');
-  for (const row of rows) {
-    const was = projectOf(current, row.project), will = projectOf(next, row.project);
-    if (!will) continue; // made after the backup
-    const doc = parse(row.doc), today = parse(row.state);
-    const to = load.get(row.project) || { project: row.project, doc: '{"version":1,"timeZone":"UTC","sensors":{},"limits":{},"programs":[]}', state: JSON.stringify(newState()), off_reason: null, previewed: null, revision: 0 };
-    let state = null;
-    try {
-      if (doc && today && was && parse(to.state)) state = JSON.stringify(carried(today, doc, was, will));
-    } catch {
-      /* damaged */
+  try {
+    for (const row of rows) {
+      const was = projectOf(current, row.project), will = projectOf(next, row.project);
+      if (!will) continue; // made after the backup
+      const doc = parse(row.doc), today = parse(row.state);
+      const to = load.get(row.project) || { project: row.project, doc: EMPTY_DOC, state: JSON.stringify(newState()), off_reason: null, previewed: null, revision: 0 };
+      let state = null;
+      try {
+        checkSaved(row, was.channels);
+        if (parse(to.state)) state = JSON.stringify(carried(today, doc, was, will));
+      } catch {
+        /* damaged */
+      }
+      // A row that cannot be read counts as stopped, here as in the hub.
+      const { set_print: _, enabled: __, ...values } = { ...to, stop: row.stop || to.stop || !state ? 1 : 0, revision: Math.max(row.revision, to.revision) };
+      if (state) values.state = state;
+      save.run(values);
     }
-    // A row that cannot be read counts as stopped, here as in the hub.
-    const { set_print: _, enabled: __, ...values } = { ...to, stop: row.stop || to.stop || !state ? 1 : 0, revision: Math.max(row.revision, to.revision) };
-    if (state) values.state = state;
-    save.run(values);
+    next.exec('COMMIT');
+  } catch (e) {
+    try {
+      next.exec('ROLLBACK');
+    } catch {
+      /* SQLite has done it already, for example on a full disk */
+    }
+    throw e;
   }
-  next.exec('COMMIT');
 }
 
 function carried(today, doc, was, will) {
