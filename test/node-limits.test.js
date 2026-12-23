@@ -64,6 +64,19 @@ test('for an output whose safe value is not 0, a late press to that value is the
   assert.deepEqual((await node.sync({ values: {} })).data.commands.map((c) => c.value), [100]);
 });
 
+test('a design made in Simulation never reaches the controller', async (t) => {
+  const { owner, id, node, put } = await setUp(t);
+  await put({ valve_open: { maxOnSec: 600 } });
+  const held = async (limits) => (await node.sync({ values: {}, limits })).data;
+  const live = JSON.parse((await held(0)).limits.set);
+  await owner.call('PATCH', `/api/projects/${id}`, { sim: true });
+  await put({ valve_open: { maxOnSec: 600, safe: 100 } });
+  assert.equal((await held(live.revision)).limits, undefined);
+  assert.equal((await held(0)).limits, undefined);
+  await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
+  assert.equal(JSON.parse((await held(live.revision)).limits.set).limits.valve_open.safe, 100, 'once it is live again, it does');
+});
+
 test('the hardware client enforces a limit set in the hub after the hub is gone', { timeout: 60_000 }, async (t) => {
   const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys; sys.exit(sys.version_info < (3, 8))']).status === 0);
   if (!python) return t.skip('Python 3.8 or newer is not available');

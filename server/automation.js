@@ -83,6 +83,9 @@ export function limitSet(project) {
 /** For a controller that has revision `held`: the set if it needs one, and the local day, for daily limits. */
 function limitsFor(project, held) {
   const a = of(project);
+  // In Simulation the design is free to change, and a controller works out its safe values from its set.
+  // It has put its outputs in their safe state and gets no commands, so it keeps the set it has.
+  if (project.sim?.enabled) return null;
   let set = limitSet(project);
   // The hub was restored from an older backup: what it has now must count as newer than what it sent then.
   if (held > set.revision) {

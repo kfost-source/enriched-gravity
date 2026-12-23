@@ -676,6 +676,7 @@ class Controller:
         self.acks = []          # commands applied since the last successful sync
         self.faults = {}        # sensor -> error, for faults that are still present
         self.failed_syncs = 0
+        self.simulation = False  # the hub shows a simulation: nobody is watching these outputs
         self.is_safe = True     # False while fail_safe() is owed and has not succeeded yet
         self.stopping = False
         self.finishing = False  # on the way out: a stop signal has nothing left to interrupt
@@ -727,8 +728,14 @@ class Controller:
             raise ValueError("they are for another project")
         if self.hub and data["revision"] <= self.hub.data["revision"]:
             raise ValueError("they are older than the ones in use")
-        own_safe = {k: o.own_safe for k, o in self.outputs.items() if o.own_safe is not None}
-        self.hub = HubLimits(data, self.hub, after_restart or self.hub is None, own_safe)
+        old, own_safe = self.hub, {}
+        if old and (data["stop"] or old.stop):
+            own_safe.update(old.safe)  # during a stop, nothing may change which value is safe
+        own_safe.update({k: o.own_safe for k, o in self.outputs.items() if o.own_safe is not None})
+        self.hub = HubLimits(data, old, after_restart or old is None, own_safe)
+        for channel in old.outputs if old else ():
+            if channel not in self.hub.outputs and old.state[channel]["sent"] not in (None, old.safe[channel]):
+                self.switch_off(channel, old.safe[channel], "the hub no longer knows this output")
         self.hub_text, self.hub_signature, self.distrust = text, signature, False
         for channel, output in self.outputs.items():
             if output.own_safe is None:
@@ -1092,8 +1099,10 @@ class Controller:
         self.failed_syncs = 0
         if want_channels and "channels" in reply:
             self.demo.describe(reply["channels"])
-        if reply.get("mode") == "simulation":
+        was, self.simulation = self.simulation, reply.get("mode") == "simulation"
+        if self.simulation and not was:
             log("[node] the project is in Simulation mode: readings are ignored until you switch it to Live hardware")
+            self.make_safe("the project was switched to Simulation")
         self.take_limits(reply)
         # These commands may be from before anything that happened since the last sync.
         known, self.known = self.known, interventions
