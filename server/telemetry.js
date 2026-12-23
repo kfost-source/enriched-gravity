@@ -533,7 +533,11 @@ export function registerTelemetry(route) {
         c.nodes.add(node.id);
         const value = valueOf(c);
         guard.delivered(project, project.channels.find((x) => x.key === c.channel), value, node.id, c.id);
-        commandsOut.push({ id: c.id, channel: c.channel, value, issued: t - (hubClock() - c.created) });
+        // The minimum may have changed since an "off" was given. The lower one is off for the controller as well,
+        // except for one that keeps the limits: it refuses what is outside the range it has just been given.
+        const def = project.channels.find((x) => x.key === c.channel);
+        const sent = c.off && value === def.min && node.limits === null ? Math.min(c.value, value) : value;
+        commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: t - (hubClock() - c.created) });
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
     }

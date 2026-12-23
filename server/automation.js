@@ -352,6 +352,7 @@ const isReading = (v) => typeof v === 'boolean' || (typeof v === 'number' && Num
 const guard = {
   limitsFor,
   isSafe: (project, c, value) => value === safeOf(of(project).doc, c),
+  safeOf: (project, c) => safeOf(of(project).doc, c),
   /** Why this output may not be set to this value now, or null. */
   refuse(project, c, value) {
     const a = of(project);

@@ -684,3 +684,13 @@ test('saved states of an earlier version are read, and damaged ones stop the pro
     assert.deepEqual([(await get()).broken, (await get()).stop], [true, true]);
   }
 });
+
+test('a waiting "off" follows a new range on a controller that keeps the limits', async (t) => {
+  const { command, controller, redesign } = await setUp(t, { sim: false });
+  const { node } = await controller({ valve_open: 0 });
+  await command('valve_open', 0);
+  const values = async (limits) => (await node.sync({ values: {}, ...(limits !== undefined && { limits }) })).data.commands.map((c) => c.value);
+  assert.deepEqual(await values(0), [0]);
+  assert.equal((await redesign({ valve_open: { min: 5, initial: 5 } })).status, 200);
+  assert.deepEqual([await values(0), await values()], [[5], [0]]);
+});
