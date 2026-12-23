@@ -6,7 +6,7 @@ import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { lived } from './lived.js';
 import { HttpError } from './security.js';
-import { broadcast, latest, noPressBefore, queueCommand, setOutputGuard, simulate } from './telemetry.js';
+import { broadcast, commandWaits, latest, noPressBefore, simulatedValue, queueCommand, setOutputGuard, simulate } from './telemetry.js';
 import { SAVE_MS, endLater, endManual, hardwareView, newState, noteSent, oweOff, oweRest, refusal, resumeOwed, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
 import { uptime } from './clock.js';
 import { EMPTY, Refused, channelPrint, checkSaved, designConflict, loosened, otherSafe, validateAutomation } from './automation-format.js';
@@ -406,6 +406,56 @@ export function remembersOutput(project, key) {
   if (a.doc.programs.some((p) => p.output === key || p.sensor === key)) return true;
   return Object.hasOwn(outs, key) || Object.hasOwn(parked, key) || Object.values(real).some((x) => x.key === key) || !!held.live?.channels?.[key] || Object.hasOwn(a.doc.limits, key) || Object.hasOwn(a.doc.sensors, key);
 }
+
+const nodesOf = (project) => col.nodes.all().filter((n) => n.projectId === project.id);
+const FRESH_MS = 20_000;
+/**
+ * Why nobody can be sure that this output is off, or null. Asked before it is removed, or before its range, its step or
+ * its safe value changes: afterwards the hub might be unable to switch it off, or mean something else by "off".
+ */
+export function whyNotOff(project, c) {
+  const a = of(project), nodes = nodesOf(project).filter((n) => n.lastSeen), live = !project.sim?.enabled, safe = safeOf(a.doc, c);
+  if (a.broken) throw unreadable();
+  if (a.stop) return 'Release the emergency stop first.';
+  if (!live && simulatedValue(project, c.key) !== safe) return `${c.label} is on. Switch it off first.`;
+  const gone = 'If its controller no longer exists, delete it on the Hardware tab.';
+  if (realOf(a, c.key).length) return `The controller has not said that ${c.label} is off. Switch it off first. ${gone}`;
+  if (!nodes.length) return null; // no controller was ever connected, so none was told to run it
+  if (a.state.outs[c.key]?.owed || a.state.parked[c.key]?.owed || commandWaits(project.id, c.key)) return `The controller has not confirmed “off” for ${c.label} yet. Wait for it. ${gone}`;
+  if (!live) return null;
+  const x = a.acked[c.key], seen = latest(project.id)[c.key];
+  if (x?.safe && x.value === safe) return null;
+  if (seen && now() - seen.t < FRESH_MS && same(c, seen.v, safe)) return null;
+  if (a.gaveUp[c.key] && !nodes.some((n) => n.channels?.includes(c.key))) return null; // every controller was asked, and none has it
+  return `No controller has confirmed that ${c.label} is off. Switch it off first, and wait until it is applied. ${gone}`;
+}
+/**
+ * On live hardware its controller must have the new settings before this output may run again: until then, it would go by the
+ * old range or the old safe value. Call it in the transaction that saves the change.
+ */
+export function followNewSettings(project, key) {
+  const a = of(project);
+  delete a.acked[key];
+  delete a.near[key];
+  if (project.sim?.enabled) return;
+  a.state.follow[key] = { revision: limitSet(project).revision };
+  save(a);
+}
+/** It was removed: nothing has to follow any more. What it did stays known under its key. */
+export function forgetFollow(project, key) {
+  delete of(project).state.follow[key];
+  dirty(of(project));
+}
+function waitsForController(project, a, key) {
+  const f = a.state.follow[key];
+  if (!f || project.sim?.enabled) return false;
+  const nodes = nodesOf(project), mine = nodes.filter((n) => n.channels?.includes(key));
+  // One that never keeps limits cannot follow. The hub alone checks its commands, as it always did.
+  return (mine.length ? mine : nodes).some((n) => Number.isSafeInteger(n.limits) && n.limits < f.revision);
+}
+/** The schedules and rules that use this sensor or output. */
+export const programsWith = (project, key) => of(project).doc.programs.filter((p) => p.output === key || p.sensor === key).map((p) => p.name);
+
 function runs(a, key, node, unsure = false) {
   const x = a.state.real[nameOf(key, node)];
   if (x && (!x.unsure || unsure)) return;
@@ -457,7 +507,7 @@ const guard = {
   /** Why this output may not be set to this value now, or null. */
   refuse(project, c, value) {
     const a = of(project);
-    return refusal(a.doc, c, a.state, value, a.stop);
+    return refusal(a.doc, c, a.state, value, a.stop) ?? (value !== safeOf(a.doc, c) && waitsForController(project, a, c.key) ? 'its controller has not taken over the new settings yet' : null);
   },
   /** @param forOwner the owner gave it, or it takes the place of something the owner gave */
   sent(project, c, value, actor, forOwner = actor === 'owner') {
@@ -562,9 +612,9 @@ const guard = {
         warn('could not save that it is off', e);
       }
     }
-    const { real, parked, outs } = a.state;
+    const { real, parked, outs, follow } = a.state;
     for (const o of Object.values(outs)) Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
-    a.state = { ...newState(), real, outs: parked, parked: outs };
+    a.state = { ...newState(), real, follow, outs: parked, parked: outs };
     if (sim) {
       a.state.held = { live: hardwareView(a.doc, project.channels) };
       toRest(project, a);
@@ -790,7 +840,7 @@ export function registerAutomation(route) {
       return [c.key, {
         safe: safeOf(a.doc, c), by: now_?.by ?? null, reason: now_?.reason || null, name: now_?.name || null,
         automatic: programmed(project, a, c.key), manualLeftMs: a.state.manual[c.key]?.left ?? null,
-        todayMs: L && o ? Math.round(o.daily) : 0, refused: refusal(a.doc, c, a.state, c.type === 'boolean' ? 1 - safeOf(a.doc, c) : safeOf(a.doc, c) === c.max ? c.min : c.max, a.stop),
+        todayMs: L && o ? Math.round(o.daily) : 0, refused: guard.refuse(project, c, c.type === 'boolean' ? 1 - safeOf(a.doc, c) : safeOf(a.doc, c) === c.max ? c.min : c.max),
       }];
     });
     return {
@@ -807,17 +857,23 @@ export function registerAutomation(route) {
     if (ctx.body.base !== docPrint(a.doc)) throw new HttpError(409, 'automation_changed', 'The automation was changed in another window. Load it again, then make your change.');
     const doc = checked(project, ctx.body.doc);
     if (a.stop && otherSafe(a.doc, doc, project.channels).length) throw new HttpError(409, 'stopped', 'Release the emergency stop before you change a safe value.');
+    const moved = otherSafe(a.doc, doc, project.channels);
+    if (!project.sim?.enabled) for (const key of moved) {
+      const why = whyNotOff(project, project.channels.find((c) => c.key === key));
+      if (why) throw new HttpError(409, 'output_not_off', `Its safe value cannot change now. ${why}`);
+    }
     const weaker = loosened(a.doc, doc, project.channels);
     if (weaker.length && ctx.session.sudoUntil < lived()) throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
     const same_ = docPrint(doc) === docPrint(a.doc);
     if (same_) return view(project);
-    const newSafe = otherSafe(a.doc, doc, project.channels).length > 0;
+    const newSafe = moved.length > 0;
     const next = { doc, clock: wallClock(doc.timeZone) };
     if (a.enabled && !whyNot(project, a) && onlyLess(a.doc, doc)) next.enabled = next.previewed = print(project, doc);
     else if (a.enabled) Object.assign(next, { enabled: null, offReason: 'It was changed. Preview it again, then switch it on.' });
     change(a, next, () => {
       audit('owner', 'automation_changed', `${project.name}: ${counted(doc.programs.length, 'schedule or rule', 'schedules and rules')}, limits for ${counted(Object.keys(doc.limits).length, 'output', 'outputs')}${weaker.length ? `, weaker limits for ${weaker.join(', ')}` : ''}`, ctx.ip);
       if (a.enabled === null && next.offReason) audit('owner', 'automation_off', `${project.name}: ${next.offReason}`, ctx.ip);
+      for (const key of moved) followNewSettings(project, key);
     });
     a.state.locks = {}; // numbered by place in the list, so they start over
     if (!a.enabled) endManual(a.state);

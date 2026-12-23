@@ -112,7 +112,35 @@ export async function wordsChecks(fx, check, shots) {
       await page.until(`!document.querySelector('.modal') && document.querySelector('.widget[data-key="heater"] .val')?.innerText.startsWith('20')`, 'the new output at its lowest value');
       await picture('added-by-hand');
       await open(`${M}/dashboard`, `document.querySelector('.widget')`);
-      assert.equal(await page.eval(`!!document.querySelector('[data-add]')`), false, 'a machine brings its own devices');
+      assert.equal(await page.eval(`!!document.querySelector('[data-add], [data-edit]')`), false, 'a machine brings its own devices');
+
+      await open(`#/p/${project.id}/dashboard`, `document.querySelector('[data-edit="heater"]')`);
+      await hub.call('POST', `/api/projects/${project.id}/commands`, { channel: 'heater', value: 50 });
+      await page.click('[data-edit="heater"]');
+      await page.until(says('Change “Heater”', '.modal'));
+      await fill('Highest', 90);
+      await page.click('.modal .btn.primary');
+      await page.until(says('Switch it off first', '.modal'));
+      await picture('change-output');
+      await page.click('.modal .error .btn');
+      await page.until(says('It is off. Try again', '.modal'));
+      await page.click('.modal .btn.primary');
+      await page.until(`!document.querySelector('.modal') && document.querySelector('.widget[data-key="heater"] input')?.max === '90'`, 'the new range');
+      await page.click('[data-edit="tank_level"]');
+      await page.until(says('Change “Tank level”', '.modal'));
+      await fill('Name', 'Main tank');
+      await picture('change-sensor');
+      await page.click('.modal .btn.primary');
+      await page.until(`!document.querySelector('.modal') && document.querySelector('.widget[data-key="tank_level"]')?.innerText.includes('Main tank')`, 'the new name');
+      await page.until(`document.activeElement?.dataset.edit === 'tank_level'`, 'the keyboard back on the button');
+      await picture('change-dashboard');
+      await page.click('[data-edit="heater"]');
+      await page.until(`document.querySelector('.modal .danger')`);
+      await page.click('.modal .danger');
+      await page.until(says('Remove “Heater”?', '.modal'));
+      await picture('remove-output');
+      await page.click('.modal .actions .danger');
+      await page.until(`!document.querySelector('.modal') && !document.querySelector('.widget[data-key="heater"]') && document.querySelector('.widget')`, 'the output gone');
     });
     await check('the dashboard says why a limit holds an output back', async () => {
       const pump = tank.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean');

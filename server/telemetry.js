@@ -375,6 +375,21 @@ export function simulatedMachine(project, name) {
   return ((simOf(project).machines ||= {})[name] ||= MACHINES[name]());
 }
 
+/** What an output is set to in Simulation. */
+export const simulatedValue = (project, key) => simOf(project).vals[key];
+/** After its range changed, an output that was off is off again, at its new safe value. */
+export function restSimulated(project, c) {
+  simOf(project).vals[c.key] = guard.safeOf(project, c);
+  ingest(project, { [c.key]: simOf(project).vals[c.key] });
+}
+/** Its last reading, once a sensor or output is no longer in the design. */
+export function forgetReading(pid, key) {
+  const L = live.get(pid);
+  if (!L) return;
+  delete L.values[key];
+  delete L.saved[key];
+}
+
 function simStep(project, dt) {
   const st = simOf(project);
   for (const k of Object.keys(st.vals)) if (!project.channels.some((c) => c.key === k)) delete st.vals[k];

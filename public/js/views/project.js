@@ -70,7 +70,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   let locked = !!saved;
   let losses = 0; // counted here, because a press can outlive the card it was made on
   const setLocked = (on) => { if (on && !locked) losses++; locked = on || !!saved; ctl?.onLock?.(); };
-  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses, off: () => offValue(c), safeUnknown: () => !!project.safeUnknown }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
+  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses, off: () => offValue(c), safeUnknown: () => !!project.safeUnknown, edit: tab === 'dashboard' && mayAdd() ? editChannel : null }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
   // The hub's own clock minus this page's stopwatch, as [when heard, difference]; empty until the hub has
   // said. A message that came late makes the difference too small, so the largest of the last minute counts.
   let clocks = [], lastPress = 0;
@@ -238,7 +238,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       },
     };
   }
-  let added = null;
+  let redrawn = null;
   function drawTab() {
     const y = window.scrollY;
     touched = false;
@@ -247,8 +247,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
     clear(body);
     if (!project) return body.append(loadingNote('Loading the project'), h('div.widgets', skeletonCards(6, 'widget')));
     ctl = VIEWS[tab]();
-    // After adding something the keyboard goes on from the same button, which was drawn again.
-    if (added && performance.now() - added.at < 3000 && document.activeElement === document.body) body.querySelector(`[data-add="${added.kind}"]`)?.focus({ preventScroll: true });
+    // After adding or changing something the keyboard goes on from the same button, which was drawn again.
+    if (redrawn && performance.now() - redrawn.at < 3000 && document.activeElement === document.body) (body.querySelector(redrawn.again) ?? body.querySelector('[data-add]'))?.focus({ preventScroll: true });
     if (window.scrollY !== y) window.scrollTo(0, y); // a redraw in place must not move the page
   }
 
@@ -478,16 +478,22 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /** Add a sensor or an output by hand. A machine brings its own, and a saved copy cannot be changed. */
   const mayAdd = () => !saved && !project.scene.objects.some((o) => o.type === 'model') && !project.channelDefs.some((c) => c.sim?.model === 'machine');
+  /** @param again what the keyboard goes back to once the tab is drawn again */
+  async function channelForm(kind, again, more) {
+    try {
+      const m = await import('./channel-form.js');
+      m.channelForm(kind, { project: () => project, reload: () => reload(true), ...more,
+        done: () => { redrawn = { again, at: performance.now() }; return tab === 'dashboard' ? load(true) : (location.hash = `#/p/${id}/dashboard`); } });
+    } catch (e) {
+      toast(e.message, 'bad');
+    }
+  }
+  function editChannel(c) {
+    channelForm(c.kind, `[data-edit="${c.key}"]`, { old: c, off: c.kind === 'actuator' ? () => command(c.key, offValue(c), press()) : null });
+  }
   function addButtons() {
     if (!mayAdd()) return null;
-    const add = (kind) => busy(async () => {
-      try {
-        const { addChannel } = await import('./channel-form.js');
-        addChannel(kind, { project: () => project, reload: () => reload(true), done: () => { added = { kind, at: performance.now() }; return tab === 'dashboard' ? load(true) : (location.hash = `#/p/${id}/dashboard`); } });
-      } catch (e) {
-        toast(e.message, 'bad');
-      }
-    });
+    const add = (kind) => busy(() => channelForm(kind, `[data-add="${kind}"]`));
     return h('div.row.wrap', [['sensor', 'Add sensor'], ['actuator', 'Add output']].map(([kind, label]) => h('button.btn.sm', { type: 'button', 'data-add': kind, on: { click: add(kind) } }, icon('plus', 14), label)));
   }
 

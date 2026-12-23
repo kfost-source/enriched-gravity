@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Dashboard widgets: one card per channel. Sensors show a value with a trend;
 // actuators add a control that sends a bounded command to the hub.
-import { h, s, toggle, fmtValue, withUnit, ago, hubNow } from './dom.js';
+import { h, s, icon, toggle, fmtValue, withUnit, ago, hubNow } from './dom.js';
 import { sparkline } from './chart.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -41,7 +41,7 @@ function limitText(ch) {
  *                 command(key, value, press) => Promise<{status, elsewhere}> sends it (actuators only);
  *                 losses() is how often the connection was lost, so that a press never waits across that;
  *                 off() is the safe value the owner set; safeUnknown() tells that the hub cannot read it,
- *                 and every controller uses its own
+ *                 and every controller uses its own; edit(ch) opens the form to change it, where that is possible
  * @param onOpen   opens the full chart (number sensors only)
  * @param saved    the value is a saved copy, so it is old however recent it looks
  */
@@ -49,7 +49,8 @@ export function createWidget(ch, to, onOpen, saved = false) {
   const valueEl = h('span', '–'), unit = h('small', ch.type === 'boolean' ? '' : ch.unit);
   const state = h('div.state'), why = h('p.small.muted.why.hidden');
   const dot = h('span.dot', { role: 'img', 'aria-label': 'No reading yet', style: { color: 'var(--faint)' } });
-  const card = h('div.card.flat.widget.stale', { class: ch.labels ? 'words' : '', 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label), dot));
+  const card = h('div.card.flat.widget.stale', { class: ch.labels ? 'words' : '', 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label),
+    to.edit ? h('div.row', h('button.btn.sm.ghost', { type: 'button', 'data-edit': ch.key, 'aria-label': `Change ${ch.label}`, 'data-tip': 'Change or remove', on: { click: () => to.edit(ch) } }, icon('cog', 14)), dot) : dot));
   let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, off = null, target = null, pendingUntil = 0;
   let refused = false; // the text says what became of the last press, and stays until the next one
 
