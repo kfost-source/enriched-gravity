@@ -3,6 +3,7 @@
 import { h, icon, segmented } from '../dom.js';
 import { session } from '../api.js';
 import { MENUS } from '../popup.js';
+import { colorChoices } from './colors.js';
 
 /** Colours and menu. Also shown on a project's Settings page. */
 export function appearanceCard(cls = '') {
@@ -20,7 +21,7 @@ export function appearanceCard(cls = '') {
   draw();
   window.addEventListener('eg:menu', draw);
   return h('section.card.appearance', { class: cls }, h('h2', 'Appearance'), h('p.muted', 'Kept on this device. It applies to the whole app.'),
-    h('h3', 'Colors'), colours,
+    h('h3', 'Dark or light'), colours, colorChoices(),
     h('div.menu-choice', h('h3', 'Menu'), menus),
     h('h3', 'Logo'), logo, h('p.muted.small', 'The name “Enriched Gravity” in the menu. Without it, the menu moves into its place.'));
 }
