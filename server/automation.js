@@ -5,8 +5,8 @@ import { log } from './log.js';
 import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
-import { broadcast, latest, queueCommand, setOutputGuard, simulate } from './telemetry.js';
-import { endLater, endManual, hardwareView, newState, noteSent, refusal, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
+import { broadcast, latest, noPressBefore, queueCommand, setOutputGuard, simulate } from './telemetry.js';
+import { endLater, endManual, hardwareView, newState, noteSent, oweOff, oweRest, refusal, resumeOwed, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
 import { EMPTY, Refused, channelPrint, designConflict, loosened, otherSafe, validateAutomation } from './automation-format.js';
 
 const now = S.now;
@@ -57,7 +57,7 @@ function of(project) {
     }
     a = {
       project: project.id, enabled: null, offReason: null, stop: false, previewed: null, setPrint: '', revision: 0, broken: false, ...saved,
-      clock: wallClock(saved.doc.timeZone), last: performance.now(), outputs: {}, faults: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, told: {}, savedAt: 0, rows: 0, unsaved: false,
+      clock: wallClock(saved.doc.timeZone), last: performance.now(), outputs: {}, faults: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, savedAt: 0, rows: 0, unsaved: false,
     };
     loaded.set(project.id, a);
     if (project.sim?.enabled) toRest(project, a); // in case the hub stopped in the middle of a switch
@@ -286,11 +286,17 @@ function tick(project) {
     const since = seen && seen.age <= a.state.outs[c.key].sentAge + 50; // reported after it was told
     // The last report may come from one of two controllers, while the other one still runs the output.
     const elsewhere = !project.sim?.enabled && o.value === safeOf(a.doc, c) && realOf(a, c.key).length > 0;
-    const done = fresh ? same(c, seen.v, o.value) && (since || a.stop) && !elsewhere : a.acked[c.key]?.value === o.value && !a.stop;
+    // What the owner switched off is confirmed once every controller that was told has said so.
+    const confirmed = a.acked[c.key]?.value === o.value && !a.state.outs[c.key].owed;
+    const done = fresh ? same(c, seen.v, o.value) && (since || a.stop) && !elsewhere : confirmed && !a.stop;
     // An "off" from a person ends with a confirmation, whatever is reported after it. One from a limit goes by the reports.
-    const enough = done || (o.by === 'idle' && ((a.state.outs[c.key].once && a.acked[c.key]?.value === o.value) || a.gaveUp[c.key]));
-    if (enough && !first && o.by === 'idle' && !programmed(project, a, c.key)) takeOver(a.state, c.key); // nothing left to do
-    if (first ? !(fresh && sent === null && same(c, seen.v, o.value)) : asked >= RESEND_MS && !enough) {
+    const enough = done || (o.by === 'idle' && ((a.state.outs[c.key].once && confirmed) || a.gaveUp[c.key]));
+    if (enough && !first && o.by === 'idle' && !programmed(project, a, c.key)) {
+      takeOver(a.state, c.key); // nothing left to do
+      offConfirmed(a, c.key);
+    }
+    // What is owed is said at least once: a report from before does not show that the controller has heard it.
+    if (first ? a.state.outs[c.key].owed || !(fresh && sent === null && same(c, seen.v, o.value)) : asked >= RESEND_MS && !enough) {
       a.asked[c.key] = t;
       try {
         queueCommand(project, c.key, o.value, 'automation');
@@ -349,13 +355,20 @@ function stopped(a, name) {
   delete a.state.real[name];
   dirty(a);
 }
-/** Told to stop once more. A controller that never confirms anything about an output does not have it. */
+/** Told to stop once more. A controller that never says anything about an output does not have it. */
 const MAX_OFFS = 60;
 function toldOff(a, key, node) {
   const x = a.state.real[nameOf(key, node)];
-  if (!x) return;
+  if (!x) {
+    // Not known to run anywhere, so every controller was asked. If none of them has ever said anything about it, nobody has it.
+    // One that never connected was never told to run anything either.
+    const asked = (a.unheard[key] ||= {});
+    asked[node] = (asked[node] || 0) + 1;
+    if (!realOf(a, key).length && col.nodes.all().every((n) => n.projectId !== a.project || !n.lastSeen || (asked[n.id] >= MAX_OFFS && !n.channels?.includes(key)))) a.gaveUp[key] = true;
+    return;
+  }
   x.offs = (x.offs || 0) + 1;
-  if (!x.unsure || x.offs < MAX_OFFS) return;
+  if (!x.unsure || x.offs < MAX_OFFS || col.nodes.get(node)?.channels?.includes(key)) return;
   stopped(a, nameOf(key, node));
   a.gaveUp[key] = true;
 }
@@ -366,6 +379,13 @@ function toRest(project, a) {
     if (c) x.rest ||= { value: safeOf(a.doc, c), type: c.type, min: c.min, max: c.max, given: now() };
   }
 }
+function offConfirmed(a, key) {
+  const o = a.state.outs[key];
+  if (!o?.owed) return;
+  o.owed = false;
+  dirty(a);
+}
+const outputsOf = (project) => project.channels.filter((c) => c.kind === 'actuator');
 const isReading = (v) => typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
 
 const guard = {
@@ -377,15 +397,18 @@ const guard = {
     const a = of(project);
     return refusal(a.doc, c, a.state, value, a.stop);
   },
-  sent(project, c, value, actor) {
+  /** @param forOwner the owner gave it, or it takes the place of something the owner gave */
+  sent(project, c, value, actor, forOwner = actor === 'owner') {
     const a = of(project);
     delete a.acked[c.key];
     if (actor === 'automation') return noteSent(a.state, c.key, value);
     delete a.near[c.key];
     delete a.gaveUp[c.key];
+    delete a.unheard[c.key];
     // Count up to this moment and again from it, so that short pulses between two rounds count too.
     const count = isActive(a);
     if (count) look(project, a);
+    else a.last = performance.now(); // or a report from just before this counts as one from after it
     noteSent(a.state, c.key, value);
     if (programmed(project, a, c.key)) {
       setManual(a.state, c.key, value, manualMs);
@@ -393,13 +416,14 @@ const guard = {
     } else {
       const wasEnding = a.state.outs[c.key]?.ending, live = !project.sim?.enabled, off = value === safeOf(a.doc, c);
       takeOver(a.state, c.key);
+      if (!off && actor === 'owner') offConfirmed(a, c.key); // taken back
       if (live) for (const x of realOf(a, c.key)) delete x.rest; // set since it came back into the design
       // Said again until it is done: the one reply that carries it can get lost.
       if (live && off) {
-        Object.assign(a.state.outs[c.key], { ending: true, once: true });
+        Object.assign(a.state.outs[c.key], { ending: true, once: true, ...(forOwner && { owed: true }) });
         a.asked[c.key] = performance.now();
       }
-      if (live && (off || wasEnding)) {
+      if (live && (off || wasEnding || a.savedAt === -Infinity)) {
         try {
           if (!a.broken) save(a); // a restart right after the press must neither forget an "off" nor undo an "on"
         } catch {
@@ -427,6 +451,12 @@ const guard = {
     a.acked[key] = { value, safe, t: now() };
     return true;
   },
+  /** Every controller that was told to switch this output off has confirmed it. */
+  offConfirmed: (project, key) => offConfirmed(of(project), key),
+  /** The owner switched it off, and that is not confirmed yet. Only the owner may switch it on now. */
+  owed: (project, key) => !project.sim?.enabled && !!of(project).state.outs[key]?.owed,
+  /** The settings are lost, and with them what is safe. A controller that knows better goes by its own safe values. */
+  unreadable: (project) => of(project).broken,
   /** Readings of live hardware that were just accepted, before this sync's commands. */
   reported(project, values, node) {
     const a = of(project);
@@ -477,14 +507,15 @@ const guard = {
       a.state.held = { live: hardwareView(a.doc, project.channels) };
       toRest(project, a);
     } else {
+      resumeOwed(a.state);
       for (const x of realOf(a)) {
         const c = project.channels.find((y) => y.key === x.key && y.kind === 'actuator');
         if (!c) continue; // not in the design any more: it goes on by `rest`
         delete x.rest;
-        endLater(a.state, c.key); // from here on the design counts again, and nobody has set this output since
+        oweRest(a.state, c.key); // from here on the design counts again, and nobody has set this output since
       }
     }
-    Object.assign(a, { asked: {}, acked: {}, near: {}, gaveUp: {}, told: {}, outputs: {}, faults: {}, last: performance.now() });
+    Object.assign(a, { asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, outputs: {}, faults: {}, last: performance.now() });
     look(project, a); // a limit that was used up holds from the first command on
     try {
       if (!a.broken) save(a);
@@ -501,7 +532,7 @@ const guard = {
     const a = of(project), out = [], id = (key) => `rest:${node}:${key}`;
     // As with any "off", only a controller that keeps the limits is told the real age.
     const aged = Number.isFinite(col.nodes.get(node)?.limits);
-    const tell = (key, value, given = now()) => out.push({ id: id(key), channel: key, value, issued: aged ? given : now() });
+    const tell = (key, value, given = now()) => out.push({ id: id(key), channel: key, value, issued: aged ? given : now(), ...(a.broken && { safe: true }) });
     for (const x of realOf(a)) {
       const { key, rest } = x;
       if (x.node !== node || !rest) continue;
@@ -799,6 +830,8 @@ export function registerAutomation(route) {
     const news = !a.stop;
     a.asked = {}; // now, not when the next repeat of an earlier "off" is due
     if (news) Object.assign(a, { stop: true, enabled: null, offReason: 'The emergency stop was pressed.', unsaved: !a.broken });
+    noPressBefore(project); // whatever was pressed before it and is still on its way
+    if (!project.sim?.enabled) for (const c of outputsOf(project)) oweOff(a.state, c.key);
     try {
       tick(project); // also saves it, or tries again
     } catch (e) {
@@ -827,7 +860,19 @@ export function registerAutomation(route) {
   route('POST', '/api/projects/:id/stop/release', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const project = get(ctx), a = of(project);
     if (a.broken) throw unreadable();
-    if (a.stop) change(a, { stop: false }, () => audit('owner', 'emergency_stop_released', project.name, ctx.ip));
+    if (a.stop) {
+      if (!project.sim?.enabled) {
+        for (const { key } of outputsOf(project)) {
+          oweOff(a.state, key); // the stop is over, but who knows whether this one has heard it
+          delete a.acked[key];
+          delete a.asked[key];
+          delete a.gaveUp[key];
+          delete a.unheard[key];
+        }
+      }
+      change(a, { stop: false }, () => audit('owner', 'emergency_stop_released', project.name, ctx.ip));
+      noPressBefore(project);
+    }
     tick(project);
     broadcast(project.id, 'automation', { stop: of(project).stop });
     return view(project);

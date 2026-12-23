@@ -249,3 +249,11 @@ export function takeOver(state, key) {
 }
 /** Put it back to its safe value, unless somebody sets it first. */
 export const endLater = (state, key) => (outOf(state, key).ending = true);
+/** The owner switched it off, also by a stop. Said until it is confirmed, and only the owner can take it back before that. */
+export const oweOff = (state, key) => Object.assign(outOf(state, key), { ending: true, once: true, owed: true });
+/** The same without a press: real hardware that still runs from before. It goes on until the reports say so. */
+export const oweRest = (state, key) => Object.assign(outOf(state, key), { ending: true, owed: true });
+/** Back in Live hardware: what the owner switched off there, and nobody confirmed, is still to be done. */
+export function resumeOwed(state) {
+  for (const [key, o] of Object.entries(state.outs)) if (o.owed) oweOff(state, key);
+}

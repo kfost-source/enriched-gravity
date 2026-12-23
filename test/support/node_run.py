@@ -24,7 +24,9 @@ def level():
     return 50
 
 
-def apply(_channel, value):
+def apply(channel, value):
+    if channel != "refill":
+        raise eg_node.CommandRefused("there is no such output here")
     switch(value)
     if not value and broken[0] == "no":
         broken[0] = "now"
