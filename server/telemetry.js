@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Live data: signed ingest from hardware nodes, the built-in simulator, command
 // queueing with hard limits and expiry, history, and the browser event stream.
+import { simulateNdm3 } from './machines/ndm3.js';
 import { log } from './log.js';
 import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
@@ -37,7 +38,7 @@ export function ingest(project, values) {
     L.values[c.key] = { v, t };
     out[c.key] = v;
     // History: every change of a switch or setpoint, otherwise one sample per 10 s.
-    const discrete = c.kind === 'actuator' || c.type === 'boolean';
+    const discrete = c.kind === 'actuator' || c.type === 'boolean' || !!c.labels;
     // (A clock that was set back must not stop the saving until it has caught up again.)
     if (!prev || (discrete && prev.v !== v) || t < L.saved[c.key] || t - (L.saved[c.key] || 0) >= 10_000) {
       insertSample.run(project.id, c.key, t, v);
@@ -260,7 +261,8 @@ function sweepCommands() {
 
 /* ---------- built-in simulator ---------- */
 
-const sim = new Map(); // projectId -> { vals, t0 }
+const sim = new Map(); // projectId -> { vals, t0, machines }
+const MACHINES = { 'ndm-v3': simulateNdm3 };
 
 function simOf(project) {
   let st = sim.get(project.id);
@@ -285,13 +287,22 @@ function simStep(project, dt) {
     if (!c) return 0;
     return c.type === 'boolean' ? (st.vals[key] ? 1 : 0) : clamp((st.vals[key] - c.min) / (c.max - c.min), 0, 1);
   };
+  // A simulated machine is stepped once and then read by every channel that shows one of its signals.
+  const machines = {};
+  for (const { machine } of project.channels.map((c) => c.sim || {}).filter((s) => s.model === 'machine')) {
+    if (machines[machine]) continue;
+    const m = ((st.machines ||= {})[machine] ||= MACHINES[machine]());
+    m.step(dt);
+    machines[machine] = m.read();
+  }
   const rnd = () => Math.random() - 0.5;
   const t = (now() - st.t0) / 1000;
   for (const c of project.channels) {
     if (c.kind === 'actuator') continue;
     const s = c.sim || { model: 'noise', base: (c.min + c.max) / 2, amplitude: (c.max - c.min) * 0.03 };
     let v = st.vals[c.key];
-    if (s.model === 'constant') v = s.value ?? v;
+    if (s.model === 'machine') v = machines[s.machine][s.signal] ?? v;
+    else if (s.model === 'constant') v = s.value ?? v;
     else if (s.model === 'noise') {
       const a = s.amplitude ?? 1;
       v += ((s.base ?? v) - v) * Math.min(1, 0.08 * dt) + rnd() * a * 0.35 * Math.sqrt(dt);

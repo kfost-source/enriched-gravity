@@ -5,6 +5,8 @@
 // renderer from this declarative description, so nothing an agent sends is ever
 // executed, evaluated or inserted as markup. Unknown fields are rejected.
 import { cleanText } from './security.js';
+import { NDM3_PARTS } from './machines/ndm3-parts.js';
+import { NDM3_SIGNALS } from './machines/ndm3.js';
 
 export class Invalid extends Error {
   constructor(where, msg) {
@@ -79,8 +81,12 @@ const prune = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !=
 
 export const OBJECT_TYPES = [
   'box', 'cylinder', 'sphere', 'frame', 'tank', 'reservoir', 'valve', 'pump', 'grow_tray',
-  'grow_light', 'solar_panel', 'battery', 'sensor', 'controller', 'fan',
+  'grow_light', 'solar_panel', 'battery', 'sensor', 'controller', 'fan', 'model',
 ];
+/** Detailed models and simulated machines that ship with the app: name -> their parts or signals. */
+const MODELS = { 'ndm-v3': NDM3_PARTS };
+const MACHINES = { 'ndm-v3': new Set(NDM3_SIGNALS) };
+
 export const LINK_TYPES = ['pipe', 'wire', 'duct'];
 
 function bind(v, where, allowed) {
@@ -121,19 +127,25 @@ export function validateScene(input) {
     let rotation;
     if (typeof o.rotation === 'number') rotation = num(o.rotation, `${w}.rotation`, -360, 360);
     else if (o.rotation != null) rotation = vec3(o.rotation, `${w}.rotation`, -360, 360);
+    const type = oneOf(o.type, `${w}.type`, OBJECT_TYPES);
     let props;
     if (o.props != null) {
-      const p = obj(o.props, `${w}.props`, ['tilt', 'plants', 'throw', 'shelves']);
+      const p = obj(o.props, `${w}.props`, ['tilt', 'plants', 'throw', 'shelves', 'model', 'part', 'cover', 'shell']);
       props = prune({
         tilt: p.tilt === undefined ? undefined : num(p.tilt, `${w}.props.tilt`, -90, 90),
+        model: p.model === undefined ? undefined : oneOf(p.model, `${w}.props.model`, Object.keys(MODELS)),
+        part: p.part === undefined ? undefined : ident(p.part, `${w}.props.part`),
+        cover: bool(p.cover, `${w}.props.cover`, undefined),
+        shell: bool(p.shell, `${w}.props.shell`, undefined),
         plants: bool(p.plants, `${w}.props.plants`, undefined),
         throw: p.throw === undefined ? undefined : num(p.throw, `${w}.props.throw`, 0, 20),
         shelves: p.shelves === undefined ? undefined : Math.round(num(p.shelves, `${w}.props.shelves`, 0, 12)),
       });
     }
+    if (type === 'model' && !Object.hasOwn(MODELS[props?.model] || {}, props?.part)) fail(`${w}.props`, 'needs "model" and the name of one of its parts as "part"');
     return prune({
       id,
-      type: oneOf(o.type, `${w}.type`, OBJECT_TYPES),
+      type,
       label: text(o.label, `${w}.label`, 60, '') || undefined,
       info: text(o.info, `${w}.info`, 300, '') || undefined,
       position: vec3(o.position, `${w}.position`, -1000, 1000),
@@ -147,13 +159,14 @@ export function validateScene(input) {
   });
   out.links = arr(s.links ?? [], 'scene.links', 300).map((raw, i) => {
     const w = `scene.links[${i}]`;
-    const l = obj(raw, w, ['id', 'type', 'label', 'path', 'radius', 'color', 'bind']);
+    const l = obj(raw, w, ['id', 'type', 'style', 'label', 'path', 'radius', 'color', 'bind']);
     const id = ident(l.id, `${w}.id`);
     if (ids.has(id)) fail(`${w}.id`, `"${id}" is used twice`);
     ids.add(id);
     return prune({
       id,
       type: oneOf(l.type, `${w}.type`, LINK_TYPES, 'pipe'),
+      style: l.style === undefined ? undefined : oneOf(l.style, `${w}.style`, ['solid', 'flow']),
       label: text(l.label, `${w}.label`, 60, '') || undefined,
       path: arr(l.path, `${w}.path`, 40, 2).map((p, j) => vec3(p, `${w}.path[${j}]`, -1000, 1000)),
       radius: l.radius === undefined ? undefined : num(l.radius, `${w}.radius`, 0.002, 2),
@@ -180,6 +193,7 @@ const SIM_FIELDS = {
   sine: ['model', 'base', 'amplitude', 'periodSec'],
   tank: ['model', 'initial', 'inflow', 'leak', 'fillBy', 'fillRate', 'drainBy', 'drainRate'],
   follow: ['model', 'source', 'gain', 'offset', 'lag', 'requires', 'noise'],
+  machine: ['model', 'machine', 'signal'],
 };
 const BIG = 1e9;
 
@@ -187,7 +201,7 @@ export function validateChannels(input) {
   const keys = new Set();
   const out = arr(input, 'channels', 80).map((raw, i) => {
     const w = `channels[${i}]`;
-    const c = obj(raw, w, ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'precision', 'widget', 'warnLow', 'warnHigh', 'group', 'initial', 'sim']);
+    const c = obj(raw, w, ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'precision', 'widget', 'warnLow', 'warnHigh', 'group', 'initial', 'labels', 'sim']);
     const key = ident(c.key, `${w}.key`, KEY_RX);
     if (keys.has(key)) fail(`${w}.key`, `"${key}" is used twice`);
     keys.add(key);
@@ -211,6 +225,12 @@ export function validateChannels(input) {
     };
     if (c.warnLow != null) ch.warnLow = num(c.warnLow, `${w}.warnLow`, -BIG, BIG);
     if (c.warnHigh != null) ch.warnHigh = num(c.warnHigh, `${w}.warnHigh`, -BIG, BIG);
+    if (c.labels != null) {
+      if (type === 'boolean' || kind !== 'sensor' || min !== 0) fail(`${w}.labels`, 'are for number sensors that start at 0');
+      ch.labels = arr(c.labels, `${w}.labels`, 100, 2).map((l, j) => text(l, `${w}.labels[${j}]`, 60));
+      if (max !== ch.labels.length - 1) fail(`${w}.max`, 'must be the number of labels minus 1');
+      Object.assign(ch, { step: 1, precision: 0, unit: '' });
+    }
     if (c.initial != null) ch.initial = type === 'boolean' ? (c.initial ? 1 : 0) : num(c.initial, `${w}.initial`, min, max);
     if (c.sim != null) {
       if (kind === 'actuator') fail(`${w}.sim`, 'actuators hold their commanded value; use "initial" instead');
@@ -220,11 +240,14 @@ export function validateChannels(input) {
       for (const f of SIM_FIELDS[model]) {
         if (f === 'model' || s[f] == null) continue;
         if (['fillBy', 'drainBy', 'source', 'requires'].includes(f)) sim[f] = ident(s[f], `${w}.sim.${f}`, KEY_RX);
+        else if (f === 'machine') sim[f] = oneOf(s[f], `${w}.sim.machine`, Object.keys(MACHINES));
+        else if (f === 'signal') sim[f] = ident(s[f], `${w}.sim.signal`, KEY_RX);
         else if (f === 'periodSec') sim[f] = num(s[f], `${w}.sim.${f}`, 5, 604800);
         else if (f === 'lag') sim[f] = num(s[f], `${w}.sim.${f}`, 0, 3600);
         else sim[f] = num(s[f], `${w}.sim.${f}`, -BIG, BIG);
       }
       if (model === 'follow' && !sim.source) fail(`${w}.sim.source`, 'is required');
+      if (model === 'machine' && !MACHINES[sim.machine]?.has(sim.signal)) fail(`${w}.sim`, 'needs "machine" and the name of one of its signals as "signal"');
       ch.sim = sim;
     }
     return ch;
@@ -309,6 +332,7 @@ One entry per sensor reading or controllable output. Fields:
   widget     "stat" | "gauge" | "level" | "toggle" | "slider"
   group      dashboard section name
   warnLow, warnHigh   optional alert thresholds
+  labels     for a number sensor that stands for a state: names for 0, 1, 2, ... (min 0, max = names - 1)
   initial    starting value (actuators)
   sim        optional simulation model for sensors, so the twin runs before hardware exists:
     {"model":"constant","value":n}
@@ -352,7 +376,10 @@ Object types and how bindings animate them:
   sensor       small probe; bind.value shows its reading in the label
   controller   electronics enclosure
   fan          bind.state spins it (flow axis = local Z)
+  model        a part of a detailed model that ships with the app, such as the Nutrient Dosing Machine; keep these
+               objects as they are (props.model, props.part, position, size) and change only label, info and bind
 Links follow their path points; bind.flow animates flow while that channel is above zero / on.
+"style": "flow" draws only the moving flow, for tubes that a detailed model already shows.
 Limits: 300 objects, 300 links, 40 points per path. Keep ids stable between revisions.
 Every id (objects, links, guide steps) is lowercase: a-z, 0-9, "_" or "-", starting with a letter or digit, max 40, unique.
 Model real proportions. Place objects so they rest on something (y = height of what is underneath).
