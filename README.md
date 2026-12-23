@@ -78,8 +78,9 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | **Overview** | Your projects, plus an empty **+** widget to start a new one. |
 | **New project** | A six-step scale (single control loop → benchtop system → complete machine → room or workshop → building → off-grid home) with rough hardware cost, build time and complexity for each; creative sparks; site, hardware, twin and dashboard settings; open/repairable and safety principles. Everything is written live into a **brief for your AI** you can edit. |
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. |
-| **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, read exact values or view them as a table. Commands are range-checked. |
-| **Plants** (optional) | For projects that grow something. Follow each batch from start to harvest: growth stages with target ranges, a log of water tests, feeding, water changes, harvests and notes, and readings compared with the targets. Add photos, step through them by day and compare two side by side. Metric or US units. **History** keeps hourly and daily averages, lows and highs of every sensor for five years, shows what share of the time a pump or fan was on, and downloads readings, summaries and the log as CSV. |
+| **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, zoom and move with mouse, touch or keyboard, compare with target ranges, see log entries on the time line, read exact values or view them as a table. Commands are range-checked. |
+| **History** | Hourly and daily averages, lows and highs of every sensor for five years, and what share of the time a pump or fan was on. Zoom from a year down to single hours, and download readings, summaries and the log as CSV. |
+| **Plants** (optional) | For projects that grow something. Follow each batch from start to harvest: growth stages with target ranges, a log of water tests, feeding, water changes, harvests and notes, and readings compared with the targets. Add photos, step through them by day and compare two side by side. Metric or US units. |
 | **Automation** | Schedules ("10 minutes every hour, 06:00 to 22:00") and rules ("fan on at 28 °C, off at 26 °C", or along a batch's target range). For each output: longest run and break, most per day, shortest run and pause, and conditions such as no pump when the tank is low. A preview against the simulator comes before anything can be switched on. Take over by hand for a while, and an **emergency stop** on every project page. Schedules and rules run in Simulation only for now; limits and the emergency stop also work with live hardware. The format is in [docs/automation.md](docs/automation.md). |
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
@@ -400,7 +401,7 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
              history.js (hourly and daily summaries, CSV downloads)
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
-public/      index.html, css/, js/ (dom, api, app, theme, catalog, chart, twin3d, twin2d, widgets, qr, views/)
+public/      index.html, css/, js/ (dom, api, app, theme, catalog, chart, zoom, twin3d, twin2d, widgets, qr, views/)
 hardware/    eg_node.py (reference node client), README.md (protocol)
              devices.py, drivers/ (open device interface, see DEVICES.md), micropython/ (ESP32, Pico W)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed-in demo on throwaway data)

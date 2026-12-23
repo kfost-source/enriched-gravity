@@ -77,12 +77,44 @@ db.function('was_simulated', (pid, ts) => {
   return simulated === null ? null : Number(simulated);
 });
 
-export function history(project, channel, minutes) {
-  const since = now() - clamp(minutes, 1, 60 * 24 * 30) * 60_000;
+const readingsBetween = db.prepare('SELECT ts, value FROM samples WHERE project = ? AND channel = ? AND ts >= ? AND ts <= ? ORDER BY ts');
+
+/**
+ * Readings as [time, value]. More than `most` of them are thinned out: the lowest and the highest
+ * of each stretch of time stay, so a short peak is never lost. What is left cannot give a fair
+ * average, so `means` then has one [time, average, number of readings] for each stretch.
+ */
+function readings(project, channel, from, to, most) {
   const mine = fromCurrentSource(project);
-  const rows = db.prepare('SELECT ts, value FROM samples WHERE project = ? AND channel = ? AND ts >= ? ORDER BY ts').all(project.id, channel, since).filter((r) => mine(r.ts));
-  const stride = Math.ceil(rows.length / 600) || 1;
-  return rows.filter((_, i) => i % stride === 0 || i === rows.length - 1).map((r) => [r.ts, r.value]);
+  const rows = readingsBetween.all(project.id, channel, from, to).filter((r) => mine(r.ts));
+  if (rows.length <= most) return { points: rows.map((r) => [r.ts, r.value]) };
+  const first = rows[0].ts, width = (rows.at(-1).ts - first + 1) / (most / 2 - 1);
+  const keep = new Set([0, rows.length - 1]), means = [];
+  for (let i = 0; i < rows.length; ) {
+    const n = Math.floor((rows[i].ts - first) / width), begin = i;
+    let lo = i, hi = i, sum = 0;
+    for (; i < rows.length && Math.floor((rows[i].ts - first) / width) === n; i++) {
+      if (rows[i].value < rows[lo].value) lo = i;
+      if (rows[i].value > rows[hi].value) hi = i;
+      sum += rows[i].value;
+    }
+    keep.add(lo).add(hi);
+    means.push([rows[(begin + i - 1) >> 1].ts, sum / (i - begin), i - begin]);
+  }
+  return { points: [...keep].sort((a, b) => a - b).map((i) => [rows[i].ts, rows[i].value]), means };
+}
+
+const MAX_MINUTES = 60 * 24 * 30;
+const since = (minutes) => now() - clamp(minutes, 1, MAX_MINUTES) * 60_000;
+export const history = (project, channel, minutes) => readings(project, channel, since(minutes), Number.MAX_SAFE_INTEGER, 600).points;
+
+/** The `from` and `to` of a zoomed chart, or null when the request has none. */
+export function windowOf(query, longest) {
+  if (!query.has('from') && !query.has('to')) return null;
+  const from = Number(query.get('from') || NaN), to = Number(query.get('to') || NaN);
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to <= from) throw new HttpError(400, 'bad_window', 'That stretch of time is not valid.');
+  if (to - from > longest) throw new HttpError(400, 'too_long', 'That stretch of time is too long.');
+  return [from, to];
 }
 
 /** Saved data of a project. Call inside a transaction, then forgetProject() once it has succeeded. */
@@ -435,7 +467,8 @@ export function registerTelemetry(route) {
     const p = projectOf(ctx);
     const channel = String(ctx.query.get('channel') || '');
     if (!p.channels.some((c) => c.key === channel)) throw new HttpError(404, 'unknown_channel');
-    return { channel, source: sourceName(p), points: history(p, channel, Number(ctx.query.get('minutes')) || 30) };
+    const part = windowOf(ctx.query, 2 * MAX_MINUTES * 60_000);
+    return { channel, source: sourceName(p), ...(part ? readings(p, channel, ...part, 1200) : readings(p, channel, since(Number(ctx.query.get('minutes')) || 30), Number.MAX_SAFE_INTEGER, 600)) };
   });
 
   route('POST', '/api/projects/:id/commands', { auth: 'session', urgent: true }, (ctx) => {

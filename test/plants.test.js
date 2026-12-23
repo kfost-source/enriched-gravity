@@ -255,6 +255,26 @@ test('deleting a batch removes its photo files too', async () => {
   assert.equal(files().length, 2);
 });
 
+test('a chart gets the log entries of its time and the targets of what is growing', async () => {
+  const base = `/api/projects/${pid}`, now = Date.now(), { catalog } = (await call('GET', `${base}/batches`)).data;
+  const make = async (name, more) => (await call('POST', `${base}/batches`, { plant: catalog[0].id, name, started: now - 40 * DAY, ...more })).data.batch;
+  const growing = await make('Demo marks'), done = await make('Demo marks done');
+  await call('PATCH', `${base}/batches/${done.id}`, { finished: now - DAY });
+  for (const [days, e] of [[30, { kind: 'feeding', batch: growing.id, product: 'Demo A + B' }], [20, { kind: 'note', batch: null, note: 'Everything' }], [10, { kind: 'note', batch: done.id, note: 'Finished one' }]]) assert.equal((await call('POST', `${base}/log`, { ts: now - days * DAY, ...e })).status, 200);
+  const marks = async (a, b) => (await call('GET', `${base}/marks?from=${now - a * DAY}&to=${now - b * DAY}`)).data;
+  const all = await marks(35, 5), names = all.marks.filter((e) => /Demo marks/.test(e.batchName) || e.note === 'Everything');
+  assert.deepEqual(names.map((e) => [e.kind, e.batchName]), [['feeding', 'Demo marks'], ['note', undefined], ['note', 'Demo marks done']]);
+  assert.equal(all.more, false);
+  assert.deepEqual((await marks(25, 15)).marks.map((e) => e.note), ['Everything']);
+  const shown = all.growing.find((b) => b.id === growing.id);
+  assert.deepEqual(shown, { id: growing.id, name: 'Demo marks', stage: growing.stages[0].name, since: growing.stageStarted, targets: growing.stages[0].targets });
+  assert.equal(all.growing.some((b) => b.id === done.id), false, 'a finished batch has no target now');
+  assert.equal((await call('GET', `${base}/marks`)).status, 400);
+  assert.equal((await call('GET', `${base}/marks?from=0&to=${now}`)).status, 400);
+  assert.equal((await call('GET', '/api/projects/p_missing/marks?from=1&to=2')).status, 404);
+  for (const b of [growing, done]) await call('DELETE', `${base}/batches/${b.id}`);
+});
+
 test('deleting a batch or a project removes its log', async () => {
   const count = () => {
     const db = new DatabaseSync(path.join(dir, 'enriched-gravity.db'), { timeout: 5000 });

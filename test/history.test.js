@@ -206,6 +206,41 @@ test('simulated and live readings are summed up apart, and only the source in us
   assert.ok((await shown()).every((p) => p[0] !== hour + HOUR), 'no live reading among the simulated ones');
 });
 
+test('a chart keeps short peaks, gets a fair average, and finer readings when zoomed in', async () => {
+  const from = thisHour - 5 * DAY, one = 60_000, id = old.project.id;
+  await stop();
+  withDb((db) => {
+    const p = JSON.parse(db.prepare("SELECT data FROM docs WHERE col = 'projects' AND id = ?").get(id).data);
+    db.exec('DELETE FROM samples; DELETE FROM hourly');
+    const add = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
+    db.exec('BEGIN');
+    // 4000 readings of 10 with one of 90 and one of 1 among them.
+    for (let i = 0; i < 4000; i++) add.run(id, key, from + i * one, i === 1234 ? 90 : i === 2345 ? 1 : 10);
+    db.exec('COMMIT');
+    db.prepare("UPDATE docs SET data = ? WHERE col = 'projects' AND id = ?").run(JSON.stringify({ ...p, settings: { ...p.settings, retentionDays: 30 }, sourceLog: [[from - DAY, !!p.sim?.enabled]] }), id);
+  });
+  await start();
+  const ask = async (query) => { const r = await get(`${P()}/history?channel=${key}&${query}`); return { status: r.status, ...(await r.json()) }; };
+  const all = await ask(`minutes=${30 * 1440}`), of = (r, t) => r.points.find((q) => q[0] === t)?.[1];
+  const mine = all.points.filter((q) => q[0] < from + 4000 * one);
+  assert.ok(all.points.length <= 600, `${all.points.length} points`);
+  assert.deepEqual([of(all, from + 1234 * one), of(all, from + 2345 * one)], [90, 1]);
+  assert.equal(mine[0][0], from, 'the first reading stays');
+  assert.deepEqual(all.points, [...all.points].sort((a, b) => a[0] - b[0]));
+  const means = all.means.filter((q) => q[0] < from + 4000 * one), n = means.reduce((sum, q) => sum + q[2], 0);
+  assert.equal(n, 4000, 'every reading counts once');
+  assert.ok(Math.abs(means.reduce((sum, q) => sum + q[1] * q[2], 0) / n - (3998 * 10 + 91) / 4000) < 1e-9);
+  const near = await ask(`from=${from + 1200 * one}&to=${from + 1300 * one}`);
+  assert.equal(near.points.length, 101, 'every reading of a short time');
+  assert.equal(near.means, undefined);
+  for (const q of ['from=5', 'from=9&to=5', 'from=a&to=b', `from=0&to=${Date.now()}`, 'from=-5&to=5', 'from=1.5&to=5']) assert.equal((await ask(q)).status, 400, q);
+  await until((r) => r.some((x) => x.hour === from + 5 * HOUR));
+  const hours = await (await get(`${P()}/summary?channel=${key}&days=365&by=day&from=${from + HOUR}&to=${from + 4 * HOUR}`)).json();
+  assert.equal(hours.by, 'hour');
+  assert.deepEqual(hours.points.map((q) => q[0]), [1, 2, 3, 4].map((i) => from + i * HOUR));
+  assert.equal((await get(`${P()}/summary?channel=${key}&from=0&to=${70 * DAY}`)).status, 400);
+});
+
 test('deleting a project deletes its summaries', () => {
   assert.ok(stored().length);
   withDb((db) => db.prepare("DELETE FROM docs WHERE col = 'projects' AND id = ?").run(old.project.id));

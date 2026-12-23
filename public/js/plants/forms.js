@@ -124,8 +124,6 @@ export function stagesDialog({ base, batch, units, onSaved }) {
   });
 }
 
-export const KINDS = { reading: ['drop', 'Water test'], feeding: ['leaf', 'Feeding'], water_change: ['refresh', 'Water change'], harvest: ['check', 'Harvest'], note: ['list', 'Note'], stage: ['arrow', 'New stage'] };
-
 /** @param sensors  () => {ph, ec, water_temp} live readings in stored units, only those available */
 export function logDialog({ base, batches, batch, units, sensors, entry, onSaved }) {
   let kind = entry?.kind ?? 'reading';
