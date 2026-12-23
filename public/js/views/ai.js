@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // AI connection: connect Claude or ChatGPT to this hub (an MCP server), and the
 // consent screen they land on when they ask for access.
-import { h, clear, icon, skeletonCards, logo, field, toast, modal, confirmDialog, copyText, segmented, ago, dateTime } from '../dom.js';
+import { h, clear, icon, skeletonCards, logo, field, toast, modal, confirmDialog, copyText, segmented, ago, dateTime, hubNow } from '../dom.js';
 import { api, session } from '../api.js';
 
 const SCOPE_INFO = {
@@ -47,7 +47,7 @@ export async function aiView(main) {
     const [c, assistant] = await Promise.all([api.get('/api/ai/connections'), api.get('/api/ai/assistant')]);
     if (gone) return;
     clearInterval(timer);
-    const open = c.pairingUntil > Date.now();
+    const open = c.pairingUntil > hubNow();
     const copyRow = (text) => h('div.row.top', h('pre.codeblock.grow', text), h('button.btn.sm', { type: 'button', 'aria-label': 'Copy', on: { click: () => copyText(text) } }, icon('copy', 14)));
     const left = h('span.num');
 
@@ -72,7 +72,7 @@ export async function aiView(main) {
     /* While a window is open: count down, and notice the new connection without a reload. */
     if (open) {
       const known = new Set(c.tokens.map((t) => t.id));
-      const tick = () => { const s = Math.max(0, Math.round((c.pairingUntil - Date.now()) / 1000)); left.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+      const tick = () => { const s = Math.max(0, Math.round((c.pairingUntil - hubNow()) / 1000)); left.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
       let n = 0;
       tick();
       timer = setInterval(async () => {
