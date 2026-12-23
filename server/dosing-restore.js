@@ -16,13 +16,15 @@ export function pauseDosing(db) {
 /** @param current the database in use until now @param next the one that takes its place, in the file `file` */
 export function carryDosing(current, next, file) {
   if (!hasTable(current)) return;
+  const rows = current.prepare('SELECT * FROM dosing').all();
+  if (!rows.length) return;
   if (!hasTable(next)) migrate(next, { backupDir: path.dirname(file) }); // an older backup
   const there = next.prepare("SELECT 1 FROM docs WHERE col = 'projects' AND id = ?"), load = next.prepare('SELECT * FROM dosing WHERE project = ?');
   const save = next.prepare('INSERT OR REPLACE INTO dosing (project, plan, state, enabled, off_reason, previewed) VALUES (?, ?, ?, NULL, ?, NULL)');
   const last = next.prepare('SELECT max(ts) AS ts FROM dosing_log WHERE project = ?'), add = next.prepare('INSERT INTO dosing_log (project, ts, type, data) VALUES (?, ?, ?, ?)');
   const later = current.prepare('SELECT ts, type, data FROM dosing_log WHERE project = ? AND ts > ? ORDER BY id');
   next.exec('BEGIN');
-  for (const row of current.prepare('SELECT * FROM dosing').all()) {
+  for (const row of rows) {
     if (!there.get(row.project)) continue; // made after the backup
     const to = load.get(row.project);
     // Without a plan the state is kept all the same: a plan that is saved later today does not get a new amount.
