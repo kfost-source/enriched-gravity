@@ -47,7 +47,7 @@ A route says who may use it:
 
 `test/access.test.js` holds the list of all routes that work without a sign-in or need a fresh code,
 so a route cannot become open by accident. One route asks for the code only in one case, inside the
-handler: switching on AI control.
+handler: switching AI control on or off.
 
 ## Data
 
