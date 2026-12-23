@@ -10,6 +10,7 @@ import { settingsForm } from '../catalog.js';
 const TABS = [
   ['twin', 'cube', 'Twin'],
   ['dashboard', 'gauge', 'Dashboard'],
+  ['plants', 'leaf', 'Plants'],
   ['guide', 'list', 'Build guide'],
   ['hardware', 'chip', 'Hardware'],
   ['claude', 'spark', 'Claude'],
@@ -345,6 +346,16 @@ export function projectView(main, id, firstTab, known) {
     };
   }
 
+  /* ================= Plants (loaded when first opened) ================= */
+  function plantsTab() {
+    let inner = null, gone = false;
+    import('./plants.js').then((m) => (gone ? null : m.plantsTab(body, () => project, values, times)))
+      .then((c) => { inner = c; if (gone) c?.destroy?.(); })
+      .catch((e) => gone || toast(e.message, 'bad'));
+    const readings = () => inner?.onValues?.();
+    return { onValues: readings, onSync: readings, onSource: () => inner?.onSource?.(), destroy() { gone = true; inner?.destroy?.(); } };
+  }
+
   /* ================= Build guide ================= */
   function guideTab() {
     const g = project.guide;
@@ -558,7 +569,7 @@ export function projectView(main, id, firstTab, known) {
     return { onDesign() { aiSwitch.setAttribute('aria-checked', String(!!project.aiControl)); form.check(); } };
   }
 
-  const VIEWS = { twin: twinTab, dashboard: dashboardTab, guide: guideTab, hardware: hardwareTab, claude: claudeTab, settings: settingsTab };
+  const VIEWS = { twin: twinTab, dashboard: dashboardTab, plants: plantsTab, guide: guideTab, hardware: hardwareTab, claude: claudeTab, settings: settingsTab };
 
   /* ----- first load, and every refresh ----- */
   const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online]) });

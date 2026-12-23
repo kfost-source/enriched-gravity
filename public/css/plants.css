@@ -1,0 +1,63 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Plants tab. Loaded only when it is opened; colours come from app.css. */
+
+.plants-empty { display: grid; justify-items: center; gap: 10px; padding: 48px 20px; text-align: center; }
+.plants-empty .icon { color: var(--accent); }
+.plants-empty p { max-width: 46em; }
+.batch-name { font-size: 24px; overflow-wrap: anywhere; }
+.pcard h2 { overflow-wrap: anywhere; }
+
+.targets td, .targets tbody th { vertical-align: middle; }
+.targets tbody th { font-size: inherit; font-weight: inherit; letter-spacing: 0; text-transform: none; color: inherit; }
+.batch-name:focus, .row > h2:focus { outline: none; }
+.targets .chip { margin-left: 8px; }
+
+.stage-list { list-style: none; margin: 16px 0 0; padding: 0; }
+.stage-list li { position: relative; display: flex; flex-direction: column; padding: 0 0 14px 22px; color: var(--muted); }
+.stage-list li b { font-weight: 550; }
+.stage-list li::before { content: ''; position: absolute; left: 2px; top: 6px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--line-2); background: var(--panel); z-index: 1; }
+.stage-list li:not(:last-child)::after { content: ''; position: absolute; left: 7px; top: 12px; bottom: -6px; width: 2px; background: var(--line-2); }
+.stage-list li:last-child { padding-bottom: 0; }
+.stage-list li.done::before { background: var(--accent-dim); border-color: var(--accent-dim); }
+.stage-list li.now { color: var(--text); }
+.stage-list li.now::before { background: var(--accent); border-color: var(--accent); }
+
+.trends { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 22px; }
+.trend { margin: 0; min-width: 0; }
+.trend figcaption { min-height: 22px; flex-wrap: wrap; }
+.trend-plot { height: 120px; margin: 6px 0; border-radius: 6px; background: var(--panel); touch-action: pan-y; overflow: hidden; }
+.trend-plot svg { display: block; }
+.trend-band { fill: var(--accent); opacity: 0.12; }
+.trend-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.trend-dot { fill: var(--accent); }
+.trend-marker { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
+.trend-guide { stroke: var(--line-2); }
+.trend-key i { display: inline-block; width: 12px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--accent); opacity: 0.25; }
+
+.log { list-style: none; margin: 8px 0 0; padding: 0; }
+.log-day { margin-top: 14px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.log-entry { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.log-entry:last-child { border-bottom: 0; }
+.log-entry .row.wrap { gap: 4px 10px; }
+.log-icon { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--panel-3); color: var(--accent); }
+.log-tools { flex: none; gap: 0; align-self: flex-start; }
+.log-numbers { font-variant-numeric: tabular-nums; }
+
+.seg-wrap .seg { flex-wrap: wrap; }
+.stage-edit { margin: 0; padding: 14px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); display: grid; gap: 12px; min-width: 0; }
+.target-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 12px; }
+.stage-edit div.field, .modal div.field { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--muted); font-weight: 550; }
+.modal div.field .input { min-width: 0; }
+.modal div.field select.input { width: 76px; flex: none; }
+
+@media (max-width: 560px) {
+  .targets thead { display: none; }
+  .targets, .targets tbody, .targets tr { display: block; }
+  .targets tr { display: grid; grid-template-columns: 1fr 1fr; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .targets td, .targets tbody th { border: 0; padding: 3px 0; }
+  .targets td:nth-child(2) { text-align: right; }
+  .targets td:nth-child(3)::before { content: 'Last logged'; display: block; font-size: 11.5px; color: var(--faint); }
+  .targets td:nth-child(4)::before { content: 'Right now'; display: block; font-size: 11.5px; color: var(--faint); }
+  .targets .chip { display: flex; width: fit-content; margin: 3px 0; }
+  .log-tools .btn { padding: 0 8px; height: 36px; }
+}

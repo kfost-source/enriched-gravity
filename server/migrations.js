@@ -27,6 +27,32 @@ export const MIGRATIONS = [
       CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL, ip TEXT NOT NULL);
     `),
   },
+  {
+    version: 2,
+    name: 'plant tracking: batches and grow log',
+    up: (db) => db.exec(`
+      CREATE TABLE batches (
+        id TEXT PRIMARY KEY, project TEXT NOT NULL, plant TEXT NOT NULL, name TEXT NOT NULL,
+        variety TEXT NOT NULL, place TEXT NOT NULL, plants INTEGER, notes TEXT NOT NULL,
+        stages TEXT NOT NULL, stage TEXT NOT NULL, stage_started INTEGER NOT NULL,
+        started INTEGER NOT NULL, finished INTEGER, created INTEGER NOT NULL
+      );
+      CREATE INDEX batches_idx ON batches (project);
+      -- batch is NULL for something done to the whole system, such as a shared tank.
+      CREATE TABLE grow_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, batch TEXT REFERENCES batches (id) ON DELETE CASCADE,
+        ts INTEGER NOT NULL, kind TEXT NOT NULL, ph REAL, ec REAL, water_temp REAL, volume_l REAL,
+        product TEXT NOT NULL, amount REAL, amount_unit TEXT, weight_g REAL, note TEXT NOT NULL
+      );
+      CREATE INDEX grow_log_idx ON grow_log (project, ts);
+      CREATE INDEX grow_log_batch_idx ON grow_log (batch, ts);
+      -- Projects live in docs, so a foreign key cannot reach them.
+      CREATE TRIGGER project_deleted_plants AFTER DELETE ON docs WHEN OLD.col = 'projects' BEGIN
+        DELETE FROM batches WHERE project = OLD.id;
+        DELETE FROM grow_log WHERE project = OLD.id;
+      END;
+    `),
+  },
 ];
 
 const KEEP_BACKUPS = 3;
