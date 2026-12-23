@@ -521,9 +521,9 @@ export class Twin3D {
       const el = this.labelEls.get(o.id);
       if (!el) continue;
       const key = o.bind?.value || o.bind?.level || o.bind?.state, c = this.channels.get(key), v = this.values[key];
-      el.lastChild.textContent = !c || v === undefined ? '' : c.type === 'boolean' ? (v ? 'on' : 'off') : withUnit(c, v);
-      // A detailed model has dozens of parts, so only those with something to say carry a label.
-      el.classList.toggle('quiet', o.type === 'model' && o.id !== this.selected && !(o.bind?.value || o.bind?.level || (o.bind?.state && this.frac(o.bind.state) > 0)));
+      el.lastChild.textContent = !c || v === undefined ? '' : c.type === 'boolean' && !c.labels ? (v ? 'on' : 'off') : withUnit(c, v);
+      // A detailed model has dozens of parts, so only tanks and what is running or open carry a label.
+      el.classList.toggle('quiet', o.type === 'model' && o.id !== this.selected && o.id !== this.hovered && !(o.bind?.level || (o.bind?.state && this.frac(o.bind.state) > 0)));
       el.classList.toggle('sel', o.id === this.selected);
     }
   }
@@ -555,6 +555,11 @@ export class Twin3D {
     this.cam = { az, el: 16 * DEG, dist: Math.max(...it.o.size, this.bounds.radius * 0.12) * 2.4, target: at };
     this.dirty = true;
   }
+  /** Straight from the front or from above. */
+  lookFrom(side) {
+    this.cam = { ...structuredClone(this.home), az: 0, el: (side === 'top' ? 88 : 3) * DEG, target: [...this.bounds.centre], dist: this.bounds.radius * 3 };
+    this.dirty = true;
+  }
   resetView() {
     this.cam = structuredClone(this.home);
     this.dirty = true;
@@ -577,7 +582,7 @@ export class Twin3D {
       const prev = pts.get(e.pointerId);
       if (!prev) {
         const id = this.pick(e);
-        if (id !== this.hovered) { this.hovered = id; cv.style.setProperty('cursor', id ? 'pointer' : ''); this.dirty = true; }
+        if (id !== this.hovered) { this.hovered = id; cv.style.setProperty('cursor', id ? 'pointer' : ''); this.updateLabelText(); this.dirty = true; }
         return;
       }
       const dx = e.clientX - prev[0], dy = e.clientY - prev[1];
@@ -817,7 +822,7 @@ export class Twin3D {
         const sx = ((vp[0] * w[0] + vp[4] * w[1] + vp[8] * w[2] + vp[12]) / cw * 0.5 + 0.5) * this.w;
         const sy = (0.5 - (vp[1] * w[0] + vp[5] * w[1] + vp[9] * w[2] + vp[13]) / cw * 0.5) * this.h;
         const show = cw > 0 && sx > -40 && sx < this.w + 40 && sy > 0 && sy < this.h + 20;
-        if (show && this.shown(o) && !el.classList.contains('quiet')) spots.push({ el, x: sx, y: sy - 12, half: el.textContent.length * 3.2 + 11, rank: (o.id === this.selected ? 0 : el.lastChild.textContent ? 1e6 : 2e6) + cw });
+        if (show && this.shown(o) && !el.classList.contains('quiet')) spots.push({ el, x: sx, y: sy - 12, half: el.textContent.length * 3.2 + 11, rank: (o.id === this.selected || o.id === this.hovered ? 0 : el.lastChild.textContent ? 1e6 : 2e6) + cw });
         else el.classList.remove('placed');
       }
       spots.sort((a, b) => a.rank - b.rank);

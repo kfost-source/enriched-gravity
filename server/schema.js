@@ -227,9 +227,10 @@ export function validateChannels(input) {
     if (c.warnLow != null) ch.warnLow = num(c.warnLow, `${w}.warnLow`, -BIG, BIG);
     if (c.warnHigh != null) ch.warnHigh = num(c.warnHigh, `${w}.warnHigh`, -BIG, BIG);
     if (c.labels != null) {
-      if (type === 'boolean' || kind !== 'sensor' || min !== 0) fail(`${w}.labels`, 'are for number sensors that start at 0');
+      if (kind !== 'sensor' || (type !== 'boolean' && min !== 0)) fail(`${w}.labels`, 'are for on/off sensors and for number sensors that start at 0');
       ch.labels = arr(c.labels, `${w}.labels`, 100, 2).map((l, j) => text(l, `${w}.labels[${j}]`, 60));
-      if (max !== ch.labels.length - 1) fail(`${w}.max`, 'must be the number of labels minus 1');
+      if (type === 'boolean' && ch.labels.length !== 2) fail(`${w}.labels`, 'must be two names, for off and on');
+      if (type !== 'boolean' && max !== ch.labels.length - 1) fail(`${w}.max`, 'must be the number of labels minus 1');
       Object.assign(ch, { step: 1, precision: 0, unit: '' });
     }
     if (c.initial != null) ch.initial = type === 'boolean' ? (c.initial ? 1 : 0) : num(c.initial, `${w}.initial`, min, max);
@@ -334,7 +335,8 @@ One entry per sensor reading or controllable output. Fields:
   widget     "stat" | "gauge" | "level" | "toggle" | "slider"
   group      dashboard section name
   warnLow, warnHigh   optional alert thresholds
-  labels     for a number sensor that stands for a state: names for 0, 1, 2, ... (min 0, max = names - 1)
+  labels     for a number sensor that stands for a state: names for 0, 1, 2, ... (min 0, max = names - 1);
+             for an on/off sensor: two names, such as ["Closed", "Open"]
   initial    starting value (actuators)
   sim        optional simulation model for sensors, so the twin runs before hardware exists:
     {"model":"constant","value":n}

@@ -172,6 +172,7 @@ code, .mono { font-family: var(--mono); font-size: 0.92em; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 
 .eyebrow { font-size: 12.5px; color: var(--muted); font-weight: 500; }
+.eyebrow { display: inline-block; }
 .eyebrow::first-letter { text-transform: uppercase; }
 .crumb { display: block; margin-bottom: 6px; font-size: 13px; color: var(--muted); }
 a.crumb:hover { color: var(--text); text-decoration: none; }
@@ -237,7 +238,8 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .switch[disabled] { opacity: 0.5; cursor: not-allowed; }
 
 .seg { display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--well); gap: 2px; }
-.seg button { border: 0; background: transparent; color: var(--muted); height: 28px; padding: 0 11px; border-radius: 7px; cursor: pointer; font-weight: 550; font-size: 12.5px; }
+.seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.seg button { white-space: nowrap; flex: none; border: 0; background: transparent; color: var(--muted); height: 28px; padding: 0 11px; border-radius: 7px; cursor: pointer; font-weight: 550; font-size: 12.5px; }
 .seg button[aria-pressed='true'] { background: var(--panel-3); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
 
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 99px; border: 1px solid transparent; background: var(--panel-3); font-size: 12px; font-weight: 500; color: var(--text-2); white-space: nowrap; }

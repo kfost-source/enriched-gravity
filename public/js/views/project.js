@@ -228,7 +228,11 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const can3d = has3d;
     let twin = null, mode = null, labels = true, covers = true, selected = project.scene.objects.some((o) => o.id === picked) ? picked : null, selWidgets = [], lastExtent = '', Twin3D = null, wanted = null, open = true;
 
+    // A detailed model has front and top views of its own; the drawing is for projects made of simple shapes.
+    const detailed = project.scene.objects.some((o) => o.type === 'model');
     async function mount(next) {
+      const side = next;
+      if (detailed && has3d) next = '3d';
       wanted = next;
       let made = null;
       if (next === '3d' && mode !== '3d') {
@@ -248,6 +252,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         if (!open || wanted !== next) return;
       }
       if (mode && (mode === '3d') === (next === '3d')) {
+        if (detailed && next === '3d') return side === '3d' ? twin.resetView() : twin.lookFrom(side);
         mode = next;
         if (next !== '3d') twin.setPlane(next);
         return;
@@ -261,6 +266,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       twin.setValues(values, !saved && hubNow() - lastData < FRESH_MS);
       twin.setLabels(labels);
       twin.setCovers?.(covers);
+      if (detailed && side !== '3d') twin.lookFrom?.(side);
       twin.select(selected);
       if (selected) twin.focus?.(selected);
     }

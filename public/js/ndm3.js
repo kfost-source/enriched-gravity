@@ -64,7 +64,7 @@ export const DEVICES = [
 ];
 /** Fixed equipment without a signal of its own. */
 const MANIFOLDS = [{ tag: 'MX-01', part: 'dosing_manifold', x: 484, y: 208, w: 316, hh: 14 }, { tag: 'MF-01', part: 'outlet_manifold', x: 1183, y: 58, w: 14, hh: 312 }, { tag: 'MX-03', part: 'mixer', x: 988, y: 498, w: 44, hh: 24 }];
-const CELLS = [{ tag: 'FC-01', part: 'batch_cell', name: 'Batch check', x: 502, y: 290, w: 236, hh: 74 }, { tag: 'OC-01', part: 'outlet_cell', name: 'Outlet', x: 1052, y: 470, w: 122, hh: 80 }];
+const CELLS = [{ tag: 'FC-01', part: 'batch_cell', name: 'Batch check', x: 502, y: 290, w: 222, hh: 74 }, { tag: 'OC-01', part: 'outlet_cell', name: 'Outlet', x: 1052, y: 470, w: 122, hh: 80 }];
 
 /* ---------- tubes: colour, when something flows in them, corner points ---------- */
 const at = (v, k) => (v[k] ?? 0) > 0;
@@ -123,7 +123,7 @@ function shapes(d, v, channel) {
       T(x + w / 2, y - 8, d.vessel, { align: 'middle', fill: 'dim' }), T(x + w / 2, y + hh / 2 + 4, say(), { align: 'middle', bold: true, size: w > 70 ? 17 : 12.5 }), ...(w > 70 ? [T(x + w / 2, y + hh - 10, d.tag, { align: 'middle', fill: 'dim', size: 11.5 })] : [])];
   }
   if (d.kind === 'pump') {
-    const r = d.small ? 11 : 17, k = r * 0.5, text = !known ? '–' : channel(key)?.type === 'boolean' ? (d.keys[1] && on ? say(d.keys[1]) : on ? 'Runs' : 'Off') : on ? say() : 'Off';
+    const r = d.small ? 11 : 17, k = r * 0.5, text = !known ? '–' : channel(key)?.type === 'boolean' ? (d.keys[1] && on ? say(d.keys[1]) : on ? 'Running' : 'Off') : on ? say() : 'Off';
     return [P(ring(x, y, r), { fill: on ? 'on' : 'node', stroke: on ? 'on' : 'edge', width: 1.5 }), P(`M${x - k * 0.7} ${y - k}L${x + k * 1.1} ${y}L${x - k * 0.7} ${y + k}z`, { fill: on ? 'back' : 'dim' }), ...caption(d, r, text)];
   }
   if (d.kind === 'valve') {
@@ -338,11 +338,11 @@ export function ndm3Dashboard(project, { openChart, onModel, onPick, chart, chos
     detail.classList.toggle('hidden', !d);
     if (!d) return;
     const o = parts.get(d.part);
-    detail.append(h('div.grow', h('h3', `${d.vessel && d.vessel !== d.tag ? `${d.vessel} and ` : ''}${d.tag}`, h('span.muted', d.name)), h('p.muted.small', o?.info || '')),
-      h('dl.pairs', d.keys.filter(channel).map((k) => h('div', h('dt', channel(k).label.replace(`${d.tag} `, '')), h('dd', { 'data-k': k }, withUnit(channel(k), v[k]))))),
+    detail.append(...[h('div.grow', h('h3', `${d.vessel && d.vessel !== d.tag ? `${d.vessel} and ` : ''}${d.tag}`, h('span.muted', d.name)), h('p.muted.small', o?.info || '')),
+      h('dl.pairs', d.keys.filter(channel).map((k) => h('div', h('dt.eyebrow', channel(k).label.replace(`${d.tag} `, '')), h('dd', { 'data-k': k }, withUnit(channel(k), v[k]))))),
       d.quiet && !d.keys.length && d.name !== 'Spare, capped' ? h('p.small.faint', 'The controller acts on it by itself and does not report it here.') : null,
       h('div.row', openChart && d.keys.filter(channel).filter((k) => channel(k).type === 'number').slice(0, 1).map((k) => h('button.btn.sm', { type: 'button', on: { click: () => openChart(channel(k)) } }, icon('chart', 14), 'Chart')),
-        h('button.btn.sm', { type: 'button', on: { click: () => onModel(d.part) } }, icon('cube', 14), 'Show on the model'), h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Close', on: { click: () => pick(null) } }, icon('x', 14))));
+        h('button.btn.sm', { type: 'button', on: { click: () => onModel(d.part) } }, icon('cube', 14), 'Show on the model'), h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Close', on: { click: () => pick(null) } }, icon('x', 14)))].filter(Boolean));
   }
   updates.push(() => { picture.update(v); for (const dd of detail.querySelectorAll('[data-k]')) dd.textContent = withUnit(channel(dd.dataset.k), v[dd.dataset.k]); });
   const flow = h('section.card.flow', h('div.row.between.wrap', h('h2', 'Process flow'), h('span.small.faint', 'The machine\'s own controller and stop button are in charge. This screen only shows.')), stages, h('div.mimic-wrap', { tabindex: 0, 'aria-label': 'Process flow, scrolls sideways' }, picture.el), detail);

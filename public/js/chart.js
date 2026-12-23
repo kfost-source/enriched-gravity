@@ -143,7 +143,7 @@ function average(list) {
 export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][0], summary = false, units, onRange } = {}) {
   // An on/off channel is summed up as the share of time it was on.
   const share = summary && ch.type === 'boolean';
-  if (share) ch = { ...ch, type: 'number', unit: '% of the time', min: 0, max: 100, precision: 1, warnLow: undefined, warnHigh: undefined };
+  if (share) ch = { ...ch, type: 'number', unit: '% of the time', min: 0, max: 100, precision: 1, warnLow: undefined, warnHigh: undefined, labels: undefined };
   const least = summary ? 12 * HOUR : 5 * MIN;
   let minutes = start, load = 0, asked = 0, timer = 0, alive = true, focus = null, view = null, state = 'loading', filled = 0;
   let whole = null, part = null; // the readings of the whole period, and finer ones around the window

@@ -112,7 +112,7 @@ export function simulateNdm3() {
 function channels() {
   return Object.entries(S).map(([key, [label, unit, min, max, group, , more]]) => ({
     key, label, kind: 'sensor', group,
-    ...(unit === null ? { type: 'boolean' } : { unit, min, max, ...more }),
+    ...(unit === null ? { type: 'boolean', labels: group === 'Valves' ? ['Closed', 'Open'] : ['Off', 'Running'] } : { unit, min, max, ...more }),
     sim: { model: 'machine', machine: 'ndm-v3', signal: key },
   }));
 }

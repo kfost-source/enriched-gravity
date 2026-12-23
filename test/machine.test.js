@@ -28,7 +28,7 @@ test('a batch follows the recording of the machine\'s own controller program', (
     if (!recording.steps.some(([, s]) => Math.abs(s - want.s) < 25)) assert.equal(got.state, want.state, `at ${want.s} s`);
     const near = (key, by) => assert.ok(Math.abs(got[key] - want[key]) <= by, `${key} at ${want.s} s: ${got[key]}, recorded ${want[key]}`);
     near('level', 1.2);
-    near('ec', 0.9);
+    near('ec', want.state === 'RINSE_FILL' ? 1.6 : 0.9); // it changes within seconds then
     near('ph1', want.state === 'RINSE_FILL' ? 2 : 0.45);
     near('conc', 2.6);
   }
