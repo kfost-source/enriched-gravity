@@ -2,6 +2,11 @@
 
 The newest changes are at the top. Before you update, read [Updating](README.md#updating).
 
+## Not released yet
+
+- **Clearer where people got stuck:** restoring a backup, a new password, an empty project, a design that cannot be imported, and an output that is held back
+  now say what is going on and what to do next.
+
 ## 1.0.0
 
 The app grew from a simulated twin into a hub that can look after real systems: it has limits, an emergency stop,
