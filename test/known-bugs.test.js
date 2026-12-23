@@ -23,7 +23,7 @@ test('a command from before a switch to simulation never reaches the hardware', 
   assert.deepEqual(await delivered(), []);
 });
 
-test('switching AI control off, or removing the agent, cancels what it already sent', { todo: 'a waiting command is still delivered for up to 30 seconds' }, async (t) => {
+test('switching AI control off, or removing the agent, cancels what it already sent', async (t) => {
   const { hub, owner, id, patch, delivered } = await live(t);
   await patch({ aiControl: true });
   const agent = await owner.token(['read', 'control']);
@@ -43,7 +43,7 @@ test('simulated values are not shown as readings from live hardware', { todo: 't
   assert.deepEqual([seen.source, seen.latest], ['live hardware', {}]);
 });
 
-test('a waiting command is checked against limits narrowed since', { todo: 'limits are only checked when the command is given' }, async (t) => {
+test('a waiting command is checked against limits narrowed since', async (t) => {
   const { owner, id, delivered } = await live(t);
   await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 90 });
   await owner.call('PUT', `/api/projects/${id}/design`, { channels: [{ key: 'valve_open', kind: 'actuator', min: 0, max: 20 }] });
