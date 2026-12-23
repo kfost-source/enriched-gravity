@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Application shell and router.
-import { h, clear, icon, logo, toast, errorState, busy } from './dom.js';
+import { h, clear, icon, toast, errorState, busy } from './dom.js';
 import { api, session, forgetAll } from './api.js';
 import { homeView } from './views/home.js';
 import { projectView } from './views/project.js';
@@ -82,7 +82,7 @@ function shell() {
   });
   return h('div.shell',
     h('aside.side',
-      h('a.brand', { href: '#/', style: { color: 'inherit', 'text-decoration': 'none' } }, logo(), h('span', 'Enriched Gravity')),
+      h('a.brand', { href: '#/' }, 'Enriched Gravity'),
       navEl,
       h('div.eyebrow', 'Projects'),
       projectNavEl,
