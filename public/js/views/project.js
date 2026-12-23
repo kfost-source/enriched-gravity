@@ -30,6 +30,7 @@ const KIND_LABEL = { plan: 'Plan', safety: 'Safety', parts: 'Parts', build: 'Bui
 const FRESH_MS = 15_000, SILENT_MS = 25_000, DOUBT_MS = 2500;
 let machineScreen = null; // loaded only for a project that has one
 let has3d = 'WebGLRenderingContext' in window; // set to false if the 3D view then fails to start
+let had3d = false; // it did start here before, so a failure is a passing one
 
 /** Why a controller lets nothing be switched on, in words the owner can act on. */
 const refusedLimits = (n) => n.refusedLimits && h('p.small.warn-text', n.refusedLimits === 'too_large'
@@ -250,29 +251,58 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const selCard = h('section.twin-panel.hidden', { 'aria-label': 'Selected part' });
     const wait = h('div.twin-msg.hidden', { role: 'status' }, 'Loading the 3D view…');
     const can3d = has3d;
-    let twin = null, mode = null, labels = true, covers = true, selected = project.scene.objects.some((o) => o.id === picked) ? picked : null, selWidgets = [], lastExtent = '', Twin3D = null, wanted = null, open = true;
+    let twin = null, mode = null, labels = true, covers = true, selected = project.scene.objects.some((o) => o.id === picked) ? picked : null, selWidgets = [], lastExtent = '', Twin3D = null, wanted = null, open = true, lost = [];
+
+    /** Starts the 3D view. A browser that is short of graphics memory can refuse it for a moment, so a failure is tried again. */
+    async function make3d() {
+      for (let tries = 1; open && wanted === '3d' && mode !== '3d'; tries++) {
+        try {
+          const view = new Twin3D(host, { onSelect: select, onLost: restart, onMissing: () => toast('The detailed 3D model could not be loaded, so only its outline is shown. Open the Twin again to retry.', 'bad') });
+          had3d = true;
+          return view;
+        } catch (e) {
+          if (tries > 3) throw e;
+          await new Promise((r) => setTimeout(r, 300 * tries));
+        }
+      }
+      return null;
+    }
+    /** The browser took the 3D view away: start a new one that looks from the same place. */
+    async function restart() {
+      const { cam } = twin, now = performance.now();
+      lost = [...lost.filter((t) => now - t < 60_000), now];
+      twin.destroy();
+      twin = mode = null;
+      if (lost.length > 3) {
+        toast('The 3D view keeps stopping, so the drawing is shown instead.', 'bad');
+        modes.set('front');
+        return mount('front', true);
+      }
+      await mount('3d');
+      if (mode === '3d') { twin.cam = cam; twin.dirty = true; }
+    }
 
     // A detailed model has front and top views of its own; the drawing is for projects made of simple shapes.
     const detailed = project.scene.objects.some((o) => o.type === 'model');
-    async function mount(next) {
+    async function mount(next, flat = false) {
       const side = next;
-      if (detailed && has3d) next = '3d';
+      if (detailed && has3d && !flat) next = '3d';
       wanted = next;
       let made = null;
       if (next === '3d' && mode !== '3d') {
         wait.classList.remove('hidden');
         try {
           [{ Twin3D }] = await Promise.all([import('../twin3d.js'), afterPaint()]);
-          if (open && wanted === '3d' && mode !== '3d') made = new Twin3D(host, { onSelect: select, onMissing: () => toast('The detailed 3D model could not be loaded, so only its outline is shown. Open the Twin again to retry.', 'bad') });
+          made = await make3d();
         } catch {
           if (open && wanted === '3d') {
-            if (Twin3D) has3d = false;
+            if (Twin3D && !had3d) has3d = false;
             toast('The 3D view could not start, so the drawing is shown instead.', 'bad');
             modes.set('front');
             next = wanted = 'front';
           }
         }
-        wait.classList.toggle('hidden', !open || wanted !== '3d' || !!made);
+        wait.classList.toggle('hidden', !open || wanted !== '3d' || !!made || mode === '3d');
         if (!open || wanted !== next) return;
       }
       if (mode && (mode === '3d') === (next === '3d')) {
