@@ -129,8 +129,8 @@ is exactly the kind of feature that had to change. Instead:
   are superseded by newer commands for the same channel, and are acknowledged by the node.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
   and no commands are sent.
-- The reference client checks ranges again, drops stale commands, and calls `fail_safe()` after
-  repeated failed syncs.
+- The reference client drops stale commands and never acknowledges a failed one. It calls
+  `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.
 
 ## Before you go online
 

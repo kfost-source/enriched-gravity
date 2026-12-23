@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Projects: settings, the brief, and the design documents (scene, channels, guide).
-import { col, audit } from './store.js';
+import { col, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
 import { starterFor, TIERS } from './templates.js';
-import { latest, broadcast, forgetProject, resetSim, nodeView } from './telemetry.js';
+import { latest, broadcast, deleteProjectData, forgetProject, resetSim, nodeView } from './telemetry.js';
 
 const now = S.now;
 
@@ -94,36 +94,42 @@ export function view(p) {
   };
 }
 
-/** Replace any of scene / channels / guide after strict validation. Used by the UI import and by the MCP tools. */
+/**
+ * Replace any of scene / channels / guide, all or none: every part is validated before the
+ * live project changes. Used by the UI import and by the MCP tools.
+ */
 export function applyDesign(p, design, actor, ip = '') {
+  const next = {};
   const changed = [];
   let warnings = [];
   try {
     if (design.channels !== undefined) {
-      p.channels = validateChannels(design.channels);
-      resetSim(p.id);
-      changed.push(`${p.channels.length} channels`);
+      next.channels = validateChannels(design.channels);
+      changed.push(`${next.channels.length} channels`);
     }
     if (design.scene !== undefined) {
-      p.scene = validateScene(design.scene);
-      changed.push(`scene (${p.scene.objects.length} objects, ${p.scene.links.length} links)`);
+      next.scene = validateScene(design.scene);
+      changed.push(`scene (${next.scene.objects.length} objects, ${next.scene.links.length} links)`);
     }
     if (design.guide !== undefined) {
-      p.guide = validateGuide(design.guide, p.guide);
-      changed.push(`guide (${p.guide.steps.length} steps)`);
+      next.guide = validateGuide(design.guide, p.guide);
+      changed.push(`guide (${next.guide.steps.length} steps)`);
     }
   } catch (e) {
     if (e instanceof Invalid) throw new HttpError(400, 'invalid_design', e.message);
     throw e;
   }
   if (!changed.length) throw new HttpError(400, 'invalid_design', 'Nothing to update: send scene, channels or guide.');
-  const missing = unboundKeys(p.scene, p.channels);
+  const missing = unboundKeys(next.scene ?? p.scene, next.channels ?? p.channels);
   if (missing.length) warnings = [`The scene binds to channels that are not defined: ${missing.join(', ')}`];
-  p.revision += 1;
-  p.updated = now();
-  if (actor !== 'owner') p.designedBy = actor;
-  col.projects.put(p.id, p);
-  audit(actor, 'design_updated', `${p.name}: ${changed.join(', ')}`, ip);
+  next.revision = p.revision + 1;
+  next.updated = now();
+  if (actor !== 'owner') next.designedBy = actor;
+  transaction(() => {
+    col.projects.update(p.id, next);
+    audit(actor, 'design_updated', `${p.name}: ${changed.join(', ')}`, ip);
+  });
+  if (next.channels) resetSim(p.id);
   broadcast(p.id, 'design', { revision: p.revision, by: actor });
   return { revision: p.revision, updated: changed, warnings };
 }
@@ -165,8 +171,10 @@ export function registerProjects(route) {
       guide: validateGuide(starter.guide),
     };
     p.scene.view = p.settings.viz;
-    col.projects.put(p.id, p);
-    audit('owner', 'project_created', `${p.name} (tier ${tier})`, ctx.ip);
+    transaction(() => {
+      col.projects.put(p.id, p);
+      audit('owner', 'project_created', `${p.name} (tier ${tier})`, ctx.ip);
+    });
     return { project: view(p) };
   });
 
@@ -175,32 +183,40 @@ export function registerProjects(route) {
   route('PATCH', '/api/projects/:id', { auth: 'session', limit: 96 * 1024 }, (ctx) => {
     const p = get(ctx);
     const b = ctx.body;
+    // Collect and check every change first; the live project is only touched once all of it is valid.
+    const next = { updated: now() };
+    const events = [];
     if (b.aiControl !== undefined && !!b.aiControl !== !!p.aiControl) {
       // Letting an AI agent actuate hardware is the most sensitive switch in the app.
       if (ctx.session.sudoUntil < now()) throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
-      p.aiControl = b.aiControl === true;
-      audit('owner', 'ai_control', `${p.name}: ${p.aiControl ? 'enabled' : 'disabled'}`, ctx.ip);
+      next.aiControl = b.aiControl === true;
+      events.push(['ai_control', next.aiControl ? 'enabled' : 'disabled']);
     }
-    if (b.name !== undefined) p.name = S.cleanText(b.name, 80, p.name);
-    if (b.description !== undefined) p.description = S.cleanText(b.description, 600, '');
-    if (b.brief !== undefined) p.brief = S.cleanText(b.brief, 12_000, '');
-    if (b.settings !== undefined) p.settings = validateSettings(b.settings, p.settings);
+    if (b.name !== undefined) next.name = S.cleanText(b.name, 80, p.name);
+    if (b.description !== undefined) next.description = S.cleanText(b.description, 600, '');
+    if (b.brief !== undefined) next.brief = S.cleanText(b.brief, 12_000, '');
+    if (b.settings !== undefined) next.settings = validateSettings(b.settings, p.settings);
     if (b.sim !== undefined && !!b.sim !== !!p.sim?.enabled) {
-      p.sim = { enabled: b.sim === true };
-      resetSim(p.id);
-      audit('owner', 'data_source', `${p.name}: ${p.sim.enabled ? 'simulation' : 'live hardware'}`, ctx.ip);
+      next.sim = { enabled: b.sim === true };
+      events.push(['data_source', next.sim.enabled ? 'simulation' : 'live hardware']);
     }
-    p.updated = now();
-    col.projects.put(p.id, p);
+    transaction(() => {
+      col.projects.update(p.id, next);
+      for (const [action, detail] of events) audit('owner', action, `${p.name}: ${detail}`, ctx.ip);
+    });
+    if (next.sim) resetSim(p.id);
     broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
     return { project: view(p) };
   });
 
   route('DELETE', '/api/projects/:id', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const p = get(ctx);
+    transaction(() => {
+      deleteProjectData(p.id);
+      col.projects.del(p.id);
+      audit('owner', 'project_deleted', p.name, ctx.ip);
+    });
     forgetProject(p.id);
-    col.projects.del(p.id);
-    audit('owner', 'project_deleted', p.name, ctx.ip);
     return { ok: true };
   });
 
@@ -213,10 +229,10 @@ export function registerProjects(route) {
 
   route('POST', '/api/projects/:id/steps/:step', { auth: 'session' }, (ctx) => {
     const p = get(ctx);
-    const s = p.guide.steps.find((x) => x.id === ctx.params.step);
-    if (!s) throw new HttpError(404, 'not_found');
-    s.done = ctx.body.done === true;
-    col.projects.put(p.id, p);
-    return { ok: true, done: s.done };
+    if (!p.guide.steps.some((s) => s.id === ctx.params.step)) throw new HttpError(404, 'not_found');
+    const done = ctx.body.done === true;
+    const steps = p.guide.steps.map((s) => (s.id === ctx.params.step ? { ...s, done } : s));
+    col.projects.update(p.id, { guide: { ...p.guide, steps } });
+    return { ok: true, done };
   });
 }
