@@ -108,10 +108,20 @@ function checkRequest(q) {
   return client;
 }
 
-function issue(token) {
+// A refresh token is egrt_ + a part that stays the same for the whole connection + a part that
+// changes on every use. Whoever sends the right first part with anything but the newest second
+// part is holding a spent token, however old, so only two hashes are needed to notice.
+const familyOf = (refresh) => /^egrt_([A-Za-z0-9_-]{22})[A-Za-z0-9_-]{43}$/.exec(refresh)?.[1];
+
+/** Issues the next pair of tokens. `previous` is the refresh token just used, if any. */
+function issue(token, previous = '') {
+  const family = familyOf(previous) || S.rid(16);
   const access = `egat_${S.rid(32)}`;
-  const refresh = `egrt_${S.rid(32)}`;
-  token.prevRefreshHash = token.refreshHash || null;
+  const refresh = `egrt_${family}${S.rid(32)}`;
+  // Tokens from version 0.1.0 have no shared part: remember the ones still known.
+  if (previous && !familyOf(previous)) token.spentRefreshHashes = [token.prevRefreshHash, token.refreshHash].filter(Boolean);
+  delete token.prevRefreshHash;
+  token.familyHash = S.sha256(family);
   token.hash = S.sha256(access);
   token.refreshHash = S.sha256(refresh);
   token.expires = now() + ACCESS_MS;
@@ -273,8 +283,10 @@ export function registerOAuth(route) {
       return { ...headers, ...issue(token) };
     }
     if (b.grant_type === 'refresh_token') {
-      const h = S.sha256(String(b.refresh_token || ''));
-      const reused = col.tokens.find((x) => x.kind === 'oauth' && x.prevRefreshHash === h);
+      const sent = String(b.refresh_token || '');
+      const h = S.sha256(sent);
+      const family = familyOf(sent) && S.sha256(familyOf(sent));
+      const reused = col.tokens.find((x) => x.kind === 'oauth' && x.refreshHash !== h && ((family && x.familyHash === family) || x.prevRefreshHash === h || x.spentRefreshHashes?.includes(h)));
       if (reused) {
         // A rotated refresh token came back: assume it leaked and end the whole grant.
         endConnection(reused);
@@ -284,7 +296,7 @@ export function registerOAuth(route) {
       const token = col.tokens.find((x) => x.kind === 'oauth' && x.refreshHash === h);
       if (!token || token.refreshExpires < now() || (b.client_id && b.client_id !== token.clientId)) return tokenError('invalid_grant', 'The refresh token is invalid or has expired.');
       if (!forThisHub(b.resource) || token.resource !== MCP_URL) return tokenError('invalid_target', 'The resource is not this hub.');
-      return { ...headers, ...issue(token) };
+      return { ...headers, ...issue(token, sent) };
     }
     return tokenError('unsupported_grant_type', 'Use authorization_code or refresh_token.');
   });

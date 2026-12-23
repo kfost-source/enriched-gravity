@@ -253,6 +253,27 @@ test('revoking also cancels an approval the app has not used yet', async () => {
   assert.equal((await connections()).tokens.length, 0);
 });
 
+test('any spent refresh token ends the connection, however old it is', async () => {
+  const refresh = async (token) => tokenCall({ grant_type: 'refresh_token', refresh_token: token });
+  for (const age of [1, 2, 5]) {
+    const { tokens } = await connect('chatgpt', CHATGPT_CB, 'x');
+    const other = await connect('claude', CLAUDE_CB, 'x');
+    const issued = [tokens];
+    for (let i = 0; i < age; i++) issued.push((await refresh(issued.at(-1).refresh_token)).data);
+    const latest = issued.at(-1);
+    assert.equal((await rpc(latest.access_token, 'ping')).status, 200);
+    // A made-up token is refused without touching anyone's connection.
+    assert.equal((await refresh(`egrt_${'x'.repeat(65)}`)).data.error, 'invalid_grant');
+    assert.equal((await rpc(latest.access_token, 'ping')).status, 200);
+
+    assert.equal((await refresh(tokens.refresh_token)).data.error, 'invalid_grant');
+    assert.equal((await rpc(latest.access_token, 'ping')).status, 401, `${age} renewals old`);
+    assert.equal((await refresh(latest.refresh_token)).status, 400);
+    assert.equal((await rpc(other.tokens.access_token, 'ping')).status, 200, 'other connections carry on');
+    await revokeAll();
+  }
+});
+
 test('strangers registering during a window cannot lock the owner out', async () => {
   const { req } = await connect('chatgpt', CHATGPT_CB, 'x');
   await revokeAll();
@@ -339,6 +360,13 @@ test('connections made by version 0.1.0 keep working, get honest labels and end 
   const { tokens } = (await call('GET', '/api/ai/connections')).data;
   assert.deepEqual(tokens.map((t) => [t.label, t.agent]), [['Claude', 'claude'], ['Other app: Foo', null]]);
   await call('DELETE', '/api/ai/tokens/t_old');
+  // An old-style refresh token still renews, and is still recognised once it is spent.
+  const renew = async (refresh_token) => (await fetch(`${back.origin}/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token }) })).json();
+  const one = await renew('g');
+  const two = await renew(one.refresh_token);
+  assert.ok(two.access_token);
+  assert.equal((await renew('g')).error, 'invalid_grant');
+  assert.equal((await renew(two.refresh_token)).error, 'invalid_grant', 'the connection has ended');
   assert.equal((await ask()).status, 401);
   const req = { ...authRequest('egc_old', CLAUDE_CB), resource: `${back.origin}/mcp` };
   assert.equal((await call('POST', '/api/oauth/inspect', req)).data.error, 'pairing_required');
