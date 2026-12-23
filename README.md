@@ -243,9 +243,26 @@ All settings are environment variables, read once at start-up.
 | `EG_SESSION_IDLE_MIN` | `480` | Sign-ins end after this much inactivity. |
 | `EG_SESSION_MAX_DAYS` | `14` | Absolute sign-in lifetime. |
 | `EG_STEPUP_MIN` | `10` | How long a fresh authenticator code keeps sensitive actions unlocked (1–60). |
+| `EG_LOG` | text | Set to `json` for one JSON object per line, for programs that collect logs. The setup token is then only in its file. |
 | `EG_CLAUDE_MODEL` | `claude-opus-5-5` | Claude model for optional in-app brainstorming. |
 | `EG_OPENAI_API_KEY` | – | Turns on ChatGPT for in-app brainstorming. Read from the environment only; never stored or shown. |
 | `EG_OPENAI_MODEL` | `gpt-6.2-sol` | OpenAI model for in-app brainstorming. |
+
+## Running it as a service
+
+- **Is it working?** `GET /api/health` answers `{"status":"ok"}` with code 200 when the hub can use its
+  database, and code 503 when it cannot. It needs no sign-in and says nothing else. Like
+  every request, it has to be sent to the address in `EG_ORIGIN`; for example, for the default address:
+
+```bash
+curl -f http://localhost:8787/api/health
+```
+
+- **Stopping.** On Ctrl+C or a stop signal, the hub lets running requests finish (up to 5 seconds), ends
+  live views and closes its database. Asked a second time, it no longer waits for
+  requests. Many Windows service tools end a program without asking. No saved data is lost then either.
+- **Log.** The hub writes to the terminal, or wherever your service manager sends that. When the app shows
+  an error with a number, search the log for the number.
 
 ## Backup and restore
 

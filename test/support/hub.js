@@ -98,6 +98,13 @@ export class Hub {
     }
   }
 
+  /** Ask the hub to stop, as a service manager does. Resolves to its exit code. */
+  async stopCleanly(signal = 'SIGTERM') {
+    const gone = once(this.proc, 'close');
+    this.proc.send({ signal });
+    return (await gone)[0];
+  }
+
   /** Stop and start again on the same data, keeping the clock where it was. */
   async restart(whileStopped) {
     await this.stop();
