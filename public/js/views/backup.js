@@ -59,16 +59,17 @@ export function backupSection() {
   }
 
   const create = () => {
-    const one = secret('new-password'), two = secret('new-password');
+    const own = secret('current-password'), one = secret('new-password'), two = secret('new-password');
     const err = h('p.error', { role: 'alert' });
     modal({ title: 'Make a backup', body: h('div.col.gap-lg',
-      field('Passphrase', one, 'At least 12 characters. Four or five unrelated words work well.'), field('The same again', two),
+      field('Current password of this hub', own, 'The one you sign in with.'),
+      field('New passphrase for this backup', one, 'At least 12 characters. Four or five unrelated words work well.'), field('The same again', two),
       h('div.notice.warn', icon('alert'), h('div', 'Keep the passphrase somewhere safe, away from this hub. Without it nobody can open the backup, and it cannot be recovered.')), err),
     actions: [{ label: 'Cancel' }, { label: 'Make backup', kind: 'primary', run: async (close) => {
       err.textContent = '';
       if (one.value !== two.value) return (err.textContent = 'The two passphrases are not the same.');
       try {
-        await api.post('/api/backups', { passphrase: one.value });
+        await api.post('/api/backups', { passphrase: one.value, password: own.value });
       } catch (e) {
         if (e.code !== 'cancelled') err.textContent = e.message;
         return;
@@ -83,12 +84,24 @@ export function backupSection() {
     } }] });
   };
 
-  const download = async (b) => {
-    await api.get(`/api/backups/${b.id}`); // asks for a fresh code first, if one is needed
-    const a = h('a', { href: `/api/backups/${b.id}/file`, download: b.name });
-    document.body.append(a);
-    a.click();
-    a.remove();
+  const download = (b) => {
+    const own = secret('current-password');
+    const err = h('p.error', { role: 'alert' });
+    modal({ title: 'Download this backup', body: h('div.col.gap-lg', field('Current password of this hub', own, 'The one you sign in with. A backup holds everything on this hub.'), err),
+      actions: [{ label: 'Cancel' }, { label: 'Download', kind: 'primary', run: async (close) => {
+        err.textContent = '';
+        try {
+          await api.post(`/api/backups/${b.id}/download`, { password: own.value });
+        } catch (e) {
+          if (e.code !== 'cancelled') err.textContent = e.message;
+          return;
+        }
+        close();
+        const a = h('a', { href: `/api/backups/${b.id}/file`, download: b.name });
+        document.body.append(a);
+        a.click();
+        a.remove();
+      } }] });
   };
   const drop = async (b) => {
     if (!(await confirmDialog('Delete this backup?', `The backup of ${dateTime(b.created)} is deleted from the hub. Copies you downloaded stay.`, 'Delete'))) return;
@@ -99,18 +112,20 @@ export function backupSection() {
   /** b: a backup on this hub, or nothing to choose a file. */
   const restore = (b) => {
     const file = b ? null : h('input.input', { type: 'file', accept: '.egbackup' });
-    const pass = secret('off');
+    const pass = secret('off'), own = secret('current-password');
     const err = h('p.error', { role: 'alert' });
     const progress = h('p.small.muted', { role: 'status' });
     let open = true, working = false, sent = null;
     modal({ title: b ? `Restore the backup of ${dateTime(b.created)}?` : 'Restore from a file', onClose: () => (open = false), body: h('div.col.gap-lg',
       file ? field('Backup file', file, 'Its name ends in .egbackup') : null, field('Passphrase of this backup', pass),
+      field('Current password of this hub', own, 'The one you sign in with now, not the one from the time of the backup.'),
       h('p.small.muted', 'The hub checks the backup first. Nothing changes until you restart the hub, and the current data is kept in a folder of its own.'), progress, err),
     actions: [{ label: 'Cancel' }, { label: 'Check and prepare', kind: 'primary', run: async (close) => {
       if (working) return;
       err.textContent = '';
       if (file && !file.files[0]) return (err.textContent = 'Choose the backup file first.');
       if (!pass.value) return (err.textContent = 'Enter the passphrase of the backup.');
+      if (!own.value) return (err.textContent = 'Enter the current password of this hub.');
       working = true;
       try {
         // A mistyped passphrase does not mean sending it all again.
@@ -118,7 +133,7 @@ export function backupSection() {
         if (!open) return;
         sent = file?.files[0];
         progress.textContent = 'Checking the backup…';
-        await api.post('/api/restore', { passphrase: pass.value, ...(b ? { backup: b.id } : {}) });
+        await api.post('/api/restore', { passphrase: pass.value, password: own.value, ...(b ? { backup: b.id } : {}) });
         await finished();
         close();
       } catch (e) {
@@ -148,7 +163,7 @@ export function backupSection() {
       running ? h('div.notice', { role: 'status' }, icon('refresh'), h('div', d.job.kind === 'backup' ? 'Making a backup. The hub keeps working meanwhile, and you can leave this page.' : 'Checking the backup. Nothing has changed yet.')) : null,
       d.backups.length ? h('div.table-wrap', h('table.table', h('thead', h('tr', h('th', 'Made'), h('th', 'Size'), h('th'))),
         h('tbody', d.backups.map((b) => h('tr', h('td', dateTime(b.created)), h('td', size(b.bytes)), h('td', h('div.row',
-          h('button.btn.sm', { type: 'button', on: { click: act(() => download(b)) } }, 'Download'),
+          h('button.btn.sm', { type: 'button', on: { click: () => download(b) } }, 'Download'),
           h('button.btn.sm', { type: 'button', disabled: running, on: { click: () => restore(b) } }, 'Restore'),
           h('button.btn.sm.danger', { type: 'button', disabled: running, on: { click: act(() => drop(b)) } }, 'Delete')))))))) : h('p.muted', 'No backup on this hub yet.'),
       h('div.row.wrap', h('button.btn.primary', { type: 'button', disabled: running, on: { click: create } }, icon('lock', 15), 'Make a backup'),

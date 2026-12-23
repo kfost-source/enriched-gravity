@@ -23,7 +23,10 @@ after(() => {
 });
 
 const routes = new Map();
-const add = (method, pattern, _opts, handler) => routes.set(`${method} ${pattern}`, handler);
+const add = (method, pattern, { before }, handler) => routes.set(`${method} ${pattern}`, (ctx) => {
+  before?.(ctx);
+  return handler(ctx);
+});
 registerProjects(add);
 registerMcp(add);
 registerTelemetry(add);
