@@ -30,7 +30,18 @@ export async function projectView(main, id, tab) {
   main.append(head, tabsEl, body);
 
   const command = (key, value) => api.post(`/api/projects/${id}/commands`, { channel: key, value });
-  const reload = async () => { project = (await api.get(`/api/projects/${id}`)).project; drawHead(); };
+  const reload = async () => {
+    const before = project.sim;
+    project = (await api.get(`/api/projects/${id}`)).project;
+    if (project.sim !== before) {
+      // Simulated values must not stay on screen as live readings, or the other way round.
+      for (const k of Object.keys(values)) { delete values[k]; delete times[k]; }
+      merge(project.values);
+      lastData = Math.max(0, ...Object.values(times));
+      drawTab();
+    }
+    drawHead();
+  };
   const liveChip = h('span.chip');
   function drawLive() {
     const fresh = Date.now() - lastData < 15000;
@@ -193,7 +204,7 @@ export async function projectView(main, id, tab) {
         for (const [k, val] of Object.entries(v)) widgets.get(k)?.update(val, t);
       },
       onCommand(c) {
-        const text = { sent: 'Delivered to the controller…', acked: 'Applied', expired: 'Not delivered: the controller did not check in within 30 s', superseded: '' }[c.status];
+        const text = { sent: 'Delivered to the controller…', acked: 'Applied', expired: 'Not delivered: cancelled, or the controller did not check in within 30 s', superseded: '' }[c.status];
         if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' ? `Applied by ${c.by.replace(/^ai:/, '')}` : text);
       },
       destroy() {
@@ -418,7 +429,11 @@ export async function projectView(main, id, tab) {
   /* ----- live stream ----- */
   const es = new EventSource(`/api/projects/${id}/stream`);
   const on = (ev, fn) => es.addEventListener(ev, (e) => { try { fn(JSON.parse(e.data)); } catch (err) { console.error(err); } });
-  on('hello', (d) => { merge(d.values); lastData = Math.max(lastData, ...Object.values(times)); drawLive(); });
+  on('hello', (d) => {
+    if (d.sim !== project.sim) return reload(); // switched while this page was disconnected
+    merge(d.values); lastData = Math.max(lastData, ...Object.values(times));
+    drawLive();
+  });
   on('telemetry', ({ t, v }) => {
     for (const k of Object.keys(v)) { values[k] = v[k]; times[k] = t; }
     lastData = t;
