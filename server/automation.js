@@ -8,7 +8,7 @@ import { HttpError } from './security.js';
 import { broadcast, latest, noPressBefore, queueCommand, setOutputGuard, simulate } from './telemetry.js';
 import { endLater, endManual, hardwareView, newState, noteSent, oweOff, oweRest, refusal, resumeOwed, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
 import { uptime } from './clock.js';
-import { EMPTY, Refused, channelPrint, designConflict, loosened, otherSafe, validateAutomation } from './automation-format.js';
+import { EMPTY, Refused, channelPrint, checkSaved, designConflict, loosened, otherSafe, validateAutomation } from './automation-format.js';
 
 const now = S.now;
 const MANUAL_MS = 30 * 60_000;
@@ -30,21 +30,14 @@ const q = {
 
 const loaded = new Map(); // projectId -> everything about its automation, as saved plus what only matters now
 
-const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-
 /** What is saved about a project, or an error if any of it cannot be relied on. */
 function read(project) {
   const r = q.load.get(project.id);
   if (!r) return { doc: structuredClone(EMPTY), state: newState() };
-  const doc = JSON.parse(r.doc), saved = JSON.parse(r.state), state = isObject(saved) ? { ...newState(), ...saved } : null;
-  if (!isObject(doc) || !isObject(doc.sensors) || !isObject(doc.limits) || !Array.isArray(doc.programs) || !doc.programs.every(isObject)) throw new Error('the settings are incomplete');
-  if (!isObject(state) || !Object.keys(newState()).every((k) => isObject(state[k]) && Object.values(state[k]).every((v) => (['rules', 'locks'].includes(k) ? v !== null : isObject(v))))) throw new Error('the running times are incomplete');
-  if (!Object.values(state.real).every((x) => typeof x.key === 'string' && typeof x.node === 'string')) throw new Error('the list of running outputs is incomplete');
+  const { doc, state } = checkSaved(r, project.channels);
   // Cut off hard, the hub does not know how long an output went on after the last save: count the most it can have been.
   if (!state.closed) for (const o of Object.values(state.outs)) if (o.running) for (const k of ['run', 'daily']) o[k] += SAVE_MS;
   delete state.closed;
-  // Limits always fit the channels, because a redesign that breaks them is refused.
-  validateAutomation({ ...doc, programs: [] }, project.channels, doc);
   return { doc, state, enabled: r.enabled, offReason: r.off_reason, stop: !!r.stop, previewed: r.previewed, setPrint: r.set_print, revision: r.revision };
 }
 

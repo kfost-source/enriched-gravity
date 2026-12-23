@@ -55,9 +55,31 @@ function masterKey() {
   return key;
 }
 
+/**
+ * On Linux, "sudo" makes root the owner of new files, and the hub runs as somebody else. What this
+ * program made in the data folder has to belong to the owner of that folder.
+ */
+function handOver(file) {
+  const owner = process.getuid?.() === 0 && fs.statSync(dataDir, { throwIfNoEntry: false });
+  if (owner && owner.uid !== 0) fs.lchownSync(file, owner.uid, owner.gid);
+}
+/**
+ * After a restore, all of the data is new. If systemd keeps this folder for the installed hub, it gives
+ * everything in it to the hub at the next start, but only if the folder itself belongs to somebody else.
+ */
+function handOverAll() {
+  if (process.getuid?.() !== 0 || !fs.existsSync(dataDir) || path.dirname(fs.realpathSync(dataDir)) !== '/var/lib/private') return;
+  try {
+    mustBeStopped(dataDir);
+  } catch {
+    return; // the hub is running, so nothing was restored
+  }
+  fs.chownSync(dataDir, 0, 0);
+}
+
 async function backup() {
   let out = target ? here(target) : path.join(dataDir, 'backups');
-  if (!target && fs.existsSync(dataDir)) fs.mkdirSync(out, { recursive: true, mode: 0o700 });
+  if (!target && fs.existsSync(dataDir) && fs.mkdirSync(out, { recursive: true, mode: 0o700 })) handOver(out);
   if (fs.statSync(out, { throwIfNoEntry: false })?.isDirectory()) out = path.join(out, backupName(newId()));
   // Not taken for a file name: it may be a disk that is not connected right now.
   else if (!out.endsWith('.egbackup')) throw new BackupError(`There is no folder ${out}. (A file name has to end in .egbackup.)`);
@@ -67,6 +89,7 @@ async function backup() {
   if (problem) throw new BackupError(problem);
   const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const { bytes, photos, missing } = await createBackup({ dataDir, out, passphrase: pass, masterKey: masterKey(), app: version });
+  if (!target) handOver(out);
   console.log(`Saved and checked: ${out} (${size(bytes)}, ${photos} photo${photos === 1 ? '' : 's'}).`);
   if (missing) console.log(`${missing} photo(s) are not in it, because their files are missing from data/photos.`);
   console.log('Keep a copy on another device, and keep the passphrase somewhere else. Without it nobody can open the backup.');
@@ -132,7 +155,7 @@ async function undo() {
 try {
   if (fs.existsSync(dataDir)) await removeLeftovers(dataDir);
   if (command === 'backup') await backup();
-  else if (command === 'restore') await restore();
+  else if (command === 'restore') await restore().finally(handOverAll);
   else throw new BackupError('Use: npm run backup, or npm run restore -- FILE');
 } catch (e) {
   console.error(e instanceof BackupError || e.syscall ? e.message : e);
