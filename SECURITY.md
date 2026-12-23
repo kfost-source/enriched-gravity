@@ -190,10 +190,10 @@ is exactly the kind of feature that had to change. Instead:
   tool, and the design guide tells them never to ask you for one.
 - Text from an agent (labels, notes, guide steps) is displayed to you; treat it like any text
   written by a third party.
-- **An agent cannot change what an output allows while AI control is on.** It cannot add or remove
+- **An agent cannot change what an output allows while AI control is on, or while the project uses live hardware.** It cannot add or remove
   an output or change its type, min or max, so it can neither widen a limit nor take away your way
-  to switch something off. Only the owner can, directly or by switching AI control off for a
-  redesign. Switching it back on needs an authenticator code and accepts the limits as they are
+  to switch something off. Only the owner can, directly or by switching to Simulation, with AI
+  control off, for a redesign. Switching it back on needs an authenticator code and accepts the limits as they are
   then, so the app lists them first.
 
 ## Plant tracking
@@ -226,6 +226,17 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   as soon as no other program has them open. Files the database does not know are left alone, for
   example after restoring an older backup: remove those from `data/photos` by hand.
 
+### Log and health check
+
+- The log never gets passwords, codes, keys, request contents or full addresses. As a second line of
+  defence, anything that looks like one of the hub's own keys, tokens, setup tokens or recovery codes, written
+  the way the hub shows them, is blanked, and control
+  characters are removed so that nobody can fake a line.
+- The one exception is the setup token, shown in the terminal until the hub has an owner. With
+  `EG_LOG=json` it is left out as well.
+- `/api/health` is open to anyone who can reach the hub. It gives one word: no version, no reason. Its
+  answer is worked out at most once in 5 seconds.
+
 ### Backups
 
 - **Encrypted** with AES-256-GCM under a key made from the passphrase with scrypt (128 MB of memory per
@@ -237,7 +248,8 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   written to the audit log. At most 10 passphrases are tried per minute. The command line needs no code
   and logs only restores: whoever can run it can already read `data/`.
 - While a backup is made or checked, a copy of its content is in `data/`, with the same owner-only
-  permissions. If the hub is cut off in the middle, that copy is removed within two days.
+  permissions. If the hub is cut off in the middle, the next start removes that copy (one from the command
+  line after a day).
 - **A restore** is unpacked and checked beside the current data: only file names the app knows, a whole
   database, a matching key, no newer version. The swap happens before the hub opens anything, and an
   interrupted one is finished by the next start. The old data is kept, never overwritten.
@@ -263,9 +275,18 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   one-time nonce and the body hash. The hub rejects bad signatures, timestamps more than 90
   seconds off and repeated nonces. Each reply is signed over the request nonce and the reply
   body, so a node can tell a real hub from an impostor even if TLS is misconfigured.
-- **Commands** are limited to the channel's min/max, expire after 30 seconds if not delivered,
+- **Commands** are limited to the channel's min/max, expire after 30 seconds if not delivered (an "off" does not),
   are superseded by newer commands for the same channel, and are acknowledged by the node. They
   are checked again on delivery: a lowered limit, or AI control switched off, cancels them.
+  A browser can also send when a button was pressed, in hub time. The 30 seconds then count from
+  the press, and one that arrives later is refused, so a slow network cannot act on it late.
+  Switching an output off is accepted however late it is, and nothing pressed earlier can undo it.
+  It is sent again until the controller confirms it, and no agent can replace it before that.
+  Only a restart of the hub in between loses it, so check the reading of the output after one.
+- **Each command says whether it is meant for the simulation or for live hardware.** If the owner has
+  switched since, or a command for live hardware does not say so, it is refused. A page or an AI
+  that still believes it is playing with the simulation cannot move anything real. Switching off
+  always works.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
   and no commands are sent. Switching cancels waiting commands and clears the current values, and
   history shows only samples from the source in use.

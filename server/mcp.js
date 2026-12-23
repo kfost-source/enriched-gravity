@@ -2,6 +2,7 @@
 // Model Context Protocol endpoint (Streamable HTTP, stateless, JSON responses).
 // This is what turns the instance into a connector for Claude and a plugin for
 // ChatGPT. Both get the same tools, permissions and limits.
+import { log } from './log.js';
 import { cfg } from './config.js';
 import { col, audit } from './store.js';
 import * as S from './security.js';
@@ -10,7 +11,7 @@ import { authenticateBearer } from './oauth.js';
 import { connectionLabel } from './agents.js';
 import { DESIGN_GUIDE } from './schema.js';
 import { applyDesign, summary, view } from './projects.js';
-import { history, latest, queueCommand } from './telemetry.js';
+import { history, latest, queueCommand, sourceName } from './telemetry.js';
 
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const pid = { type: 'string', description: 'Project id from list_projects.' };
@@ -57,7 +58,7 @@ const TOOLS = [
     title: 'Replace channels',
     annotations: WRITE,
     scope: 'design',
-    description: 'Replace the project\'s channel list (sensors and actuators, with optional simulation models). Send the complete list. While the owner has AI control on, actuators cannot be added or removed, and their type, min and max cannot change. See get_design_guide.',
+    description: 'Replace the project\'s channel list (sensors and actuators, with optional simulation models). Send the complete list. While the owner has AI control on, or the project uses live hardware, actuators cannot be added or removed, and their type, min and max cannot change. See get_design_guide.',
     inputSchema: { type: 'object', properties: { project_id: pid, channels: { type: 'array', items: { type: 'object' } } }, required: ['project_id', 'channels'], additionalProperties: false },
     run: (a, who, ip) => applyDesign(project(a), { channels: a.channels }, who, ip),
   },
@@ -93,7 +94,7 @@ const TOOLS = [
     },
     run: (a) => {
       const p = project(a);
-      const out = { source: p.sim?.enabled ? 'simulation' : 'live hardware', latest: latest(p.id) };
+      const out = { source: sourceName(p), latest: latest(p.id) };
       if (a.channel) {
         if (!p.channels.some((c) => c.key === a.channel)) throw new HttpError(404, 'unknown_channel', `No channel called "${a.channel}".`);
         out.history = history(p, a.channel, Number(a.minutes) || 60);
@@ -106,17 +107,17 @@ const TOOLS = [
     title: 'Send a hardware command',
     annotations: ACT,
     scope: 'control',
-    description: 'Set an actuator channel (for example open a valve to 40 %). Only works when the owner enabled AI control for the project. Values outside the channel limits are refused. Confirm with the owner before actuating real hardware.',
+    description: 'Set an actuator channel (for example open a valve to 40 %). Only works when the owner enabled AI control for the project. Values outside the channel limits are refused. Read get_telemetry first and pass on its source: a command for real hardware is refused without it. Confirm with the owner before actuating real hardware.',
     inputSchema: {
       type: 'object',
-      properties: { project_id: pid, channel: { type: 'string' }, value: { type: ['number', 'boolean'] } },
+      properties: { project_id: pid, channel: { type: 'string' }, value: { type: ['number', 'boolean'] }, source: { type: 'string', enum: ['simulation', 'live hardware'], description: 'What you expect to move, as get_telemetry reported it. The command is refused if the owner has switched since. Only switching off (0, or the minimum) works without it.' } },
       required: ['project_id', 'channel', 'value'],
       additionalProperties: false,
     },
     run: (a, who, ip, tokenId) => {
       const p = project(a);
       if (!p.aiControl) throw new HttpError(403, 'ai_control_disabled', 'The owner has not enabled AI control for this project (project Settings tab).');
-      return queueCommand(p, String(a.channel), a.value, who, ip, tokenId);
+      return queueCommand(p, String(a.channel), a.value, who, ip, tokenId, { source: a.source });
     },
   },
 ];
@@ -169,7 +170,7 @@ function dispatch(msg, token, ip) {
         return text(result);
       } catch (e) {
         if (e instanceof HttpError) return text(`${e.code}: ${e.message}`, true);
-        console.error('[enriched-gravity] MCP tool error:', e);
+        log.error('agent_tool_failed', 'MCP tool error.', { tool: tool.name, error: e });
         return text('internal_error', true);
       }
     }

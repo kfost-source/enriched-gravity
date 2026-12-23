@@ -293,7 +293,7 @@ test('hardware nodes: signed, replay-proof sync with signed command delivery', a
   assert.equal(skew.status, 401);
   assert.equal(typeof skew.data.serverTime, 'number');
 
-  const cmd = (await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 35 })).data;
+  const cmd = (await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 35, source: 'live hardware' })).data;
   assert.equal(cmd.status, 'pending');
   const next = await sync({ values: { tank_level: 42 } });
   assert.deepEqual(next.data.commands.map((c) => [c.channel, c.value]), [['valve_open', 35]]);
@@ -312,7 +312,7 @@ test('hardware nodes: signed, replay-proof sync with signed command delivery', a
   if (spawnSync('python3', ['--version']).status !== 0) return;
   const envFile = path.join(dataDir, 'node.env');
   fs.writeFileSync(envFile, `EG_URL=${ORIGIN}\nEG_NODE_ID=${id}\nEG_NODE_KEY=${key}\n`, { mode: 0o600 });
-  await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 60 });
+  await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 60, source: 'live hardware' });
   const run = await python([path.join(root, 'hardware/eg_node.py'), '--env', envFile, '--demo', '--once']);
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /simulating \d+ channels/);
@@ -337,7 +337,7 @@ sys.exit(eg_node.main())
   const sensor = await faulty('sensor');
   assert.match(sensor.stderr, /sensor fault: water_temp: OSError: simulated fault/);
   assert.equal((await owner.call('GET', `/api/projects/${projectId}`)).data.project.values.tank_level.v, 33, 'the working sensor still arrives');
-  await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 50 });
+  await owner.call('POST', `/api/projects/${projectId}/commands`, { channel: 'valve_open', value: 50, source: 'live hardware' });
   const valve = await faulty('valve');
   assert.match(valve.stderr, /command failed: OSError: simulated fault/);
   assert.deepEqual([sensor, valve].map((r) => [r.status, r.stdout.match(/^safe/gm).length]), [[1, 3], [1, 3]], 'safe on start, on the fault and on stop');

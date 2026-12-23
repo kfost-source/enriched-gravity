@@ -3,6 +3,7 @@
 // each finished hour is summed up in one small row that is kept for years. Days are put together
 // from hours when asked for, so they follow the time zone of whoever is looking.
 // Simulated and live readings are summed up apart, and only those of the source in use are shown.
+import { log } from './log.js';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setImmediate as breathe } from 'node:timers/promises';
@@ -10,7 +11,7 @@ import { col, db, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { logPages } from './plants.js';
-import { fromCurrentSource } from './telemetry.js';
+import { fromCurrentSource, sourceName } from './telemetry.js';
 import { unitsFor } from '../public/js/plants/units.js';
 
 const now = S.now;
@@ -216,7 +217,7 @@ export function registerHistory(route) {
     if (by === 'hour' && days > 31) throw new HttpError(400, 'too_long', 'Hours are shown for up to 31 days. Choose days for longer.');
     const zone = zoneOf(ctx.query.get('tz'));
     const rows = by === 'hour' ? hours(p, channel, hourOf(now()) - days * DAY) : daily(p, channel, days, zone);
-    return { channel, by, points: rows.map((r) => [r.hour, round(r.avg), r.min, r.max, r.ms]) };
+    return { channel, by, source: sourceName(p), points: rows.map((r) => [r.hour, round(r.avg), r.min, r.max, r.ms]) };
   });
 
   route('GET', '/api/projects/:id/export', { auth: 'session' }, async (ctx) => {
@@ -243,7 +244,7 @@ export function startHistory() {
       await sumUpHours(again);
       again = undefined;
     } catch (e) {
-      console.error('[enriched-gravity] could not sum up history:', e.message);
+      log.error('history_failed', 'could not sum up history.', { error: e });
     }
     busy = false;
   };
