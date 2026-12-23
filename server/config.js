@@ -69,7 +69,7 @@ function loadMasterKey() {
   // A new key cannot open old data. It would only hide what is wrong until somebody signs in.
   if (fs.existsSync(path.join(dataDir, 'enriched-gravity.db'))) fatal(`The key of this data is missing: there is no ${file}. If the hub got it from EG_MASTER_KEY, set that again. Nothing was changed.`);
   const k = crypto.randomBytes(32);
-  fs.writeFileSync(file, k.toString('hex') + '\n', { mode: 0o600 });
+  fs.writeFileSync(file, k.toString('hex') + '\n', { mode: 0o600, flush: true }); // on the disk before anything is sealed with it
   return k;
 }
 

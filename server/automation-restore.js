@@ -3,7 +3,7 @@
 // An emergency stop, running times and what real hardware is doing are facts of today, so they stay.
 import path from 'node:path';
 import { checkSaved } from './automation-format.js';
-import { endLater, hardwareView, newState, oweOff, oweRest, resumeOwed, safeOf } from './limits.js';
+import { SAVE_MS, endLater, hardwareView, newState, outOf, oweOff, oweRest, resumeOwed, safeOf } from './limits.js';
 import { migrate } from './migrations.js';
 
 const hasTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'automation'").get();
@@ -124,7 +124,8 @@ export function keepStops(current, next) {
       const stop = was.stop || now?.stop || (unknown && hasOutputs) ? 1 : 0;
       // Going back switches schedules off by itself, so there that says nothing about what the owner wants.
       const off = stop || (!unknown && !tried.isOlder && !now?.enabled);
-      const state = unknown ? was.state : keepOffs(was, now, parse(data), parse(tried.projects.get(id)));
+      const project = parse(data), then = unknown ? null : parse(tried.projects.get(id));
+      const times = keepTimes(was, unknown ? null : now, project, then), state = unknown ? times : keepOffs({ ...was, state: times }, now, project, then);
       if (stop === was.stop && state === was.state && !(off && was.enabled)) return;
       const reason = !off || !was.enabled ? was.off_reason : unknown ? 'Nobody can tell what was stopped while another version was tried.' : 'It was off, or stopped, when the other version was given up.';
       const { set_print: _, ...values } = { ...was, state, stop, enabled: off ? null : was.enabled, off_reason: reason, revision: Math.max(was.revision, now?.revision ?? 0) };
@@ -140,6 +141,47 @@ const CANNOT_TELL = 'The newer or tried database cannot be read properly, so nob
 export const DAMAGED = 'Part of the database is damaged, so an emergency stop may be lost. Look at your hardware, and press the emergency stop again where you need it. Then restore a backup.';
 export const isDamage = (e) => [11, 26].includes(e.errcode & 0xff); // SQLITE_CORRUPT, SQLITE_NOTADB
 const versionOf = (db) => db.prepare('PRAGMA user_version').get().user_version;
+const isMap = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+/** The outputs of real hardware, or those of the simulator: one of them is parked. */
+const outsOf = (state, project, live) => (live === !project.sim?.enabled ? state.outs : state.parked);
+/**
+ * The outputs did run while the other version was tried, so the larger running times hold.
+ * @param was, now, project, tried as for keepOffs @returns the state, as text
+ */
+function keepTimes(was, now, project, tried) {
+  const state = parse(was.state), then = parse(now?.state);
+  if (!state || !Array.isArray(project?.channels)) return was.state;
+  const before = JSON.stringify(state), isTime = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+  if (then?.closed !== true) delete state.closed; // it did not end properly, or does not say: the hub adds what can be missing
+  for (const live of [true, false]) {
+    const outs = outsOf(state, project, live), seen = then && isMap(tried) && outsOf(then, tried, live);
+    if (!isMap(outs) || !isMap(seen)) continue;
+    for (const [key, x] of Object.entries(seen)) {
+      if (!isMap(x) || !project.channels.some((c) => c?.key === key && c.kind === 'actuator')) continue;
+      const o = outOf({ outs }, key), runs = x.running === true;
+      if (!isMap(o)) continue;
+      // What the hub adds at its start is only for the outputs in use, so it is added here for the parked ones.
+      const missing = runs && outs === state.parked && then.closed !== true ? SAVE_MS : 0;
+      const larger = (a, b) => Math.max(isTime(a) ? a : 0, b + missing);
+      if (isTime(x.run)) o.run = larger(o.run, x.run);
+      if (isTime(x.daily) && /^\d{4}-\d\d-\d\d$/.test(x.date)) {
+        const before = typeof o.date === 'string' ? o.date : '';
+        if (x.date > before) Object.assign(o, { date: x.date, daily: x.daily + missing });
+        else if (x.date === before) o.daily = larger(o.daily, x.daily);
+      }
+      // The break since then, or the hub would take the run for over and done.
+      if (isTime(x.off)) o.off = Math.min(isTime(o.off) ? o.off : Infinity, x.off);
+      else if (x.run > 0) o.off = 0;
+      if (!runs) continue;
+      o.off = 0;
+      if (outs === state.parked) continue;
+      o.running = true;
+      if (typeof x.sent === 'number' && isTime(x.sentAge)) Object.assign(o, { sent: x.sent, sentAge: x.sentAge }); // it runs on until a report says otherwise
+    }
+  }
+  const after = JSON.stringify(state);
+  return after === before ? was.state : after;
+}
 /**
  * What the owner switched off meanwhile, and no controller has confirmed, is still to be done. What was still to be
  * done before, and has been confirmed or taken back since, is not. An older version may not know of this, or save it in
@@ -150,9 +192,7 @@ const versionOf = (db) => db.prepare('PRAGMA user_version').get().user_version;
 function keepOffs(was, now, project, tried) {
   const state = parse(was.state), then = parse(now?.state), doc = parse(was.doc), thenDoc = parse(now?.doc);
   if (!state || !then || !doc || !thenDoc || !Array.isArray(project?.channels) || !Array.isArray(tried?.channels)) return was.state;
-  // The outputs of real hardware are parked while a project is in Simulation.
-  const live = (x, p) => (p.sim?.enabled ? x.parked : x.outs), isMap = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-  const outs = live(state, project), seen = live(then, tried);
+  const outs = outsOf(state, project, true), seen = outsOf(then, tried, true);
   if (!isMap(outs) || !isMap(seen)) return was.state;
   const output = (p, key) => p.channels.find((c) => c?.key === key && c.kind === 'actuator');
   let news = false;

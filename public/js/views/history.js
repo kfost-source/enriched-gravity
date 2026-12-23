@@ -9,7 +9,8 @@ export const exportUrl = (base, what, days = 30, batch = '') => `${base}/export?
 const PERIODS = [['7', '7 days'], ['30', '30 days'], ['90', '3 months'], ['365', '1 year']];
 const FILES = { daily: 'Daily summary of every sensor', hourly: 'Hourly summary of every sensor', readings: 'Every single reading', log: 'Log entries of every batch' };
 
-export function historyView(body, { id, channelDefs, settings: { units } }) {
+/** @param fit begin with the time that has readings, if that is only a small part of the period */
+export function historyView(body, { id, channelDefs, settings: { units } }, fit) {
   const channels = channelDefs.filter((c) => !(c.labels && c.type === 'number')).map((c) => ({ ...c, labels: undefined })); // a state has no average
   if (!channels.length) return body.append(h('div.card', blank({ ic: 'chart', title: 'Nothing is measured yet', text: 'History fills by itself once this project has sensors.' }))), { destroy() {} };
   const base = `/api/projects/${id}`;
@@ -17,7 +18,7 @@ export function historyView(body, { id, channelDefs, settings: { units } }) {
   const plot = h('div.mt');
   function draw() {
     chart?.destroy();
-    chart = createChart(id, channels.find((c) => c.key === channel), { summary: true, units, ranges: PERIODS.map(([days, name]) => [days * 1440, name]), start: minutes, onRange: (m) => { minutes = m; } });
+    chart = createChart(id, channels.find((c) => c.key === channel), { summary: true, units, ranges: PERIODS.map(([days, name]) => [days * 1440, name]), start: minutes, fit, onRange: (m) => { minutes = m; fit = false; } });
     clear(plot).append(chart.el);
   }
 

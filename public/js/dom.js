@@ -122,7 +122,7 @@ export function modal({ title, body, actions = [], onClose, wide }) {
     window.removeEventListener('eg:signed-out', onLeave);
     overlay.remove();
     for (const el of hidden) el.inert = false;
-    if (opener?.isConnected) opener.focus?.();
+    if (opener?.isConnected) opener.focus?.({ preventScroll: true });
     onClose?.(result);
   };
   const onKey = (e) => e.key === 'Escape' && close();
@@ -178,6 +178,14 @@ export function errorState(e, retry) {
     action: retry ? h('button.btn', { type: 'button', on: { click: retry } }, icon('refresh', 15), 'Try again') : null,
   });
 }
+/** The first thing the Tab key reaches: past the menu, to `main`. Links are addresses of pages here, so it is a button. */
+export const skipTo = (main) => h('button.btn.skip', { type: 'button', on: { click: () => {
+  main.tabIndex = -1; // only for now, so that a click in the page does not select all of it
+  main.addEventListener('blur', () => main.removeAttribute('tabindex'), { once: true });
+  main.focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+} } }, 'Skip to the page');
+
 /** Wrap a button's work so it reacts at once and cannot be pressed twice. */
 export const busy = (fn) => async (e) => {
   const b = e.currentTarget;
