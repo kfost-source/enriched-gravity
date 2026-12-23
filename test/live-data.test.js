@@ -20,6 +20,7 @@ const S = await import('../server/security.js');
 const { cfg } = await import('../server/config.js');
 const { registerProjects } = await import('../server/projects.js');
 const { registerTelemetry, sourceName } = await import('../server/telemetry.js');
+const HUB_STARTED = performance.now(); // give or take the time it takes to load
 const { registerAuth, loadSession } = await import('../server/auth.js');
 const { registerMcp } = await import('../server/mcp.js');
 const { registerOAuth } = await import('../server/oauth.js');
@@ -321,7 +322,8 @@ function later(t, sim = false) {
   return { ...p, skip: (ms) => (skipped += ms) };
 }
 
-test('a press from before the hub restarted is refused: an "off" since then may be forgotten', () => {
+test('a press from before the hub restarted is refused: an "off" since then may be forgotten', (t) => {
+  t.mock.method(performance, 'now', () => HUB_STARTED + 10_000); // however long the tests before this one took
   assert.throws(() => press(setup(), 40, 25_000), tooLate);
 });
 

@@ -64,11 +64,15 @@ test('a request does not finish once the sign-in or the connection behind it has
 test('changing the password shuts out whoever is signing in with the old one, and needs a live sign-in to the end', async (t) => {
   const { hub, owner } = await Hub.claimed(t, { EG_SCRYPT_N: String(2 ** 17) }); // slow, as in real use
   const next = 'another long passphrase 77', change = () => owner.call('POST', '/api/auth/password', { current: PASSWORD, next });
-  const started = Date.now();
-  await owner.call('POST', '/api/auth/password', { current: 'wrong', next });
-  const one = Date.now() - started; // how long one password check takes here
+  // How long one password check takes here. The shortest counts, because a change must not be done before the logout.
+  let one = Infinity;
+  for (let i = 0; i < 3; i++) {
+    const started = performance.now();
+    await owner.call('POST', '/api/auth/password', { current: 'wrong', next });
+    one = Math.min(one, performance.now() - started);
+  }
   const gone = change();
-  await new Promise((r) => setTimeout(r, one * 1.2));
+  await new Promise((r) => setTimeout(r, one * 1.4));
   await owner.call('POST', '/api/auth/logout', {});
   assert.equal((await gone).status, 401);
 
@@ -77,9 +81,10 @@ test('changing the password shuts out whoever is signing in with the old one, an
   await owner.refresh();
   const changed = change();
   await new Promise((r) => setTimeout(r, one * 1.6));
-  const late = new Browser(hub).signIn(hub.recovery[0]);
+  const other = new Browser(hub), late = other.signIn(hub.recovery[0]);
   assert.equal((await changed).status, 200);
-  assert.equal((await late).status, 401);
+  await late; // refused, or already done before the change, which then has to end it
+  assert.equal((await other.call('GET', '/api/projects')).status, 401);
 });
 
 test('of two password changes at the same moment, only one counts', async (t) => {
