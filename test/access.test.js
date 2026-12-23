@@ -40,6 +40,13 @@ const NEEDS_FRESH_CODE = [
   'POST /api/projects/:id/nodes',
   'DELETE /api/nodes/:id',
   'DELETE /api/projects/:id',
+  'POST /api/backups',
+  'GET /api/backups/:id',
+  'GET /api/backups/:id/file',
+  'DELETE /api/backups/:id',
+  'POST /api/restore/upload',
+  'POST /api/restore',
+  'DELETE /api/restore',
 ];
 
 const dataDir = tempDir();
