@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // 2D digital twin: a front elevation or top plan of the same scene, drawn as SVG.
 // Lighter than WebGL (useful on small or battery-powered devices) and readable as a schematic.
-import { s } from './dom.js';
+import { s, withUnit } from './dom.js';
 
 const U = 100; // SVG units per metre
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const COLORS = {
-  box: '#5f7d73', cylinder: '#5f7d73', sphere: '#5f7d73', frame: '#8b9a95', tank: '#36c5d6', reservoir: '#36c5d6', valve: '#f2b84b',
-  pump: '#3ddc97', grow_tray: '#3fae5a', grow_light: '#ffe2a0', solar_panel: '#4f8fe6', battery: '#3ddc97', sensor: '#36c5d6',
-  controller: '#9fb3ac', fan: '#36c5d6', pipe: '#3d8fa0', wire: '#f2b84b', duct: '#6d7f79',
+  box: '#7d7d80', cylinder: '#7d7d80', sphere: '#7d7d80', frame: '#98989c', tank: '#5aa9f0', reservoir: '#5aa9f0', valve: '#e0b04a',
+  pump: '#4ecca3', grow_tray: '#3fae5a', grow_light: '#ffe2a0', solar_panel: '#4f8fe6', battery: '#4ecca3', sensor: '#5aa9f0',
+  controller: '#acacb0', fan: '#5aa9f0', pipe: '#5f8fb8', wire: '#e0b04a', duct: '#7c7c80',
 };
 const ROUND = new Set(['cylinder', 'sphere', 'tank', 'sensor']);
 const LEVEL = new Set(['tank', 'reservoir', 'battery']);
@@ -139,8 +139,8 @@ export class Twin2D {
         const n = 4;
         for (let i = 1; i < n; i++) g.append(s('line', { x1: cx - rw / 2 + (i * rw) / n, x2: cx - rw / 2 + (i * rw) / n, y1: cy - rh / 2, y2: cy + rh / 2, stroke: col, 'stroke-width': sw * 0.5, opacity: 0.6 }));
       }
-      if (o.label) {
-        ref.text = s('text', { x: cx, y: cy + rh / 2 + fs * 1.25 }, s('tspan', null, o.label), s('tspan', { class: 'g-value', 'font-family': 'ui-monospace, monospace', dx: fs * 0.4 }));
+      if (o.label && (o.type !== 'model' || o.bind?.level)) {
+        ref.text = s('text', { x: cx, y: cy + rh / 2 + fs * 1.25 }, s('tspan', null, o.label), s('tspan', { class: 'g-value', dx: fs * 0.4 }));
         this.labelLayer.append(ref.text);
       }
       this.refs.set(o.id, ref);
@@ -188,7 +188,7 @@ export class Twin2D {
       }
       if (text) {
         const key = o.bind?.value || o.bind?.level || o.bind?.state, c = this.channels.get(key), v = this.values[key];
-        text.lastChild.textContent = !c || v === undefined ? '' : c.type === 'boolean' ? (v ? 'on' : 'off') : `${Number(v).toFixed(c.precision ?? 1)}${c.unit ? ' ' + c.unit : ''}`;
+        text.lastChild.textContent = !c || v === undefined ? '' : c.type === 'boolean' && !c.labels ? (v ? 'on' : 'off') : withUnit(c, v);
       }
     }
     for (const f of this.flows) f.el.setAttribute('visibility', this.frac(f.key) > 0 ? 'visible' : 'hidden');

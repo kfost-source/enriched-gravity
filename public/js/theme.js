@@ -1,38 +1,47 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Light or dark: the owner's choice on this device, otherwise the device's own setting.
-// A small classic script in <head>, so the right colours are there from the first paint.
+// How the app looks on this device: its colours, and where the menu is. Chosen on the Settings page.
+// A small classic script in <head>, so both are right from the first paint.
 (() => {
-  const KEY = 'eg-theme';
+  const root = document.documentElement;
   const device = matchMedia('(prefers-color-scheme: light)');
-  let choice = 'auto';
-  const read = () => {
-    try {
-      choice = localStorage.getItem(KEY) || 'auto';
-    } catch {
-      /* storage is off: follow the device */
-    }
+  /** One choice, remembered on this device. Without storage it lasts until the page closes. */
+  const keep = (key, options, apply) => {
+    let choice = options[0];
+    const read = () => {
+      try {
+        const saved = localStorage.getItem(key);
+        choice = options.includes(saved) ? saved : options[0];
+      } catch {
+        /* storage is off */
+      }
+      apply(choice);
+    };
+    window.addEventListener('storage', (e) => { if (e.key === key || e.key === null) read(); });
+    read();
+    return {
+      get: () => choice,
+      set(next) {
+        choice = next;
+        try {
+          localStorage.setItem(key, next);
+        } catch {
+          /* lasts until the page closes */
+        }
+        apply(choice);
+      },
+    };
   };
-  const apply = () => {
-    const theme = choice === 'light' || choice === 'dark' ? choice : device.matches ? 'light' : 'dark';
-    document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f2f6f4' : '#070b0a');
+  const colours = (choice) => {
+    const theme = choice === 'light' || (choice === 'auto' && device.matches) ? 'light' : 'dark';
+    root.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f4f4f5' : '#111111');
     window.dispatchEvent(new Event('eg:theme'));
   };
-  window.egTheme = {
-    get: () => choice,
-    set(next) {
-      choice = next;
-      try {
-        if (next === 'auto') localStorage.removeItem(KEY);
-        else localStorage.setItem(KEY, next);
-      } catch {
-        /* lasts until the page closes */
-      }
-      apply();
-    },
-  };
-  device.addEventListener('change', apply);
-  window.addEventListener('storage', (e) => { if (e.key === KEY || e.key === null) { read(); apply(); } });
-  read();
-  apply();
+  window.egTheme = keep('eg-theme', ['dark', 'light', 'auto'], colours);
+  // On a phone the menu is always the bar at the bottom, whatever is chosen here.
+  window.egMenu = keep('eg-menu', ['full', 'icons', 'tabs'], (choice) => {
+    root.dataset.menu = choice;
+    window.dispatchEvent(new Event('eg:menu'));
+  });
+  device.addEventListener('change', () => colours(window.egTheme.get()));
 })();
