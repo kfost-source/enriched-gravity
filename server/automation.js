@@ -400,10 +400,11 @@ function realOf(a, key) {
   for (const [name, x] of Object.entries(a.state.real)) if (!col.nodes.get(x.node)) stopped(a, name); // its controller was deleted
   return Object.values(a.state.real).filter((x) => key === undefined || x.key === key);
 }
-/** Whether anything is still kept about an output with this key, which is not in the design now. */
+/** Whether anything is still kept about a sensor or output with this key, which is not in the design now. Also what waits for the other data source. */
 export function remembersOutput(project, key) {
-  const a = of(project), { outs, real, held } = a.state;
-  return Object.hasOwn(outs, key) || Object.values(real).some((x) => x.key === key) || !!held.live?.channels?.[key] || Object.hasOwn(a.doc.limits, key) || Object.hasOwn(a.doc.sensors, key);
+  const a = of(project), { outs, parked, real, held } = a.state;
+  if (a.doc.programs.some((p) => p.output === key || p.sensor === key)) return true;
+  return Object.hasOwn(outs, key) || Object.hasOwn(parked, key) || Object.values(real).some((x) => x.key === key) || !!held.live?.channels?.[key] || Object.hasOwn(a.doc.limits, key) || Object.hasOwn(a.doc.sensors, key);
 }
 function runs(a, key, node, unsure = false) {
   const x = a.state.real[nameOf(key, node)];

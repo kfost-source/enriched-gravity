@@ -238,6 +238,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       },
     };
   }
+  let added = null;
   function drawTab() {
     const y = window.scrollY;
     touched = false;
@@ -246,6 +247,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
     clear(body);
     if (!project) return body.append(loadingNote('Loading the project'), h('div.widgets', skeletonCards(6, 'widget')));
     ctl = VIEWS[tab]();
+    // After adding something the keyboard goes on from the same button, which was drawn again.
+    if (added && performance.now() - added.at < 3000 && document.activeElement === document.body) body.querySelector(`[data-add="${added.kind}"]`)?.focus({ preventScroll: true });
     if (window.scrollY !== y) window.scrollTo(0, y); // a redraw in place must not move the page
   }
 
@@ -474,12 +477,13 @@ export function projectView(main, id, firstTab, known, saved = null) {
   }
 
   /** Add a sensor or an output by hand. A machine brings its own, and a saved copy cannot be changed. */
+  const mayAdd = () => !saved && !project.scene.objects.some((o) => o.type === 'model') && !project.channelDefs.some((c) => c.sim?.model === 'machine');
   function addButtons() {
-    if (saved || isMachine(project)) return null;
+    if (!mayAdd()) return null;
     const add = (kind) => busy(async () => {
       try {
         const { addChannel } = await import('./channel-form.js');
-        addChannel(kind, { project: () => project, reload: () => reload(true), done: () => (tab === 'dashboard' ? load(true) : (location.hash = `#/p/${id}/dashboard`)) });
+        addChannel(kind, { project: () => project, reload: () => reload(true), done: () => { added = { kind, at: performance.now() }; return tab === 'dashboard' ? load(true) : (location.hash = `#/p/${id}/dashboard`); } });
       } catch (e) {
         toast(e.message, 'bad');
       }
@@ -501,7 +505,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         grid.append(w.el);
       }
       const first = group === groups.keys().next().value;
-      body.append(first && !isMachine(project) ? h('div.row.between.wrap.mt-lg', h('h2', group), addButtons()) : h('h2.mt-lg', group), h('div.mt', grid));
+      body.append(first && mayAdd() ? h('div.row.between.wrap.mt-lg', h('h2', group), addButtons()) : h('h2.mt-lg', group), h('div.mt', grid));
     }
     let open = true;
     /** A few at a time: quick on a slow connection without crowding out commands. */

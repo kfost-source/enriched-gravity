@@ -93,6 +93,7 @@ export async function wordsChecks(fx, check, shots) {
       await picture('add-sensor');
       await page.click('.modal .btn.primary');
       await page.until(`!document.querySelector('.modal') && /\\d/.test(document.querySelector('.widget[data-key="tank_level"] .val')?.innerText)`, 'the new sensor with a value');
+      await page.until(`document.activeElement?.dataset.add === 'sensor'`, 'the keyboard back on the button');
       await page.click('[data-add="actuator"]');
       await page.until(`document.querySelector('.modal')`);
       await fill('Name', 'Tank level');

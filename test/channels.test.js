@@ -62,6 +62,8 @@ test('an output starts at its "off" value, whatever its range, and nothing is se
     assert.equal(project.channelDefs[0].initial, off);
     assert.equal(project.safe.motor, off);
   }
+  const odd = add(create().id, { key: 'motor', label: 'Motor', kind: 'actuator', type: 'number', min: 20.5, max: 80, step: 1 });
+  assert.equal(odd.project.channelDefs[0].precision, 1, 'shows the value it has');
   const { id } = create();
   live(id, false);
   add(id, pump);
@@ -96,6 +98,42 @@ test('a key that had a history is refused, also when only the hub remembers it',
   add(id, { ...pump, key: 'pump_2' });
 });
 
+test('what an earlier output left for the other data source, or a schedule, is not taken over', () => {
+  const { id } = create();
+  live(id, false);
+  add(id, pump);
+  queueCommand(col.projects.get(id), 'pump', 1, 'owner', '', null, { source: 'live hardware' });
+  queueCommand(col.projects.get(id), 'pump', 0, 'owner');
+  design(id, []);
+  live(id, true);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM samples WHERE project = ? AND channel = ?').get(id, 'pump').n, 0);
+  live(id, false);
+  live(id, true);
+  assert.equal(commandWaits(id, 'pump'), false, 'only the running times are left');
+  assert.throws(() => add(id, pump), (e) => e.code === 'key_used' && /earlier/.test(e.message));
+
+  const other = create().id;
+  add(other, pump);
+  const { doc, base } = call('GET /api/projects/:id/automation', { id: other });
+  const program = { id: 'old', name: 'Old', output: 'pump', on: true, value: 1, type: 'schedule', days: [1], from: '06:00', to: '22:00', everySec: 3600, forSec: 600 };
+  call('PUT /api/projects/:id/automation', { id: other }, { base, doc: { ...doc, programs: [program] } });
+  design(other, []);
+  assert.throws(() => add(other, pump), { code: 'key_used' });
+
+  // A rule that is kept names its sensor, and nothing else remembers that one.
+  const third = create().id;
+  add(third, pump);
+  add(third, level);
+  const a = call('GET /api/projects/:id/automation', { id: third });
+  const rule = { id: 'r', name: 'Drain', output: 'pump', on: true, value: 1, type: 'rule', sensor: 'tank_level', when: 'above', start: 80, stop: 70 };
+  const saved = call('PUT /api/projects/:id/automation', { id: third }, { base: a.base, doc: { ...a.doc, programs: [rule] } });
+  db.prepare('DELETE FROM samples WHERE project = ?').run(third);
+  design(third, col.projects.get(third).channels.filter((c) => c.key === 'pump'));
+  const { doc: kept } = call('PUT /api/projects/:id/automation', { id: third }, { base: saved.base, doc: { ...saved.doc, sensors: {} } });
+  assert.deepEqual([kept.sensors, kept.programs[0].sensor], [{}, 'tank_level']);
+  assert.throws(() => add(third, level), { code: 'key_used' });
+});
+
 test('no output is added during an emergency stop, but a sensor is', () => {
   const { id } = create();
   add(id, pump);
@@ -114,7 +152,7 @@ test('what makes no sense is refused in words', () => {
   const bad = [
     [{ ...level, label: '  ' }, /name/], [{ ...level, max: 0 }, /highest/i], [{ ...level, min: undefined }, /highest/i], [{ ...level, usual: 101 }, /usual/i], [{ ...level, usual: '5' }, /usual/i],
     [{ ...level, warnLow: 50, warnHigh: 50 }, /lower/], [{ ...level, warnHigh: 200 }, /warning/i], [{ ...level, sim: { model: 'machine' } }, /cannot be set/], [{ ...level, initial: 5 }, /cannot be set/],
-    [{ ...level, key: 'Tank' }, /key/], [{ ...level, key: 'constructor' }, /reserved/], [{ ...pump, warnLow: 1 }, /warnings/], [{ ...pump, type: 'number', min: 0, max: 10, step: 20 }, /step/i], [{ ...level, kind: 'motor' }, /./], [null, /what to add/], [[], /what to add/],
+    [{ ...level, key: 'Tank' }, /key/], [{ ...level, key: 'constructor' }, /reserved/], [{ ...pump, warnLow: 1 }, /warnings/], [{ ...level, type: 'boolean', usual: 1 }, /warnings/], [{ ...pump, type: 'number', min: 0, max: 1, step: 1e-9 }, /step/i], [{ ...pump, type: 'number', min: 0, max: 10, step: 20 }, /step/i], [{ ...level, kind: 'motor' }, /./], [null, /what to add/], [[], /what to add/],
   ];
   for (const [channel, words] of bad) assert.throws(() => add(id, channel), (e) => e.status === 400 && words.test(e.message), JSON.stringify(channel));
   assert.equal(col.projects.get(id).channels.length, 0);

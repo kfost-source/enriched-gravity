@@ -95,9 +95,11 @@ export function addChannel(kind, { project, reload, done }) {
   };
 
   draw();
+  const types = segmented(sensor ? [['number', 'A number'], ['boolean', 'On or off']] : [['boolean', 'On or off'], ['number', 'A range']], type, (v) => { type = v; draw(); });
+  types.setAttribute('aria-label', sensor ? 'What it measures' : 'How it is set');
   modal({ title: sensor ? 'Add a sensor' : 'Add an output', wide: true, body: h('div.col.gap-lg.mt', { on: { input: () => { err.textContent = ''; } } },
     field('Name', name),
-    h('div', segmented(sensor ? [['number', 'A number'], ['boolean', 'On or off']] : [['boolean', 'On or off'], ['number', 'A range']], type, (v) => { type = v; draw(); })),
+    h('div', types),
     range, sensor ? usualField : offText,
     row(field('Group on the dashboard (optional)', group), field('Key', key, 'Your controller uses this name. It cannot be changed later.')),
     !sensor && project().aiControl ? h('div.notice.warn', icon('alert'), h('div', 'AI control is on in this project, so an AI connection with permission may switch this output, too.')) : null,

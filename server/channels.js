@@ -29,6 +29,8 @@ function channelFrom(input) {
   if (odd) refuse(400, 'bad_channel', `"${odd.slice(0, 40)}" cannot be set here.`);
   const { usual, ...c } = input;
   if (!S.cleanText(c.label, 60, '')) refuse(400, 'bad_channel', 'Give it a name.');
+  if (typeof c.key !== 'string' || !/^[a-z][a-z0-9_]{0,39}$/.test(c.key)) refuse(400, 'bad_channel', 'The key begins with a small letter and has only a to z, 0 to 9 and _, up to 40 in all.');
+  if (c.kind === 'actuator' && c.type !== 'boolean' && c.step != null && !(c.step >= 1e-6)) refuse(400, 'bad_channel', 'The step has to be at least 0.000001.');
   if (c.type !== 'boolean' && !(Number.isFinite(c.min) && Number.isFinite(c.max) && c.max > c.min)) refuse(400, 'bad_channel', 'The highest value has to be above the lowest.');
   let made;
   try {
@@ -38,10 +40,11 @@ function channelFrom(input) {
       if (usual != null || c.warnLow != null || c.warnHigh != null) refuse(400, 'bad_channel', 'An output has no usual value and no warnings.');
       if (type === 'number') {
         if (made.step > max - min) refuse(400, 'bad_channel', 'The step is larger than the whole range.');
-        c.precision = decimals(made.step);
+        c.precision = Math.max(decimals(made.step), decimals(min), decimals(max));
       }
       c.initial = restValue(made); // it starts "off", whatever its range is
     } else if (type === 'boolean') {
+      if (c.warnLow != null || c.warnHigh != null) refuse(400, 'bad_channel', 'An on/off sensor has no warnings.');
       if (usual != null && ![0, 1, true, false].includes(usual)) refuse(400, 'bad_channel', 'The usual value is on or off.');
       c.sim = { model: 'constant', value: usual ? 1 : 0 };
     } else {
