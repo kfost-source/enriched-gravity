@@ -61,6 +61,9 @@ test('test mode opens signed in, on throwaway simulated data, and says so', asyn
   await t.test('sensitive screens work without a code', async () => {
     assert.equal((await send('POST', '/api/ai/pairing', { open: true })).status, 200);
   });
+  await t.test('a request as large as a detailed photo reaches the hub', async () => {
+    assert.equal((await send('POST', `/api/projects/${id}/batches/b_missing/photos`, { data: 'x'.repeat(2 * 1024 * 1024) })).status, 404);
+  });
   await t.test('live hardware, paid AI and sign-out are refused', async () => {
     for (const sim of [false, 0, null, 'live']) assert.equal((await send('PATCH', `/api/projects/${id}`, { sim })).data.error, 'test_mode');
     assert.equal((await send('POST', `/api/projects/${id}/nodes`, { name: 'x' })).data.error, 'test_mode');
