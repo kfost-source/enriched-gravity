@@ -97,10 +97,11 @@ class Broker:
             client.update(flags=flags, texts=texts)
             self.asked.append(client)
             code = self.refuse or (4 if self.user and tuple(texts[1:]) != self.user else 0)
+            if not code:
+                self.clients.append((sock, mine))  # before the answer: a test may look at once
             sock.sendall(bytes([0x20, 2, 0, code]))
             if code:
                 return sock.close()
-            self.clients.append((sock, mine))
             while True:
                 kind, body = self.packet(sock)
                 if kind == 0x82:
