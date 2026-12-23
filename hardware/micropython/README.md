@@ -4,7 +4,7 @@ A controller for boards that run [MicroPython](https://micropython.org) (MIT lic
 signed link, drivers and approvals as the Python client, and keeps the limits in your `devices.json`.
 
 > **Never run on a real board.** This was written from MicroPython's documentation and tested on a
-> computer: ordinary Python, pretend pins and a real hub. Expect to fix something the first time. Until you
+> computer: ordinary Python and the real MicroPython, with pretend pins and a real hub. Expect to fix something the first time. Until you
 > have seen it work on your board, connect lamps or meters, not pumps or heaters.
 
 ## Set it up

@@ -51,7 +51,9 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { project_id: pid }, required: ['project_id'], additionalProperties: false },
     run: (a) => {
       const v = view(project(a));
-      return { ...v, channels: v.channelDefs, channelDefs: undefined, nodes: v.nodeList, nodeList: undefined };
+      // Plants the owner has switched off stay saved, but are not something to design for.
+      const settings = v.settings.growMethod === 'none' ? { ...v.settings, crops: '' } : v.settings;
+      return { ...v, settings, channels: v.channelDefs, channelDefs: undefined, nodes: v.nodeList, nodeList: undefined };
     },
   },
   {
@@ -151,7 +153,7 @@ function dispatch(msg, token, ip) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'enriched-gravity', title: 'Enriched Gravity', version: cfg.version },
         instructions:
-          'Enriched Gravity is the owner\'s self-hosted hub for automated hydroponic and off-grid systems. Call get_design_guide before designing. Designs are declarative JSON only. Never ask the owner to share passwords, authenticator codes or node keys.',
+          'Enriched Gravity is the owner\'s self-hosted hub for their own automated systems, whatever those do. Call get_design_guide before designing. Designs are declarative JSON only. Never ask the owner to share passwords, authenticator codes or node keys.',
       });
     case 'ping':
       return ok({});
@@ -162,7 +164,7 @@ function dispatch(msg, token, ip) {
       if (!tool) return rpcError(id, -32602, `Unknown tool: ${S.plain(params?.name)}`);
       const text = (t, isError = false) => ok({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t) }], isError });
       if (!token.scopes.includes(tool.scope)) {
-        return text(`This connection does not have the "${tool.scope}" permission. The owner can grant it in Enriched Gravity under AI connection.`, true);
+        return text(`This connection does not have the "${tool.scope}" permission. To add it, the owner connects this app again (Enriched Gravity, AI connection) and ticks it there, then revokes the old connection.`, true);
       }
       if (!S.rateLimit(`mcp:${token.id}`, 120, 60_000)) return text('rate_limited: At most 120 tool calls a minute. Wait a moment.', true);
       const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};

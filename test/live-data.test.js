@@ -20,6 +20,7 @@ const S = await import('../server/security.js');
 const { cfg } = await import('../server/config.js');
 const { registerProjects } = await import('../server/projects.js');
 const { registerTelemetry, sourceName } = await import('../server/telemetry.js');
+const HUB_STARTED = performance.now(); // give or take the time it takes to load
 const { registerAuth, loadSession } = await import('../server/auth.js');
 const { registerMcp } = await import('../server/mcp.js');
 const { registerOAuth } = await import('../server/oauth.js');
@@ -316,7 +317,8 @@ function later(t, sim = false) {
   return { ...p, skip: (ms) => (skipped += ms) };
 }
 
-test('a press from before the hub restarted is refused: an "off" since then may be forgotten', () => {
+test('a press from before the hub restarted is refused: an "off" since then may be forgotten', (t) => {
+  t.mock.method(performance, 'now', () => HUB_STARTED + 10_000); // however long the tests before this one took
   assert.throws(() => press(setup(), 40, 25_000), tooLate);
 });
 
@@ -363,6 +365,17 @@ test('the controller is told the true age of a press, whatever the clock of the 
   assert.ok(Math.abs(age() - 25_000) < 1_000);
   press(p, 50, -200); // the estimate of a browser may be a little ahead
   assert.ok(age() >= 0);
+});
+
+test('an older press that arrives after a newer one changes nothing', (t) => {
+  const p = later(t);
+  p.source(false);
+  press(p, 10, 1_000);
+  assert.throws(() => press(p, 100, 15_000), (e) => tooLate(e) && /newer press/.test(e.message));
+  assert.deepEqual(p.sync(), [10]);
+  press(p, 0, 20_000); // "off" always counts
+  assert.throws(() => press(p, 100, 500), (e) => tooLate(e) && /"off" reached/.test(e.message));
+  assert.deepEqual(p.sync(), [0]);
 });
 
 test('of an "off" and an "on" at the very same moment, "off" wins', (t) => {

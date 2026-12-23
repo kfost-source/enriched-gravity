@@ -55,7 +55,7 @@ export function newProjectView(main) {
   forms.hardware.querySelector('input[type=number]').addEventListener('input', () => (budgetTouched = true));
 
   /* ----- idea ----- */
-  const name = h('input.input', { maxlength: 80, required: true, placeholder: 'e.g. Kitchen herb wall', on: { input: (e) => { draft.name = e.target.value; sync(); } } });
+  const name = h('input.input', { maxlength: 80, required: true, placeholder: 'e.g. Workshop air control', on: { input: (e) => { draft.name = e.target.value; sync(); } } });
   const vision = h('textarea.input', { rows: 4, maxlength: 600, placeholder: 'What should this system do for you? What would make it feel finished?', on: { input: (e) => { draft.description = e.target.value; sync(); } } });
   const sparks = h('div.col.gap-lg', SPARKS.map(([group, ideas]) => h('div.col', h('span.eyebrow', group), h('div.sparks', ideas.map((idea) =>
     h('button.spark', { type: 'button', 'aria-pressed': 'false', on: { click: (e) => {
@@ -77,7 +77,7 @@ export function newProjectView(main) {
     let who = assistant.providers[0];
     let history = [];
     const log = h('div.chat', { 'aria-live': 'polite' });
-    const box = h('textarea.input', { rows: 2, maxlength: 4000, 'aria-label': 'Message', placeholder: 'Ask anything: “Is a rack realistic for a first build?”' });
+    const box = h('textarea.input', { rows: 2, maxlength: 4000, 'aria-label': 'Message', placeholder: 'Ask anything: “Is a complete machine realistic for a first build?”' });
     const send = h('button.btn.primary', { type: 'button' }, 'Send');
     const say = (role, text) => {
       const el = h(`div.msg.${role}`, text);

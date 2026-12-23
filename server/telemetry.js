@@ -94,6 +94,7 @@ export function forgetProject(pid) {
   live.delete(pid);
   sim.delete(pid);
   lastOffs.delete(pid);
+  lastPresses.delete(pid);
   for (const res of streams.get(pid) || []) closeStream(res);
 }
 
@@ -143,19 +144,26 @@ const commands = new Map(); // projectId -> [cmd]
 
 /**
  * When a button was pressed, in hubClock() time. The browser works it out from the last time the hub
- * told it (`clock` in "hello" and "telemetry") plus what its own stopwatch measured since, so a wrong
+ * told it (`clock` in the live stream and with the project) plus what its own stopwatch measured since, so a wrong
  * clock on the phone does not matter. Any delay in between makes a press look older, never newer.
  * The safe value is accepted however late it is, and nothing pressed before it arrived can undo it.
+ * Any other press only counts if the owner has not made a newer one that was accepted already.
  */
-function pressTime(pressed, lastOff) {
+function pressTime(pressed, lastOff, lastPress) {
   if (pressed === undefined) return hubClock();
   if (!Number.isFinite(pressed)) throw new HttpError(400, 'bad_value', 'The time of the press must be a number.');
   const age = hubClock() - pressed;
-  if (age > COMMAND_TTL || age < -250 || pressed <= lastOff) throw new HttpError(409, 'too_late', 'This press reached the hub too late, so nothing was changed. Try again.');
+  const refuse = (why) => { throw new HttpError(409, 'too_late', why); };
+  // Nor from before the start: an "off" since then may be forgotten.
+  if (age > COMMAND_TTL || age < -250 || pressed <= STARTED) refuse('This press reached the hub too late, so nothing was changed. Try again.');
+  if (pressed <= lastOff) refuse('An "off" reached the hub after this was pressed, so it stays off. Press again to change it.');
+  if (pressed < lastPress) refuse('A newer press reached the hub before this one, so this one changed nothing.');
   return Math.min(pressed, hubClock());
 }
 
 const lastOffs = new Map(); // projectId -> { channel: when its safe value was last commanded }
+const lastPresses = new Map(); // projectId -> { channel: when the owner made the newest press that was accepted }
+const timesOf = (map, pid) => map.get(pid) || map.set(pid, Object.create(null)).get(pid);
 const isSafe = (c, value) => value === (c.type === 'boolean' ? 0 : c.min);
 const waiting = (x) => x.status === 'pending' || x.status === 'sent';
 
@@ -173,8 +181,8 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
     if (source !== undefined) throw new HttpError(409, 'source_changed', `This project now uses ${sourceName(project)}, so nothing was changed. Check the current values, then try again.`);
     if (!project.sim?.enabled) throw new HttpError(409, 'source_missing', 'This project uses live hardware, and the command did not say that it is meant for it (source: "live hardware"). In a browser, reload the page.');
   }
-  const offs = lastOffs.get(project.id) || lastOffs.set(project.id, Object.create(null)).get(project.id);
-  const created = isOff ? hubClock() : pressTime(pressed, offs[c.key] ?? STARTED); // an "off" from before the start may be forgotten
+  const offs = timesOf(lastOffs, project.id), presses = timesOf(lastPresses, project.id);
+  const created = isOff ? hubClock() : pressTime(pressed, offs[c.key], presses[c.key]);
   const byAgent = actor.startsWith('ai:');
   sweepCommands();
   const ofOwner = project.sim?.enabled ? null : commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.forOwner);
@@ -188,6 +196,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending', off: isOff, forOwner: actor === 'owner', nodes: new Set(), confirmed: new Set() };
   audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
   if (isOff) offs[c.key] = created;
+  else if (actor === 'owner') presses[c.key] = created;
   if (ofOwner && isOff && actor !== 'owner') {
     if (ofOwner.off) return { id: ofOwner.id, status: ofOwner.status, source: sourceName(project) }; // that "off" is on its way already
     cmd.forOwner = true; // switched off instead: still not for an agent to undo before it is confirmed
@@ -372,7 +381,7 @@ export function registerTelemetry(route) {
     const set = streams.get(p.id) || streams.set(p.id, new Set()).get(p.id);
     set.add(res);
     // An event, not a comment, so that the page notices when a connection has silently died.
-    const beat = setInterval(() => send(res, 'event: beat\ndata: {}\n\n'), 10_000);
+    const beat = setInterval(() => send(res, `event: beat\ndata: {"clock":${hubClock()}}\n\n`), 10_000);
     beat.unref();
     viewers.set(res, { hash: ctx.session.hash, pid: p.id, beat });
     res.on('close', () => closeStream(res));
