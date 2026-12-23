@@ -2,13 +2,14 @@
 // Security centre: trusted devices, sessions, recovery codes, password, audit trail.
 import { h, clear, icon, skeletonCards, field, toast, modal, confirmDialog, copyText, ago, dateTime } from '../dom.js';
 import { api } from '../api.js';
+import { backupSection } from './backup.js';
 
 export async function securityView(main) {
   const wrap = h('div', h('div.col.gap-lg', skeletonCards(3)));
   main.append(
     h('header.page-head', h('div', h('span.eyebrow', 'Security'), h('h1', { style: { 'margin-top': '6px' } }, 'Who and what can reach your systems'),
       h('p', 'One owner, an explicit list of trusted devices, and a record of everything that changes access.'))),
-    wrap);
+    wrap, backupSection());
 
   async function draw(background = false) {
     const d = await api.get('/api/security', { background });
