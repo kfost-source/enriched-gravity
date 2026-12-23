@@ -280,7 +280,8 @@ Good to know:
   approved: enter a recovery code instead of the authenticator code. It has to be one you had at
   the time of the backup, so keep old codes for as long as you keep the backup. Controllers keep working if they were already set up at that time.
 - Other things you removed after the backup was made come back, such as a controller, a device you removed
-  from the list or a used recovery code. A device you revoked stays revoked. Look through the Security page after a restore.
+  from the list or a used recovery code. A device you revoked stays revoked, unless the
+  database that is replaced is too damaged to read: then revoke it again. Look through the Security page after a restore.
 - With `EG_MASTER_KEY` set, only backups with the same key can be restored, and the key is not written to
   disk. The key is inside every backup all the same.
 - Backups are not made by themselves and are never deleted for you.

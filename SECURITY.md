@@ -211,7 +211,7 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   interrupted one is finished by the next start. The old data is kept, never overwritten.
 - **After a restore**, and after undoing one, all sign-ins and agent connections have ended, so one that was removed since the
   backup cannot return. Devices in both the backup and the data it replaces keep their current state,
-  so a revoked one stays revoked. The device used for a restore in the app stays trusted. Controllers,
+  so a revoked one stays revoked (not if the replaced database is too damaged to read; the hub says so then). The device used for a restore in the app stays trusted. Controllers,
   recovery codes and other devices are as they were then: check them.
 
 ### History and downloads

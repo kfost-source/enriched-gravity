@@ -66,7 +66,7 @@ async function backup() {
   const problem = passphraseProblem(pass);
   if (problem) throw new BackupError(problem);
   const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  const { bytes, photos, missing } = await createBackup({ dataDir, out, passphrase: pass, masterKey: masterKey(), app: version, N: Number(env.EG_SCRYPT_N) || undefined });
+  const { bytes, photos, missing } = await createBackup({ dataDir, out, passphrase: pass, masterKey: masterKey(), app: version });
   console.log(`Saved and checked: ${out} (${size(bytes)}, ${photos} photo${photos === 1 ? '' : 's'}).`);
   if (missing) console.log(`${missing} photo(s) are not in it, because their files are missing from data/photos.`);
   console.log('Keep a copy on another device, and keep the passphrase somewhere else. Without it nobody can open the backup.');
@@ -82,7 +82,7 @@ async function restore() {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const before = finishRestore(dataDir, key, { onlyInterrupted: true });
   if (before) console.log(`An earlier restore was finished first. The data from before it is in ${before}`);
-  mustBeStopped(dataDir);
+  if (!mustBeStopped(dataDir)) console.log('The current database is damaged, so there is no way to see here whether the hub is still running. Make sure it is stopped before you go on.');
   const pass = await passphrase({ isNew: false });
   const prepared = await prepareRestore({ dataDir, file, passphrase: pass, masterKey: key });
   let kept;

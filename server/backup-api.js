@@ -106,7 +106,7 @@ export function registerBackups(route) {
     const pass = passphrase(ctx);
     fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
     const id = newId();
-    start('backup', { id, out: fileOf(id), passphrase: pass, masterKey, N: cfg.scryptN }, ctx, ({ missing }) => {
+    start('backup', { id, out: fileOf(id), passphrase: pass, masterKey }, ctx, ({ missing }) => {
       if (missing) job.note = `${missing} photo${missing === 1 ? ' is' : 's are'} not in it, because the file${missing === 1 ? ' was' : 's were'} missing from data/photos.`;
       audit('owner', 'backup_created', backupName(id), ctx.ip);
     });

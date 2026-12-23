@@ -104,6 +104,14 @@ function checkDatabase(db, key, { mayBeNew = false } = {}) {
   return owner.username;
 }
 
+/** Photos are found by their id. One that is a path could reach files outside the data folder. */
+function checkPhotoNames(db) {
+  for (const table of ['photos', 'photo_trash']) {
+    if (!db.prepare('SELECT 1 FROM sqlite_schema WHERE name = ?').get(table)) continue; // from before there were photos
+    for (const { id } of db.prepare(`SELECT id FROM ${table}`).iterate()) if (!PHOTO.test(`photos/${id}.jpg`)) throw new BackupError('This backup holds a photo with a name the app never gives.');
+  }
+}
+
 /** Sign-ins and agent connections that were ended since must not come back to life with old data. */
 function endAccess(db, action, detail) {
   db.exec("PRAGMA synchronous = FULL; BEGIN; DELETE FROM docs WHERE col IN ('sessions', 'tokens')");
@@ -215,6 +223,7 @@ export async function prepareRestore({ dataDir, file, passphrase, masterKey, dev
       const { user_version: version } = db.prepare('PRAGMA user_version').get();
       if (version > MIGRATIONS.length) throw new BackupError('This backup was made by a newer version of Enriched Gravity. Update the app first.');
       username = checkDatabase(db, key);
+      checkPhotoNames(db);
       endAccess(db, 'backup_restored', `backup of ${new Date(created).toISOString()}`);
     } finally {
       db.close();
@@ -306,7 +315,6 @@ export function undoRestore(dataDir, name, masterKey) {
   return alone(dataDir, () => {
     if (interrupted(dataDir)) throw new BackupError('Another restore was interrupted. Start the hub once to finish it, then stop it and try again.');
     mustBeStopped(dataDir);
-    fs.rmSync(path.join(dataDir, READY, 'info.json'), { force: true }); // or the next start would undo this
     const keyFile = path.join(dataDir, name, 'master.key');
     if (!masterKey && !fs.existsSync(keyFile)) throw new BackupError('That data needs the key the hub had in EG_MASTER_KEY then. Set it again, for the hub too. Nothing was changed.');
     const db = new DatabaseSync(path.join(dataDir, name, DB));
@@ -316,6 +324,7 @@ export function undoRestore(dataDir, name, masterKey) {
     } finally {
       db.close();
     }
+    fs.rmSync(path.join(dataDir, READY, 'info.json'), { force: true }); // or the next start would undo this
     return swap(dataDir, name);
   });
 }
@@ -419,25 +428,30 @@ function carryDevices(current, next, inUse) {
     for (const d of all) if (d.id === inUse || known.get(d.id)) put.run(d.id, d.data);
     to.exec('COMMIT');
   } catch (e) {
-    console.error(`[enriched-gravity] The trusted devices could not be taken over (${e.message}). If your browser has to be approved, sign in with a recovery code from the time of the backup.`);
+    console.error(`[enriched-gravity] The trusted devices could not be taken over (${e.message}). If your browser has to be approved, sign in with a recovery code from the time of the backup. A device you revoked since then is trusted again: open Security and revoke it once more.`);
   } finally {
     from?.close();
     to?.close();
   }
 }
 
-/** Refuse while another program has the database open. It would go on writing to the old one. */
+/**
+ * Refuse while another program has the database open. It would go on writing to the old one.
+ * @returns {boolean} false when the database is too damaged to tell
+ */
 export function mustBeStopped(dataDir) {
   const file = path.join(dataDir, DB);
-  if (!fs.existsSync(file)) return;
+  if (!fs.existsSync(file)) return true;
   let db;
   try {
     db = new DatabaseSync(file);
     // Leaving WAL mode only works for the last one to have the file open.
     db.exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = DELETE; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT');
+    return true;
   } catch (e) {
     if (isBusy(e)) throw new BackupError('The hub is still running, or another program has its database open. Stop it first. Nothing was changed.');
     /* damaged: that may be why somebody restores a backup, so it is moved aside as it is */
+    return false;
   } finally {
     db?.close();
   }

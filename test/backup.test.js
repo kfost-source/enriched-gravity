@@ -11,7 +11,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Hub, NodeClient, PASSWORD, ROOT, cleanEnv, tempDir, removeDir, MINUTE } from './support/hub.js';
 import { createV010 } from './fixtures/v0.1.0.js';
-import { readBackupFile, writeBackupFile } from '../server/backup-file.js';
+import { COST, readBackupFile, readHeader, writeBackupFile } from '../server/backup-file.js';
 import { cancelRestore, confirmRestore, createBackup, finishRestore, prepareRestore, readyRestore, removeLeftovers, undoRestore } from '../server/backup.js';
 
 const PASS = 'purple tractor seventeen lamps';
@@ -86,6 +86,7 @@ test('a changed, cut, extended or reordered backup file is refused, and so is a 
     'cut between two chunks': bytes.subarray(0, start + 2 * chunk),
     'only the readable part': bytes.subarray(0, start),
     empty: Buffer.alloc(0),
+    'asks for very much memory': Buffer.from(bytes.toString('latin1').replace('"N":1024', '"N":1048576').replace(/^(EGBACKUP1\n\0\0\0)(.)/s, (_, a, n) => a + String.fromCharCode(n.charCodeAt(0) + 3)), 'latin1'),
     extended: Buffer.concat([bytes, Buffer.from('more')]),
     'two chunks swapped': Buffer.concat([bytes.subarray(0, start), bytes.subarray(start + chunk, start + 2 * chunk), bytes.subarray(start, start + chunk), bytes.subarray(start + 2 * chunk)]),
   };
@@ -199,6 +200,7 @@ test('undoing a restore brings the data from before back, and can itself be undo
   exec(path.join(dir, kept), "INSERT INTO docs VALUES ('tokens', 't', '{}')");
   await restoreAtNextStart({ dataDir: dir, file: path.join(from, 'b.egbackup'), passphrase: PASS });
   assert.throws(() => undoRestore(dir, kept, crypto.randomBytes(32)), /does not belong/);
+  assert.ok(readyRestore(dir), 'an undo that is refused leaves the waiting restore alone');
   const second = path.basename(undoRestore(dir, kept));
   assert.deepEqual(query(dir, "SELECT id FROM docs WHERE col IN ('tokens', 'sessions')"), [], 'old access does not come back');
   assert.equal(finishRestore(dir), null, 'a restore that was waiting does not reverse the undo');
@@ -282,6 +284,11 @@ test('a backup that does not fit is refused before anything changes', async (t) 
   await refused({ file: await own([{ name: DB, data: crypto.randomBytes(5000) }, master]) }, /not a database/);
   for (const name of ['../evil', 'photos/../../evil.jpg', '/evil', 'C:\\evil', 'photos/ph_a.jpg:stream', 'server/index.js', '']) await refused({ file: await own([db, master, { name, data: key }]) }, /does not know/, name);
   await refused({ file: await own([db, db, master]) }, /EEXIST/);
+  for (const table of ['photos', 'photo_trash']) {
+    exec(from, `CREATE TABLE ${table} (id TEXT); INSERT INTO ${table} VALUES ('../../victim')`);
+    await refused({ file: await own([db, master]) }, /name the app never gives/, table);
+    exec(from, `DROP TABLE ${table}`);
+  }
   exec(from, 'PRAGMA user_version = 9999');
   await refused({ file: await backupOf(from, path.join(from, 'newer.egbackup')) }, /newer version/);
 });
@@ -455,6 +462,7 @@ test('from the command line: back up a running hub, and restore it on another co
   assert.equal(made.status, 0, made.stderr);
   assert.match(made.stdout, /1 photo\)/);
   const file = path.join(usb, list(usb)[0]);
+  assert.equal((await readHeader(file)).N, COST, 'a backup can be attacked anywhere, so it never gets the quick setting of these tests');
 
   const running = cli(['restore', file], { EG_DATA_DIR: hub.dataDir });
   assert.equal(running.status, 1);
