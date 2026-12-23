@@ -259,7 +259,13 @@ test('strangers registering during a window cannot lock the owner out', async ()
   await pair('chatgpt');
   for (let i = 0; i < 40; i++) assert.equal((await register(CHATGPT_CB, `junk ${i}`)).status, 201);
   const { data } = await register(CHATGPT_CB, 'ChatGPT');
-  assert.equal((await owner('POST', '/api/oauth/inspect', authRequest(data.client_id, CHATGPT_CB))).status, 200, 'a new one still fits');
+  const mine = authRequest(data.client_id, CHATGPT_CB);
+  assert.equal((await owner('POST', '/api/oauth/inspect', mine)).status, 200, 'a new one still fits');
+  for (let i = 0; i < 40; i++) await register(CHATGPT_CB, `more junk ${i}`);
+  assert.equal((await owner('POST', '/api/oauth/inspect', mine)).status, 200, 'and stays while the owner is deciding');
+  const { audit } = (await owner('GET', '/api/security')).data;
+  assert.ok(audit.filter((a) => a.action === 'oauth_client_registered').length <= 30, 'the flood does not bury the audit trail');
+  assert.equal(audit.filter((a) => a.action === 'oauth_registration_flood').length, 1);
   assert.equal((await owner('POST', '/api/oauth/inspect', req)).status, 200, 'the earlier connection is still known');
   await owner('POST', '/api/ai/pairing', { open: false });
 });
@@ -322,14 +328,16 @@ test('connections made by version 0.1.0 keep working, get honest labels and end 
   const later = Date.now() + 3_600_000;
   const old = Date.now() - 100 * 86_400_000;
   put('oauthClients', { id: 'egc_old', name: 'ChatGPT', redirectUris: [CLAUDE_CB], created: old, ip: 'x' });
+  put('oauthClients', { id: 'egc_foo', name: 'Foo', redirectUris: ['https://app.example/cb'], created: old, ip: 'x' });
+  put('tokens', { id: 't_foo', kind: 'oauth', name: 'Foo', clientId: 'egc_foo', scopes: ['read'], created: old - 1, lastUsed: 0, hash: sha('f'), refreshHash: sha('g'), expires: later, refreshExpires: later });
   put('tokens', { id: 't_old', kind: 'oauth', name: 'ChatGPT', clientId: 'egc_old', scopes: ['read'], created: old, lastUsed: 0, hash: sha('egat_'.padEnd(40, 'a')), refreshHash: sha('r'), expires: later, refreshExpires: later });
   db.close();
 
   const back = await startHub(PORT + 2, { EG_DATA_DIR: hub.dataDir });
   const ask = () => fetch(`${back.origin}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${'egat_'.padEnd(40, 'a')}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) });
   assert.equal((await ask()).status, 200);
-  const [t] = (await call('GET', '/api/ai/connections')).data.tokens;
-  assert.deepEqual([t.label, t.agent], ['Claude', 'claude']);
+  const { tokens } = (await call('GET', '/api/ai/connections')).data;
+  assert.deepEqual(tokens.map((t) => [t.label, t.agent]), [['Claude', 'claude'], ['Other app: Foo', null]]);
   await call('DELETE', '/api/ai/tokens/t_old');
   assert.equal((await ask()).status, 401);
   const req = { ...authRequest('egc_old', CLAUDE_CB), resource: `${back.origin}/mcp` };
