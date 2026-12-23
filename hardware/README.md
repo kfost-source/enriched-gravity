@@ -78,7 +78,7 @@ and exit; exit code 1 on failure).
 | `apply_command()` raises an error or hangs | Logged, `fail_safe()` runs, and the rest of that batch is dropped. The hub is never told the command was done, so it expires there. While a hung command has not come back, no other is accepted; if it comes through late, `fail_safe()` runs again. |
 | A command for an output's safe value ("off") | Always accepted, whatever else is wrong and however old it is. |
 | 5 failed syncs in a row | `fail_safe()` runs. |
-| `fail_safe()` itself raises an error or hangs | Every output in `LIMITS`, and every other one that was ever commanded, is set to its safe value with `apply_command()`. `fail_safe()` is tried again, after 1 second at first and later every 10. Until it works, outputs only accept their safe value. |
+| `fail_safe()` itself raises an error or hangs | Every output in `LIMITS` is set to its safe value with `apply_command()`, again and again: after 1 second at first, later every 10. An error in `fail_safe()` also has it tried again. Until it works, outputs only accept their safe value. |
 
 The loop keeps running through all of these. After a fault, outputs stay in their safe state until
 you send a new command, and that is refused while a sensor is still broken. If you take a sensor out
