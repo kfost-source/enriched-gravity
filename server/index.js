@@ -23,6 +23,7 @@ import { registerAutomation, saveRunningTimes, startAutomation } from './automat
 import { registerAlerts, startAlerts } from './alerts.js';
 import { registerMachine } from './machine.js';
 import { registerHealth } from './health.js';
+import { lived, registerClock, saveClock } from './lived.js';
 import { registerBackups, startBackups, stopBackups } from './backup-api.js';
 import { registerMcp } from './mcp.js';
 import { registerOAuth } from './oauth.js';
@@ -56,6 +57,7 @@ registerTelemetry(route);
 registerPlants(route);
 registerPhotos(route);
 registerAutomation(route);
+registerClock(route);
 registerMachine(route);
 registerHistory(route);
 registerAlerts(route);
@@ -221,7 +223,7 @@ async function handle(req, res) {
       if (opts.auth === 'session' || opts.auth === 'sudo') {
         if (!ctx.session) throw crowded ? tooMany() : new HttpError(401, 'unauthenticated');
         if (UNSAFE.has(req.method) && !S.safeEqual(req.headers['x-eg-csrf'] || '', ctx.session.csrf)) throw new HttpError(403, 'csrf');
-        if (opts.auth === 'sudo' && ctx.session.sudoUntil < S.now()) {
+        if (opts.auth === 'sudo' && ctx.session.sudoUntil < lived()) {
           throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
         }
       }
@@ -293,4 +295,4 @@ server.on('error', (e) => {
   log.error('port_in_use', `Port ${cfg.port} is already in use, perhaps by a hub that is still running.`);
   process.exit(1);
 });
-stopOnSignal({ server, live, finish: [stopBackups, saveRunningTimes, () => db.close()] });
+stopOnSignal({ server, live, finish: [stopBackups, saveRunningTimes, saveClock, () => db.close()] });

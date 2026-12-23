@@ -58,6 +58,8 @@ Tested with simulated hardware only.
   an output that was running.
 - What the hub confirms, such as an emergency stop, an "off", new limits or a changed password, is on the disk before it answers.
   A power cut can only take back the last readings and a few minor notes. This relies on a disk that keeps what it reports as written.
+- Sign-ins, codes and connections end after the time they were given, also when the hub's clock is set back.
+- Old history is not deleted while the date of the hub is in doubt. After two weeks or more, the hub asks you under **Alerts**.
 - The controller client now also runs your safe-state step when a sensor or a command fails, and at start and
   stop. After a power cut it cannot, so the wiring has to be safe by itself.
 - An "off" is sent again until the controller confirms it, for up to 5 minutes, and an agent cannot replace it.

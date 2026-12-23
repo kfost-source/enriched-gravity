@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { setImmediate as breathe } from 'node:timers/promises';
 import { col, db, audit, dispensable } from './store.js';
 import * as S from './security.js';
+import { mayClean } from './lived.js';
 import { HttpError } from './security.js';
 import { logPages } from './plants.js';
 import { fromCurrentSource, sourceName, windowOf } from './telemetry.js';
@@ -70,10 +71,10 @@ export async function sumUpHours(again = 2) {
       const p = col.projects.get(id);
       if (!p) break;
       // Whole hours only, so that an hour is never summed up again from half of its readings.
-      q.pruneReadings.run(id, channel, Math.min(end, hourOf(now() - (p.settings?.retentionDays || 30) * DAY)));
+      if (mayClean()) q.pruneReadings.run(id, channel, Math.min(end, hourOf(now() - (p.settings?.retentionDays || 30) * DAY)));
       await breathe();
     }
-    for (const { k: channel } of q.summed.all({ project: id })) q.pruneHours.run(id, channel, now() - KEEP_DAYS * DAY);
+    if (mayClean()) for (const { k: channel } of q.summed.all({ project: id })) q.pruneHours.run(id, channel, now() - KEEP_DAYS * DAY);
   }
 }
 

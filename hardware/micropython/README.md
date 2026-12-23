@@ -85,6 +85,8 @@ your devices nor the watchdog, so there is time to copy. Copy `approved.json` ba
 - **One thread and a watchdog.** If anything hangs for more than 8 seconds, the watchdog restarts the board, and starting puts
   every output in its safe state. The watchdog cannot be stopped, so the board also restarts 8 seconds after you
   press Ctrl+C. During a restart, pins float for a moment: fit a resistor that keeps the load off.
+- **Outputs do not go safe at once when the hub disappears**, but after 5 failed syncs. By the time limits in the code, that can take up to
+  about 2 minutes. The limits on running time keep working meanwhile.
 - **Run times can overrun**, see above. `maxOnSec` and the limits from the hub are checked between steps. If switching off
   fails while the board waits for the network, the next try can take up to 5 seconds.
 - **A press may have to be repeated.** A command given before the board started, before it finished making outputs safe, or within a few seconds after, is
