@@ -63,6 +63,13 @@ function of(project) {
       clock: wallClock(saved.doc.timeZone), last: performance.now(), outputs: {}, faults: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, savedAt: 0, rows: 0, unsaved: false,
     };
     loaded.set(project.id, a);
+    // Saved before anything runs: cut off again within seconds, the next start must not take this for an ordinary stop.
+    try {
+      if (!a.broken) q.saveState.run(JSON.stringify(a.state), a.project);
+    } catch (e) {
+      dirty(a);
+      log.warn('automation_not_saved', `The running times of project ${a.project} could not be saved.`, { error: e });
+    }
     if (project.sim?.enabled) toRest(project, a); // in case the hub stopped in the middle of a switch
   }
   return a;

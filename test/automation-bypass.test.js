@@ -987,7 +987,7 @@ test('where an output ended up once says nothing about the next time it is switc
 
 test('no restart of the hub forgets running time, not even a crash', async (t) => {
   const { hub, get, put, command, until } = await setUp(t);
-  await put({ limits: { refill: { maxOnSec: 60 } } });
+  await put({ limits: { refill: { maxOnSec: 600 } } });
   await command('refill', 1);
   await until(async () => (await get()).outputs.refill?.todayMs > 0, 'it runs');
   await hub.live(8); // less than the time between two saves
@@ -1007,4 +1007,25 @@ test('no restart of the hub forgets running time, not even a crash', async (t) =
   const stopped = (await get()).outputs.refill.todayMs;
   await hub.restart();
   assert.equal((await get()).outputs.refill.todayMs, stopped, 'nothing is added for an output that was off');
+});
+
+test('a hub that is cut off again right after a start still counts all running time', async (t) => {
+  const { hub, get, put, command, controller, until } = await setUp(t, { sim: false });
+  const { sync } = await controller({ refill: 0, tank_level: 50 });
+  await put({ limits: { refill: { maxOnSec: 600 } } });
+  await command('refill', 1);
+  await until(async () => (await sync()) && (await get()).outputs.refill.todayMs > 0, 'it runs');
+  const today = async () => (await get()).outputs.refill.todayMs;
+  for (const [how, stop] of [['a hard stop', () => hub.stop()], ['an ordinary stop', () => hub.stopCleanly()]]) {
+    await hub.live(12); // saved on the way
+    await stop();
+    hub.offset = 0; // the stopwatch starts at zero, as it really does
+    await hub.boot();
+    await sync();
+    await wait(2500); // a few looks, but less than the time between two saves
+    const before = await today();
+    await hub.restart();
+    const after = await today();
+    assert.ok(after >= before, `after ${how}: ${before} ms before, ${after} ms after`);
+  }
 });
