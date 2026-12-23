@@ -24,10 +24,11 @@ is in the [README](../README.md#project-layout), and the security rules are in
 
 1. Is the `Host` one of ours? If not, it stops here.
 2. A path outside the API is a file from `public/`. The list of files is read once at start-up.
-3. Limit per address, then find the route.
+3. Limit the number of requests, per sign-in for the owner and per address for others, then find the route.
 4. For the browser: same origin, the app's own header, sign-in, CSRF token and, where the route asks
    for it, a fresh authenticator code.
-5. Read the body, up to the route's size limit, and run the handler.
+5. Run the route's `before`, if it has one, which can refuse from the headers alone. Then read the body, up
+   to the route's size limit, and run the handler.
 6. An `HttpError` becomes its status and a sentence for the user. Any other error is logged with a
    short number, and the user sees only that number.
 
@@ -64,12 +65,15 @@ reading came from, so read the table `samples` only through `fromCurrentSource()
 Hourly summaries store the source themselves. `server/telemetry.js` handles both.
 
 A command from the owner or an agent goes through one function, `queueCommand`. It checks the channel,
-its minimum and maximum, and how many were sent. It does **not** check whether AI control is on: whoever
-calls it for an agent has to do that first, as `send_command` in `server/mcp.js` does.
+its minimum and maximum, that the sender knows whether the project is live, and how many were sent. An
+agent cannot replace a command of the owner that is still on its way. It does **not** check whether AI
+control is on: whoever calls it for an agent has to do that first, as `send_command` in `server/mcp.js` does.
 
 The controller collects the command with its next signed message and confirms it. A command that is not
-collected in time expires. On delivery the limits and AI control are checked once more. The controller
-client checks the signature and the age; your own `apply_command()` should check the range again.
+collected in time expires. **Switching off is different:** an "off" (the channel's lowest value) is not
+counted, and is sent again until the controller confirms it. On delivery the limits and AI control are
+checked once more. The controller client checks the signature and the age, and has run limits of its own; your
+`apply_command()` should check the range again.
 
 ## Designs are data
 

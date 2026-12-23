@@ -24,11 +24,14 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 
 - The controller client now also runs your safe-state step when a sensor or a command fails, and at start and
   stop. After a power cut it cannot, so the wiring has to be safe by itself.
+- An "off" is sent again until the controller confirms it, and neither an agent nor other traffic can get in its way.
+- The controller client can limit how long and how often an output runs.
+- A command meant for the simulation is refused when the project uses live hardware.
 - Agents can no longer change the limits of an output while AI control is on.
 - Simulated and live readings are kept apart everywhere.
 - Live views end together with the sign-in they belong to.
 - Making, downloading or restoring a backup in the app needs your password as well as a fresh code.
-- Trusted browsers have a sign-in allowance of their own, and each AI connection has a limit on calls.
+- Your sign-in and trusted browsers have allowances of their own, and each AI connection has a limit on calls.
 
 ### For developers
 
