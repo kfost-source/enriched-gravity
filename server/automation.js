@@ -2,6 +2,7 @@
 // Runs schedules, rules and limits, and the emergency stop. docs/automation.md is the specification,
 // limits.js decides, and every command goes through telemetry.js like one from the owner.
 import { col, db, audit, transaction } from './store.js';
+import { log } from './log.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { broadcast, latest, queueCommand, setOutputGuard, simulate } from './telemetry.js';
@@ -155,7 +156,7 @@ function tick(project) {
         queueCommand(project, c.key, o.value, 'automation');
       } catch (e) {
         if (!(e instanceof HttpError)) throw e;
-        console.error(`[enriched-gravity] automation: ${c.key}: ${e.message}`);
+        log.error('automation_refused', `automation: ${c.key}: ${e.message}`);
       }
     }
     // Note every change of value, and every time a limit or the emergency stop steps in.
@@ -210,7 +211,7 @@ function runAll() {
     try {
       tick(p);
     } catch (e) {
-      console.error('[enriched-gravity] automation error:', e.message);
+      log.error('automation_failed', 'automation error.', { error: e });
     }
   }
   if (loaded.size > all.length) for (const id of loaded.keys()) if (!col.projects.get(id)) loaded.delete(id);

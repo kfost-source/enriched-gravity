@@ -82,7 +82,9 @@ test('a batch starts with the plan for its plant and moves through its stages', 
 
 test('a phone clock slightly ahead, and dates that need correcting', async () => {
   const b = await newBatch({ started: Date.now() + 3000 });
-  assert.ok(b.started <= Date.now() && b.stageStarted >= b.started, 'the hub never stores a time in the future');
+  // The clocks of two programs can be a few milliseconds apart, mostly on Windows. The phone's is 3 seconds ahead.
+  assert.ok(b.started < Date.now() + 1000, 'the hub never stores a time in the future');
+  assert.ok(b.stageStarted >= b.started);
   assert.equal((await call('PATCH', `${P()}/batches/${b.id}`, { name: 'Renamed' })).status, 200);
 
   // Added part-way through, so the stage date is a guess. Both dates can be put right.
