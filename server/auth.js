@@ -10,8 +10,9 @@ import { col, audit, auditTail, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { closeEndedStreams } from './telemetry.js';
+import { dateOf, lived } from './lived.js';
 
-const now = S.now;
+const now = S.now; // for dates to show. Whatever expires goes by lived()
 const PENDING_MS = 15 * 60_000;
 const tokenFile = path.join(cfg.dataDir, 'setup-token.txt');
 let setupToken = null;
@@ -95,7 +96,7 @@ function newDevice(ctx, name, status) {
     status,
     created: now(),
     approvalCode: status === 'pending' ? approvalCode() : null,
-    expires: status === 'pending' ? now() + PENDING_MS : null,
+    expires: status === 'pending' ? lived() + PENDING_MS : null,
   });
 }
 
@@ -116,10 +117,10 @@ function createSession(ctx, device) {
     hash: S.sha256(raw),
     deviceId: device.id,
     csrf: S.rid(24),
-    created: now(),
-    lastSeen: now(),
-    saved: now(),
-    sudoUntil: now() + cfg.sudoMs,
+    created: lived(),
+    lastSeen: lived(),
+    saved: lived(),
+    sudoUntil: lived() + cfg.sudoMs,
     ip: ctx.ip,
   };
   col.sessions.put(s.hash, s);
@@ -150,6 +151,9 @@ export function allowanceOf(ctx) {
   return `ip:${/^\/(mcp|oauth|\.well-known)(\/|$)/.test(path) ? 'agents' : ''}:${ctx.ip}`;
 }
 
+/** Used in the future? Then the hub has lost track of the time, and nobody knows how old it is. A minute can be missing after a crash. */
+const ahead = (s, t) => s.lastSeen > t + 2 * 60_000;
+
 /** Attach ctx.session / ctx.device when the request carries a live session from its own trusted device. */
 /** `passive`: the page refreshing itself. It must be signed in, but it does not keep the sign-in alive. */
 export function loadSession(ctx, passive = false) {
@@ -157,10 +161,11 @@ export function loadSession(ctx, passive = false) {
   if (!raw) return;
   const s = col.sessions.get(S.sha256(raw));
   if (!s) return;
-  const t = now();
+  const t = lived();
   const device = col.devices.get(s.deviceId);
   const devRaw = ctx.cookies[cfg.cookie.device];
   const alive =
+    !ahead(s, t) &&
     t - s.lastSeen < cfg.sessionIdleMs &&
     t - s.created < cfg.sessionMaxMs &&
     device?.status === 'trusted' &&
@@ -174,7 +179,7 @@ export function loadSession(ctx, passive = false) {
   if (!passive && t - s.saved > 60_000) {
     s.saved = t;
     s.ip = ctx.ip;
-    device.lastSeen = t;
+    device.lastSeen = now();
     device.ip = ctx.ip;
     try {
       col.sessions.put(s.hash, s);
@@ -195,9 +200,9 @@ function killSessions(pred) {
 }
 
 setInterval(() => {
-  const t = now();
+  const t = lived();
   for (const d of col.devices.all()) if (d.status === 'pending' && d.expires < t) col.devices.del(d.id);
-  killSessions((s) => t - s.lastSeen > cfg.sessionIdleMs || t - s.created > cfg.sessionMaxMs);
+  killSessions((s) => ahead(s, t) || t - s.lastSeen > cfg.sessionIdleMs || t - s.created > cfg.sessionMaxMs);
   if (pendingSetup && pendingSetup.exp < t) pendingSetup = null;
 }, 60_000).unref();
 
@@ -237,7 +242,7 @@ export function registerAuth(route) {
         setupRequired: false,
         authenticated: false,
         shell: ctx.shell,
-        pendingDevice: d?.status === 'pending' && d.expires > now() ? { approvalCode: d.approvalCode, name: d.name } : null,
+        pendingDevice: d?.status === 'pending' && d.expires > lived() ? { approvalCode: d.approvalCode, name: d.name } : null,
       };
     }
     return {
@@ -246,15 +251,15 @@ export function registerAuth(route) {
       csrf: ctx.session.csrf,
       username: owner().username,
       device: { id: ctx.device.id, name: ctx.device.name },
-      sudo: ctx.session.sudoUntil > now(),
+      sudo: ctx.session.sudoUntil > lived(),
       origin: cfg.origin,
       secure: cfg.secure,
       version: cfg.version,
       // For the copy of the last readings on the device: which sign-in it belongs to, and when that ends.
       signIn: ctx.session.id,
-      lastUse: ctx.session.lastSeen,
+      lastUse: dateOf(ctx.session.lastSeen),
       idleMs: cfg.sessionIdleMs,
-      endsAt: ctx.session.created + cfg.sessionMaxMs,
+      endsAt: dateOf(ctx.session.created + cfg.sessionMaxMs),
       shell: ctx.shell,
     };
   });
@@ -276,7 +281,7 @@ export function registerAuth(route) {
     const problem = S.passwordProblem(ctx.body.password, username);
     if (problem) throw new HttpError(400, 'weak_password', problem);
     const secret = crypto.randomBytes(20);
-    pendingSetup = { username, pwHash: await S.hashPassword(ctx.body.password), secret, exp: now() + PENDING_MS };
+    pendingSetup = { username, pwHash: await S.hashPassword(ctx.body.password), secret, exp: lived() + PENDING_MS };
     const b32 = S.b32encode(secret);
     const label = encodeURIComponent(`Enriched Gravity:${username}`);
     return {
@@ -287,7 +292,7 @@ export function registerAuth(route) {
 
   route('POST', '/api/setup/complete', { auth: 'public' }, (ctx) => {
     checkSetup(ctx);
-    if (!pendingSetup || pendingSetup.exp < now()) throw new HttpError(409, 'setup_expired', 'Setup timed out. Start again.');
+    if (!pendingSetup || pendingSetup.exp < lived()) throw new HttpError(409, 'setup_expired', 'Setup timed out. Start again.');
     const code = S.plain(ctx.body.code);
     const k = /^\d{6}$/.test(code) ? S.totpVerify(pendingSetup.secret, code, 0) : null;
     if (k === null) throw new HttpError(400, 'bad_code', 'That code did not match. Check the clock on your phone and try the next code.');
@@ -360,7 +365,7 @@ export function registerAuth(route) {
 
     let device = deviceFromCookie(ctx);
     if (device?.status === 'revoked') device = null;
-    if (device?.status === 'pending' && device.expires < now()) {
+    if (device?.status === 'pending' && device.expires < lived()) {
       col.devices.del(device.id);
       device = null;
     }
@@ -394,7 +399,7 @@ export function registerAuth(route) {
 
   route('POST', '/api/auth/continue', { auth: 'public', emptyOk: true }, (ctx) => {
     let d = deviceFromCookie(ctx);
-    if (!d || d.status !== 'trusted' || !(d.preauthUntil > now())) throw new HttpError(401, 'unauthenticated');
+    if (!d || d.status !== 'trusted' || !(d.preauthUntil > lived())) throw new HttpError(401, 'unauthenticated');
     allOrNone(ctx, () => {
       d = bindDevice(ctx, { ...d, preauthUntil: null });
       createSession(ctx, d);
@@ -417,7 +422,7 @@ export function registerAuth(route) {
       audit('owner', 'stepup_failed', '', ctx.ip);
       throw new HttpError(400, 'bad_code', 'That code did not match. Each code works once, so wait for the next one.');
     }
-    col.sessions.update(ctx.session.hash, { sudoUntil: now() + cfg.sudoMs });
+    col.sessions.update(ctx.session.hash, { sudoUntil: lived() + cfg.sudoMs });
     return { ok: true };
   });
 
@@ -452,13 +457,13 @@ export function registerAuth(route) {
   route('GET', '/api/security', { auth: 'session' }, (ctx) => ({
     devices: col.devices
       .all()
-      .filter((d) => d.status !== 'pending' || d.expires > now())
+      .filter((d) => d.status !== 'pending' || d.expires > lived())
       .sort((a, b) => b.lastSeen - a.lastSeen)
       .map((d) => ({ id: d.id, name: d.name, status: d.status, created: d.created, lastSeen: d.lastSeen, ip: d.ip, ua: d.ua, current: d.id === ctx.device.id })),
     sessions: col.sessions
       .all()
       .sort((a, b) => b.lastSeen - a.lastSeen)
-      .map((s) => ({ id: s.id, deviceId: s.deviceId, created: s.created, lastSeen: s.lastSeen, ip: s.ip, current: s.hash === ctx.session.hash })),
+      .map((s) => ({ id: s.id, deviceId: s.deviceId, created: dateOf(s.created), lastSeen: dateOf(s.lastSeen), ip: s.ip, current: s.hash === ctx.session.hash })),
     recoveryLeft: owner().recovery.length,
     audit: auditTail(150),
     posture: {
@@ -474,7 +479,7 @@ export function registerAuth(route) {
   // The owner types the code shown on the NEW device: approving proves they are looking at it.
   route('POST', '/api/devices/:id/approve', { auth: 'sudo' }, (ctx) => {
     const d = col.devices.get(ctx.params.id);
-    if (!d || d.status !== 'pending' || d.expires < now()) throw new HttpError(404, 'not_found', 'That request has expired.');
+    if (!d || d.status !== 'pending' || d.expires < lived()) throw new HttpError(404, 'not_found', 'That request has expired.');
     if (!S.rateLimit(`approve:${d.id}`, 5, PENDING_MS)) {
       col.devices.del(d.id);
       throw new HttpError(429, 'rate_limited', 'Too many wrong codes. Sign in on the new device again.');
@@ -482,7 +487,7 @@ export function registerAuth(route) {
     const given = S.plain(ctx.body.code).toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!S.safeEqual(given, d.approvalCode.replace('-', ''))) throw new HttpError(400, 'bad_code', 'That is not the code shown on the new device.');
     transaction(() => {
-      col.devices.update(d.id, { status: 'trusted', preauthUntil: Math.min(d.expires, now() + 5 * 60_000), approvalCode: null, expires: null });
+      col.devices.update(d.id, { status: 'trusted', preauthUntil: Math.min(d.expires, lived() + 5 * 60_000), approvalCode: null, expires: null });
       audit('owner', 'device_trusted', `"${d.name}" approved from "${ctx.device.name}"`, ctx.ip);
     });
     return { ok: true };
@@ -524,6 +529,6 @@ export function registerAuth(route) {
 
   route('GET', '/api/auth/device-status', { auth: 'public' }, (ctx) => {
     const d = deviceFromCookie(ctx);
-    return { status: !d ? 'unknown' : d.status === 'pending' && d.expires < now() ? 'unknown' : d.status };
+    return { status: !d ? 'unknown' : d.status === 'pending' && d.expires < lived() ? 'unknown' : d.status };
   });
 }
