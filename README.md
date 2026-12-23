@@ -197,7 +197,7 @@ seconds, carrying readings up and bringing commands back.
    python3 hardware/eg_node.py --env node.env --demo
    ```
 
-3. Fill in `read_sensors()`, `apply_command()` and `fail_safe()` in
+3. Fill in `read_sensors()`, `apply_command()`, `fail_safe()` and `LIMITS` in
    [hardware/eg_node.py](hardware/eg_node.py) for your wiring, then run it without `--demo`.
 4. Switch the project to **Live hardware**.
 
@@ -278,7 +278,8 @@ it, and it cannot be recovered**, so keep it somewhere safe, away from the hub.
 
 **In the app:** open Security, choose *Make a backup*, then *Download* it to another device. The hub keeps
 working meanwhile. To go back, choose *Restore* or *Restore from a file*. The hub checks the backup, and
-puts it in place when you stop the hub and start it again within an hour.
+puts it in place when you stop the hub and start it again within an hour. Each step asks for the current
+password of the hub you are using, not the one from the backup.
 
 **On the command line:** the hub may be running while you make a backup, but stop it before a restore.
 

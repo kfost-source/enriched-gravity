@@ -80,9 +80,11 @@ try {
       assert.equal(await page.eval(`document.querySelector('.widget[data-key="${pump.key}"] .switch').getAttribute('aria-checked')`), 'true');
     });
     await check('a command that is not delivered puts the switch back', async () => {
+      await report({ [sensor.key]: near(0.6), [pump.key]: 0 });
+      await page.until(`document.querySelector('.widget[data-key="${pump.key}"] .switch').getAttribute('aria-checked') === 'false'`);
       await page.click(`.widget[data-key="${pump.key}"] .switch`);
       await page.until(`document.querySelector('.widget[data-key="${pump.key}"] .state').innerText.startsWith('Not delivered')`, 'the hub to give up', 45_000);
-      assert.equal(await page.eval(`document.querySelector('.widget[data-key="${pump.key}"] .switch').getAttribute('aria-checked')`), 'true');
+      assert.equal(await page.eval(`document.querySelector('.widget[data-key="${pump.key}"] .switch').getAttribute('aria-checked')`), 'false');
     });
     await page.close();
   }

@@ -132,6 +132,34 @@ export async function offlineChecks(fx, check, shots) {
       assert.equal(names.length, 1, `versions kept: ${names}`);
       assert.equal(await page.eval(`document.documentElement.dataset.shell`), names[0].replace('eg-app-', ''));
     });
+    await check('offline: an update that cannot be installed does not hold up the start', async () => {
+      const f = path.join(copy, 'public/sw.js'), good = fs.readFileSync(f), shell = () => page.eval('document.documentElement.dataset.shell');
+      const before = await shell();
+      await hub.stop();
+      fs.appendFileSync(f, "\nSHELL.files['/missing.js'] = 'x';\n");
+      await hub.start();
+      const from = performance.now();
+      await page.reload();
+      await page.until(`document.querySelector('.pcard:not(.add)')`, 'the app to open');
+      const took = performance.now() - from;
+      assert.equal(await shell(), before);
+      await hub.stop();
+      fs.writeFileSync(f, good);
+      await hub.start();
+      await page.reload();
+      await page.until(`document.querySelector('.pcard:not(.add)')`, 'the app to open');
+      assert.ok(took < 7000, `the start took ${Math.round(took)} ms`);
+    });
+    await check('offline: a page without the worker opens again once for another version', async () => {
+      const other = await open();
+      const look = (v) => other.eval(`(Object.defineProperty(navigator.serviceWorker, 'controller', { configurable: true, value: null }), window.__before = 1, import('/js/offline.js').then((m) => m.updateApp('${v}')))`).catch(() => true);
+      await other.eval(`(sessionStorage.setItem('eg-updated', 'other plain'), 1)`);
+      assert.equal(await look('other'), false, 'only one try');
+      await look('newer');
+      await other.until(`!window.__before && document.querySelector('.pcard:not(.add)')`, 'the page to open again');
+      await other.until(`sessionStorage.getItem('eg-updated') === null`);
+      await other.close();
+    });
     await check('offline: another tab that is still open moves to the new version too', async () => {
       const { context } = await fx.send('browsingContext.create', { type: 'window', userContext: page.userContext });
       const other = Object.assign(Object.create(Object.getPrototypeOf(page)), { browser: fx, context, userContext: page.userContext });
@@ -237,6 +265,16 @@ async function silentLink(fx, check) {
       assert.ok(await last('m.save()'));
       await hub.stop();
       assert.equal(await last('m.removeCopy().then(m.save)'), null);
+      // An error page from something in front of the hub is not the hub.
+      assert.equal(await last(`(async () => {
+        const real = window.fetch;
+        await new Promise((r) => setTimeout(r, 20));
+        window.fetch = async () => new Response('<h1>Bad gateway</h1>', { status: 502 });
+        const code = await import('/js/api.js').then((a) => a.api.get('/api/state')).catch((e) => e.code);
+        window.fetch = real;
+        if (code !== 'offline') throw new Error(code);
+        return m.save();
+      })()`), null);
       await hub.start();
       await page.reload();
       await page.until(ready);

@@ -50,9 +50,10 @@ export function projectView(main, id, firstTab, known, saved = null) {
   let locked = !!saved;
   const setLocked = (on) => { locked = on || !!saved; ctl?.onLock?.(); };
   const widget = (c) => { const w = createWidget(c, command, saved ? null : openChart, !!saved); w.lock(locked); return w; };
+  // It says which source this page shows, so that a page left on Simulation can never move real hardware.
   const command = async (key, value) => {
     try {
-      return await api.post(`${path}/commands`, { channel: key, value });
+      return await api.post(`${path}/commands`, { channel: key, value, source: project.sim ? 'simulation' : 'live hardware' });
     } catch (e) {
       if (e.code === 'offline') lost();
       throw e;
