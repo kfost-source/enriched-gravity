@@ -78,6 +78,9 @@ agent cannot replace a command of the owner that is still on its way, nor switch
 confirmed (`owed`, saved with the state of the automation). It does **not** check whether AI
 control is on: whoever calls it for an agent has to do that first, as `send_command` in `server/mcp.js` does.
 
+Anything that expires is stored and compared with `lived()` from `server/lived.js`, never with `Date.now()`, because the
+hub's date can be changed. To show such a time, use `dateOf()`. Ask `mayClean()` before deleting anything because of its age.
+
 The controller collects the command with its next signed message and confirms it. A command that is not
 collected in time expires. **Switching off is different:** an "off" (the channel's safe value) is not
 counted, and is sent again until the controller confirms it. After 5 minutes the command itself ends, which the page shows, and a new one takes its place at once. On delivery the limits and AI control are

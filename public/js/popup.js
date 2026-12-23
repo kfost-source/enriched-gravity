@@ -103,7 +103,7 @@ export function dropdown(button, list) {
     document.removeEventListener('pointerdown', outside, true);
     window.removeEventListener('resize', follow);
     window.removeEventListener('scroll', follow);
-    if (back) button.focus();
+    if (back) button.focus({ preventScroll: true });
   };
   const follow = () => place(list, button, beside(button));
   const open = () => {

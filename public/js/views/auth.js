@@ -171,5 +171,5 @@ function loginPanel(done) {
 
 export function gateView(state, done) {
   const body = state.setupRequired ? setupPanel(done) : state.pendingDevice ? pendingPanel(state.pendingDevice, done) : loginPanel(done);
-  return h('div.gate', hero(), h('section.gate-panel', h('div', body)));
+  return h('main.gate', hero(), h('section.gate-panel', h('div', body)));
 }

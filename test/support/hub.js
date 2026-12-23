@@ -80,7 +80,7 @@ export class Hub {
   async boot() {
     const clock = pathToFileURL(path.join(import.meta.dirname, 'clock.js')).href;
     this.log = '';
-    this.proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', clock, path.join(ROOT, 'server/index.js')], {
+    this.proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', clock, ...(this.env.TEST_COMMITS ? ['--import', new URL('commits.js', import.meta.url).href] : []), path.join(ROOT, 'server/index.js')], {
       env: cleanEnv({ EG_PORT: String(this.port), EG_DATA_DIR: this.dataDir, EG_SCRYPT_N: '16384', TEST_CLOCK_OFFSET: String(this.offset), ...this.env }),
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,

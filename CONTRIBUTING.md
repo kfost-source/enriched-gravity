@@ -54,6 +54,11 @@ npm run check:ui
 GitHub runs it for every change too. When a check fails there, open the run, and `failed-screens` at the bottom
 holds pictures of the screens that failed, where one could be taken. On your own computer, add `-- --failed FOLDER` for the same pictures.
 
+Add a new screen to the list `SCREENS` in `tools/ui-check.js`. It is then also checked for use without a mouse,
+for visible focus, with the text at 200 % and 400 %, with "reduce motion", and by the open source checker
+axe-core. That one runs only on GitHub, unless you get it yourself: run `npm ci --ignore-scripts` in `test/axe`,
+then add `-- --axe test/axe/node_modules/axe-core/axe.min.js`. It is not part of the app.
+
 Test a driver with `python3 hardware/devices.py test NAME`, which uses a fake device.
 
 Tests start a real hub on a free port with its own temporary folder; `test/support/hub.js` has the

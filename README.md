@@ -85,7 +85,7 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. A machine can also have a detailed model made from its CAD files, with a working picture of its touchscreen. See [docs/models.md](docs/models.md). |
 | **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, zoom and move with mouse, touch or keyboard, compare with target ranges, see log entries on the time line, read exact values or view them as a table. Commands are range-checked. The Nutrient Dosing Machine has a control screen of its own, in the style of an industrial panel: the flow through the machine, the current step, and every tank, pump and valve. |
 | **History** | Hourly and daily averages, lows and highs of every sensor for five years, and what share of the time a pump or fan was on. Zoom from a year down to single hours, and download readings, summaries and the log as CSV. |
-| **Automation** | Schedules ("10 minutes every hour, 06:00 to 22:00") and rules ("fan on at 28 °C, off at 26 °C", or along a batch's target range). For each output: longest run and break, most per day, shortest run and pause, and conditions such as no pump when the tank is low. A preview against the simulator comes before anything can be switched on. Take over by hand for a while, and an **emergency stop** on every project page. Schedules and rules run in Simulation only for now; limits and the emergency stop also work with live hardware. The format is in [docs/automation.md](docs/automation.md). |
+| **Automation** | Schedules ("10 minutes every hour, 06:00 to 22:00") and rules ("fan on at 28 °C, off at 26 °C", or along a batch's target range). For each output: longest run and break, most per day, shortest run and pause, and conditions such as no pump when the tank is low. A preview against the simulator comes before anything can be switched on. Take over by hand for a while, and an **emergency stop** on the pages of every project with outputs. Schedules and rules run in Simulation only for now; limits and the emergency stop also work with live hardware. The format is in [docs/automation.md](docs/automation.md). |
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude or ChatGPT in a few steps, with per-connection permissions and one-click revoke. |
@@ -323,6 +323,8 @@ If you have used the hub before, stop it and add `--data data` to take a copy of
   stop is on in every project with outputs. A version from before schedules and limits has no emergency stop at all, so there it cannot stay on: "back" says so.
 - **If an update does not work**, everything goes on as before it. But an emergency stop that you pressed while it was tried stays on, and schedules and rules
   that were off by then stay off. If that cannot be read any more, the emergency stop is on in every project with outputs. The installer, its `status` and the log say so.
+  **Then look at the emergency stop of each project yourself**, also after going back. One that the hub could not save, for example because the disk was full, is not kept.
+  An "off" that you gave by hand to an output with a schedule or rule meanwhile is not kept either: there the schedule goes on.
 - **Room on the disk.** An update and going back need twice the size of the database, and 100 MB more. They do not begin without it.
 - **If an update is interrupted**, for example by a power cut, the computer finishes or undoes it when the hub starts again. `status` tells you which version runs.
 - For backups and restores on the command line, name the data folder: `EG_DATA_DIR=/var/lib/enriched-gravity`, with administrator rights.
@@ -536,6 +538,9 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
   switches anything off. Limits come from the channel's `warnLow` and `warnHigh`: a channel without
   them only alerts when its sensor goes silent or sits at the end of its scale. Zero and percentages
   do not count as the end of a scale, because dark nights and full tanks are ordinary.
+- Old history is deleted by date. If the hub's date is suddenly more than a day later than expected, deleting pauses: for three days, or
+  from two weeks on until you confirm the date under **Alerts**. Readings taken with a wrong date keep it. While the
+  hub's date or time is wrong, codes from your authenticator app do not fit. Set the clock right first, or sign in with a recovery code.
 - This software is not a safety system. Design the hardware to fail safe on its own.
 
 ## Roadmap

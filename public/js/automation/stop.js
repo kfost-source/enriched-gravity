@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The emergency stop button at the top of every project page. It stays in sight when the page is scrolled.
+// The emergency stop button at the top of the pages of every project with outputs. It stays in sight when the page is scrolled.
 import { h, clear, icon, toast } from '../dom.js';
 import { api } from '../api.js';
 
