@@ -164,9 +164,11 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     o.sentAge += dt;
     const sentOn = o.sent !== null && o.sent !== safe, saidOn = !!r && !same(c, r.v, safe);
     const running = saidOn || (sentOn && (!fresh || r.age >= o.sentAge || o.sentAge < TRUST_SENT_MS));
-    const newDay = at.date > o.date;
-    if (newDay) Object.assign(o, { date: at.date, daily: 0 });
-    else if (Date.parse(o.date) - Date.parse(at.date) > 2 * DAY_SEC * 1000) o.date = at.date; // the date was wrong for a while. The next midnight must count again
+    const later = at.date > o.date, newDay = later && at.date !== o.back;
+    if (later) Object.assign(o, { date: at.date, daily: newDay ? 0 : o.daily, back: undefined });
+    // The date was wrong for a while, and the next midnight must count again. Or it is wrong now, as after a power cut on a
+    // computer without a battery for its clock: once it is right again, that is still the same day.
+    else if (Date.parse(o.date) - Date.parse(at.date) > 2 * DAY_SEC * 1000) Object.assign(o, { back: o.date, date: at.date });
     // The time since the last look belongs to what the output was doing then.
     if (o.running) {
       o.on += dt; // this run
