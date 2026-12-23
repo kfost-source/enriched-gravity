@@ -23,6 +23,7 @@ import { registerAutomation, saveRunningTimes, startAutomation } from './automat
 import { registerAlerts, startAlerts } from './alerts.js';
 import { registerMachine } from './machine.js';
 import { registerHealth } from './health.js';
+import { removalsEnded } from './backup.js';
 import { lived, registerClock, saveClock } from './lived.js';
 import { registerBackups, startBackups, stopBackups } from './backup-api.js';
 import { registerMcp } from './mcp.js';
@@ -124,12 +125,15 @@ const SPA_PATHS = new Set(['/', '/oauth/authorize']);
 /** Only the compressed form is kept, and it is always sent that way: every browser understands it. */
 async function serveModel(req, res, m) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return plain(res, 405, 'Method not allowed');
-  m.body ??= fs.promises.readFile(m.file).then((file) => promisify(zlib.gzip)(file)); // once, away from the main thread
+  // Whoever opens one version may want the other next, so both are made ready, away from the main thread.
+  for (const any of new Set([m, ...models.values()])) {
+    any.body ??= fs.promises.readFile(any.file).then((file) => promisify(zlib.gzip)(file));
+    any.body.catch(() => (any.body = null)); // the next request tries again
+  }
   let body;
   try {
     body = await m.body;
   } catch (e) {
-    m.body = null; // the next request tries again
     log.error('model_unreadable', 'A 3D model could not be read.', { error: e });
     return plain(res, 500, 'The 3D model could not be read');
   }
@@ -295,4 +299,5 @@ server.on('error', (e) => {
   log.error('port_in_use', `Port ${cfg.port} is already in use, perhaps by a hub that is still running.`);
   process.exit(1);
 });
-stopOnSignal({ server, live, finish: [stopBackups, saveRunningTimes, saveClock, () => db.close()] });
+// The running times come right before the end: outputs still count while the hub waits.
+stopOnSignal({ server, live, finish: [stopBackups, () => removalsEnded(3000), saveRunningTimes, saveClock, () => db.close()] });

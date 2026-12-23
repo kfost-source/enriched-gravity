@@ -3,20 +3,24 @@
 // shading, materials and triangles, see docs/models.md); it holds no program code.
 const files = new Map();
 
-export const MODELS = { 'ndm-v3': '/models/ndm-v3.bin' };
+export const MODELS = { 'ndm-v3': { fine: '/models/ndm-v3.bin', light: '/models/ndm-v3-light.bin' } };
 
-/** Fetch and unpack a model once. Resolves to { head, vertices, indices }. */
-export function loadModel(name) {
+/** Is this version here already, from an earlier look at it? */
+export const haveModel = (name, version) => files.get(`${name} ${version}`)?.done === true;
+
+/** Fetch and unpack a version of a model once: 'fine', or 'light' with fewer triangles. Resolves to { head, vertices, indices }. */
+export function loadModel(name, version) {
   if (!Object.hasOwn(MODELS, name)) return Promise.reject(new Error('This model is not part of the app.'));
-  if (!files.has(name)) {
-    const load = fetch(MODELS[name]).then(async (res) => {
+  const key = `${name} ${version}`;
+  if (!files.has(key)) {
+    const load = fetch(MODELS[name][version]).then(async (res) => {
       if (!res.ok) throw new Error('The 3D model could not be loaded.');
       return unpackModel(await res.arrayBuffer());
     });
-    load.catch(() => files.delete(name));
-    files.set(name, load);
+    load.then(() => (load.done = true), () => files.delete(key));
+    files.set(key, load);
   }
-  return files.get(name);
+  return files.get(key);
 }
 
 /** How a vertex is stored for drawing: position (3 x uint16), normal, colour, and shading (4 bytes each). */
