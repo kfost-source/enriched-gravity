@@ -15,6 +15,30 @@ export function phOf(alkalinity, carbonate) {
   return (low + high) / 2;
 }
 
+/** The alkalinity at which water with this much carbonate has this pH. */
+export function alkalinityFor(ph, carbonate) {
+  let low = -0.01, high = 0.05;
+  for (let i = 0; i < 40; i++) {
+    const middle = (low + high) / 2;
+    if (phOf(middle, carbonate) < ph) low = middle;
+    else high = middle;
+  }
+  return (low + high) / 2;
+}
+
+/**
+ * A tank for the pumps of a plan. Nobody knows how strong the owner's liquids are, so it takes strengths that suit the doses of
+ * the plan. That is why it can show what the rules do, and not whether a dose is right.
+ */
+export function tankFor(plan, { ph = 7, ec = 1 } = {}) {
+  const strength = (p) => plan.litres * 0.1 / p.doseMl; // mol/L: one dose changes the alkalinity by 0.1 mmol/L
+  const pumps = Object.fromEntries(plan.feeds.map((f) => [f.output, { mlPerSec: f.mlPerSec, ec: 0.05 * plan.litres / f.doseMl }]));
+  if (plan.acid) pumps[plan.acid.output] = { mlPerSec: plan.acid.mlPerSec, acid: strength(plan.acid) };
+  if (plan.base) pumps[plan.base.output] = { mlPerSec: plan.base.mlPerSec, base: strength(plan.base) };
+  const carbonate = 0.0012;
+  return new Tank(pumps, { litres: plan.litres, carbonate, alkalinity: alkalinityFor(ph, carbonate), ec });
+}
+
 export class Tank {
   /** @param pumps { key: { mlPerSec, acid?, base? (mol/L), ec? (mS/cm from 1 mL in 1 L) } } */
   constructor(pumps, { litres = 100, alkalinity = 0.001, carbonate = 0.0012, ec = 1.4, eatEc = 0.004, eatPh = 0.000002 } = {}) {

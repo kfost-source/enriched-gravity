@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// What a restored backup may do to dosing: the plan and the calibrations come from the backup, dosing is off,
+// and what was given today still counts.
+import path from 'node:path';
+import { migrate } from './migrations.js';
+
+const hasTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'dosing'").get();
+
+/** Older data must not begin to dose. */
+export function pauseDosing(db) {
+  if (!hasTable(db)) return;
+  db.prepare('UPDATE dosing SET off_reason = ? WHERE enabled IS NOT NULL').run('Older data was restored.');
+  db.exec('UPDATE dosing SET enabled = NULL');
+}
+
+/** @param current the database in use until now @param next the one that takes its place, in the file `file` */
+export function carryDosing(current, next, file) {
+  if (!hasTable(current)) return;
+  if (!hasTable(next)) migrate(next, { backupDir: path.dirname(file) }); // an older backup
+  const there = next.prepare("SELECT 1 FROM docs WHERE col = 'projects' AND id = ?"), load = next.prepare('SELECT * FROM dosing WHERE project = ?');
+  const save = next.prepare('INSERT OR REPLACE INTO dosing (project, plan, state, enabled, off_reason, previewed) VALUES (?, ?, ?, NULL, ?, NULL)');
+  const last = next.prepare('SELECT max(ts) AS ts FROM dosing_log WHERE project = ?'), add = next.prepare('INSERT INTO dosing_log (project, ts, type, data) VALUES (?, ?, ?, ?)');
+  const later = current.prepare('SELECT ts, type, data FROM dosing_log WHERE project = ? AND ts > ? ORDER BY id');
+  next.exec('BEGIN');
+  for (const row of current.prepare('SELECT * FROM dosing').all()) {
+    if (!there.get(row.project)) continue; // made after the backup
+    const to = load.get(row.project);
+    // Without a plan the state is kept all the same: a plan that is saved later today does not get a new amount.
+    save.run(row.project, to?.plan ?? 'null', row.state, to ? 'Older data was restored.' : null);
+    for (const r of later.all(row.project, last.get(row.project).ts ?? -1)) add.run(row.project, r.ts, r.type, r.data);
+  }
+  next.exec('COMMIT');
+}

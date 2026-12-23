@@ -30,7 +30,7 @@ export class PlanError extends Error {}
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const isAmount = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 const copy = (v) => structuredClone(v);
-const pumpsOf = (plan) => [
+export const pumpsOf = (plan) => [
   ...['acid', 'base'].filter((r) => plan[r]).map((role) => ({ ...plan[role], role, index: 0 })),
   ...plan.feeds.map((f, index) => ({ ...f, role: 'feed', index })),
 ];

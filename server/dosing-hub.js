@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Keeps the dosing plan, its state, log and calibrations, and asks dosing.js what to wish for.
+// It never commands an output. automation.js calls run() once a second and treats the result like the wish
+// of a schedule: limits, the emergency stop and manual control come first. See docs/dosing.md.
+import { log } from './log.js';
+import { audit, col, db, transaction } from './store.js';
+import * as S from './security.js';
+import { HttpError } from './security.js';
+import { BY_OWNER, PlanError, checkPlan, decide, newDosing, pumpsOf } from './dosing.js';
+import { Tank, tankFor } from './dosing-sim.js';
+import { newState, noteSent, step, wallClock } from './limits.js';
+
+const now = S.now;
+const SAVE_MS = 10_000; // while a pump runs or liquid mixes; a crash during a dose counts the most it could be
+const LOG_ROWS = 2000;
+const NAME = 'Dosing';
+
+const q = {
+  load: db.prepare('SELECT * FROM dosing WHERE project = ?'),
+  save: db.prepare('INSERT OR REPLACE INTO dosing (project, plan, state, enabled, off_reason, previewed) VALUES (:project, :plan, :state, :enabled, :offReason, :previewed)'),
+  log: db.prepare('INSERT INTO dosing_log (project, ts, type, data) VALUES (?, ?, ?, ?)'),
+  recent: db.prepare('SELECT ts, type, data FROM dosing_log WHERE project = ? ORDER BY id DESC LIMIT ?'),
+  trim: db.prepare('DELETE FROM dosing_log WHERE project = :project AND id <= (SELECT id FROM dosing_log WHERE project = :project ORDER BY id DESC LIMIT 1 OFFSET :keep)'),
+  calibrate: db.prepare('INSERT INTO calibrations (project, probe, ts, note, before, after) VALUES (:project, :probe, :ts, :note, :before, :after)'),
+  calibrated: db.prepare('SELECT ts, note, before, after FROM calibrations WHERE project = ? AND probe = ? ORDER BY id DESC LIMIT 1'),
+  batch: db.prepare('SELECT name, stages, stage FROM batches WHERE id = ? AND project = ? AND finished IS NULL'),
+};
+
+const loaded = new Map(); // projectId -> what is saved, plus what only matters now
+
+function of(project) {
+  let d = loaded.get(project.id);
+  if (d) return d;
+  const r = q.load.get(project.id);
+  d = {
+    project: project.id, plan: null, state: r ? null : newDosing(), enabled: false, offReason: null, previewed: null, broken: false,
+    restarted: true, wish: null, status: null, savedAt: -Infinity, unsaved: false, resume: false, rows: 0,
+  };
+  if (r) {
+    try {
+      const plan = JSON.parse(r.plan);
+      if (plan !== null) pumpsOf(plan).forEach((p) => p.output.length);
+      Object.assign(d, { plan, enabled: !!r.enabled, offReason: r.off_reason, previewed: r.previewed });
+    } catch (e) {
+      log.error('dosing_unreadable', `The dosing plan of project ${project.id} cannot be read, so nothing is dosed.`, { error: e });
+      d.broken = true;
+    }
+    try {
+      d.state = JSON.parse(r.state);
+    } catch {
+      /* stays null: decide() then counts today's amounts as used up */
+    }
+  }
+  loaded.set(project.id, d);
+  return d;
+}
+
+function save(d) {
+  q.save.run({ project: d.project, plan: JSON.stringify(d.plan), state: JSON.stringify(d.state), enabled: d.enabled ? 1 : null, offReason: d.offReason, previewed: d.previewed });
+  d.savedAt = performance.now();
+  d.unsaved = false;
+}
+
+/** Save a change, or leave everything as it was. */
+function change(d, next, note) {
+  const before = { unsaved: d.unsaved, savedAt: d.savedAt, ...Object.fromEntries(Object.keys(next).map((k) => [k, d[k]])) };
+  Object.assign(d, next);
+  try {
+    transaction(() => {
+      save(d);
+      note?.();
+    });
+  } catch (e) {
+    Object.assign(d, before);
+    throw e;
+  }
+}
+
+const isDosing = (d) => ['dosing', 'ending'].includes(d.state?.phase);
+const pumpKeys = (d) => (d.plan ? pumpsOf(d.plan).map((p) => p.output) : []);
+
+/** Everything that a preview was made for. */
+function printOf(plan, channels, limits) {
+  const keys = [plan.sensors.ph, plan.sensors.ec, plan.sensors.level, plan.mixer, ...pumpsOf(plan).map((p) => p.output)];
+  const shape = keys.map((k) => channels.find((c) => c.key === k)).map((c) => c && [c.key, c.kind, c.type, c.unit, c.min, c.max]);
+  return S.sha256(JSON.stringify([plan, shape, keys.map((k) => limits[k] ?? null)]));
+}
+
+/** Why this plan cannot be used with these channels, limits and programs, or null. */
+function unfit(plan, channels, doc) {
+  try {
+    checkPlan(plan, channels, doc.limits);
+  } catch (e) {
+    if (e instanceof PlanError) return e.message;
+    throw e;
+  }
+  const taken = doc.programs.find((p) => pumpsOf(plan).some((x) => x.output === p.output));
+  return taken ? `"${taken.name}" on the Automation page uses the pump "${taken.output}". A dosing pump cannot have a schedule or rule.` : null;
+}
+
+function targetsOf(project, plan) {
+  const b = q.batch.get(plan.batch, project.id);
+  const t = b && JSON.parse(b.stages).find((s) => s.id === b.stage)?.targets;
+  return { ph: t?.ph, ec: t?.ec };
+}
+const calibratedAt = (project) => Object.fromEntries(['ph', 'ec'].map((k) => [k, q.calibrated.get(project.id, k)?.ts]));
+
+/* ---------- running ---------- */
+
+/** For pumps of a plan: who holds them by hand, and why others may not run. */
+function heldBy(d, { outs, manual }) {
+  const byHand = {}, blocked = {};
+  for (const key of pumpKeys(d)) {
+    if (outs[key]?.blocked) blocked[key] = outs[key].blocked;
+    if (manual[key]?.value === 0) blocked[key] = BY_OWNER;
+    // Told to run, and not by the last wish from here.
+    if ((outs[key]?.sent > 0 && !(d.wish?.[key] > 0)) || manual[key]?.value > 0) byHand[key] = true;
+  }
+  return { byHand, blocked };
+}
+
+/**
+ * One look, once a second and before each command from a person.
+ * @param x { elapsed, date, stop, readings, usable, outs, manual, doc } usable and outs are those of the last step of limits.js
+ * @returns { output: { value: 0 or 1, name } } for every dosing pump, or null without a plan
+ */
+export function run(project, x) {
+  const d = of(project);
+  if (!project.sim?.enabled) {
+    // What was dosed in Simulation says nothing about a real tank, so nothing of it goes on there.
+    if (d.enabled) switchOff(project, d, 'The project was switched to live hardware.');
+    Object.assign(d, { restarted: true, wish: null });
+    return null;
+  }
+  if (!d.plan) return null;
+  if (d.enabled) {
+    const why = unfit(d.plan, project.channels, x.doc);
+    if (why) switchOff(project, d, why);
+  }
+  const { restarted, resume } = d;
+  const r = decide(d.plan, d.state, {
+    elapsed: x.elapsed, now: now(), date: x.date, on: d.enabled, stop: x.stop, resume, restarted, readings: x.readings, usable: x.usable,
+    ...heldBy(d, x), targets: targetsOf(project, d.plan), calibrated: calibratedAt(project),
+  });
+  const starts = r.state.phase === 'dosing' && d.state?.phase !== 'dosing';
+  const before = d.state, news = r.events.length > 0 || r.state.phase !== before?.phase;
+  d.state = r.state;
+  if (news || d.unsaved || performance.now() - d.savedAt >= SAVE_MS) {
+    try {
+      transaction(() => {
+        save(d);
+        for (const { type, ...data } of r.events) q.log.run(project.id, now(), type, JSON.stringify(data));
+      });
+      if (r.events.length && d.rows++ % 50 === 0) q.trim.run({ project: project.id, keep: LOG_ROWS });
+    } catch (e) {
+      d.unsaved = true;
+      if (starts) {
+        // First written down, then dosed: otherwise a restart would forget that it was given.
+        d.state = before;
+        d.status = { ...r.status, phase: before.phase, text: 'Waiting: the hub cannot save anything. Is the disk full?' };
+        return d.wish = wishes(d, {});
+      }
+      log.warn('dosing_not_saved', `dosing: could not save its state: ${e.message}`);
+    }
+  }
+  Object.assign(d, { restarted: false, resume: false, status: r.status });
+  return d.wish = wishes(d, r.outputs);
+}
+const wishes = (d, outputs) => ({ ...Object.fromEntries(pumpKeys(d).map((k) => [k, 0])), ...outputs });
+
+function switchOff(project, d, reason, actor = 'hub', ip = '') {
+  try {
+    change(d, { enabled: false, offReason: reason }, () => audit(actor, 'dosing_off', `${project.name}: ${reason}`, ip));
+  } catch (e) {
+    Object.assign(d, { enabled: false, offReason: reason, unsaved: true });
+    log.warn('dosing_not_saved', `dosing: could not save that it is off: ${e.message}`);
+  }
+}
+
+/** Does dosing use this output? Then no schedule, rule or AI connection may. */
+export const usesOutput = (project, key) => pumpKeys(of(project)).includes(key);
+/** Is dosing on, so that a person who sets this output does so for a limited time? */
+export const runsOutput = (project, key) => !!project.sim?.enabled && of(project).enabled && usesOutput(project, key);
+
+/* ---------- the pretend tank ---------- */
+
+const tanks = new Map(); // projectId -> { tank, plan }
+
+/** Lets the simulated pH and EC follow the pumps of the plan. Changes `vals`. */
+export function simulateTank(project, vals, dt) {
+  const { plan } = of(project);
+  if (!plan) return void tanks.delete(project.id);
+  let t = tanks.get(project.id);
+  const text = JSON.stringify(plan);
+  if (t?.plan !== text) tanks.set(project.id, (t = { plan: text, tank: tankFor(plan, { ph: vals[plan.sensors.ph], ec: vals[plan.sensors.ec] }) }));
+  t.tank.step(dt * 1000, vals, vals[plan.mixer] > 0);
+  const { ph, ec } = t.tank.read();
+  Object.assign(vals, { [plan.sensors.ph]: ph, [plan.sensors.ec]: ec });
+}
+
+const breathe = () => new Promise((r) => setImmediate(r));
+
+/** Play a plan for a day, with the real decision and the real limits, in a tank that begins outside its ranges. */
+export async function previewPlan(project, plan, doc, start = {}) {
+  const targets = targetsOf(project, plan), from = now(), clock = wallClock(doc.timeZone);
+  if (!targets.ph || !targets.ec) throw new HttpError(409, 'no_targets', 'The batch has no pH and EC range for its stage now. Add them on the Plants tab first.');
+  const tank = tankFor(plan, { ph: Math.min(9, targets.ph[1] + 0.6), ec: Math.max(0.1, targets.ec[0] - 0.2), ...start });
+  const limits = newState(), level = project.channels.find((c) => c.key === plan.sensors.level), pumps = pumpsOf(plan).map((p) => p.output);
+  const events = [], trace = [];
+  let state = newDosing(), doing = {}, usable = {}, status = null, pause = performance.now();
+  for (let i = 0; i < 86_400; i++) {
+    const t = from + i * 1000, at = clock(t), read = tank.read();
+    const values = { [plan.sensors.ph]: read.ph, [plan.sensors.ec]: read.ec, [plan.sensors.level]: level.max, [plan.mixer]: 1, ...doing };
+    const readings = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, { v, age: 0 }]));
+    const blocked = Object.fromEntries(pumps.filter((k) => limits.outs[k]?.blocked).map((k) => [k, limits.outs[k].blocked]));
+    const r = decide(plan, state, { elapsed: i ? 1000 : 0, now: t, date: at.date, on: true, readings, usable, blocked, targets, calibrated: { ph: from, ec: from } });
+    ({ state, status } = r);
+    for (const e of r.events) if (events.length < 300) events.push({ ...e, t });
+    const programs = pumps.filter((k) => r.outputs[k]).map((output) => ({ id: 'dosing', name: NAME, on: true, output, value: 1, type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00' }));
+    const s = step({ ...doc, programs }, project.channels, limits, { elapsed: i ? 1000 : 0, at, readings, programsOn: true });
+    ({ usable } = s);
+    const told = Object.fromEntries(pumps.map((k) => [k, s.outputs[k]?.value ?? 0]));
+    for (const k of pumps) noteSent(limits, k, told[k]);
+    doing = tank.step(1000, told);
+    if (i % 300 === 0) trace.push([t, read.ph, read.ec]);
+    if (performance.now() - pause > 12) {
+      await breathe();
+      pause = performance.now();
+    }
+  }
+  return { from, to: from + 86_400_000, targets, trace, events, given: Object.fromEntries(pumps.map((k) => [k, Math.round(tank.given[k] * 10) / 10])), end: status.text };
+}
+
+/* ---------- routes ---------- */
+
+/** What the owner and AI connections may see. */
+export function dosingView(project, { log: rows = 60 } = {}) {
+  const d = of(project), { plan } = d, day = d.state?.day;
+  return {
+    plan, enabled: d.enabled && !!project.sim?.enabled, offReason: d.enabled ? null : d.offReason, broken: d.broken, simulation: !!project.sim?.enabled, unsaved: d.unsaved,
+    status: plan ? d.status : null, targets: plan ? targetsOf(project, plan) : null,
+    today: plan ? Object.fromEntries(pumpsOf(plan).map((p) => [p.output, { ml: Math.round((day?.ml?.[p.output] || 0) * 10) / 10, of: p.dailyMl }])) : {},
+    calibration: Object.fromEntries(['ph', 'ec'].map((k) => [k, q.calibrated.get(project.id, k) ?? null])),
+    log: q.recent.all(project.id, rows).map((r) => ({ ts: r.ts, type: r.type, ...JSON.parse(r.data) })),
+  };
+}
+
+/** @param docOf (project) => its limits and programs @param look (project) => take the change in at once */
+export function registerDosing(route, { docOf, stopped, look }) {
+  const get = (ctx) => col.projects.get(ctx.params.id) || (() => { throw new HttpError(404, 'not_found'); })();
+  const view = (project) => {
+    const d = of(project);
+    return { ...dosingView(project), base: S.sha256(JSON.stringify(d.plan)), previewed: !!d.plan && d.previewed === printOf(d.plan, project.channels, docOf(project).limits), unfit: d.plan ? unfit(d.plan, project.channels, docOf(project)) : null };
+  };
+  const refuse = (code, message) => {
+    throw new HttpError(409, code, message);
+  };
+  const fit = (project, plan) => {
+    const why = unfit(plan, project.channels, docOf(project));
+    if (why) throw new HttpError(400, 'bad_plan', why);
+    if (!q.batch.get(plan.batch, project.id)) throw new HttpError(400, 'bad_plan', 'Choose a batch that is still growing.');
+  };
+  const needPlan = (d) => d.plan || refuse('no_plan', 'Save a dosing plan first.');
+
+  route('GET', '/api/projects/:id/dosing', { auth: 'session' }, (ctx) => view(get(ctx)));
+
+  route('PUT', '/api/projects/:id/dosing', { auth: 'sudo' }, (ctx) => {
+    const project = get(ctx), d = of(project), { plan } = ctx.body;
+    if (ctx.body.base !== S.sha256(JSON.stringify(d.plan))) refuse('dosing_changed', 'The plan was changed in another window. Load it again, then make your change.');
+    if (isDosing(d)) refuse('dose_running', 'A dose is being given. Wait until it is over, or switch dosing off first.');
+    if (plan !== null) fit(project, plan);
+    if (JSON.stringify(plan) !== JSON.stringify(d.plan)) {
+      // The state stays: what was given today counts for the new plan as well.
+      change(d, { plan, broken: false, enabled: false, previewed: null, offReason: d.enabled ? 'The plan was changed. Preview it again, then switch it on.' : null, status: null },
+        () => audit('owner', plan ? 'dosing_plan_changed' : 'dosing_plan_deleted', project.name, ctx.ip));
+    }
+    look(project);
+    return view(project);
+  });
+
+  let busy = false;
+  route('POST', '/api/projects/:id/dosing/preview', { auth: 'session' }, async (ctx) => {
+    const project = get(ctx), plan = ctx.body.plan === undefined ? needPlan(of(project)) : ctx.body.plan, doc = docOf(project);
+    fit(project, plan);
+    if (busy) throw new HttpError(429, 'busy', 'Another preview is running. Try again in a moment.');
+    if (!S.rateLimit('preview', 20, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many previews. Wait a minute.');
+    const seen = printOf(plan, project.channels, doc.limits);
+    busy = true;
+    try {
+      const preview = await previewPlan(project, plan, doc);
+      const p = col.projects.get(project.id);
+      if (p && of(p).plan && printOf(of(p).plan, p.channels, docOf(p).limits) === seen) change(of(p), { previewed: seen });
+      return { preview, dosing: view(p || project) };
+    } finally {
+      busy = false;
+    }
+  });
+
+  route('POST', '/api/projects/:id/dosing/on', { auth: 'sudo', emptyOk: true }, (ctx) => {
+    const project = get(ctx), d = of(project), plan = needPlan(d);
+    if (!project.sim?.enabled) refuse('simulation_only', 'Dosing only runs in Simulation. It has never been tried with a real pump, probe or tank.');
+    if (stopped(project)) refuse('stopped', 'Release the emergency stop first.');
+    fit(project, plan);
+    if (d.previewed !== printOf(plan, project.channels, docOf(project).limits)) refuse('preview_first', 'Run a preview of exactly this plan and these limits first.');
+    if (!d.enabled) change(d, { enabled: true, offReason: null }, () => audit('owner', 'dosing_on', project.name, ctx.ip));
+    look(project);
+    return view(project);
+  });
+
+  route('POST', '/api/projects/:id/dosing/off', { auth: 'session', emptyOk: true, urgent: true }, (ctx) => {
+    const project = get(ctx), d = of(project);
+    if (d.enabled) switchOff(project, d, 'You switched it off.', 'owner', ctx.ip);
+    look(project);
+    return view(project);
+  });
+
+  /** The owner has looked at the tank after a stop. */
+  route('POST', '/api/projects/:id/dosing/continue', { auth: 'sudo', emptyOk: true }, (ctx) => {
+    const project = get(ctx), d = of(project);
+    needPlan(d);
+    if (stopped(project)) refuse('stopped', 'Release the emergency stop first.');
+    audit('owner', 'dosing_continued', `${project.name}: ${d.status?.text || ''}`, ctx.ip);
+    d.resume = true;
+    look(project);
+    return view(project);
+  });
+
+  route('POST', '/api/projects/:id/dosing/calibrations', { auth: 'sudo' }, (ctx) => {
+    const project = get(ctx), { probe, before = null, after = null } = ctx.body, ts = ctx.body.ts ?? now();
+    if (probe !== 'ph' && probe !== 'ec') throw new HttpError(400, 'bad_calibration', 'Choose the pH or the EC probe.');
+    if (!Number.isInteger(ts) || ts > now() || ts < now() - 365 * 86_400_000) throw new HttpError(400, 'bad_calibration', 'The date must lie within the last year.');
+    for (const v of [before, after]) if (v !== null && !(typeof v === 'number' && v >= 0 && v <= 20)) throw new HttpError(400, 'bad_calibration', 'What the probe read must be a number from 0 to 20.');
+    const note = S.cleanText(ctx.body.note, 200, '');
+    if (!note) throw new HttpError(400, 'bad_calibration', 'Say which solutions you used, such as "pH 4 and 7".');
+    transaction(() => {
+      q.calibrate.run({ project: project.id, probe, ts, note, before, after });
+      audit('owner', 'probe_calibrated', `${project.name}: ${probe === 'ph' ? 'pH' : 'EC'}`, ctx.ip);
+    });
+    return view(project);
+  });
+}
+
+/** Projects that were deleted. */
+export function forgetDeleted() {
+  for (const map of [loaded, tanks]) for (const id of map.keys()) if (!col.projects.get(id)) map.delete(id);
+}
