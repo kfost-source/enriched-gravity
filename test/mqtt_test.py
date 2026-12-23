@@ -558,6 +558,29 @@ class AtHome(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(home.eg_node.NodeError, "cannot reach"):
             node.sync({})
 
+    def test_lists_leave_room_for_readings(self):
+        it = self.made()
+        kinds = []
+        for i in range(6):
+            out = it.outgoing()
+            kinds.append(next(iter(out)))
+            it.incoming({"picked": ["door"], "find": True}, out)
+        self.assertEqual(kinds, ["found", "readings"] * 3)
+
+    def test_a_flood_of_descriptions_costs_little(self):
+        it = self.made()
+        d = json.dumps({"dev": {"name": "x"}, "avty": [{"t": "a"}] * 1230, "cmps": {str(i): {"p": "sensor"} for i in range(500)}}).encode()
+        few = json.dumps({"dev": {"name": "x"}, "avty": [{"t": "a"}] * 1230, "cmps": {str(i): {"p": "sensor", "stat_t": "s"} for i in range(90)}}).encode()
+        self.assertLess(max(len(d), len(few)), eg_find.LONGEST)
+        for i in range(120):
+            it.feed("homeassistant/device/%d/config" % i, few if i % 2 else d)
+        started = time.perf_counter()
+        it.outgoing()
+        self.assertLess(time.perf_counter() - started, 4)
+        it.looked, started = 0, time.perf_counter()
+        it.outgoing()
+        self.assertLess(time.perf_counter() - started, 0.2, "nothing new, so no work")
+
     def test_a_lost_list_goes_again(self):
         it = self.made()
         self.assertIn("found", it.outgoing())  # its answer never comes

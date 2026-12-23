@@ -16,6 +16,7 @@ MOST = 2000                 # descriptions
 LONGEST = 32 * 1024         # bytes in one
 LARGEST = 4 * 1024 * 1024   # bytes in all
 LONGEST_TEMPLATE = 300      # characters
+MOST_PARTS = 100            # things one device offers in one description
 BRIDGE_ONLY = {"sensor": 3 * 3600, "binary_sensor": 25 * 3600}  # seconds, see entity()
 SHORT = {"stat_t": "state_topic", "cmd_t": "command_topic", "val_tpl": "value_template", "avty": "availability", "avty_t": "availability_topic",
          "avty_tpl": "availability_template", "pl_avail": "payload_available", "pl_not_avail": "payload_not_available", "pl_on": "payload_on", "pl_off": "payload_off",
@@ -74,16 +75,16 @@ def long_names(d):
 def online_rules(d):
     """What must be true for the device to be there. All of it, even if the device would be content with one."""
     listed = d.get("availability") or ([{"topic": d["availability_topic"], "value_template": d.get("availability_template"), "payload_available": d.get("payload_available", "online")}] if d.get("availability_topic") else [])
-    rules = []
-    for a in listed if isinstance(listed, list) else [listed]:
+    listed, rules = listed if isinstance(listed, list) else [listed], []
+    if len(listed) > 2:
+        raise NotThis("it depends on more than two others")
+    for a in listed:
         if not isinstance(a, dict):
             raise NotThis("its description is not in order")
         wanted = word(a.get("payload_available", "online"))
         if "=" in wanted:
             raise NotThis("the word for \"online\" has a sign this program does not know")
         rules.append("%s=%s" % (where(a.get("topic"), path_of(a.get("value_template"))), wanted))
-    if len(rules) > 2:
-        raise NotThis("it depends on more than two others")
     return dict(zip(("online", "online_too"), rules))
 
 
@@ -129,22 +130,31 @@ def entity(kind, d, device):
 
 class Finder:
     def __init__(self):
-        self.heard, self.size = {}, 0
+        self.heard, self.size, self.news = {}, 0, False
 
     def feed(self, topic, payload):
         """One message. An empty one means that the device was removed. Returns whether it was a description."""
         if not topic.startswith(PLACES) or not topic.endswith(("/config", "/sensors")):
             return False  # some devices send their readings there too
+        if self.heard.get(topic) == payload:
+            return True  # said again
+        self.news = True
         self.size -= len(self.heard.pop(topic, b""))
         if payload and len(payload) <= LONGEST and len(self.heard) < MOST and self.size + len(payload) <= LARGEST:
             self.heard[topic] = payload
             self.size += len(payload)
         return True
 
-    def results(self):
+    def fresh(self):
+        """What has been heard, for results(), or None if that is nothing new since the last time."""
+        news, self.news = self.news, False
+        return dict(self.heard) if news else None
+
+    def results(self, heard=None):
         """Everything found: what can be used first, each name once."""
+        heard = self.heard if heard is None else heard
         found, seen = [], set()
-        for topic, payload in sorted(self.heard.items()):
+        for topic, payload in sorted(heard.items()):
             parts = topic.split("/")
             if parts[-1] != "config":
                 continue
@@ -153,7 +163,7 @@ class Finder:
                 if parts[0] == "homeassistant" and len(parts) in (4, 5):
                     found += self.home_assistant(parts, d)
                 elif parts[:2] == ["tasmota", "discovery"] and len(parts) == 4:
-                    found += self.tasmota(d, self.heard.get("/".join(parts[:-1] + ["sensors"])))
+                    found += self.tasmota(d, heard.get("/".join(parts[:-1] + ["sensors"])))
             except (ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError, NotThis):
                 found.append({"label": clean(topic)[:80], "unit": "", "type": "number", "output": False, "problem": "its description is not in order"})
         out = []
@@ -172,6 +182,8 @@ class Finder:
         if parts[1] != "device":
             return [entity(parts[1], d, device)]
         shared = {k: v for k, v in d.items() if k not in ("components", "device", "origin", "o")}
+        if len(d["components"]) > MOST_PARTS:
+            raise NotThis("it offers too much at once")
         out = []
         for part in d["components"].values():
             part = long_names({**({"~": d["~"]} if "~" in d else {}), **part})

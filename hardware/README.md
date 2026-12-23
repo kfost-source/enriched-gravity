@@ -200,7 +200,7 @@ key cannot command your hardware.
 **Found sensors**, in the signed sync:
 
 - `found` in the request: `[{"name": "kitchen/temperature", "label": "Kitchen temperature", "unit": "°C", "type": "number"}]`, sensors only, `type` is `number` or
-  `boolean`, at most 200, names up to 120 characters. Send it when the list has changed, or after a reply with `"find": true`.
+  `boolean`, at most 200, names up to 120 characters. Send it when the list has changed, or after a reply with `"find": true` to a message without `found`. Never send it twice in a row, or readings would never go out.
 - `picked` in the reply: the names that the owner has added in the app. Ignore a name that you did not offer.
 - `readings` in the request: `{"kitchen/temperature": 21.5}`, for picked names only. Send it in every message without `found`, also when it is empty (`{}`): only then does the reply have `picked`. Leave out a reading that is too old or whose device is gone.
 

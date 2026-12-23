@@ -11,21 +11,22 @@ class Driver:
         self.checks = [self.mqtt.online(settings[k]) for k in ("online", "online_too") if settings[k]]
         if not self.checks:
             raise ValueError("fill in \"online\", or a switch without power could pass for one that is off")
-        self.wanted, self.switching, self.doubt = settings["safe_on"], 0, None
+        self.wanted, self.switching, self.doubt = settings["safe_on"], [], None
         self.safe()
 
     def switch(self, on):
         self.wanted = on
-        self.switching += 1
+        self.switching.append(on)  # a list, because two threads can be here after a hang
         try:
             self.confirm(on)
         finally:
-            self.switching -= 1
+            self.switching.pop()
 
     def confirm(self, on):
         before, now = self.reported.count(), self.io.clock_ms()
         # An opposite command that was never confirmed may still be on its way. For a minute, an old report proves nothing.
-        doubted = self.doubt and self.doubt[0] != on and now - self.doubt[1] < 60000
+        doubt = self.doubt
+        doubted = doubt and doubt[0] != on and now - doubt[1] < 60000
         if not doubted:
             self.doubt = (on, now)
         self.send(on)

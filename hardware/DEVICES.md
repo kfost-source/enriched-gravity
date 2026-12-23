@@ -108,7 +108,7 @@ what it found, and writes `devices.json` for what you choose. It is a list to ch
 
 | What you have | What it needs |
 |---|---|
-| Zigbee2MQTT | Its Home Assistant integration switched on (`homeassistant: enabled: true`), and better also `availability`. Without that, nobody notices a dead sensor at once: its last reading counts for up to 3 hours, or 25 hours for contacts |
+| Zigbee2MQTT | Its Home Assistant integration switched on (`homeassistant: enabled: true`), and better also `availability`. Without that, nobody notices a dead sensor at once: its last reading counts for up to 3 hours, or 25 hours for contacts, and a switch out of reach still counts as off |
 | ESPHome | The `mqtt:` part in the device's file |
 | Tasmota | MQTT set up on the device. Its own way of describing itself is on by default |
 | Anything else that describes itself for Home Assistant | Nothing more, if it uses simple descriptions |
@@ -128,8 +128,10 @@ addresses on your own network. On Linux and Mac, the password file must be reada
 
 **When a reading counts.** An MQTT server repeats old messages, so a value alone doesn't show that a device is still there. Each sensor needs
 `online` (a topic and the word that means "here") or `stale_after` (the longest age in seconds). Otherwise it is refused.
-A switch always needs `online`, and counts as switched only when the device itself reports it. If it is switched on by its own button or by
-another program, it is switched back, because nobody here would count how long it runs.
+A switch always needs `online`, and counts as switched only when the device itself reports it. If it is switched on by its own button, by
+another program or by a command that arrives late, it is switched back, because nobody here would count how long it runs. That also puts
+the other outputs of this computer in their safe state for a moment. It can take as long as one round with the hub: a few seconds, or
+about half a minute while the hub doesn't answer.
 
 **Switches on a network can't be switched off without the network.** If the MQTT server, the Wi-Fi or this program fails, the limits here can't
 reach the device. So set a longest running time in the device itself, such as Shelly's auto off or Tasmota's `PulseTime`. Don't use such a

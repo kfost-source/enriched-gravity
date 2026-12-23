@@ -162,7 +162,7 @@ class Node:
         try:
             return getattr(self.extra, what)(*args) if self.extra else None
         except Exception as e:
-            log(f"[node] {what}: {why(e)}")
+            log(f"[node] {what}: {type(e).__name__}")
 
     def sync(self, values, acks=(), describe=False, limits=None, refused=None, _retry=True):
         message = {"values": values, "acks": list(acks)}

@@ -92,7 +92,7 @@ class Home:
     def __init__(self, share, log=eg_node.log):
         self.share, self.log = share, log
         self.finder, self.mqtt, self.lock = Finder(), None, threading.Lock()
-        self.offered, self.confirmed, self.sent_at = {}, None, None
+        self.offered, self.confirmed, self.sent_at, self.turn = {}, None, None, True
         self.looked, self.picked, self.readings, self.left_out = 0, [], {}, 0
 
     def feed(self, topic, payload):
@@ -102,7 +102,10 @@ class Home:
     def look(self):
         """What can be offered now, by name."""
         with self.lock:
-            found = self.finder.results()
+            heard = self.finder.fresh()
+        if heard is None:
+            return
+        found = self.finder.results(heard)  # without the lock, so that messages go on arriving
         good = [f for f in found if "problem" not in f and not f["output"] and len(f["name"]) <= 120]
         offered, size = {}, 0
         for f in good:
@@ -146,7 +149,9 @@ class Home:
         readings = {}
         listed = [self.public(f) for f in self.offered.values()]
         # An unanswered list waits, so that one that the hub refuses cannot keep the connection down.
-        if listed != self.confirmed and (self.sent_at is None or now - self.sent_at >= AGAIN_SECONDS):
+        due = listed != self.confirmed and (self.sent_at is None or now - self.sent_at >= AGAIN_SECONDS)
+        self.turn = not (due and self.turn)  # after a list, readings have their turn
+        if not self.turn:
             self.sent_at = now
             return {"found": listed}  # without readings, or the message could be too long
         for name in self.picked:
@@ -163,7 +168,7 @@ class Home:
             return
         if "found" in sent:
             self.confirmed, self.sent_at = sent["found"], None
-        if reply.get("find") is True:
+        elif reply.get("find") is True:
             self.confirmed = None
         picked = reply.get("picked")
         if isinstance(picked, list):
