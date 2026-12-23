@@ -43,7 +43,7 @@ to data you create with the software.
 
 ## The Nutrient Dosing Machine
 
-The 3D model (`public/models/ndm-v3.bin`), the list of its parts and the project made from them
+The 3D model (`public/models/ndm-v3.bin` and `ndm-v3-light.bin`), the list of its parts and the project made from them
 (`server/machines/`) come from the
 [Nutrient Dosing Machine](https://github.com/kfost-source/nutrient-dosing-machine), Copyright (c) 2026
 Kurt Foster. Its hardware design is licensed under **CERN-OHL-P-2.0**
