@@ -75,6 +75,7 @@ Tested with simulated hardware only.
   A press that reaches the hub too late, or after a newer one, is refused.
 - Agents can no longer change the limits of an output while AI control is on.
 - Simulated and live readings are kept apart everywhere.
+- A project page also shows a controller, a design or a safe value that arrived just while the page was opening.
 - Live views end together with the sign-in they belong to.
 - Making, downloading or restoring a backup in the app needs your password as well as a fresh code.
 - Your sign-in and trusted browsers have allowances of their own, and each AI connection has a limit on calls.
