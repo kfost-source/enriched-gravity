@@ -198,11 +198,14 @@ seconds, carrying readings up and bringing commands back.
    python3 hardware/eg_node.py --env node.env --demo
    ```
 
-3. Fill in `read_sensors()`, `apply_command()`, `fail_safe()` and `LIMITS` in
+3. For common sensors and relays, use a ready driver: see [hardware/DEVICES.md](hardware/DEVICES.md).
+   For anything else, write a driver, or fill in `read_sensors()`, `apply_command()`, `fail_safe()` and `LIMITS` in
    [hardware/eg_node.py](hardware/eg_node.py) for your wiring, then run it without `--demo`.
 4. Switch the project to **Live hardware**.
 
-The protocol is small enough to port to MicroPython or C: see [hardware/README.md](hardware/README.md).
+For an ESP32 or Pico W there is a [MicroPython client](hardware/micropython/README.md). It and the
+drivers have only been tested with fake devices so far. The protocol is small enough to port to
+anything else: see [hardware/README.md](hardware/README.md).
 
 ## Going online
 
@@ -398,6 +401,7 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
 public/      index.html, css/, js/ (dom, api, app, theme, catalog, chart, twin3d, twin2d, widgets, qr, views/)
 hardware/    eg_node.py (reference node client), README.md (protocol)
+             devices.py, drivers/ (open device interface, see DEVICES.md), micropython/ (ESP32, Pico W)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed-in demo on throwaway data)
              ui-check.js (tries every screen in Firefox)     measure.js (speed and size)
 test/        smoke.test.js (end-to-end security and behaviour checks)
@@ -423,7 +427,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
 ## Roadmap
 
 - Passkeys (WebAuthn) as a second factor
-- MicroPython port of the node client for ESP32 and Pico W
+- Trying the device drivers and the MicroPython client on real hardware
 - Limits that the controller enforces by itself, then schedules and rules for live hardware
 - pH and nutrient dosing with its own protection
 

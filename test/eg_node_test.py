@@ -526,16 +526,20 @@ class Hanging(unittest.TestCase):
         self.assertIn("sensor fault: temp: Hung", rig.log)
 
     def test_a_hung_sensor_that_comes_back_is_used_again(self):
+        threads = []
+
         def hang():
+            threads.append(threading.current_thread())
             self.free.wait(20)
             return 1
 
         def read(rig):
             if len(rig.values) == 2:
                 self.free.set()
+                threads[0].join(20)  # it ends once the call is back, however busy this computer is
             return {"temp": hang}
 
-        rig = Rig(hub=[[]] * 5, read=read, hang=0.3).run()
+        rig = Rig(hub=[[]] * 5, read=read, hang=1).run()
         self.assertEqual((rig.values[0], rig.values[-1]), ({}, {"temp": 1}))
 
     def test_a_run_ends_while_a_sensor_hangs(self):

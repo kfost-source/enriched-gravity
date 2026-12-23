@@ -897,3 +897,41 @@ test('a page is told what "off" is for each output, also when the owner chose it
   assert.equal((await put({ limits: { valve_open: { safe: 100 } } })).status, 200);
   assert.deepEqual((await project()).safe, { valve_open: 100, refill: 0 });
 });
+
+test('an output that was off and is moved a little at the device is not taken for off', async (t) => {
+  for (const what of ['stop', 'limit']) {
+    for (const [min, max, moved] of [[-100, 100, 10], [-100, 100, -10], [0, 100, 5]]) {
+      const { post, put, command, controller, redesign } = await setUp(t, { sim: false });
+      assert.equal((await redesign({ valve_open: { min, max, initial: 0 } })).status, 200);
+      const { hw, sync } = await controller({ valve_open: 50 });
+      await command('valve_open', 0);
+      for (let i = 0; i < 3; i++) await sync();
+      if (what === 'limit') await put({ limits: { valve_open: { maxOnSec: 1 } } });
+      hw.valve_open = moved;
+      await sync();
+      if (what === 'stop') await post('stop');
+      if (what === 'stop') await sync(); // at once, although an "off" was sent a moment ago
+      else for (let i = 0; i < 30 && hw.valve_open; i++) {
+        await wait(500);
+        await sync();
+      }
+      assert.equal(hw.valve_open, 0, `${what}, ${min} to ${max}, at ${moved}`);
+    }
+  }
+});
+
+test('an output that confirmed the old safe value is still told the new one in Simulation', async (t) => {
+  const { owner, base, put, command, controller } = await setUp(t, { sim: false });
+  const { hw, sync } = await controller({ valve_open: 50 });
+  await command('valve_open', 0);
+  for (let i = 0; i < 4; i++) {
+    await sync();
+    await wait(800);
+  }
+  await owner.stepUp();
+  assert.equal((await put({ limits: { valve_open: { safe: 100 } } })).status, 200);
+  await sync();
+  await owner.call('PATCH', base, { sim: true });
+  for (let i = 0; i < 4 && hw.valve_open !== 100; i++) await sync();
+  assert.equal(hw.valve_open, 100);
+});

@@ -327,6 +327,7 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   are checked again on delivery: a lowered limit, or AI control switched off, cancels them.
   A browser can also send when a button was pressed, in hub time. The 30 seconds then count from
   the press, and one that arrives later is refused, so a slow network cannot act on it late.
+  A setting that still waits for an earlier one is dropped when the page loses its connection.
   Switching an output off is accepted however late it is, and nothing pressed earlier can undo it.
   It is sent again until the controller confirms it, and for the first 5 minutes no agent can replace it before that.
   After a restart of the hub in between, check the reading of the output: on a full disk, for example, it can get lost.
@@ -347,6 +348,12 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   node. The client keeps it with the signature, checks it again after a restart, and refuses a set that is older, altered,
   for another node or project, or not fully understood. If the saved set is damaged, nothing may run until the
   hub has sent it again. Whoever can read the node key can also forge a set.
+- **Device drivers are installed on the controller by hand**, never through the hub: there is no
+  request that sends code, settings or approvals to a controller. `devices.py run` and the
+  MicroPython client run a driver only after you approve it, and a changed file ends the approval.
+  `devices.py test` runs a driver's code on a fake device without an approval. Changes to other
+  Python modules that a driver uses are not noticed; `approve` names them. No driver is
+  confined, so read it before you test or approve it: see [hardware/DEVICES.md](hardware/DEVICES.md).
 
 ## Before you go online
 

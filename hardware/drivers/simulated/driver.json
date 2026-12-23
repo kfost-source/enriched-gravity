@@ -1,0 +1,18 @@
+{
+  "interface": 1,
+  "name": "simulated",
+  "version": "1.0.0",
+  "title": "A simulated reservoir with a pump, for trying things out",
+  "license": "AGPL-3.0-or-later",
+  "summary": "No hardware at all. The level falls slowly and rises while the pump is on.",
+  "uses": [],
+  "points": {
+    "level": {"kind": "sensor", "type": "number", "label": "Water level", "unit": "%", "min": 0, "max": 100},
+    "pump": {"kind": "actuator", "type": "boolean", "label": "Refill pump", "safe": false},
+    "light": {"kind": "actuator", "type": "number", "label": "Light", "unit": "%", "min": 0, "max": 100, "safe": 0}
+  },
+  "settings": {
+    "start_level": {"type": "number", "min": 0, "max": 100, "default": 60, "help": "Level at the start, in percent"}
+  },
+  "example": {}
+}

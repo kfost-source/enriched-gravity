@@ -167,18 +167,26 @@ function targetsOf(project, doc) {
   return out;
 }
 
-/** A valve that says it has closed may go on to report 2 %. */
-const nearly = (c, v, safe) => c.type !== 'boolean' && Math.abs(v - safe) <= (c.max - c.min) / 20;
+/**
+ * A valve that confirmed it has closed may go on to report 2 %. That counts as closed, but not much more than
+ * the first such report (`settled`), or a motor that starts again slowly would be missed. Never during a stop.
+ */
+function settledAt(a, c, v) {
+  const x = a.acked[c.key];
+  if (!x?.safe || a.stop || c.type === 'boolean' || x.value !== safeOf(a.doc, c)) return false; // or the safe value was changed since
+  const off = Math.abs(v - x.value), range = c.max - c.min;
+  return off <= range / 20 && off <= Math.abs((x.settled ?? x.value) - x.value) + range / 100;
+}
 
 function readingsOf(project) {
-  const t = now(), { acked } = of(project);
+  const t = now(), a = of(project), { acked } = a;
   const out = Object.fromEntries(Object.entries(latest(project.id)).map(([k, r]) => [k, { v: r.v, age: t - r.t }]));
   // A controller that confirmed "off" knows better than its last report from before that.
   for (const [k, x] of Object.entries(acked)) {
     if (!x.safe || !out[k]) continue;
     const c = project.channels.find((y) => y.key === k);
     if (t - x.t < out[k].age) out[k] = { v: x.value, age: t - x.t };
-    else if (c && nearly(c, out[k].v, x.value)) out[k].v = x.value;
+    else if (c && settledAt(a, c, out[k].v)) out[k].v = x.value;
   }
   return out;
 }
@@ -423,8 +431,9 @@ const guard = {
     for (const c of project.channels) {
       const v = values[c.key];
       if (c.kind !== 'actuator' || v === undefined) continue;
-      const safe = safeOf(a.doc, c);
-      if (same(c, v, safe) || (a.acked[c.key]?.safe && nearly(c, v, safe))) stopped(a, nameOf(c.key, node));
+      const safe = safeOf(a.doc, c), x = a.acked[c.key];
+      if (x?.safe && x.settled === undefined && c.type !== 'boolean' && Math.abs(v - x.value) <= (c.max - c.min) / 20) x.settled = v;
+      if (same(c, v, safe) || settledAt(a, c, v)) stopped(a, nameOf(c.key, node));
       else runs(a, c.key, node);
     }
   },
@@ -771,6 +780,7 @@ export function registerAutomation(route) {
     const project = get(ctx), a = of(project);
     // Stop first and write it down second: a full disk must not keep the pumps running.
     const news = !a.stop;
+    a.asked = {}; // now, not when the next repeat of an earlier "off" is due
     if (news) Object.assign(a, { stop: true, enabled: null, offReason: 'The emergency stop was pressed.', unsaved: !a.broken });
     try {
       tick(project); // also saves it, or tries again

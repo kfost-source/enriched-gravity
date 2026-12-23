@@ -1,0 +1,17 @@
+{
+  "interface": 1,
+  "name": "ezo_ph",
+  "version": "1.0.0",
+  "title": "pH: Atlas Scientific EZO-pH circuit",
+  "license": "AGPL-3.0-or-later",
+  "summary": "In I2C mode. Calibrate the probe with the maker's instructions first. Written from the maker's datasheet.",
+  "uses": ["i2c"],
+  "points": {
+    "ph": {"kind": "sensor", "type": "number", "label": "pH", "unit": "pH", "min": 0, "max": 14}
+  },
+  "settings": {
+    "address": {"type": "integer", "min": 1, "max": 127, "default": 99, "help": "I2C address"},
+    "water_celsius": {"type": "number", "min": 0, "max": 60, "default": 25, "help": "Usual water temperature, to compensate for it"}
+  },
+  "example": {}
+}
