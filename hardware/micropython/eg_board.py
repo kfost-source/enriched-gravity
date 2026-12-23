@@ -409,7 +409,7 @@ class Board:
         before, self.synced, revision = self.interventions, self.clock_ms(), self.hub.revision
         try:
             reply = self.link.sync(values, list(self.acks), revision, self.hub.refused)
-            commands = [(c["id"], c["channel"], c["value"], reply["serverTime"] - c["issued"]) for c in reply["commands"]]
+            commands = [(c["id"], c["channel"], c["value"], c.get("safe") is True, reply["serverTime"] - c["issued"]) for c in reply["commands"]]
         except Exception as e:
             self.failed_syncs += 1
             log("[board] sync failed: %r" % e)
@@ -433,9 +433,11 @@ class Board:
             if self.hub.rules.stop:
                 self.make_safe("emergency stop")
         known, self.known = self.known, before
-        for number, channel, value, age in commands:
+        for number, channel, value, own_safe, age in commands:
             self.step(False)  # an "off" may be among them, so nothing is saved before the last one
             output = self.outputs.get(channel)
+            if own_safe and output is not None:
+                value = output.safe  # the hub has lost its settings, and does not know what is safe
             try:
                 if output is None or value != output.safe:  # nothing may hold up an "off"
                     if self.simulation:
