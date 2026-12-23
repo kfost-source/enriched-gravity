@@ -51,6 +51,9 @@ When you change a screen, and have Firefox installed, this opens every screen on
 npm run check:ui
 ```
 
+GitHub runs it for every change too. When a check fails there, open the run, and `failed-screens` at the bottom
+holds pictures of the screens that failed, where one could be taken. On your own computer, add `-- --failed FOLDER` for the same pictures.
+
 Test a driver with `python3 hardware/devices.py test NAME`, which uses a fake device.
 
 Tests start a real hub on a free port with its own temporary folder; `test/support/hub.js` has the
