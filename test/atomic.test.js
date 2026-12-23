@@ -12,7 +12,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-test-'));
 process.env.EG_DATA_DIR = dataDir;
 process.env.EG_ORIGIN = '';
 const { col, db, auditTail, transaction } = await import('../server/store.js');
-const { registerProjects } = await import('../server/projects.js');
+const { registerProjects, validateSettings } = await import('../server/projects.js');
 const { registerAuth, initSetup } = await import('../server/auth.js');
 const { registerOAuth } = await import('../server/oauth.js');
 const { registerTelemetry } = await import('../server/telemetry.js');
@@ -251,4 +251,13 @@ test('a valid design and valid settings are applied in full, and saved', () => {
   const p = stored('projects', id);
   assert.deepEqual([p.name, p.aiControl, p.sim.enabled, p.guide.steps[0].done], ['Renamed', true, false, true]);
   assert.deepEqual(col.projects.get(id), p);
+});
+
+test('growing something is optional: new projects start without it, and saved choices stay', () => {
+  assert.equal(validateSettings({}).growMethod, 'none');
+  const saved = validateSettings({ growMethod: 'nft', crops: 'Basil' });
+  assert.deepEqual([saved.growMethod, saved.crops], ['nft', 'Basil']);
+  const later = validateSettings({ budget: 50 }, saved);
+  assert.deepEqual([later.growMethod, later.crops], ['nft', 'Basil'], 'another change leaves them alone');
+  assert.equal(validateSettings({ growMethod: 'soil' }).growMethod, 'soil');
 });

@@ -45,7 +45,7 @@ test('the tests of the board client pass', { timeout: 180_000 }, async (t) => {
   console.log(it.log.trim());
   assert.equal(code, 0, it.log);
   const [, ran, skipped] = it.log.match(/: (\d+) tests, 0 failed, (\d+) skipped$/m) ?? assert.fail(it.log);
-  assert.equal(Number(ran) + Number(skipped), Number(number), 'every test has run');
+  assert.deepEqual([Number(ran), Number(skipped)], [Number(number), 0], 'every test has run, and none was skipped');
 });
 
 const claimed = async (t, settings) => {
@@ -240,7 +240,7 @@ test('how much memory it needs', { timeout: 600_000 }, async (t) => {
       const { good, log } = await asOnAPicoW(answerKb);
       lines.push(`  with ${PICO_W_KB} KB, as on a Pico W: ${good} of 50 worked`);
       // A single one may fail, depending on how the memory happens to be divided.
-      if (!answerKb) assert.ok(good >= 45, `ordinary exchanges no longer fit in the memory of a Pico W (${good} of 50):\n${log}`);
+      if (!answerKb) assert.ok(good >= 49, `ordinary exchanges no longer fit in the memory of a Pico W (${good} of 50):\n${log}`);
     }
     const tooLong = await smallest(0, 36, async (kb) => (await asOnAPicoW(kb)).good < 50);
     lines.push(`${kind}: with ${PICO_W_KB} KB, answers of up to about ${tooLong - 1} KB work every time`);

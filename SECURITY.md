@@ -98,9 +98,11 @@ this only over trusted HTTPS or on the hub's own computer.
   cannot erase a copy on it while it is out of reach of the hub.
 - **Hardware commands are never saved up by the app.** Controls are switched off, "off" included, as
   soon as the app knows the hub is out of reach. When a connection dies without a word, that can take
-  up to half a minute, or 10 seconds after a press. A press is sent once, straight away: no queue, no
-  retry, no background sending. If no answer comes, the app says it does not know whether the press
-  was applied, because a slow network can still deliver what was already on its way. **If you must
+  up to half a minute, or 10 seconds after a press. "Off" is sent straight away. Any other
+  press waits for the answer to the one before it, at most about 10 seconds, and only while the page
+  is open and connected; a newer press replaces it. Nothing is sent twice or in the background. Each press carries the time it was made, and the hub refuses one that
+  arrives more than 30 seconds later, or after a newer one, except "off". If no answer comes, the app says it does not know
+  whether the press was applied, because a slow network can still deliver it within that time. **If you must
   stop something while the hub is out of reach, do it at the equipment.**
 
 ## Browser surface
@@ -201,7 +203,7 @@ is exactly the kind of feature that had to change. Instead:
   control off, for a redesign. Switching it back on needs an authenticator code and accepts the limits as they are
   then, so the app lists them first.
 
-## Plant tracking
+## Plant tracking (optional)
 
 - Batches and the grow log are reachable only by the signed-in owner on a trusted device
   (`/api/projects/<id>/batches` and `/log`). Changes need the same-origin and CSRF checks like
@@ -274,7 +276,7 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 
 ## Hardware nodes
 
-- **Outbound only.** Controllers call the hub; nothing listens on your farm network and no
+- **Outbound only.** Controllers call the hub; nothing listens on the network your equipment uses and no
   router ports are opened.
 - **Per-node keys**, shown once, stored encrypted on the hub. Removing a node kills its key.
 - **Signed both ways.** Each request carries an HMAC-SHA256 over the node id, timestamp, a
@@ -286,6 +288,7 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   are checked again on delivery: a lowered limit, or AI control switched off, cancels them.
   A browser can also send when a button was pressed, in hub time. The 30 seconds then count from
   the press, and one that arrives later is refused, so a slow network cannot act on it late.
+  A setting that still waits for an earlier one is dropped when the page loses its connection.
   Switching an output off is accepted however late it is, and nothing pressed earlier can undo it.
   It is sent again until the controller confirms it, and no agent can replace it before that.
   Only a restart of the hub in between loses it, so check the reading of the output after one.
