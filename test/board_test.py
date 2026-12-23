@@ -398,6 +398,13 @@ class Loop(unittest.TestCase):
         rig.cycle(("pump_on", 1))
         self.assertTrue(rig.io.levels[17])
 
+    def test_the_first_break_begins_when_it_is_really_off_too(self):
+        output = eg_board.Output({"safe": 0, "min": 0, "max": 1, "maxOnSec": 60, "restSec": 60}, 0)
+        output.stop(40_000)  # a relay board that kept its state through the restart, and answered only now
+        with self.assertRaises(eg_board.Refused):
+            output.start(99_000)
+        output.start(100_000)
+
     def test_the_first_broken_sensor_makes_safe_before_the_next_is_read(self):
         rig = BoardRig(RELAY, FAN, PH)
         rig.cycle(("pump_on", 1))

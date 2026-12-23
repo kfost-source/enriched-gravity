@@ -196,7 +196,7 @@ class Output:
         self.rest = rules.get("restSec", max(60, rules.get("minOffSec", 0))) * 1000
         self.used = self.max_on or 0  # an earlier run may have used it all, so begin with the break
         self.on_since, self.off_since = None, now
-        self.unsure = False  # its time is up, but it may still be on
+        self.unsure = True  # it may still be on, although it should not be: at the start, or when switching off failed
 
     def overdue(self, now):
         return self.on_since is not None and self.max_on is not None and self.used + now - self.on_since >= self.max_on
