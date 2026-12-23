@@ -219,7 +219,7 @@ export function registerPlants(route) {
     if (at < 0) bad('Choose one of the stages in the plan.');
     const started = when(ctx.body.started, now());
     // Added part-way through: assume the earlier stages took their usual time.
-    const stageStarted = Math.min(now(), started + stages.slice(0, at).reduce((n, s) => n + s.days, 0) * DAY);
+    const stageStarted = Math.min(Math.max(started, now()), started + stages.slice(0, at).reduce((n, s) => n + s.days, 0) * DAY);
     const b = {
       id: `b_${S.rid(9)}`, project: p.id, plant: plant.id, name: S.cleanText(ctx.body.name, 80, plant.name),
       variety: S.cleanText(ctx.body.variety, 80, ''), place: S.cleanText(ctx.body.place, 80, ''), plants: count(ctx.body.plants),

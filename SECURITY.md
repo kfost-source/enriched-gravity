@@ -194,6 +194,17 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   as soon as no other program has them open. Files the database does not know are left alone, for
   example after restoring an older backup: remove those from `data/photos` by hand.
 
+### Log and health check
+
+- The log never gets passwords, codes, keys, request contents or full addresses. As a second line of
+  defence, anything that looks like one of the hub's own keys, tokens, setup tokens or recovery codes, written
+  the way the hub shows them, is blanked, and control
+  characters are removed so that nobody can fake a line.
+- The one exception is the setup token, shown in the terminal until the hub has an owner. With
+  `EG_LOG=json` it is left out as well.
+- `/api/health` is open to anyone who can reach the hub. It gives one word: no version, no reason. Its
+  answer is worked out at most once in 5 seconds.
+
 ### Backups
 
 - **Encrypted** with AES-256-GCM under a key made from the passphrase with scrypt (128 MB of memory per
@@ -206,7 +217,8 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   browser is not enough to take everything, or to replace it with a backup made by somebody else. At most 10 passphrases are tried per minute. The command line needs no code
   and logs only restores: whoever can run it can already read `data/`.
 - While a backup is made or checked, a copy of its content is in `data/`, with the same owner-only
-  permissions. If the hub is cut off in the middle, that copy is removed within two days.
+  permissions. If the hub is cut off in the middle, the next start removes that copy (one from the command
+  line after a day).
 - **A restore** is unpacked and checked beside the current data: only file names the app knows, a whole
   database, a matching key, no newer version. The swap happens before the hub opens anything, and an
   interrupted one is finished by the next start. The old data is kept, never overwritten.
