@@ -116,6 +116,15 @@ is exactly the kind of feature that had to change. Instead:
 - Text from an agent (labels, notes, guide steps) is displayed to you; treat it like any text
   written by a third party.
 
+## Plant tracking
+
+- Batches and the grow log are reachable only by the signed-in owner on a trusted device
+  (`/api/projects/<id>/batches` and `/log`). Changes need the same-origin and CSRF checks like
+  every other write. AI connections have no tool that reads or changes them.
+- Every field is checked on the server: known kinds only, numeric ranges, length and count
+  limits (200 batches and 50,000 log entries per project). Text is shown as text, never as markup.
+- Deleting a project deletes its batches and log, in the same step.
+
 ## Hardware nodes
 
 - **Outbound only.** Controllers call the hub; nothing listens on your farm network and no

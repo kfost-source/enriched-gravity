@@ -10,6 +10,7 @@ import { settingsForm } from '../catalog.js';
 const TABS = [
   ['twin', 'cube', 'Twin'],
   ['dashboard', 'gauge', 'Dashboard'],
+  ['plants', 'leaf', 'Plants'],
   ['guide', 'list', 'Build guide'],
   ['hardware', 'chip', 'Hardware'],
   ['claude', 'spark', 'Claude'],
@@ -201,6 +202,15 @@ export async function projectView(main, id, tab) {
         clearInterval(timer);
       },
     };
+  }
+
+  /* ================= Plants (loaded when first opened) ================= */
+  function plantsTab() {
+    let inner = null, gone = false;
+    import('./plants.js').then((m) => (gone ? null : m.plantsTab(body, () => project, values, times)))
+      .then((c) => { inner = c; if (gone) c?.destroy?.(); })
+      .catch((e) => toast(e.message, 'bad'));
+    return { onValues: () => inner?.onValues?.(), destroy() { gone = true; inner?.destroy?.(); } };
   }
 
   /* ================= Build guide ================= */
@@ -402,7 +412,7 @@ export async function projectView(main, id, tab) {
     return {};
   }
 
-  const VIEWS = { twin: twinTab, dashboard: dashboardTab, guide: guideTab, hardware: hardwareTab, claude: claudeTab, settings: settingsTab };
+  const VIEWS = { twin: twinTab, dashboard: dashboardTab, plants: plantsTab, guide: guideTab, hardware: hardwareTab, claude: claudeTab, settings: settingsTab };
   drawHead();
   drawTab();
 

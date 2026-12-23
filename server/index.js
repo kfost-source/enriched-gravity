@@ -11,6 +11,7 @@ import { HttpError } from './security.js';
 import { registerAuth, loadSession, initSetup } from './auth.js';
 import { registerProjects } from './projects.js';
 import { registerTelemetry, startTelemetry } from './telemetry.js';
+import { registerPlants } from './plants.js';
 import { registerMcp } from './mcp.js';
 import { registerOAuth } from './oauth.js';
 import { registerAi } from './ai.js';
@@ -38,6 +39,7 @@ function route(method, pattern, opts, handler) {
 registerAuth(route);
 registerProjects(route);
 registerTelemetry(route);
+registerPlants(route);
 registerMcp(route);
 registerOAuth(route);
 registerAi(route);

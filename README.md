@@ -59,6 +59,7 @@ npm test
 | **New project** | A six-step scale (single control loop → countertop → rack → room → greenhouse → off-grid tiny house) with rough hardware cost, build time and complexity for each; creative sparks; site, hardware, twin and dashboard settings; open/repairable and safety principles. Everything is written live into a **brief for Claude** you can edit. |
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. |
 | **Dashboard** | Gauges, levels, sparklines and controls generated from the project's channels. Commands are range-checked. |
+| **Plants** | Follow each batch from seed to harvest: growth stages with target ranges, a log of water tests, feeding, water changes, harvests and notes, and readings compared with the targets. Metric or US units. |
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude as an MCP connector, with per-connection permissions and one-click revoke. |
@@ -271,12 +272,14 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              auth.js (owner, devices, sessions)    oauth.js (connector sign-in, tokens)
              mcp.js (agent tools)                  schema.js (design validation + agent guide)
              store.js (database)  migrations.js (database upgrades)
+             plants.js (batches, stages, grow log)  plants-catalog.js (starting plans)
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
 public/      index.html, css/, js/ (dom, api, app, catalog, twin3d, twin2d, widgets, qr, views/)
 hardware/    eg_node.py (reference node client), README.md (protocol)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)
 test/        smoke.test.js (end-to-end security and behaviour checks)
              migrations.test.js (updating from 0.1.0 without losing anything)
+             plants.test.js (batches, stages, grow log)
 ```
 
 ## Honest limits
