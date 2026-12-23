@@ -274,6 +274,21 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   uses Simulation or describes them differently. If the data being replaced is too damaged to read, the hub cannot know about
   a stop in it and says so in its log.
 
+### Installed as a service
+
+- `tools/service.js` needs administrator rights, the hub does not. The hub runs as a user of its own on Linux (`DynamicUser`, no capabilities unless its
+  port is below 1024, read-only system, no home folders) and as LOCAL SERVICE on Windows. It cannot change its program or its settings.
+- LOCAL SERVICE is shared with some of Windows' own services. They could read the hub's data. On Linux nobody but root can.
+- The installer runs the files in its folder with administrator rights. So use a folder that only you can write to, and look at where you got it.
+- Going back after an update uses the database from before it. Sign-ins and agent connections in it end, and which browsers are trusted stays as it is now.
+  But a password or authenticator you changed since is the old one again, so change it once more.
+- Going back also keeps an emergency stop on, and leaves schedules and rules off. After an update that did not work, a stop that was pressed while it was
+  tried stays on, too. If the newer database cannot be read, every project with outputs is stopped. A version from before schedules and limits (database
+  version 4 or lower) has no emergency stop, so it cannot keep one. The installer says so.
+- What the service reports back is not trusted: the installer takes only a version, a file name and a reason from it.
+- An update never opens a port or changes who can reach the hub. The settings can hold secrets, so only administrators and the hub can read them.
+- The first setup token is in the log, as with a normal start. It stops working once the owner account exists.
+
 ### History and downloads
 
 - `/api/projects/<id>/summary` and `/export` only read, and only for the signed-in owner from the

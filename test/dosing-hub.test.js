@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { carryDosing, pauseDosing } from '../server/dosing-restore.js';
+import { carryDosing, keepDosed, pauseDosing } from '../server/dosing-restore.js';
 import { newDosing } from '../server/dosing.js';
 import { migrate } from '../server/migrations.js';
 import { confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
@@ -439,4 +439,23 @@ test('which amounts hold after a restore, with two databases', () => {
   assert.equal(used(make({}, [first, line(2, 'dose', { ...dose, ml: 5 })]), make(running, [first])), false, 'that dose was written down');
   assert.equal(used(make({}, [first]), make({ phase: 'x' }, [first])), true, 'the backup cannot be read');
   assert.equal(used(new DatabaseSync(':memory:'), make({}, [first])), true, 'nothing is known here');
+
+  // Another version of the app, with its own database.
+  const swap = (tried, next, undone, { on = 'x' } = {}) => {
+    next.exec("UPDATE dosing SET enabled = 'x', previewed = 'x'");
+    if (tried && on) tried.exec("UPDATE dosing SET enabled = 'x'");
+    keepDosed(() => tried ?? assert.fail('damaged'), next, { undone });
+    const r = next.prepare('SELECT * FROM dosing').get();
+    return [r.enabled, JSON.parse(r.state).used.reduce((sum, e) => sum + e.ml, 0) ];
+  };
+  const given = () => make({ used: [{ output: 'acid', role: 'acid', feeds: 0, ml: 7, age: 0, span: 0 }] }, [first, line(2, 'dose', { ...dose, ml: 7 })]);
+  assert.deepEqual(swap(given(), make({}, [first]), true), ['x', 7], 'an update that is undone: it goes on, and what was dosed counts');
+  assert.deepEqual(swap(given(), make({}, [first]), true, { on: null }), [null, 7], 'the owner switched it off');
+  assert.deepEqual(swap(given(), make({}, [first]), false), [null, 7], 'going back');
+  for (const undone of [true, false]) {
+    const [on, ml] = swap(null, make({}, [first]), undone);
+    assert.ok(on === null && ml > 1000, 'nobody can tell');
+  }
+  const older = new DatabaseSync(':memory:');
+  assert.deepEqual(swap({ prepare: (q) => older.prepare(q), exec() {}, close() {} }, given(), true), ['x', 7], 'the version that was tried could not dose');
 });
