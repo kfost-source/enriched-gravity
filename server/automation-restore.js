@@ -3,7 +3,7 @@
 // An emergency stop, running times and what real hardware is doing are facts of today, so they stay.
 import path from 'node:path';
 import { checkSaved } from './automation-format.js';
-import { endLater, hardwareView, newState, safeOf } from './limits.js';
+import { endLater, hardwareView, newState, oweRest, resumeOwed, safeOf } from './limits.js';
 import { migrate } from './migrations.js';
 
 const hasTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'automation'").get();
@@ -23,6 +23,12 @@ const notStarted = (outs) => {
   return outs;
 };
 
+/** What the owner switched off back then has nothing to do with today. */
+const settled = (outs) => {
+  for (const o of Object.values(outs)) if (o && typeof o === 'object') delete o.owed;
+  return outs;
+};
+
 /** Older data must not begin to switch things. Called for a backup, and for data that comes back with "undo". */
 export function pauseAutomation(db) {
   if (!hasTable(db)) return;
@@ -31,7 +37,7 @@ export function pauseAutomation(db) {
   db.exec('UPDATE automation SET enabled = NULL');
   for (const r of db.prepare('SELECT project, state FROM automation').all()) {
     const state = parse(r.state);
-    if (state) put.run(JSON.stringify({ ...forget(state), outs: notStarted(state.outs || {}) }), r.project);
+    if (state) put.run(JSON.stringify({ ...forget(state), outs: settled(notStarted(state.outs || {})), parked: settled(state.parked || {}) }), r.project);
   }
 }
 
@@ -205,12 +211,13 @@ export function carryAutomation(current, next, file) {
 function carried(today, doc, was, will) {
   const state = forget(today), sim = !!will.sim?.enabled;
   if (sim !== !!was.sim?.enabled) Object.assign(state, { outs: state.parked, parked: notStarted(state.outs), sensors: {}, locks: {} });
+  if (!sim) resumeOwed(state);
   if (sim && !was.sim?.enabled) state.held = { live: hardwareView(doc, was.channels) };
   for (const x of Object.values(state.real)) {
     const c = was.channels.find((y) => y.key === x.key), n = will.channels.find((y) => y.key === x.key);
     if (!sim && n?.kind === 'actuator') {
       delete x.rest;
-      endLater(state, x.key); // to the safe value of the restored design, which its controller is about to get
+      oweRest(state, x.key); // to the safe value of the restored design, which its controller is about to get
       continue;
     }
     // The restored project may not know this output, or look at the simulator. It still has to go back to rest.

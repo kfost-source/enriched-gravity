@@ -63,6 +63,7 @@ export function endManual(state) {
   state.manual = {};
 }
 
+export const JUST_STOPPED = 'it has only just stopped'; // an ordinary pause, not worth an alert
 const secs = (n) => (n === undefined ? Infinity : n * 1000);
 const restMs = (L) => Math.max(L?.restSec ?? 60, L?.minOffSec ?? 0) * 1000;
 
@@ -181,7 +182,7 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
       if (lock) return lock;
       if (L && o.daily >= secs(L.maxDailySec)) return 'its running time for today is used up';
       if (L && o.run >= secs(L.maxOnSec)) return 'it has run for as long as it may and takes a break';
-      if (!running && o.off !== null && o.off < (L?.minOffSec ?? 0) * 1000) return 'it has only just stopped';
+      if (!running && o.off !== null && o.off < (L?.minOffSec ?? 0) * 1000) return JUST_STOPPED;
       return null;
     }
     o.blocked = blocked;
@@ -238,7 +239,7 @@ export function refusal(doc, c, state, value, stop) {
   const L = doc.limits[c.key], o = outOf(state, c.key);
   if (!L) return null;
   // Switched off a moment ago, and the hardware has not even reported it yet.
-  if (L.minOffSec && o.running && o.sent === safeOf(doc, c) && o.sentAge < TRUST_SENT_MS) return 'it has only just stopped';
+  if (L.minOffSec && o.running && o.sent === safeOf(doc, c) && o.sentAge < TRUST_SENT_MS) return JUST_STOPPED;
   return o.blocked || null;
 }
 
@@ -248,3 +249,11 @@ export function takeOver(state, key) {
 }
 /** Put it back to its safe value, unless somebody sets it first. */
 export const endLater = (state, key) => (outOf(state, key).ending = true);
+/** The owner switched it off, also by a stop. Said until it is confirmed, and only the owner can take it back before that. */
+export const oweOff = (state, key) => Object.assign(outOf(state, key), { ending: true, once: true, owed: true });
+/** The same without a press: real hardware that still runs from before. It goes on until the reports say so. */
+export const oweRest = (state, key) => Object.assign(outOf(state, key), { ending: true, owed: true });
+/** Back in Live hardware: what the owner switched off there, and nobody confirmed, is still to be done. */
+export function resumeOwed(state) {
+  for (const [key, o] of Object.entries(state.outs)) if (o.owed) oweOff(state, key);
+}

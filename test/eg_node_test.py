@@ -83,7 +83,7 @@ class Rig:
         self.pump = 0
         self.note()
 
-    def sync(self, _node, values, acks=(), describe=False, limits=0, _retry=True):
+    def sync(self, _node, values, acks=(), describe=False, limits=0, refused=None, _retry=True):
         self.values.append(dict(values))
         self.acks.append(list(acks))
         self.events.append(("sync",))
@@ -274,7 +274,7 @@ class SafeStateIsOn(unittest.TestCase):
         rig = Rig(read=read, limits=self.AIR, cycles=cycles)
         rig.air = []
 
-        def sync(_node, values, acks=(), describe=False, limits=0, _retry=True):
+        def sync(_node, values, acks=(), describe=False, limits=0, refused=None, _retry=True):
             n = len(rig.values) + 1
             rig.values.append(dict(values))
             rig.acks.append(list(acks))
@@ -336,7 +336,7 @@ class SafeStateIsOn(unittest.TestCase):
 
     def script(self, rig, *replies):
         """`replies`: for each sync a function of the time that returns (seconds the reply is on its way, commands as (channel, value, age))."""
-        def sync(_node, values, acks=(), describe=False, limits=0, _retry=True):
+        def sync(_node, values, acks=(), describe=False, limits=0, refused=None, _retry=True):
             n = len(rig.values)
             rig.values.append(dict(values))
             slow, commands = replies[n](rig.clock()) if n < len(replies) else (0, [])
@@ -838,14 +838,18 @@ class FromTheHub(unittest.TestCase):
     def rig(self, hub, replies=None, argv=(), limits=UNLIMITED, **more):
         """`replies` is what the hub adds to its reply: {number of the sync: {...}}."""
         rig = Rig(hub=hub, limits=limits, argv=["--limits-file", self.file, *argv], **more)
-        rig.held, answer = [], rig.sync
+        rig.held, rig.refused, answer = [], [], rig.sync
 
         def sync(*args, limits=0, **kwargs):
             rig.held.append(limits)
             return {**answer(*args, **kwargs), **(replies or {}).get(len(rig.held) - 1, {})}
 
-        # The client passes the revision last, by position.
-        rig.sync = lambda node, values, acks, describe, held: sync(node, values, acks, describe, limits=held)
+        # The client passes these by position.
+        def positional(node, values, acks, describe, held, refused):
+            rig.refused.append(refused)
+            return sync(node, values, acks, describe, limits=held)
+
+        rig.sync = positional
         return rig
 
     def test_a_signed_set_is_used_saved_and_not_asked_for_again(self):
@@ -863,13 +867,6 @@ class FromTheHub(unittest.TestCase):
             "another node": signed(hub_set(revision=9), node="n_other"),
             "older": signed(hub_set(revision=4)),
             "another project": signed(hub_set(revision=9, project="p_2")),
-            "unknown version": signed(hub_set(revision=9, version=2)),
-            "unknown field": signed(hub_set(revision=9, programs=[])),
-            "unknown limit": signed(hub_set({"pump": {"maxOnSecs": 5}}, revision=9)),
-            "limit of a sensor": signed(hub_set({"level": {"maxOnSec": 5}}, revision=9)),
-            "not a number": signed(hub_set({"pump": {"maxOnSec": "5"}}, revision=9)),
-            "no dead band": signed(hub_set({"pump": {"interlocks": [{**LOW, "clear": 15}]}}, revision=9)),
-            "a revision that nothing could follow": signed(hub_set(revision=2 ** 53 - 1)),
             "nonsense": {"set": 5, "signature": None},
         }
         for name, sent in bad.items():
@@ -877,7 +874,52 @@ class FromTheHub(unittest.TestCase):
                 rig = self.rig([[], [], []], {0: {"limits": good}, 1: {"limits": sent}}).run()
                 self.assertEqual(rig.held, [0, 5, 5])
                 self.assertIn("ignored limits from the hub", rig.log)
+                self.assertEqual(rig.refused, [None] * 3)
                 os.remove(self.file)
+
+    def test_what_it_does_not_understand_lets_nothing_run(self):
+        good = signed(hub_set(revision=5))
+        bad = {
+            "unknown version": hub_set(revision=9, version=2, stop=True),
+            "unknown field": hub_set(revision=9, programs=[]),
+            "unknown limit": hub_set({"pump": {"maxOnSecs": 5}}, revision=9),
+            "limit of a sensor": hub_set({"level": {"maxOnSec": 5}}, revision=9),
+            "not a number": hub_set({"pump": {"maxOnSec": "5"}}, revision=9),
+            "no dead band": hub_set({"pump": {"interlocks": [{**LOW, "clear": 15}]}}, revision=9),
+            "a revision that nothing could follow": hub_set(revision=2 ** 53 - 1),
+        }
+        for name, sent in bad.items():
+            with self.subTest(name):
+                on, news = [command("c1")], {"limits": signed(sent)}
+                rig = self.rig([[], on, on, [command("c2", 0)], [], on], {0: {"limits": good}, 1: news, 2: news, 3: news, 4: {"limits": signed(hub_set(revision=10))}}).run()
+                self.assertEqual(rig.held, [0, 5, 5, 5, 5, 10], "it says which ones it keeps")
+                self.assertEqual(rig.refused, [None, None, "not_understood", "not_understood", "not_understood", None])
+                self.assertEqual(rig.applied, [("pump", 0), ("pump", 1)], "only off, until the hub sends some that it understands")
+                self.assertEqual(rig.log.count("are not understood: "), 1, "said once")
+                os.remove(self.file)
+
+    def test_limits_that_are_withdrawn_no_longer_hold_anything_up(self):
+        news = {"limits": signed(hub_set(revision=9, version=2))}
+        day = {"day": {"date": "2026-03-10", "left": 3600}}
+        rig = self.rig([[], [command("c1")], [command("c2")]], {0: {"limits": signed(hub_set(revision=5))}, 1: news, 2: day}).run()
+        self.assertEqual(self.started(rig), [("pump", 1)])
+
+    def test_when_the_hub_does_not_know_what_is_safe_its_own_safe_value_counts(self):
+        off = {**command("c1", 0), "safe": True}
+        vent = {"pump": {"safe": 1, "maxOnSec": None}}
+        for limits, hub_limits in ((vent, {}), ({}, {"pump": {"safe": 1}})):
+            rig = self.rig([[], [off]], {0: {"limits": signed(hub_set(hub_limits))}}, limits=limits).run()
+            self.assertEqual(rig.applied, [("pump", 1)])
+            os.remove(self.file)
+        rig = self.rig([[off]], limits={}).run()
+        self.assertEqual(rig.applied, [("pump", 0)], "off, when nobody ever said")
+
+    def test_in_simulation_only_the_safe_value_is_accepted(self):
+        rig = self.rig([[], [command("c1"), command("c2", 0)]])
+        rig.simulated = (1, 2)
+        rig.run()
+        self.assertEqual(rig.applied, [("pump", 0)])
+        self.assertIn("Simulation mode", rig.log)
 
     def test_saved_limits_that_were_altered_let_nothing_run_until_the_hub_sends_them_again(self):
         self.rig([[]], {0: {"limits": signed(hub_set({"pump": {"maxOnSec": 60}}))}}).run()

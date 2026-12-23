@@ -10,7 +10,10 @@ Tested with simulated hardware only.
 
 - **"Off" for outputs with a range on both sides of 0** is now 0, not the lowest value. For a motor from -100 to 100 the lowest
   value was full speed backwards. If yours needs another value to be safe, set it on the Automation tab under **Limits**.
-- Update `eg_node.py` on your controllers too. Older ones do not keep the hub's limits, and the Automation tab names them.
+- Update `eg_node.py` on your controllers too. Older ones do not keep the hub's limits. Once you have set a limit in the hub, the Automation tab of a project on live
+  hardware names controllers that do not keep it.
+  Follow [the steps](README.md#updating): your own functions have to be moved over and `fail_safe()` checked, because it now runs more often.
+- **If `git pull` stops at `package.json`,** run `git checkout -- package.json` and pull again.
 
 ### New
 
@@ -18,6 +21,12 @@ Tested with simulated hardware only.
 - **Limits for each output:** longest run and break, most per day, and conditions such as no pump while the tank is
   low. `eg_node.py` and the client for small boards also keep them without the hub.
 - **Emergency stop** on every project page, always in sight. Releasing it needs a code from your authenticator app.
+- **An "Off" button** next to every slider. It sends exactly the safe value of that output, which the steps of a slider can miss.
+- **Outputs keep their names:** while AI control is on, or the project uses live hardware, an AI connection cannot change the name, unit, step or number of
+  decimals of an output either.
+- **"Off" holds:** when you switch an output off, or press the emergency stop, controllers are told until they confirm it, also after a restart of
+  the hub, and an AI connection cannot switch it on again before that. Update `eg_node.py` for the rest: it accepts nothing but the safe value in
+  Simulation, and switches nothing on under limits it does not understand.
 - **Long-term history:** hourly and daily summaries that stay after single readings are deleted, and CSV downloads.
 - **Backup and restore** in the app and on the command line, encrypted with a passphrase you choose.
 - **Claude and ChatGPT** can each connect with a sign-in that you approve, and you see which is which. So far

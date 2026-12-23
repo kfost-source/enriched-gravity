@@ -1,0 +1,39 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+.alert { display: flex; gap: 14px; align-items: flex-start; }
+.alert > .icon { flex: none; margin-top: 2px; color: var(--muted); }
+.alert:focus { outline: none; }
+.alert.new { border-color: var(--warn-line); background: var(--warn-wash); }
+.alert.new > .icon { color: var(--amber); }
+.alert .grow { display: flex; flex-direction: column; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.alert-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.snooze summary { list-style: none; cursor: pointer; }
+.snooze summary::-webkit-details-marker { display: none; }
+.snooze[open] > div { margin-top: 8px; }
+/* In the menu on every page. While an alert waits to be seen, it stands out. */
+.alert-flag .count { display: none; }
+.nav a.alert-flag.on, .nav a.alert-flag.on:hover { color: var(--text); background: var(--warn-wash); box-shadow: inset 0 0 0 1px var(--warn-line); font-weight: 650; }
+.nav a.alert-flag.on .icon { color: var(--amber); }
+@media (min-width: 861px) {
+  /* Icons only: the number sits on the icon. */
+  [data-menu='icons'] .alert-flag.on .count { display: grid; place-items: center; position: absolute; top: 4px; right: 4px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--amber); color: var(--bg); font-size: 11px; font-weight: 700; line-height: 1; }
+  /* Tabs on top: at the right end, so that the tabs keep their room. Only an icon while all is well. */
+  [data-menu='tabs'] .nav.alerts { order: 1; flex: none; align-self: center; margin-left: auto; padding-left: 12px; }
+  [data-menu='tabs'] .shell:not(.offline) .nav.alerts ~ .side-foot { order: 2; margin-left: 0; padding-left: 6px; }
+  [data-menu='tabs'] .shell:not(.offline) .nav a.alert-flag { width: auto; height: 32px; padding: 0 10px; border-radius: 9px; }
+  [data-menu='tabs'] .shell:not(.offline) .nav a.alert-flag.on { color: var(--text); background: var(--warn-wash); font-weight: 650; }
+  [data-menu='tabs'] .shell:not(.offline) .nav a.alert-flag::before, [data-menu='tabs'] .shell:not(.offline) .nav a.alert-flag::after { display: none; }
+  [data-menu='tabs'] .alert-flag:not(.on) .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 860px) {
+  .alert { flex-wrap: wrap; }
+  .alert .grow { flex-basis: calc(100% - 50px); }
+  .alert-acts { width: 100%; justify-content: flex-start; }
+  .alert-acts .btn { min-height: 40px; }
+  /* On a phone it is in the bar at the top, which stays in sight while an alert waits. */
+  .nav.alerts { margin-left: auto; }
+  .nav.alerts + .eyebrow ~ .side-foot { margin-left: 0; }
+  .nav a.alert-flag { height: 40px; gap: 8px; padding: 0 10px; font-size: 12.5px; white-space: nowrap; }
+  .alert-flag .icon { width: 17px; height: 17px; }
+  :root:has(.alert-flag.on) { --strip: 57px; }
+  .side:has(.alert-flag.on) { position: sticky; z-index: 39; height: var(--strip); background: var(--panel); }
+}

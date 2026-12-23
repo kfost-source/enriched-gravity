@@ -50,6 +50,30 @@ How to read this:
   both versions on the same one.
 - Not measured: a real phone, and browsers other than Firefox.
 
+## With a lot in it
+
+50 simulated projects, all running, with a year of hourly history each and 30 days of single readings
+for one of them. Measured on the same PC on 23 December 2026 (UTC), each at least five times;
+the rows come from three runs of the tool:
+
+| | Middle (slowest) | Goal |
+|---|---|---|
+| First visit, overview is there | 208 ms (351) | 1000 ms |
+| Opening the app again, overview is there | 147 ms (152) | 1000 ms |
+| Any click: responds | 4 to 29 ms (43) | 100 ms |
+| Any screen or chart: ready | 6 to 181 ms (269) | 1000 ms |
+| Switch: applied by the simulation | 11 ms (15) | 100 ms |
+| Switch, while the hub reads 30 days of history for somebody else | 9 ms (12) | 100 ms |
+| Live readings, scrolling, moving a chart: time per frame | 8 ms (42, once while scrolling) | 34 ms |
+
+Over 5.5 minutes, in which the hub's regular look at its history came by once, no small question to it
+took longer than 41 ms. The tool does not repeat this part.
+Not measured: a small computer such as a Raspberry Pi, a phone, and many people at the same time.
+
+```bash
+npm run measure:scale
+```
+
 ## Limits
 
 GitHub checks start-up and memory for every change, on Linux and Windows. This needs no browser, and

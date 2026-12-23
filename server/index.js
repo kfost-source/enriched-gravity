@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import { promisify } from 'node:util';
 import { cfg } from './config.js';
 import { log } from './log.js';
 import { col, db } from './store.js';
@@ -19,6 +20,7 @@ import { registerPlants } from './plants.js';
 import { registerPhotos } from './photos.js';
 import { registerHistory, startHistory } from './history.js';
 import { registerAutomation, startAutomation } from './automation.js';
+import { registerAlerts, startAlerts } from './alerts.js';
 import { registerMachine } from './machine.js';
 import { registerHealth } from './health.js';
 import { registerBackups, startBackups, stopBackups } from './backup-api.js';
@@ -56,6 +58,7 @@ registerPhotos(route);
 registerAutomation(route);
 registerMachine(route);
 registerHistory(route);
+registerAlerts(route);
 registerHealth(route);
 registerBackups(route);
 registerMcp(route);
@@ -66,7 +69,6 @@ registerOnline(route);
 /* ---------- static files: an exact allow-list built at start-up, so no path can escape ---------- */
 
 const TYPES = {
-  '.bin': 'application/octet-stream',
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -79,9 +81,10 @@ const TYPES = {
   '.txt': 'text/plain; charset=utf-8', // the font's licence
 };
 const statics = new Map();
+const models = new Map(); // 3D models are large: each is read and compressed when somebody first opens its 3D view
 function addStatic(name, buf) {
   // Compressed once here. Only these fixed public files are: replies that hold private data never are.
-  const gz = /\.(html|css|js|svg|json|webmanifest|bin)$/.test(name) ? zlib.gzipSync(buf, { level: name.endsWith('.bin') ? 6 : 9 }) : null;
+  const gz = /\.(html|css|js|svg|json|webmanifest)$/.test(name) ? zlib.gzipSync(buf, { level: 9 }) : null;
   statics.set(name, {
     buf,
     gz: gz && gz.length < buf.length ? gz : null,
@@ -95,6 +98,7 @@ const sum = (buf) => crypto.createHash('sha256').update(buf).digest('base64url')
     if (ent.name.startsWith('.')) continue;
     const full = path.join(dir, ent.name);
     if (ent.isDirectory()) walk(full, `${prefix}${ent.name}/`);
+    else if (ent.isFile() && prefix === '/models/' && ent.name.endsWith('.bin')) models.set(`${prefix}${ent.name}`, { file: full, body: null });
     else if (ent.isFile() && TYPES[path.extname(ent.name)]) addStatic(`${prefix}${ent.name}`, fs.readFileSync(full));
   }
 })(cfg.publicDir, '/');
@@ -110,12 +114,35 @@ const fillIn = (name, from, to) => {
 fillIn('/index.html', '<html lang="en">', `<html lang="en" data-shell="${shell}">`);
 fillIn('/sw.js', 'const SHELL = null;', `const SHELL = ${JSON.stringify({
   version: shell,
-  files: Object.fromEntries([...statics].filter(([name]) => name !== '/sw.js' && !name.startsWith('/models/') && !name.endsWith('.txt')) // a model is large and loaded only with its 3D view
+  files: Object.fromEntries([...statics].filter(([name]) => name !== '/sw.js' && !name.endsWith('.txt'))
     .map(([name, f]) => [name === '/index.html' ? '/' : name, f.etag.slice(1, -1)])),
 })};`);
 const SPA_PATHS = new Set(['/', '/oauth/authorize']);
 
+/** Only the compressed form is kept, and it is always sent that way: every browser understands it. */
+async function serveModel(req, res, m) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return plain(res, 405, 'Method not allowed');
+  m.body ??= fs.promises.readFile(m.file).then((file) => promisify(zlib.gzip)(file)); // once, away from the main thread
+  let body;
+  try {
+    body = await m.body;
+  } catch (e) {
+    m.body = null; // the next request tries again
+    log.error('model_unreadable', 'A 3D model could not be read.', { error: e });
+    return plain(res, 500, 'The 3D model could not be read');
+  }
+  m.etag ??= `"${sum(body)}"`;
+  const headers = { ETag: m.etag, 'Cache-Control': 'no-cache' };
+  if (req.headers['if-none-match'] === m.etag) {
+    res.writeHead(304, headers);
+    return res.end();
+  }
+  res.writeHead(200, { ...headers, 'Content-Type': 'application/octet-stream', 'Content-Length': body.length, 'Content-Encoding': 'gzip' });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
 function serveStatic(req, res, pathname) {
+  if (models.has(pathname)) return serveModel(req, res, models.get(pathname));
   const f = statics.get(SPA_PATHS.has(pathname) ? '/index.html' : pathname);
   if (!f) return plain(res, 404, 'Not found');
   if (req.method !== 'GET' && req.method !== 'HEAD') return plain(res, 405, 'Method not allowed');
@@ -257,6 +284,7 @@ server.listen(cfg.port, cfg.host, () => {
   startTelemetry();
   startAutomation();
   startHistory();
+  startAlerts();
   startBackups();
 });
 

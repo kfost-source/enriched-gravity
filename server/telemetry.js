@@ -189,7 +189,7 @@ function tryWrite(fn) {
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 /** automation.js checks every command here, and once more just before it is delivered. */
-let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, safeOf: (_project, c) => restValue(c), stopped: () => false };
+let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, offConfirmed: () => {}, owed: () => false, unreadable: () => false, safeOf: (_project, c) => restValue(c), stopped: () => false };
 export const setOutputGuard = (g) => (guard = g);
 /** What "off" means for each output: { channel: value }. */
 export const safeValues = (project) => Object.fromEntries(project.channels.filter((c) => c.kind === 'actuator').map((c) => [c.key, guard.safeOf(project, c)]));
@@ -206,14 +206,15 @@ const commands = new Map(); // projectId -> [cmd]
  * clock on the phone does not matter. Any delay in between makes a press look older, never newer.
  * The safe value is accepted however late it is, and nothing pressed before it arrived can undo it.
  * Any other press only counts if the owner has not made a newer one that was accepted already.
+ * too_late: the page may have the time wrong, and asks for it again. overtaken: its time is right, something else came first.
  */
 function pressTime(pressed, lastOff, lastPress) {
   if (pressed === undefined) return hubClock();
   if (!Number.isFinite(pressed)) throw new HttpError(400, 'bad_value', 'The time of the press must be a number.');
   const age = hubClock() - pressed;
-  const refuse = (why) => { throw new HttpError(409, 'too_late', why); };
+  const refuse = (why, code = 'overtaken') => { throw new HttpError(409, code, why); };
   // Nor from before the start: an "off" since then may be forgotten.
-  if (age > COMMAND_TTL || age < -250 || pressed <= STARTED) refuse('This press reached the hub too late, so nothing was changed. Try again.');
+  if (age > COMMAND_TTL || age < -250 || pressed <= STARTED) refuse('This press reached the hub too late, so nothing was changed. Try again.', 'too_late');
   if (pressed <= lastOff) refuse('An "off" reached the hub after this was pressed, so it stays off. Press again to change it.');
   if (pressed < lastPress) refuse('A newer press reached the hub before this one, so this one changed nothing.');
   return Math.min(pressed, hubClock());
@@ -222,6 +223,11 @@ function pressTime(pressed, lastOff, lastPress) {
 const lastOffs = new Map(); // projectId -> { channel: when its safe value was last commanded }
 const lastPresses = new Map(); // projectId -> { channel: when the owner made the newest press that was accepted }
 const timesOf = (map, pid) => map.get(pid) || map.set(pid, Object.create(null)).get(pid);
+/** After an emergency stop, or its end: a press from before it changes nothing any more. */
+export function noPressBefore(project) {
+  const offs = timesOf(lastOffs, project.id);
+  for (const c of project.channels) if (c.kind === 'actuator') offs[c.key] = hubClock();
+}
 const waiting = (x) => x.status === 'pending' || x.status === 'sent';
 
 export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source } = {}) {
@@ -246,7 +252,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   sweepCommands();
   const ofOwner = project.sim?.enabled ? null : commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.forOwner);
   if (byAgent && !isOff) {
-    if (ofOwner) {
+    if (ofOwner || guard.owed(project, c.key)) {
       throw new HttpError(409, 'owner_command_waiting', 'The owner has just set this output, and the controller has not confirmed it yet. Look at the new value before you change it.');
     }
   }
@@ -256,7 +262,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending', off: isOff, forOwner: actor === 'owner', nodes: new Set(), to: new Set(), confirmed: new Set() };
   const note = () => audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
   if (actor !== 'automation' && !isOff) note(); // automation keeps its own log
-  guard.sent(project, c, value, actor);
+  guard.sent(project, c, value, actor, actor === 'owner' || !!ofOwner);
   // An "off" that waits is sent with every sync already. Automation only has to begin one.
   const same = actor === 'automation' && isOff && !project.sim?.enabled && commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.off);
   if (isOff && !same) offs[c.key] = created;
@@ -597,6 +603,7 @@ export function registerTelemetry(route) {
       const confirm = (c) => {
         if (c.off && !targetsOf(c).every((n) => c.confirmed.has(n.id))) return;
         c.status = 'acked';
+        if (c.off) guard.offConfirmed(project, c.channel);
         broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'acked', by: c.by });
       };
       if (Array.isArray(body.acks)) {
@@ -639,7 +646,7 @@ export function registerTelemetry(route) {
         // takes its safe value at any age. It gets the real one: by its own limits, an air pump may be safe when it is on.
         // hubClock() can stand still while the computer sleeps. The controller must not take an old command for a new one.
         const age = Math.max(hubClock() - c.created, t - c.wall);
-        commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: c.off && node.limits === null ? t : t - age });
+        commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: c.off && node.limits === null ? t : t - age, ...(c.off && guard.unreadable(project) && { safe: true }) });
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
     }
@@ -650,7 +657,7 @@ export function registerTelemetry(route) {
     }
 
     const reply = { ok: true, serverTime: t, mode: project.sim?.enabled ? 'simulation' : 'live', accepted, commands: commandsOut };
-    // On request, tell the node which channels its project defines (used by the client's --demo link test).
+    // On request, tell the node which channels its project defines (used by the client's --simulate link test).
     if (body.describe === true) reply.channels = project.channels.map((c) => ({ key: c.key, kind: c.kind, type: c.type, min: c.min, max: c.max, initial: c.initial, warnLow: c.warnLow, warnHigh: c.warnHigh }));
     // A controller that keeps the limits itself says which revision it has. The set has a signature of
     // its own, over the exact text, so that the controller can still check it after a restart.

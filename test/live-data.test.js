@@ -328,6 +328,7 @@ test('a command for the other source is refused, and only "off" works without na
 
 const { hubClock } = await import('../server/telemetry.js');
 const tooLate = (e) => e.status === 409 && e.code === 'too_late';
+const overtaken = (e) => e.status === 409 && e.code === 'overtaken'; // the page has the right time, so it need not ask for it again
 const press = (p, value, ago, more) => call('POST /api/projects/:id/commands', { id: p.id }, { channel: 'valve_open', value, source: sourceName(col.projects.get(p.id)), pressed: hubClock() - ago, ...more });
 /** A project in a hub that has been running for a while. */
 function later(t, sim = false) {
@@ -393,10 +394,10 @@ test('an older press that arrives after a newer one changes nothing', (t) => {
   const p = later(t);
   p.source(false);
   press(p, 10, 1_000);
-  assert.throws(() => press(p, 100, 15_000), (e) => tooLate(e) && /newer press/.test(e.message));
+  assert.throws(() => press(p, 100, 15_000), (e) => overtaken(e) && /newer press/.test(e.message));
   assert.deepEqual(p.sync(), [10]);
   press(p, 0, 20_000); // "off" always counts
-  assert.throws(() => press(p, 100, 500), (e) => tooLate(e) && /"off" reached/.test(e.message));
+  assert.throws(() => press(p, 100, 500), (e) => overtaken(e) && /"off" reached/.test(e.message));
   assert.deepEqual(p.sync(), [0]);
 });
 
@@ -404,7 +405,7 @@ test('of an "off" and an "on" at the very same moment, "off" wins', (t) => {
   const p = later(t);
   t.mock.method(performance, 'now', () => 500_000);
   press(p, 0, 0);
-  assert.throws(() => press(p, 70, 0), tooLate);
+  assert.throws(() => press(p, 70, 0), overtaken);
 });
 
 test('what an agent sends never uses up, replaces or undoes what the owner sends', () => {
@@ -597,9 +598,9 @@ test('a late "off" is always accepted, and an "on" pressed before it cannot undo
   const p = later(t);
   press(p, 70, 5_000);
   press(p, 0, 40_000); // the owner wants it off, however long that took to arrive
-  assert.throws(() => press(p, 70, 1_000), tooLate, 'pressed before the "off" arrived');
+  assert.throws(() => press(p, 70, 1_000), overtaken, 'pressed before the "off" arrived');
   assert.deepEqual(p.sync(), [0]);
-  assert.throws(() => press(p, 70, 1_000), tooLate, 'also once the "off" was delivered');
+  assert.throws(() => press(p, 70, 1_000), overtaken, 'also once the "off" was delivered');
   press(p, 0, 0, { pressed: null }); // no hub time known
   assert.deepEqual(p.sync(), [0]);
   p.skip(10);
@@ -612,7 +613,7 @@ test('setting the clock of the hub changes nothing about which press came first'
   p.command(0);
   for (const jump of [-1_000, -3_600_000, 3_600_000]) {
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() + jump });
-    assert.throws(() => press(p, 70, 100), tooLate);
+    assert.throws(() => press(p, 70, 5_000), overtaken);
     p.skip(200);
     press(p, 70, 100);
     assert.deepEqual(p.sync(), [70]);
