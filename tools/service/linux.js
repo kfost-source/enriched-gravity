@@ -79,7 +79,7 @@ export function problemWith(dir) {
 /** What a person can type to correct the rights of a folder of ours. */
 export function correction(dir) {
   const at = fs.lstatSync(dir).isDirectory() && othersMayChange(dir);
-  return at === dir ? [`chown root:root ${dir}`, `chmod go-w ${dir}`] : [];
+  return at === dir && fs.statSync(dir).uid === 0 ? [`chmod go-w ${dir}`] : []; // one of somebody else is probably not ours
 }
 
 export function definition({ node, supervisor, port }) {
@@ -166,8 +166,9 @@ export async function stop(act, { hasStopped, wait, stay }) {
   if (stay || !(await wait(hasStopped, 30_000))) act.run('systemctl', ['stop', NAME], { mayFail: true });
 }
 
-export function removeData(act) {
+/** @param settings whether the folder with the settings is ours */
+export function removeData(act, { settings = true } = {}) {
   act.remove(layout.data);
   act.remove(PRIVATE);
-  for (const file of [layout.settings, `${layout.settings}.new`]) act.remove(file);
+  if (settings) for (const file of [layout.settings, `${layout.settings}.new`]) act.remove(file);
 }

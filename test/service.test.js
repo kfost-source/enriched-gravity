@@ -228,6 +228,7 @@ async function computer(t) {
     problemWith: (dir) => (dir === broken.rights ? 'others may write to it' : null),
     correction: (dir) => [`correct ${path.basename(dir)}`],
     problemAbove: () => broken.above || null,
+    isAdmin: () => broken.isAdmin !== false,
     isRegistered: () => broken.entry || (registered && 'ours'),
     close: (act, dir) => act.dry || broken.close?.(dir),
     prepare: (act) => act.mkdir(layout.data, 0o700),
@@ -254,7 +255,8 @@ async function computer(t) {
       assert.ok(await wait(() => hasStopped() || !proc, 20_000), 'it answers, or has just ended by itself');
       if (stay) await proc?.over; // otherwise it stays idle, as on Linux, until it is started again
     },
-    removeData: (act) => {
+    removeData: (act, { settings }) => {
+      if (!settings) return;
       for (const target of [layout.data, layout.settings]) act.remove(target);
     },
   };
@@ -471,8 +473,8 @@ test('who may change a folder, on this system and as Windows writes it down', { 
   assert.equal(windows.problemIn(`O:BAD:AI${usual}\r\n`), null);
   assert.equal(windows.problemIn('O:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;LS)'), null);
   assert.match(windows.problemIn(`O:S-1-5-21-1-2-3-1001D:AI${usual}`), /belong/);
-  assert.deepEqual(windows.correctionOf('C:\\x y', `O:S-1-5-21-1-2-3-1001D:AI${usual}(A;OICI;FA;;;S-1-5-21-1-2-3-1001)(A;;FA;;;BU)(A;;FA;;;BU)`), ['icacls "C:\\x y" /setowner *S-1-5-32-544', 'icacls "C:\\x y" /remove:g *S-1-5-21-1-2-3-1001', 'icacls "C:\\x y" /remove:g *S-1-5-32-545']);
-  for (const text of ['', 'O:BAD:P', `O:BAD:AI${usual}(A;;FA;;;QQ)`, `O:BAD:AI${usual}`]) assert.deepEqual(windows.correctionOf('C:\\x', text), []);
+  assert.deepEqual(windows.correctionOf('C:\\x y', `O:BAD:AI${usual}(A;OICI;FA;;;S-1-5-21-1-2-3-1001)(A;;FA;;;BU)(A;;FA;;;BU)`), ['icacls "C:\\x y" /remove:g *S-1-5-21-1-2-3-1001', 'icacls "C:\\x y" /remove:g *S-1-5-32-545']);
+  for (const text of [`O:S-1-5-21-1-2-3-1001D:AI${usual}(A;;FA;;;BU)`, `O:BAD:AI${usual}(A;OICIID;FA;;;BU)`, '', 'O:BAD:P', `O:BAD:AI${usual}(A;;FA;;;QQ)`, `O:BAD:AI${usual}`]) assert.deepEqual(windows.correctionOf('C:\\x', text), []);
   for (const entry of ['(A;OICI;FA;;;S-1-5-21-1-2-3-1001)', '(A;OICI;0x1301bf;;;AU)', '(A;CI;DCLCRP;;;BU)', '(A;;WD;;;WD)', '(A;OICIIO;GW;;;BU)', '(A;;FA;;;CO)', '(A;;ZZ;;;BU)', '(XA;;FR;;;BU)']) assert.match(windows.problemIn(`O:BAD:AI${usual}${entry}`), /may change it/, entry);
   for (const text of ['', 'O:BA', 'O:BAD:NO_ACCESS_CONTROL', 'O:BAD:P']) assert.ok(windows.problemIn(text), text);
 });
@@ -633,6 +635,55 @@ test('a lock that cannot be written says why, and an old one does not count', as
     return writeFileSync(file, ...rest);
   });
   await assert.rejects(c.using(one).start(), /no space left/);
+});
+
+test('a settings folder that is exchanged while the question is open is not followed', async (t) => {
+  const c = await computer(t), one = c.release('1.0.0', { schema: 1 });
+  fs.mkdirSync(c.at('valuable/data'), { recursive: true });
+  fs.writeFileSync(c.at('valuable/data/mine.txt'), 'mine');
+  for (const wasOurs of [false, true]) {
+    await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
+    await c.using(one).remove({});
+    if (!wasOurs) {
+      fs.rmSync(c.at('own'), { recursive: true });
+      fs.mkdirSync(c.at('own'));
+    }
+    await c.using(one).remove({ deleteData: true, confirm: async () => {
+      fs.rmSync(c.at('own'), { recursive: true });
+      fs.symlinkSync(c.at('valuable'), c.at('own'), 'junction');
+    } });
+    assert.equal(fs.readFileSync(c.at('valuable/data/mine.txt'), 'utf8'), 'mine');
+    assert.match(c.said.at(-1), /still there.*own/);
+    fs.unlinkSync(c.at('own'));
+  }
+});
+
+test('a second first installation at the same moment leaves the lock of the first one alone', async (t) => {
+  const c = await computer(t), one = c.release('1.0.0', { schema: 1 });
+  const install = () => c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
+  const first = install();
+  await eventually(() => fs.existsSync(c.at('app/installer.lock')));
+  await assert.rejects(install(), /already running|another installer/);
+  assert.ok(fs.existsSync(c.at('app/installer.lock')));
+  await first;
+  // With nothing in it but the lock of a program that runs.
+  await c.using(one).remove({ deleteData: true });
+  fs.mkdirSync(c.layout.app);
+  fs.writeFileSync(c.at('app/installer.lock'), `${process.pid} other`);
+  await assert.rejects(install(), /already running/);
+  assert.equal(fs.readFileSync(c.at('app/installer.lock'), 'utf8'), `${process.pid} other`);
+});
+
+test('a dry run by somebody who may not look into the settings folder', async (t) => {
+  const c = await computer(t), one = c.release('1.0.0', { schema: 1 });
+  await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
+  c.broken.isAdmin = false;
+  const { readdirSync } = fs;
+  t.mock.method(fs, 'readdirSync', (dir, ...rest) => {
+    if (dir === c.at('own')) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    return readdirSync(dir, ...rest);
+  });
+  for (const deleteData of [false, true]) await c.using(one, { dry: true }).remove({ deleteData });
 });
 
 test('a removal always ends the service, also after an installation that was cut off', async (t) => {

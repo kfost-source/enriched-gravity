@@ -222,11 +222,11 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
   /** Stops if anybody but the administrator could change what is in this folder. */
   function checkRights(dir) {
     const problem = sys.problemWith(dir);
-    if (problem) fail(`${dir} cannot be used: ${problem}. Whoever can change it could change what the hub does. Look at it, and move it away or correct the rights.${howTo(dir)}`);
+    if (problem) fail(`${dir} cannot be used: ${problem}. Whoever can change it could change what the hub does. Look at it, and move it away${howTo(dir)}`);
   }
   const howTo = (dir) => {
     const commands = sys.correction?.(dir) || [];
-    return commands.length ? ` These commands correct them:\n  ${commands.join('\n  ')}` : '';
+    return commands.length ? `, or correct the rights with:\n  ${commands.join('\n  ')}` : '.';
   };
   /** The folder with the settings, on Windows also with the data: did this installation make it? */
   function hasOurId(dir, state) {
@@ -242,6 +242,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
   }
   /** Was the installer cut off before it could put its id there, or after it was deleted? */
   function isUnfinished(dir) {
+    if (act.dry && sys.isAdmin?.() === false) return false; // it cannot be looked at
     if (!fs.lstatSync(dir).isDirectory()) return false;
     const names = contentsOf(dir);
     return !names.length || (names.every((n) => n === `${MARKER}.new`) && !sys.problemWith(dir));
@@ -275,7 +276,10 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
   function makeOwn(dir) {
     if (!act.dry && isThere(dir)) {
       if (!fs.lstatSync(dir).isDirectory()) fail(`${dir} is a link or a file, not a folder. Look at it, and move it away.`);
-      if (!sys.problemWith(dir)) for (const name of [...BEGUN, `${MARKER}.new`]) act.remove(path.join(dir, name)); // from an installer that was cut off
+      const left = [...BEGUN, `${MARKER}.new`]; // from an installer that was cut off
+      if (contentsOf(dir).some((n) => !left.includes(n))) fail(`${dir} was there before, and there is something in it. Look at it, and move it away. If another installer is running, wait for it.`);
+      if (lockIn(path.join(dir, 'installer.lock')).running) busy();
+      if (!sys.problemWith(dir)) for (const name of left) act.remove(path.join(dir, name));
       try {
         fs.rmdirSync(dir);
       } catch (e) {
@@ -441,19 +445,24 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     return found;
   }
 
-  /** Only one at a time. Throws if there is another one, otherwise returns how to end it. */
-  function lock() {
-    const file = at('installer.lock'), old = `${file}.old`, mine = `${process.pid} ${crypto.randomUUID()}`;
-    const busy = () => fail('The installer is already running.');
-    let running = false, stale = null;
+  const busy = () => fail('The installer is already running.');
+  /** What is in this lock, and does the program that made it still run? */
+  function lockIn(file) {
+    let text = null, running = false;
     try {
-      stale = fs.readFileSync(file, 'utf8');
+      text = fs.readFileSync(file, 'utf8');
       const age = Date.now() - fs.statSync(file).mtimeMs;
-      process.kill(Number(stale.split(' ')[0]), 0); // throws if there is no such program
+      process.kill(Number(text.split(' ')[0]), 0); // throws if there is no such program
       running = age < Math.min(os.uptime() * 1000, 60 * 60_000); // the number may belong to another one by now
     } catch {
       /* there is no lock, or whoever made it was cut off */
     }
+    return { text, running };
+  }
+  /** Only one at a time. Throws if there is another one, otherwise returns how to end it. */
+  function lock() {
+    const file = at('installer.lock'), old = `${file}.old`, mine = `${process.pid} ${crypto.randomUUID()}`;
+    const { text: stale, running } = lockIn(file);
     if (running) busy();
     try {
       if (stale !== null) {
@@ -611,7 +620,8 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     async remove({ deleteData, confirm }) {
       const state = readState({ mustExist: !deleteData });
       if (!state) fail(`This installer has not installed anything here, so it deletes nothing. These are its folders. If there is something in them, look at it yourself: ${sys.folders.join(', ')}`);
-      const registered = sys.isRegistered(), unfinished = isThere(base) && isUnfinished(base), keepsBase = isThere(base) && !unfinished && !isOurs(base, state);
+      const registered = sys.isRegistered(), baseIs = () => (!isThere(base) ? 'gone' : isOurs(base, state) ? 'ours' : isUnfinished(base) ? 'unfinished' : 'foreign');
+      const keepsBase = baseIs() === 'foreign';
       if (deleteData && !act.dry) await confirm?.([...sys.folders.filter((dir) => isThere(dir) && (dir === layout.app || !keepsBase)), ...(registered === 'ours' ? [sys.entry] : [])]);
       if (registered === 'foreign') say(`There is ${sys.entry} that this installer did not make. It stays as it is.`);
       else if (!state.removed || registered) {
@@ -620,10 +630,16 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
         sys.unregister(act);
       }
       if (deleteData) {
-        if (!keepsBase) {
-          sys.removeData(act);
+        // Looked at again, because somebody may have taken a long time to answer.
+        const now = keepsBase ? 'foreign' : baseIs();
+        if (now !== 'foreign') sys.removeData(act, { settings: now !== 'unfinished' });
+        if (now === 'ours') {
           act.remove(path.join(base, `${MARKER}.new`));
           act.remove(path.join(base, MARKER)); // last: until then, this can be repeated
+          act.removeEmpty(base);
+        } else if (now === 'unfinished') {
+          // Nothing below it is touched but that one file, and only a folder that is empty goes.
+          if (!sys.problemWith(base)) act.remove(path.join(base, `${MARKER}.new`));
           act.removeEmpty(base);
         }
         for (const name of OWN_FILES) act.remove(at(name));

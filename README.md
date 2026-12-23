@@ -294,7 +294,7 @@ If you have used the hub before, stop it and add `--data data` to take a copy of
 
 - **It downloads nothing and opens nothing.** It installs the files next to it, and only this computer can reach the hub until you change the settings.
 - **It leaves what belongs to others alone.** If one of these folders, or a service with this name, was there before, or if others than the
-  administrator could change a folder with the program or the settings, it stops and names it. "remove" goes on without that folder and says so.
+  administrator could change a folder with the program or the settings, it stops and names it. "remove" leaves a settings folder that is not its own as it is, and says so.
   It never deletes a folder that it did not make.
 - **On Windows, edit the settings with an editor that you started with "Run as administrator".** If you open the folder in the Explorer and let it give you
   access, your own account may change the settings from then on. The installer then stops and shows the command that takes this back.

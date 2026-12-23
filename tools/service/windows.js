@@ -58,16 +58,19 @@ function problemsIn(sddl) {
     const [type, flags, rights, , , who] = entry.split(';');
     if (type === 'D' || TRUSTED.has(who) || (who === 'CO' && flags.includes('IO'))) continue; // CO: whoever makes something in it
     const mask = /^0x/.test(rights) ? Number(rights) : (rights.match(/../g) || []).reduce((sum, r) => sum | (RIGHTS[r] ?? CHANGES), 0);
-    if (type !== 'A' || !Number.isFinite(mask) || (mask & CHANGES) !== 0) found.push({ text: `others than administrators may change it (${who})`, who });
+    if (type !== 'A' || !Number.isFinite(mask) || (mask & CHANGES) !== 0) found.push({ text: `others than administrators may change it (${who})`, who, inherited: (flags.match(/../g) || []).includes('ID') });
   }
   return found;
 }
 const NUMBERS = { BU: 'S-1-5-32-545', WD: 'S-1-1-0', AU: 'S-1-5-11', IU: 'S-1-5-4', LS: 'S-1-5-19', PU: 'S-1-5-32-547', CO: 'S-1-3-0' };
-/** The commands that take these rights away, or none if it is not that simple. */
+/**
+ * The commands that take these rights away, or none if it is not that simple. Also none if the folder belongs to somebody
+ * else: ours belong to the administrators from the beginning, so it is probably not ours at all.
+ */
 export function correctionOf(dir, sddl) {
   const found = problemsIn(sddl), numbers = [...new Set(found.filter((p) => p.who).map((p) => NUMBERS[p.who] ?? p.who))];
-  if (found.some((p) => p.who === undefined) || !numbers.every((n) => /^S-1-[\d-]+$/.test(n))) return [];
-  return [...(found.some((p) => p.who === null) ? [`icacls "${dir}" /setowner ${ADMINS}`] : []), ...numbers.map((n) => `icacls "${dir}" /remove:g *${n}`)];
+  if (found.some((p) => !p.who || p.inherited) || !numbers.every((n) => /^S-1-[\d-]+$/.test(n))) return [];
+  return numbers.map((n) => `icacls "${dir}" /remove:g *${n}`);
 }
 /** Why nothing can be installed safely there, or null. Users may make folders in "ProgramData", so ours are closed there. */
 export const problemAbove = () => {
@@ -188,6 +191,8 @@ export async function stop(act, { hasStopped, wait }) {
   act.run(system('schtasks.exe'), ['/End', '/TN', NAME], { mayFail: true });
 }
 
-export function removeData(act) {
+/** @param settings whether the folder with the settings is ours. Here, the data is in it. */
+export function removeData(act, { settings = true } = {}) {
+  if (!settings) return;
   for (const target of [layout.data, layout.log, layout.settings, `${layout.settings}.new`]) act.remove(target);
 }
