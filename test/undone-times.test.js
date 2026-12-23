@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { keepStops } from '../server/automation-restore.js';
-import { newState } from '../server/limits.js';
+import { newState, step } from '../server/limits.js';
 import { migrate } from '../server/migrations.js';
 import { Hub, removeDir, tempDir } from './support/hub.js';
 
@@ -52,7 +52,7 @@ test('the running time of a trial still counts when the update is undone', async
 const CHANNELS = [{ key: 'pump', label: 'Pump', kind: 'actuator', type: 'boolean', min: 0, max: 1 }];
 const out = (more) => ({ sent: null, sentAge: 0, running: false, on: 0, run: 0, off: null, date: '2026-05-04', daily: 0, by: null, ending: false, ...more });
 /** What is left of `was` after a trial that ended with `now`. Both are { sim, closed, outs, parked, channels }. */
-function undo(t, was, now) {
+function undo(t, was, now, { odd = false } = {}) {
   const dir = tempDir();
   t.after(() => removeDir(dir));
   const [back, tried] = [was, now].map(({ sim = true, channels = CHANNELS, ...state }, i) => {
@@ -71,7 +71,7 @@ function undo(t, was, now) {
   const first = once();
   assert.deepEqual(once(), first, 'doing it again changes nothing');
   back.close();
-  assert.equal(first[0], null);
+  if (!odd) assert.equal(first[0], null);
   return JSON.parse(first[1].state);
 }
 
@@ -82,7 +82,7 @@ test('the larger running times hold, for each output and day', (t) => {
   assert.deepEqual(pick(pump({ run: 5, daily: 9000, off: 3000 }, { run: 700, daily: 8000, off: 10 })), { run: 700, daily: 9000, date: day, off: 10 }, 'a break that was cut short is not a full one');
   assert.deepEqual(pick(pump({ run: 900, daily: 9000, off: 5 }, { run: 0, daily: 9000, off: 90_000 })), { run: 900, daily: 9000, date: day, off: 5 });
   assert.deepEqual(pick(pump({ daily: 9000, off: null }, { daily: 40, run: 40, date: next, off: 7 })), { run: 40, daily: 40, date: next, off: 7 }, 'a new day began meanwhile');
-  assert.deepEqual(pick(pump({ daily: 9000, date: next, off: 5 }, { daily: 99_000, run: 1, date: day, off: null })), { run: 1, daily: 9000, date: next, off: 5 }, 'nor does an earlier day count');
+  assert.deepEqual(pick(pump({ daily: 9000, date: next, off: 5 }, { daily: 99_000, run: 1, date: day, off: null })), { run: 1, daily: 9000, date: next, off: 0 }, 'nor does an earlier day count');
   assert.deepEqual(pick(pump({ run: 5, daily: 5, off: 1 }, { run: 'x', daily: null, date: 7, off: -1 })), { run: 5, daily: 5, date: day, off: 1 }, 'what is not a time changes nothing');
   // Only the tried version has run it.
   const added = undo(t, { closed: true, outs: {} }, { closed: true, outs: { pump: out({ run: 70, daily: 80, off: 2, by: 'manual', sent: 1 }), other: out({ run: 1 }) } });
@@ -90,6 +90,13 @@ test('the larger running times hold, for each output and day', (t) => {
   // In Simulation the times of real hardware are parked. Neither may mix with the other.
   const moved = undo(t, { closed: true, sim: true, outs: { pump: out({ run: 1 }) }, parked: { pump: out({ run: 2 }) } }, { closed: true, sim: false, outs: { pump: out({ run: 30 }) }, parked: { pump: out({ run: 40 }) } });
   assert.deepEqual([moved.outs.pump.run, moved.parked.pump.run], [40, 30]);
+  const crashed = undo(t, { closed: true, sim: true, outs: {} }, { sim: false, outs: { pump: out({ run: 60_000, daily: 70_000, running: true, off: 0, sent: 1 }) } }).parked.pump;
+  assert.deepEqual([crashed.run, crashed.daily, crashed.running, crashed.sent], [70_000, 80_000, false, null]);
+  // Whatever stands there, the update can be undone.
+  for (const odd of [5, null, 'x', [], {}, { run: null, date: 5 }]) for (const swap of [false, true]) {
+    const a = { closed: true, outs: { pump: odd } }, b = { closed: true, outs: { pump: out({ run: 5, daily: 6 }) } };
+    undo(t, swap ? b : a, swap ? a : b, { odd: true });
+  }
 });
 
 test('a trial that did not stop cleanly is not taken for one that did', (t) => {
@@ -97,6 +104,11 @@ test('a trial that did not stop cleanly is not taken for one that did', (t) => {
   const running = undo(t, was, { outs: { pump: out({ run: 60, daily: 60, running: true, off: 0 }) } });
   assert.deepEqual([running.closed, running.outs.pump.running, running.outs.pump.run], [undefined, true, 60], 'the hub then adds what can be missing');
   assert.equal(undo(t, was, { outs: {} }).closed, undefined);
+  // Without a report, a limit goes on counting instead of taking the silence for a break.
+  const pump = undo(t, was, { outs: { pump: out({ run: 600_000, daily: 600_000, running: true, off: 0, sent: 1, sentAge: 600_000 }) } });
+  const doc = { version: 1, timeZone: 'UTC', sensors: {}, limits: { pump: { maxOnSec: 900 } }, programs: [] };
+  for (let i = 0; i < 65; i++) step(doc, CHANNELS, pump, { elapsed: 1000, at: { date: '2026-05-04', weekday: 1, sec: 50_000 + i }, readings: {} });
+  assert.equal(pump.outs.pump.run, 665_000);
   assert.equal(undo(t, was, { closed: true, outs: {} }).closed, true);
   assert.equal(undo(t, { outs: {} }, { closed: true, outs: {} }).closed, undefined);
 });

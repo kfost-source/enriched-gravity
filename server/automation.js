@@ -6,14 +6,13 @@ import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { broadcast, latest, noPressBefore, queueCommand, setOutputGuard, simulate } from './telemetry.js';
-import { endLater, endManual, hardwareView, newState, noteSent, oweOff, oweRest, refusal, resumeOwed, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
+import { SAVE_MS, endLater, endManual, hardwareView, newState, noteSent, oweOff, oweRest, refusal, resumeOwed, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
 import { uptime } from './clock.js';
 import { EMPTY, Refused, channelPrint, checkSaved, designConflict, loosened, otherSafe, validateAutomation } from './automation-format.js';
 
 const now = S.now;
 const MANUAL_MS = 30 * 60_000;
 const RESEND_MS = 10_000;
-const SAVE_MS = 10_000; // running times are saved this often, and whenever an output starts or stops
 const LOG_ROWS = 500;
 const MAX_AHEAD = 365 * 86_400_000; // a controller that reports a later revision is broken, and must not push it out of reach
 
@@ -54,7 +53,7 @@ function of(project) {
     }
     a = {
       project: project.id, enabled: null, offReason: null, stop: false, previewed: null, setPrint: '', revision: 0, broken: false, ...saved,
-      clock: wallClock(saved.doc.timeZone), last: uptime(), outputs: {}, faults: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, savedAt: 0, rows: 0, unsaved: false, offs: [],
+      clock: wallClock(saved.doc.timeZone), last: uptime(), outputs: {}, faults: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, savedAt: 0, rows: 0, unsaved: false, offs: [], failed: null,
     };
     loaded.set(project.id, a);
     // Saved before anything runs: cut off again within seconds, the next start must not take this for an ordinary stop.
@@ -327,29 +326,32 @@ function write(list) {
   const all = list.filter(({ a, due, notes }) => notes.length || a.offs.length || ((due || a.unsaved) && !a.broken));
   if (!all.length) return;
   const before = new Map(all.map(({ a }) => [a, { unsaved: a.unsaved, savedAt: a.savedAt }]));
-  const put = ({ project, a, due, t, notes }) => {
+  const put = ({ project, a, due, t, notes }, stateOnly) => {
     if (a.unsaved && !a.broken) save(a);
     else if (due && !a.broken) {
       if (q.saveState.run(JSON.stringify(a.state), project.id).changes === 0) save(a);
       a.savedAt = t;
     }
+    if (stateOnly) return;
     for (const reason of a.offs) audit('hub', 'automation_off', `${project.name}: ${reason}`);
     for (const n of notes) q.log.run(project.id, now(), ...n);
     if (notes.length && a.rows++ % 50 === 0) q.trim.run({ project: project.id, keep: LOG_ROWS });
   };
-  const attempt = (some) => {
+  const attempt = (some, stateOnly = false) => {
     try {
-      transaction(() => some.forEach(put));
+      transaction(() => some.forEach((x) => put(x, stateOnly)));
     } catch (e) {
       for (const { a } of some) Object.assign(a, before.get(a)); // nothing of it is saved
       if (some.length > 1) return some.forEach((x) => attempt([x]));
-      const [{ a }] = some;
+      const [{ a, notes }] = some;
+      if (!a.failed) warn('could not save', e); // once, until it works again
+      a.failed = e;
+      if (!stateOnly && (notes.length || a.offs.length)) return attempt(some, true); // a stop matters more than its line in the log
       if (!a.broken) a.unsaved = true; // tried again next time
-      if (!before.get(a).unsaved) warn('could not save', e);
       return;
     }
     for (const { project, a } of some) {
-      a.offs = [];
+      if (!stateOnly) Object.assign(a, { offs: [], failed: null });
       if (before.get(a).unsaved && !a.unsaved) broadcast(project.id, 'automation', { stop: a.stop });
     }
   };
@@ -371,6 +373,8 @@ export function saveRunningTimes() {
     list.push({ project, a, due: true, t: uptime(), notes: [] });
   }
   write(list);
+  const lost = list.find(({ a }) => a.unsaved);
+  if (lost) throw lost.a.failed;
 }
 
 function switchOff(project, a, reason, actor, ip = '') {
@@ -649,6 +653,12 @@ function runAll() {
 }
 
 export function startAutomation() {
+  try {
+    transaction(() => col.projects.all().forEach(of)); // one wait for the disk, for what of() saves
+  } catch (e) {
+    for (const a of loaded.values()) dirty(a);
+    warn('could not save the running times', e);
+  }
   runAll(); // before the first command can arrive, so that limits hold from the start
   setInterval(runAll, 1000).unref();
 }

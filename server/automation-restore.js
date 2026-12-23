@@ -3,7 +3,7 @@
 // An emergency stop, running times and what real hardware is doing are facts of today, so they stay.
 import path from 'node:path';
 import { checkSaved } from './automation-format.js';
-import { endLater, hardwareView, newState, outOf, oweOff, oweRest, resumeOwed, safeOf } from './limits.js';
+import { SAVE_MS, endLater, hardwareView, newState, outOf, oweOff, oweRest, resumeOwed, safeOf } from './limits.js';
 import { migrate } from './migrations.js';
 
 const hasTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'automation'").get();
@@ -124,7 +124,8 @@ export function keepStops(current, next) {
       const stop = was.stop || now?.stop || (unknown && hasOutputs) ? 1 : 0;
       // Going back switches schedules off by itself, so there that says nothing about what the owner wants.
       const off = stop || (!unknown && !tried.isOlder && !now?.enabled);
-      const state = unknown ? was.state : keepOffs({ ...was, state: keepTimes(was, now, parse(data), parse(tried.projects.get(id))) }, now, parse(data), parse(tried.projects.get(id)));
+      const project = parse(data), then = unknown ? null : parse(tried.projects.get(id));
+      const times = keepTimes(was, unknown ? null : now, project, then), state = unknown ? times : keepOffs({ ...was, state: times }, now, project, then);
       if (stop === was.stop && state === was.state && !(off && was.enabled)) return;
       const reason = !off || !was.enabled ? was.off_reason : unknown ? 'Nobody can tell what was stopped while another version was tried.' : 'It was off, or stopped, when the other version was given up.';
       const { set_print: _, ...values } = { ...was, state, stop, enabled: off ? null : was.enabled, off_reason: reason, revision: Math.max(was.revision, now?.revision ?? 0) };
@@ -157,14 +158,25 @@ function keepTimes(was, now, project, tried) {
     if (!isMap(outs) || !isMap(seen)) continue;
     for (const [key, x] of Object.entries(seen)) {
       if (!isMap(x) || !project.channels.some((c) => c?.key === key && c.kind === 'actuator')) continue;
-      const o = outOf({ outs }, key);
-      if (isTime(x.run)) o.run = Math.max(o.run, x.run);
+      const o = outOf({ outs }, key), runs = x.running === true;
+      if (!isMap(o)) continue;
+      // What the hub adds at its start is only for the outputs in use, so it is added here for the parked ones.
+      const missing = runs && outs === state.parked && then.closed !== true ? SAVE_MS : 0;
+      const larger = (a, b) => Math.max(isTime(a) ? a : 0, b + missing);
+      if (isTime(x.run)) o.run = larger(o.run, x.run);
       if (isTime(x.daily) && /^\d{4}-\d\d-\d\d$/.test(x.date)) {
-        if (x.date > o.date) Object.assign(o, { date: x.date, daily: x.daily });
-        else if (x.date === o.date) o.daily = Math.max(o.daily, x.daily);
+        const before = typeof o.date === 'string' ? o.date : '';
+        if (x.date > before) Object.assign(o, { date: x.date, daily: x.daily + missing });
+        else if (x.date === before) o.daily = larger(o.daily, x.daily);
       }
-      if (isTime(x.off)) o.off = Math.min(o.off ?? Infinity, x.off); // the break since then, or the hub would take the run for over and done
-      if (x.running === true) o.running = true;
+      // The break since then, or the hub would take the run for over and done.
+      if (isTime(x.off)) o.off = Math.min(isTime(o.off) ? o.off : Infinity, x.off);
+      else if (x.run > 0) o.off = 0;
+      if (!runs) continue;
+      o.off = 0;
+      if (outs === state.parked) continue;
+      o.running = true;
+      if (typeof x.sent === 'number' && isTime(x.sentAge)) Object.assign(o, { sent: x.sent, sentAge: x.sentAge }); // it runs on until a report says otherwise
     }
   }
   const after = JSON.stringify(state);

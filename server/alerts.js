@@ -192,7 +192,7 @@ function watchProject(p, w, t, dt, save, auto) {
       changed = true;
     }
     if (row?.dirty && save) {
-      dispensable(() => q.update.run(row.value, row.bound, row.id));
+      q.update.run(row.value, row.bound, row.id);
       row.dirty = false;
     }
     if (!lasted || (!row && x.hold === 0 && !x.atOnce && t < quietUntil)) continue;
@@ -224,19 +224,22 @@ export function watch(stateOf = automationState) {
   for (const p of col.projects.all()) {
     ids.add(p.id);
     try {
-      const source = `${simulated(p)} ${p.sourceLog?.length || 0}`;
-      let w = watched.get(p.id);
-      if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map() }));
-      if (jumped) w.score.clear();
-      // The other data source has its own problems: nothing carries over.
-      for (const row of open.values()) if (row.project === p.id && row.simulated !== simulated(p)) close(row, t, 'source');
-      let auto = null;
-      try {
-        auto = stateOf(p);
-      } catch (e) {
-        log.error('alerts_failed', 'The state of automation could not be read for alerts.', { error: e }); // the rest is still watched
-      }
-      watchProject(p, w, t, dt, save, auto);
+      // After a power cut, what is still wrong is noticed again.
+      dispensable(() => {
+        const source = `${simulated(p)} ${p.sourceLog?.length || 0}`;
+        let w = watched.get(p.id);
+        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map() }));
+        if (jumped) w.score.clear();
+        // The other data source has its own problems: nothing carries over.
+        for (const row of open.values()) if (row.project === p.id && row.simulated !== simulated(p)) close(row, t, 'source');
+        let auto = null;
+        try {
+          auto = stateOf(p);
+        } catch (e) {
+          log.error('alerts_failed', 'The state of automation could not be read for alerts.', { error: e }); // the rest is still watched
+        }
+        watchProject(p, w, t, dt, save, auto);
+      });
     } catch (e) {
       log.error('alerts_failed', 'Alerts could not be worked out for a project.', { error: e });
     }

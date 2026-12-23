@@ -61,16 +61,19 @@ export function transaction(fn) {
   }
 }
 
+let relaxed = false;
 /**
  * Save something that a power cut may take back, such as a reading: it reaches the disk with the next change that
  * must hold. For what is written often and confirmed to nobody. fn must be synchronous.
  */
 export function dispensable(fn) {
-  if (undo) return fn(); // the setting cannot change inside a transaction, and the rest of it must hold
+  if (undo || relaxed) return fn(); // the setting cannot change inside a transaction, and the rest of it must hold
   db.exec('PRAGMA synchronous = NORMAL');
+  relaxed = true;
   try {
     return fn();
   } finally {
+    relaxed = false;
     db.exec('PRAGMA synchronous = FULL');
   }
 }

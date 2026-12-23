@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { Browser, Hub, MINUTE, NodeClient, PASSWORD, tempDir, removeDir } from './support/hub.js';
 
 async function setUp(t) {
@@ -30,7 +31,7 @@ async function setUp(t) {
   return { hub, owner, id, base: `/api/projects/${id}`, read, during, holds };
 }
 const PROGRAM = { id: 'fill', name: 'Fill', on: true, output: 'refill', value: 1, type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00' };
-const isDispensable = ({ sql, values }) => /^INSERT INTO samples /.test(sql) || (/^INSERT INTO audit /.test(sql) && /^mcp:/.test(values[2])) || /^UPDATE alerts SET value/.test(sql) || /INTO hourly /.test(sql) || (/^INSERT INTO docs /.test(sql) && values[0] === 'nodes');
+const isDispensable = ({ sql, values }) => /^INSERT INTO samples /.test(sql) || (/^INSERT INTO audit /.test(sql) && /^mcp:/.test(values[2])) || /INTO alerts |^UPDATE alerts SET (value|detail|cleared)/.test(sql) || /INTO hourly /.test(sql) || (/^INSERT INTO docs /.test(sql) && values[0] === 'nodes');
 
 test('what is confirmed about outputs waits for the disk', async (t) => {
   const { hub, owner, id, base, read, holds } = await setUp(t);
@@ -118,4 +119,21 @@ test('with several projects, every output is switched off before the first wait 
   const waits = list.map((c) => c.waits);
   assert.ok(list.findLastIndex(isOff) < waits.indexOf(true), 'all off first');
   assert.equal(waits.filter(Boolean).length, 1, 'and one wait for all of them');
+});
+
+test('a stop is saved although its line in the log cannot be, and a failure is on record once', async (t) => {
+  const { hub, owner, base } = await setUp(t);
+  const sql = (text) => {
+    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+    db.exec(text);
+    db.close();
+  };
+  const stop = async () => (await owner.call('POST', `${base}/stop`)).data;
+  sql("CREATE TRIGGER no_log BEFORE INSERT ON automation_log BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+  assert.deepEqual([(await stop()).unsaved, hub.log.match(/could not save/g)?.length], [false, 1]);
+  sql("DROP TRIGGER no_log; CREATE TRIGGER no_state BEFORE UPDATE ON automation BEGIN SELECT RAISE(ABORT, 'disk is full'); END; CREATE TRIGGER no_state_2 BEFORE INSERT ON automation BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+  await hub.live(30);
+  assert.ok(hub.log.match(/could not save/g).length <= 2, 'not once a second');
+  assert.equal(await hub.stopCleanly(), 1);
+  assert.match(hub.log, /could not be closed properly/);
 });
