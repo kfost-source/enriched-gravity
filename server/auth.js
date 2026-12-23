@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cfg } from './config.js';
+import { log } from './log.js';
 import { col, audit, auditTail, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
@@ -42,6 +43,8 @@ export function initSetup() {
   }
   setupToken = saved.length === 20 && [...saved].every((c) => SETUP_ALPHABET.includes(c)) ? saved : newSetupToken();
   fs.writeFileSync(tokenFile, showSetupToken(setupToken) + '\n', { mode: 0o600 });
+  // The token is a secret until somebody uses it. Collected logs are kept, so there it is left out.
+  if (log.json) return log.info('setup', `Open ${cfg.origin} and create the owner account. The setup token is in ${tokenFile}`);
   console.log(
     `\n  ┌─ First-run setup ──────────────────────────────────────────────\n` +
       `  │ Open ${cfg.origin} and create the owner account.\n` +
@@ -157,7 +160,7 @@ export function loadSession(ctx, passive = false) {
       col.devices.put(device.id, device);
     } catch (e) {
       // On a full disk the owner must still be able to press the emergency stop.
-      console.error(`[enriched-gravity] could not save when a sign-in was last used: ${e.message}`);
+      log.warn('save_failed', `Could not save when a sign-in was last used: ${e.message}`);
     }
   }
   ctx.session = s;

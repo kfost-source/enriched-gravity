@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Runs schedules, rules and limits, and the emergency stop. docs/automation.md is the specification,
 // limits.js decides, and every command goes through telemetry.js like one from the owner.
+import { log } from './log.js';
 import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
@@ -50,7 +51,7 @@ function of(project) {
       saved = read(project);
     } catch (e) {
       // Without its limits nothing may run. The damaged row stays as it is until the owner decides.
-      console.error(`[enriched-gravity] the automation settings of project ${project.id} cannot be read, so it is stopped: ${e.message}`);
+      log.error('automation_unreadable', `The automation settings of project ${project.id} cannot be read, so it is stopped.`, { error: e });
       saved = { doc: structuredClone(EMPTY), state: newState(), stop: true, broken: true };
     }
     a = {
@@ -169,7 +170,7 @@ function whyNot(project, a) {
   return null;
 }
 
-const warn = (what, e) => console.error(`[enriched-gravity] automation: ${what}: ${e.message}`);
+const warn = (what, e) => log.warn('automation_problem', `automation: ${what}: ${e.message}`);
 const isActive = (a) => a.stop || a.enabled || Object.keys(a.doc.limits).length > 0 || Object.values(a.state.outs).some((o) => o.ending || o.by) || Object.keys(a.state.real).length > 0;
 
 /** Bring counters, timers and decisions up to this moment. */
@@ -468,7 +469,7 @@ function runAll() {
     try {
       tick(p);
     } catch (e) {
-      console.error('[enriched-gravity] automation error:', e.message);
+      log.error('automation_failed', 'automation error.', { error: e });
     }
   }
   if (loaded.size > all.length) for (const id of loaded.keys()) if (!col.projects.get(id)) loaded.delete(id);

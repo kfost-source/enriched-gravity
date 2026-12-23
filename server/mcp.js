@@ -2,6 +2,7 @@
 // Model Context Protocol endpoint (Streamable HTTP, stateless, JSON responses).
 // This is what turns the instance into a connector for Claude and a plugin for
 // ChatGPT. Both get the same tools, permissions and limits.
+import { log } from './log.js';
 import { cfg } from './config.js';
 import { col, audit } from './store.js';
 import * as S from './security.js';
@@ -169,7 +170,7 @@ function dispatch(msg, token, ip) {
         return text(result);
       } catch (e) {
         if (e instanceof HttpError) return text(`${e.code}: ${e.message}`, true);
-        console.error('[enriched-gravity] MCP tool error:', e);
+        log.error('agent_tool_failed', 'MCP tool error.', { tool: tool.name, error: e });
         return text('internal_error', true);
       }
     }
