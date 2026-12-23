@@ -82,6 +82,13 @@ test('changing the password shuts out whoever is signing in with the old one, an
   assert.equal((await late).status, 401);
 });
 
+test('of two password changes at the same moment, only one counts', async (t) => {
+  const { owner } = await Hub.claimed(t);
+  const change = (next) => owner.call('POST', '/api/auth/password', { current: PASSWORD, next });
+  const answers = await Promise.all([change('another long passphrase 77'), change('yet another passphrase 88')]);
+  assert.equal(answers.filter((r) => r.status === 200).length, 1);
+});
+
 test('a revoked browser has no allowance of its own', async (t) => {
   const { hub, owner } = await Hub.claimed(t, { EG_TRUST_PROXY: '1' });
   const old = new Browser(hub);

@@ -193,7 +193,8 @@ function str(v, max = 300) {
 export async function confirmPassword(ctx, given) {
   if (typeof given !== 'string' || !given || given.length > 256) throw new HttpError(400, 'bad_password', 'Enter your current password.');
   if (!S.rateLimit(`password:${ctx.session.id}`, 10, 15 * 60_000)) throw new HttpError(429, 'rate_limited', 'Too many attempts. Wait 15 minutes.');
-  if (!(await S.verifyPassword(given, owner().pwHash))) {
+  const checked = owner().pwHash;
+  if (!(await S.verifyPassword(given, checked)) || owner().pwHash !== checked) { // it may have been changed meanwhile
     audit('owner', 'password_check_failed', '', ctx.ip);
     throw new HttpError(400, 'bad_password', 'Current password is not correct.');
   }
@@ -392,7 +393,9 @@ export function registerAuth(route) {
     await confirmPassword(ctx, ctx.body.current);
     const problem = S.passwordProblem(ctx.body.next, o.username);
     if (problem) throw new HttpError(400, 'weak_password', problem);
+    const checked = owner().pwHash;
     const pwHash = await S.hashPassword(ctx.body.next);
+    if (owner().pwHash !== checked) throw new HttpError(409, 'password_changed', 'The password was just changed. Try again.');
     if (!col.sessions.get(ctx.session.hash)) throw new HttpError(401, 'unauthenticated'); // it may have been ended meanwhile
     transaction(() => {
       col.meta.update('owner', { pwHash });
