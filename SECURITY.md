@@ -261,8 +261,8 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   runs, or if the limits would no longer fit. Any other redesign of a channel in use switches automation off.
 - **The emergency stop** needs no code to press, survives a restart, and starts nothing when released. If it cannot be
   saved, for example on a full disk, it holds all the same, the page says so, and the hub keeps trying to save it.
-- **Commands to switch off** go out with every sync until the controller confirms them, for at most 5 minutes. After that, limits and the
-  emergency stop begin again for as long as the hardware does not report the value. Every controller that ran the output has to confirm. If none is known to have it, all of the project's controllers are told. On a full disk, readings
+- **Commands to switch off** go out with every sync until the controller confirms them, for at most 5 minutes. After that, the hub begins
+  again for an output that it knows to be running, for as long as the hardware does not report the value. Every controller that ran the output has to confirm. If none is known to have it, all of the project's controllers are told. On a full disk, readings
   and commands go on without being written down.
 - **Settings that cannot be read** stop the project: only safe values are accepted, and controllers keep the last limits they have. The damaged
   settings are not overwritten until the owner starts over, with an authenticator code.
@@ -289,8 +289,8 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   A browser can also send when a button was pressed, in hub time. The 30 seconds then count from
   the press, and one that arrives later is refused, so a slow network cannot act on it late.
   Switching an output off is accepted however late it is, and nothing pressed earlier can undo it.
-  It is sent again until the controller confirms it, and no agent can replace it before that.
-  Only a restart of the hub in between loses it, so check the reading of the output after one.
+  It is sent again until the controller confirms it, and for the first 5 minutes no agent can replace it before that.
+  After a restart of the hub in between, check the reading of the output: on a full disk, for example, it can get lost.
 - **Each command says whether it is meant for the simulation or for live hardware.** If the owner has
   switched since, or a command for live hardware does not say so, it is refused. A page or an AI
   that still believes it is playing with the simulation cannot move anything real. Switching off

@@ -19,7 +19,7 @@ const { col, db, audit, auditTail } = store;
 const S = await import('../server/security.js');
 const { cfg } = await import('../server/config.js');
 const { registerProjects } = await import('../server/projects.js');
-const { registerTelemetry, sourceName } = await import('../server/telemetry.js');
+const { registerTelemetry, sourceName, queueCommand } = await import('../server/telemetry.js');
 const { registerAuth, loadSession } = await import('../server/auth.js');
 const { registerMcp } = await import('../server/mcp.js');
 const { registerOAuth } = await import('../server/oauth.js');
@@ -585,4 +585,13 @@ test('live views tell the hub time that a press is measured in', (t) => {
   assert.equal(clocks.length, 2);
   for (const c of clocks) assert.ok(Math.abs(c - hubClock()) < 5_000);
   res.emit('close');
+});
+
+test('an "off" that automation only repeats does not refuse an "on" pressed before that', (t) => {
+  const p = later(t);
+  press(p, 0, 0);
+  p.skip(13_000);
+  queueCommand(col.projects.get(p.id), 'valve_open', 0, 'automation');
+  press(p, 60, 4_000);
+  assert.deepEqual(p.sync(), [60]);
 });

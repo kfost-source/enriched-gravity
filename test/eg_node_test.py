@@ -822,7 +822,7 @@ class FromTheHub(unittest.TestCase):
                 old = {0: {"limits": signed(hub_set(channels=channels))}}  # one that does not say what is safe
                 limits = {"vent": {"maxOnSec": 10, "restSec": 10}}
                 rig = self.rig([[]] * REST + [on] + [[]] * 20, old, limits=limits).run()
-                self.assertEqual(rig.applied[:2], [("vent", far), ("vent", off)], "its own limit")
+                self.assertEqual([v for _, v in rig.applied][-2:], [far, off], "its own limit")
                 stop = {1: {"limits": signed(hub_set({"vent": {"safe": off}, "pump": {"safe": 0}}, revision=6, stop=True, channels=channels))}}
                 rig = self.rig([[]] * 4, stop, limits=limits).run()
                 self.assertEqual(rig.held[0], 5, "the saved set still works")

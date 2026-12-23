@@ -775,3 +775,33 @@ test('without a safe value, "off" and the emergency stop mean the value closest 
     if (min !== off) assert.equal((await command('valve_open', min)).data.error, 'output_blocked', `the lowest value is not off, ${what}`);
   }
 });
+
+test('a waiting "off" does not become an "on" through a design made in Simulation', async (t) => {
+  const { owner, base, command, controller, redesign } = await setUp(t, { sim: false });
+  const { node } = await controller({}, 'keeps the limits');
+  await command('valve_open', 0);
+  await command('refill', 0);
+  await owner.call('PATCH', base, { sim: true });
+  assert.equal((await redesign({ valve_open: { min: 60, initial: 60 } })).status, 200);
+  await owner.call('PATCH', base, { sim: false });
+  assert.deepEqual(told((await node.sync({ values: {}, limits: 0 })).data.commands), [['refill', 0]]);
+});
+
+test('an "off" is never too old for a controller, however long it waited', async (t) => {
+  const { hub, command, controller } = await setUp(t, { sim: false });
+  const { node } = await controller({ refill: 0 });
+  await command('refill', 0);
+  await hub.advance(2 * MINUTE);
+  const { commands, serverTime } = (await node.sync({ values: {} })).data;
+  assert.deepEqual(told(commands), [['refill', 0]]);
+  assert.ok(serverTime - commands[0].issued < 5000);
+});
+
+test('a restart of the hub right after "off" does not forget it', async (t) => {
+  const { hub, command, controller } = await setUp(t, { sim: false });
+  const { node } = await controller({ refill: 1 });
+  await command('refill', 0);
+  await hub.restart();
+  await wait(1200);
+  assert.deepEqual(told((await node.sync({ values: { refill: 1 } })).data.commands), [['refill', 0]]);
+});

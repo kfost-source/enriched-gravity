@@ -183,11 +183,11 @@ function readingsOf(project) {
 function unprotected(project, a) {
   if (a.broken) return [];
   limitSet(project);
-  return col.nodes.all().filter((n) => n.projectId === project.id && !(n.limits >= a.revision)).map((n) => n.name);
+  return col.nodes.all().filter((n) => n.projectId === project.id && n.limits !== a.revision).map((n) => n.name);
 }
 
 /**
- * How a project stands now, for alerts and health checks. Changes nothing.
+ * How a project stands now, for alerts and health checks. It switches nothing.
  * limited: outputs a limit holds back or has just stopped. unprotected: controllers that do not confirm the limits, by name.
  */
 export function automationState(project) {
@@ -378,6 +378,11 @@ const guard = {
       if (!project.sim?.enabled && value === safeOf(a.doc, c)) {
         Object.assign(a.state.outs[c.key], { ending: true, once: true });
         a.asked[c.key] = performance.now();
+        try {
+          if (!a.broken) save(a); // a restart right after the press must not forget it
+        } catch {
+          a.unsaved = true;
+        }
       }
     }
     if (count) look(project, a);
@@ -460,6 +465,11 @@ const guard = {
     for (const x of realOf(a)) {
       const { key, rest } = x;
       if (x.node !== node || !rest) continue;
+      if (!project.sim?.enabled && project.channels.some((c) => c.key === key && c.kind === 'actuator')) {
+        delete x.rest; // it is back in the design, perhaps with another range
+        endLater(a.state, key);
+        continue;
+      }
       if (acks.includes(x.on)) x.unsure = false; // it did switch on, just before the project left Live
       const v = values[key];
       if (acks.includes(id(key)) || (isReading(v) && same(rest, Number(v), rest.value))) stopped(a, nameOf(key, node));

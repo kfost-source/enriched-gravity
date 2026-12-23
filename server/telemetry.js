@@ -206,10 +206,10 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending', off: isOff, forOwner: actor === 'owner', nodes: new Set(), to: new Set(), confirmed: new Set() };
   const note = () => audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
   if (actor !== 'automation' && !isOff) note(); // automation keeps its own log
-  if (isOff) offs[c.key] = created;
   guard.sent(project, c, value, actor);
   // An "off" that waits is sent with every sync already. Automation only has to begin one.
   const same = actor === 'automation' && isOff && !project.sim?.enabled && commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.off);
+  if (isOff && !same) offs[c.key] = created;
   if (same) return { id: same.id, status: same.status, source: sourceName(project) };
   if (ofOwner && isOff && actor !== 'owner') {
     if (ofOwner.off) return { id: ofOwner.id, status: ofOwner.status, source: sourceName(project) }; // that "off" is on its way already
@@ -253,7 +253,12 @@ export function switchSource(project) {
   const pid = project.id;
   resetSim(pid);
   live.delete(pid);
-  for (const c of commands.get(pid) || []) if (waiting(c) && !c.off) expire(pid, c);
+  // Nor may an "off" whose value is not the safe one any more: a design made in Simulation could have turned it into an "on".
+  const safe = (c) => {
+    const def = project.channels.find((x) => x.key === c.channel);
+    return !!def && guard.isSafe(project, def, c.value);
+  };
+  for (const c of commands.get(pid) || []) if (waiting(c) && !(c.off && (project.sim?.enabled || safe(c)))) expire(pid, c);
   commands.set(pid, (commands.get(pid) || []).filter(waiting));
   guard.switched(project);
   if (project.sim?.enabled) trySimStep(project, 0.1); // show simulated values at once
@@ -540,7 +545,7 @@ export function registerTelemetry(route) {
         // that holds now, because it refuses what is outside the range in its set.
         const closest = c.off && value === restValue(def) && node.limits === null;
         const sent = closest ? clamp(0, Math.min(c.value, value), Math.max(c.value, value)) : value;
-        commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: t - (hubClock() - c.created) });
+        commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: c.off ? t : t - (hubClock() - c.created) }); // "off" never grows old
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
     }
