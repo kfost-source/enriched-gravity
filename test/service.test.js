@@ -602,6 +602,8 @@ test('somebody who puts a folder or files in the place of ours while it installs
 test('a folder that is there already is never used or closed, only replaced if it is empty', async (t) => {
   const c = await computer(t), one = c.release('1.0.0', { schema: 1 });
   const install = () => c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
+  // Windows gives a folder made again the birth time of the one before, and Linux may give it the same number.
+  const which = () => { const s = fs.statSync(c.at('own'), { bigint: true }); return `${s.ino} ${s.birthtimeNs}`; };
   let made;
   const closed = [];
   const between = (fn) => (c.broken.close = (dir) => (closed.push(dir), dir === c.layout.app && fn()));
@@ -613,10 +615,10 @@ test('a folder that is there already is never used or closed, only replaced if i
   fs.rmSync(c.layout.app, { recursive: true });
   between(() => {
     fs.mkdirSync(c.at('own'));
-    made = fs.statSync(c.at('own'), { bigint: true }).birthtimeNs;
+    made = which();
   });
   await install();
-  assert.notEqual(fs.statSync(c.at('own'), { bigint: true }).birthtimeNs, made, 'a new folder');
+  assert.notEqual(which(), made, 'a new folder');
   assert.deepEqual(closed.slice(1), [c.layout.app, c.at('own')]);
 });
 
@@ -1067,6 +1069,10 @@ test('if the tried database cannot be read, every project with outputs is stoppe
   const { s, rows } = await failedUpdate(t, `db.exec("DELETE FROM automation WHERE project = 'p'");`);
   assert.deepEqual([rows.p.stop, rows.q.stop, rows.q.enabled], [1, 0, 'on']);
   assert.match(s.report().notice, /is on now/);
+  // The hub counts settings that it cannot read as stopped, and does not save a press then.
+  const other = await failedUpdate(t, `db.exec("UPDATE automation SET doc = '{}' WHERE project = 'q'");`);
+  assert.deepEqual([other.rows.p.stop, other.rows.p.enabled, other.rows.q.stop, other.rows.q.enabled], [0, 'on', 1, null]);
+  assert.match(other.s.report().notice, /is on now/);
 });
 
 test('a damaged page in the database from before does not keep the hub from starting', async (t) => {
@@ -1125,7 +1131,7 @@ test('a database from before that is damaged at its beginning does not keep the 
 });
 
 /** Version two runs, and `during` happens to its data. Then the owner goes back. */
-async function goBack(t, during, { old = true } = {}) {
+async function goBack(t, during, { old = true, more = () => {} } = {}) {
   const s = await setUp(t);
   const sql = (fn) => {
     const d = new DatabaseSync(s.at('data', DB));
@@ -1145,6 +1151,7 @@ async function goBack(t, during, { old = true } = {}) {
   sql((d) => {
     d.prepare("INSERT INTO docs VALUES ('projects', 'p', ?)").run(JSON.stringify({ id: 'p', sim: { enabled: true }, channels: [{ key: 'pump', kind: 'actuator', type: 'boolean', min: 0, max: 1, label: 'Pump', unit: '' }] }));
     if (old) fill(d);
+    more(d);
   });
   s.add('two', { schema: 2 });
   s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'two' } });
@@ -1156,7 +1163,8 @@ async function goBack(t, during, { old = true } = {}) {
   s.state({ current: 'two', change: { id: 'c3', from: 'two', to: 'one', restore: 'c2' } });
   const log = await s.runUntil(/version one works/);
   await s.runUntil(() => s.report().done?.id === 'c3');
-  return { log, done: s.report().done, row: old ? sql((d) => d.prepare('SELECT stop, enabled FROM automation').get()) : null };
+  const stops = old && Object.fromEntries(sql((d) => d.prepare('SELECT project, stop FROM automation').all()).map((x) => [x.project, x.stop]));
+  return { log, done: s.report().done, stops, row: old ? sql((d) => d.prepare('SELECT stop, enabled FROM automation').get()) : null };
 }
 
 test('going back works with damaged automation settings, and then everything with outputs is stopped', async (t) => {
@@ -1184,6 +1192,43 @@ test('going back works with damaged automation settings, and then everything wit
   }
   r = await goBack(t, () => {});
   assert.deepEqual([r.row.stop, r.row.enabled, r.done.reason], [0, null, undefined]);
+  // Both at once: the settings of one project are gone, and those of another cannot be read. A third is as it should be.
+  const others = (d) => {
+    for (const id of ['q', 'r']) {
+      d.prepare("INSERT INTO docs SELECT col, ?, replace(data, '\"id\":\"p\"', ?) FROM docs WHERE col = 'projects' AND id = 'p'").run(id, `"id":"${id}"`);
+      d.prepare("INSERT INTO automation SELECT ?, doc, state, enabled, off_reason, stop, previewed, set_print, revision FROM automation WHERE project = 'p'").run(id);
+    }
+  };
+  for (const damage of ["doc = '{}'", "state = 'x'"]) {
+    r = await goBack(t, (d) => d.exec(`DELETE FROM automation WHERE project = 'p'; UPDATE automation SET ${damage} WHERE project = 'q'`), { more: others });
+    assert.deepEqual(r.stops, { p: 1, q: 1, r: 0 }, damage);
+    assert.match(r.done.reason.join(), /is on now/);
+  }
+  // A stop that can be read counts, whatever else is wrong, also where the design from before has no outputs.
+  const sensorsOnly = (d) => {
+    others(d);
+    d.exec("UPDATE docs SET data = json_set(data, '$.channels', json('[]')) WHERE id = 'q'");
+  };
+  r = await goBack(t, (d) => d.exec("DELETE FROM automation WHERE project = 'p'; UPDATE automation SET doc = '{}', stop = 1 WHERE project = 'q'"), { more: sensorsOnly });
+  assert.deepEqual(r.stops, { p: 1, q: 1, r: 0 });
+  // One design is damaged. The others are not stopped for that, and going back works.
+  const large = (d) => {
+    others(d);
+    d.prepare("UPDATE docs SET data = json_set(data, '$.notes', ?) WHERE id = 'q'").run('note '.repeat(12_000));
+  };
+  r = await goBack(t, (d, s) => {
+    d.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    d.close();
+    d.close = () => {};
+    const file = fs.readFileSync(s.at('data', DB)), size = file.readUInt16BE(16), page = Math.floor((file.lastIndexOf('note note note') - 1) / size);
+    file.fill(0xff, page * size, page * size + 4); // where the text goes on
+    file.fill(0xff, (page - 1) * size, (page - 1) * size + 4);
+    fs.writeFileSync(s.at('data', DB), file);
+    const db = new DatabaseSync(s.at('data', DB));
+    assert.throws(() => db.prepare("SELECT data FROM docs WHERE id = 'q'").get(), /malformed/);
+    db.close();
+  }, { more: large });
+  assert.deepEqual([r.done.result, r.stops], ['ok', { p: 0, q: 1, r: 0 }]);
 });
 
 test('what the owner is told is true after a failed way back, and nothing from before is forgotten', async (t) => {

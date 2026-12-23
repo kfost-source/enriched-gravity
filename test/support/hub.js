@@ -80,7 +80,7 @@ export class Hub {
   async boot() {
     const clock = pathToFileURL(path.join(import.meta.dirname, 'clock.js')).href;
     this.log = '';
-    this.proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', clock, path.join(ROOT, 'server/index.js')], {
+    this.proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', clock, ...(this.env.TEST_COMMITS ? ['--import', new URL('commits.js', import.meta.url).href] : []), path.join(ROOT, 'server/index.js')], {
       env: cleanEnv({ EG_PORT: String(this.port), EG_DATA_DIR: this.dataDir, EG_SCRYPT_N: '16384', TEST_CLOCK_OFFSET: String(this.offset), ...this.env }),
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
@@ -96,12 +96,19 @@ export class Hub {
     }
   }
 
-  async stop() {
+  async stop(signal) {
     if (this.proc?.exitCode === null && this.proc.signalCode === null) {
       const gone = once(this.proc, 'exit');
-      this.proc.kill();
+      this.proc.kill(signal);
       await gone;
     }
+  }
+
+  /** End the hub at once, as a power cut does, and start it again. Its stopwatch starts at zero. */
+  async cutOff() {
+    await this.stop('SIGKILL');
+    this.offset = 0;
+    await this.boot();
   }
 
   /** Ask the hub to stop, as a service manager does. Resolves to its exit code. */
@@ -125,6 +132,22 @@ export class Hub {
     this.offset += ms;
     const done = once(this.proc, 'message');
     this.proc.send({ advance: ms });
+    await done;
+  }
+
+  /** The hub's computer sleeps, on a system whose stopwatch stands still meanwhile. */
+  async sleep(ms) {
+    this.offset += ms;
+    const done = once(this.proc, 'message');
+    this.proc.send({ sleep: ms });
+    await done;
+  }
+
+  /** Somebody changes the date and time of the hub's computer. */
+  async setClock(ms) {
+    this.offset += ms;
+    const done = once(this.proc, 'message');
+    this.proc.send({ setClock: ms });
     await done;
   }
 

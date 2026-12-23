@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Application shell and router.
-import { h, clear, icon, toast, errorState, busy } from './dom.js';
-import { api, session, forgetAll, setUnattended } from './api.js';
+import { h, clear, icon, toast, errorState, busy, skipTo } from './dom.js';
+import { api, session, forgetAll, setUnattended, hubLost } from './api.js';
 import { updateApp, savedCopy, eraseCopy, keepCopy } from './offline.js';
 import { homeView } from './views/home.js';
 import { alertsView, needsAttention, words } from './views/alerts.js';
-import { projectView } from './views/project.js';
+import { projectView, tabName } from './views/project.js';
 import { brand, menuButton } from './popup.js';
 
 // Screens that are not needed for the first view are loaded when opened, or once the app is idle.
@@ -25,6 +25,14 @@ let current = null; // { key, destroy?, setTab?, onProjects? }
 let visit = 0; // counts navigations, so a slow screen cannot appear over a newer one
 let run = 0; // counts (re)starts, for the same reason
 let projects = [];
+
+// Open projects and the Alerts page say this themselves, with the time of what they show.
+const linkBar = h('div.notice.warn.hub-lost.hidden', { role: 'status', style: { 'margin-bottom': '14px' } });
+function drawLink() {
+  const say = hubLost() && !/^#\/(p\/|alerts)/.test(location.hash);
+  if (say === linkBar.classList.contains('hidden')) clear(linkBar).append(...(say ? [icon('offline'), h('div', h('b', 'Connection to the hub lost. '), 'This page may be out of date. Reconnecting automatically.')] : []));
+  linkBar.classList.toggle('hidden', !say);
+}
 
 async function refreshProjects(background = false) {
   const mine = run;
@@ -72,15 +80,31 @@ const NAV = [
 ];
 let navEl, projectNavEl, mainEl, shownTab = null;
 
+const APP = document.title;
+const spoken = h('p.sr-only', { role: 'status' });
+let spokenFor = null; // the address whose page was named last
+/** The window is named after the page, and a screen reader is told when another page has opened. */
+function nameWindow() {
+  const [, a, b, c] = (location.hash || '#/').replace(/\?.*$/, '').split('/');
+  const project = a === 'p' && projects.find((p) => p.id === b);
+  const page = project ? `${tabName(c)}, ${project.name}` : a === 'p' ? 'Project' : a === 'online' ? 'Going online' : a === 'alerts' ? 'Alerts' : (NAV.find(([href]) => href === `#/${a ?? ''}`) ?? NAV[0])[2];
+  const title = `${page} · ${APP}`;
+  if (document.title !== title) spoken.textContent = ''; // never an old name
+  document.title = title;
+  if (a === 'p' && !project) return; // its name is on the way
+  if (spokenFor !== null && spokenFor !== location.hash) spoken.textContent = page; // not for the first one, nor for a new name
+  spokenFor = location.hash;
+}
+
 function drawProjectNav() {
   if (!projectNavEl) return;
   const here = location.hash.split('?')[0] || '#/';
   const mark = (a, on) => { a.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); };
-  const sig = JSON.stringify(projects.map((p) => [p.id, p.name, p.sim, !!p.nodesOnline]));
+  const sig = JSON.stringify(projects.map((p) => [p.id, p.name, p.sim, !!p.nodesOnline]).concat(hubLost()));
   if (projectNavEl.dataset.sig !== sig) {
     projectNavEl.dataset.sig = sig;
-    clear(projectNavEl).append(...projects.map((p) => h('a', { href: `#/p/${p.id}`, 'data-tip': `Open ${p.name}. ${p.sim ? 'It runs in simulation.' : p.nodesOnline ? 'Its hardware is online.' : 'Its hardware is offline.'}` },
-      icon('cube', 18), h('span.dot', { style: { color: p.sim ? 'var(--muted)' : p.nodesOnline ? 'var(--good)' : 'var(--faint)' } }), h('span.name', p.name))));
+    clear(projectNavEl).append(...projects.map((p) => h('a', { href: `#/p/${p.id}`, 'data-tip': `Open ${p.name}. ${p.sim ? 'It runs in simulation.' : hubLost() ? 'The hub cannot be reached, so the state of its hardware is not known.' : p.nodesOnline ? 'Its hardware is online.' : 'Its hardware is offline.'}` },
+      icon('cube', 18), h('span.dot', { style: { color: p.sim ? 'var(--muted)' : p.nodesOnline && !hubLost() ? 'var(--good)' : 'var(--faint)' } }), h('span.name', p.name))));
   }
   document.documentElement.style.setProperty('--tabs', NAV.length + projects.length); // for tabs of equal width
   for (const a of projectNavEl.children) mark(a, here === a.hash || here.startsWith(`${a.hash}/`));
@@ -90,6 +114,7 @@ function drawProjectNav() {
   const open = projectNavEl.querySelector('.active');
   if (open && projectNavEl.scrollWidth > projectNavEl.clientWidth && open !== shownTab) projectNavEl.scrollLeft = open.offsetLeft - projectNavEl.offsetLeft - Math.min(40, (projectNavEl.clientWidth - open.offsetWidth) / 2);
   shownTab = open;
+  nameWindow();
 }
 
 function shell() {
@@ -108,7 +133,7 @@ function shell() {
     history.replaceState(null, '', '#/');
     await start();
   });
-  return h('div.shell',
+  return h('div.shell', skipTo(mainEl),
     h('aside.side',
       brand(),
       navEl,
@@ -120,7 +145,7 @@ function shell() {
           h('span.chip', { class: st.secure ? 'ok' : '', 'data-tip': `${st.secure ? 'The connection to the hub is encrypted.' : 'The hub can only be reached from this computer. The connection is not encrypted.'} Signed in as ${st.username} on ${st.device.name}.` }, icon('lock', 13), h('span.lbl', st.secure ? 'Encrypted (HTTPS)' : 'This computer only (HTTP)')),
           h('span.muted.lbl', `${st.username} · ${st.device.name}`)),
         h('div.row', menuButton(), h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Sign out', 'data-tip': 'Sign out on this device.', on: { click: signOut } }, icon('out', 15), h('span.lbl', 'Sign out'))))),
-    mainEl);
+    mainEl, spoken);
 }
 
 function leave() {
@@ -139,7 +164,8 @@ async function route() {
   const mine = ++visit;
   leave();
   const page = h('div');
-  clear(mainEl).append(page);
+  clear(mainEl).append(linkBar, page);
+  drawLink();
   window.scrollTo(0, 0);
   const open = async (load, name) => {
     const view = await load();
@@ -171,7 +197,8 @@ async function openOffline(mine, e) {
   const copy = e.code === 'offline' && location.pathname === '/' ? await savedCopy() : null;
   const { offlineView } = copy ? await later.offline() : {};
   if (mine !== run) return;
-  if (!copy) return clear(root).append(h('div.boot-error', errorState(e, () => start())));
+  document.title = `Not connected · ${APP}`;
+  if (!copy) return clear(root).append(h('main.boot-error', errorState(e, () => start())));
   away = offlineView(root, copy, async (byHand) => {
     try {
       await api.get('/api/state', { background: !byHand });
@@ -191,6 +218,9 @@ export async function start(background = false) {
   leave();
   away?.destroy();
   away = null;
+  document.title = APP;
+  spoken.textContent = '';
+  spokenFor = null;
   let st;
   try {
     st = await api.get('/api/state', { background });
@@ -211,18 +241,22 @@ export async function start(background = false) {
   try {
     if (!st.authenticated) {
       const { gateView } = await later.auth();
-      if (mine === run) clear(root).append(gateView(st, () => start()));
+      if (mine !== run) return;
+      document.title = `Sign in · ${APP}`;
+      clear(root).append(gateView(st, () => start()));
       return;
     }
     // Claude or ChatGPT sends the owner here to approve access.
     if (location.pathname === '/oauth/authorize') {
       const { consentView } = await later.ai();
       const view = await consentView();
-      if (mine === run) clear(root).append(view);
+      if (mine !== run) return;
+      document.title = `Approve access · ${APP}`;
+      clear(root).append(view);
       return;
     }
   } catch (e) {
-    if (mine === run) clear(root).append(h('div.boot-error', errorState(e, () => start())));
+    if (mine === run) clear(root).append(h('main.boot-error', errorState(e, () => start())));
     return;
   }
   clear(root).append(shell());
@@ -253,6 +287,20 @@ window.addEventListener('hashchange', route);
 window.addEventListener('eg:projects-changed', () => refreshProjects().catch(() => {}));
 window.addEventListener('eg:menu', () => { shownTab = null; if (projectNavEl?.isConnected) drawProjectNav(); });
 window.addEventListener('eg:alerts', () => refreshAlerts(true).catch(() => {}));
+window.addEventListener('eg:link', () => {
+  if (!projectNavEl?.isConnected) return;
+  drawLink();
+  drawProjectNav();
+  current?.onProjects?.(projects);
+  if (hubLost()) again();
+  else refreshProjects(true).catch(() => {});
+});
+/** Ask a hub that went away more often, until it answers. */
+let asking = 0;
+function again() {
+  clearTimeout(asking);
+  asking = setTimeout(() => { if (hubLost() && projectNavEl?.isConnected) refreshProjects(true).catch(() => {}).finally(again); }, 3000);
+}
 window.addEventListener('eg:signed-out', async () => {
   toast('You were signed out.', 'bad');
   await eraseCopy();

@@ -17,6 +17,7 @@ export function words(a, over = !!a.recovering) {
     offline: [`Controller “${a.label}” ${is} offline`, `Last heard from ${dateTime(a.value)}. Check its power and network.`],
     stop: [over ? 'The emergency stop was pressed' : 'The emergency stop is on', a.detail || 'Every output is told to go to its safe value and stay there until you release the stop.'],
     limited: [over ? `A limit held back ${a.label}` : `A limit holds back ${a.label}`, a.detail ? `Reason: ${a.detail}.` : ''],
+    date: ['The date of the hub may be wrong', `The hub says it is ${dateTime(a.value)}, but its last records are from ${dateTime(a.bound)}. Until you confirm the date, no old history is deleted. If it is wrong, set the clock of the computer the hub runs on.`],
     unprotected: [`Controller “${a.label}” ${over ? 'did' : 'does'} not confirm the limits`, 'It may not enforce them by itself, so they count there only while the hub is connected.'],
   }[a.kind] || [a.label, ''];
 }
@@ -50,6 +51,8 @@ export function alertsView(main, refresh) {
   });
   function card(a) {
     const [title, text] = words(a), quiet = isSnoozed(a);
+    if (a.kind === 'date') return h('article.card.flat.alert.new', { 'data-id': a.id, tabindex: '-1' }, icon('alert'), h('div.grow', h('h3', title), h('p', text)),
+      h('div.alert-acts', h('button.btn.sm.primary', { type: 'button', on: { click: act(() => api.post('/api/clock/confirm', { now: a.value }), 'Date confirmed') } }, 'The date is right')));
     const snooze = (minutes, done) => act(() => api.post(`/api/alerts/${a.id}/snooze`, { minutes }), done);
     const pick = h('details.snooze', h('summary.btn.sm', 'Snooze'), h('div.row.wrap', [[60, '1 hour'], [480, '8 hours'], [1440, '1 day'], [10080, '1 week']].map(([m, label]) =>
       h('button.btn.sm', { type: 'button', on: { click: snooze(m, `Snoozed for ${label}`) } }, label))));
@@ -57,7 +60,7 @@ export function alertsView(main, refresh) {
       icon(a.kind === 'offline' || a.kind === 'silent' ? 'offline' : 'alert'),
       h('div.grow', h('h3', title), h('p', text),
         a.recovering ? h('p.small', 'Better now. The alert ends once this has lasted a little while.') : null,
-        h('p.small.muted', h('a', { href: `#/p/${a.project}/${a.kind === 'offline' ? 'hardware' : ['stop', 'limited', 'unprotected'].includes(a.kind) ? 'automation' : 'dashboard'}` }, a.projectName), ` · Since ${dateTime(a.opened)} (`, h('span', { 'data-ago': a.opened }, ago(a.opened)), ')'),
+        h('p.small.muted', h('a.in-text', { href: `#/p/${a.project}/${a.kind === 'offline' ? 'hardware' : ['stop', 'limited', 'unprotected'].includes(a.kind) ? 'automation' : 'dashboard'}` }, a.projectName), ` · Since ${dateTime(a.opened)} (`, h('span', { 'data-ago': a.opened }, ago(a.opened)), ')'),
         h('div.row.wrap', a.simulated ? h('span.chip.aqua', 'Simulation') : null, a.acked ? h('span.chip', icon('check', 13), h('span', 'Acknowledged ', h('span', { 'data-ago': a.acked }, ago(a.acked)))) : null, quiet ? h('span.chip', `Snoozed until ${dateTime(a.snoozed)}`) : null)),
       h('div.alert-acts', a.acked ? null : h('button.btn.sm.primary', { type: 'button', on: { click: act(() => api.post(`/api/alerts/${a.id}/acknowledge`), 'Acknowledged') } }, 'Acknowledge'),
         quiet ? h('button.btn.sm', { type: 'button', on: { click: snooze(0, 'Snooze ended') } }, 'End snooze') : pick));

@@ -42,10 +42,10 @@ export class Firefox {
   #waiting = new Map();
   events = [];
 
-  static async launch() {
+  static async launch(prefs = {}) {
     const f = new Firefox();
     f.profile = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-firefox-'));
-    fs.writeFileSync(path.join(f.profile, 'user.js'), Object.entries(PREFS).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join('\n'));
+    fs.writeFileSync(path.join(f.profile, 'user.js'), Object.entries({ ...PREFS, ...prefs }).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join('\n'));
     f.proc = spawn(findFirefox(), ['--headless', '--no-remote', '--profile', f.profile, '--remote-debugging-port', '0'], {
       stdio: 'ignore',
       windowsHide: true,

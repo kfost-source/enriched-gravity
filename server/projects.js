@@ -2,12 +2,14 @@
 // Projects: settings, the brief, and the design documents (scene, channels, guide).
 import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
+import { lived } from './lived.js';
 import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
 import { designFor, TIERS } from './templates.js';
 import { checkDesign, checkSource } from './automation.js';
 import { outputFacts } from './automation-format.js';
-import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView, safeValues, hubClock } from './telemetry.js';
+import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView, safeUnknown, safeValues } from './telemetry.js';
+import { hubClock } from './clock.js';
 
 const now = S.now;
 const hasPlants = db.prepare('SELECT EXISTS (SELECT 1 FROM batches WHERE project = ?) OR EXISTS (SELECT 1 FROM grow_log WHERE project = ?) AS n');
@@ -92,6 +94,7 @@ export function view(p) {
     scene: p.scene,
     channelDefs: p.channels,
     safe: safeValues(p),
+    safeUnknown: safeUnknown(p),
     plantRecords: !!hasPlants.get(p.id, p.id).n,
     guide: p.guide,
     nodeList: col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView),
@@ -215,7 +218,7 @@ export function registerProjects(route) {
     const events = [];
     if (b.aiControl !== undefined && !!b.aiControl !== !!p.aiControl) {
       // Letting an AI agent actuate hardware is the most sensitive switch in the app.
-      if (ctx.session.sudoUntil < now()) throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
+      if (ctx.session.sudoUntil < lived()) throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
       // The app names the design it showed the owner; an agent may have changed the limits since.
       if (b.aiControl === true && b.revision !== undefined && b.revision !== p.revision) {
         throw new HttpError(409, 'design_changed', 'The design changed while you were deciding. Check the output limits again.');

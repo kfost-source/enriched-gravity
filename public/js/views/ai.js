@@ -110,12 +110,12 @@ export async function aiView(main) {
             h('p.hint', `Waiting for ${v.name}. This page updates by itself. Time left: `, left)]
           : [port ? h('div.notice.warn', icon('alert'), h('span', `Claude only connects to the standard HTTPS port, 443. This hub’s address has another one: ${new URL(c.mcpUrl).host}.`)) : null,
             h('p.muted', mine.length ? `${v.name} can reach this hub. Its permissions are listed below.` : `Three short steps in ${v.name}, then one approval here.`),
-            v.note ? h('p.hint', v.note, ' ', h('a', { href: v.noteLink, target: '_blank', rel: 'noopener noreferrer' }, 'OpenAI’s page about it')) : null,
+            v.note ? h('p.hint', v.note, ' ', h('a.in-text', { href: v.noteLink, target: '_blank', rel: 'noopener noreferrer' }, 'OpenAI’s page about it')) : null,
             h('div.row.wrap', h('button.btn', { type: 'button', class: mine.length ? '' : 'primary', disabled: inside || port, on: { click: pair(id) } }, icon('spark', 15), mine.length ? `Connect ${v.name} again` : `Connect ${v.name}`))]));
     };
     const reach = inside ? h('div.notice.warn', { style: { 'margin-bottom': '16px' } }, icon('alert'), h('span', onlyHere
       ? 'This hub is only on this computer (localhost). Programs on it, such as Claude Code, can connect right now. Claude and ChatGPT on the web connect from the internet, so they need a public HTTPS address first. '
-      : `This hub’s address (${new URL(c.mcpUrl).host}) only works inside your own network. Claude Code can connect from there. Claude and ChatGPT on the web connect from the internet, so they need a public HTTPS address first. `, h('a', { href: '#/online' }, 'How to go online'))) : null;
+      : `This hub’s address (${new URL(c.mcpUrl).host}) only works inside your own network. Claude Code can connect from there. Claude and ChatGPT on the web connect from the internet, so they need a public HTTPS address first. `, h('a.in-text', { href: '#/online' }, 'How to go online'))) : null;
 
     /* ----- everything else ----- */
     const guide = h('div.mt-lg');
@@ -178,7 +178,7 @@ export async function aiView(main) {
       h('div.row.between.wrap', h('div', h('span.eyebrow', 'Connections'), h('h2', { style: { 'margin-top': '6px' } }, 'What can reach this hub')),
         h('button.btn', { type: 'button', on: { click: create } }, icon('key', 15), 'Create access token')),
       c.tokens.length
-        ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Type'), h('th', 'Permissions'), h('th', 'Last used'), h('th', 'Expires'), h('th'))),
+        ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Type'), h('th', 'Permissions'), h('th', 'Last used'), h('th', 'Expires'), h('th', h('span.sr-only', 'Actions')))),
           h('tbody', c.tokens.map((t) => h('tr', h('td', h('b', t.label)), h('td', t.kind === 'oauth' ? 'Signed in' : 'Access token'),
             h('td', h('div.row.wrap', t.scopes.map((sc) => h('span.chip', { class: sc === 'control' ? 'warn' : sc === 'design' ? 'aqua' : '' }, SCOPE_INFO[sc][0])))),
             h('td', ago(t.lastUsed)), h('td', t.expires ? dateTime(t.expires) : 'Never'),

@@ -26,8 +26,9 @@ export function wallClock(timeZone) {
   };
 }
 
+export const SAVE_MS = 10_000; // running times are saved this often, and whenever an output starts or stops. After a hard stop, up to this much is missing
 export const newState = () => ({ sensors: {}, outs: {}, locks: {}, rules: {}, manual: {}, parked: {}, real: {}, held: {} }); // the last three belong to automation.js
-const outOf = (state, key) => (state.outs[key] ||= { sent: null, sentAge: 0, running: false, on: 0, run: 0, off: null, date: '', daily: 0, by: null, ending: false });
+export const outOf = (state, key) => (state.outs[key] ||= { sent: null, sentAge: 0, running: false, on: 0, run: 0, off: null, date: '', daily: 0, by: null, ending: false });
 
 export const shape = ({ key, kind, type, min, max }) => ({ key, kind, type, min, max });
 /** What a controller has to know about a project. A sensor that only a rule used may be gone: naming it would make the whole set invalid. */
@@ -144,9 +145,9 @@ function ruled(p, byKey, state, usable, readings, targets) {
  * One moment. Changes `state` and returns, for every output it has an opinion about,
  * { value, by, reason, name }: `by` is stop, limit, manual, program or idle.
  * @param input { elapsed: ms since the last call, at: wallClock(zone)(now), readings: {key: {v, age}},
- *   stop, programsOn, targets: {batch: {measure: [low, high]}} }
+ *   stop, programsOn, targets: {batch: {measure: [low, high]}}, today: ms since midnight, the most that can count for the new day }
  */
-export function step(doc, channels, state, { elapsed, at, readings, stop = false, programsOn = false, targets = {} }) {
+export function step(doc, channels, state, { elapsed, at, readings, stop = false, programsOn = false, targets = {}, today = Infinity }) {
   const byKey = new Map(channels.map((c) => [c.key, c]));
   const dt = Math.max(0, elapsed);
   const usable = sensorState(doc, byKey, state, readings, dt);
@@ -163,13 +164,14 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     o.sentAge += dt;
     const sentOn = o.sent !== null && o.sent !== safe, saidOn = !!r && !same(c, r.v, safe);
     const running = saidOn || (sentOn && (!fresh || r.age >= o.sentAge || o.sentAge < TRUST_SENT_MS));
-    if (at.date > o.date) Object.assign(o, { date: at.date, daily: 0 });
+    const newDay = at.date > o.date;
+    if (newDay) Object.assign(o, { date: at.date, daily: 0 });
     else if (Date.parse(o.date) - Date.parse(at.date) > 2 * DAY_SEC * 1000) o.date = at.date; // the date was wrong for a while. The next midnight must count again
     // The time since the last look belongs to what the output was doing then.
     if (o.running) {
       o.on += dt; // this run
       o.run += dt; // since the last full break, so that a short pause cannot get around the longest run
-      o.daily += dt;
+      o.daily += newDay ? Math.min(dt, today) : dt;
     } else if (o.off !== null) o.off += dt; // null: it has not run yet, so there is nothing to wait for
     if (o.off >= restMs(L)) o.run = 0;
     if (running !== o.running) Object.assign(o, running ? { on: 0, off: 0 } : { off: 0 });

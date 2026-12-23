@@ -161,7 +161,7 @@ export function backupSection() {
         h('div.small.muted', `Stop the hub and start it again within an hour. Everything since then moves to a before-restore folder in the data folder. After that, sign in with the password and authenticator of "${d.ready.username}" from the time of the backup, and connect your AI agents again.`),
         h('button.btn.sm.mt', { type: 'button', on: { click: act(cancel) } }, 'Cancel restore'))) : null,
       running ? h('div.notice', { role: 'status' }, icon('refresh'), h('div', d.job.kind === 'backup' ? 'Making a backup. The hub keeps working meanwhile, and you can leave this page.' : 'Checking the backup. Nothing has changed yet.')) : null,
-      d.backups.length ? h('div.table-wrap', h('table.table', h('thead', h('tr', h('th', 'Made'), h('th', 'Size'), h('th'))),
+      d.backups.length ? h('div.table-wrap', h('table.table', h('thead', h('tr', h('th', 'Made'), h('th', 'Size'), h('th', h('span.sr-only', 'Actions')))),
         h('tbody', d.backups.map((b) => h('tr', h('td', dateTime(b.created)), h('td', size(b.bytes)), h('td', h('div.row',
           h('button.btn.sm', { type: 'button', on: { click: () => download(b) } }, 'Download'),
           h('button.btn.sm', { type: 'button', disabled: running, on: { click: () => restore(b) } }, 'Restore'),

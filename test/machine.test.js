@@ -155,11 +155,13 @@ test('a design may use each detailed part once', () => {
   assert.throws(() => validateScene({ objects: [part('a'), part('b')], links: [] }), /used twice/);
 });
 
-test('the packed 3D model is whole and matches the scene', () => {
-  const b = fs.readFileSync(path.join(root, 'public/models/ndm-v3.bin'));
+for (const [version, most] of [['ndm-v3', 1_100_000], ['ndm-v3-light', 560_000]]) test(`the packed 3D model ${version} is whole and matches the scene`, () => {
+  const b = fs.readFileSync(path.join(root, `public/models/${version}.bin`));
   const { head, vertices, indices } = unpackModel(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
   assert.deepEqual(Object.fromEntries(Object.entries(head.parts).map(([k, p]) => [k, p.box])), NDM3_PARTS);
   assert.equal(indices.length, head.indices);
+  const drawn = Object.values(head.parts).flatMap((p) => p.ranges).reduce((n, [, , count]) => n + count / 3, 0);
+  assert.ok(drawn < most, `${drawn} triangles are drawn`);
   assert.equal(vertices.byteLength, head.vertices * 20);
   for (const p of Object.values(head.parts)) for (const [, from, count] of p.ranges) assert.ok(count % 3 === 0 && from + count <= head.indices);
   // Parts that are covered in the middle, such as the tube under the grip of a handle, are there from end to end.
