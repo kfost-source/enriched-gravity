@@ -87,14 +87,15 @@ export function projectView(main, id, firstTab, known, saved = null) {
    * "off" may then be sent.
    */
   const press = () => ({ source: project.sim ? 'simulation' : 'live hardware', ...(clocks.length ? { pressed: pressTime() } : {}) });
-  const command = async (key, value, pressed) => {
+  const command = async (key, value, pressed, sure) => {
     try {
-      const r = await api.post(`${path}/commands`, { channel: key, value, ...pressed });
+      const r = await api.post(`${path}/commands`, { channel: key, value, ...pressed, ...sure });
       // Only "off" is accepted for the other source. Say where it really went.
       if (r.source === pressed.source) return r;
       load(true);
       return { ...r, elsewhere: r.source };
     } catch (e) {
+      if (e.code === 'over_day_amount') return (await import('../dosing/ask.js')).askAndSend(e, () => command(key, value, { ...press(), source: pressed.source }, { overDay: true }));
       if (e.code === 'offline') lost();
       if (e.code === 'too_late') newStream(); // this page may have the time wrong, such as after the computer slept
       if (e.code === 'source_changed' || e.code === 'source_missing') load(true);

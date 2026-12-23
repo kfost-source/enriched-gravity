@@ -102,7 +102,13 @@ export async function automationTab(body, getProject, values, onStopChange, pres
       : o.automatic ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: set by hand`, on: { click: () => manualDialog({ output: c, current: v, save: async (value, minutes) => {
         const pressed = press();
         if (pressed.pressed === undefined && value !== o.safe) throw new Error('Not sent: still connecting to the hub. Try again in a moment.');
-        take(await api.post(`${base}/automation/manual`, { channel: c.key, value, minutes, ...pressed }));
+        const send = (more) => api.post(`${base}/automation/manual`, { channel: c.key, value, minutes, ...pressed, ...more });
+        try {
+          take(await send());
+        } catch (e) {
+          if (e.code !== 'over_day_amount') throw e;
+          take(await (await import('../dosing/ask.js')).askAndSend(e, () => send({ ...press(), source: pressed.source, overDay: true })));
+        }
       } }) } }, 'By hand') : null,
     a.broken ? null : h('button.btn.sm', { type: 'button', 'aria-label': `Limits for ${c.label}`, on: { click: () => limitsDialog({ output: c, limits: L, channels: channels(), save: (next) => { const limits = { ...a.doc.limits, [c.key]: next }; if (!next) delete limits[c.key]; return save({ limits }, 'Limits saved. They hold from now on.'); } }) } }, 'Limits')));
   }

@@ -237,6 +237,16 @@ export const isPresent = (project) => !!project.sim?.enabled && !!countedPlan(of
 export const reliesOn = (project, key) => usesOutput(project, key) || of(project).plan?.mixer === key;
 /** Does the project use dosing at all? Only then its page is shown. */
 export const hasDosing = (project) => !!of(project).plan || of(project).broken;
+/** What to tell the owner before a run by hand that can give more than the amount for 24 hours, or null. @param sec the longest it may run */
+export function overDay(project, c, sec) {
+  if (!project.sim?.enabled || !usesOutput(project, c.key)) return null; // amounts count in Simulation only
+  const { plan, state } = of(project), p = plan && pumpsOf(plan).find((x) => x.output === c.key);
+  if (!p) return null;
+  const used = usedOf(plan, state)[c.key], more = sec * p.mlPerSec, ml = (v) => Math.round(v * 10) / 10;
+  if (used + more <= p.dailyMl) return null;
+  const given = used >= 1e6 ? `Nobody knows how much ${c.label} gave in the last 24 hours, so its amount of ${p.dailyMl} mL counts as used up.` : `${c.label} gave ${ml(used)} of at most ${p.dailyMl} mL in the last 24 hours.`;
+  return `${given} This run can add up to ${ml(more)} mL. Its other limits still hold.`;
+}
 /** Is dosing on, so that a person who sets this output does so for a limited time? */
 export const runsOutput = (project, key) => !!project.sim?.enabled && of(project).enabled && usesOutput(project, key);
 

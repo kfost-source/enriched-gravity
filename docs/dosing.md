@@ -143,6 +143,7 @@ slower pump or thinner acid instead of shorter doses. It may take at most 120 se
 
 Amounts count while a pump **reports** that it runs, and while it was told to run and there is no report. A pump that somebody runs by hand
 counts from their command, and with the longest time its limits allow if the hub restarts meanwhile: it uses up the amount for 24 hours and needs the mixing time too, and it holds off the opposite of acid and base.
+Before a run by hand that can go over the amount for 24 hours, the page says so and asks. It is the owner's decision, and the limits of the pump hold either way. Dosing itself never goes over it.
 
 Usable readings lie inside pH 3 to 10 and EC 0.05 to 9.9, because broken probes often report the ends of their scale. So a tank of pure water, with
 an EC near 0, needs its first nutrients by hand.

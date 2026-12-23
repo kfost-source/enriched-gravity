@@ -129,6 +129,29 @@ test('the emergency stop, a person and a limit end a dose at once', async (t) =>
   assert.equal(await value('acid'), 0);
 });
 
+test('before a run by hand goes over the amount for 24 hours, the owner is asked', async (t) => {
+  const { hub, owner, P, plan, ok, get, put, automation, command, value } = await setUp(t, { on: false });
+  ok(await automation({ limits: { ...LIMITS, acid: held(25, 50) } }));
+  ok(await put({ ...plan, acid: pump('acid', 5, 20) }));
+  const send = (more) => owner.call('POST', `${P}/commands`, { channel: 'acid', value: 1, source: 'simulation', ...more });
+  await hub.live(70); // until the sensors count as steady
+  ok(await send()); // 12.5 mL at most
+  await hub.live(20);
+  ok(await command('acid', 0));
+  await hub.live(70);
+  const asked = await send();
+  assert.deepEqual([asked.status, asked.data.error], [409, 'over_day_amount']);
+  assert.match(asked.data.message, /acid gave 1\d(\.\d)? of at most 20 mL in the last 24 hours. This run can add up to 12.5 mL/);
+  assert.equal((await send({ overDay: 'yes' })).data.error, 'over_day_amount');
+  assert.equal(await value('acid'), 0, 'nothing ran before the answer');
+  ok(await command('acid', 0)); // "off" is never asked about
+  ok(await send({ overDay: true }));
+  await hub.live(40);
+  assert.equal(await value('acid'), 0, 'the longest run still holds');
+  assert.ok((await get()).used.acid.ml > 20);
+  ok(await owner.call('POST', `${P}/commands`, { channel: 'light', value: 1, source: 'simulation' }));
+});
+
 test('a restart during a dose stops dosing until the owner continues, and the most is counted', async (t) => {
   const { hub, owner, ok, get, post, value, until, phase } = await setUp(t);
   await phase('dosing');

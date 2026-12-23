@@ -616,6 +616,7 @@ const guard = {
   stopped: (project) => of(project).stop,
   /** AI connections never run a dosing pump. */
   forPeople: (project, key) => dosing.usesOutput(project, key),
+  overDay: (project, c) => dosing.overDay(project, c, Math.min(of(project).doc.limits[c.key]?.maxOnSec ?? Infinity, manualMs / 1000)),
   simulated: dosing.simulateTank,
 };
 setOutputGuard(guard);
@@ -885,7 +886,7 @@ export function registerAutomation(route) {
       if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) throw new HttpError(400, 'bad_minutes', 'Choose from 1 minute to 24 hours.');
       manualMs = minutes * 60_000;
       try {
-        queueCommand(project, channel, value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source });
+        queueCommand(project, channel, value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source, overDay: ctx.body.overDay === true });
       } finally {
         manualMs = MANUAL_MS;
       }
