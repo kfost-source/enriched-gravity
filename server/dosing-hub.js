@@ -186,6 +186,8 @@ function switchOff(project, d, reason, actor = 'hub', ip = '') {
 export const usesOutput = (project, key) => pumpKeys(of(project)).includes(key);
 /** Is there anything to look after? */
 export const isPresent = (project) => !!project.sim?.enabled && !!of(project).plan;
+/** Does the project use dosing at all? Only then its page is shown. */
+export const hasDosing = (project) => !!of(project).plan || of(project).broken;
 /** Is dosing on, so that a person who sets this output does so for a limited time? */
 export const runsOutput = (project, key) => !!project.sim?.enabled && of(project).enabled && usesOutput(project, key);
 
@@ -283,6 +285,7 @@ export function registerDosing(route, { docOf, stopped, look }) {
         () => audit('owner', plan ? 'dosing_plan_changed' : 'dosing_plan_deleted', project.name, ctx.ip));
     }
     look(project);
+    broadcast(project.id, 'dosing', { phase: d.state?.phase });
     return view(project);
   });
 

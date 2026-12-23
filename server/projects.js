@@ -6,6 +6,7 @@ import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
 import { designFor, TIERS } from './templates.js';
 import { checkDesign, checkSource } from './automation.js';
+import { hasDosing } from './dosing-hub.js';
 import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView, safeValues, hubClock } from './telemetry.js';
 
 const now = S.now;
@@ -90,6 +91,7 @@ export function view(p) {
     scene: p.scene,
     channelDefs: p.channels,
     safe: safeValues(p),
+    dosing: hasDosing(p),
     guide: p.guide,
     nodeList: col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView),
     values: latest(p.id),

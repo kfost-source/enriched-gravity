@@ -15,6 +15,7 @@ const TABS = [
   ['history', 'chart', 'History'],
   ['plants', 'leaf', 'Plants'],
   ['automation', 'bolt', 'Automation'],
+  ['dosing', 'drop', 'Dosing'], // only shown in a project that uses it
   ['guide', 'list', 'Build guide'],
   ['hardware', 'chip', 'Hardware'],
   ['ai', 'spark', 'AI'],
@@ -161,6 +162,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   tabsEl.append(...TABS.filter(([t]) => !saved || t === 'twin' || t === 'dashboard').map(([t, ic, label]) => h('a', { href: `#/p/${id}/${t}`, 'data-tab': t }, icon(ic, 16), label)));
   function drawTabs() {
     for (const a of tabsEl.children) {
+      if (a.dataset.tab === 'dosing') a.classList.toggle('hidden', !project?.dosing && tab !== 'dosing');
       const on = a.dataset.tab === tab;
       a.classList.toggle('active', on);
       if (on) a.setAttribute('aria-current', 'page');
@@ -499,6 +501,16 @@ export function projectView(main, id, firstTab, known, saved = null) {
     return { onValues: readings, onSync: readings, onAutomation: refresh, onDesign: refresh, onSource: refresh, onBack: refresh, destroy() { gone = true; inner?.destroy(); } };
   }
 
+  /* ================= Dosing (loaded when first opened) ================= */
+  function dosingTab() {
+    let inner = null, gone = false;
+    import('./dosing.js').then((m) => (gone ? null : m.dosingTab(body, () => project, values)))
+      .then((c) => { inner = c; if (gone) c?.destroy?.(); })
+      .catch((e) => gone || toast(e.message, 'bad'));
+    const readings = () => inner?.onValues(), refresh = () => inner?.refresh();
+    return { onValues: readings, onSync: readings, onDosing: refresh, onAutomation: refresh, onDesign: refresh, onSource: refresh, onBack: refresh, destroy() { gone = true; inner?.destroy(); } };
+  }
+
   /* ================= Build guide ================= */
   function guideTab() {
     const g = project.guide;
@@ -712,7 +724,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     return { onDesign() { aiSwitch.setAttribute('aria-checked', String(!!project.aiControl)); form.check(); } };
   }
 
-  const VIEWS = { twin: twinTab, dashboard: dashboardTab, history: historyTab, plants: plantsTab, automation: automationTab, guide: guideTab, hardware: hardwareTab, ai: aiTab, settings: settingsTab };
+  const VIEWS = { twin: twinTab, dashboard: dashboardTab, history: historyTab, plants: plantsTab, automation: automationTab, dosing: dosingTab, guide: guideTab, hardware: hardwareTab, ai: aiTab, settings: settingsTab };
 
   /* ----- first load, and every refresh ----- */
   const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online]) });
@@ -825,6 +837,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     on('nodes', refresh(() => ctl?.onNodes?.()));
     on('command', (c) => ctl?.onCommand?.(c));
     on('machine', () => ctl?.onMachine?.());
+    on('dosing', () => { ctl?.onDosing?.(); if (!project.dosing) load(true); });
     on('automation', (d) => { estop.set(d.stop); ctl?.onAutomation?.(); });
     es.onerror = () => {
       if (!alive) return;
