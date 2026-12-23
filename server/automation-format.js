@@ -57,7 +57,8 @@ export function validateAutomation(input, channels, before = EMPTY) {
   const doc = { version: 1, timeZone, sensors: {}, limits: {}, programs: [] };
 
   const limits = fields(d.limits ?? {}, 'Limits', [...byKey.keys()]);
-  if (Object.keys(limits).length > 40) bad('At most 40 outputs can have limits.');
+  // A safe value alone does not count: every output has one, and the hub writes it down where a design has to keep it.
+  if (Object.values(limits).filter((L) => Object.keys(Object(L)).some((k) => k !== 'safe')).length > 40) bad('At most 40 outputs can have limits.');
   for (const [key, raw] of Object.entries(limits)) {
     const c = output(key, 'Limits');
     const L = fields(raw, c.label, ['safe', 'maxOnSec', 'restSec', 'maxDailySec', 'minOnSec', 'minOffSec', 'interlocks']);

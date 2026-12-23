@@ -809,6 +809,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /* ----- first load, and every refresh ----- */
   const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online, n.refusedLimits]) });
+  /** The same list as `facts` in the hub's telemetry.js. */
+  const facts = (p) => [p.revision, p.updated, p.safe, p.safeUnknown, p.nodeList.map((n) => [n.id, n.name, n.online, n.refusedLimits])];
   let es = null, retry = 0, doubt = 0, heard = 0; // heard: when the live stream last said anything
   /** The hub is out of reach: say so, switch the controls off, and start over with a new connection. */
   function lost() {
@@ -898,8 +900,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
       setLink(false);
       if (d.sim === project.sim) setLocked(false);
       drawLive();
-      // Catch up on anything that changed while the connection was down.
-      if (missed) load(true);
+      // Catch up on anything that changed while the connection was down, or before it was there: the project was read first.
+      if (missed || JSON.stringify(d.facts) !== JSON.stringify(facts(project))) load(true);
     });
     on('telemetry', ({ t, clock: hubSays, sim, v }) => {
       hearClock({ clock: hubSays });

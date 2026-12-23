@@ -2,9 +2,11 @@
 // A hub whose clock was wrong for a while: nothing that expires lives longer, and no history is lost.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Hub, NodeClient, MINUTE, HOUR, DAY } from './support/hub.js';
+import { Hub, Browser, NodeClient, MINUTE, HOUR, DAY } from './support/hub.js';
+import { createV010, PASSWORD, totp } from './fixtures/v0.1.0.js';
 
 const SUDO = ['POST', '/api/ai/pairing', { open: false }];
 const signedIn = async (browser) => (await browser.call('GET', '/api/security')).status === 200;
@@ -138,8 +140,79 @@ test('a date that was behind and is set right again ends nothing early', async (
   assert.equal(await signedIn(owner), false);
 });
 
+/** The first start with the data of version 0.1.0, which saved no date. `ages`: of more readings, in days before now. */
+async function updated(t, { ahead = 0, ages = Array.from({ length: 20 }, (_, i) => i) } = {}) {
+  const hub = await Hub.start(t);
+  await hub.stop();
+  for (const name of fs.readdirSync(hub.dataDir)) fs.rmSync(path.join(hub.dataDir, name), { recursive: true });
+  const old = createV010(hub.dataDir), file = path.join(hub.dataDir, 'enriched-gravity.db');
+  const open = (use) => {
+    const db = new DatabaseSync(file);
+    try {
+      return use(db);
+    } finally {
+      db.close();
+    }
+  };
+  open((db) => {
+    const add = db.prepare('INSERT INTO samples VALUES (?, ?, ?, ?)');
+    for (const age of ages) add.run(old.project.id, 'tank_level', Math.round(Date.now() - age * DAY - HOUR), 50);
+    db.prepare("UPDATE docs SET data = json_set(data, '$.settings.retentionDays', 30) WHERE col = 'projects'").run();
+  });
+  const count = () => open((db) => db.prepare('SELECT COUNT(*) AS n FROM samples').get().n);
+  const before = count(), owner = Object.assign(new Browser(hub), { jar: { ...old.cookies } });
+  hub.offset = ahead;
+  await hub.boot();
+  await new Promise((r) => setTimeout(r, 1500)); // old history is cleaned up at every start
+  const code = async () => {
+    await hub.advance(30_000);
+    return totp(old.totpSecret, Math.floor(hub.now() / 30_000));
+  };
+  const signedIn = (await owner.refresh()).authenticated;
+  if (!signedIn) assert.equal((await owner.call('POST', '/api/auth/login', { username: old.username, password: PASSWORD, code: await code() })).status, 200);
+  await owner.refresh();
+  const asked = async () => (await owner.call('GET', '/api/alerts')).data.open.find((a) => a.kind === 'date');
+  return { hub, owner, signedIn, asked, gone: () => before - count(), code };
+}
+
+test('an update from 0.1.0 while the date is far ahead deletes nothing, and the owner is asked', async (t) => {
+  const { hub, owner, asked, gone, code } = await updated(t, { ahead: 100 * DAY });
+  const a = await asked();
+  assert.ok(Math.abs(a.bound - (hub.now() - 100 * DAY)) < 5 * MINUTE, 'and sees when the last reading was');
+  assert.equal(gone(), 0);
+  await hub.restart();
+  assert.ok(await asked(), 'also after a restart');
+  assert.equal(gone(), 0);
+  await owner.call('POST', '/api/auth/stepup', { code: await code() });
+  assert.equal((await owner.call('POST', '/api/clock/confirm', { now: hub.now() })).status, 200);
+  await hub.restart();
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(await asked(), undefined, 'once');
+  assert.ok(gone() > 200, 'then old history is cleaned up');
+});
+
+test('an update from 0.1.0 with the right date asks nothing', async (t) => {
+  const { asked, gone, signedIn } = await updated(t, { ages: [0, 1, 10, 20, 29, 35, 36] });
+  assert.equal(signedIn, true);
+  assert.equal(await asked(), undefined);
+  assert.equal(gone(), 2, 'only what is older than 30 days');
+});
+
+test('an update from 0.1.0 is not misled by a reading from an earlier wrong date', async (t) => {
+  for (const [stray, ahead] of [[100, 100], [99, 100], [400, 100], [60, 100]]) {
+    const { asked, gone } = await updated(t, { ages: [0, 1, 2, -stray], ahead: ahead * DAY });
+    assert.ok(await asked(), `${stray} days ahead, and the date ${ahead}`);
+    assert.equal(gone(), 0);
+  }
+  for (const stray of [3, 100, 4000]) {
+    const { asked, gone } = await updated(t, { ages: [0, 1, 2, 35, -stray] });
+    assert.equal(await asked(), undefined, `${stray} days ahead, and the date right`);
+    assert.equal(gone(), 1);
+  }
+});
+
 /** The module by itself, with both clocks in the hands of the test. `steps` calls say() and returns nothing. */
-async function clocks(steps) {
+async function clocks(steps, readings = []) {
   const { spawnSync } = await import('node:child_process');
   const { ROOT, cleanEnv, tempDir, removeDir } = await import('./support/hub.js');
   const dir = tempDir();
@@ -149,8 +222,9 @@ async function clocks(steps) {
     performance.now = () => at;
     Date.now = () => date;
     globalThis.setInterval = () => ({ unref() {} });
-    const { col } = await import('./server/store.js');
+    const { col, db } = await import('./server/store.js');
     col.meta.put('owner', {});
+    for (const days of ${JSON.stringify(readings)}) db.prepare('INSERT INTO samples VALUES (?, ?, ?, 1)').run('p' + (days % 2), 'c' + (days % 3), date - Math.round(days * 86_400_000));
     let n = 0;
     const start = async () => (m = await import('./server/lived.js?' + n++));
     const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, out = [];
@@ -210,4 +284,24 @@ test('time with one wrong date says nothing about another, and a wrong date from
   assert.deepEqual(await clocks(`
     date -= 3650 * DAY; pass(3.1 * DAY); say();
     date += 1000 * DAY; say();`), [FINE, FINE, ASK], 'the first start was in the wrong year');
+});
+
+test('the first start compares the date with the readings', async () => {
+  const first = async (readings) => (await clocks('', readings))[0];
+  assert.deepEqual(await first([]), FINE, 'nothing saved yet');
+  const summary = (days) => clocks(`
+    col.meta.del('clock');
+    db.prepare("INSERT INTO hourly (project, channel, simulated, hour, n, ms, avg, min, max) VALUES ('p', 'c', 0, ?, 1, 1, 1, 1, 1)").run(date - ${days} * DAY);
+    await start(); say();`).then((r) => r[1]);
+  assert.deepEqual([await summary(0.1), await summary(400)], [FINE, ASK], 'only summaries are left');
+  assert.deepEqual(await first([0.1]), FINE, 'in use since today');
+  assert.deepEqual(await first([0.5, 1, 2, 3]), FINE);
+  assert.deepEqual(await first([5, 6, 7]), WAIT, 'off for five days');
+  assert.deepEqual(await first([20, 21, 22]), ASK, 'off for weeks, or the wrong date');
+  assert.deepEqual(await first([0.1, 1, 2, 30, 31, 60, 61]), FINE, 'a break some time ago says nothing');
+  assert.deepEqual(await first([0.1, 7, 14, 21, 28]), FINE, 'on at weekends');
+  assert.deepEqual(await first([0, 20, 21, 60, 61]), ASK, 'one hour with a wrong date');
+  assert.deepEqual(await first([-300, -30, 0.1, 1, 2]), FINE, 'more than one wrong date before');
+  assert.deepEqual(await clocks('pass(3.1 * DAY); say();', [5, 6, 7]), [WAIT, FINE]);
+  assert.deepEqual(await clocks('pass(3.1 * DAY); say(); date += 100 * DAY; say();', [-10, 0.1, 1, 2]), [FINE, FINE, ASK]);
 });
