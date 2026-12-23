@@ -346,7 +346,7 @@ function toldOff(a, key, node) {
 function toRest(project, a) {
   for (const x of realOf(a)) {
     const c = project.channels.find((y) => y.key === x.key && y.kind === 'actuator');
-    if (c) x.rest ||= { value: safeOf(a.doc, c), type: c.type, min: c.min, max: c.max };
+    if (c) x.rest ||= { value: safeOf(a.doc, c), type: c.type, min: c.min, max: c.max, given: now() };
   }
 }
 const isReading = (v) => typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
@@ -461,7 +461,9 @@ const guard = {
    */
   rest(project, values, acks, node) {
     const a = of(project), out = [], id = (key) => `rest:${node}:${key}`;
-    const tell = (key, value) => out.push({ id: id(key), channel: key, value, issued: now() });
+    // As with any "off", only a controller that keeps the limits is told the real age.
+    const aged = Number.isFinite(col.nodes.get(node)?.limits);
+    const tell = (key, value, given = now()) => out.push({ id: id(key), channel: key, value, issued: aged ? given : now() });
     for (const x of realOf(a)) {
       const { key, rest } = x;
       if (x.node !== node || !rest) continue;
@@ -474,7 +476,7 @@ const guard = {
       const v = values[key];
       if (acks.includes(id(key)) || (isReading(v) && same(rest, Number(v), rest.value))) stopped(a, nameOf(key, node));
       else {
-        tell(key, rest.value);
+        tell(key, rest.value, rest.given);
         toldOff(a, key, node);
       }
     }

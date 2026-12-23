@@ -545,7 +545,9 @@ export function registerTelemetry(route) {
         // that holds now, because it refuses what is outside the range in its set.
         const closest = c.off && value === restValue(def) && node.limits === null;
         const sent = closest ? clamp(0, Math.min(c.value, value), Math.max(c.value, value)) : value;
-        commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: c.off ? t : t - (hubClock() - c.created) }); // "off" never grows old
+        // Older programs drop whatever is over 30 seconds old, so an "off" always looks new to them. One that keeps the limits
+        // takes its safe value at any age. It gets the real one: by its own limits, an air pump may be safe when it is on.
+        commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: c.off && node.limits === null ? t : t - (hubClock() - c.created) });
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
     }

@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { Hub, NodeClient, MINUTE, HOUR, SECOND } from './support/hub.js';
@@ -804,4 +805,49 @@ test('a restart of the hub right after "off" does not forget it', async (t) => {
   await hub.restart();
   await wait(1200);
   assert.deepEqual(told((await node.sync({ values: { refill: 1 } })).data.commands), [['refill', 0]]);
+});
+
+test('a controller that keeps the limits is told the real age of an "off", since its own safe value may be another one', async (t) => {
+  const { hub, owner, base, command, controller } = await setUp(t, { sim: false });
+  const { node, sync } = await controller({ refill: 1 });
+  await command('refill', 0);
+  await hub.advance(40 * SECOND);
+  const age = async (limits) => {
+    const { commands, serverTime } = (await node.sync({ values: {}, ...(limits !== undefined && { limits }) })).data;
+    assert.deepEqual(told(commands), [['refill', 0]]);
+    return Math.round((serverTime - commands[0].issued) / SECOND);
+  };
+  assert.deepEqual([await age(0), await age()], [40, 0]);
+  await sync({ obey: false }); // still on when the project goes to Simulation
+  await owner.call('PATCH', base, { sim: true });
+  await hub.advance(40 * SECOND);
+  assert.deepEqual([await age(0), await age()], [40, 0], 'also when it is told to go back to rest');
+});
+
+test('for an output that is safe when it is on, 0 is a command like any other: it grows old and is not repeated', async (t) => {
+  const { hub, command, controller, put, owner } = await setUp(t, { sim: false });
+  await owner.stepUp();
+  assert.equal((await put({ limits: { refill: { safe: 1 } } })).status, 200);
+  const { node } = await controller({ refill: 1 });
+  await command('refill', 0);
+  await hub.advance(10 * SECOND);
+  const { commands, serverTime } = (await node.sync({ values: {} })).data;
+  assert.deepEqual(told(commands), [['refill', 0]]);
+  assert.ok(serverTime - commands[0].issued >= 10 * SECOND, 'its real age');
+  assert.deepEqual((await node.sync({ values: {} })).data.commands, [], 'given once');
+  await command('refill', 0);
+  await hub.advance(31 * SECOND); // the controller is away with a fault
+  assert.deepEqual((await node.sync({ values: { refill: 1 } })).data.commands, []);
+});
+
+test('after the update, a controller gets the set that says what is safe as a newer one', async (t) => {
+  const { hub, id, controller, put } = await setUp(t, { sim: false });
+  const { node } = await controller({ refill: 0 });
+  await put({ limits: { refill: { maxOnSec: 60 } } });
+  const { revision, ...set } = setOf(await node.sync({ values: {}, limits: 0 }));
+  const before = { ...set, limits: { refill: { maxOnSec: 60 } } }; // as the hub wrote it before
+  await hub.restart(() => inDatabase(hub, (db) => db.prepare('UPDATE automation SET set_print = ? WHERE project = ?').run(createHash('sha256').update(JSON.stringify(before)).digest('hex'), id)));
+  const now = setOf(await node.sync({ values: {}, limits: revision }));
+  assert.ok(now.revision > revision);
+  assert.deepEqual(now.limits, { refill: { maxOnSec: 60, safe: 0 }, valve_open: { safe: 0 } });
 });
