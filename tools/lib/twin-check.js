@@ -17,9 +17,11 @@ export async function twinChecks(fx, hub, machine, check) {
   /**
    * The model is seen from the same side as `before`, or from another one. Only names shown both times
    * count: the readings beside them change, and a name that would then cover another one is hidden.
+   * A name on the axis the model turns around stays where it is, so not all have to move.
    */
   const seen = (page, before, same, what) => page.until(`(() => { const was = ${JSON.stringify(before)}, now = ${PLACES}, both = Object.keys(was).filter((k) => now[k]);
-    return both.length >= 4 && both.every((k) => (was[k] === now[k]) === ${same}); })()`, what);
+    const moved = both.filter((k) => was[k] !== now[k]).length;
+    return both.length >= 4 && ${same ? 'moved === 0' : 'moved >= 3'}; })()`, what);
   const turn = async (page) => {
     const before = await places(page);
     await page.eval(`(document.querySelector('${VIEW}').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })), 1)`);
