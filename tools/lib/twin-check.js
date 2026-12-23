@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 
 const VIEW = '.twin canvas[tabindex]', NAMES = '.twin-label.placed';
+const PLACES = `Object.fromEntries([...document.querySelectorAll('${NAMES}')].map((n) => [n.firstChild.textContent, n.style.transform]))`;
 
 /** `machine` is a project with a detailed model. `check(name, fn)` runs and reports one check. */
 export async function twinChecks(fx, hub, machine, check) {
@@ -11,12 +12,18 @@ export async function twinChecks(fx, hub, machine, check) {
     await page.goto(`${hub.origin}/#/p/${machine.id}`);
     return page;
   };
-  /** Where the names are now, which tells from where the model is seen. */
-  const places = (page) => page.eval(`[...document.querySelectorAll('${NAMES}')].map((n) => n.style.transform).sort().join()`);
+  /** Where each name is now, which tells from where the model is seen. */
+  const places = (page) => page.eval(PLACES);
+  /**
+   * The model is seen from the same side as `before`, or from another one. Only names shown both times
+   * count: the readings beside them change, and a name that would then cover another one is hidden.
+   */
+  const seen = (page, before, same, what) => page.until(`(() => { const was = ${JSON.stringify(before)}, now = ${PLACES}, both = Object.keys(was).filter((k) => now[k]);
+    return both.length >= 4 && both.every((k) => (was[k] === now[k]) === ${same}); })()`, what);
   const turn = async (page) => {
     const before = await places(page);
     await page.eval(`(document.querySelector('${VIEW}').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })), 1)`);
-    await page.until(`[...document.querySelectorAll('${NAMES}')].map((n) => n.style.transform).sort().join() !== ${JSON.stringify(before)}`, 'the model to turn');
+    await seen(page, before, false, 'the model to turn');
   };
   /** The first `n` tries to start a 3D view fail. */
   const refuse = (n) => `() => { const real = HTMLCanvasElement.prototype.getContext; window.__refused = 0;
@@ -41,7 +48,8 @@ export async function twinChecks(fx, hub, machine, check) {
     await turn(page);
     const before = await places(page);
     await page.eval(`(() => { const c = document.querySelector('${VIEW}'); c.id = 'old'; c.getContext('webgl').getExtension('WEBGL_lose_context').loseContext(); return 1; })()`);
-    await page.until(`!document.querySelector('#old') && document.querySelector('${VIEW}') && [...document.querySelectorAll('${NAMES}')].map((n) => n.style.transform).sort().join() === ${JSON.stringify(before)}`, 'the same view');
+    await page.until(`!document.querySelector('#old') && document.querySelector('${VIEW}')`, 'a new view');
+    await seen(page, before, true, 'the same side');
     await turn(page);
     await page.close();
   });
