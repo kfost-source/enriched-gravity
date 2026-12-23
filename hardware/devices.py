@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Connect devices to an Enriched Gravity hub through drivers. See DEVICES.md.
 
+    python3 devices.py find 192.168.1.10          # devices on your network, through an MQTT server
     python3 devices.py list                       # the drivers in the drivers folder
     python3 devices.py test relay                 # the compatibility test, on a fake device
     python3 devices.py approve devices.json       # shows everything, then asks you
@@ -18,7 +19,9 @@ import eg_node
 from eg_check import check_driver, code_problems, load_fake, local_modules, read_files
 from eg_devices import INTERFACE, DeviceError, Devices, check_declaration, check_devices, check_imports, clean, fingerprint, load, parse
 from eg_fake import FakeIO
-from eg_io import LinuxIO
+from eg_find import TOPICS, Finder
+from eg_io import LinuxIO, NetworkIO
+from eg_mqtt import Mqtt, check_settings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAFE_SECONDS = 5  # shorter than HANG_SECONDS in eg_node.py
@@ -106,8 +109,10 @@ def summary(items, io):
         out.append("  access    %s" % (", ".join(d["uses"]) or "no hardware"))
         if d.get("imports"):
             out.append("  WARNING   it also uses %s, so it can do more than talk to its device. Changes to that are not noticed" % ", ".join(d["imports"]))
+        if "mqtt" in d["uses"] and any(p["kind"] == "actuator" and k in item["channels"] for k, p in item["points"].items()):
+            out.append("  WARNING   it is switched over the network. If that, the MQTT server or this program fails, nothing here can switch it off. Set the device to do so by itself")
     if io:
-        out += ["", "Pins and buses: " + json.dumps(io)]
+        out += ["", "Pins, buses and servers: " + json.dumps(io)]
     return "\n".join(out)
 
 
@@ -136,6 +141,119 @@ def command_test(args):
     return worst
 
 
+def check_server(io):
+    if "mqtt" in io:
+        try:
+            check_settings(io["mqtt"])
+        except ValueError as e:
+            raise DeviceError("devices.json: %s" % e)
+
+
+def ask(question, check):
+    """Asks until the answer is one that `check` takes."""
+    while True:
+        print(question, end="", flush=True)
+        line = sys.stdin.readline()
+        if not line:
+            raise DeviceError("no answer, so nothing was written")
+        try:
+            return check(line.strip())
+        except ValueError as e:
+            print("  %s" % (e or "Please try again."))
+
+
+def numbers(most):
+    def check(answer):
+        if answer.lower() == "all":
+            return list(range(1, most + 1))
+        out = []
+        for part in answer.replace(",", " ").split():
+            first, _, last = part.partition("-")
+            if not first.isdigit() or (last and not last.isdigit()) or not 1 <= int(first) <= int(last or first) <= most:
+                raise ValueError("Numbers from the list, such as 1 3 5-7, or all.")
+            out += [n for n in range(int(first), int(last or first) + 1) if n not in out]
+        return out
+    return check
+
+
+def longest_run(answer):
+    if answer.lower() == "none":
+        return None
+    if not answer.isdigit() or not 1 <= int(answer) <= 86400:
+        raise ValueError("Whole seconds, 1 to 86400, or none.")
+    return int(answer)
+
+
+def key_for(label, taken):
+    """A channel key or an id from a label: "Kitchen Temperature" is kitchen_temperature."""
+    key = "_".join("".join(c if c in "abcdefghijklmnopqrstuvwxyz0123456789" else " " for c in label.lower()).split())[:34].strip("_")
+    key, n = key if key[:1].isalpha() else ("x_" + key).strip("_"), 1
+    while (key if n == 1 else "%s_%d" % (key, n)) in taken:
+        n += 1
+    taken.add(key if n == 1 else "%s_%d" % (key, n))
+    return key if n == 1 else "%s_%d" % (key, n)
+
+
+def command_find(args):
+    if os.path.lexists(args.out):
+        raise DeviceError("%s is already there. Choose another name with --out" % args.out)
+    host, colon, port = args.server.rpartition(":")
+    if not colon or "]" in port or ":" in host.strip("[]") and host[:1] != "[":
+        host, port = args.server, ""
+    server = {"host": host.strip("[]")}
+    if port:
+        server["port"] = int(port) if port.isdigit() else -1
+    for key, value in (("tls", args.tls), ("username", args.user), ("password_file", args.password_file)):
+        if value:
+            server[key] = value
+    check_server({"mqtt": server})
+    finder = Finder()
+    try:
+        client = Mqtt(server, os.path.dirname(os.path.abspath(args.out)), print, finder.feed)
+    except (OSError, ValueError) as e:
+        raise DeviceError(str(e))
+    for topic in TOPICS:
+        client.subscribe(topic)
+    if not client.wait(8):
+        client.close()
+        raise DeviceError("cannot reach the MQTT server: %s" % client.problem)
+    print("Listening for %d seconds ..." % args.seconds, flush=True)
+    time.sleep(args.seconds)
+    client.close()
+    found = finder.results()
+    good = [f for f in found if "problem" not in f]
+    for n, f in enumerate(good, 1):
+        print("%4d  %s %s%s" % (n, "SWITCH " if f["output"] else "reading", f["label"], " (%s)" % f["unit"] if f["unit"] else ""))
+    others = [f for f in found if "problem" in f]
+    if others:
+        print("\nNot usable:")
+        for f in others:
+            print("      %s: %s" % (f["label"], f["problem"]))
+    if not good:
+        print("Nothing found that can be used. In Zigbee2MQTT, turn on its Home Assistant integration; ESPHome needs its mqtt part. See DEVICES.md.")
+        return 1
+    chosen = [good[n - 1] for n in ask("\nWhich ones? Numbers, or all: ", numbers(len(good)))]
+    if not 0 < len(chosen) <= 40:
+        raise DeviceError("choose 1 to 40, so nothing was written")
+    devices, taken = [], set()
+    for f in chosen:
+        key = key_for(f["label"], taken)
+        entry = {"id": key, "driver": f["driver"], "settings": f["settings"], "channels": {f["point"]: key}}
+        if f["output"]:
+            entry["limits"] = {f["point"]: {"maxOnSec": ask("%s: the longest it may stay on, in seconds, or none for no limit: " % f["label"], longest_run)}}
+        devices.append(entry)
+    try:
+        with open(args.out, "x", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps({"interface": INTERFACE, "devices": devices, "io": {"mqtt": server}}, indent=2, ensure_ascii=False) + "\n")
+    except OSError as e:
+        raise DeviceError("cannot write %s: %s" % (args.out, e.strerror))
+    print("\nWritten: %s\nYour project needs these channels, with exactly these keys:" % args.out)
+    for f, entry in zip(chosen, devices):
+        print("  %-36s %s, %s%s" % (entry["id"], "output" if f["output"] else "sensor", "on/off" if f["type"] == "boolean" else "number", ", " + f["unit"] if f["unit"] else ""))
+    print("\nNext: python3 devices.py approve %s" % args.out)
+    return 0
+
+
 def command_approve(args):
     config_raw = read_file(args.config)
     shown, fakes, is_local = {}, {}, local_modules(args.drivers)
@@ -159,6 +277,7 @@ def command_approve(args):
 
     config = parse(config_raw, args.config)
     items = check_devices(config, declaration_of)
+    check_server(config.get("io", {}))
     print(summary(items, config.get("io")))
     print("\nThese drivers will run with your user's rights on this computer. Read them first:")
     for name in sorted(shown):
@@ -201,11 +320,24 @@ def command_run(args):
             item["fake"] = load_fake(sources[name], name, item["declaration"].get("imports", ()))(hardware, dict(item["settings"]))
         print("[devices] FAKE devices: every reading is made up and nothing is switched", flush=True)
     else:
+        check_server(io)
+        uses = {name for item in items for name in item["declaration"]["uses"]}
         try:
-            hardware = LinuxIO(**io)
+            server = Mqtt(io["mqtt"], os.path.dirname(os.path.abspath(args.config))) if "mqtt" in uses and "mqtt" in io else None
+            hardware = LinuxIO(**dict(io, mqtt=server)) if uses - {"mqtt"} else NetworkIO(server)
+            if server:
+                server.wait(5)  # or the first look at every device would fail
         except (OSError, ValueError) as e:
             raise DeviceError(str(e))
     devices = ThreadedDevices(items, hardware, eg_node.CommandRefused, io)
+    if not args.fake and "mqtt" in uses:
+        for device in devices.devices:  # so that what the server has kept is here before the first look
+            if not device.outputs:
+                try:
+                    device.open()
+                except (OSError, ValueError, DeviceError):
+                    pass  # reading it will say why
+        time.sleep(0.5)
     # The controller program does the rest: the signed link, run times, faults and a safe stop.
     eg_node.read_sensors, eg_node.apply_command, eg_node.fail_safe = devices.read, devices.apply, devices.safe
     eg_node.LIMITS.clear()
@@ -217,8 +349,16 @@ def command_run(args):
 def main():
     ap = argparse.ArgumentParser(description="Devices for an Enriched Gravity controller (see DEVICES.md)")
     ap.add_argument("--drivers", default=os.path.join(HERE, "drivers"), help="folder with the drivers")
-    commands = ap.add_subparsers(dest="command", metavar="list | test | approve | run")
+    commands = ap.add_subparsers(dest="command", metavar="find | list | test | approve | run")
     commands.required = True
+    p = commands.add_parser("find", help="find devices through an MQTT server, and write devices.json")
+    p.add_argument("server", help="its address, such as 192.168.1.10 or 192.168.1.10:1883")
+    p.add_argument("--user", help="user name for the server")
+    p.add_argument("--password-file", help="a file that holds only the password, beside devices.json")
+    p.add_argument("--tls", action="store_true", help="use an encrypted connection")
+    p.add_argument("--seconds", type=int, default=6, help="how long to listen (default 6)")
+    p.add_argument("--out", default="devices.json", help="the file to write (default devices.json)")
+    p.set_defaults(run=command_find)
     commands.add_parser("list", help="show the drivers").set_defaults(run=command_list)
     p = commands.add_parser("test", help="run the compatibility test on fake devices")
     p.add_argument("names", nargs="*", help="drivers to test (default: all)")
