@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Live data: signed ingest from hardware nodes, the built-in simulator, command
 // queueing with hard limits and expiry, history, and the browser event stream.
+import { restValue } from './limits.js';
 import { log } from './log.js';
 import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
@@ -23,10 +24,9 @@ export const latest = (pid) => Object.fromEntries(Object.entries(liveOf(pid).val
 
 const insertSample = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
 
-export function ingest(project, values) {
+export function ingest(project, values, out = {}) {
   const L = liveOf(project.id);
   const t = now();
-  const out = {};
   for (const c of project.channels) {
     let v = values[c.key];
     if (typeof v === 'boolean') v = v ? 1 : 0;
@@ -40,8 +40,8 @@ export function ingest(project, values) {
     const discrete = c.kind === 'actuator' || c.type === 'boolean';
     // (A clock that was set back must not stop the saving until it has caught up again.)
     if (!prev || (discrete && prev.v !== v) || t < L.saved[c.key] || t - (L.saved[c.key] || 0) >= 10_000) {
-      insertSample.run(project.id, c.key, t, v);
       L.saved[c.key] = t;
+      tryWrite(() => insertSample.run(project.id, c.key, t, v)); // a full disk must not hold up readings or commands
     }
   }
   if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, clock: hubClock(), sim: !!project.sim?.enabled, v: out });
@@ -173,7 +173,25 @@ export function closeEndedStreams() {
   for (const [res, v] of viewers) if (!col.sessions.get(v.hash)) closeStream(res);
 }
 
+/** Write something the hub can do without for now. A full disk is reported once a minute, not on every reading. */
+let complained = -Infinity;
+function tryWrite(fn) {
+  try {
+    fn();
+  } catch (e) {
+    if (performance.now() - complained < 60_000) return;
+    complained = performance.now();
+    log.error('save_failed', `Could not save (is the disk full?): ${e.message}`);
+  }
+}
+
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
+
+/** automation.js checks every command here, and once more just before it is delivered. */
+let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, safeOf: (_project, c) => restValue(c), stopped: () => false };
+export const setOutputGuard = (g) => (guard = g);
+/** What "off" means for each output: { channel: value }. */
+export const safeValues = (project) => Object.fromEntries(project.channels.filter((c) => c.kind === 'actuator').map((c) => [c.key, guard.safeOf(project, c)]));
 
 const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must never fire later
 // Except for an "off": it waits for the controller however long that takes, and is then sent with
@@ -203,7 +221,6 @@ function pressTime(pressed, lastOff, lastPress) {
 const lastOffs = new Map(); // projectId -> { channel: when its safe value was last commanded }
 const lastPresses = new Map(); // projectId -> { channel: when the owner made the newest press that was accepted }
 const timesOf = (map, pid) => map.get(pid) || map.set(pid, Object.create(null)).get(pid);
-const isSafe = (c, value) => value === (c.type === 'boolean' ? 0 : c.min);
 const waiting = (x) => x.status === 'pending' || x.status === 'sent';
 
 export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source } = {}) {
@@ -214,12 +231,14 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new HttpError(400, 'bad_value', 'Value must be a number or true/false.');
   if (c.type === 'boolean' && value !== 0 && value !== 1) throw new HttpError(400, 'bad_value', 'This channel is on/off.');
   if (value < c.min || value > c.max) throw new HttpError(400, 'out_of_range', `${c.label} accepts ${c.min} to ${c.max} ${c.unit}.`.trim());
-  const isOff = isSafe(c, value);
+  const isOff = guard.isSafe(project, c, value);
   // Whoever still believes this is the simulation must not move real hardware. Only "off" always may.
-  if (!isOff && source !== sourceName(project)) {
+  if (actor !== 'automation' && !isOff && source !== sourceName(project)) {
     if (source !== undefined) throw new HttpError(409, 'source_changed', `This project now uses ${sourceName(project)}, so nothing was changed. Check the current values, then try again.`);
     if (!project.sim?.enabled) throw new HttpError(409, 'source_missing', 'This project uses live hardware, and the command did not say that it is meant for it (source: "live hardware"). In a browser, reload the page.');
   }
+  const blocked = guard.refuse(project, c, value);
+  if (blocked) throw new HttpError(409, 'output_blocked', `${c.label} may not run now: ${blocked}.`);
   const offs = timesOf(lastOffs, project.id), presses = timesOf(lastPresses, project.id);
   const created = isOff ? hubClock() : pressTime(pressed, offs[c.key], presses[c.key]);
   const byAgent = actor.startsWith('ai:');
@@ -230,12 +249,18 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
       throw new HttpError(409, 'owner_command_waiting', 'The owner has just set this output, and the controller has not confirmed it yet. Look at the new value before you change it.');
     }
   }
-  if (!isOff && !S.rateLimit(`cmd:${project.id}:${byAgent ? 'ai' : 'owner'}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
+  // Nothing may hold up a command that makes an output safe.
+  if (actor !== 'automation' && !isOff && !S.rateLimit(`cmd:${project.id}:${byAgent ? 'ai' : 'owner'}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
 
-  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending', off: isOff, forOwner: actor === 'owner', nodes: new Set(), confirmed: new Set() };
-  audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
-  if (isOff) offs[c.key] = created;
-  else if (actor === 'owner') presses[c.key] = created;
+  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending', off: isOff, forOwner: actor === 'owner', nodes: new Set(), to: new Set(), confirmed: new Set() };
+  const note = () => audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
+  if (actor !== 'automation' && !isOff) note(); // automation keeps its own log
+  guard.sent(project, c, value, actor);
+  // An "off" that waits is sent with every sync already. Automation only has to begin one.
+  const same = actor === 'automation' && isOff && !project.sim?.enabled && commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.off);
+  if (isOff && !same) offs[c.key] = created;
+  else if (!isOff && actor === 'owner') presses[c.key] = created;
+  if (same) return { id: same.id, status: same.status, source: sourceName(project) };
   if (ofOwner && isOff && actor !== 'owner') {
     if (ofOwner.off) return { id: ofOwner.id, status: ofOwner.status, source: sourceName(project) }; // that "off" is on its way already
     cmd.forOwner = true; // switched off instead: still not for an agent to undo before it is confirmed
@@ -251,6 +276,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
     for (const old of q) if (old.channel === c.key && old.status !== 'acked') old.status = 'superseded';
     q.push(cmd);
   }
+  if (actor !== 'automation' && isOff) tryWrite(note); // off first, written down second
   broadcast(project.id, 'command', { id: cmd.id, channel: cmd.channel, value, status: cmd.status, by: actor });
   return { id: cmd.id, status: cmd.status, source: sourceName(project) };
 }
@@ -263,6 +289,7 @@ function stillAllowed(project, cmd) {
   if (cmd.value < c.min || cmd.value > c.max) return false;
   if (c.type === 'boolean' && cmd.value !== 0 && cmd.value !== 1) return false;
   if (cmd.tokenId && !col.tokens.get(cmd.tokenId)) return false;
+  if (guard.refuse(project, c, cmd.value)) return false;
   return project.aiControl || !cmd.by.startsWith('ai:');
 }
 
@@ -276,8 +303,14 @@ export function switchSource(project) {
   const pid = project.id;
   resetSim(pid);
   live.delete(pid);
-  for (const c of commands.get(pid) || []) if (waiting(c) && !c.off) expire(pid, c);
+  // Nor may an "off" whose value is not the safe one any more: a design made in Simulation could have turned it into an "on".
+  const safe = (c) => {
+    const def = project.channels.find((x) => x.key === c.channel);
+    return !!def && guard.isSafe(project, def, c.value);
+  };
+  for (const c of commands.get(pid) || []) if (waiting(c) && !(c.off && (project.sim?.enabled || safe(c)))) expire(pid, c);
   commands.set(pid, (commands.get(pid) || []).filter(waiting));
+  guard.switched(project);
   if (project.sim?.enabled) trySimStep(project, 0.1); // show simulated values at once
 }
 
@@ -310,26 +343,32 @@ function simOf(project) {
   for (const c of project.channels) {
     if (st.vals[c.key] !== undefined) continue;
     const s = c.sim || {};
-    st.vals[c.key] = c.initial ?? s.initial ?? s.value ?? s.base ?? s.offset ?? (c.type === 'boolean' ? 0 : (c.min + c.max) / 2);
+    if (c.kind === 'actuator' && guard.stopped(project)) st.vals[c.key] = guard.safeOf(project, c);
+    else st.vals[c.key] = c.initial ?? s.initial ?? s.value ?? s.base ?? s.offset ?? (c.type === 'boolean' ? 0 : (c.min + c.max) / 2);
   }
   return st;
 }
 
 function simStep(project, dt) {
   const st = simOf(project);
-  const by = new Map(project.channels.map((c) => [c.key, c]));
-  for (const k of Object.keys(st.vals)) if (!by.has(k)) delete st.vals[k];
+  for (const k of Object.keys(st.vals)) if (!project.channels.some((c) => c.key === k)) delete st.vals[k];
+  simulate(project.channels, st.vals, { t: (now() - st.t0) / 1000, dt });
+  ingest(project, st.vals);
+}
+
+/** Move simulated values on by `dt` seconds. Changes `vals` and nothing else, so a preview can use it too. */
+export function simulate(channels, vals, { t, dt, random = Math.random }) {
+  const by = new Map(channels.map((c) => [c.key, c]));
   const frac = (key) => {
     const c = by.get(key);
     if (!c) return 0;
-    return c.type === 'boolean' ? (st.vals[key] ? 1 : 0) : clamp((st.vals[key] - c.min) / (c.max - c.min), 0, 1);
+    return c.type === 'boolean' ? (vals[key] ? 1 : 0) : clamp((vals[key] - c.min) / (c.max - c.min), 0, 1);
   };
-  const rnd = () => Math.random() - 0.5;
-  const t = (now() - st.t0) / 1000;
-  for (const c of project.channels) {
+  const rnd = () => random() - 0.5;
+  for (const c of channels) {
     if (c.kind === 'actuator') continue;
     const s = c.sim || { model: 'noise', base: (c.min + c.max) / 2, amplitude: (c.max - c.min) * 0.03 };
-    let v = st.vals[c.key];
+    let v = vals[c.key];
     if (s.model === 'constant') v = s.value ?? v;
     else if (s.model === 'noise') {
       const a = s.amplitude ?? 1;
@@ -339,13 +378,12 @@ function simStep(project, dt) {
     } else if (s.model === 'tank') {
       v += dt * ((s.inflow || 0) - (s.leak || 0) + (s.fillBy ? (s.fillRate || 0) * frac(s.fillBy) : 0) - (s.drainBy ? (s.drainRate || 0) * frac(s.drainBy) : 0));
     } else if (s.model === 'follow') {
-      const src = st.vals[s.source] ?? 0;
+      const src = vals[s.source] ?? 0;
       const target = (s.offset || 0) + (s.requires && frac(s.requires) <= 0.001 ? 0 : (s.gain ?? 1) * src);
       v += (target - v) * (s.lag ? 1 - Math.exp(-dt / s.lag) : 1) + rnd() * (s.noise || 0);
     }
-    st.vals[c.key] = c.type === 'boolean' ? (v ? 1 : 0) : clamp(v, c.min, c.max);
+    vals[c.key] = c.type === 'boolean' ? (v ? 1 : 0) : clamp(v, c.min, c.max);
   }
-  ingest(project, st.vals);
 }
 
 function trySimStep(project, dt) {
@@ -435,8 +473,12 @@ export function registerTelemetry(route) {
     return { channel, source: sourceName(p), ...(await (part ? readings(p, channel, ...part, 1200) : history(p, channel, Number(ctx.query.get('minutes')) || 30))) };
   });
 
-  route('POST', '/api/projects/:id/commands', { auth: 'session' }, (ctx) => {
+  route('POST', '/api/projects/:id/commands', { auth: 'session', urgent: true }, (ctx) => {
     const p = projectOf(ctx);
+    if (ctx.crowded) {
+      const c = p.channels.find((x) => x.key === ctx.body.channel && x.kind === 'actuator');
+      if (!c || !guard.isSafe(p, c, Number(ctx.body.value))) throw new HttpError(429, 'rate_limited', 'Too many requests.');
+    }
     return queueCommand(p, S.plain(ctx.body.channel), ctx.body.value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source });
   });
 
@@ -487,25 +529,43 @@ export function registerTelemetry(route) {
     const firstContact = !node.lastSeen || t - node.lastSeen > 20_000;
     node.lastSeen = t;
 
+    node.limits = Number.isSafeInteger(body.limits) && body.limits >= 0 ? body.limits : null; // the revision it keeps, if it can
     let accepted = 0;
     let commandsOut = [];
+    const taken = {}; // the readings that were accepted
+    const said = body.values && typeof body.values === 'object' && !Array.isArray(body.values) ? body.values : {};
+    const acks = Array.isArray(body.acks) ? body.acks.slice(0, 50) : [];
     if (project.sim?.enabled) {
-      // Simulation and live hardware never mix: readings are ignored and nothing is commanded.
+      // Simulation and live hardware never mix: readings are ignored and nothing is switched on.
+      commandsOut = guard.rest(project, said, acks, node.id);
     } else {
       if (body.values && typeof body.values === 'object' && !Array.isArray(body.values)) {
-        accepted = ingest(project, body.values);
+        accepted = ingest(project, body.values, taken);
         const keys = Object.keys(body.values).filter((k) => project.channels.some((c) => c.key === k)).sort();
         // A reading that is missing for once does not mean that the channel moved to another controller.
         for (const n of col.nodes.all()) if (n.projectId === project.id && n.id !== node.id) n.channels = (n.channels || []).filter((k) => !keys.includes(k));
         node.channels = [...new Set([...(node.channels || []), ...keys])].filter((k) => project.channels.some((c) => c.key === k)).sort();
       }
+      guard.reported(project, taken, node.id);
+      commandsOut = guard.rest(project, said, acks, node.id);
       const q = commands.get(project.id) || [];
       const siblings = col.nodes.all().filter((n) => n.projectId === project.id);
-      const ownerOf = (key) => siblings.find((n) => (n.channels || []).includes(key));
-      // An "off" that went to all controllers is only done once each of them has confirmed it.
+      // Who gets a command: the controller that reports the output, or the only one. An "off" also goes to every
+      // controller that is known to run the output, and to all of them if nobody knows which one has it.
+      const targetsOf = (c) => {
+        const owner = siblings.find((n) => (n.channels || []).includes(c.channel)), holders = guard.holders(project, c.channel);
+        if (!c.off) return siblings.filter((n) => (owner ? n === owner : holders.length ? n.id === holders[0] : siblings.length === 1));
+        for (const id of holders) c.to.add(id);
+        const known = siblings.filter((n) => n === owner || c.to.has(n.id));
+        return known.length ? known : siblings;
+      };
+      // The safe value may have changed since an "off" was given. What counts is the one that holds now.
+      const valueOf = (c) => {
+        const def = c.off && project.channels.find((x) => x.key === c.channel);
+        return def ? guard.safeOf(project, def) : c.value;
+      };
       const confirm = (c) => {
-        const owner = ownerOf(c.channel);
-        if (c.off && !(owner ? c.confirmed.has(owner.id) : siblings.every((n) => c.confirmed.has(n.id)))) return;
+        if (c.off && !targetsOf(c).every((n) => c.confirmed.has(n.id))) return;
         c.status = 'acked';
         broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'acked', by: c.by });
       };
@@ -513,6 +573,7 @@ export function registerTelemetry(route) {
         for (const id of body.acks.slice(0, 50)) {
           const c = q.find((x) => x.id === id && x.status === 'sent' && x.nodes.has(node.id));
           if (c) {
+            guard.acked(project, c.channel, valueOf(c), node.id);
             c.confirmed.add(node.id);
             confirm(c);
           }
@@ -523,8 +584,7 @@ export function registerTelemetry(route) {
       // knows which one that is, an "off" goes to all of them.
       for (const c of commands.get(project.id) || []) {
         if (c.status !== 'pending' && !(c.off && c.status === 'sent')) continue;
-        const owner = ownerOf(c.channel);
-        if (owner ? owner.id !== node.id : siblings.length > 1 && !c.off) continue;
+        if (!targetsOf(c).includes(node)) continue;
         if (c.confirmed.has(node.id)) {
           confirm(c); // the others may be gone, or it is known by now that this is the one
           continue;
@@ -537,23 +597,45 @@ export function registerTelemetry(route) {
         c.status = 'sent';
         c.sentAt ??= hubClock();
         c.nodes.add(node.id);
-        // The minimum may have changed since an "off" was given. Of the values from the old one to the new
-        // one, send the one closest to 0: a higher one, or a negative one, could mean "run" to the controller.
+        const value = valueOf(c);
         const def = project.channels.find((x) => x.key === c.channel);
-        const value = c.off ? clamp(0, Math.min(c.value, def.min), Math.max(c.value, def.min)) : c.value;
-        commandsOut.push({ id: c.id, channel: c.channel, value, issued: t - (hubClock() - c.created) });
+        guard.delivered(project, def, value, node.id, c.id);
+        // The range may have changed since an "off" was given. Of the values from the old "off" to the new one, send the
+        // one closest to 0: any other could mean "run" to the controller. One that keeps the limits gets the safe value
+        // that holds now, because it refuses what is outside the range in its set.
+        const closest = c.off && value === restValue(def) && node.limits === null;
+        const sent = closest ? clamp(0, Math.min(c.value, value), Math.max(c.value, value)) : value;
+        // Older programs drop whatever is over 30 seconds old, so an "off" always looks new to them. One that keeps the limits
+        // takes its safe value at any age. It gets the real one: by its own limits, an air pump may be safe when it is on.
+        commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: c.off && node.limits === null ? t : t - (hubClock() - c.created) });
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
     }
     if (firstContact || t - (node.saved || 0) > 60_000) {
       node.saved = t;
-      col.nodes.put(node.id, node);
+      tryWrite(() => col.nodes.put(node.id, node));
       if (firstContact) broadcast(project.id, 'nodes', {});
     }
 
     const reply = { ok: true, serverTime: t, mode: project.sim?.enabled ? 'simulation' : 'live', accepted, commands: commandsOut };
     // On request, tell the node which channels its project defines (used by the client's --demo link test).
     if (body.describe === true) reply.channels = project.channels.map((c) => ({ key: c.key, kind: c.kind, type: c.type, min: c.min, max: c.max, initial: c.initial, warnLow: c.warnLow, warnHigh: c.warnHigh }));
+    // A controller that keeps the limits itself says which revision it has. The set has a signature of
+    // its own, over the exact text, so that the controller can still check it after a restart.
+    if (Number.isSafeInteger(body.limits) && body.limits >= 0) {
+      let news = null;
+      try {
+        news = guard.limitsFor(project, body.limits);
+      } catch (e) {
+        log.error('limits_failed', 'Could not prepare the limits for a controller.', { error: e }); // must never cost the commands in this reply
+      }
+      const { set, day } = news || {};
+      if (day) reply.day = day;
+      if (set) {
+        const text = JSON.stringify(set);
+        reply.limits = { set: text, signature: S.hmacHex(key, `v1:limits:${node.id}:${S.sha256(text)}`) };
+      }
+    }
     const payload = JSON.stringify(reply);
     ctx.res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',

@@ -81,6 +81,7 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, zoom and move with mouse, touch or keyboard, compare with target ranges, see log entries on the time line, read exact values or view them as a table. Commands are range-checked. |
 | **History** | Hourly and daily averages, lows and highs of every sensor for five years, and what share of the time a pump or fan was on. Zoom from a year down to single hours, and download readings, summaries and the log as CSV. |
 | **Plants** (optional) | For projects that grow something. Follow each batch from start to harvest: growth stages with target ranges, a log of water tests, feeding, water changes, harvests and notes, and readings compared with the targets. Add photos, step through them by day and compare two side by side. Metric or US units. |
+| **Automation** | Schedules ("10 minutes every hour, 06:00 to 22:00") and rules ("fan on at 28 °C, off at 26 °C", or along a batch's target range). For each output: longest run and break, most per day, shortest run and pause, and conditions such as no pump when the tank is low. A preview against the simulator comes before anything can be switched on. Take over by hand for a while, and an **emergency stop** on every project page. Schedules and rules run in Simulation only for now; limits and the emergency stop also work with live hardware. The format is in [docs/automation.md](docs/automation.md). |
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude or ChatGPT in a few steps, with per-connection permissions and one-click revoke. |
@@ -320,6 +321,7 @@ Good to know:
 - Other things you removed after the backup was made come back, such as a controller, a device you removed
   from the list or a used recovery code. A device you revoked stays revoked, unless the
   database that is replaced is too damaged to read: then revoke it again. Look through the Security page after a restore.
+- Automation is off after a restore. Check your limits, run a preview and switch it on yourself. An emergency stop stays on until you release it.
 - With `EG_MASTER_KEY` set, only backups with the same key can be restored, and the key is not written to
   disk. The key is inside every backup all the same.
 - Backups are not made by themselves and are never deleted for you.
@@ -407,6 +409,7 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              address.js  online.js (going online: checks the hub's own address)
              schema.js (design validation + agent guide)
              store.js (database)  migrations.js (database upgrades)
+             automation.js (runs schedules and rules)  automation-format.js (checks them)  limits.js (decides)
              plants.js (batches, stages, grow log)  plants-catalog.js (starting plans)
              photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
              history.js (hourly and daily summaries, CSV downloads)
@@ -421,6 +424,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
              migrations.test.js (updating from 0.1.0 without losing anything)
              plants.test.js (batches, stages, grow log, photos)
              history.test.js (summaries and downloads)
+             automation.test.js, decisions.test.js, limits-cases.json (schedules, rules, limits, emergency stop)
              ai-connections.test.js (Claude and ChatGPT sign-in, limits, labels)
 ```
 
@@ -433,15 +437,16 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
   public HTTPS address), OpenAI's Secure MCP Tunnel, Claude Code itself, always-on agents such as OpenAI's Dots or
   Claude Duet, and in-app brainstorming against the live APIs.
 - Hardware cost ranges and starter parts lists are rough guides, not quotes.
-- Control logic (schedules, PID loops, interlocks) belongs on the controller, where it keeps
-  working when the network does not. The hub monitors, visualises and sends bounded commands.
+- Schedules and rules run on the hub, so they stop when it does; the controller then puts every output in its
+  safe state. Do not let anything important depend on them alone. `eg_node.py` keeps the limits also without the hub.
 - This software is not a safety system. Design the hardware to fail safe on its own.
 
 ## Roadmap
 
 - Passkeys (WebAuthn) as a second factor
 - Trying the device drivers and the MicroPython client on real hardware
-- Rules and schedules that sync to controllers
+- Limits that the controller enforces by itself, then schedules and rules for live hardware
+- pH and nutrient dosing with its own protection
 
 ## License
 

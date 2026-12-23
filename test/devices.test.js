@@ -25,18 +25,22 @@ test('MicroPython client: signed link, limits and safe state (ordinary Python, p
   t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
 });
 
-test('approved drivers report to the hub and obey it (simulated)', { skip }, (t) => obeys(t, (config) => [program, 'run', config, '--fake', '--interval', '0.5'], /FAKE devices/));
+test('approved drivers report to the hub and obey it (simulated)', { skip }, (t) => obeys(t, (config) => [program, 'run', config, '--fake', '--interval', '0.5'], /FAKE devices/, true));
 
 test('the MicroPython client talks to a real hub (ordinary Python, pretend parts)', { skip }, (t) =>
   obeys(t, () => [path.join(import.meta.dirname, 'support', 'board_run.py')], /signed link/));
 
-async function obeys(t, command, words) {
+async function obeys(t, command, words, keepsLimits = false) {
   const { hub, owner } = await Hub.claimed(t);
   const { id } = await owner.project();
   await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
   const { node, key } = (await owner.call('POST', `/api/projects/${id}/nodes`, { name: 'Pretend board' })).data;
   const dir = tempDir();
-  t.after(() => removeDir(dir));
+  let end = () => {};
+  t.after(async () => {
+    await end(); // first: it runs in that folder
+    removeDir(dir);
+  });
   const config = path.join(dir, 'devices.json');
   fs.writeFileSync(config, JSON.stringify({
     interface: 1,
@@ -49,14 +53,14 @@ async function obeys(t, command, words) {
   const approve = spawnSync(python, [program, 'approve', config], { input: 'yes\n', encoding: 'utf8', env });
   assert.equal(approve.status, 0, approve.stderr);
 
-  const run = spawn(python, command(config), { env, windowsHide: true });
+  const run = spawn(python, command(config), { env, cwd: dir, windowsHide: true });
   let log = '';
   for (const s of [run.stdout, run.stderr]) s.on('data', (c) => (log += c));
   const gone = once(run, 'exit');
-  t.after(async () => {
+  end = async () => {
     run.kill();
     await gone;
-  });
+  };
   const values = async () => (await owner.call('GET', `/api/projects/${id}`)).data.project.values;
   const until = async (check) => {
     for (let i = 0; i < 200; i++) {
@@ -76,5 +80,12 @@ async function obeys(t, command, words) {
     assert.equal(sent.status, 200, JSON.stringify(sent.data));
     return false;
   });
+  // The hub says so if a controller does not keep its limits. An emergency stop reaches both kinds.
+  const stop = (await owner.call('POST', `/api/projects/${id}/stop`)).data;
+  assert.equal(stop.stop, true);
+  await until((v) => v.refill?.v === 0);
+  const unprotected = async () => (await owner.call('GET', `/api/projects/${id}/automation`)).data.unprotected;
+  for (let i = 0; keepsLimits && i < 100 && (await unprotected()).length; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(await unprotected(), keepsLimits ? [] : ['Pretend board']);
   assert.match(log, words);
 }
