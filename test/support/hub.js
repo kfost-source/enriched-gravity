@@ -96,12 +96,19 @@ export class Hub {
     }
   }
 
-  async stop() {
+  async stop(signal) {
     if (this.proc?.exitCode === null && this.proc.signalCode === null) {
       const gone = once(this.proc, 'exit');
-      this.proc.kill();
+      this.proc.kill(signal);
       await gone;
     }
+  }
+
+  /** End the hub at once, as a power cut does, and start it again. Its stopwatch starts at zero. */
+  async cutOff() {
+    await this.stop('SIGKILL');
+    this.offset = 0;
+    await this.boot();
   }
 
   /** Ask the hub to stop, as a service manager does. Resolves to its exit code. */
