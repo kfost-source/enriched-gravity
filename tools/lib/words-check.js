@@ -77,7 +77,7 @@ export async function wordsChecks(fx, check, shots) {
       assert.match(look, /\bok\b/);
     });
     await check('every page says that the hub is out of reach, and a last count is not shown as if it were current', async () => {
-      await open('#/', says('1 of 1 controllers online'));
+      await open('#/', says('1 of 1 online'));
       await open(`${L}/hardware`, `/1 of 1 online/.test(${source}?.innerText)`);
       await hub.stop();
       await page.until(`/not known/.test(${source}.innerText)`, 'the count to go');
@@ -94,7 +94,7 @@ export async function wordsChecks(fx, check, shots) {
       assert.doesNotMatch(await text(), /1 of 1/);
       await picture('overview-link-lost');
       await hub.start();
-      await page.until(`!${bar} && ${says('1 of 1 controllers online')}`, 'recovery', 20_000);
+      await page.until(`!${bar} && ${says('1 of 1 online')}`, 'recovery', 20_000);
     });
     await page.close();
   } finally {

@@ -145,7 +145,7 @@ test('the live stream shows readings as they arrive and ends with the project', 
 test('the live stream begins with what an open page may have missed', async (t) => {
   const { hub, owner, id, node } = await live(t);
   // As public/js/views/project.js compares it with the project it has read.
-  const read = async () => { const p = (await owner.call('GET', `/api/projects/${id}`)).data.project; return [p.revision, p.updated, p.safe, p.safeUnknown, p.nodeList.map((n) => [n.id, n.name, n.online, n.refusedLimits])]; };
+  const read = async () => { const p = (await owner.call('GET', `/api/projects/${id}`)).data.project; return [p.revision, p.updated, p.safe, p.safeUnknown, p.nodeList.map((n) => [n.id, n.name, n.online, n.refusedLimits]), p.linkList.map((l) => [l.id, l.name, l.online])]; };
   const told = async () => { const s = await owner.listen(t, id), { data } = await s.until(() => s.all.find((e) => e.event === 'hello')); s.res.destroy(); return data.facts; };
   const seen = [];
   const same = async (what) => { const now = await told(); assert.deepEqual(now, await read(), what); assert.ok(!seen.includes(JSON.stringify(now)), `${what} makes no difference`); seen.push(JSON.stringify(now)); };
@@ -165,6 +165,10 @@ test('the live stream begins with what an open page may have missed', async (t) 
   await same('a controller that is back');
   await owner.call('POST', `/api/projects/${id}/nodes`, { name: 'Second' });
   await same('one more controller');
+  const { secret } = (await owner.call('POST', `/api/projects/${id}/links`, { name: 'Compressor' })).data;
+  await same('equipment with an address');
+  await fetch(`${hub.origin}/api/in/${secret}?pressure=6`);
+  await same('its first reading');
 });
 
 test('history: sampled every ten seconds, and kept only as long as the project says', async (t) => {

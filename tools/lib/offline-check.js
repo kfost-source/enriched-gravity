@@ -41,7 +41,7 @@ export async function offlineChecks(fx, check, shots) {
     await check('offline: only the listed fields are saved', async () => {
       const k = await kept(page), text = JSON.stringify(k);
       assert.deepEqual(Object.keys(k).sort(), ['gap', 'projects', 'saved', 'signIn', 'until']);
-      const allowed = ['channelDefs', 'id', 'name', 'nodes', 'nodesOnline', 'scene', 'sim', 'tier', 'tierName', 'values'];
+      const allowed = ['channelDefs', 'id', 'links', 'linksOnline', 'name', 'nodes', 'nodesOnline', 'scene', 'sim', 'tier', 'tierName', 'values'];
       for (const p of k.projects) assert.deepEqual(Object.keys(p).sort(), allowed);
       assert.doesNotMatch(text, /SECRET-/);
       for (const secret of [hub.csrf, OWNER, ...Object.values(hub.cookies)]) assert.ok(!text.includes(secret), 'a secret was saved');

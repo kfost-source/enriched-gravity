@@ -2,6 +2,17 @@
 
 The newest changes are at the top. Before you update, read [Updating](README.md#updating).
 
+## Not released yet
+
+- **The hub on a web server.** `sh deploy/setup.sh hub.example.org` starts it in a container with its own HTTPS certificate, so the dashboard
+  opens from anywhere. See [docs/hosting.md](docs/hosting.md).
+- **Connect equipment**, on the Hardware tab: a secret address for anything that can call one, with steps for Home Assistant, Shelly, ESPHome, LoRaWAN,
+  Node-RED, Python and more. The readings that arrive are listed, and you pick which ones go on the dashboard.
+- **Pair a program at your equipment** with a one-time code instead of copying a key.
+- **Download the programs for controllers** from the hub itself.
+- Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
+  one stays away.
+
 ## 1.0.0
 
 The app grew from a simulated twin into a hub that can look after real systems: it has limits, an emergency stop,

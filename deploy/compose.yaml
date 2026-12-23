@@ -1,0 +1,50 @@
+# The hub on a server of your own, with its own HTTPS address. See docs/hosting.md, or run: sh deploy/setup.sh
+name: enriched-gravity
+
+services:
+  hub:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    environment:
+      EG_ORIGIN: https://${EG_DOMAIN:?Write EG_DOMAIN=your.name into deploy/.env, or run sh deploy/setup.sh}
+      EG_TRUST_PROXY: '1' # only Caddy, below, can reach the hub
+    env_file:
+      - path: hub.env # settings of your own, one NAME=value on each line
+        required: false
+    volumes:
+      - data:/data
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 20s
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    logging: &logging
+      options: { max-size: 10m, max-file: '3' }
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      EG_DOMAIN: ${EG_DOMAIN}
+    ports: ['80:80', '443:443', '443:443/udp']
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy-config:/config
+    depends_on: [hub]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ['no-new-privileges:true']
+    logging: *logging
+
+networks:
+  default:
+    enable_ipv6: ${EG_IPV6:-false} # without it, all visitors over IPv6 look like the same one
+
+volumes:
+  data: # everything the hub knows. "docker compose down" keeps it, "down --volumes" deletes it
+  certificates:
+  caddy-config:

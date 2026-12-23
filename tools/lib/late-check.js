@@ -71,7 +71,7 @@ export async function lateChecks(fx, check) {
       await report({});
       timers.push(setInterval(send, 3000));
       await wait(500);
-      assert.match(await page.eval(`${mark}.innerText`), /no controller yet/, 'the page heard of it in another way, so this check proves nothing');
+      assert.match(await page.eval(`${mark}.innerText`), /nothing connected yet/, 'the page heard of it in another way, so this check proves nothing');
       await go(page, `/1 of 1 online/.test(${mark}.innerText)`, 2);
       assert.match(await page.eval(`${mark}.className`), /\bok\b/);
       assert.equal(await page.eval(`${says('Pretend controller')} && document.querySelector('.modal input').value`), 'Half a na', 'the open window or what was typed is gone');

@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+const drivers = ['analog', 'ds18b20', 'ezo_ec', 'ezo_ph', 'flow_pulse', 'level_switch', 'relay', 'sht31', 'simulated', 'template'];
+/**
+ * Every file by name. The folder is never listed instead: on somebody's hub it also holds their node.env,
+ * devices.json or drivers of their own. test/hardware-files.test.js fails when a new file is missing here.
+ */
+export const HARDWARE_FILES = [
+  'DEVICES.md', 'README.md', 'devices.py', 'eg_check.py', 'eg_devices.py', 'eg_fake.py', 'eg_io.py', 'eg_node.py',
+  'micropython/README.md', 'micropython/eg_board.py', 'micropython/eg_limits.py', 'micropython/main.py',
+  ...drivers.flatMap((d) => ['driver.json', 'driver.py', 'fake.py'].map((f) => `drivers/${d}/${f}`)),
+];

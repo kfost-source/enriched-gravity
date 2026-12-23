@@ -9,12 +9,15 @@ is in the [README](../README.md#project-layout), and the security rules are in
 ```
  browser ──── /api/…, live view ────┐
  Claude or ChatGPT ── /mcp, OAuth ──┤   hub (server/)          data folder
+ equipment ── /api/in/<secret> ─────┤
  controller ── /api/node/v1/sync ───┴── one Node process ───── SQLite, photos, key, backups
 ```
 
 - **The hub** is one Node.js process without dependencies. It serves the page, answers the browser,
   the AI agents and the controllers, and runs the simulator.
 - **The page** (`public/`) is plain JavaScript modules, sent as they are. There is no build step.
+- **Other equipment** sends readings to a secret address. `server/links.js` takes them in, `server/link-format.js` finds the readings in
+  almost any message, and the owner picks which ones become sensors. A link can never reach an output.
 - **A controller** (`hardware/`) calls the hub every few seconds. The hub never calls a controller, so
   nothing on the network your equipment uses has to be reachable. `devices.py` runs drivers that you approved on the
   controller, and `micropython/` does the same on small boards. The hub never sends code. See

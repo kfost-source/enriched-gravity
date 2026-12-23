@@ -31,6 +31,7 @@ import { registerOAuth } from './oauth.js';
 import { registerAi } from './ai.js';
 import { registerOnline } from './online.js';
 import { registerLinks } from './links.js';
+import { registerHardwareFiles } from './hardware-files.js';
 
 /* ---------- routes ---------- */
 
@@ -70,6 +71,7 @@ registerOAuth(route);
 registerAi(route);
 registerOnline(route);
 registerLinks(route);
+registerHardwareFiles(route);
 
 /* ---------- static files: an exact allow-list built at start-up, so no path can escape ---------- */
 

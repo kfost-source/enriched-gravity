@@ -211,6 +211,25 @@ is exactly the kind of feature that had to change. Instead:
   control off, for a redesign. Switching it back on needs an authenticator code and accepts the limits as they are
   then, so the app lists them first.
 
+## Equipment that sends readings
+
+- A **secret address** (`/api/in/…`) holds 256 random bits and belongs to one project. The hub stores only its SHA-256 hash and shows the address once.
+  Making, renewing and removing one needs a fresh authenticator code, and the old one stops working at once.
+- Whoever has the address can send readings to it, true or false ones, and nothing more. It cannot read anything, add a sensor or reach an
+  output. The owner picks which readings are shown. **So do not let a rule switch anything dangerous because of such a reading alone.**
+- Names and values are treated as outside text: cleaned, cut, and at most 200 for each link. A link takes 300 messages a minute of up to 64 KB. Requests with
+  a wrong address use an allowance of their own, so they cannot lock the owner out.
+- The hub's own log never holds the address. The Caddy set up by `deploy/` leaves addresses out of its log as well. If you use another
+  proxy, see to that yourself.
+- A **pairing code** for a program at the equipment has 12 characters, works once, for 10 minutes, and is kept only in memory. Each address on the
+  internet has 10 tries, and after 100 wrong ones altogether all codes end. The program then gets a key like any controller.
+- Such a program tells the hub the names of the sensors it found, never their readings, until the owner picks some. It cannot offer an output.
+
+### In a container
+
+- The hub runs as an ordinary user, without extra rights, and can write only to its data. Only Caddy can be reached from outside.
+- Who can control Docker on that server can read everything of the hub. So can its provider, in principle.
+
 ## Plant tracking (optional)
 
 - Batches and the grow log are reachable only by the signed-in owner on a trusted device
