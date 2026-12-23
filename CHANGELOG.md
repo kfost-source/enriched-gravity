@@ -9,13 +9,13 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 - **Your own colors:** choose the accent, "on and good", background, cards and text under **Settings**, for the dark and the light look separately.
   All text stays readable, dashboards and the twin keep their own colors, and warnings, alarms and the emergency stop stay yellow and red.
   The choice is kept on each device.
+- **Add, change or remove a sensor or an output by hand** on the dashboard, without an AI connection and without JSON. On live hardware an output, its range and
+  its safe value change only while its controller confirms that it is off.
 
 ### Improved
 
 - **Clearer where people got stuck:** restoring a backup, a new password, an empty project, a design that cannot be imported, and an output that is held back
   now say what is going on and what to do next.
-- **Add, change or remove a sensor or an output by hand** on the dashboard, without an AI connection and without JSON. On live hardware an output, its range and
-  its safe value change only while its controller confirms that it is off.
 
 ## 1.0.0
 
