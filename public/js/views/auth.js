@@ -33,7 +33,7 @@ function hero() {
     orbit(),
     h('div.brand', 'Enriched Gravity'),
     h('div',
-      h('h1', 'Grow more.', h('br'), h('span', 'Run on less.')),
+      h('h1', 'Your systems.', h('br'), h('span', 'Your own hub.')),
       h('p.tagline', TAGLINE)),
     h('div.gate-points',
       h('div', h('b', 'Yours alone'), 'One owner, approved devices only. Nothing is hosted for anyone else.'),

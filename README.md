@@ -1,12 +1,13 @@
 # Enriched Gravity
 
-**Open-source automation for easy-to-run, energy-efficient indoor hydroponic farms.**
+**A self-hosted hub for your own automated systems.**
 
-Enriched Gravity is a self-hosted hub for your own automated systems: anything from one valve
-metering water out of a small tank to an off-grid tiny house with hydroponics, solar, batteries
-and smart-home functions. You describe a project, an AI agent you already use (Claude or ChatGPT) designs
-it with you, and the hub shows it as a live 2D/3D digital twin with a dashboard and controls:
-first simulated, then driven by your real hardware.
+Enriched Gravity runs on your own computer and connects to equipment you build or already have:
+anything from one valve on a small tank to a machine with dozens of pumps and sensors, a workshop,
+or an off-grid home with solar and batteries. What it automates is up to you. You describe a
+project, an AI agent you already use (Claude or ChatGPT) designs it with you, and the hub shows it
+as a live 2D/3D digital twin with a dashboard and controls: first simulated, then driven by your
+real hardware.
 
 - **Yours alone.** One owner per instance, signing in only from devices on an approved list.
   Nobody else's devices or projects are hosted. Other people run their own copy.
@@ -75,10 +76,10 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | | |
 |---|---|
 | **Overview** | Your projects, plus an empty **+** widget to start a new one. |
-| **New project** | A six-step scale (single control loop → countertop → rack → room → greenhouse → off-grid tiny house) with rough hardware cost, build time and complexity for each; creative sparks; site, hardware, twin and dashboard settings; open/repairable and safety principles. Everything is written live into a **brief for your AI** you can edit. |
+| **New project** | A six-step scale (single control loop → benchtop system → complete machine → room or workshop → building → off-grid home) with rough hardware cost, build time and complexity for each; creative sparks; site, hardware, twin and dashboard settings; open/repairable and safety principles. Everything is written live into a **brief for your AI** you can edit. |
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. |
 | **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, read exact values or view them as a table. Commands are range-checked. |
-| **Plants** | Follow each batch from seed to harvest: growth stages with target ranges, a log of water tests, feeding, water changes, harvests and notes, and readings compared with the targets. Add photos, step through them by day and compare two side by side. Metric or US units. **History** keeps hourly and daily averages, lows and highs of every sensor for five years, shows what share of the time a pump or fan was on, and downloads readings, summaries and the log as CSV. |
+| **Plants** (optional) | For projects that grow something. Follow each batch from start to harvest: growth stages with target ranges, a log of water tests, feeding, water changes, harvests and notes, and readings compared with the targets. Add photos, step through them by day and compare two side by side. Metric or US units. **History** keeps hourly and daily averages, lows and highs of every sensor for five years, shows what share of the time a pump or fan was on, and downloads readings, summaries and the log as CSV. |
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude or ChatGPT in a few steps, with per-connection permissions and one-click revoke. |
@@ -218,19 +219,19 @@ it a domain name and TLS. Two free ways:
 certificates automatically):
 
 ```
-farm.example.org {
+hub.example.org {
     reverse_proxy 127.0.0.1:8787
 }
 ```
 
 ```bash
-EG_ORIGIN=https://farm.example.org EG_TRUST_PROXY=1 npm start
+EG_ORIGIN=https://hub.example.org EG_TRUST_PROXY=1 npm start
 ```
 
 **Or TLS in the hub itself**, with a certificate you already have:
 
 ```bash
-EG_ORIGIN=https://farm.example.org EG_HOST=0.0.0.0 EG_PORT=443 EG_TLS_CERT=/path/fullchain.pem EG_TLS_KEY=/path/privkey.pem npm start
+EG_ORIGIN=https://hub.example.org EG_HOST=0.0.0.0 EG_PORT=443 EG_TLS_CERT=/path/fullchain.pem EG_TLS_KEY=/path/privkey.pem npm start
 ```
 
 If you only need your own devices (not Claude or ChatGPT), a private overlay network
@@ -388,6 +389,9 @@ The goals and the latest numbers are in [docs/performance.md](docs/performance.m
 
 ## Project layout
 
+[How the app is put together](docs/architecture.md), [how to work on it](CONTRIBUTING.md) and
+[what changed](CHANGELOG.md) have pages of their own.
+
 ```
 server/      index.js (router, request pipeline)   security.js (crypto, headers, limits)
              auth.js (owner, devices, sessions)    oauth.js (connector sign-in, tokens)
@@ -398,11 +402,12 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
              history.js (hourly and daily summaries, CSV downloads)
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
-public/      index.html, css/, js/ (dom, api, app, theme, catalog, chart, twin3d, twin2d, widgets, qr, views/)
+public/      index.html, sw.js, css/, js/ (dom, api, app, offline, theme, catalog, chart, twin3d, twin2d, widgets, qr, views/)
 hardware/    eg_node.py (reference node client), README.md (protocol)
              devices.py, drivers/ (open device interface, see DEVICES.md), micropython/ (ESP32, Pico W)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed-in demo on throwaway data)
              ui-check.js (tries every screen in Firefox)     measure.js (speed and size)
+             check-speed.js (limits for start-up and memory, shows size)
 test/        smoke.test.js (end-to-end security and behaviour checks)
              migrations.test.js (updating from 0.1.0 without losing anything)
              plants.test.js (batches, stages, grow log, photos)
@@ -428,7 +433,6 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
 - Passkeys (WebAuthn) as a second factor
 - Trying the device drivers and the MicroPython client on real hardware
 - Rules and schedules that sync to controllers
-- Data export (CSV) and long-term history roll-ups
 
 ## License
 
