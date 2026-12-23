@@ -536,6 +536,7 @@ class HubLimits:
     SETTLE = 30      # seconds a sensor must be good for after a fault
     TRUST_SENT = 30  # how long a command counts as running although the hardware says otherwise
     REPORT = 60      # how long an output's own report counts
+    DAY = 86_400
 
     def __init__(self, data, before=None, after_restart=False, own_safe=None):
         self.data, self.limits, self.stop = data, data["limits"], data["stop"]
@@ -550,7 +551,7 @@ class HubLimits:
 
     @staticmethod
     def fresh(after_restart):
-        o = {"sent": None, "sent_age": 0, "ordered": False, "told": 0, "still": 0, "running": False, "run": 0, "off": None, "date": "", "daily": 0, "blocked": None, "ending": False}
+        o = {"sent": None, "sent_age": 0, "ordered": False, "told": 0, "still": 0, "running": False, "run": 0, "off": None, "date": "", "daily": 0, "back": "", "since": 0, "blocked": None, "ending": False}
         if after_restart:
             o.update(run=math.inf, off=0)  # it may have run until just now, so begin with the break
         return o
@@ -614,6 +615,25 @@ class HubLimits:
                 reason = reason or f"{sensor} is " + {"on": "on", "off": "off", "below": "too low", "above": "too high"}[block]
         return reason
 
+    @classmethod
+    def count_day(cls, o, date, elapsed):
+        """Does the time used belong to today? As in the hub's limits.js. "back" is the day that it was counted for, before
+        the hub's date went back by more than two days. Until the date is there again, only the very next day or 24 hours
+        of this program running ("since") begin a new one, however the date is corrected. Without a date, nothing does."""
+        if not date:
+            return
+        if o["back"]:
+            o["since"] += elapsed
+        later = date > o["date"]
+        if o["since"] >= cls.DAY or later and date != o["back"] and (date > o["back"] or date == day_after(o["date"])):
+            o["date"], o["daily"], o["back"], o["since"] = date, 0, "", 0
+        elif later:
+            o["date"] = date
+            if date == o["back"]:
+                o["back"], o["since"] = "", 0
+        elif o["date"] > day_after(day_after(date)):
+            o["back"], o["date"] = max(o["back"], o["date"]), date
+
     def step(self, elapsed, date, readings):
         """One moment. `elapsed` is in seconds, `date` the local date as text, `readings` is
         {channel: (value, age)}. Returns {output: reason} for each that must be at its safe value."""
@@ -625,10 +645,7 @@ class HubLimits:
             sent_on = o["sent"] is not None and o["sent"] != safe
             said_on = reading is not None and not self.same(key, reading[0], safe)
             running = said_on or (sent_on and (not fresh or reading[1] >= o["sent_age"] or o["sent_age"] < self.TRUST_SENT))
-            if date > o["date"]:
-                o.update(date=date, daily=0)
-            elif date and o["date"] > day_after(day_after(date)):
-                o["date"] = date  # the hub's clock was wrong for a while. The next midnight must count again
+            self.count_day(o, date, elapsed)
             # The time since the last look belongs to what the output was doing then.
             if o["running"]:
                 o["run"] += elapsed
@@ -777,6 +794,7 @@ class Controller:
         self.calendar = Calendar()
         self.looked, self.asked, self.saved = now, {}, now
         self.limits_file, self.unsaved, self.save_failed = limits_file, False, False
+        self.uncertain = set()  # outputs with time used, on a date that may be wrong
         self.load_limits()
 
     def check_stop(self):
@@ -861,6 +879,7 @@ class Controller:
             for key, (date, daily) in kept["used"].items():
                 state = self.hub.state.get(key) or self.hub.gone.setdefault(key, self.hub.fresh(True))
                 state.update(date=date, daily=daily)
+                state["back"], state["since"] = kept.get("back", {}).get(key, ("", 0))  # older versions do not save it
         except FileNotFoundError:
             pass  # none yet
         except Exception as e:
@@ -873,7 +892,8 @@ class Controller:
             return  # enforce_hub_limits() comes back to it
         self.saved, self.unsaved = time.monotonic(), False
         used = {k: [o["date"], o["daily"]] for k, o in {**self.hub.gone, **self.hub.state}.items() if o["daily"]}
-        kept = json.dumps({"used": used, "safe": self.hub.safe if self.hub.stop else {}})
+        back = {k: [o["back"], o["since"]] for k, o in {**self.hub.gone, **self.hub.state}.items() if k in used and o["back"]}
+        kept = json.dumps({"used": used, "back": back, "safe": self.hub.safe if self.hub.stop else {}})
         self.disk.submit(Job(self.write_limits, {"limits": self.hub_text, "signature": self.hub_signature,
                                                  "kept": kept, "keptSignature": self.node.sign_kept(kept, self.hub_signature)}))
 
@@ -968,6 +988,9 @@ class Controller:
         counted = any("maxDailySec" in rules for rules in self.hub.limits.values())
         if counted and (stopped or (ran and now - self.saved >= SAVE_SECONDS)):
             self.unsaved = True
+        uncertain = {k for k, o in self.hub.state.items() if o["back"] and o["daily"]}
+        if uncertain != self.uncertain or (uncertain and now - self.saved >= 3600):
+            self.uncertain, self.unsaved = uncertain, True  # with "since", or many restarts would hold the time for ever
         if self.unsaved or (self.save_failed and now - self.saved >= SAVE_SECONDS):
             self.save_limits()
 

@@ -16,6 +16,8 @@ TRUST_SENT = 30000        # how long a command counts as running although the ha
 REPORT = 60000            # how long an output's own report counts
 SAVE_MS = 60000           # how often the time used today is saved while an output runs
 RETRY_SAVE_MS = 20000     # when to try again if that failed
+DAY = 86400000
+HOUR = 3600000
 VERSION = 1
 NO_FILE = 2               # ENOENT
 
@@ -135,7 +137,7 @@ class Rules:
     def fresh():
         """It may have run until just now, so begin with the break."""
         return {"sent": None, "sent_age": 0, "ordered": False, "told": 0, "still": 0, "running": False,
-                "run": FOREVER, "off": 0, "date": "", "daily": 0, "blocked": None, "ending": False}
+                "run": FOREVER, "off": 0, "date": "", "daily": 0, "back": "", "since": 0, "blocked": None, "ending": False}
 
     def same(self, key, a, b):
         c = self.outputs[key]
@@ -200,6 +202,25 @@ class Rules:
                 reason = reason or "%s is %s" % (sensor, {"on": "on", "off": "off", "below": "too low", "above": "too high"}[block])
         return reason
 
+    @staticmethod
+    def count_day(o, date, elapsed):
+        """Does the time used belong to today? As in the hub's limits.js. "back" is the day that it was counted for, before
+        the hub's date went back by more than two days. Until the date is there again, only the very next day or 24 hours
+        of this program running ("since") begin a new one, however the date is corrected. Without a date, nothing does."""
+        if not date:
+            return
+        if o["back"]:
+            o["since"] += elapsed
+        later = date > o["date"]
+        if o["since"] >= DAY or later and date != o["back"] and (date > o["back"] or date == next_day(o["date"])):
+            o["date"], o["daily"], o["back"], o["since"] = date, 0, "", 0
+        elif later:
+            o["date"] = date
+            if date == o["back"]:
+                o["back"], o["since"] = "", 0
+        elif o["date"] > next_day(next_day(date)):
+            o["back"], o["date"] = max(o["back"], o["date"]), date
+
     def step(self, elapsed, date, readings):
         """One moment. `elapsed` in ms, `date` the local date as text, `readings` {channel: (value, age in ms)}.
         Returns {output: reason} for each that must be at its safe value."""
@@ -212,10 +233,7 @@ class Rules:
             sent_on = o["sent"] is not None and o["sent"] != safe
             said_on = reading is not None and not self.same(key, reading[0], safe)
             running = said_on or sent_on and (not fresh or reading[1] >= o["sent_age"] or o["sent_age"] < TRUST_SENT)
-            if date > o["date"]:
-                o["date"], o["daily"] = date, 0
-            elif date and o["date"] > next_day(next_day(date)):
-                o["date"] = date  # the hub's clock was wrong for a while. The next midnight must count again
+            self.count_day(o, date, elapsed)
             # The time since the last look belongs to what the output was doing then.
             if o["running"]:
                 o["run"] += elapsed
@@ -389,6 +407,7 @@ class Limits:
         self.unconfirmed = False  # a copy was damaged: the other may not be the newest set
         self.retry_at = None    # when to try to save again, if it failed the last time
         self.running = []       # outputs with a daily limit that were running at the last look
+        self.uncertain = []     # outputs with time used, on a date that may be wrong
         if store:
             self.load()
 
@@ -413,6 +432,7 @@ class Limits:
                 if o is None:
                     o = self.rules.gone[key] = Rules.fresh()
                 o["date"], o["daily"] = date, daily
+                o["back"], o["since"] = kept.get("back", {}).get(key, ("", 0))  # older versions do not save it
             if self.store.damaged:  # perhaps the power failed during a write, or this is not the newest set
                 self.unconfirmed = True
                 self.problem = "one copy of the saved limits is damaged, and the hub has not confirmed the other yet"
@@ -433,13 +453,15 @@ class Limits:
             return
         self.saved = self.clock_ms()
         try:
-            used = {}
+            used, back = {}, {}
             for states in (self.rules.gone, self.rules.state):
                 for key, o in states.items():
                     if o["daily"] or key in self.running:
                         # If the power fails now, nobody knows how long it went on, so count until the next time.
                         used[key] = [o["date"], o["daily"] + (SAVE_MS if key in self.running else 0)]
-            self.store.save({"set": self.rules.data, "own": self.made_for, "used": used})
+                        if o["back"]:
+                            back[key] = [o["back"], o["since"]]
+            self.store.save({"set": self.rules.data, "own": self.made_for, "used": used, "back": back})
             self.retry_at = None
         except Exception as e:
             self.unsaved, self.retry_at = True, self.clock_ms() + RETRY_SAVE_MS
@@ -531,6 +553,9 @@ class Limits:
         running = sorted(k for k, o in self.rules.state.items() if o["running"] and "maxDailySec" in self.rules.limits.get(k, ()))
         if running != self.running or running and now - self.saved >= SAVE_MS:
             self.running, self.unsaved = running, True  # save(), once nothing waits to be switched off
+        uncertain = sorted(k for k, o in self.rules.state.items() if o["back"] and o["daily"])
+        if uncertain != self.uncertain or uncertain and now - self.saved >= HOUR:
+            self.uncertain, self.unsaved = uncertain, True  # with "since", or many restarts would hold the time for ever
         return due
 
     def is_there(self, key, reading, safe):

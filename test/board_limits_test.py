@@ -545,6 +545,63 @@ class OnABoard(unittest.TestCase):
             rules.sent("pump_on", 1 if date[:4] == "2099" else 0)
         self.assertEqual(used, [0, 10_000, 20_000, 10_000], "kept until midnight, then it starts over")
 
+    def test_a_date_that_goes_back_frees_nothing_over_restarts_and_without_the_hub(self):
+        limits, old, right = {"pump_on": {"maxDailySec": 30}}, {"date": "2024-06-01", "left": 40_000}, {"date": "2026-03-10", "left": 30_000}
+
+        def runs(rig, day, seconds=70):
+            """Does it run at all, if it is told to all the time?"""
+            rig.more = {"day": day}
+            ran = False
+            for _ in range(seconds):
+                rig.wait(1, ("pump_on", 1))
+                ran = ran or rig.on()
+            return ran
+
+        rig = self.rig(PUMP, limits=limits)
+        rig.wait(40, ("pump_on", 1))
+        self.assertFalse(rig.on(), "used up")
+        for name, day in (("the old date", old), ("the old date again", old), ("a step", {"date": "2025-06-01", "left": 40_000}), ("the right one", right), ("the right one again", right)):
+            self.assertFalse(runs(self.rig(PUMP, start=False), day), name)
+        rig = self.rig(PUMP, start=False)
+        self.assertFalse(runs(rig, old))
+        with mock.patch.object(rig, "sync", side_effect=eg_board.LinkError("no hub")):
+            rig.wait(600, every=10)
+        self.assertFalse(runs(rig, right), "the date was set right while it was offline")
+        self.assertTrue(runs(rig, {"date": "2026-03-11", "left": 80_000}), "the next day")
+
+    def test_an_uncertain_date_holds_the_time_for_a_day_at_most_also_over_restarts(self):
+        limits = {"pump_on": {"maxDailySec": 30}}
+        rig = self.rig(PUMP, limits=limits)
+        rig.more = {"day": {"date": "2099-01-01", "left": 80_000}}
+        rig.wait(40, ("pump_on", 1))
+        rig.more = {"day": {"date": "2026-03-10", "left": 80_000}}
+        rig.wait(10, ("pump_on", 1))
+        self.assertFalse(rig.on())
+        for n in range(1, 6):  # 8 hours on every second day, ended by a power cut
+            rig = self.rig(PUMP, start=False)
+            rig.more = {"day": {"date": "2026-03-%02d" % (10 + 2 * n), "left": 80_000}}
+            rig.wait(8 * 3600, every=30)
+            if not rig.controller.hub.refusal("pump_on", 1, False):
+                break
+        self.assertIn(n, (3, 4))
+
+    def test_a_file_from_before_and_one_for_an_older_program(self):
+        limits = {"pump_on": {"maxDailySec": 30}}
+        rig = self.rig(PUMP, limits=limits)
+        rig.wait(40, ("pump_on", 1))
+        store = rig.controller.hub.store
+        kept = store.load()
+        self.assertEqual(sorted(kept), ["back", "count", "own", "set", "used"])
+        self.assertEqual([len(v) for v in kept["used"].values()], [2], "an older program expects these two")
+        del kept["back"]
+        store.save(kept)
+        store.save(kept)
+        rig = self.rig(PUMP, start=False)
+        rig.more = {"day": DAY}
+        rig.wait(70, ("pump_on", 1))
+        self.assertFalse(rig.on(), "the time used is still known")
+        self.assertIsNone(rig.controller.hub.problem)
+
     def test_no_memory_for_the_set_itself(self):
         rig = self.rig(PUMP)
         rig.extra = [{"limits": signed(hub_set(revision=9))}]
