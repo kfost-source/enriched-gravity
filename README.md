@@ -214,6 +214,28 @@ All settings are environment variables, read once at start-up.
 **Back up `data/`** (the database and `master.key` together). Without the master key the stored
 authenticator secret and node keys cannot be decrypted.
 
+## Updating
+
+Stop the app, replace its files with the new version (keep your `data/` folder), and start it again:
+
+```bash
+git pull
+```
+
+```bash
+npm start
+```
+
+If the new version stores data differently, it upgrades your database as it starts. It first saves
+a copy in `data/backups/` (the last three are kept), then makes every change in one step: either
+all of it works, or your data stays exactly as it was and the app tells you why.
+
+Versions after 0.1.0 refuse to open a database newer than themselves. Version 0.1.0 itself does
+not check, so never start it on an upgraded database without restoring the backup first. To go back,
+stop the app, move `enriched-gravity.db`, `enriched-gravity.db-wal` and `enriched-gravity.db-shm`
+out of `data/`, copy the backup to `data/enriched-gravity.db`, and start the older version.
+Anything recorded since the upgrade is not in that copy.
+
 ## In-app brainstorming (optional)
 
 The connector above is the main way to work with Claude and needs nothing extra. If you would
@@ -248,11 +270,13 @@ styles, no `innerHTML`, no third-party origins. Build DOM with the `h()` helper 
 server/      index.js (router, request pipeline)   security.js (crypto, headers, limits)
              auth.js (owner, devices, sessions)    oauth.js (connector sign-in, tokens)
              mcp.js (agent tools)                  schema.js (design validation + agent guide)
+             store.js (database)  migrations.js (database upgrades)
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js  ai.js
 public/      index.html, css/, js/ (dom, api, app, catalog, twin3d, twin2d, widgets, qr, views/)
 hardware/    eg_node.py (reference node client), README.md (protocol)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)
 test/        smoke.test.js (end-to-end security and behaviour checks)
+             migrations.test.js (updating from 0.1.0 without losing anything)
 ```
 
 ## Honest limits
