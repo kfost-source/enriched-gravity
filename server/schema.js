@@ -204,6 +204,7 @@ export function validateChannels(input) {
     const c = obj(raw, w, ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'precision', 'widget', 'warnLow', 'warnHigh', 'group', 'initial', 'labels', 'sim']);
     const key = ident(c.key, `${w}.key`, KEY_RX);
     if (keys.has(key)) fail(`${w}.key`, `"${key}" is used twice`);
+    if (key in {}) fail(`${w}.key`, 'this name is reserved');
     keys.add(key);
     const kind = oneOf(c.kind, `${w}.kind`, ['sensor', 'actuator']);
     const type = oneOf(c.type, `${w}.type`, ['number', 'boolean'], 'number');

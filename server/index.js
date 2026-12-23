@@ -18,6 +18,7 @@ import { registerTelemetry, startTelemetry } from './telemetry.js';
 import { registerPlants } from './plants.js';
 import { registerPhotos } from './photos.js';
 import { registerHistory, startHistory } from './history.js';
+import { registerAutomation, startAutomation } from './automation.js';
 import { registerHealth } from './health.js';
 import { registerBackups, startBackups, stopBackups } from './backup-api.js';
 import { registerMcp } from './mcp.js';
@@ -50,6 +51,7 @@ registerProjects(route);
 registerTelemetry(route);
 registerPlants(route);
 registerPhotos(route);
+registerAutomation(route);
 registerHistory(route);
 registerHealth(route);
 registerBackups(route);
@@ -154,7 +156,8 @@ async function handle(req, res) {
   const ctx = { req, res, url, query: url.searchParams, params: {}, body: null, raw: null, ip, shell, cookies: S.parseCookies(req) };
   try {
     const allowance = allowanceOf(ctx);
-    if (allowance && !S.rateLimit(allowance, 600, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many requests.');
+    const crowded = !!allowance && !S.rateLimit(allowance, 600, 60_000);
+    const tooMany = () => new HttpError(429, 'rate_limited', 'Too many requests.');
 
     let pathKnown = false;
     for (const r of routes) {
@@ -166,6 +169,9 @@ async function handle(req, res) {
       r.keys.forEach((k, i) => (ctx.params[k] = m[i + 1]));
       break;
     }
+    // The emergency stop and switching off still work for the signed-in owner, however much was asked of the hub.
+    if (crowded && !match?.opts.urgent) throw tooMany();
+    ctx.crowded = crowded;
     if (!match) throw new HttpError(pathKnown ? 405 : 404, pathKnown ? 'method_not_allowed' : 'not_found');
     const { opts } = match;
 
@@ -179,7 +185,7 @@ async function handle(req, res) {
       }
       loadSession(ctx, req.headers['x-eg-background'] === '1' || /\/stream$/.test(url.pathname));
       if (opts.auth === 'session' || opts.auth === 'sudo') {
-        if (!ctx.session) throw new HttpError(401, 'unauthenticated');
+        if (!ctx.session) throw crowded ? tooMany() : new HttpError(401, 'unauthenticated');
         if (UNSAFE.has(req.method) && !S.safeEqual(req.headers['x-eg-csrf'] || '', ctx.session.csrf)) throw new HttpError(403, 'csrf');
         if (opts.auth === 'sudo' && ctx.session.sudoUntil < S.now()) {
           throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
@@ -242,6 +248,7 @@ server.listen(cfg.port, cfg.host, () => {
   if (!cfg.secure) log.info('plain_http', 'loopback development mode (plain HTTP). Use HTTPS for anything reachable from a network.');
   initSetup();
   startTelemetry();
+  startAutomation();
   startHistory();
   startBackups();
 });

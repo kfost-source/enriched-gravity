@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Automation tab and the emergency stop button. Colours come from app.css. */
+.estop .btn { font-weight: 600; }
+.estop-card { border-color: var(--danger); }
+ul.plain { list-style: none; margin: 0; padding: 0; }
+ul.plain.mt { margin-top: 12px; }
+.auto-out { display: flex; gap: 14px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.auto-out:last-child { border-bottom: 0; }
+.auto-out > .grow { min-width: 0; }
+.auto-out > .row { flex: none; }
+.warn-text { color: var(--amber); }
+/* Two classes and an element, like the narrower rule in plants.css that it replaces. */
+.modal div.field .time-row select.input { width: 112px; }
+.day-seg { flex-wrap: wrap; }
+.lanes { display: grid; gap: 14px; }
+.lane { position: relative; margin-top: 6px; border-radius: 6px; background: var(--panel-3); overflow: hidden; touch-action: pan-y; }
+.lane svg { display: block; width: 100%; height: 26px; }
+.lane-run { fill: var(--accent); }
+.lane-mark { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--text); pointer-events: none; }
+.auto-log { max-height: 340px; overflow-y: auto; }
+.auto-log li { padding: 5px 0; font-size: 13.5px; }
+@media (max-width: 560px) {
+  .auto-out { flex-wrap: wrap; }
+  .auto-out > .grow { flex: 1 1 200px; }
+}

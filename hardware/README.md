@@ -53,7 +53,14 @@ or Pico W, see [micropython/README.md](micropython/README.md).
    | `restSec` | break after which the run time starts over | 60, or `minOffSec` if that is longer |
    | `minOffSec` | shortest time off after any stop | 0 |
    | `safe` | the safe value, always accepted; any other value counts as running | 0 |
-   | `min`, `max` | range of accepted values. Do not set `min` above the channel's minimum in the hub, or its "off" is refused | only the hub's range applies |
+   | `min`, `max` | range of accepted values. They must include the safe value the hub shows for the output, or its "off" is refused | only the hub's range applies |
+
+   Limits you set in the hub are kept here as well, with its signature, in `NODE_ID.limits.json` next to
+   the `--env` file (or `--limits-file PATH`). They hold without the hub and over a restart. Where both have a limit, the
+   stricter one wins, and a safe value from the hub outside your `min` and `max` is not used. An output with
+   a `maxOnSec` in the hub does not need an entry in `LIMITS`.
+
+   If you set no safe value in the hub, it uses off, or the value in the range closest to 0: 0 for -100 to 100, 20 for 20 to 100.
 
 4. Run it for real, ideally as a service that restarts on boot:
 
@@ -69,9 +76,11 @@ and exit; exit code 1 on failure).
 | Event | Response |
 |---|---|
 | Start (even with broken settings), and stop (Ctrl+C, `SIGTERM` from a service manager, closed terminal) | `fail_safe()` runs. A second Ctrl+C cannot interrupt it. |
-| A sensor raises an error, returns something that is not a number, or does not answer within 10 seconds | Logged and left out; the other readings are still sent. `fail_safe()` runs once, when the fault appears. While any sensor is broken, outputs only accept their safe value. |
+| A sensor raises an error, returns something that is not a number, or does not answer within 10 seconds | Logged and left out; the other readings are still sent. `fail_safe()` runs once, when the fault appears. While any sensor is broken, outputs only accept their safe value, except those that have more than a safe value under limits in the hub: there the conditions you set decide. |
 | An output reaches `maxOnSec`, whether or not the hub can be reached | It is switched to its safe value. If that fails or takes over 3 seconds, `fail_safe()` runs. Sending "on" again, a short break or a restart does not give it more time. |
-| A command beyond `LIMITS` | Refused, and never reported as done. |
+| An emergency stop in the hub | Every output goes to its safe value and stays there, also after a restart, until the hub sends a newer set of limits without it. |
+| The saved limits were altered or damaged | Outputs only accept their safe value until the hub has sent the limits again. |
+| A command beyond `LIMITS` or the hub's limits | Refused, and never reported as done. |
 | `apply_command()` raises an error or hangs | Logged, `fail_safe()` runs, and the rest of that batch is dropped. The hub is never told the command was done, so it expires there. While a hung command has not come back, no other is accepted; if it comes through late, `fail_safe()` runs again. |
 | A command for an output's safe value ("off") | Always accepted, whatever else is wrong and however old it is. |
 | 5 failed syncs in a row | `fail_safe()` runs. |
@@ -109,12 +118,13 @@ X-EG-Signature: <64 hex characters>
 **Request body** (at most 32 KiB):
 
 ```json
-{ "values": { "tank_level": 71.4, "valve_open": 25 }, "acks": ["c_9f2…"], "describe": false }
+{ "values": { "tank_level": 71.4, "valve_open": 25 }, "acks": ["c_9f2…"], "describe": false, "limits": 0 }
 ```
 
 - `values`: current readings and actuator states. Keys that are not channels of the project are ignored.
 - `acks`: ids of commands this node has applied since its last sync.
 - `describe` (optional): when `true`, the reply also lists the project's channels.
+- `limits` (optional): the revision of the limits this node has, or 0. Send it only if the node enforces them.
 
 **Request signature:**
 
@@ -137,9 +147,20 @@ The key is the `EG_NODE_KEY` string, used as UTF-8 bytes. The timestamp is the e
 }
 ```
 
-- `mode` is `"live"` or `"simulation"`. In simulation the hub ignores readings and sends no commands, so put outputs in their safe state when it begins.
+- `mode` is `"live"` or `"simulation"`. In simulation the hub ignores readings, so put outputs in their safe state when it begins. The only commands it sends then put outputs that ran in live mode, or run during an emergency stop, back to the safe value they had in live mode (0 if the project was never live). Their ids start with `rest:`; acknowledge them like any other.
 - `commands`: apply each one, then include its `id` in `acks` on the next sync. Drop any command
-  where `serverTime - issued` is more than 30 000 ms.
+  where `serverTime - issued` is more than 30 000 ms, except one that sets an output to its safe value: always apply that.
+  An "off" is repeated until you confirm it. If you send `limits`, its `issued` stays the time it was first given. Otherwise it is always new.
+- With `limits`, `day`: `{ "date": "2026-03-10", "left": 3600 }`, the date in the project's time zone and the
+  seconds until midnight there. If the node's revision is not the current one, also
+  `limits`: `{ "set": "…", "signature": "…" }`. Act on it before any command in the same reply. `set` is JSON text, described in
+  [docs/automation.md](../docs/automation.md). Its signature covers that exact text, so keep the text as it is:
+
+  ```
+  hex( HMAC-SHA256( node_key, "v1:limits:" + node_id + ":" + hex(SHA-256(set)) ) )
+  ```
+
+  Refuse a set that is not signed, not newer, for another project, or has anything in it you do not know.
 - With `describe`, a `channels` array of `{key, kind, type, min, max, initial, warnLow, warnHigh}`.
 
 **Reply signature**, in the `X-EG-Signature` response header. **Verify it before acting:**

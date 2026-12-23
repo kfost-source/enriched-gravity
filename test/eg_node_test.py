@@ -5,11 +5,16 @@ Every test drives the real main() loop. Nothing here touches a pin or the networ
 Run with: npm test   (or: python3 test/eg_node_test.py)
 """
 import contextlib
+import datetime
+import hashlib
+import hmac
 import io
+import json
 import os
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -78,7 +83,7 @@ class Rig:
         self.pump = 0
         self.note()
 
-    def sync(self, _node, values, acks=(), describe=False, _retry=True):
+    def sync(self, _node, values, acks=(), describe=False, limits=0, _retry=True):
         self.values.append(dict(values))
         self.acks.append(list(acks))
         self.events.append(("sync",))
@@ -595,6 +600,377 @@ class Hanging(unittest.TestCase):
         self.assertIn("the hub is unreachable", rig.log)
 
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+CHANNELS = [{"key": "pump", "kind": "actuator", "type": "boolean", "min": 0, "max": 1},
+            {"key": "vent", "kind": "actuator", "type": "number", "min": 0, "max": 100},
+            {"key": "level", "kind": "sensor", "type": "number", "min": 0, "max": 100}]
+LOW = {"sensor": "level", "block": "below", "at": 15, "clear": 20}
+
+
+def hub_set(limits=None, revision=5, **more):
+    return {"version": 1, "project": "p_1", "revision": revision, "stop": False, "timeZone": "UTC",
+            "channels": CHANNELS, "sensors": {}, "limits": limits or {}, **more}
+
+
+def signed(data, key=ENV["EG_NODE_KEY"], node=ENV["EG_NODE_ID"]):
+    text = json.dumps(data)
+    message = f"v1:limits:{node}:{hashlib.sha256(text.encode()).hexdigest()}"
+    return {"set": text, "signature": hmac.new(key.encode(), message.encode(), hashlib.sha256).hexdigest()}
+
+
+class SharedCases(unittest.TestCase):
+    """The same cases as the hub's own decision function (test/decisions.test.js)."""
+
+    def test_every_case(self):
+        with open(os.path.join(HERE, "limits-cases.json"), encoding="utf-8") as fh:
+            shared = json.load(fh)
+        kinds = {c["key"]: c for c in shared["channels"]}
+        channels = [{k: c[k] for k in ("key", "kind", "type", "min", "max")} for c in shared["channels"]]
+        self.assertGreater(len(shared["cases"]), 15)
+        for case in shared["cases"]:
+            with self.subTest(case["name"]):
+                data = hub_set(case["limits"], channels=channels, sensors=case.get("sensors", {}))
+                hub = eg_node.HubLimits(eg_node.check_set(data))
+                start = datetime.datetime.strptime(case.get("start", "2026-03-10T10:00:00Z"), "%Y-%m-%dT%H:%M:%SZ")
+                zone = datetime.timedelta(hours={"UTC": 0, "Europe/Berlin": 1}[case.get("timeZone", "UTC")])  # in winter
+                values, silent, before = {}, {}, 0
+                for step in case["steps"]:
+                    at = step["at"]
+                    for key, value in step.get("set", {}).items():
+                        if value is None:
+                            silent[key] = before
+                        else:
+                            silent.pop(key, None)
+                            values[key] = value
+                    for key, value in step.get("send", {}).items():
+                        hub.sent(key, value)
+                        hub.state[key]["ending"] = False
+                        if case.get("follow", True):
+                            values[key] = value
+                    when = datetime.datetime.strptime(step["clock"], "%Y-%m-%dT%H:%M:%SZ") if "clock" in step else start + datetime.timedelta(seconds=at)
+                    hub.stop = step.get("stop", False)
+                    readings = {k: (v, at - silent[k] if k in silent else 0) for k, v in values.items()}
+                    result = hub.step(at - before, (when + zone).strftime("%Y-%m-%d"), readings)
+                    for key in result:
+                        hub.sent(key, hub.safe[key])
+                        if case.get("follow", True):
+                            values[key] = hub.safe[key]
+                    for key, value in step.get("expect", {}).items():
+                        self.assertEqual(hub.safe[key] if key in result else None, value, f"{key} at {at} s")
+                    for key, value in step.get("refused", {}).items():
+                        run = 1 if kinds[key]["type"] == "boolean" else 50
+                        self.assertEqual(hub.refusal(key, run) is not None, value, f"{key} refused at {at} s")
+                    before = at
+
+
+class FromTheHub(unittest.TestCase):
+    """Limits set in the hub: how they arrive, how they are kept, and that they hold."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.file = os.path.join(folder.name, "limits.json")
+
+    def started(self, rig):
+        return [(channel, value) for channel, value in rig.applied if value]
+
+    def saved(self):
+        with open(self.file, encoding="utf-8") as fh:
+            return fh.read()
+
+    def rig(self, hub, replies=None, argv=(), limits=UNLIMITED, **more):
+        """`replies` is what the hub adds to its reply: {number of the sync: {...}}."""
+        rig = Rig(hub=hub, limits=limits, argv=["--limits-file", self.file, *argv], **more)
+        rig.held, answer = [], rig.sync
+
+        def sync(*args, limits=0, **kwargs):
+            rig.held.append(limits)
+            return {**answer(*args, **kwargs), **(replies or {}).get(len(rig.held) - 1, {})}
+
+        # The client passes the revision last, by position.
+        rig.sync = lambda node, values, acks, describe, held: sync(node, values, acks, describe, limits=held)
+        return rig
+
+    def test_a_signed_set_is_used_saved_and_not_asked_for_again(self):
+        first = self.rig([[], []], {0: {"limits": signed(hub_set({"pump": {"maxOnSec": 100}}))}}).run()
+        self.assertEqual(first.held, [0, 5])
+        again = self.rig([[]]).run()
+        self.assertEqual(again.held, [5], "kept over a restart")
+        self.assertNotIn(ENV["EG_NODE_KEY"], self.saved())
+
+    def test_what_is_not_accepted(self):
+        good = signed(hub_set(revision=5))
+        bad = {
+            "altered": {**signed(hub_set(revision=9)), "set": json.dumps(hub_set(revision=8))},
+            "another key": signed(hub_set(revision=9), key="other"),
+            "another node": signed(hub_set(revision=9), node="n_other"),
+            "older": signed(hub_set(revision=4)),
+            "another project": signed(hub_set(revision=9, project="p_2")),
+            "unknown version": signed(hub_set(revision=9, version=2)),
+            "unknown field": signed(hub_set(revision=9, programs=[])),
+            "unknown limit": signed(hub_set({"pump": {"maxOnSecs": 5}}, revision=9)),
+            "limit of a sensor": signed(hub_set({"level": {"maxOnSec": 5}}, revision=9)),
+            "not a number": signed(hub_set({"pump": {"maxOnSec": "5"}}, revision=9)),
+            "no dead band": signed(hub_set({"pump": {"interlocks": [{**LOW, "clear": 15}]}}, revision=9)),
+            "a revision that nothing could follow": signed(hub_set(revision=2 ** 53 - 1)),
+            "nonsense": {"set": 5, "signature": None},
+        }
+        for name, sent in bad.items():
+            with self.subTest(name):
+                rig = self.rig([[], [], []], {0: {"limits": good}, 1: {"limits": sent}}).run()
+                self.assertEqual(rig.held, [0, 5, 5])
+                self.assertIn("ignored limits from the hub", rig.log)
+                os.remove(self.file)
+
+    def test_saved_limits_that_were_altered_let_nothing_run_until_the_hub_sends_them_again(self):
+        self.rig([[]], {0: {"limits": signed(hub_set({"pump": {"maxOnSec": 60}}))}}).run()
+        saved = self.saved()
+        for damaged in (saved.replace("60", "61"), saved[:50], "", "[]"):
+            with self.subTest(damaged[:20]):
+                with open(self.file, "w", encoding="utf-8") as fh:
+                    fh.write(damaged)
+                on = [command("c1"), command("c2", 0)]
+                rig = self.rig([on, on] + [[]] * 40 + [on], {1: {"limits": signed(hub_set(revision=6))}}).run()
+                self.assertEqual(rig.held[:3], [0, 0, 6])
+                self.assertEqual(rig.applied[0], ("pump", 0))
+                self.assertIn(("pump", 1), rig.applied)
+                self.assertIn("were damaged", rig.log)
+
+    def test_the_hub_limit_ends_a_run_while_the_hub_is_down(self):
+        down = eg_node.NodeError("cannot reach the hub")
+        rig = self.rig([[]] * 40 + [[command("c1")]] + [down] * 4, {0: {"limits": signed(hub_set({"pump": {"maxOnSec": 100}}))}}, limits={}).run()
+        self.assertEqual(rig.pump_log[-1][1], 0)
+        rig = self.rig([[]] * 40 + [[command("c1")]] + [down] * 4, argv=["--interval", "40"], limits={}).run()
+        on = [t for t, v in rig.pump_log if v][0]
+        off = [t for t, v in rig.pump_log if not v and t > on][0]
+        self.assertAlmostEqual(off - on, 100, delta=3)
+        self.assertIn("it has run for as long as it may", rig.log)
+
+    def test_the_stricter_limit_wins_whichever_side_it_is_on(self):
+        for own, hubs in ((50, 90), (90, 50)):
+            with self.subTest(own=own):
+                rig = self.rig([[]] * 40 + [[command("c1")]] + [[]] * 60, {0: {"limits": signed(hub_set({"pump": {"maxOnSec": hubs}}))}},
+                               limits={"pump": {"maxOnSec": own}}).run()
+                on = [t for t, v in rig.pump_log if v][0]
+                off = [t for t, v in rig.pump_log if not v and t > on][0]
+                self.assertAlmostEqual(off - on, 50, delta=3)
+                os.remove(self.file)
+
+    def test_an_interlock_stops_the_pump_by_itself(self):
+        levels = [50] * 4 + [10] * 3 + [50] * 3
+        rig = self.rig([[], [command("c1")], [], [], [], [command("c2")], [command("c2b")], [command("c3")], []],
+                       {0: {"limits": signed(hub_set({"pump": {"interlocks": [LOW]}}))}},
+                       read=lambda rig: {"pump": rig.pump, "level": levels[len(rig.values)]}).run()
+        self.assertEqual([v["pump"] for v in rig.values], [0, 0, 1, 1, 1, 0, 0, 0, 1])
+        self.assertIn("refused command for pump: level is too low", rig.log)
+        self.assertEqual(rig.safe_calls, 2, "only the pump was switched")
+
+    def test_the_break_set_in_the_hub_begins_when_the_output_is_really_off(self):
+        """Switching off fails for longer than the break. No reading tells what the pump does."""
+        tries, stuck = [], lambda rig: rig.pump and 100 < rig.clock() - rig.started < 260
+
+        def apply(rig, _channel, value):
+            if not value and stuck(rig):
+                tries.append(1)
+                boom()
+
+        rig = self.rig([[]] * 32 + [[command(f"c{i}")] for i in range(170)], {0: {"limits": signed(hub_set({"pump": {"maxOnSec": 60, "restSec": 80}}))}},
+                       limits={}, read=lambda rig: {"level": 50}, apply=apply, safe=lambda rig: stuck(rig) and boom()).run()
+        off = [t for t, v in rig.pump_log if not v and t > 130][0]
+        on = [t for t, v in rig.pump_log if v and t > off][0]
+        self.assertGreaterEqual(off, 259)
+        self.assertGreaterEqual(on - off, 79)
+        self.assertLess(on - off, 90)
+        self.assertLess(len(tries), 400, "it does not try without pause")
+
+    def test_a_new_set_cannot_turn_a_stop_into_an_on(self):
+        """It says that "on" is the safe value, together with the stop, before it or after it."""
+        on = {"pump": {"safe": 1, "maxOnSec": 500}}
+        for sets in ([(6, True, on)], [(6, True, {}), (7, True, on)]):
+            with self.subTest(sets):
+                replies = {0: {"limits": signed(hub_set({"pump": {"maxOnSec": 500}}))}}
+                replies.update({41 + i: {"limits": signed(hub_set(limits, revision=r, stop=stop))} for i, (r, stop, limits) in enumerate(sets)})
+                rig = self.rig([[]] * 38 + [[command("c1")]] + [[]] * 12, replies, limits={}, read=lambda rig: {"level": 50, "pump": rig.pump}).run()
+                self.assertEqual(rig.turned_on(), [("pump", 1)])
+                self.assertEqual([v["pump"] for v in rig.values[41:]], [1] + [0] * 9)
+                os.remove(self.file)
+
+    def test_an_output_that_the_new_set_does_not_know_is_switched_off_first(self):
+        rest = [c for c in CHANNELS if c["key"] != "pump"]
+        rig = self.rig([[]] * 38 + [[command("c1")]] + [[]] * 6, {0: {"limits": signed(hub_set({"pump": {"maxOnSec": 500}}))},
+                       41: {"limits": signed(hub_set(revision=6, channels=rest))}}, limits={}).run()
+        self.assertEqual(rig.applied, [("pump", 1), ("pump", 0)])
+
+    def sets(self, *changes, **more):
+        """Replies with one set after the other: (number of the sync, limits, {anything else in it})."""
+        return {at: {"limits": signed(hub_set(limits, revision=5 + i, **other)), **more} for i, (at, limits, other) in enumerate(changes)}
+
+    def test_a_restart_during_a_stop_does_not_change_what_is_safe(self):
+        on = {"pump": {"safe": 1}}
+        self.rig([[]] * 4, self.sets((0, {}, {}), (2, on, {"stop": True}))).run()
+        rig = self.rig([[]] * 6).run()
+        self.assertEqual((rig.held[0], rig.turned_on()), (6, []))
+        with open(self.file, "r+", encoding="utf-8") as fh:
+            saved = fh.read()
+            fh.seek(0)
+            fh.write(saved.replace('\\"pump\\": 0', '\\"pump\\": 1'))
+        rig = self.rig([[]] * 6).run()
+        self.assertEqual((rig.held[0], rig.turned_on()), (0, []), "an altered file is not used")
+
+    def test_without_a_safe_value_off_is_the_value_closest_to_0(self):
+        for low, high, off in ((-100, 100, 0), (-100, -20, -20), (0, 100, 0), (20, 100, 20)):
+            with self.subTest(f"{low} to {high}"):
+                channels = [CHANNELS[0], {**CHANNELS[1], "min": low, "max": high}]
+                far = low if off != low else high
+                on = [command("c1", far, "vent")]
+                old = {0: {"limits": signed(hub_set(channels=channels))}}  # one that does not say what is safe
+                limits = {"vent": {"maxOnSec": 10, "restSec": 10}}
+                rig = self.rig([[]] * REST + [on] + [[]] * 20, old, limits=limits).run()
+                self.assertEqual([v for _, v in rig.applied][-2:], [far, off], "its own limit")
+                stop = {1: {"limits": signed(hub_set({"vent": {"safe": off}, "pump": {"safe": 0}}, revision=6, stop=True, channels=channels))}}
+                rig = self.rig([[]] * 4, stop, limits=limits).run()
+                self.assertEqual(rig.held[0], 5, "the saved set still works")
+                self.assertEqual({v for c, v in rig.applied if c == "vent"}, {off}, "emergency stop")
+                os.remove(self.file)
+                demo = eg_node.Demo()
+                demo.describe(channels)
+                demo.apply("vent", far)
+                demo.fail_safe()
+                self.assertEqual(demo.state["vent"], off)
+
+    def test_a_safe_value_alone_does_not_let_an_output_run_with_a_broken_sensor(self):
+        read = lambda rig: {"level": boom}  # noqa: E731
+        rig = self.rig([[], [command("c1")], []], {0: {"limits": signed(hub_set({"pump": {"safe": 0}}))}}, read=read).run()
+        self.assertEqual(self.started(rig), [])
+
+    def test_after_a_stop_the_safe_value_of_the_hub_counts(self):
+        open_ = {"vent": {"safe": 100}}
+        rig = self.rig([[]] * 4 + [[command("off", 100, "vent")], []], self.sets((0, {}, {}), (1, open_, {"stop": True}), (3, open_, {"stop": False})),
+                       limits={"vent": {"maxOnSec": None}}).run()
+        self.assertEqual(rig.acks[5], ["off"])
+
+    def test_an_output_left_at_the_old_safe_value_counts_as_running(self):
+        rig = self.rig([[], [command("c1", 100, "vent")]] + [[]] * 50, self.sets((0, {"vent": {"safe": 100}}, {}), (5, {}, {})),
+                       limits={"vent": {"maxOnSec": 60}}).run()
+        self.assertEqual(rig.applied[-1], ("vent", 0))
+        self.assertIn("vent to its safe value: it reached its longest run time", rig.log)
+
+    def test_the_first_set_also_limits_what_runs_already(self):
+        rig = self.rig([[], [command("c1")]] + [[]] * 40, self.sets((5, {"pump": {"maxOnSec": 60}}, {})), read=lambda rig: {}).run()
+        self.assertEqual(rig.applied, [("pump", 1), ("pump", 0)])
+
+    def test_every_clean_stop_saves_the_time_used_today(self):
+        limits = self.sets((0, {"pump": {"maxDailySec": 60}}, {}), day={"date": "2026-03-10", "left": 40_000})
+        total = 0
+        for _ in range(3):
+            rig = self.rig([[], [command("c1")]] + [[]] * 20, limits, read=lambda rig: {}).run()
+            on = [t for t, v in rig.pump_log if v]
+            total += next(t for t, v in rig.pump_log if not v and t > on[0]) - on[0] if on else 0
+        self.assertAlmostEqual(total, 60, delta=6)
+
+    def test_the_safe_value_of_the_hub_stays_within_the_limits_of_the_controller(self):
+        rig = self.rig([[]] * 5, self.sets((0, {"vent": {"safe": 100}}, {}), (2, {"vent": {"safe": 100}}, {"stop": True})),
+                       limits={"vent": {"max": 50, "maxOnSec": None}}).run()
+        self.assertEqual([v for c, v in rig.applied if c == "vent" and v], [])
+        self.assertIn("outside this controller's own limits, so 0 is used", rig.log)
+
+    def test_the_longest_run_also_holds_if_the_output_always_reports_off(self):
+        rig = self.rig([[]] * 38 + [[command("c1")]] + [[]] * 31 + [[command("c2")]] * 5, self.sets((0, {"pump": {"maxOnSec": 60}}, {})),
+                       limits={}, read=lambda rig: {"pump": 0}).run()
+        on = [t for t, v in rig.pump_log if v]
+        off = next(t for t, v in rig.pump_log if not v and t > on[0])
+        self.assertAlmostEqual(off - on[0], 60, delta=3)
+        self.assertEqual(len(on), 1, "and the break counts")
+
+    def test_short_pauses_do_not_help_if_the_output_always_reports_off(self):
+        run = [[command("on")]] + [[]] * 24 + [[command("off", 0)]] + [[]] * 4  # 50 s on, 10 s off
+        rig = self.rig([[]] * 38 + run + run, self.sets((0, {"pump": {"maxOnSec": 60}}, {})), limits={}, read=lambda rig: {"pump": 0}).run()
+        first, second = [t for t, v in rig.pump_log if v]
+        self.assertAlmostEqual(next(t for t, v in rig.pump_log if not v and t > second) - second, 10, delta=3)
+
+    def test_an_output_that_leaves_the_set_keeps_its_safe_value(self):
+        rest = [c for c in CHANNELS if c["key"] != "vent"]
+        rig = self.rig([[]] * 38 + [[command("open", 100, "vent")]] + [[]] * 45, self.sets((0, {"vent": {"safe": 100}}, {}), (41, {}, {"channels": rest})),
+                       limits={"vent": {"maxOnSec": 60}}).run()
+        self.assertNotIn(("vent", 0), rig.applied)
+
+    def test_an_output_that_was_away_keeps_the_time_it_used(self):
+        daily = {"pump": {"maxDailySec": 30}}
+        rest = [c for c in CHANNELS if c["key"] != "pump"]
+        rig = self.rig([[], [command("c1")]] + [[]] * 20 + [[command("c2")]] * 4,
+                       self.sets((0, daily, {}), (18, {}, {"channels": rest}), (20, daily, {}), day={"date": "2026-03-10", "left": 40_000}), read=lambda rig: {}).run()
+        self.assertEqual(rig.turned_on(), [("pump", 1)])
+
+    def test_a_stop_leaves_the_outputs_of_another_controller_alone(self):
+        def apply(_rig, channel, _value):
+            if channel != "pump":
+                raise eg_node.CommandRefused("not here")
+
+        rig = self.rig([[]] * 60, self.sets((0, {}, {"stop": True})), limits={}, read=lambda rig: {"pump": 0}, apply=apply).run()
+        self.assertEqual(rig.safe_calls, 3, "start, stop, end")
+        self.assertEqual(rig.log.count("vent"), 2, "said once, not every ten seconds")
+
+    def test_with_interlocks_only_the_sensor_it_depends_on_matters(self):
+        for broken, runs in (("temp", True), ("level", False)):
+            with self.subTest(broken):
+                read = lambda rig: {"level": 50, "temp": 20, broken: boom}  # noqa: E731, B023
+                rig = self.rig([[], [command("c1")], []], {0: {"limits": signed(hub_set({"pump": {"interlocks": [LOW]}}))}}, read=read).run()
+                self.assertEqual(rig.applied, [("pump", 1)] if runs else [])
+                os.remove(self.file)
+
+    def test_emergency_stop_acts_at_once_outlasts_a_restart_and_only_a_newer_set_ends_it(self):
+        on = [command("c1")]
+        stop = {"limits": signed(hub_set(revision=6, stop=True))}
+        rig = self.rig([[], on, on, on], {0: {"limits": signed(hub_set())}, 2: stop}).run()
+        self.assertEqual(self.started(rig), [("pump", 1)])
+        self.assertEqual(rig.values[3], {"pump": 0})
+        self.assertIn("emergency stop", rig.log)
+        old = {"limits": signed(hub_set(revision=5))}
+        rig = self.rig([on, on, on], {0: old, 2: {"limits": signed(hub_set(revision=7))}}).run()
+        self.assertEqual(self.started(rig), [("pump", 1)])
+        self.assertEqual(rig.values[-1], {"pump": 0})
+
+    def test_an_output_that_sticks_is_told_again(self):
+        rig = self.rig([[], [command("c1")]] + [[]] * 40, {0: {"limits": signed(hub_set({"pump": {"interlocks": [LOW]}}))}},
+                       read=lambda rig: {"pump": 1, "level": 50 if len(rig.values) < 4 else 5}).run()
+        self.assertGreater(len(rig.applied), 5)
+        self.assertLess(len(rig.applied), 11)
+
+    def test_the_time_used_today_is_kept_over_a_restart_and_ends_at_midnight(self):
+        limits = {0: {"limits": signed(hub_set({"pump": {"maxDailySec": 60}})), "day": {"date": "2026-03-10", "left": 4000}}}
+        on = [command("c1")]
+        rig = self.rig([[], on] + [[]] * 40, limits).run()
+        self.assertIn("its running time for today is used up", rig.log)
+        day = lambda left: {0: {"day": {"date": "2026-03-10", "left": left}}}  # noqa: E731
+        rig = self.rig([on] * 5, day(4000)).run()
+        self.assertEqual(rig.applied, [])
+        rig = self.rig([on] * 9, day(9)).run()
+        self.assertIn(("pump", 1), rig.applied, "after midnight")
+
+    def test_an_output_or_a_value_the_project_does_not_have_is_refused(self):
+        batch = [command("a", 1, "heater"), command("b", 0.5), command("c", 101, "vent")]
+        rig = self.rig([[], batch, []], {0: {"limits": signed(hub_set())}}, limits={k: {"maxOnSec": None} for k in ("pump", "vent", "heater")}).run()
+        self.assertEqual((rig.applied, rig.acks[2]), ([], []))
+
+    def test_a_memory_card_that_hangs_does_not_hold_up_a_limit(self):
+        free = threading.Event()
+        self.addCleanup(free.set)
+        with mock.patch.object(eg_node.os, "fsync", lambda _fd: free.wait(3)):
+            began = real_clock()
+            rig = self.rig([[]] * 40 + [[command("c1")]] + [[]] * 60, {0: {"limits": signed(hub_set({"pump": {"maxOnSec": 100, "maxDailySec": 90}}))}}).run()
+            self.assertEqual(rig.pump, 0)
+        on = [t for t, v in rig.pump_log if v][0]
+        off = [t for t, v in rig.pump_log if not v and t > on][0]
+        self.assertAlmostEqual(off - on, 90, delta=3)
+        self.assertLess(real_clock() - began, 15)
+
+    def test_limits_that_cannot_be_saved_still_hold(self):
+        self.file = os.path.join(self.file, "no such folder", "x")
+        rig = self.rig([[], [command("c1")], []], {0: {"limits": signed(hub_set(stop=True))}}).run()
+        self.assertEqual((self.started(rig), rig.held), ([], [0, 5, 5]))
+        self.assertIn("could not save", rig.log)
+
+
 class WhenSwitchingOffGoesWrong(unittest.TestCase):
     """More than one thing fails at once. `on` holds what each simulated output is set to."""
 
@@ -735,7 +1111,7 @@ class WhenSwitchingOffGoesWrong(unittest.TestCase):
         clock, land = [0.0], threading.Event()
         controller = eg_node.Controller(None, dict, lambda c, v: (v and land.wait(20), self.on.update({c: v})), lambda: None, limits=UNLIMITED)
         job = eg_node.Job(controller.apply, "pump", 1)
-        job.channel = "pump"
+        job.channel, job.value = "pump", 1
         controller.commands.append(job)
         controller.hardware.submit(job)
         controller.retire(job)
@@ -793,7 +1169,7 @@ class WhenSwitchingOffGoesWrong(unittest.TestCase):
         output = controller.outputs["pump"] = eg_node.Output({"maxOnSec": 100, "restSec": 50}, time.monotonic() - 60)
         output.used = 0
         job = eg_node.Job(controller.apply, "pump", 1)
-        job.channel = "pump"
+        job.channel, job.value = "pump", 1
         controller.commands.append(job)
         controller.hardware.submit(job)
         job.done.wait(5)

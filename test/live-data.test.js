@@ -20,7 +20,7 @@ const { col, db, audit, auditTail } = store;
 const S = await import('../server/security.js');
 const { cfg } = await import('../server/config.js');
 const { registerProjects } = await import('../server/projects.js');
-const { registerTelemetry, sourceName } = await import('../server/telemetry.js');
+const { registerTelemetry, sourceName, queueCommand } = await import('../server/telemetry.js');
 const { registerAuth, loadSession } = await import('../server/auth.js');
 const { registerMcp } = await import('../server/mcp.js');
 const { registerOAuth } = await import('../server/oauth.js');
@@ -470,7 +470,9 @@ test('an "off" finds its controller even if the reading of that output is missin
   p.command(0);
   assert.deepEqual([p.sync({}, false, other), p.sync()], [[], [0]]);
   p.sync({ valve_open: 0 }, false, other); // the owner moved it to the other controller
-  assert.deepEqual([p.sync({}, false, other), p.sync()], [[0], []]);
+  const [again] = p.sync({}, true).commands;
+  assert.equal(again.value, 0, 'the first one had it on, and has not confirmed yet that it is off');
+  assert.deepEqual([p.sync({}, false, other), p.sync({}, false, { acks: [again.id] })], [[0], []]);
 });
 
 test('an "off" for all controllers is done once each has confirmed it, and a newer "on" ends it', () => {
@@ -527,8 +529,9 @@ test('a new range never turns a waiting "off" into a value that runs something b
   const onOff = { type: 'boolean', min: 0, max: 1 };
   for (const [name, before, after, off] of [
     ['a minimum that becomes negative', range(0, 100), range(-100, 100), 0],
-    ['a negative minimum that becomes 0', range(-100, 100), range(0, 100), -100],
-    ['a number that becomes on/off', range(-10, 100), onOff, -10],
+    ['a negative minimum that becomes 0', range(-100, 100), range(0, 100), 0],
+    ['a range below 0 that becomes one above it', range(-100, -20), range(0, 100), -20],
+    ['a number that becomes on/off', range(-10, 100), onOff, 0],
     ['an on/off that becomes a number', onOff, range(-50, 50), 0],
   ]) {
     const p = setup();
@@ -595,4 +598,28 @@ test('live views tell the hub time that a press is measured in', (t) => {
   assert.equal(clocks.length, 2);
   for (const c of clocks) assert.ok(Math.abs(c - hubClock()) < 5_000);
   res.emit('close');
+});
+
+test('an "off" that automation only repeats does not refuse an "on" pressed before that', (t) => {
+  const p = later(t);
+  press(p, 0, 0);
+  p.skip(13_000);
+  queueCommand(col.projects.get(p.id), 'valve_open', 0, 'automation');
+  press(p, 60, 4_000);
+  assert.deepEqual(p.sync(), [60]);
+});
+
+test('"off" is the safe value, not the lowest one: only that is accepted late, and it does not hold up the next press', (t) => {
+  const p = later(t);
+  const { channels } = col.projects.get(p.id);
+  call('PUT /api/projects/:id/design', { id: p.id }, { channels: channels.map((c) => (c.key === 'valve_open' ? { ...c, min: -100, initial: 0 } : c)) });
+  assert.equal(call('GET /api/projects/:id', { id: p.id }).project.safe.valve_open, 0);
+  assert.throws(() => press(p, -100, 31_000), tooLate, 'full speed backwards is a command like any other');
+  press(p, 0, 60_000);
+  assert.deepEqual(p.sync(), [0]);
+  p.skip(5_000);
+  queueCommand(col.projects.get(p.id), 'valve_open', 0, 'automation');
+  p.skip(100);
+  press(p, -100, 50);
+  assert.deepEqual(p.sync(), [-100]);
 });
