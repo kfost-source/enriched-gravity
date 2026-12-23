@@ -568,8 +568,12 @@ class AtHome(unittest.TestCase):
         it.incoming({}, out)
         it.outgoing()
         it.feed("homeassistant/sensor/a/config", b"")
-        it.looked = 0
+        it.looked, it.confirmed = 0, None  # the hub has asked for it again
         self.assertEqual(it.outgoing(), {"found": []})
+        it = home.Home(True, lambda line: None)
+        it.mqtt = eg_topics.Topics(lambda: 0)
+        it.started -= 31
+        self.assertEqual(it.outgoing(), {"found": []}, "nothing was heard for a while after a restart")
 
     def test_picked_ones_are_never_cut_off(self):
         it = self.made()

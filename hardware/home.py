@@ -36,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MOST_FOUND = 200           # sensors offered to the hub
 FOUND_BYTES = 20 * 1024    # a whole message may have 32 KiB
 AGAIN_SECONDS = 10         # before an unanswered list is sent again
+EMPTY_SECONDS = 30         # after the start, before an empty list means that there is nothing
 LOOK_SECONDS = 5           # between looks at what devices say about themselves
 
 
@@ -93,7 +94,7 @@ class Home:
         self.share, self.log = share, log
         self.finder, self.mqtt, self.lock = Finder(), None, threading.Lock()
         self.offered, self.confirmed, self.sent_at, self.turn = {}, None, None, True
-        self.found = []
+        self.found, self.told, self.started = [], False, time.monotonic()
         self.looked, self.picked, self.readings, self.left_out = 0, [], {}, 0
 
     def feed(self, topic, payload):
@@ -159,10 +160,11 @@ class Home:
         listed = [self.public(f) for f in self.offered.values()]
         # An unanswered list waits, so that one that the hub refuses cannot keep the connection down.
         # Just after the start, an empty list only means that the devices have not been heard yet.
-        due = listed != self.confirmed and (listed or self.confirmed) and (self.sent_at is None or now - self.sent_at >= AGAIN_SECONDS)
+        due = listed != self.confirmed and (listed or self.told or now - self.started >= EMPTY_SECONDS) and (self.sent_at is None or now - self.sent_at >= AGAIN_SECONDS)
         self.turn = not (due and self.turn)  # after a list, readings have their turn
         if not self.turn:
             self.sent_at = now
+            self.told = True
             return {"found": listed}  # without readings, or the message could be too long
         for name in self.picked:
             if name in self.offered:
@@ -291,8 +293,9 @@ def start(args):
         if home.share:
             for topic in TOPICS:
                 home.mqtt.subscribe(topic)
-        home.mqtt.wait(5)  # so that the first message to the hub can have the whole list
-        time.sleep(1)
+        if not os.path.exists(listed):  # outputs are made safe first, without waiting
+            home.mqtt.wait(5)  # so that the first message to the hub can have the whole list
+            time.sleep(1)
     eg_node.LIMITS.clear()
     if os.path.exists(listed):
         found = approved.connect(listed, os.path.join(HERE, "drivers"))
