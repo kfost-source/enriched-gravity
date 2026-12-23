@@ -5,6 +5,9 @@ one project. It reads sensors, drives actuators, and talks to the hub with a sin
 repeated every few seconds. This folder holds the reference client and the protocol, which is
 small on purpose so it can be ported to any microcontroller.
 
+For common sensors and relays you need no code of your own: see [DEVICES.md](DEVICES.md). For an ESP32
+or Pico W, see [micropython/README.md](micropython/README.md).
+
 ## Using the reference client
 
 `eg_node.py` needs Python 3.8+ and nothing else.

@@ -1,0 +1,18 @@
+{
+  "interface": 1,
+  "name": "flow_pulse",
+  "version": "1.0.0",
+  "title": "Water flow: pulse flow meter",
+  "license": "AGPL-3.0-or-later",
+  "summary": "For meters that give a pulse for each bit of water, such as the YF-S201 (about 450 pulses a litre). Many give 5 V pulses: a 3.3 V board needs a level shifter. Check pulses_per_litre with a measuring jug.",
+  "uses": ["pulses"],
+  "points": {
+    "flow": {"kind": "sensor", "type": "number", "label": "Flow", "unit": "L/min", "min": 0, "max": 1000}
+  },
+  "settings": {
+    "pin": {"type": "integer", "min": 0, "max": 511, "help": "GPIO number"},
+    "pull": {"type": "text", "default": "up", "choices": ["up", "down", "none"], "help": "Built-in resistor: up, down or none"},
+    "pulses_per_litre": {"type": "number", "min": 0.1, "max": 100000, "default": 450, "help": "From the maker, or measured"}
+  },
+  "example": {"pin": 22}
+}

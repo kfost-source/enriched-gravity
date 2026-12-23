@@ -1,0 +1,24 @@
+{
+  "interface": 1,
+  "name": "analog",
+  "version": "1.0.0",
+  "title": "Any sensor with a voltage output, through an ADS1115 converter",
+  "license": "AGPL-3.0-or-later",
+  "summary": "For a pressure sensor that measures water level, or a simple pH or EC board. You give two measured points. Never more than the converter's own supply voltage on an input.",
+  "uses": ["i2c"],
+  "shares_address": true,
+  "points": {
+    "value": {"kind": "sensor", "type": "number", "label": "Measured value", "min": -1000000, "max": 1000000}
+  },
+  "settings": {
+    "address": {"type": "integer", "min": 72, "max": 75, "default": 72, "help": "I2C address"},
+    "input": {"type": "integer", "min": 0, "max": 3, "help": "Converter input, 0 to 3"},
+    "low_volts": {"type": "number", "min": 0, "max": 4.096, "help": "First point: this voltage"},
+    "low_value": {"type": "number", "help": "means this value"},
+    "high_volts": {"type": "number", "min": 0, "max": 4.096, "help": "Second point: this voltage"},
+    "high_value": {"type": "number", "help": "means this value"},
+    "min_volts": {"type": "number", "min": -0.1, "max": 4.096, "help": "Below this, the sensor counts as broken"},
+    "max_volts": {"type": "number", "min": 0, "max": 4.096, "help": "Above this, the sensor counts as broken"}
+  },
+  "example": {"input": 1, "low_volts": 0.5, "low_value": 0, "high_volts": 2.5, "high_value": 100, "min_volts": 0.4, "max_volts": 2.7}
+}
