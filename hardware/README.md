@@ -30,9 +30,9 @@ small on purpose so it can be ported to any microcontroller.
 
    | Function | Your job |
    |---|---|
-   | `read_sensors()` | Return `{channel_key: value}` for everything this node measures, including the *actual* state of its actuators. |
-   | `apply_command(channel, value)` | Drive the actuator. Check the value again here: it is the last line of defence. |
-   | `fail_safe()` | Put outputs in a safe state (valves closed, pumps off). Called after 5 failed syncs in a row. |
+   | `read_sensors()` | Return `{channel_key: value}` for everything this node measures, including the *actual* state of its actuators. A value can be a function that takes the reading; then one broken sensor does not hide the others. |
+   | `apply_command(channel, value)` | Drive the actuator. Check the value again here: it is the last line of defence. Returning tells the hub "done"; raise `CommandRefused` to decline. |
+   | `fail_safe()` | Put outputs in a safe state (valves closed, pumps off). It must be safe to call at any time, more than once. |
 
 4. Run it for real, ideally as a service that restarts on boot:
 
@@ -40,7 +40,25 @@ small on purpose so it can be ported to any microcontroller.
    python3 eg_node.py --env node.env
    ```
 
-Options: `--interval SECONDS` (default 2), `--once` (sync once and exit; exit code 1 on failure).
+Options: `--interval SECONDS` (default 2), `--once` (sync once, put outputs in their safe state
+and exit; exit code 1 on failure).
+
+### What the client does when something goes wrong
+
+| Event | Response |
+|---|---|
+| Start (even with broken settings), and stop (Ctrl+C, `SIGTERM` from a service manager, closed terminal) | `fail_safe()` runs. A second Ctrl+C cannot interrupt it. |
+| A sensor raises an error or returns something that is not a number | Logged and left out; the other readings are still sent. `fail_safe()` runs once, when the fault appears. |
+| `apply_command()` raises an error | Logged, `fail_safe()` runs, and the rest of that batch is dropped. The hub is never told the command was done, so it expires there. |
+| 5 failed syncs in a row | `fail_safe()` runs. |
+| `fail_safe()` itself raises an error | It is tried again every cycle, and commands are ignored until it works. |
+
+The loop keeps running through all of these. After a fault, outputs stay in their safe state until
+you send a new command, even if the sensor is still broken; if an actuator must not run without a
+certain sensor, enforce that in `apply_command()`.
+
+Software cannot cover everything: a sensor call that never returns, `kill -9`, or a power cut stops
+the client without `fail_safe()`, and Windows may end a closed console window too early. Use outputs that switch off by themselves, and a hardware watchdog.
 
 Channel keys are the ones defined in the project (hover a widget title on the Dashboard, or ask
 the hub with `"describe": true`, below).
@@ -118,7 +136,8 @@ key cannot command your hardware.
 2. **A fresh random nonce per request** (12 random bytes, base64url, is plenty).
 3. **Verify the reply signature in constant time** and ignore unsigned or mis-signed replies.
 4. **Re-check every command** against your own limits, and drop stale ones.
-5. **Fail safe.** After repeated failed syncs, and on boot, put outputs in their safe state.
+5. **Fail safe.** On boot, on a sensor or actuator error, and after repeated failed syncs, put
+   outputs in their safe state. Never acknowledge a command that failed.
    Keep hard limits (maximum run time, minimum level) in firmware, independent of the hub.
 6. **Report reality.** Send the measured actuator state, not the last requested value.
 7. **Protect the key.** Store it in the controller's protected storage where the board has one,

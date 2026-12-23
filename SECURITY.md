@@ -132,6 +132,11 @@ is exactly the kind of feature that had to change. Instead:
   tool, and the design guide tells them never to ask you for one.
 - Text from an agent (labels, notes, guide steps) is displayed to you; treat it like any text
   written by a third party.
+- **An agent cannot change what an output allows while AI control is on.** It cannot add or remove
+  an output or change its type, min or max, so it can neither widen a limit nor take away your way
+  to switch something off. Only the owner can, directly or by switching AI control off for a
+  redesign. Switching it back on needs an authenticator code and accepts the limits as they are
+  then, so the app lists them first.
 
 ## Hardware nodes
 
@@ -143,11 +148,12 @@ is exactly the kind of feature that had to change. Instead:
   seconds off and repeated nonces. Each reply is signed over the request nonce and the reply
   body, so a node can tell a real hub from an impostor even if TLS is misconfigured.
 - **Commands** are limited to the channel's min/max, expire after 30 seconds if not delivered,
-  are superseded by newer commands for the same channel, and are acknowledged by the node.
+  are superseded by newer commands for the same channel, and are acknowledged by the node. They
+  are checked again on delivery: a lowered limit, or AI control switched off, cancels them.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
   and no commands are sent.
-- The reference client checks ranges again, drops stale commands, and calls `fail_safe()` after
-  repeated failed syncs.
+- The reference client drops stale commands and never acknowledges a failed one. It calls
+  `fail_safe()` on start, on stop, on a sensor or command error, and after repeated failed syncs.
 
 ## Before you go online
 

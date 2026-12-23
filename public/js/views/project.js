@@ -505,7 +505,16 @@ export function projectView(main, id, firstTab, known) {
     };
     const aiSwitch = toggle(project.aiControl, async (on, btn) => {
       try {
-        await api.patch(`/api/projects/${id}`, { aiControl: on });
+        let revision;
+        if (on) {
+          // Switching this on accepts the current limits, and an agent may have designed them: show them first.
+          const { project: fresh } = await api.get(`/api/projects/${id}`);
+          revision = fresh.revision;
+          const limits = fresh.channelDefs.filter((c) => c.kind === 'actuator').map((c) => `${c.label} (${c.key}): ${c.type === 'boolean' ? 'on/off' : `${c.min} to ${c.max} ${c.unit}`.trim()}`);
+          const text = `Agents with the control permission will be able to set: ${limits.join('; ') || 'no outputs yet'}. They cannot change these limits, or add or remove outputs, while AI control is on.`;
+          if (!(await confirmDialog('Let AI agents send commands?', text, 'Turn on'))) return;
+        }
+        await api.patch(`/api/projects/${id}`, { aiControl: on, revision });
         btn.setAttribute('aria-checked', String(on));
         toast(on ? 'AI control enabled for this project' : 'AI control disabled', on ? 'bad' : 'ok');
       } catch (e) {

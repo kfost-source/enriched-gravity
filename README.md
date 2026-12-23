@@ -26,7 +26,7 @@ first simulated, then driven by your real hardware.
 
 ## Quick start
 
-Requires Node.js 22.5 or newer. Nothing to install.
+Requires Node.js 22.13 or newer. Nothing to install.
 
 ```bash
 npm start
@@ -49,6 +49,14 @@ Run the checks any time with:
 
 ```bash
 npm test
+```
+
+GitHub runs the same checks on Linux and Windows for every push and pull request
+([checks.yml](.github/workflows/checks.yml)). Before you push, this looks for hub data, keys and
+tokens that must not become public:
+
+```bash
+npm run check:private
 ```
 
 ### Try it without signing in
