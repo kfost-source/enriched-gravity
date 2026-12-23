@@ -55,7 +55,7 @@ function of(project) {
     }
     a = {
       project: project.id, enabled: null, offReason: null, stop: false, previewed: null, setPrint: '', revision: 0, broken: false, ...saved,
-      clock: wallClock(saved.doc.timeZone), last: uptime(), outputs: {}, faults: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, savedAt: 0, rows: 0, unsaved: false, offs: [], failed: null,
+      clock: wallClock(saved.doc.timeZone), last: uptime(), outputs: {}, faults: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, rested: {}, savedAt: 0, rows: 0, unsaved: false, offs: [], failed: null,
     };
     loaded.set(project.id, a);
     // Saved before anything runs: cut off again within seconds, the next start must not take this for an ordinary stop.
@@ -421,36 +421,49 @@ export function whyNotOff(project, c, next = null) {
   if (!live && simulatedValue(project, c.key) !== safe) return `${c.label} is on. Switch it off first.`;
   const gone = 'If its controller no longer exists, delete it on the Hardware tab.', seen = latest(project.id)[c.key], age = seen ? now() - seen.t : -1;
   const reports = (value) => live && age >= 0 && age < FRESH_MS && same(c, seen.v, value), open = a.state.outs[c.key]?.owed || commandWaits(project.id, c.key);
-  if (next !== null && !open && reports(next) && realOf(a, c.key).every((x) => col.nodes.get(x.node).channels?.includes(c.key))) return null;
+  const x = a.acked[c.key];
+  if (next !== null && !open && reports(next) && (!x || x.value === next || x.t < seen.t) && realOf(a, c.key).every((x) => col.nodes.get(x.node).channels?.includes(c.key))) return null;
   if (realOf(a, c.key).length) return `The controller has not said that ${c.label} is off. Switch it off first. ${gone}`;
   if (!nodes.length) return null; // no controller was ever connected, so none was told to run it
   if (!live && (a.state.parked[c.key]?.owed || open)) return `The real ${c.label} was switched off, and its controller has not confirmed that yet. If this stays, switch to live hardware and switch it off there. ${gone}`;
   if (open) return `The controller has not confirmed “off” for ${c.label} yet. Wait for it. ${gone}`;
   if (!live) return null;
-  const x = a.acked[c.key];
   if (x?.safe && x.value === safe) return null;
   if (reports(safe)) return null;
   if (a.gaveUp[c.key] && !nodes.some((n) => n.channels?.includes(c.key))) return null; // every controller was asked, and none has it
-  return `No controller has confirmed that ${c.label} is off. Switch it off, which the gear on its dashboard tile can do as well, and wait until it is applied. ${gone}`;
+  return `No controller has confirmed that ${c.label} is off. Switch it off${project.channels.some((y) => y.sim?.model === 'machine') ? '' : ', which the gear on its dashboard tile can do as well,'} and wait until it is applied. ${gone}`;
 }
 /**
- * Why this new range would move "off", or null. A controller may go to a new "off" by itself, so only the owner moves it, on
- * the Automation tab, where that takes a code from the authenticator app. Without any controller there is nothing to protect.
+ * A new range does not move "off": a controller may go to a new "off" by itself, so only the owner moves it, on the
+ * Automation tab, where that takes a code from the authenticator app. Without any controller there is nothing to protect.
+ * @returns { keep } the safe value to write down with the new range, so that it stays; { why } if that is outside of it
  */
-export function offWouldMove(project, old, c) {
+export function offAfter(project, old, c) {
   const { doc } = of(project), was = safeOf(doc, old), will = safeOf(doc, c);
-  if (was === will || !nodesOf(project).some((n) => n.lastSeen)) return null;
-  return `With this range, “off” for ${old.label} would be ${will} instead of ${was}. If you want that, set ${will} as its safe value on the Automation tab first.`;
+  if (was === will || !nodesOf(project).some((n) => n.lastSeen)) return {};
+  if (was >= c.min && was <= c.max) return { keep: was };
+  return { why: `With this range, “off” for ${old.label} would be ${will} instead of ${was}. If you want that, set ${will} as its safe value on the Automation tab first.` };
+}
+/** Writes a safe value down that went without saying. Call it in the transaction that saves the range. */
+export function keepOff(project, key, safe, save_) {
+  const a = of(project), { limits } = a.doc;
+  change(a, { doc: { ...a.doc, limits: { ...limits, [key]: { ...limits[key], safe } } } }, save_);
 }
 /**
  * On live hardware its controller must have the new settings before this output may run again: until then, it would go by the
  * old range or the old safe value. Call it in the transaction that saves the change.
  */
 export function followNewSettings(project, key) {
-  const a = of(project);
+  const a = of(project), before = a.state.follow[key];
   if (!project.sim?.enabled) {
-    a.state.follow[key] = { revision: limitSet(project).revision };
-    save(a);
+    try {
+      a.state.follow[key] = { revision: limitSet(project).revision };
+      save(a);
+    } catch (e) {
+      if (before) a.state.follow[key] = before;
+      else delete a.state.follow[key];
+      throw e;
+    }
   }
   delete a.acked[key];
   delete a.near[key];
@@ -653,13 +666,16 @@ const guard = {
         oweRest(a.state, c.key); // from here on the design counts again, and nobody has set this output since
       }
     }
-    Object.assign(a, { asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, outputs: {}, faults: {}, last: uptime() });
+    Object.assign(a, { asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, rested: {}, outputs: {}, faults: {}, last: uptime() });
     look(project, a); // a limit that was used up holds from the first command on
     try {
       // What was changed in Simulation has to reach the controllers before it runs.
-      if (!sim && held.live) {
-        const { revision } = limitSet(project), facts = (view, c) => c && [c.type, c.min, c.max, safeOf(view, c)].join(' ');
-        for (const c of outputsOf(project)) if (facts(a.doc, c) !== facts(held.live, held.live.channels[c.key])) a.state.follow[c.key] = { revision };
+      if (!sim) {
+        const before = held.live || neverLive(project, a);
+        const facts = (view, c) => c && [c.type, c.min, c.max, safeOf(view, c)].join(' ');
+        const other = outputsOf(project).filter((c) => facts(a.doc, c) !== facts(before, before.channels[c.key]));
+        const revision = other.length && limitSet(project).revision;
+        for (const c of other) a.state.follow[c.key] = { revision };
       }
       if (!a.broken) save(a);
     } catch (e) {
@@ -686,19 +702,23 @@ const guard = {
       }
       if (acks.includes(x.on)) x.unsure = false; // it did switch on, just before the project left Live
       const v = values[key];
-      if (acks.includes(id(key)) || (isReading(v) && same(rest, Number(v), rest.value))) {
+      // A report counts once it was told to rest: one from before may be older than an "on" that is still on its way.
+      if (acks.includes(id(key)) || (x.offs > 0 && isReading(v) && same(rest, Number(v), rest.value))) {
         stopped(a, nameOf(key, node));
         restConfirmed(project, a, key);
-      }
-      else {
+      } else {
         tell(key, rest.value, rest.given);
         toldOff(a, key, node);
       }
     }
     // An "off" that was still open when the project left Live, for an output that did not run as far as the hub knew.
+    // Two reports in a row have to say so, because the first one may be from before the last command.
     if (project.sim?.enabled && a.state.held.live) for (const [key, o] of Object.entries(a.state.parked)) {
       const c = o.owed && a.state.held.live.channels[key], v = values[key];
-      if (c && isReading(v) && same(c, Number(v), safeOf(a.state.held.live, c)) && !commandedElsewhere(project, key, node)) restConfirmed(project, a, key);
+      if (!c || !isReading(v) || commandedElsewhere(project, key, node)) continue;
+      const rests = same(c, Number(v), safeOf(a.state.held.live, c));
+      if (rests && a.rested[key]) restConfirmed(project, a, key);
+      a.rested[key] = rests;
     }
     // The emergency stop also reaches what somebody switched on at the device itself.
     if (a.stop && project.sim?.enabled) {
@@ -734,9 +754,11 @@ export function checkDesign(project, channels, actor) {
     return c.kind === 'actuator' && realOf(a, c.key).length && (b?.kind !== c.kind || b.type !== c.type || b.min !== c.min || b.max !== c.max);
   });
   if (on.length) throw new HttpError(409, 'output_running', `Switch these off first, because the hub could not do it afterwards: ${on.map((c) => c.label).join(', ')}. If their controller no longer exists, delete it on the Hardware tab.`);
-  return project.channels.filter((c) => {
-    const b = next.get(c.key);
-    return c.kind === 'actuator' && b?.kind === c.kind && ['type', 'min', 'max', 'step'].some((k) => b[k] !== c[k]);
+  const was = new Map(project.channels.map((c) => [c.key, c]));
+  return channels.filter((c) => {
+    const b = was.get(c.key);
+    if (b?.kind !== 'actuator') return c.kind === 'actuator' && remembersOutput(project, c.key); // back again, perhaps with another range
+    return c.kind === 'actuator' && ['type', 'min', 'max', 'step'].some((k) => b[k] !== c[k]);
   }).map((c) => c.key);
 }
 

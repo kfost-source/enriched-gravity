@@ -113,6 +113,8 @@ test('in Simulation, an "off" that real hardware has not confirmed keeps the out
   await owner.call('PATCH', base, { sim: true });
   assert.equal(await remove('motor'), 'output_not_off');
   await sync({ motor: 0 });
+  assert.equal(await remove('motor'), 'output_not_off', 'only now it is told to rest');
+  await sync({ motor: 0 });
   assert.equal(await remove('motor'), 200);
 });
 
@@ -140,6 +142,8 @@ test('an "off" of an emergency stop is done in Simulation, too, once the control
   await owner.stepUp();
   assert.equal((await owner.call('POST', `${base}/stop/release`, {})).status, 200);
   await sync({ motor: 0 });
+  assert.equal(await remove('motor'), 'output_not_off', 'the first report may be an old one');
+  await sync({ motor: 0 });
   assert.equal(await remove('motor'), 200);
 });
 
@@ -159,6 +163,48 @@ test('a new range never moves "off", and a mistaken safe value is undone without
   };
   assert.equal(await put({ pump: { safe: 1 } }), 200);
   assert.equal(await put({}), 200, 'it never ran');
+});
+
+test('a lower range keeps "off" where it is', async (t) => {
+  const { owner, base, add, edit, sync } = await setUp(t);
+  await add({ ...motor, min: 20 });
+  await sync({ motor: 20 });
+  assert.equal(await edit('motor', { min: 0 }), 200);
+  const { doc } = (await owner.call('GET', `${base}/automation`)).data;
+  assert.equal(doc.limits.motor.safe, 20);
+  assert.equal(JSON.parse((await sync({ motor: 20 }, { limits: 0 })).limits.set).limits.motor.safe, 20);
+});
+
+test('in Simulation, a report from before the last "on" took effect does not confirm "off"', async (t) => {
+  const { owner, base, add, remove, command, sync } = await setUp(t);
+  await add(motor);
+  await command('motor', 40);
+  const { commands: [on] } = await sync({ motor: 0 });
+  await command('motor', 0);
+  await owner.call('PATCH', base, { sim: true });
+  assert.equal((await sync({ motor: 0 })).commands.length, 1, 'told to rest, whatever it reports');
+  const again = (await sync({ motor: 40 }, { acks: [on.id] })).commands;
+  assert.deepEqual(again.map((c) => [c.channel, c.value]), [['motor', 0]]);
+  assert.equal(await remove('motor'), 'output_not_off');
+  await sync({ motor: 0 });
+  assert.equal(await remove('motor'), 200);
+});
+
+test('a new safe value is not accepted on a report from before the last command', async (t) => {
+  const { owner, base, add, command, sync } = await setUp(t);
+  await add(motor);
+  await command('motor', 40);
+  const { commands: [on] } = await sync({ motor: 0 });
+  await owner.stepUp();
+  await sync({ motor: 40 }, { acks: [on.id] });
+  await command('motor', 90);
+  const { commands: [more] } = await sync({ motor: 40 });
+  await sync({}, { acks: [more.id] });
+  const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
+  const put = () => owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, limits: { motor: { safe: 40 } } } });
+  assert.equal((await put()).data.error, 'output_not_off');
+  await sync({ motor: 40 });
+  assert.equal((await put()).status, 200);
 });
 
 test('what was changed in Simulation has to reach the controller before the output runs', async (t) => {

@@ -141,7 +141,7 @@ export function channelForm(kind, { project, reload, done, old, off }) {
   const dialog = modal({ title: old ? `Change “${old.label}”` : sensor ? 'Add a sensor' : 'Add an output', wide: true, body: h('div.col.gap-lg.mt', { on: { input: () => err.replaceChildren() } },
     field('Name', name),
     old ? null : h('div', types),
-    range, sensor ? (simulated || fixed ? null : usualField) : old ? h('p.small.muted', type === 'number' ? 'The range and the step can change only while it is off.' : 'What “off” means, and limits, are on the Automation tab.') : offText,
+    range, sensor ? (simulated || fixed ? null : usualField) : old ? h('p.small.muted', type === 'number' ? 'The range and the step can change only while it is off. What “off” means, and limits, are on the Automation tab.' : 'What “off” means, and limits, are on the Automation tab.') : offText,
     row(field('Group on the dashboard (optional)', group), old ? h('div.field', 'Key', h('p.mono', old.key), h('span.hint', 'Your controller uses this name.')) : field('Key', key, 'Your controller uses this name. It cannot be changed later.')),
     old ? h('div.row.wrap', off ? offButton(err, off) : null, h('button.btn.sm.danger', { type: 'button', on: { click: () => { dialog.close(); removeChannel(old, { project, reload, done, off }); } } }, icon('trash', 14), sensor ? 'Remove sensor' : 'Remove output')) : null,
     !old && !sensor && project().aiControl ? h('div.notice.warn', icon('alert'), h('div', 'AI control is on in this project, so an AI connection with permission may switch this output, too.')) : null,
