@@ -1090,6 +1090,15 @@ test('going back to a version that does not work leaves schedules on, and keeps 
   }
 });
 
+test('a database from before that is damaged at its beginning does not keep the service busy for good', async (t) => {
+  const { log, s } = await failedUpdate(t, `const copy = path.join(data, 'backups', fs.readdirSync(path.join(data, 'backups'))[0]);
+    const fd = fs.openSync(copy, 'r+');
+    fs.writeSync(fd, Buffer.alloc(100, 0xaa), 0, 100, 0);
+    fs.closeSync(fd);`, { unreadable: true });
+  assert.match(log, /stop may be lost/);
+  assert.equal(s.report().swap, undefined);
+});
+
 /** Version two runs, and `during` happens to its data. Then the owner goes back. */
 async function goBack(t, during, { old = true } = {}) {
   const s = await setUp(t);
@@ -1143,8 +1152,52 @@ test('going back works with damaged automation settings, and then everything wit
   // Settings that the hub cannot use count as stopped in the hub, so also here.
   r = await goBack(t, (d) => d.exec("UPDATE automation SET doc = '{}'"));
   assert.equal(r.row.stop, 1);
+  for (const lost of ['DROP TABLE automation', 'DELETE FROM automation']) {
+    r = await goBack(t, (d) => d.exec(`UPDATE automation SET stop = 1; ${lost}`));
+    assert.equal(r.row.stop, 1, lost);
+    assert.match(r.done.reason.join(), /is on now/, lost);
+  }
   r = await goBack(t, () => {});
   assert.deepEqual([r.row.stop, r.row.enabled, r.done.reason], [0, null, undefined]);
+});
+
+test('what the owner is told is true after a failed way back, and nothing from before is forgotten', async (t) => {
+  const s = await setUp(t);
+  const sql = (q) => {
+    const d = new DatabaseSync(s.at('data', DB));
+    try {
+      return q.startsWith('SELECT') ? { ...d.prepare(q).get() } : d.exec(q);
+    } finally {
+      d.close();
+    }
+  };
+  s.add('one', { schema: 1, after: 'db.exec("CREATE TABLE IF NOT EXISTS docs (col TEXT, id TEXT, data TEXT)");' });
+  s.state({ current: null, change: { id: 'c1', from: null, to: 'one' } });
+  await s.runUntil(/version one works/);
+  s.add('two', { schema: 2 });
+  s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'two' } });
+  await s.runUntil(/version two works/);
+  const d = new DatabaseSync(s.at('data', DB));
+  TABLE.up(d);
+  d.prepare("INSERT INTO docs VALUES ('projects', 'p', '{\"id\":\"p\",\"channels\":[]}')").run();
+  d.prepare("INSERT INTO automation VALUES ('p', '{}', ?, NULL, NULL, 1, NULL, '', 3)").run(STATE);
+  d.close();
+  // The version before has no emergency stop, and does not start either. So the newer database comes back.
+  s.add('one', { schema: 1, after: 'process.exit(1);' });
+  const told = (news) => fs.writeFileSync(s.at('data/service.json'), JSON.stringify({ ...s.report(), news }));
+  told('Something from before.');
+  s.state({ current: 'two', change: { id: 'c3', from: 'two', to: 'one', restore: 'c2' } });
+  await s.runUntil(() => s.report().done?.id === 'c3');
+  assert.equal(sql('SELECT stop FROM automation').stop, 1);
+  assert.doesNotMatch(s.report().done.reason.join(), /nothing holds it/);
+  assert.equal(s.report().notice, 'Something from before.');
+  // The exchange itself fails: everything stays.
+  told('Something from before.');
+  fs.writeFileSync(s.at('data/backups', s.report().copies.c2.file), 'damaged'.repeat(1000));
+  s.state({ current: 'two', change: { id: 'c4', from: 'two', to: 'one', restore: 'c2' } });
+  await s.runUntil(() => s.report().done?.id === 'c4');
+  assert.equal(s.report().done.result, 'failed');
+  assert.match(s.report().done.reason.join(), /Something from before/);
 });
 
 test('a version without an emergency stop cannot keep one, and the owner is told', async (t) => {

@@ -47,7 +47,10 @@ export function keepAutomationSafe(current, next, file) {
   let db;
   try {
     db = current();
-    if (hasTable(db)) db.prepare('SELECT * FROM automation').all(); // can it be read? A problem with `next` is another matter
+    // Can it be read, and is everything there? A problem with `next` is another matter.
+    const rows = new Set(db.prepare('SELECT * FROM automation').all().map((r) => r.project));
+    const projects = new Set(db.prepare("SELECT id FROM docs WHERE col = 'projects'").all().map((r) => r.id));
+    for (const { project } of next.prepare('SELECT project FROM automation').all()) if (projects.has(project) && !rows.has(project)) throw new Error('settings are missing');
   } catch {
     close(db);
     return keepStops(current, next);
@@ -99,7 +102,7 @@ export function keepStops(current, next) {
     try {
       fn();
     } catch (e) {
-      if (![11, 26].includes(e.errcode & 0xff)) throw e; // SQLITE_CORRUPT, SQLITE_NOTADB. A full disk may pass, so that is tried again
+      if (!isDamage(e)) throw e; // a full disk may pass, so that is tried again
       known.damaged++;
     }
   };
@@ -123,10 +126,12 @@ export function keepStops(current, next) {
   }
   return [
     known.unknown ? CANNOT_TELL : null,
-    known.damaged ? 'Part of the database is damaged, so an emergency stop may be lost. Look at your hardware, and press the emergency stop again where you need it. Then restore a backup.' : null,
+    known.damaged ? DAMAGED : null,
   ].filter(Boolean).join(' ') || null;
 }
 const CANNOT_TELL = 'The newer or tried database cannot be read properly, so nobody can tell whether an emergency stop was on. It is on now in every project with outputs where that is so. Look at your hardware before you release it.';
+export const DAMAGED = 'Part of the database is damaged, so an emergency stop may be lost. Look at your hardware, and press the emergency stop again where you need it. Then restore a backup.';
+export const isDamage = (e) => [11, 26].includes(e.errcode & 0xff); // SQLITE_CORRUPT, SQLITE_NOTADB
 const versionOf = (db) => db.prepare('PRAGMA user_version').get().user_version;
 /** Null if it cannot be relied on. */
 function readTried(open, version) {
