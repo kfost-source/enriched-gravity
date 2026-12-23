@@ -316,11 +316,14 @@ test('when its settings cannot be read, the hub leaves it to each controller wha
   const off = async () => (await node.sync({ values: { refill: 1 }, limits: 5 })).data.commands.find((c) => c.channel === 'refill');
   assert.deepEqual([(await off()).value, (await off()).safe], [0, true]);
   await owner.refresh();
+  assert.equal((await owner.call('GET', base)).data.project.safeUnknown, true, 'and the page can say so');
   await owner.call('PATCH', base, { sim: true });
   assert.equal((await off()).safe, true, 'also in Simulation');
   await damage(JSON.stringify(doc));
   await wait(1200);
   assert.equal((await off())?.safe, undefined);
+  await owner.refresh();
+  assert.equal((await owner.call('GET', base)).data.project.safeUnknown, false);
 });
 
 const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys; sys.exit(sys.version_info < (3, 8))']).status === 0);
