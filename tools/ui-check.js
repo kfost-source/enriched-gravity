@@ -143,7 +143,7 @@ try {
       const sent = await page.eval(`import('/js/widgets.js').then(async ({ createWidget }) => {
         const sent = [], from = performance.now(); let pressed = 1;
         const make = (ch) => { const w = createWidget({ key: 'x', label: 'x', kind: 'actuator', unit: '', min: 0, max: 100, step: 1, ...ch }, { losses: () => 0, press: () => ({ source: 'live hardware', pressed }), command: (key, value) => { sent.push([value, performance.now() - from < 300]); return new Promise((r) => setTimeout(() => r({ status: 'sent' }), 600)); } }); document.body.append(w.el); return w.el; };
-        const el = make({ type: 'number' }), range = el.querySelector('input'), set = (v) => { range.value = v; range.dispatchEvent(new Event('input')); el.querySelector('button').click(); };
+        const el = make({ type: 'number' }), range = el.querySelector('input'), set = (v) => { range.value = v; range.dispatchEvent(new Event('input')); el.querySelector('.primary').click(); };
         set(100); await new Promise((r) => setTimeout(r, 100)); set(0);
         pressed = undefined;
         const sw = make({ type: 'boolean', max: 1 }).querySelector('.switch');
@@ -154,6 +154,29 @@ try {
         return sent;
       })`);
       assert.deepEqual(sent, [[100, true], [0, true], [0, true]]);
+    });
+    await check('an output with a range has a button that sends exactly its safe value', async () => {
+      const seen = await page.eval(`import('/js/widgets.js').then(async ({ createWidget }) => {
+        const seen = [];
+        for (const [min, max, safe] of [[-30, 100], [0, 100], [10, 40], [0, 100, 40], [-1, 1, 0.123]]) {
+          let own; const sent = [];
+          const w = createWidget({ key: 'x', label: 'Valve', kind: 'actuator', type: 'number', unit: '%', min, max, step: (max - min) / 100, precision: 0 }, { losses: () => 0, off: safe === undefined ? undefined : () => own, press: () => ({ source: 'live hardware' }), command: async (key, value) => { sent.push(value); return { status: 'acked' }; } });
+          own = safe; // the owner sets it while the page is open
+          document.body.append(w.el);
+          w.tick(Date.now());
+          const off = w.el.querySelector('[data-off]'), range = w.el.querySelector('input'), apply = w.el.querySelector('.primary');
+          range.value = max; range.dispatchEvent(new Event('input'));
+          off.click(); // needs no time of the hub, and drops the setting that was being chosen
+          await new Promise((r) => setTimeout(r, 20));
+          w.lock(true);
+          seen.push([off.textContent, off.getAttribute('aria-label'), sent.join(), apply.disabled, off.disabled, !!off.dataset.tip]);
+          w.el.remove();
+        }
+        return seen;
+      })`);
+      const rest = [true, true, true];
+      assert.deepEqual(seen, [['Off', 'Valve: Off', '0', ...rest], ['Off', 'Valve: Off', '0', ...rest], ['Set to 10 %', 'Valve: Set to 10 %', '10', ...rest],
+        ['Set to 40 %', 'Valve: Set to 40 %', '40', ...rest], ['Set to 0.123 %', 'Valve: Set to 0.123 %', '0.123', ...rest]]);
     });
     await page.close();
   }

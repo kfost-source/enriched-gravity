@@ -124,9 +124,25 @@ test('live projects are protected as well', () => {
   assert.match(project({ sim: false }).set({ ...pump, max: 100 }, light, level), /^error output_limits/);
 });
 
+test('an output keeps the name, unit and step that the owner knows', () => {
+  const named = { ...pump, label: 'Main pump', unit: 'L/min', step: 5 }, off = { sim: true, aiControl: false };
+  for (const how of [{ sim: true }, { sim: false }, { sim: false, aiControl: false }]) {
+    const p = project(off);
+    assert.equal(p.set(named, light, level), 'ok', 'free to design in Simulation, with AI control off');
+    owner('PATCH /api/projects/:id', { id: p.id }, { aiControl: true, ...how });
+    for (const change of [{ label: 'Fan' }, { label: undefined }, { unit: '%' }, { step: 30 }, { step: undefined }, { precision: 0 }]) {
+      assert.match(p.set({ ...named, ...change }, light, level), /^error output_limits: .*name.*pump/, JSON.stringify([how, change]));
+    }
+    assert.match(p.set({ ...named, label: 'light' }, { ...light, label: 'Main pump' }, level), /^error output_limits/, 'names swapped');
+    assert.equal(p.set({ ...named, group: 'Water' }, light, { ...level, label: 'Tank level', unit: 'cm' }), 'ok');
+    owner('PUT /api/projects/:id/design', { id: p.id }, { channels: [{ ...named, label: 'Pump 1', unit: '%', step: 1 }, light, level] });
+    assert.equal(col.projects.get(p.id).channels[0].label, 'Pump 1', 'the owner may');
+  }
+});
+
 test('design work that leaves the output limits alone still goes through', () => {
   const p = project();
-  assert.equal(p.set(light, { ...pump, label: 'Main pump', step: 5 }, { ...level, max: 500 }, { key: 'ph', kind: 'sensor' }), 'ok');
+  assert.equal(p.set(light, { ...pump, group: 'Water' }, { ...level, max: 500 }, { key: 'ph', kind: 'sensor' }), 'ok');
   assert.equal(p.set(pump, light), 'ok', 'sensors can go');
 });
 
