@@ -351,7 +351,7 @@ export function projectView(main, id, firstTab, known) {
       .then((c) => { inner = c; if (gone) c?.destroy?.(); })
       .catch((e) => gone || toast(e.message, 'bad'));
     const readings = () => inner?.onValues?.();
-    return { onValues: readings, onSync: readings, destroy() { gone = true; inner?.destroy?.(); } };
+    return { onValues: readings, onSync: readings, onSource: () => inner?.onSource?.(), destroy() { gone = true; inner?.destroy?.(); } };
   }
 
   /* ================= Build guide ================= */
