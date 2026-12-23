@@ -8,6 +8,7 @@ import path from 'node:path';
 import { createNdm3 } from '../server/machines/ndm3-sim.js';
 import { NDM3_SIGNALS, ndm3Project, readNdm3 } from '../server/machines/ndm3.js';
 import { NDM3_PARTS } from '../server/machines/ndm3-parts.js';
+import { validateScene } from '../server/schema.js';
 import { DEVICES } from '../public/js/ndm3.js';
 import { unpackModel } from '../public/js/models.js';
 
@@ -77,6 +78,20 @@ test('only the two requests the hub may ever make are known, and only when they 
   assert.deepEqual(calm({ locked: true }).request('ec 1 1.60'), { ok: false, why: 'locked' });
 });
 
+test('a zone without a sensor kit gets 24 L every 12 hours at the earliest, and never an empty batch', () => {
+  const m = calm({ unlinked: [2, 4] }), got = []; // zone 2 may have only 20 L a day
+  for (let minute = 0, last = 0; minute < 60 * 60; minute++) {
+    m.step(60);
+    const { zones } = m.state();
+    assert.ok(Object.values(m.state()).every((v) => typeof v !== 'number' || Number.isFinite(v)), `a broken number after ${minute} minutes`);
+    if (zones[3].today > last) got.push([minute / 60, zones[3].today - last]);
+    last = zones[3].today;
+    assert.ok(zones[1].today <= 20);
+  }
+  assert.ok(got.length >= 3, 'it was forgotten');
+  assert.ok(got.every(([at, litres], i) => litres === 24 && at - (i ? got[i - 1][0] : 0) >= 12), JSON.stringify(got));
+});
+
 test('every reading of the project comes from the machine\'s state', () => {
   const { channels } = ndm3Project(), d = calm({ seconds: 1900 }).state(), values = readNdm3(d);
   assert.deepEqual(Object.keys(values), NDM3_SIGNALS);
@@ -102,6 +117,12 @@ test('screen, 3D model and signal list speak of the same devices', () => {
   for (const c of channels) assert.ok(c.label, c.key);
   const shown = new Set(DEVICES.flatMap((d) => d.keys || []));
   for (const o of scene.objects) for (const k of Object.values(o.bind || {})) if (k !== 'alarm_level' && k !== 'box_temp' && k !== 'supply_volts') assert.ok(shown.has(k), `${o.id} follows ${k}, which the screen does not show`);
+});
+
+test('a design may use each detailed part once', () => {
+  const part = (id) => ({ id, type: 'model', position: [0, 0, 0], size: [1, 1, 1], props: { model: 'ndm-v3', part: 'cart' } });
+  assert.equal(validateScene({ objects: [part('a')], links: [] }).objects.length, 1);
+  assert.throws(() => validateScene({ objects: [part('a'), part('b')], links: [] }), /used twice/);
 });
 
 test('the packed 3D model is whole and matches the scene', () => {

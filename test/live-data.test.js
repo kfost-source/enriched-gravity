@@ -21,6 +21,7 @@ const S = await import('../server/security.js');
 const { cfg } = await import('../server/config.js');
 const { registerProjects } = await import('../server/projects.js');
 const { registerTelemetry, sourceName, queueCommand } = await import('../server/telemetry.js');
+const HUB_STARTED = performance.now(); // give or take the time it takes to load
 const { registerAuth, loadSession } = await import('../server/auth.js');
 const { registerMcp } = await import('../server/mcp.js');
 const { registerOAuth } = await import('../server/oauth.js');
@@ -58,15 +59,19 @@ function setup() {
     return whole ? reply : reply.commands.map((c) => c.value);
   };
   const values = () => call('GET /api/projects/:id', { id }).project.values;
-  const history = () => call('GET /api/projects/:id/history', { id }, {}, { query: new URLSearchParams('channel=valve_open') }).points.map((p) => p[1]);
+  const history = async () => (await call('GET /api/projects/:id/history', { id }, {}, { query: new URLSearchParams('channel=valve_open') })).points.map((p) => p[1]);
   return { id, node: node.id, source, command, sync, values, history };
 }
 function agent(scopes) {
   const { id, token } = call('POST /api/ai/tokens', {}, { name: 'Agent', scopes });
-  const tool = (name, args) => {
-    const { isError, content } = call('POST /mcp', {}, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, { req: { headers: { authorization: `Bearer ${token}` } } }).result;
+  const read = ({ result: { isError, content } }) => {
     if (isError) throw new Error(content[0].text);
     return JSON.parse(content[0].text);
+  };
+  /** Tools answer at once, except for one that reads history. */
+  const tool = (name, args) => {
+    const reply = call('POST /mcp', {}, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, { req: { headers: { authorization: `Bearer ${token}` } } });
+    return reply instanceof Promise ? reply.then(read) : read(reply);
   };
   return { id, tool };
 }
@@ -100,34 +105,50 @@ test('simulated values are never presented as live readings, nor the reverse', a
   const a = agent(['read']);
   const seen = () => a.tool('get_telemetry', { project_id: p.id, channel: 'valve_open' });
   p.command(60);
-  assert.deepEqual(p.history(), [60]);
+  assert.deepEqual(await p.history(), [60]);
   await sleep(5);
   p.source(false);
-  assert.deepEqual([p.values(), p.history()], [{}, []]);
-  assert.deepEqual([seen().source, seen().latest, seen().history], ['live hardware', {}, []]);
+  assert.deepEqual([p.values(), await p.history()], [{}, []]);
+  const now = await seen();
+  assert.deepEqual([now.source, now.latest, now.history], ['live hardware', {}, []]);
   await sleep(5);
   p.sync({ valve_open: 11 });
   assert.equal(p.values().valve_open.v, 11);
-  assert.deepEqual(p.history(), [11]);
+  assert.deepEqual(await p.history(), [11]);
   await sleep(5);
   p.source(true);
   assert.equal(p.values().valve_open.v, 25, 'the simulator starts afresh, at once');
   await sleep(5);
   p.command(65);
-  const simulated = p.history();
+  const simulated = await p.history();
   assert.deepEqual([simulated[0], simulated.at(-1), simulated.includes(11)], [60, 65, false], 'each source keeps its own history');
   await sleep(5);
   p.source(false);
-  assert.deepEqual(p.history(), [11]);
+  assert.deepEqual(await p.history(), [11]);
 });
 
-test('a project that was never switched keeps all of its history', () => {
+test('a project that was never switched keeps all of its history', async () => {
   const p = setup();
   p.command(60);
   p.command(61);
-  assert.deepEqual(p.history(), [60, 61]);
+  assert.deepEqual(await p.history(), [60, 61]);
   call('PATCH /api/projects/:id', { id: p.id }, { sim: true, name: 'Renamed' });
-  assert.deepEqual(p.history(), [60, 61], 'an unchanged setting is not a switch');
+  assert.deepEqual(await p.history(), [60, 61], 'an unchanged setting is not a switch');
+});
+
+test('a source that is switched while a long chart is being read does not get into it', async () => {
+  const p = setup(), a = agent(['read']);
+  p.command(60);
+  await sleep(5);
+  const charts = [
+    call('GET /api/projects/:id/history', { id: p.id }, {}, { query: new URLSearchParams('channel=valve_open&minutes=43200') }).then((r) => [r.source, r.points]),
+    a.tool('get_telemetry', { project_id: p.id, channel: 'valve_open', minutes: 43_200 }).then((r) => [r.source, r.history]),
+  ];
+  p.source(false);
+  for (const t = Date.now(); Date.now() < t + 3; ); // not in the same millisecond, and without giving the charts a turn
+  p.sync({ valve_open: 11 });
+  for (const [source, points] of await Promise.all(charts)) assert.deepEqual([source, points.map((x) => x[1])], ['simulation', [60]]);
+  assert.deepEqual(await p.history(), [11]);
 });
 
 /* ----- live views ----- */
@@ -276,7 +297,7 @@ test("strangers and agents cannot push out the owner's history", () => {
 // The controller confirms every command that it has not confirmed yet.
 const confirmAll = (p) => p.sync({}, false, { acks: p.sync({}, true).commands.map((c) => c.id) });
 
-test('a command for the other source is refused, and only "off" works without naming one', () => {
+test('a command for the other source is refused, and only "off" works without naming one', async () => {
   const p = setup();
   call('PATCH /api/projects/:id', { id: p.id }, { aiControl: true });
   const a = agent(['read', 'control']);
@@ -300,7 +321,7 @@ test('a command for the other source is refused, and only "off" works without na
   p.source(true);
   assert.throws(() => send(40, 'live hardware'), code('source_changed'));
   assert.equal(send(40).source, 'simulation');
-  assert.equal(call('GET /api/projects/:id/history', { id: p.id }, {}, { query: new URLSearchParams('channel=valve_open') }).source, 'simulation');
+  assert.equal((await call('GET /api/projects/:id/history', { id: p.id }, {}, { query: new URLSearchParams('channel=valve_open') })).source, 'simulation');
 });
 
 /* ----- a button press that arrives late ----- */
@@ -318,7 +339,8 @@ function later(t, sim = false) {
   return { ...p, skip: (ms) => (skipped += ms) };
 }
 
-test('a press from before the hub restarted is refused: an "off" since then may be forgotten', () => {
+test('a press from before the hub restarted is refused: an "off" since then may be forgotten', (t) => {
+  t.mock.method(performance, 'now', () => HUB_STARTED + 10_000); // however long the tests before this one took
   assert.throws(() => press(setup(), 40, 25_000), tooLate);
 });
 

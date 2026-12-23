@@ -159,7 +159,11 @@ is exactly the kind of feature that had to change. Instead:
 - The hub's own renderer draws the result. Labels are rendered as text.
 - Access is by bearer token with scopes `read`, `design`, `control`. Tokens are stored hashed,
   shown once, expire, and can be revoked. OAuth access tokens last one hour; refresh tokens
-  rotate on every use, and reuse of an old one revokes the whole connection.
+  rotate on every use, and reuse of an old one revokes the whole connection. One exception, for an
+  answer lost on the way: the token used last is accepted once more within a minute, for the same
+  app, while nobody has used the tokens that replaced it. Those stop working.
+- An app must return to exactly the address it registered. Only for a program on your own computer
+  (`localhost`, `127.0.0.1`, `[::1]`) may the port differ, because it gets another one each time.
 - OAuth client registration is closed except during a 10-minute pairing window that you open,
   redirect addresses must be HTTPS (or loopback), PKCE (S256) is mandatory, authorization codes
   are single-use, and consent happens on a trusted device after a step-up. The consent screen

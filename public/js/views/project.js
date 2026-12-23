@@ -252,7 +252,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         wait.classList.remove('hidden');
         try {
           [{ Twin3D }] = await Promise.all([import('../twin3d.js'), afterPaint()]);
-          if (open && wanted === '3d' && mode !== '3d') made = new Twin3D(host, { onSelect: select });
+          if (open && wanted === '3d' && mode !== '3d') made = new Twin3D(host, { onSelect: select, onMissing: () => toast('The detailed 3D model could not be loaded, so only its outline is shown. Open the Twin again to retry.', 'bad') });
         } catch {
           if (open && wanted === '3d') {
             if (Twin3D) has3d = false;
@@ -353,7 +353,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /* ================= Dashboard ================= */
   /** This machine has a control screen of its own, with its real devices and flow. */
-  function machineTab({ ndm3Dashboard }) {
+  function machineTab({ ndm3Dashboard, onScreen }) {
     let trend = null;
     const holder = h('div.trend-chart'), draw = (key) => {
       trend?.destroy();
@@ -373,12 +373,16 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const show = () => { screen.update(values); age(); };
     body.append(noData, screen.el);
     show();
+    // Whatever else the project has, above all every output, gets its ordinary widget below.
+    const more = channelWidgets(project.channelDefs.filter((c) => c.kind === 'actuator' || !onScreen(c.key)));
     const design = JSON.stringify([project.channelDefs, project.scene]);
     return {
       onDesign: () => { if (JSON.stringify([project.channelDefs, project.scene]) !== design) drawTab(); else age(); },
-      onNodes: age, onSource: drawTab, onTick: age, onSync: show,
-      onValues(v, t) { show(); for (const c of CHARTS) if (v[c[0]] !== undefined) trend?.key === c[0] && trend.add(t, v[c[0]]); },
-      destroy() { trend?.destroy(); },
+      onNodes: age, onSource: drawTab, onLock: more.onLock, onBack: more.onBack, onCommand: more.onCommand,
+      onTick(now) { age(); more.onTick(now); },
+      onSync() { show(); more.onSync(); },
+      onValues(v, t) { show(); more.onValues(v, t); for (const c of CHARTS) if (v[c[0]] !== undefined) trend?.key === c[0] && trend.add(t, v[c[0]]); },
+      destroy() { trend?.destroy(); more.destroy(); },
     };
   }
 
@@ -392,14 +396,25 @@ export function projectView(main, id, firstTab, known, saved = null) {
         return mine;
       }
     }
-    const widgets = new Map();
-    const groups = new Map();
-    for (const c of project.channelDefs) (groups.get(c.group) || groups.set(c.group, []).get(c.group)).push(c);
     if (!project.channelDefs.length) body.append(h('div.card', blank({ ic: 'gauge', title: 'Nothing to show yet', text: 'This project has no sensors or controls. Ask your AI to add them, or paste a design on the AI tab.', action: h('a.btn', { href: `#/p/${id}/ai` }, 'Go to the AI tab') })));
     const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but no controller is online. ', h('a', { href: `#/p/${id}/hardware` }, 'Connect a controller or switch to simulation →')));
     const drawNoData = () => noData.classList.toggle('hidden', !!saved || !!project.sim || project.nodesOnline > 0);
     drawNoData();
     body.append(noData);
+    const channels = JSON.stringify(project.channelDefs);
+    return {
+      ...channelWidgets(project.channelDefs),
+      onDesign: () => { if (JSON.stringify(project.channelDefs) !== channels) drawTab(); else drawNoData(); },
+      onNodes: drawNoData,
+      onSource: drawTab,
+    };
+  }
+
+  /** A widget for each of these sensors and outputs, by group, and what keeps them up to date. */
+  function channelWidgets(defs) {
+    const widgets = new Map();
+    const groups = new Map();
+    for (const c of defs) (groups.get(c.group) || groups.set(c.group, []).get(c.group)).push(c);
     for (const [group, chans] of groups) {
       const grid = h('div.widgets');
       for (const c of chans) {
@@ -411,10 +426,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
       body.append(h('h2.mt-lg', group), h('div.mt', grid));
     }
     let open = true;
-    const channels = JSON.stringify(project.channelDefs);
     /** A few at a time: quick on a slow connection without crowding out commands. */
     const loadHistory = (background) => {
-      const todo = project.channelDefs.filter((c) => c.type === 'number' && c.kind === 'sensor');
+      const todo = defs.filter((c) => c.type === 'number' && c.kind === 'sensor');
       const next = async () => {
         while (open && todo.length) {
           const c = todo.shift();
@@ -430,9 +444,6 @@ export function projectView(main, id, firstTab, known, saved = null) {
     };
     if (!saved) loadHistory(true); // a redraw may come from elsewhere; opening the tab is a touch, which counts
     return {
-      onDesign: () => { if (JSON.stringify(project.channelDefs) !== channels) drawTab(); else drawNoData(); },
-      onNodes: drawNoData,
-      onSource: drawTab,
       onLock: () => widgets.forEach((w) => w.lock(locked)),
       onBack: () => loadHistory(true),
       onSync: () => { for (const [k, w] of widgets) if (times[k] > w.time) w.update(values[k], times[k]); },
@@ -554,7 +565,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
             h('div.notice.warn', icon('key'), h('span', 'Copy this now and put it only on the controller. The hub keeps it encrypted and will not show it again. Never paste it into a chat.')),
             h('div', h('span.eyebrow', 'Save as node.env next to eg_node.py (chmod 600)'), h('pre.codeblock.mt', env)),
             h('button.btn', { type: 'button', on: { click: () => copyText(env, 'Node settings copied') } }, icon('copy', 15), 'Copy settings'),
-            h('div', h('span.eyebrow', 'Then, on the controller'), h('pre.codeblock.mt', 'python3 eg_node.py --env node.env --demo   # test the link with simulated readings\npython3 eg_node.py --env node.env          # real sensors: fill in read_sensors()'))),
+            h('div', h('span.eyebrow', 'Then, on the controller'), h('pre.codeblock.mt', 'python3 eg_node.py --env node.env --simulate   # test the link with simulated readings\npython3 eg_node.py --env node.env              # real sensors: fill in read_sensors()'))),
             actions: [{ label: 'I saved it', kind: 'primary' }] });
           await reload();
           drawTab();
@@ -765,6 +776,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     sure();
     setLocked(false); // the hub answered, even if the live stream is still coming back
     drawHead();
+    drawTabs();
     if (!before) drawTab();
     else if (shown() !== before) {
       ctl?.onDesign?.(project.revision !== revision);

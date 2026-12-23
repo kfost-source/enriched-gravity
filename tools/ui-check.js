@@ -267,6 +267,13 @@ try {
     await page.until(`document.querySelector('.tip-box:not(.hidden)') && document.activeElement.getAttribute('aria-describedby') === 'tip-box'`, 'the popup with the keyboard');
     await page.hover(5, 5);
   });
+  await check('a long press on the emergency stop with a finger stops', async () => {
+    const sent = await page.eval(`(async () => { const real = window.fetch, sent = []; window.fetch = async (u, o) => (String(u).endsWith('/stop') ? (sent.push(1), new Response('{"stop":false}')) : real(u, o));
+      const b = document.querySelector('.estop button'), at = { bubbles: true, cancelable: true, pointerType: 'touch' };
+      b.dispatchEvent(new PointerEvent('pointerdown', at)); await new Promise((r) => setTimeout(r, 800)); b.dispatchEvent(new PointerEvent('pointerup', at)); b.click();
+      await new Promise((r) => setTimeout(r, 200)); window.fetch = real; return sent.length; })()`);
+    assert.equal(sent, 1);
+  });
   await check('the logo tells what its name stands for, until the next press', async () => {
     const says = `document.querySelector('.tip-box:not(.hidden)')?.innerText.startsWith('Gravity pulls disconnected objects into orbit')`;
     await page.click('.brand');
@@ -281,6 +288,8 @@ try {
     await page.eval(`(document.querySelector('.tabs .more').focus(), 1)`);
     await page.key('\uE015');
     assert.equal(await page.eval(`document.activeElement.dataset.tab`), 'history');
+    for (let i = 0; i < 5; i++) await page.key('\uE015');
+    assert.equal(await page.eval(`document.activeElement.dataset.tab`), 'settings', 'the last one is out of reach');
     await page.key('\uE00C');
     assert.deepEqual(await page.eval(`[document.activeElement.className.includes('more'), document.querySelector('.tabs .drop-list').classList.contains('hidden')]`), [true, true]);
   });

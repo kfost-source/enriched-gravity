@@ -50,13 +50,15 @@ document.addEventListener('pointerover', (e) => {
   if (el) timer = setTimeout(show, soon, el);
 });
 document.addEventListener('pointerleave', () => pinned || hide());
-// With a finger: hold to read it, and holding does not press.
+// With a finger: hold to read it, and holding does not press. Except the emergency stop: however it is
+// pressed, it stops, and nothing gets in its way.
+const always = (el) => !!el?.closest('.estop');
 document.addEventListener('pointerdown', (e) => {
   const el = target(e);
   if (pinned && el === on) return; // the press that closes it again
   hide();
   held = false;
-  if (e.pointerType === 'touch' && el) timer = setTimeout(() => { held = true; show(el); }, 500);
+  if (e.pointerType === 'touch' && el && !always(el)) timer = setTimeout(() => { held = true; show(el); }, 500);
 });
 for (const ev of ['pointerup', 'pointercancel']) {
   document.addEventListener(ev, (e) => {
@@ -91,7 +93,7 @@ export function brand() {
 /** `button` opens and closes `list`, whose links or buttons are the choices. */
 export function dropdown(button, list) {
   const el = h('div.drop', button, list);
-  const items = () => [...list.querySelectorAll('a, button')];
+  const items = () => [...list.querySelectorAll('a:not(.hidden), button:not(.hidden)')];
   const isOpen = () => !list.classList.contains('hidden');
   const outside = (e) => { if (!el.contains(e.target)) close(); };
   const close = (back) => {
@@ -116,7 +118,7 @@ export function dropdown(button, list) {
   list.classList.add('drop-list', 'hidden');
   button.setAttribute('aria-expanded', 'false');
   button.addEventListener('click', () => (isOpen() ? close() : open()));
-  list.addEventListener('click', (e) => { if (e.target.closest('a, button')) close(); });
+  list.addEventListener('click', (e) => { if (e.target.closest('a, button')) close(list.contains(document.activeElement)); });
   el.addEventListener('focusout', (e) => { if (e.relatedTarget && !el.contains(e.relatedTarget)) close(); });
   el.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && isOpen()) { e.stopPropagation(); return close(true); }
@@ -138,7 +140,8 @@ export const MENUS = [
 export function menuButton() {
   const button = h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Change the menu', 'data-tip': 'Change the menu: open, icons only, or tabs on top.' });
   const list = h('div', { role: 'group', 'aria-label': 'Menu' }, MENUS.map(([key, ic, label]) => h('button', { type: 'button', 'data-menu-mode': key, on: { click: () => window.egMenu.set(key) } }, icon(ic, 18), label)));
-  const draw = () => {
+  const draw = (e) => {
+    if (e && !button.isConnected) return window.removeEventListener('eg:menu', draw); // this menu is gone
     const now = window.egMenu.get();
     button.replaceChildren(icon(MENUS.find(([k]) => k === now)[1], 17));
     for (const b of list.children) b.setAttribute('aria-pressed', String(b.dataset.menuMode === now));

@@ -19,12 +19,12 @@ or Pico W, see [micropython/README.md](micropython/README.md).
    chmod 600 node.env
    ```
 
-2. Prove the link before wiring anything. `--demo` asks the hub which channels the project
+2. Prove the link before wiring anything. `--simulate` asks the hub which channels the project
    defines and sends plausible simulated readings for them; commands from the dashboard are
    printed and reflected back:
 
    ```bash
-   python3 eg_node.py --env node.env --demo
+   python3 eg_node.py --env node.env --simulate
    ```
 
    Switch the project to **Live hardware** to see the readings arrive.

@@ -33,7 +33,7 @@ export function ingest(project, values, out = {}) {
     if (typeof v === 'boolean') v = v ? 1 : 0;
     if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > 1e9) continue;
     if (c.type === 'boolean') v = v ? 1 : 0;
-    v = Math.round(v * 1e4) / 1e4;
+    v = c.labels ? Math.round(v) : Math.round(v * 1e4) / 1e4; // names belong to whole numbers
     const prev = L.values[c.key];
     L.values[c.key] = { v, t };
     out[c.key] = v;
@@ -77,6 +77,7 @@ db.function('was_simulated', (pid, ts) => {
   return simulated === null ? null : Number(simulated);
 });
 
+const SLICE = 6 * 3_600_000;
 const readingsBetween = db.prepare('SELECT ts, value FROM samples WHERE project = ? AND channel = ? AND ts >= ? AND ts <= ? ORDER BY ts');
 
 /**
@@ -84,9 +85,15 @@ const readingsBetween = db.prepare('SELECT ts, value FROM samples WHERE project 
  * of each stretch of time stay, so a short peak is never lost. What is left cannot give a fair
  * average, so `means` then has one [time, average, number of readings] for each stretch.
  */
-function readings(project, channel, from, to, most) {
-  const mine = fromCurrentSource(project);
-  const rows = readingsBetween.all(project.id, channel, from, to).filter((r) => mine(r.ts));
+async function readings(project, channel, from, to, most) {
+  const mine = fromCurrentSource(project), rows = [], end = Math.min(to, now()); // before the first pause: the source may be switched meanwhile
+  // A month is a quarter of a million readings. They are fetched in short turns, so that a command never waits for a chart.
+  for (let at = from; ; at += SLICE) {
+    const last = at + SLICE > end;
+    for (const r of readingsBetween.all(project.id, channel, at, last ? to : at + SLICE - 1)) if (mine(r.ts)) rows.push(r);
+    if (last) break;
+    await new Promise((r) => setImmediate(r));
+  }
   if (rows.length <= most) return { points: rows.map((r) => [r.ts, r.value]) };
   const first = rows[0].ts, width = (rows.at(-1).ts - first + 1) / (most / 2 - 1);
   const keep = new Set([0, rows.length - 1]), means = [];
@@ -106,7 +113,7 @@ function readings(project, channel, from, to, most) {
 
 const MAX_MINUTES = 60 * 24 * 30;
 const since = (minutes) => now() - clamp(minutes, 1, MAX_MINUTES) * 60_000;
-export const history = (project, channel, minutes) => readings(project, channel, since(minutes), Number.MAX_SAFE_INTEGER, 600).points;
+export const history = (project, channel, minutes) => readings(project, channel, since(minutes), Number.MAX_SAFE_INTEGER, 600);
 
 /** The `from` and `to` of a zoomed chart, or null when the request has none. */
 export function windowOf(query, longest) {
@@ -463,12 +470,12 @@ export function registerTelemetry(route) {
     res.on('error', () => closeStream(res));
   });
 
-  route('GET', '/api/projects/:id/history', { auth: 'session' }, (ctx) => {
+  route('GET', '/api/projects/:id/history', { auth: 'session' }, async (ctx) => {
     const p = projectOf(ctx);
     const channel = String(ctx.query.get('channel') || '');
     if (!p.channels.some((c) => c.key === channel)) throw new HttpError(404, 'unknown_channel');
     const part = windowOf(ctx.query, 2 * MAX_MINUTES * 60_000);
-    return { channel, source: sourceName(p), ...(part ? readings(p, channel, ...part, 1200) : readings(p, channel, since(Number(ctx.query.get('minutes')) || 30), Number.MAX_SAFE_INTEGER, 600)) };
+    return { channel, source: sourceName(p), ...(await (part ? readings(p, channel, ...part, 1200) : history(p, channel, Number(ctx.query.get('minutes')) || 30))) };
   });
 
   route('POST', '/api/projects/:id/commands', { auth: 'session', urgent: true }, (ctx) => {

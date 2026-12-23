@@ -149,7 +149,8 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   let whole = null, part = null; // the readings of the whole period, and finer ones around the window
   let win = null; // the window while zoomed in, or null for the whole period
   let extra = { marks: [], more: false, targets: [] }, newest = extra; // newest: what was found for the whole period
-  let batch = null, clusters = [], failed = false;
+  let batch = null, clusters = [], failed = false, loading = false;
+  let stale = true, here = [0, 0]; // stale: the tables show another period than the chart
 
   const grid = s('g'), line = s('path', { class: 'line' }), area = s('path', { class: 'area' }), spread = s('path', { class: 'spread' });
   const band = s('rect', { class: 'band' }), edges = s('path', { class: 'band-edge' });
@@ -200,6 +201,9 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   async function open() {
     const mine = ++load;
     asked++;
+    failed = loading = false;
+    rows.replaceChildren();
+    logRows.replaceChildren();
     clearTimeout(timer);
     state = 'loading';
     focus = win = part = view = null;
@@ -215,8 +219,8 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
       if (!summary) got.series.merge(whole.series.points); // what arrived live meanwhile
       whole = got;
       state = 'ready';
+      stale = true;
       redraw();
-      fillTable();
     } catch (e) {
       if (!alive || mine !== load) return;
       state = 'error';
@@ -232,6 +236,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
       if (!alive || mine !== load || (part && window !== asked)) return;
       if (!part) newest = got;
       extra = got;
+      stale = true;
       drawKey();
       redraw();
     } catch { /* stays as it was */ }
@@ -241,6 +246,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
 
   function setWindow(next) {
     win = next;
+    loading ||= !!win && !enough(whole, win) && !enough(part, win); // it will be asked for once the window stops
     if (view) view.win = win ?? view.whole; // the next step may come before the next frame
     drawTools();
     redraw();
@@ -250,19 +256,19 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   /** The window has stopped moving: say where it is, and get finer readings if there are any. */
   async function settle() {
     const mine = ++asked;
-    failed = false;
+    failed = loading = false;
+    stale = true;
     drawTools(true);
-    fillTable();
-    fillLog();
+    redraw();
     if (newest.more && win) loadExtra(...win.map(Math.round), true);
     else if (extra !== newest) {
       extra = newest;
       drawKey();
-      redraw();
     }
     if (!win) return;
     if (enough(whole, win) || enough(part, win)) return;
     const half = (win[1] - win[0]) / 2;
+    loading = true;
     try {
       const got = await read(Math.round(win[0] - half), Math.round(win[1] + half));
       if (!alive || mine !== asked) return;
@@ -272,9 +278,10 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
       if (!alive || mine !== asked) return;
       failed = true;
     }
+    loading = false;
+    stale = true;
     drawTools(true);
     redraw();
-    fillTable();
   }
   function drawTools(settled) {
     for (const b of [back, on, out, full]) b.setAttribute('aria-disabled', String(!win));
@@ -302,6 +309,8 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     const end = Math.max(all.at(-1)?.[0] ?? 0, hubNow() - 15_000), period = [end - minutes * MIN, end];
     if (!all.some((q) => q[0] >= period[0])) {
       view = null;
+      here = period;
+      drawTables();
       noFigures();
       return show(blank({ ic: 'chart', title: 'No readings in this period', text: 'Readings appear here as soon as they arrive. Try a longer period to see older ones.' }));
     }
@@ -340,11 +349,13 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
       m.text.textContent = seen ? `${m.name} ${fmtValue(ch, m.v)}` : '';
       if (seen) { m.text.setAttribute('x', R - 4); m.text.setAttribute('y', y(m.v) + (y(m.v) < T + 16 ? 14 : -5)); }
     }
-    none.textContent = shown.length ? '' : covers(part, [from, to]) || failed ? 'No readings here' : 'Loading…';
+    none.textContent = shown.length ? '' : loading ? 'Loading…' : 'No readings here';
     none.setAttribute('x', (L + R) / 2);
     none.setAttribute('y', (T + B) / 2);
-    view = { x, y, win: [from, to], whole: period, left: L, right: R, T, B, W, shown, by: set.by };
+    here = [from, to];
+    view = { x, y, win: here, whole: period, left: L, right: R, T, B, W, shown, by: set.by };
     drawMarks();
+    drawTables();
     if (shown.length) {
       let lo = Infinity, hi = -Infinity;
       for (const p of shown) { lo = Math.min(lo, p[2] ?? p[1]); hi = Math.max(hi, p[3] ?? p[1]); }
@@ -363,12 +374,19 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     if (table.open && Date.now() - filled > 10_000 && getSelection().isCollapsed) fillTable();
   });
 
+  const marksHere = () => extra.marks.filter((m) => m.t >= here[0] && m.t <= here[1]);
+  function drawTables() {
+    logTitle.textContent = `Show the log entries of this time (${marksHere().length})`;
+    if (!stale) return;
+    stale = false;
+    fillTable();
+    fillLog();
+  }
   /** Log entries as small signs above the readings. Those too close together share one, with their number. */
   function drawMarks() {
-    const { x, win: [from, to] } = view;
+    const { x } = view;
     clusters = [];
-    for (const m of extra.marks) {
-      if (m.t < from || m.t > to) continue;
+    for (const m of marksHere()) {
       const at = x(m.t), last = clusters.at(-1);
       if (last && at - last.x < 22) last.list.push(m);
       else clusters.push({ x: at, list: [m] });
@@ -378,7 +396,6 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
       if (one) { one.setAttribute('x', -6); one.setAttribute('y', -6); }
       return s('g', { class: 'entry', transform: `translate(${c.x.toFixed(1)} ${LANE / 2})` }, s('circle', { r: 10 }), one || s('text', { y: 4, 'text-anchor': 'middle' }, c.list.length > 99 ? '99+' : c.list.length));
     }));
-    logTitle.textContent = `Show the log entries of this time (${clusters.reduce((n, c) => n + c.list.length, 0)})`;
   }
 
   /** `focus` is a moment in time, so the reading stays put while the chart moves on. */
@@ -432,7 +449,8 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   });
 
   function fillTable() {
-    if (!table.open || state !== 'ready' || !view) return;
+    if (!view) return rows.replaceChildren();
+    if (!table.open || state !== 'ready') return;
     filled = Date.now();
     const many = summary && !share, unit = ch.unit ? ` (${ch.unit})` : '';
     headings.replaceChildren(...['Time', ...(many ? [`Average${unit}`, 'Lowest', 'Highest'] : [`${ch.label}${unit}`])].map((t) => h('th', { scope: 'col' }, t)));
@@ -440,7 +458,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     rows.replaceChildren(...p.filter((_, i) => (p.length - 1 - i) % every === 0).reverse().map((q) => h('tr', h('td', (timeOf[view.by] ?? fullTime)(q[0])), (many ? q.slice(1, 4) : [q[1]]).map((v) => h('td.num', fmtValue(ch, v))))));
   }
   function fillLog() {
-    if (log.open) logRows.replaceChildren(...clusters.flatMap((c) => c.list).reverse().map((m) => h('tr', h('td', timeOf.hour(m.t)), h('td', m.name), h('td', m.text))));
+    if (log.open) logRows.replaceChildren(...marksHere().reverse().map((m) => h('tr', h('td', timeOf.hour(m.t)), h('td', m.name), h('td', m.text))));
   }
 
   const ro = new ResizeObserver(() => redraw());
@@ -453,7 +471,11 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
       for (const set of [whole, part]) {
         if (!set || t > set.to) continue;
         set.series.add(t, v);
-        set.means?.push([t, v]);
+        // The hub keeps one reading in 10 seconds, so more of them must not count for more here.
+        const m = set.means;
+        if (!m || t - (m.at(-1)?.[0] ?? 0) < 10_000) continue;
+        m.push([t, v]);
+        while (m[0][0] < t - minutes * MIN) m.shift();
       }
       redraw();
     },

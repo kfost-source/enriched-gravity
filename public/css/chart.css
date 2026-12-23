@@ -8,7 +8,7 @@
 .chart .band-edge { stroke: var(--good); stroke-opacity: 0.35; }
 .chart .spread { fill: var(--series); fill-opacity: 0.2; }
 .chart .entry circle { fill: var(--panel-3); stroke: var(--line-3); }
-.chart .entry { color: var(--text-2); }
+.chart .entry { color: var(--text-2); pointer-events: none; } /* redrawn while it moves, so no finger may hold on to it */
 .chart .entry text { fill: var(--text-2); font-size: 11px; }
 .chart .entry.on circle { stroke: var(--text-2); }
 .chart-tools { gap: 2px; }

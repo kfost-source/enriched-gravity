@@ -41,7 +41,7 @@ const NAV = [
   ['#/security', 'guard', 'Security', 'Trusted devices, sign-ins, backups and the log of changes.'],
   ['#/settings', 'gear', 'Settings', 'Dark or light colors, and where this menu is.'],
 ];
-let navEl, projectNavEl, mainEl;
+let navEl, projectNavEl, mainEl, shownTab = null;
 
 function drawProjectNav() {
   if (!projectNavEl) return;
@@ -55,6 +55,10 @@ function drawProjectNav() {
   }
   for (const a of projectNavEl.children) mark(a, here === a.hash || here.startsWith(`${a.hash}/`));
   for (const a of navEl.children) mark(a, a.getAttribute('href') === here);
+  // With tabs on top, many projects do not fit: keep the open one in sight.
+  const open = projectNavEl.querySelector('.active');
+  if (open && projectNavEl.scrollWidth > projectNavEl.clientWidth && open !== shownTab) projectNavEl.scrollLeft = open.offsetLeft - projectNavEl.offsetLeft - 40;
+  shownTab = open;
 }
 
 function shell() {

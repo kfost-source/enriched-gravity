@@ -21,5 +21,5 @@ print("signed link to", link.host, flush=True)
 while True:
     board.cycle()
     eg_board.show(40)
-    sys.stdout.flush()
+    print(end="", flush=True)
     time.sleep(0.3)

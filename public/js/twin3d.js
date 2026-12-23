@@ -312,9 +312,10 @@ function vessel(g, o, w, hh, d, x) {
 }
 
 export class Twin3D {
-  constructor(host, { onSelect } = {}) {
+  constructor(host, { onSelect, onMissing } = {}) {
     this.host = host;
     this.onSelect = onSelect;
+    this.onMissing = onMissing;
     this.canvas = h('canvas', { tabindex: 0, 'aria-label': 'Interactive 3D model. Drag to orbit, scroll to zoom, arrow keys to rotate.' });
     this.labels = h('div.twin-labels');
     const gl = (this.gl = this.canvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'low-power' }));
@@ -378,7 +379,11 @@ export class Twin3D {
       this.models.set(name, { head, vb, ib });
       this.dirty = true;
       if (head.display) this.needScreen(name);
-    }).catch(() => {});
+    }).catch(() => {
+      if (this.gone) return;
+      this.models.delete(name); // tried again the next time the design is drawn
+      this.onMissing?.();
+    });
   }
 
   /** The machine's own touchscreen shows its control screen, painted from the same readings as the dashboard. */

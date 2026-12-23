@@ -28,6 +28,8 @@ const SERVICES = {
   chatgpt: {
     name: 'ChatGPT', open: 'https://chatgpt.com/plugins', openLabel: 'Open ChatGPT',
     steps: ['In ChatGPT on the web, press +, then Add custom MCP server.', 'Name it Enriched Gravity, paste the address as the Server URL and choose OAuth.', 'Accept the notice, press Create as a plugin, then install it. You come back here to approve.'],
+    note: 'Check your plan first: for adding your own server, OpenAI’s help names ChatGPT Business, Enterprise and Edu.',
+    noteLink: 'https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta',
   },
 };
 const cancelled = (e) => { if (e.code !== 'cancelled') toast(e.message, 'bad'); };
@@ -39,7 +41,8 @@ export async function aiView(main) {
       h('p', 'Use the Claude or ChatGPT account you already have. It can read your briefs, model your systems as live digital twins and write your build guides. Both get the same tools and the same limits.'))),
     wrap);
   let which = 'code';
-  let moreOpen = false;
+  let moreOpen = null;
+  let tokenOpen = false;
   let timer = null;
   let gone = false;
 
@@ -48,6 +51,8 @@ export async function aiView(main) {
     if (gone) return;
     clearInterval(timer);
     const open = c.pairingUntil > hubNow();
+    const onlyHere = c.address === 'this-computer';
+    const inside = onlyHere || c.address === 'private';
     const copyRow = (text) => h('div.row.top', h('pre.codeblock.grow', text), h('button.btn.sm', { type: 'button', 'aria-label': 'Copy', on: { click: () => copyText(text) } }, icon('copy', 14)));
     const left = h('span.num');
 
@@ -89,29 +94,44 @@ export async function aiView(main) {
       }, 1000);
     }
 
+    const list = (items) => h('ol.muted', { style: { margin: 0, 'padding-left': '18px' } }, items.map((t) => h('li', t)));
+
     /* ----- Claude and ChatGPT ----- */
     const service = (id) => {
       const v = SERVICES[id];
       const mine = c.tokens.filter((t) => t.agent === id);
       const waiting = open && c.pairingAgent === id;
-      const steps = h('ol.muted', { style: { margin: 0, 'padding-left': '18px' } }, v.steps.map((t) => h('li', t)));
+      const steps = list(v.steps);
+      const port = id === 'claude' && c.address === 'port';
       return h('section.card', h('div.row.between', h('h2', v.name), mine.length ? h('span.chip.ok', icon('check', 13), 'Connected') : waiting ? h('span.chip.aqua', 'Waiting') : null),
         h('div.col.gap-lg.mt', waiting
           ? [steps, copyRow(c.mcpUrl),
             h('div.row.wrap', h('a.btn.primary', { href: v.open, target: '_blank', rel: 'noopener noreferrer' }, icon('arrow', 15), v.openLabel), h('button.btn', { type: 'button', on: { click: stop } }, 'Cancel')),
             h('p.hint', `Waiting for ${v.name}. This page updates by itself. Time left: `, left)]
-          : [h('p.muted', mine.length ? `${v.name} can reach this hub. Its permissions are listed below.` : `Three short steps in ${v.name}, then one approval here.`),
-            h('div.row.wrap', h('button.btn', { type: 'button', class: mine.length ? '' : 'primary', disabled: !c.reachable, on: { click: pair(id) } }, icon('spark', 15), mine.length ? `Connect ${v.name} again` : `Connect ${v.name}`))]));
+          : [port ? h('div.notice.warn', icon('alert'), h('span', `Claude only connects to the standard HTTPS port, 443. This hub’s address has another one: ${new URL(c.mcpUrl).host}.`)) : null,
+            h('p.muted', mine.length ? `${v.name} can reach this hub. Its permissions are listed below.` : `Three short steps in ${v.name}, then one approval here.`),
+            v.note ? h('p.hint', v.note, ' ', h('a', { href: v.noteLink, target: '_blank', rel: 'noopener noreferrer' }, 'OpenAI’s page about it')) : null,
+            h('div.row.wrap', h('button.btn', { type: 'button', class: mine.length ? '' : 'primary', disabled: inside || port, on: { click: pair(id) } }, icon('spark', 15), mine.length ? `Connect ${v.name} again` : `Connect ${v.name}`))]));
     };
-    const reach = c.reachable ? null : h('div.notice.warn', { style: { 'margin-bottom': '16px' } }, icon('alert'), h('span', 'This hub is only on this computer (localhost), and Claude and ChatGPT connect from the internet. Give it a public HTTPS address first: see “Going online” in the README. Programs on this computer can connect now, under “Other ways to connect”.'));
+    const reach = inside ? h('div.notice.warn', { style: { 'margin-bottom': '16px' } }, icon('alert'), h('span', onlyHere
+      ? 'This hub is only on this computer (localhost). Programs on it, such as Claude Code, can connect right now. Claude and ChatGPT on the web connect from the internet, so they need a public HTTPS address first: see “Going online” in the README.'
+      : `This hub’s address (${new URL(c.mcpUrl).host}) only works inside your own network. Claude Code can connect from there. Claude and ChatGPT on the web connect from the internet, so they need a public HTTPS address first: see “Going online” in the README.`)) : null;
 
     /* ----- everything else ----- */
     const guide = h('div.mt-lg');
+    const pairingWindow = () => (open && !c.pairingAgent
+      ? h('div.notice.ok', icon('lock'), h('div.grow', h('b', 'Pairing window open '), left, h('div.small.muted', 'Any app can register now. You still approve the connection yourself.')), h('button.btn.sm', { type: 'button', on: { click: stop } }, 'Close'))
+      : h('div', h('button.btn', { type: 'button', on: { click: pair() } }, icon('lock', 15), 'Open a 10-minute pairing window')));
+    const add = `claude mcp add --transport http --scope user enriched-gravity "${c.mcpUrl}"`;
     const panels = {
       code: () => h('div.col.gap-lg',
-        h('p.muted', 'Create an access token below, then register the hub with Claude Code. The token goes in an environment variable so it never lands in your shell history.'),
-        copyRow(`export EG_TOKEN='paste-token-here'\nclaude mcp add --transport http enriched-gravity ${c.mcpUrl} --header "Authorization: Bearer $EG_TOKEN"`),
-        h('p.hint', 'Claude Code can also sign in without a token: open a pairing window under “Another app”, add the server without the header, then run /mcp.')),
+        list(['Open a pairing window with the button below.', 'Run this command in a terminal. It is the same on Windows, Mac and Linux.', 'Start Claude Code, type /mcp, choose enriched-gravity and sign in. You come back here to approve.']),
+        pairingWindow(),
+        copyRow(add),
+        h('details', { open: tokenOpen, on: { toggle: (e) => { tokenOpen = e.target.open; } } }, h('summary', 'Use an access token instead'), h('div.col.gap-lg.mt',
+          h('p.muted', 'For a computer without a browser. Create an access token on this page, then run the two commands for your system, one at a time. The first one waits for you to paste the token, so it stays out of the list of past commands. Claude Code keeps it in its own settings file.'),
+          h('b', 'Mac and Linux'), copyRow('read -rs EG_TOKEN'), copyRow(`${add} --header "Authorization: Bearer $EG_TOKEN"`),
+          h('b', 'Windows (PowerShell)'), copyRow('$EG_TOKEN = Read-Host "Token"'), copyRow(`${add} --header "Authorization: Bearer $EG_TOKEN"`)))),
       desktop: () => h('div.col.gap-lg',
         h('p.muted', 'For Claude Desktop on the same machine or network, use the bundled bridge: a tiny local program (Node standard library only) that relays MCP over stdio to this hub with an access token. Add to claude_desktop_config.json:'),
         copyRow(JSON.stringify({ mcpServers: { 'enriched-gravity': { command: 'node', args: ['/path/to/enriched-gravity/tools/mcp-bridge.js'], env: { EG_URL: session.state.origin, EG_TOKEN: 'paste-token-here' } } } }, null, 2)),
@@ -119,13 +139,11 @@ export async function aiView(main) {
       other: () => h('div.col.gap-lg',
         h('p.muted', 'Any app that speaks the Model Context Protocol can connect, with an access token or by signing in. To let one sign in, open a pairing window and give it this address:'),
         copyRow(c.mcpUrl),
-        open && !c.pairingAgent
-          ? h('div.notice.ok', icon('lock'), h('div.grow', h('b', 'Pairing window open '), left, h('div.small.muted', 'Any app can register now. You still approve the connection yourself.')), h('button.btn.sm', { type: 'button', on: { click: stop } }, 'Close'))
-          : h('div', h('button.btn', { type: 'button', on: { click: pair() } }, icon('lock', 15), 'Open a 10-minute pairing window'))),
+        pairingWindow()),
     };
     const tabs = segmented([['code', 'Claude Code'], ['desktop', 'Claude Desktop bridge'], ['other', 'Another app']], which, (v) => { which = v; clear(guide).append(panels[v]()); });
     guide.append(panels[which]());
-    const more = h('details.card.mt', { open: moreOpen, on: { toggle: (e) => { moreOpen = e.target.open; } } }, h('summary', h('b', 'Other ways to connect')), h('div.mt', tabs), guide);
+    const more = h('details.card.mt', { open: moreOpen ?? inside, on: { toggle: (e) => { moreOpen = e.target.open; } } }, h('summary', h('b', 'Other ways to connect')), h('div.mt', tabs), guide);
 
     /* ----- connections ----- */
     const create = () => {
@@ -156,7 +174,7 @@ export async function aiView(main) {
         if (e.code !== 'cancelled') toast(e.message, 'bad');
       }
     };
-    const list = h('section.card.mt',
+    const connections = h('section.card.mt',
       h('div.row.between.wrap', h('div', h('span.eyebrow', 'Connections'), h('h2', { style: { 'margin-top': '6px' } }, 'What can reach this hub')),
         h('button.btn', { type: 'button', on: { click: create } }, icon('key', 15), 'Create access token')),
       c.tokens.length
@@ -184,7 +202,7 @@ export async function aiView(main) {
         : 'Off. To chat with Claude or ChatGPT while drafting a project, set one up on the server (README → “In-app brainstorming”). This uses a paid API account, separate from your Claude or ChatGPT subscription. The hub never stores an API key and never asks for one in the browser.')),
       h('span.chip', { class: assistant.available ? 'ok' : '' }, assistant.available ? 'On' : 'Off')));
 
-    clear(wrap).append(...[reach, h('div.split', service('claude'), service('chatgpt')), list, more, rules, brainstorm].filter(Boolean));
+    clear(wrap).append(...[reach, inside ? more : null, h(inside ? 'div.split.mt' : 'div.split', service('claude'), service('chatgpt')), connections, inside ? null : more, rules, brainstorm].filter(Boolean));
   }
 
   await draw();
