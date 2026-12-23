@@ -16,6 +16,7 @@ import { Firefox, lastUsed } from './lib/firefox.js';
 import { offlineChecks } from './lib/offline-check.js';
 import { alertChecks } from './lib/alerts-check.js';
 import { fullChartChecks } from './lib/chart-check.js';
+import { twinChecks } from './lib/twin-check.js';
 
 const { values: opt } = parseArgs({ options: { shots: { type: 'string' }, failed: { type: 'string' }, minutes: { type: 'string', default: '10' } } });
 if (opt.shots) fs.mkdirSync(opt.shots, { recursive: true });
@@ -279,7 +280,7 @@ try {
     await page.close();
   }
 
-  await Promise.all([liveChecks(), formChecks(), chartChecks(), ...[['desktop', 1280, 800], ['phone', 390, 844]].flatMap(([size, width, height]) => ['dark', 'light'].map(async (theme) => {
+  await Promise.all([liveChecks(), formChecks(), chartChecks(), twinChecks(fx, hub, machine, check), ...[['desktop', 1280, 800], ['phone', 390, 844]].flatMap(([size, width, height]) => ['dark', 'light'].map(async (theme) => {
     const page = await fx.page({ width, height, cookies: hub.cookies, preload: `() => { try { localStorage.setItem('eg-theme', '${theme}'); } catch {} }` });
     await page.goto(`${hub.origin}/`);
     for (const [name, hash, ready] of SCREENS) {
@@ -311,6 +312,22 @@ try {
     await wait(3300);
     assert.equal(await page.eval(`__line.isConnected && __line.getAttribute('d') !== __d`), true, 'the line did not move');
     assert.equal(await page.eval('__n'), 0, 'elements were added while only values changed');
+  });
+  await check('the 3D view shows its first picture, whatever arrives first, and again after it was hidden', async () => {
+    const page = await fx.page({ cookies: hub.cookies, preload: String(() => {
+      // The browser may report "hidden" and "visible" in one go; the model comes late, and there is no room at first.
+      const Watch = window.IntersectionObserver, get = window.fetch;
+      window.IntersectionObserver = class extends Watch { constructor(fn, o) { super((seen, me) => fn([{ isIntersecting: false }, ...seen], me), o); } };
+      window.fetch = async (url, ...rest) => { if (String(url).includes('/models/')) await new Promise((r) => setTimeout(r, 1500)); return get(url, ...rest); };
+      document.addEventListener('DOMContentLoaded', () => { document.body.style.display = 'none'; setTimeout(() => { document.body.style.display = ''; }, 1000); });
+    }) });
+    await page.goto(`${hub.origin}/#/p/${machine.id}`);
+    await page.until(`document.querySelector('.twin-label.placed')`, 'the first picture');
+    await page.eval(`(() => { document.querySelector('.twin').style.display = 'none'; return 1; })()`);
+    await wait(300);
+    await page.eval(`(() => { document.querySelectorAll('.twin-label.placed').forEach((e) => e.classList.remove('placed')); document.querySelector('.twin').style.display = ''; return 1; })()`);
+    await page.until(`document.querySelector('.twin-label.placed')`, 'a picture after it was hidden');
+    await page.close();
   });
   await check('the menu can be open, icons only or tabs on top, and is remembered', async () => {
     const shape = () => page.eval(`(() => { const r = document.querySelector('.side').getBoundingClientRect(); return [Math.round(r.width), r.height < 60, document.documentElement.scrollWidth <= innerWidth]; })()`);
