@@ -250,6 +250,43 @@ All settings are environment variables, read once at start-up.
 
 ## Running it as a service
 
+The hub can start with the computer, on Windows and on Linux with systemd. See first what would happen; this changes nothing:
+
+```bash
+npm run service -- install --dry-run
+```
+
+Then install it: on Linux with `sudo`, on Windows in a terminal opened with "Run as administrator".
+
+```bash
+npm run service -- install
+```
+
+If you have used the hub before, stop it and add `--data data` to take a copy of your data along, or `--new` to begin with nothing.
+
+| Command after `npm run service --` | |
+|---|---|
+| `update` | Installs the version in this folder. If it does not start, the version before runs again, with your data as it was |
+| `back` | Goes back to the version before the last update |
+| `status`, `start`, `stop`, `restart` | Use `restart` after changing the settings, and to put a chosen backup in place |
+| `remove` | Removes the program and keeps your data. With `--delete-data` the data and the backups in it go too |
+
+| | Linux | Windows |
+|---|---|---|
+| Program | `/opt/enriched-gravity` | `C:\Program Files\Enriched Gravity` |
+| Data | `/var/lib/enriched-gravity` | `C:\ProgramData\Enriched Gravity\data` |
+| Settings | `/etc/enriched-gravity/hub.env` | `C:\ProgramData\Enriched Gravity\hub.env` |
+| Log | `journalctl -u enriched-gravity` | `C:\ProgramData\Enriched Gravity\logs` |
+| Runs as | a user of its own, only while it runs | LOCAL SERVICE, through a scheduled task |
+
+- **It downloads nothing and opens nothing.** It installs the files next to it, and only this computer can reach the hub until you change the settings.
+- **Going back** after an update that changed the database puts the copy from before the update in place. What you recorded since then is no longer
+  shown. It is kept in a folder `database-set-aside-…` inside the data folder. Delete such folders yourself when you no longer need them.
+- For backups on the command line, name the data folder: `EG_DATA_DIR=/var/lib/enriched-gravity`, with administrator rights.
+- With your own certificate files, the service must be able to read them. It cannot see home folders on Linux. A reverse proxy avoids this.
+
+For your own service manager, or to watch the hub:
+
 - **Is it working?** `GET /api/health` answers `{"status":"ok"}` with code 200 when the hub can use its
   database, and code 503 when it cannot. It needs no sign-in and says nothing else. Like
   every request, it has to be sent to the address in `EG_ORIGIN`; for example, for the default address:
@@ -305,7 +342,9 @@ Good to know:
 
 ## Updating
 
-Stop the app, replace its files with the new version (keep your `data/` folder), and start it again:
+Installed as a service: get the new version into the folder you installed from, and run `npm run service -- update` with administrator rights.
+
+Otherwise, stop the app, replace its files with the new version (keep your `data/` folder), and start it again:
 
 ```bash
 git pull
@@ -389,6 +428,7 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
 public/      index.html, css/, js/ (dom, api, app, theme, catalog, chart, twin3d, twin2d, widgets, qr, views/)
 hardware/    eg_node.py (reference node client), README.md (protocol)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed-in demo on throwaway data)
+             service.js, service/ (install as a service on Linux and Windows, update, go back)
              ui-check.js (tries every screen in Firefox)     measure.js (speed and size)
 test/        smoke.test.js (end-to-end security and behaviour checks)
              migrations.test.js (updating from 0.1.0 without losing anything)

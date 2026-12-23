@@ -226,6 +226,16 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   so a revoked one stays revoked (not if the replaced database is too damaged to read; the log of the hub says so then). The device used for a restore in the app stays trusted. Controllers,
   recovery codes and other devices are as they were then: check them.
 
+### Installed as a service
+
+- `tools/service.js` needs administrator rights, the hub does not. The hub runs as a user of its own on Linux (`DynamicUser`, no capabilities unless its
+  port is below 1024, read-only system, no home folders) and as LOCAL SERVICE on Windows. It cannot change its program or its settings.
+- LOCAL SERVICE is shared with some of Windows' own services. They could read the hub's data. On Linux nobody but root can.
+- The installer runs the files in its folder with administrator rights. So use a folder that only you can write to, and look at where you got it.
+- What the service reports back is not trusted: the installer takes only a version, a file name and a reason from it.
+- An update never opens a port or changes who can reach the hub. The settings can hold secrets, so only administrators and the hub can read them.
+- The first setup token is in the log, as with a normal start. It stops working once the owner account exists.
+
 ### History and downloads
 
 - `/api/projects/<id>/summary` and `/export` only read, and only for the signed-in owner from the
