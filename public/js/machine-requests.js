@@ -73,7 +73,7 @@ export function machineRequests(id, getProject) {
     const room = h('input', { type: 'checkbox' });
     modal({
       title: `Send a batch to ${nameOf(z)}`,
-      body: h('div', h('p.muted', 'The machine cannot see how full this tank is, and it sends up to 30 litres. A request cannot be taken back.'),
+      body: h('div', h('p.muted', 'The machine cannot see how full this tank is, and it sends up to 24 litres. It also does so by itself, every 12 hours at the earliest. A request cannot be taken back.'),
         h('label.check', room, h('span', 'I looked at the tank just now, and a whole batch fits.')),
         h('p.small.faint', icon('alert', 14), ' This app cannot stop the machine. Use its red button.')),
       actions: [{ label: 'Cancel' }, { label: 'Ask the machine', kind: 'primary', run: (close) => {

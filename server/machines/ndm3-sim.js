@@ -43,7 +43,7 @@ export function createNdm3({ seconds = 0, unlinked = [], locked = false, random 
   const stock = [...FULL], log = [], wand = { tank: -1, goal: 0, done: 0, why: '' };
   const zones = Array.from({ length: 8 }, (_, i) => {
     const [goalEc, max, tank, cap, full] = ZONES[i] || [1.5, 1.8, 100, 100, 0.62];
-    return { on: i < 6, link: !unlinked.includes(i + 1), goal: goalEc, now: goalEc + 0.24, max, tank, cap, litres: tank * full, today: 0 };
+    return { on: i < 6, link: !unlinked.includes(i + 1), goal: goalEc, now: goalEc + 0.24, max, tank, cap, litres: tank * full, today: 0, fed: 0 };
   });
   const enter = (next) => {
     state = next;
@@ -58,9 +58,14 @@ export function createNdm3({ seconds = 0, unlinked = [], locked = false, random 
     if (low().some(Boolean)) return false;
     let best = null;
     for (const [i, z] of zones.entries()) {
-      if (!z.on || (!z.link && asked !== i)) continue;
+      if (!z.on) continue;
       const full = z.litres / z.tank, litres = Math.min(57, z.cap - z.today, Math.max(0, 0.9 - full) * z.tank);
-      if (asked === i) { best = { i, full: -1, litres: z.link ? litres : Math.min(28.5, z.cap - z.today + 6) }; break; }
+      // Without a sensor kit it can't see the tank: 24 L, at the owner's request or else every 12 hours at the earliest, after the others.
+      if (!z.link) {
+        if (asked === i || (!best && t - z.fed >= 12 * 3600)) best = { i, full: asked === i ? -1 : 1, litres: Math.min(24, z.cap - z.today) };
+        if (asked === i) break;
+        continue;
+      }
       if (full < 0.7 && litres >= 12 && (!best || full < best.full)) best = { i, full, litres };
     }
     asked = -1;
@@ -195,6 +200,7 @@ export function createNdm3({ seconds = 0, unlinked = [], locked = false, random 
         stock[strong ? 6 : 3] = Math.max(0, stock[strong ? 6 : 3] - ((strong ? 0.82 : 0.29) * min) / 1000);
         if (level > 0.201) break;
         z.today += final;
+        z.fed = t;
         batches += 1;
         enter('VALVE_TEST');
         break;

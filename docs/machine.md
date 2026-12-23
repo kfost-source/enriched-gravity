@@ -26,7 +26,7 @@ Only these two exist in the app. Everything else, such as confirming an alarm, i
 
 "Any message" has one exception: "Zone link lost", because zones without a sensor kit always show it. "Below its daily limit" means that at least 7 L are
 left: the machine makes a batch smaller so that it passes the limit by at most 6 L, never makes one of less than 12 L, and rounds what it reports.
-A zone without a sensor kit gets up to 28.5 L. "No sensor kit" looks the same as a kit that does not
+A zone without a sensor kit gets 24 L: by itself every 12 hours at the earliest, after the zones that need it, and sooner when asked. "No sensor kit" looks the same as a kit that does not
 answer. So the app also asks the owner to confirm that the tank has room for a whole batch.
 
 The machine **remembers** `sendnow`. In its simulator, with an overdue calibration, nothing happened for two hours, and the batch came as soon as the
