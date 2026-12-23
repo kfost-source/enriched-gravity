@@ -48,17 +48,29 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   // Nothing is ever kept to be sent later: a press either reaches the hub now or is refused.
   let locked = !!saved;
-  const setLocked = (on) => { locked = on || !!saved; ctl?.onLock?.(); };
-  const widget = (c) => { const w = createWidget(c, { press, command }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
-  let clockAhead = null; // the hub's own clock minus this page's stopwatch; null until the hub has said
-  const hearClock = (d) => { if (Number.isFinite(d?.clock)) clockAhead = d.clock - performance.now(); };
+  let losses = 0; // counted here, because a press can outlive the card it was made on
+  const setLocked = (on) => { if (on && !locked) losses++; locked = on || !!saved; ctl?.onLock?.(); };
+  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
+  // The hub's own clock minus this page's stopwatch, as [when heard, difference]; empty until the hub has
+  // said. A message that came late makes the difference too small, so the largest of the last minute counts.
+  let clocks = [], lastPress = 0;
+  const hearClock = (d) => {
+    const t = performance.now();
+    if (Number.isFinite(d?.clock)) clocks = [...clocks.filter(([at]) => t - at < 60_000), [t, d.clock - t]];
+  };
+  /** The hub's time now, and never earlier than at the press before, or a new setting would look like the older one. */
+  const pressTime = () => {
+    const t = Math.round(Math.max(...clocks.map(([, ahead]) => ahead)) + performance.now());
+    // Far behind the last press, it is the hub's clock that was changed.
+    return (lastPress = lastPress - t > 10_000 ? t : Math.max(t, lastPress));
+  };
   /**
    * What goes with a press: when it was made, in the hub's time, and which source the page showed.
    * Take it in the click itself, before waiting for anything. The hub refuses a press that comes too
    * late or was meant for the other source. Until the hub has told its time, `pressed` is left out: only
    * "off" may then be sent.
    */
-  const press = () => ({ source: project.sim ? 'simulation' : 'live hardware', ...(clockAhead === null ? {} : { pressed: Math.round(clockAhead + performance.now()) }) });
+  const press = () => ({ source: project.sim ? 'simulation' : 'live hardware', ...(clocks.length ? { pressed: pressTime() } : {}) });
   const command = async (key, value, pressed) => {
     try {
       const r = await api.post(`${path}/commands`, { channel: key, value, ...pressed });
@@ -68,6 +80,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       return { ...r, elsewhere: r.source };
     } catch (e) {
       if (e.code === 'offline') lost();
+      if (e.code === 'too_late') newStream(); // this page may have the time wrong, such as after the computer slept
       if (e.code === 'source_changed' || e.code === 'source_missing') load(true);
       throw e;
     }
@@ -80,8 +93,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
   let asked = 0, got = 0;
   const fetchProject = async (background) => {
     const mine = ++asked;
-    const next = (await api.get(path, { background })).project;
+    const answer = await api.get(path, { background }), next = answer.project;
     if (!alive) return false;
+    hearClock(answer); // also without a live stream
     if (mine < got) return true; // a later answer is already on screen
     got = mine;
     behind = false;
@@ -112,6 +126,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   function setLink(lost) {
     if (lost) missed = true;
     if (lost === linkLost) return;
+    if (lost) losses++;
     linkLost = lost;
     linkBar.classList.toggle('hidden', !lost);
     clear(linkBar);
@@ -612,10 +627,20 @@ export function projectView(main, id, firstTab, known, saved = null) {
     sure();
     es?.close();
     es = null;
-    clockAhead = null;
+    clocks = [];
     setLink(true);
     setLocked(true);
     tryAgainSoon();
+  }
+  /** Forget the hub's time and hear it again. A stream can be dead without anyone having noticed. */
+  function newStream() {
+    if (!alive) return;
+    es?.close();
+    es = null;
+    clocks = [];
+    lastPress = 0;
+    missed = true;
+    load(true); // connects as well
   }
   /**
    * The live stream is down, which says nothing yet about the hub. Ask it at once. While it answers
@@ -623,7 +648,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
    * switched off when it does not answer, or not soon.
    */
   function streamLost() {
-    clockAhead = null; // until the hub tells its time again only "off" is sent
+    clocks = []; // until the hub tells its time again only "off" is sent
     setLink(true);
     clearTimeout(retry);
     doubt ||= setTimeout(() => setLocked(true), DOUBT_MS);
@@ -706,9 +731,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
       // The browser reconnects by itself, unless the hub refused the stream.
       if (es?.readyState !== EventSource.CLOSED) return streamLost();
       es = null;
-      clockAhead = null;
       setLink(true);
-      tryAgainSoon();
+      tryAgainSoon(); // each answer also tells the time, so presses go on working
     };
   }
   const liveTimer = setInterval(() => {

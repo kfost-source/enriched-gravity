@@ -5,7 +5,7 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
 import { starterFor, TIERS } from './templates.js';
-import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView } from './telemetry.js';
+import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView, hubClock } from './telemetry.js';
 
 const now = S.now;
 
@@ -196,7 +196,7 @@ export function registerProjects(route) {
     return { project: view(p) };
   });
 
-  route('GET', '/api/projects/:id', { auth: 'session' }, (ctx) => ({ project: view(get(ctx)) }));
+  route('GET', '/api/projects/:id', { auth: 'session' }, (ctx) => ({ project: view(get(ctx)), clock: hubClock() }));
 
   route('PATCH', '/api/projects/:id', { auth: 'session', limit: 96 * 1024 }, (ctx) => {
     const p = get(ctx);
