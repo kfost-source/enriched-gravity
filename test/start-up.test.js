@@ -123,7 +123,7 @@ test('oversized, mistyped and malformed messages are refused, and the hub keeps 
   assert.equal((await send('application/x-www-form-urlencoded', 'name=x&tier=1')).status, 415);
   for (const body of ['{', 'null', '7', '"x"']) assert.equal((await send('application/json', body)).data.error, 'bad_json', body);
   assert.equal((await owner.call('GET', '/api/projects')).data.projects.length, 0);
-  assert.doesNotMatch(hub.log, /unhandled error/);
+  assert.doesNotMatch(hub.log, /unhandled error|Error:/);
 });
 
 test('every file the pages ask for exists', () => {

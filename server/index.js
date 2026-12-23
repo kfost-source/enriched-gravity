@@ -7,6 +7,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { cfg } from './config.js';
+import { log } from './log.js';
+import { db } from './store.js';
+import { stopOnSignal } from './shutdown.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { registerAuth, loadSession, initSetup } from './auth.js';
@@ -15,13 +18,15 @@ import { registerTelemetry, startTelemetry } from './telemetry.js';
 import { registerPlants } from './plants.js';
 import { registerPhotos } from './photos.js';
 import { registerHistory, startHistory } from './history.js';
-import { registerBackups } from './backup-api.js';
+import { registerHealth } from './health.js';
+import { registerBackups, startBackups, stopBackups } from './backup-api.js';
 import { registerMcp } from './mcp.js';
 import { registerOAuth } from './oauth.js';
 import { registerAi } from './ai.js';
 
 /* ---------- routes ---------- */
 
+const live = new Set(); // answers that stay open: the live views
 const routes = [];
 /**
  * auth: 'public'  browser endpoint that works signed-out (same-origin checks apply)
@@ -38,7 +43,7 @@ function route(method, pattern, opts, handler) {
         .replace(/:[a-zA-Z]+/g, (m) => (keys.push(m.slice(1)), '([A-Za-z0-9_-]{1,64})')) +
       '$',
   );
-  routes.push({ method, rx, keys, opts, handler });
+  routes.push({ method, pattern, rx, keys, opts, handler });
 }
 registerAuth(route);
 registerProjects(route);
@@ -46,6 +51,7 @@ registerTelemetry(route);
 registerPlants(route);
 registerPhotos(route);
 registerHistory(route);
+registerHealth(route);
 registerBackups(route);
 registerMcp(route);
 registerOAuth(route);
@@ -129,11 +135,11 @@ async function handle(req, res) {
   if (!API_PREFIX.test(pathname)) return serveStatic(req, res, pathname);
 
   const ip = S.clientIp(req);
+  let match = null;
   const ctx = { req, res, url, query: url.searchParams, params: {}, body: null, raw: null, ip, cookies: S.parseCookies(req) };
   try {
     if (!S.rateLimit(`ip:${ip}`, 600, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many requests.');
 
-    let match = null;
     let pathKnown = false;
     for (const r of routes) {
       const m = r.rx.exec(pathname);
@@ -183,7 +189,8 @@ async function handle(req, res) {
     }
 
     const out = await match.handler(ctx);
-    if (res.writableEnded || ctx.streaming) return;
+    if (ctx.streaming) return void live.add(res.once('close', () => live.delete(res)));
+    if (res.writableEnded) return;
     if (out && (out.__status || out.__headers)) {
       const { __status = 200, __headers, body, ...rest } = out;
       S.sendJson(res, __status, body !== undefined ? body : rest, __headers);
@@ -193,8 +200,10 @@ async function handle(req, res) {
     if (e instanceof HttpError) {
       return S.sendJson(res, e.status, { error: e.code, message: e.message !== e.code ? e.message : undefined }, e.headers);
     }
-    console.error('[enriched-gravity] unhandled error:', e);
-    S.sendJson(res, 500, { error: 'internal_error' });
+    // The route, not the address: an address can hold codes. The number leads the owner to this line.
+    const ref = S.rid(4);
+    log.error('request_failed', 'unhandled error in a request.', { ref, method: req.method, route: match?.pattern, error: e });
+    S.sendJson(res, 500, { error: 'internal_error', message: `Something went wrong in the hub. Its log says more, under ${ref}.` });
   }
 }
 
@@ -215,17 +224,17 @@ server.maxHeadersCount = 64;
 server.on('clientError', (_e, socket) => socket.destroy());
 
 server.listen(cfg.port, cfg.host, () => {
-  console.log(`[enriched-gravity] v${cfg.version} listening on ${cfg.host}:${cfg.port}, serving ${cfg.origin}`);
-  if (!cfg.secure) console.log('[enriched-gravity] loopback development mode (plain HTTP). Use HTTPS for anything reachable from a network.');
+  log.info('listening', `v${cfg.version} listening on ${cfg.host}:${cfg.port}, serving ${cfg.origin}`);
+  if (!cfg.secure) log.info('plain_http', 'loopback development mode (plain HTTP). Use HTTPS for anything reachable from a network.');
   initSetup();
   startTelemetry();
   startHistory();
+  startBackups();
 });
 
-for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => {
-    server.close(() => process.exit(0));
-    server.closeAllConnections?.();
-    setTimeout(() => process.exit(0), 1500).unref();
-  });
-}
+server.on('error', (e) => {
+  if (e.code !== 'EADDRINUSE') throw e;
+  log.error('port_in_use', `Port ${cfg.port} is already in use, perhaps by a hub that is still running.`);
+  process.exit(1);
+});
+stopOnSignal({ server, live, finish: [stopBackups, () => db.close()] });
