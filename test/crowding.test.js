@@ -140,7 +140,16 @@ test('an agent that asks for a lot does not hold up the hub', async (t) => {
   assert.ok(between >= 4, `others are served in between (${between})`);
   assert.equal((await batch).data.length, 20);
 
-  for (let i = 0; i < 100; i++) await hub.tool(token, 'list_projects');
+  // One long chart, too, leaves room for a press on "off".
+  let drawn = false, presses = 0;
+  const chart = owner.call('GET', `/api/projects/${id}/history?channel=${channel}&from=${hub.now() - 50 * DAY}&to=${hub.now()}`).then((r) => ((drawn = true), r));
+  for (; !drawn; presses++) await hub.request('GET', '/');
+  assert.ok(presses >= 8, `others are served during one chart (${presses})`);
+  assert.ok((await chart).data.means.reduce((n, m) => n + m[2], 0) > 50_000);
+  const told = JSON.parse((await hub.tool(token, 'get_telemetry', { project_id: id, channel, minutes: 43_200 })).text);
+  assert.ok(told.history.length <= 600 && told.history_averages.reduce((n, m) => n + m[2], 0) > 50_000, 'an agent gets fair averages too');
+
+  for (let i = 0; i < 99; i++) await hub.tool(token, 'list_projects');
   assert.match((await hub.tool(token, 'list_projects')).text, /rate_limited/);
   await hub.advance(MINUTE);
   assert.equal((await hub.tool(token, 'list_projects')).isError, false);

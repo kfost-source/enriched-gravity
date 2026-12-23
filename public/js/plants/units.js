@@ -19,6 +19,35 @@ const COMMON = {
 export const LABELS = { ph: 'pH', ec: 'EC (feed strength)', water_temp: 'Water temperature', air_temp: 'Air temperature', humidity: 'Humidity', light_hours: 'Light', volume_l: 'Water added', weight_g: 'Weight' };
 export const TARGET_KEYS = ['ph', 'ec', 'water_temp', 'air_temp', 'humidity', 'light_hours'];
 
+/** Kinds of log entry: [icon, name]. */
+export const KINDS = { reading: ['drop', 'Water test'], feeding: ['leaf', 'Feeding'], water_change: ['refresh', 'Water change'], harvest: ['check', 'Harvest'], note: ['list', 'Note'], stage: ['arrow', 'New stage'] };
+
+/** Which live sensor measures what. Channels are free-form, so go by unit and name. */
+export function sensorFor(key, channels) {
+  const named = (rx) => (c) => rx.test(`${c.key} ${c.label}`);
+  const match = {
+    ph: (c) => /^ph$/i.test(c.unit) || /^ph$/i.test(c.key),
+    ec: (c) => /^ms\/cm$/i.test(c.unit),
+    water_temp: (c) => c.unit === '°C' && named(/water|reservoir|nutrient|solution|tank/i)(c),
+    air_temp: (c) => c.unit === '°C' && named(/air|indoor|room|tent/i)(c),
+    humidity: (c) => c.unit === '%' && named(/humid/i)(c),
+  }[key];
+  return match && channels.find((c) => c.kind === 'sensor' && match(c));
+}
+
+/** What a log entry says, without its note. */
+export const entryText = (e, units) => {
+  const amount = e.amount !== undefined ? `${e.amount.toLocaleString()} ${e.amount_unit}` : '';
+  return [
+    e.product, amount,
+    e.volume_l !== undefined && `${units.text('volume_l', e.volume_l)} of water`,
+    e.weight_g !== undefined && units.text('weight_g', e.weight_g),
+    e.ph !== undefined && `pH ${units.num('ph', e.ph)}`,
+    e.ec !== undefined && `EC ${units.text('ec', e.ec)}`,
+    e.water_temp !== undefined && `water ${units.text('water_temp', e.water_temp)}`,
+  ].filter(Boolean).join(' · ');
+};
+
 /** What the hub accepts, in stored units. */
 const LIMITS = { ph: [0, 14], ec: [0, 20], water_temp: [-5, 60], air_temp: [-40, 70], humidity: [0, 100], light_hours: [0, 24], volume_l: [0, 100_000], weight_g: [0, 1_000_000] };
 
