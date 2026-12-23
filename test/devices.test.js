@@ -64,15 +64,22 @@ async function obeys(t, command, words, keepsLimits = false) {
   const values = async () => (await owner.call('GET', `/api/projects/${id}`)).data.project.values;
   const until = async (check) => {
     for (let i = 0; i < 200; i++) {
-      if (check(await values())) return;
+      if (await check(await values())) return;
       await new Promise((r) => setTimeout(r, 50));
     }
     assert.fail(`not seen: ${JSON.stringify(await values())}\n${log}`);
   };
   await until((v) => v.water_temp?.v === 19.5 && v.refill?.v === 0);
-  const sent = await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'refill', value: true, source: 'live hardware' });
-  assert.equal(sent.status, 200, JSON.stringify(sent.data));
-  await until((v) => v.refill?.v === 1);
+  // A controller refuses a press that may be older than its safe state at the start. One slow request is
+  // enough for that right after the start, so press again after a while, as a person would.
+  let looks = 0;
+  await until(async (v) => {
+    if (v.refill?.v === 1) return true;
+    if (looks++ % 40) return false;
+    const sent = await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'refill', value: true, source: 'live hardware' });
+    assert.equal(sent.status, 200, JSON.stringify(sent.data));
+    return false;
+  });
   // The hub says so if a controller does not keep its limits. An emergency stop reaches both kinds.
   const stop = (await owner.call('POST', `/api/projects/${id}/stop`)).data;
   assert.equal(stop.stop, true);

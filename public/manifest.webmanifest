@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Enriched Gravity",
   "short_name": "Enriched Gravity",
-  "description": "Live dashboards and digital twins for your own growing systems.",
+  "description": "Live dashboards and digital twins for your own automated systems.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
