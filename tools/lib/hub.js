@@ -21,7 +21,7 @@ export const OWNER = 'operator';
  *  before the hub starts. */
 export async function freePort() {
   for (let i = 0; i < 100; i++) {
-    const port = crypto.randomInt(10_000, 32_000);
+    const port = crypto.randomInt(11_000, 32_000); // not 10080, which fetch and browsers refuse
     const free = await new Promise((resolve) => {
       const s = net.createServer().on('error', () => resolve(false));
       s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
