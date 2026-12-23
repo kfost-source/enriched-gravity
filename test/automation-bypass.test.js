@@ -985,7 +985,7 @@ test('where an output ended up once says nothing about the next time it is switc
   }
 });
 
-test('an ordinary restart of the hub forgets no running time', async (t) => {
+test('no restart of the hub forgets running time, not even a crash', async (t) => {
   const { hub, get, put, command, until } = await setUp(t);
   await put({ limits: { refill: { maxOnSec: 60 } } });
   await command('refill', 1);
@@ -996,5 +996,15 @@ test('an ordinary restart of the hub forgets no running time', async (t) => {
   assert.equal(await hub.stopCleanly(), 0);
   await hub.boot();
   const after = (await get()).outputs.refill.todayMs;
-  assert.ok(after >= before, `${before} ms before, ${after} ms after`);
+  assert.ok(after >= before && after < before + 5000, `${before} ms before, ${after} ms after`);
+  await hub.live(8);
+  const again = (await get()).outputs.refill.todayMs;
+  await hub.restart(); // ended at once, as in a power cut
+  const crashed = (await get()).outputs.refill.todayMs;
+  assert.ok(crashed >= again && crashed < again + 15_000, `${again} ms before, ${crashed} ms after`);
+  await command('refill', 0);
+  await hub.live(2);
+  const stopped = (await get()).outputs.refill.todayMs;
+  await hub.restart();
+  assert.equal((await get()).outputs.refill.todayMs, stopped, 'nothing is added for an output that was off');
 });

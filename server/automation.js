@@ -12,7 +12,7 @@ import { EMPTY, Refused, channelPrint, designConflict, loosened, otherSafe, vali
 const now = S.now;
 const MANUAL_MS = 30 * 60_000;
 const RESEND_MS = 10_000;
-const SAVE_MS = 10_000; // running times are saved this often; a crash can forget at most this much
+const SAVE_MS = 10_000; // running times are saved this often, and whenever an output starts or stops
 const LOG_ROWS = 500;
 const MAX_AHEAD = 365 * 86_400_000; // a controller that reports a later revision is broken, and must not push it out of reach
 
@@ -39,6 +39,9 @@ function read(project) {
   if (!isObject(doc) || !isObject(doc.sensors) || !isObject(doc.limits) || !Array.isArray(doc.programs) || !doc.programs.every(isObject)) throw new Error('the settings are incomplete');
   if (!isObject(state) || !Object.keys(newState()).every((k) => isObject(state[k]) && Object.values(state[k]).every((v) => (['rules', 'locks'].includes(k) ? v !== null : isObject(v))))) throw new Error('the running times are incomplete');
   if (!Object.values(state.real).every((x) => typeof x.key === 'string' && typeof x.node === 'string')) throw new Error('the list of running outputs is incomplete');
+  // Cut off hard, the hub does not know how long an output went on after the last save: count the most it can have been.
+  if (!state.closed) for (const o of Object.values(state.outs)) if (o.running) for (const k of ['run', 'daily']) o[k] += SAVE_MS;
+  delete state.closed;
   // Limits always fit the channels, because a redesign that breaks them is refused.
   validateAutomation({ ...doc, programs: [] }, project.channels, doc);
   return { doc, state, enabled: r.enabled, offReason: r.off_reason, stop: !!r.stop, previewed: r.previewed, setPrint: r.set_print, revision: r.revision };
@@ -234,6 +237,8 @@ function look(project, a) {
   return { t, readings, r: step(a.doc, project.channels, a.state, { elapsed, at: a.clock(now()), readings, stop: a.stop, programsOn: on, targets: on ? targetsOf(project, a.doc) : {} }) };
 }
 
+const runningOf = (state) => Object.keys(state.outs).filter((k) => state.outs[k].running).join();
+
 function tick(project) {
   const a = of(project);
   if (a.unsaved) {
@@ -265,8 +270,9 @@ function tick(project) {
     a.outputs = {};
     return;
   }
-  const { t, readings, r } = look(project, a);
+  const were = runningOf(a.state), { t, readings, r } = look(project, a);
   a.outputs = r.outputs;
+  const turned = runningOf(a.state) !== were;
   let news = JSON.stringify(a.faults) !== JSON.stringify(r.faults);
   a.faults = r.faults;
   const notes = []; // written once every command is out: a full disk must not hold any of them up
@@ -317,7 +323,7 @@ function tick(project) {
   if (news) broadcast(project.id, 'automation', { stop: a.stop });
   for (const n of notes) q.log.run(project.id, now(), ...n);
   if (notes.length && a.rows++ % 50 === 0) q.trim.run({ project: project.id, keep: LOG_ROWS });
-  if (!a.broken && !a.unsaved && (news || t - a.savedAt >= SAVE_MS)) {
+  if (!a.broken && !a.unsaved && (news || turned || t - a.savedAt >= SAVE_MS)) {
     if (q.saveState.run(JSON.stringify(a.state), project.id).changes === 0) save(a);
     a.savedAt = t;
   }
@@ -329,6 +335,7 @@ export function saveRunningTimes() {
   for (const a of loaded.values()) {
     try {
       if (a.broken) continue; // stays as it is until the owner decides
+      a.state.closed = true; // nothing is missing
       if (a.unsaved) save(a);
       else q.saveState.run(JSON.stringify(a.state), a.project);
     } catch (e) {
