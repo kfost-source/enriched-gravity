@@ -1221,6 +1221,20 @@ class FromTheHub(unittest.TestCase):
                 self.assertEqual([v for c, v in rig.applied if c == "vent"][-1], 0)
                 os.remove(self.file)
 
+    def test_after_errors_the_limits_hear_what_they_missed(self):
+        rig = self.rig([[]] * 40 + [[command("c1")]] + [[]] * 100 + [[command("c2")], []], self.sets((0, {"pump": {"maxOnSec": 30}}, {})), limits={}, read=lambda rig: {})
+        real = eg_node.HubLimits.sent
+
+        def sent(hub, key, value):
+            if 85 < rig.clock() - rig.started < 130:
+                raise OverflowError("simulated")
+            return real(hub, key, value)
+
+        with mock.patch.object(eg_node.HubLimits, "sent", sent):
+            rig.run()
+        self.assertIn("simulated", rig.log)
+        self.assertEqual(rig.turned_on(), [("pump", 1)] * 2, rig.log)
+
     def test_whatever_goes_wrong_on_the_way_out_fail_safe_runs(self):
         rig, said = self.rig([[], [command("c1")], []], self.sets((0, {}, {}))), []
         with mock.patch.object(eg_node.Controller, "watch_offs", lambda _: rig.values[2:] and boom()), \
