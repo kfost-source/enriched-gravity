@@ -216,6 +216,9 @@ Everything here works through the project's channels, so a redesign must not be 
 A change to an output means adding or removing it, or another type, `min` or `max`. A program whose channel is gone or no longer fits
 stays in the document, switched off, until the owner deletes or repairs it.
 
+After going back to Live hardware with a changed range, check the readings of the outputs: an "off" that still waited is dropped if it
+is no longer the safe value.
+
 When a project goes from Live hardware to Simulation, outputs that still run are told to go to their safe value, until their controller
 reports or confirms it, also after a restart of the hub. This is the safe value that held at the switch: nothing that is designed or set in
 Simulation reaches the hardware. For the same reason controllers keep the set of limits from Live hardware meanwhile, and one that was never

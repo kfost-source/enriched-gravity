@@ -373,13 +373,17 @@ const guard = {
       setManual(a.state, c.key, value, manualMs);
       broadcast(project.id, 'automation', { stop: a.stop });
     } else {
+      const wasEnding = a.state.outs[c.key]?.ending, live = !project.sim?.enabled, off = value === safeOf(a.doc, c);
       takeOver(a.state, c.key);
+      if (live) for (const x of realOf(a, c.key)) delete x.rest; // set since it came back into the design
       // Said again until it is done: the one reply that carries it can get lost.
-      if (!project.sim?.enabled && value === safeOf(a.doc, c)) {
+      if (live && off) {
         Object.assign(a.state.outs[c.key], { ending: true, once: true });
         a.asked[c.key] = performance.now();
+      }
+      if (live && (off || wasEnding)) {
         try {
-          if (!a.broken) save(a); // a restart right after the press must not forget it
+          if (!a.broken) save(a); // a restart right after the press must neither forget an "off" nor undo an "on"
         } catch {
           a.unsaved = true;
         }

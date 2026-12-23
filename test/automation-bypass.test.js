@@ -851,3 +851,34 @@ test('after the update, a controller gets the set that says what is safe as a ne
   assert.ok(now.revision > revision);
   assert.deepEqual(now.limits, { refill: { maxOnSec: 60, safe: 0 }, valve_open: { safe: 0 } });
 });
+
+test('a restart of the hub right after an "on" does not undo it because of an earlier "off"', async (t) => {
+  const { hub, command, controller } = await setUp(t, { sim: false });
+  const { hw, sync } = await controller({ refill: 1 });
+  await command('refill', 0);
+  await sync();
+  await sync();
+  await command('refill', 1);
+  await sync();
+  await hub.restart();
+  await wait(1200);
+  await sync();
+  await sync();
+  assert.equal(hw.refill, 1);
+});
+
+test('an output that is back in the design keeps what the owner sets before its controller syncs', async (t) => {
+  const { owner, base, command, controller, redesign, project } = await setUp(t, { sim: false });
+  const { hw, sync } = await controller({ valve_open: 80 });
+  const channels = (await project()).channelDefs.map((c) => ({ ...c, sim: undefined }));
+  await owner.call('PATCH', base, { sim: true });
+  assert.equal((await redesign({ valve_open: null })).status, 200);
+  await owner.call('PATCH', base, { sim: false });
+  assert.equal((await owner.call('PUT', `${base}/design`, { channels })).status, 200);
+  await command('valve_open', 50);
+  await sync();
+  await wait(1200); // automation has looked
+  await sync();
+  await sync();
+  assert.equal(hw.valve_open, 50);
+});
