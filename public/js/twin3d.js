@@ -210,6 +210,7 @@ void main() { gl_FragColor = vec4(texture2D(uTex, vAt).rgb, 1.0); gl_FragDepthEX
 /* ---------- how fast this device draws ---------- */
 const TOO_SLOW = 34, QUICK = 20; // ms for one picture; between the two nothing changes, so it never flips back and forth
 const STILL = 200; // ms without a turn or zoom
+const LEVELS = 1000; // ms between two whole pictures for a level that moves, or for any value on a slow device
 /** Remembered while the page is open, so that the next drawing starts right. */
 const pace = { fine: [], light: [], slow: false };
 const middle = (list) => (list.length < 3 ? null : [...list].sort((a, b) => a - b)[1]);
@@ -343,6 +344,8 @@ export class Twin3D {
     this.models = new Map(); // the version of each model that is drawn now
     this.versions = new Map();
     this.probe = 0; // so many pictures are drawn only to measure how long one takes
+    this.due = Infinity; // when changed values need a whole picture
+    this.wholeAt = 0; // when the last whole picture was drawn
     this.kept = null; // the last finished picture, while nothing in it has changed
     this.covers = true;
     this.geo = { box: this.mesh(boxGeo()), cyl: this.mesh(cylGeo()), sph: this.mesh(sphereGeo()) };
@@ -392,7 +395,7 @@ export class Twin3D {
 
   /** Look again in `ms`. Nothing runs while nothing changes. */
   wake(ms = 0) {
-    if (this.gone || this.raf) return;
+    if (this.gone || this.raf || document.hidden) return;
     const at = performance.now() + ms;
     if (ms > 4 && this.timer && this.timerAt <= at) return;
     clearTimeout(this.timer);
@@ -593,15 +596,23 @@ export class Twin3D {
     this.live = live;
     this.newValues = true;
     this.updateLabelText();
-    const state = this.stateOf();
-    if (state === this.state) { this.small = true; this.wake(); } // at most the touchscreen and labels
-    else { this.state = state; this.dirty = true; }
+    const { switches, levels } = this.stateOf();
+    if (switches !== this.switches) this.due = Math.min(this.due, pace.slow ? this.wholeAt + LEVELS : 0);
+    else if (levels !== this.levels) this.due = Math.min(this.due, this.wholeAt + LEVELS);
+    Object.assign(this, { switches, levels, small: true }); // at least the touchscreen and labels
+    this.wake();
   }
 
   /** What the picture shows of the values. A level counts in steps too small to see. */
   stateOf() {
-    const parts = this.items.map(({ o }) => (o.type === 'model' ? [Math.round(this.frac(o.bind?.level) * 250), Math.round(this.frac(o.bind?.state) * 10), this.frac(o.bind?.state) > 0] : [this.frac(o.bind?.level), this.frac(o.bind?.state)]).join());
-    return [this.live, ...parts, ...this.links.map(({ l }) => this.frac(l.bind?.flow) > 0)].join(';');
+    const switches = [this.live], levels = [];
+    for (const { o } of this.items) {
+      const level = this.frac(o.bind?.level), state = this.frac(o.bind?.state);
+      switches.push(o.type === 'model' ? Math.round(state * 10) + (state > 0 ? '+' : '') : state);
+      levels.push(o.type === 'model' ? Math.round(level * 250) : level);
+    }
+    for (const { l } of this.links) switches.push(this.frac(l.bind?.flow) > 0);
+    return { switches: switches.join(), levels: levels.join() };
   }
 
   frac(key) {
@@ -725,6 +736,7 @@ export class Twin3D {
       this.dirty = true;
     });
     on(window, 'eg:theme', () => this.readTheme());
+    on(document, 'visibilitychange', () => { if (!document.hidden) this.dirty = true; }); // a hidden tab draws nothing
     // The browser takes the 3D view away when the graphics driver restarts, and at times when the computer slept.
     on(cv, 'webglcontextlost', () => this.onLost?.());
     this.ro = new ResizeObserver(() => this.resize());
@@ -786,13 +798,13 @@ export class Twin3D {
 
   loop() {
     this.raf = 0;
-    if (!this.visible || !this.w) return; // both wake it again when they change
+    if (document.hidden || !this.visible || !this.w) return; // each wakes it again when it changes
     const now = performance.now(), turn = JSON.stringify(this.cam), animated = this.moves && !this.reduced;
     if (turn !== this.lastTurn) { this.lastTurn = turn; this.turnedAt = now; }
     const turning = this.held || now - this.turnedAt < STILL;
     this.paint?.(now);
-    const rate = pace.slow ? 50 : 33; // ms between two pictures while something moves
-    if (this.changed || this.probe || (this.rough && !turning)) this.picture(now, turning);
+    const rate = pace.slow ? 100 : 50; // ms between two pictures while something moves
+    if (this.changed || this.probe || now >= this.due || (this.rough && !turning)) this.picture(now, turning);
     else if (this.small || (animated && now - this.last >= rate - 4)) {
       this.small = false;
       this.last = now;
@@ -801,6 +813,7 @@ export class Twin3D {
     }
     if (this.probe) this.wake();
     else if (this.rough && !this.held) this.wake(STILL - now + this.turnedAt + 5);
+    if (this.due < Infinity) this.wake(this.due - performance.now());
     if (this.moves && !this.reduced) this.wake(this.last + rate - performance.now());
   }
 
@@ -809,9 +822,10 @@ export class Twin3D {
     const gl = this.gl, version = this.chooseModels(turning && !this.probe);
     this.changed = this.small = false;
     this.kept = null;
-    this.last = now;
+    this.last = this.wholeAt = now;
+    this.due = Infinity;
     this.count = (this.count || 0) + 1;
-    const measure = version && (this.probe > 0 || !turning || this.count % 10 === 0), from = performance.now();
+    const measure = version && (this.probe > 0 || this.count % 10 === 0), from = performance.now();
     this.draw((now - this.t0) / 1000, !turning);
     this.rough = pace.slow && turning && [...this.versions.values()].some((v) => v.fine);
     if (!measure) return;
@@ -914,7 +928,9 @@ export class Twin3D {
     if (keep && detailed.length && !pulses && this.canKeep()) {
       gl.bindTexture(gl.TEXTURE_2D, this.store.colour);
       gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB, 0, 0, this.canvas.width, this.canvas.height, 0);
-      this.kept = { detailed, solid, eye, vp, x, far: false };
+      // Levels and lamps change colours only: how far away everything is stays as it was.
+      const place = JSON.stringify([this.cam, this.canvas.width, this.canvas.height, detailed.map(({ o, model, pos, R }) => [o.id, model.version, pos, R, o.size]), solid.map((p) => [p.g, p.pos, p.R, p.s])]);
+      this.kept = { detailed, solid, eye, vp, x, place };
     }
     this.drawFlow(t);
     this.placeLabels(vp);
@@ -984,7 +1000,7 @@ export class Twin3D {
     }
     const s = this.store;
     if (s.width === width && s.height === height) return true;
-    Object.assign(s, { width, height });
+    Object.assign(s, { width, height, place: null });
     gl.bindTexture(gl.TEXTURE_2D, s.side);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.bindTexture(gl.TEXTURE_2D, s.far);
@@ -1003,7 +1019,7 @@ export class Twin3D {
     const { kept, store } = this, gl = this.gl;
     if (!kept) return false;
     const { detailed, solid, eye, vp, x } = kept;
-    if (!kept.far) { // how far away everything is, once
+    if (store.place !== kept.place) { // how far away everything is, once
       gl.bindFramebuffer(gl.FRAMEBUFFER, store.frame);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.useProgram(this.prog.p);
@@ -1011,7 +1027,7 @@ export class Twin3D {
       solid.forEach(this.piecePen());
       this.drawModels(detailed, 0, { eye, vp, x }, store.depth);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      kept.far = true;
+      store.place = kept.place;
     }
     gl.useProgram(store.back.p);
     gl.activeTexture(gl.TEXTURE1);

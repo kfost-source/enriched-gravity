@@ -58,16 +58,26 @@ export class Hub {
   static async start(t, env = {}) {
     const hub = new Hub();
     hub.env = env;
-    hub.dataDir = tempDir();
-    hub.port = await freePort();
-    hub.origin = env.EG_ORIGIN || `http://localhost:${hub.port}`;
     hub.offset = 0;
+    hub.date = 0; // how far only the date is ahead
     t.after(async () => {
       await hub.stop();
       removeDir(hub.dataDir);
     });
-    await hub.boot();
-    return hub;
+    for (let tries = 1; ; tries++) {
+      hub.dataDir = tempDir();
+      hub.port = await freePort();
+      hub.origin = env.EG_ORIGIN || `http://localhost:${hub.port}`;
+      try {
+        await hub.boot();
+        return hub;
+      } catch (e) {
+        // Another test file, running at the same time, can pick the same port just before this hub takes it.
+        if (tries === 3 || !/Port \d+ is already in use/.test(hub.log)) throw e;
+        await hub.stop();
+        removeDir(hub.dataDir);
+      }
+    }
   }
 
   /** A hub with an owner, and that owner's signed-in browser. */
@@ -81,7 +91,7 @@ export class Hub {
     const clock = pathToFileURL(path.join(import.meta.dirname, 'clock.js')).href;
     this.log = '';
     this.proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', clock, ...(this.env.TEST_COMMITS ? ['--import', new URL('commits.js', import.meta.url).href] : []), path.join(ROOT, 'server/index.js')], {
-      env: cleanEnv({ EG_PORT: String(this.port), EG_DATA_DIR: this.dataDir, EG_SCRYPT_N: '16384', TEST_CLOCK_OFFSET: String(this.offset), ...this.env }),
+      env: cleanEnv({ EG_PORT: String(this.port), EG_DATA_DIR: this.dataDir, EG_SCRYPT_N: '16384', TEST_CLOCK_OFFSET: String(this.offset), TEST_DATE_OFFSET: String(this.date || 0), ...this.env }),
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });
@@ -104,9 +114,11 @@ export class Hub {
     }
   }
 
-  /** End the hub at once, as a power cut does, and start it again. Its stopwatch starts at zero. */
-  async cutOff() {
+  /** End the hub at once, as a power cut does, and start it again. Its stopwatch starts at zero, and the date goes on.
+   * @param jump how much earlier or later the date is afterwards, on a computer without a battery for its clock */
+  async cutOff(jump = 0) {
     await this.stop('SIGKILL');
+    this.date += this.offset + jump;
     this.offset = 0;
     await this.boot();
   }
@@ -126,7 +138,7 @@ export class Hub {
   }
 
   now() {
-    return Date.now() + this.offset;
+    return Date.now() + this.offset + (this.date || 0);
   }
   async advance(ms) {
     this.offset += ms;
