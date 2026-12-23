@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 .alert { display: flex; gap: 14px; align-items: flex-start; }
 .alert > .icon { flex: none; margin-top: 2px; color: var(--muted); }
+.alert:focus { outline: none; }
 .alert.new { border-color: var(--warn-line); background: var(--warn-wash); }
 .alert.new > .icon { color: var(--amber); }
 .alert .grow { display: flex; flex-direction: column; gap: 6px; min-width: 0; overflow-wrap: anywhere; }

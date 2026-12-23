@@ -38,7 +38,13 @@ async function refreshProjects(background = false) {
 let alerts = null, countEl = h('span.count'), told = new Set();
 async function refreshAlerts(background = false) {
   const mine = run;
-  const { open } = await api.get('/api/alerts', { background });
+  let open;
+  try {
+    open = (await api.get('/api/alerts', { background })).open;
+  } catch (e) {
+    if (mine === run) current?.onAlerts?.(alerts, true);
+    throw e;
+  }
   if (mine !== run) return;
   const waiting = open.filter(needsAttention);
   countEl.textContent = waiting.length ? String(waiting.length) : '';

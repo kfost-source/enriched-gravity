@@ -5,6 +5,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Hub } from './hub.js';
 
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
 export async function alertChecks(fx, check, shots) {
   const hub = await Hub.create();
   try {
@@ -39,6 +41,13 @@ export async function alertChecks(fx, check, shots) {
           assert.equal(await page.eval(`document.querySelectorAll('.alert').length`), 3);
           assert.match(await text('main'), /Acknowledged just now/);
         });
+        await check('alerts: a redraw keeps the keyboard where it was', async () => {
+          await page.eval(`document.querySelector('.alert.new .btn.primary').focus()`);
+          // As if this list had been drawn from other data: everything is drawn again.
+          await page.eval(`(async () => { const { api } = await import('/js/api.js'); const get = api.get; api.get = async (...a) => { const r = await get(...a); if (a[0] === '/api/alerts') { r.open[0].value += 1; api.get = get; } return r; }; window.__old = document.activeElement; window.dispatchEvent(new Event('eg:alerts')); })()`);
+          await page.until(`!__old.isConnected`);
+          assert.equal(await page.eval(`document.activeElement.innerText`), 'Acknowledge');
+        });
         await check('alerts: a snooze moves the alert aside, and can be ended', async () => {
           await page.click('.alert.new .snooze summary');
           await page.click('.alert.new .snooze button');
@@ -49,9 +58,10 @@ export async function alertChecks(fx, check, shots) {
           await page.until(`document.querySelector('.nav .count').innerText === '1'`);
         });
         await check('alerts: an alert that ends moves to the history, and older ones can be shown', async () => {
-          await report({ ph: 6 });
+          await hub.call('DELETE', `/api/nodes/${node.id}`);
+          await wait(1500);
           await page.eval(`window.dispatchEvent(new Event('eg:alerts'))`);
-          await page.until(`document.querySelectorAll('.alert').length === 2 && document.querySelector('tbody tr').innerText.includes('Pretend controller')`, 'the controller to be back', 25_000);
+          await page.until(`document.querySelectorAll('.alert').length === 2 && document.querySelector('tbody tr').innerText.includes('Pretend controller')`, 'the alert of the removed controller to end');
           await page.eval(`[...document.querySelectorAll('main button')].find((b) => b.innerText === 'Show older').click()`);
           await page.until(`document.querySelectorAll('tbody tr').length === 56`);
         });

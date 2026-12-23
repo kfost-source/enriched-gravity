@@ -9,10 +9,11 @@ import { HttpError } from './security.js';
 import { latest, broadcast, nodeView } from './telemetry.js';
 
 const now = S.now;
-const MINUTE = 60_000, DAY = 86_400_000;
-const FRESH = 20_000; // an older reading says nothing about now
-const SILENT = 2 * MINUTE;
+const SECOND = 1000, MINUTE = 60_000, DAY = 86_400_000;
+const FRESH = 20_000; // a controller or sensor heard from this recently is there
+const SILENT = 2 * MINUTE; // ...and after this long without a word it is not
 const HOLD = MINUTE, HOLD_SWITCH = 10_000; // an on/off sensor (a leak, a door) does not hover
+const HOLD_BACK = 2 * MINUTE; // on a poor connection, one word is not yet "back"
 const GRACE = 3 * MINUTE; // after a start or a sleep, time for controllers to come back
 const KEEP_DAYS = 365, KEEP_EACH = 5000;
 
@@ -20,107 +21,158 @@ const q = {
   open: db.prepare('SELECT * FROM alerts WHERE cleared IS NULL ORDER BY id DESC'),
   one: db.prepare('SELECT * FROM alerts WHERE id = ?'),
   history: db.prepare('SELECT * FROM alerts WHERE cleared IS NOT NULL AND id < :before AND (:project IS NULL OR project = :project) ORDER BY id DESC LIMIT :limit'),
-  snoozed: db.prepare('SELECT MAX(snoozed) AS until FROM alerts WHERE project = ? AND kind = ? AND subject = ? AND simulated = ?'),
+  snoozed: db.prepare('SELECT snoozed FROM alerts WHERE project = ? AND kind = ? AND subject = ? AND simulated = ? ORDER BY id DESC LIMIT 1'),
   add: db.prepare('INSERT INTO alerts (project, kind, subject, simulated, label, value, bound, unit, opened, snoozed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
-  worst: db.prepare('UPDATE alerts SET value = ? WHERE id = ?'),
-  clear: db.prepare('UPDATE alerts SET cleared = ?, reason = ? WHERE id = ?'),
+  update: db.prepare('UPDATE alerts SET value = ?, bound = ? WHERE id = ?'),
+  clear: db.prepare('UPDATE alerts SET cleared = ?, reason = ?, value = ? WHERE id = ?'),
   ack: db.prepare('UPDATE alerts SET acked = ? WHERE id = ?'),
   snooze: db.prepare('UPDATE alerts SET snoozed = ? WHERE id = ?'),
-  lastReading: db.prepare('SELECT MAX(ts) AS ts FROM samples WHERE project = ? AND channel = ?'),
-  prune: db.prepare('DELETE FROM alerts WHERE cleared IS NOT NULL AND (cleared < ? OR id <= (SELECT id FROM alerts AS b WHERE b.project = alerts.project ORDER BY id DESC LIMIT 1 OFFSET ?))'),
+  lastReading: db.prepare('SELECT MAX(ts) AS ts FROM samples WHERE project = ? AND channel = ? AND ts > ? AND ts < ?'),
+  pruneOld: db.prepare('DELETE FROM alerts WHERE project = ? AND cleared < ?'),
+  cutoff: db.prepare('SELECT id FROM alerts WHERE project = ? ORDER BY id DESC LIMIT 1 OFFSET ?'),
+  pruneMany: db.prepare('DELETE FROM alerts WHERE project = ? AND id <= ? AND cleared IS NOT NULL'),
 };
 
 /* ---------- what is wrong ---------- */
 
 /**
  * Everything that can be said about a project at time `t`. Each entry is { kind, subject, state, ... }:
- * 'bad' (a problem), 'ok' (clearly none) or 'unsure' (too close to call, or nothing fresh to go by,
- * which changes nothing). What is not in the list at all does not exist any more.
+ * 'bad' (a problem), 'ok' (clearly none), 'between' (too close to call) or 'unknown' (nothing recent
+ * to go by). What is not in the list at all does not exist any more.
  */
 export function look(project, readings, nodes, t, lastSeenOf = () => null) {
   const out = [];
   const live = !project.sim?.enabled;
-  const online = nodes.filter((n) => n.online);
+  // A time in the future was written before the clock was set back, so it proves nothing about now.
+  const ahead = (x) => x > t + 5 * SECOND;
+  const here = nodes.map((n) => ({ ...n, online: n.online && !ahead(n.lastSeen) }));
+  const online = here.some((n) => n.online);
   for (const c of project.channels) {
     if (c.kind !== 'sensor') continue;
-    const r = readings[c.key], fresh = !!r && t - r.t <= FRESH;
-    const about = { subject: c.key, label: c.label, unit: c.type === 'boolean' ? '' : c.unit, hold: c.type === 'boolean' ? HOLD_SWITCH : HOLD };
+    const r = readings[c.key], recent = !!r && !ahead(r.t) && t - r.t <= SILENT;
+    const onOff = c.type === 'boolean';
+    const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, reads: onOff ? 1 : 2, at: r?.t };
     const v = r?.v, span = c.max - c.min;
     // To end, a value has to be back inside by a margin: 2% of the scale, or less in a narrow band.
     const band = c.warnLow !== undefined && c.warnHigh !== undefined ? c.warnHigh - c.warnLow : span;
-    const margin = c.type === 'boolean' ? 0 : Math.max(0, Math.min(span * 0.02, band * 0.25));
-    const judge = (bad, ok) => (!fresh ? 'unsure' : bad ? 'bad' : ok ? 'ok' : 'unsure');
+    const margin = onOff ? 0 : Math.max(0, Math.min(span * 0.02, band * 0.25));
+    const judge = (bad, ok) => (!recent ? 'unknown' : bad ? 'bad' : ok ? 'ok' : 'between');
     if (c.warnLow !== undefined) out.push({ ...about, kind: 'low', value: v, bound: c.warnLow, state: judge(v < c.warnLow, v >= Math.min(c.warnLow + margin, c.max)) });
     if (c.warnHigh !== undefined) out.push({ ...about, kind: 'high', value: v, bound: c.warnHigh, state: judge(v > c.warnHigh, v <= Math.max(c.warnHigh - margin, c.min)) });
     // A reading at the very end of the scale is often a broken or saturated sensor. Zero and percentages
-    // are left out: dark at night, no flow, a full tank and damp air are ordinary.
-    if (c.type === 'number' && c.unit !== '%') {
-      const top = v >= c.max && !(c.warnHigh < c.max), bottom = v <= c.min && c.min !== 0 && !(c.warnLow > c.min);
-      out.push({ ...about, kind: 'end', value: v, bound: top ? c.max : c.min, state: judge(top || bottom, v > c.min + margin && v < c.max - margin) });
+    // are left out: dark at night, no flow, a full tank and damp air are ordinary. So is an end that a
+    // limit above already covers.
+    if (!onOff && c.unit !== '%') {
+      const watchTop = !(c.warnHigh < c.max), watchBottom = c.min !== 0 && !(c.warnLow > c.min);
+      const top = watchTop && v >= c.max, bottom = watchBottom && v <= c.min;
+      out.push({ ...about, kind: 'end', value: v, bound: v >= c.max ? c.max : c.min, state: judge(top || bottom, (!watchTop || v < c.max - margin) && (!watchBottom || v > c.min + margin)) });
     }
     if (live) {
-      // When its whole controller is away, that is the alert; when nothing is online, nobody can tell.
-      const away = !online.length || nodes.some((n) => !n.online && n.channels.includes(c.key));
-      const seen = Math.max(r?.t || 0, lastSeenOf(c.key) || 0) || null;
-      if (seen) out.push({ ...about, kind: 'silent', hold: 0, value: seen, bound: null, unit: '', state: fresh ? 'ok' : away ? 'unsure' : t - seen > SILENT ? 'bad' : 'unsure' });
+      const seen = r && !ahead(r.t) ? r.t : Math.max(r?.t || 0, lastSeenOf(c.key) || 0);
+      // When the controller it came from is away, that is the alert. An old controller that listed the
+      // sensor once, before another took over, does not count.
+      const away = !online || here.some((n) => !n.online && n.channels.includes(c.key) && !(seen > n.lastSeen + FRESH));
+      if (seen) out.push({ ...about, kind: 'silent', hold: 0, back: HOLD_BACK, reads: 1, value: Math.min(seen, t), bound: null, unit: '', state: ahead(seen) ? (away ? 'unknown' : 'bad') : t - seen <= FRESH ? 'ok' : away ? 'unknown' : t - seen > SILENT ? 'bad' : 'between' });
     }
   }
-  if (live) for (const n of nodes) if (n.lastSeen) out.push({ kind: 'offline', subject: n.id, label: n.name, unit: '', hold: 0, value: n.lastSeen, bound: null, state: n.online ? 'ok' : t - n.lastSeen > SILENT ? 'bad' : 'unsure' });
+  if (live) for (const n of here) if (n.lastSeen) out.push({ kind: 'offline', subject: n.id, label: n.name, unit: '', hold: 0, back: HOLD_BACK, reads: 1, at: n.lastSeen, value: Math.min(n.lastSeen, t), bound: null, state: n.online ? 'ok' : ahead(n.lastSeen) || t - n.lastSeen > SILENT ? 'bad' : 'between' });
   return out;
 }
 
 /* ---------- opening and closing ---------- */
 
 const open = new Map(); // "project kind subject" -> row
-const since = new Map(); // same key -> { state, at }: how long it has been bad or ok
-const known = new Map(); // "project channel" -> time of the last saved reading, looked up once
+// For each project: score is how long each problem has lasted (or, once open, has been over).
+const watched = new Map(); // project -> { source, score: Map(kind subject -> { ms, reads, at }), known: Map(channel -> time) }
 for (const a of q.open.all()) open.set(keyOf(a.project, a), a);
 function keyOf(pid, x) {
   return `${pid} ${x.kind} ${x.subject}`;
 }
-let last = 0, quietUntil = 0;
+let last = 0, quietUntil = 0, saved = 0;
 
 const simulated = (p) => Number(!!p.sim?.enabled);
 const worse = { low: (a, b) => a < b, high: (a, b) => a > b };
 
 function close(row, t, reason) {
-  q.clear.run(t, reason, row.id);
+  q.clear.run(Math.max(t, row.opened), reason, row.value, row.id);
   open.delete(keyOf(row.project, row));
   broadcast(row.project, 'alerts', {});
 }
 
-function watchProject(p, t) {
+/** The last reading saved from live hardware, for sensors not heard from since the hub started. */
+function lastLiveReading(p, channel) {
+  const log = p.sourceLog || []; // [time, simulated], oldest first; before the first, the other source
+  for (let i = log.length; i >= 0; i--) {
+    const sim = i ? log[i - 1][1] : log.length ? !log[0][1] : simulated(p);
+    if (sim) continue;
+    const { ts } = q.lastReading.get(p.id, channel, i ? log[i - 1][0] : 0, i < log.length ? log[i][0] : Number.MAX_SAFE_INTEGER);
+    if (ts) return ts;
+  }
+  return null;
+}
+
+function watchProject(p, w, t, dt, save) {
   const nodes = col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView);
   const lastSeenOf = (channel) => {
-    const k = `${p.id} ${channel}`;
-    // Only for controllers that ran before the hub started; later readings are in memory.
-    if (!known.has(k)) known.set(k, q.lastReading.get(p.id, channel).ts);
-    return known.get(k);
+    if (!w.known.has(channel)) w.known.set(channel, lastLiveReading(p, channel));
+    // Single readings are not kept for ever, but an open alert remembers.
+    return w.known.get(channel) ?? open.get(keyOf(p.id, { kind: 'silent', subject: channel }))?.value;
   };
   const exists = new Set();
   let changed = false;
   for (const x of look(p, latest(p.id), nodes, t, lastSeenOf)) {
-    const k = keyOf(p.id, x), row = open.get(k), s = since.get(k);
+    const k = keyOf(p.id, x);
+    let row = open.get(k);
     exists.add(k);
-    if (x.state === 'unsure') {
-      since.delete(k);
+    if (row && row.recovering !== (x.state === 'ok')) {
+      row.recovering = x.state === 'ok';
+      changed = true;
+    }
+    if (x.state === 'unknown') {
+      w.score.delete(k);
       continue;
     }
-    if (s?.state !== x.state) since.set(k, { state: x.state, at: t });
-    const lasted = t - since.get(k).at >= x.hold;
-    if (x.state === 'bad' && !row && lasted && !(x.hold === 0 && t < quietUntil)) {
+    if (row && x.bound !== null && x.kind !== 'end' && row.bound !== x.bound) {
+      if (x.state !== 'bad') {
+        close(row, t, 'limit');
+        w.score.delete(k);
+        continue;
+      }
+      row.bound = x.bound;
+      q.update.run(row.value, row.bound, row.id);
+      changed = true;
+    }
+    // Time for the change counts up and time against it counts down, so a single stray reading does
+    // not start all over, and a few stray readings do not add up to a problem.
+    const s = w.score.get(k) || w.score.set(k, { ms: 0, reads: 0, at: 0 }).get(k);
+    const [pro, con] = row ? ['ok', 'bad'] : ['bad', 'ok'];
+    if (x.state === pro) {
+      if (s.reads) s.ms += dt;
+      if (x.at !== s.at) s.reads++;
+      s.at = x.at;
+    } else if (x.state === con || !row) {
+      s.ms -= dt;
+      if (s.ms <= 0) w.score.delete(k);
+    }
+    const lasted = x.state === pro && s.ms >= (row ? x.back : x.hold) && s.reads >= x.reads;
+    if (row && x.state === 'bad' && worse[x.kind]?.(x.value, row.value)) {
+      row.value = x.value; // remember the worst
+      row.dirty = true;
+    }
+    if (row?.dirty && save) {
+      q.update.run(row.value, row.bound, row.id);
+      row.dirty = false;
+    }
+    if (!lasted || (!row && x.hold === 0 && t < quietUntil)) continue;
+    if (row) close(row, t, 'over');
+    else {
       // A snooze lasts as long as promised, even if the problem goes away and comes back.
-      const until = q.snoozed.get(p.id, x.kind, x.subject, simulated(p)).until;
+      const until = q.snoozed.get(p.id, x.kind, x.subject, simulated(p))?.snoozed;
       const { lastInsertRowid } = q.add.run(p.id, x.kind, x.subject, simulated(p), x.label, x.value, x.bound, x.unit, t, until > t ? until : null);
       open.set(k, q.one.get(lastInsertRowid));
       changed = true;
-    } else if (x.state === 'bad' && row && worse[x.kind]?.(x.value, row.value)) {
-      row.value = x.value; // remember the worst; saved when it is over
-      row.dirty = true;
-    } else if (x.state === 'ok' && row && lasted) {
-      if (row.dirty) q.worst.run(row.value, row.id);
-      close(row, t, 'over');
     }
+    w.score.delete(k);
   }
   for (const [k, row] of open) if (row.project === p.id && !exists.has(k)) close(row, t, 'removed');
   if (changed) broadcast(p.id, 'alerts', {});
@@ -130,29 +182,45 @@ function watchProject(p, t) {
 export function watch() {
   const t = now();
   // The hub just started, or this computer slept, or its clock was changed: controllers need a moment.
-  if (t < last || t - last > 15_000) {
-    quietUntil = t + GRACE;
-    since.clear();
-  }
+  const jumped = t < last || t - last > 15_000, dt = jumped ? 0 : t - last;
+  if (jumped) quietUntil = t + GRACE;
   last = t;
+  const save = Math.abs(t - saved) >= MINUTE;
+  if (save) saved = t;
   const ids = new Set();
   for (const p of col.projects.all()) {
     ids.add(p.id);
     try {
+      const source = `${simulated(p)} ${p.sourceLog?.length || 0}`;
+      let w = watched.get(p.id);
+      if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map() }));
+      if (jumped) w.score.clear();
       // The other data source has its own problems: nothing carries over.
-      for (const row of open.values()) if (row.project === p.id && row.simulated !== simulated(p)) { close(row, t, 'source'); since.clear(); }
-      watchProject(p, t);
+      for (const row of open.values()) if (row.project === p.id && row.simulated !== simulated(p)) close(row, t, 'source');
+      watchProject(p, w, t, dt, save);
     } catch (e) {
       console.error('[enriched-gravity] alerts:', e.message);
     }
   }
   for (const [k, row] of open) if (!ids.has(row.project)) open.delete(k); // its rows went with the project
+  for (const id of watched.keys()) if (!ids.has(id)) watched.delete(id);
+}
+
+export function prune() {
+  try {
+    for (const { id } of col.projects.all()) {
+      q.pruneOld.run(id, now() - KEEP_DAYS * DAY);
+      const over = q.cutoff.get(id, KEEP_EACH);
+      if (over) q.pruneMany.run(id, over.id);
+    }
+  } catch (e) {
+    console.error('[enriched-gravity] alerts:', e.message); // the next hour tries again
+  }
 }
 
 export function startAlerts() {
   watch();
-  setInterval(watch, 1000).unref();
-  const prune = () => q.prune.run(now() - KEEP_DAYS * DAY, KEEP_EACH);
+  setInterval(watch, SECOND).unref();
   prune();
   setInterval(prune, 3_600_000).unref();
 }
@@ -161,7 +229,7 @@ export function startAlerts() {
 
 const view = (a) => ({
   id: a.id, project: a.project, projectName: col.projects.get(a.project)?.name || '', kind: a.kind, subject: a.subject, simulated: !!a.simulated,
-  label: a.label, value: a.value, bound: a.bound, unit: a.unit, opened: a.opened, cleared: a.cleared, reason: a.reason, acked: a.acked, snoozed: a.snoozed,
+  label: a.label, value: a.value, bound: a.bound, unit: a.unit, opened: a.opened, cleared: a.cleared, reason: a.reason, acked: a.acked, snoozed: a.snoozed, recovering: !!a.recovering,
 });
 
 export function registerAlerts(route) {
