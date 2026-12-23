@@ -10,7 +10,7 @@
 //   <app>/state.json     what the owner wants. Written by tools/service.js with administrator rights:
 //                        { current, previous, change: { id, from, to, restore }, stop: { id, until }, run, service }
 //   <data>/service.json  what happened. Written here, with the few rights of the service:
-//                        { trial, done, copies, swap, news, stopped, seen, by }: `by` is the version whose supervisor.js has seen it
+//                        { trial, done, copies, swap, news, notice, stopped, seen, by }: `by` is the version whose supervisor.js has seen it
 //                        One version may have to finish or undo what another one began. So change the
 //                        meaning of these fields only in a way that the versions before also understand.
 //
@@ -122,19 +122,22 @@ function keyOf(data, own) {
  * A database copy from before an update also has the sign-ins and connections from then. They end, so
  * that nothing the owner has ended since comes back to life. Which browsers are trusted stays as it is now.
  * So does an emergency stop, and schedules and rules wait until the owner switches them on again.
+ * Returns what the owner has to know, or null.
  */
 function endOldAccess(current, copy) {
   const to = new DatabaseSync(copy);
   try {
-    if (!to.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'docs'").get()) return;
+    if (!to.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'docs'").get()) return null;
     const from = new DatabaseSync(current, { readOnly: true });
     try {
+      // First, while nothing depends on the rest being readable.
+      const news = keepAutomationSafe(() => new DatabaseSync(current, { readOnly: true }), to, copy);
       const devices = from.prepare("SELECT id, data FROM docs WHERE col = 'devices'").all();
       const put = to.prepare("INSERT INTO docs (col, id, data) VALUES ('devices', ?, ?)");
       to.exec("BEGIN; DELETE FROM docs WHERE col IN ('sessions', 'tokens', 'devices')");
       for (const d of devices) put.run(d.id, d.data);
       to.exec('COMMIT');
-      keepAutomationSafe(from, to, copy);
+      return news;
     } finally {
       from.close();
     }
@@ -145,10 +148,15 @@ function endOldAccess(current, copy) {
 
 /** An update did not work. What the owner stopped while it was tried stays stopped. Returns what the owner has to know, or null. */
 function keepOwnersStops(tried, back) {
-  const to = new DatabaseSync(back, { timeout: 5000 });
+  const patient = (file, options = {}) => {
+    const db = new DatabaseSync(file, options);
+    db.exec('PRAGMA busy_timeout = 5000');
+    return db;
+  };
+  const to = patient(back);
   try {
     to.exec('PRAGMA synchronous = FULL');
-    return keepStops(() => new DatabaseSync(tried, { readOnly: true, timeout: 5000 }), to);
+    return keepStops(() => patient(tried, { readOnly: true }), to);
   } finally {
     to.close();
   }
@@ -176,6 +184,10 @@ function swapDatabase(data, mine, save, from, mark) {
     swap.step = name;
     save();
   };
+  /** What the owner has to know. See tellNews(). */
+  const remember = (news) => {
+    if (news && !mine.news?.includes(news)) mine.news = [mine.news, news].filter(Boolean).join(' ');
+  };
   /** Everything back to how it was before the swap. The copy that `incoming` came from is still there. */
   const giveUp = () => {
     if (swap.step !== 'giveUp') step('giveUp');
@@ -187,6 +199,7 @@ function swapDatabase(data, mine, save, from, mark) {
     fs.rmSync(aside, { recursive: true, force: true });
     fs.rmSync(incoming, { recursive: true, force: true });
     delete mine.swap;
+    delete mine.news;
     save();
   };
 
@@ -199,7 +212,7 @@ function swapDatabase(data, mine, save, from, mark) {
         fs.rmSync(incoming, { recursive: true, force: true });
         fs.mkdirSync(incoming, { mode: 0o700 });
         fs.copyFileSync(source, at(incoming)(DB));
-        endOldAccess(path.join(data, DB), at(incoming)(DB));
+        remember(endOldAccess(path.join(data, DB), at(incoming)(DB)));
         const fd = fs.openSync(at(incoming)(DB), 'r+');
         fs.fsyncSync(fd);
         fs.closeSync(fd);
@@ -209,8 +222,7 @@ function swapDatabase(data, mine, save, from, mark) {
         for (const [file, name] of files) if (fs.existsSync(file)) move(file, at(incoming)(name));
         if (!fs.existsSync(at(incoming)(DB))) throw new Error(`There is no database in ${swap.from}.`);
         // Still part of this step: after a power cut it is done once more, and that changes nothing.
-        const news = keepOwnersStops(at(data)(DB), at(incoming)(DB));
-        if (news) mine.news = news; // told, and forgotten, by undo()
+        remember(keepOwnersStops(at(data)(DB), at(incoming)(DB)));
       }
       step('clear');
     }
@@ -411,9 +423,13 @@ export async function supervise({ app, data, settings, write, timing, stopped })
       swapDatabase(data, mine, save, back, 'undone');
       say(`the database from before is back. The other one is kept in ${trial.undone}`);
     }
+  }
+  /** What the owner has to know about the exchange goes to the log, and with the verdict to tools/service.js. */
+  function tellNews(to) {
     if (!mine.news) return;
     say(mine.news);
-    trial.problem?.push(mine.news); // so that tools/service.js shows it, too
+    to?.push(mine.news);
+    mine.notice = mine.news; // for `status`, until the next change
     delete mine.news; // saved together with the verdict
   }
 
@@ -421,6 +437,7 @@ export async function supervise({ app, data, settings, write, timing, stopped })
   async function tryOut(change) {
     if (!mine.trial) {
       mine.trial = { id: change.id, before: databaseCopies(data) };
+      delete mine.notice;
       save();
     }
     const { trial } = mine;
@@ -456,13 +473,16 @@ export async function supervise({ app, data, settings, write, timing, stopped })
     }
     if (trial.problem) {
       undo(trial);
+      tellNews(trial.problem);
       mine.done = { id: change.id, result: 'failed', reason: trial.problem };
     } else {
       say(`version ${change.to} works`);
       const made = madeBy(trial);
       // The key is looked up now: a restore of a backup may have been finished in this start.
       if (made) mine.copies = { ...mine.copies, [change.id]: { file: made, key: keyOf(data, readOwn()) } };
-      mine.done = { id: change.id, result: 'ok', copy: made };
+      const news = [];
+      tellNews(news);
+      mine.done = { id: change.id, result: 'ok', copy: made, ...(news.length && { reason: news }) };
     }
     if (mine.swap) throw new Unfinished('The database is still being exchanged.');
     delete mine.trial;
@@ -510,6 +530,10 @@ export async function supervise({ app, data, settings, write, timing, stopped })
       save();
     }
     if (change && mine.done?.id !== change.id) await tryOut(change);
+    if (mine.news && !mine.trial) {
+      tellNews(); // of a change that was given up, with no other one after it
+      tell();
+    }
 
     const version = wanted(state, mine);
     if (!version && !ending) say('the installation did not succeed, so there is nothing to run');

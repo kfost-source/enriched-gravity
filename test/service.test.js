@@ -19,7 +19,7 @@ import { readSettings } from '../tools/service/supervisor.js';
 import { ROOT, cleanEnv, freePort, removeDir, tempDir } from './support/hub.js';
 
 const DB = 'enriched-gravity.db';
-const SHARED = ['automation-restore.js', 'limits.js', 'migrations.js'];
+const SHARED = ['automation-format.js', 'automation-restore.js', 'limits.js', 'migrations.js', 'text.js'];
 
 // Like the hub: refuses a newer database, saves a copy before an upgrade, uses WAL mode.
 const app = ({ schema, after = '' }) => `
@@ -976,7 +976,7 @@ test('going back keeps an emergency stop, and leaves schedules and rules off', a
 const TABLE = MIGRATIONS.find((m) => m.name === 'schedules, rules and limits');
 const STATE = '{"outs":{},"parked":{},"real":{},"manual":{},"rules":{},"sensors":{},"locks":{},"held":{}}';
 /** Version one runs with schedules on. While the next version is tried, `during` happens, and then it fails. */
-async function failedUpdate(t, during, { crashAt } = {}) {
+async function failedUpdate(t, during, { crashAt, unreadable } = {}) {
   const s = await setUp(t);
   s.add('one', { schema: 1, after: 'db.exec("CREATE TABLE IF NOT EXISTS docs (col TEXT, id TEXT, data TEXT)");' });
   s.state({ current: null, change: { id: 'c1', from: null, to: 'one' } });
@@ -1001,7 +1001,7 @@ async function failedUpdate(t, during, { crashAt } = {}) {
   s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'bad' } });
   const finished = await s.runUntil(/database from before is back/, { crashAt });
   if (crashAt && !finished) await s.runUntil(() => s.report().done?.id === 'c2');
-  const rows = Object.fromEntries(sql((d) => d.prepare('SELECT project, stop, enabled, off_reason, set_print, revision FROM automation').all()).map(({ project, ...r }) => [project, r]));
+  const rows = unreadable ? null : Object.fromEntries(sql((d) => d.prepare('SELECT project, stop, enabled, off_reason, set_print, revision FROM automation').all()).map(({ project, ...r }) => [project, r]));
   return { s, rows, finished, log: finished };
 }
 const press = (id) => `db.prepare("INSERT OR REPLACE INTO automation VALUES (?, '{}', '${STATE.replaceAll('"', '\\"')}', NULL, 'pressed', 1, NULL, 'x', 9)").run('${id}');`;
@@ -1028,13 +1028,138 @@ test('if the tried database cannot be read, every project with outputs is stoppe
     empty: "db.close(); fs.writeFileSync(path.join(data, 'enriched-gravity.db'), '');",
     missing: "db.close(); fs.rmSync(path.join(data, 'enriched-gravity.db'));",
     'another form': 'db.exec("ALTER TABLE automation RENAME COLUMN stop TO halted");',
+    'without its table': 'db.exec("DROP TABLE automation");',
   };
   for (const [name, during] of Object.entries(broken)) {
     const { s, rows, log } = await failedUpdate(t, during);
     assert.deepEqual([rows.p.stop, rows.q.stop, rows.fresh.stop, rows.watch.stop], [1, 1, 1, 0], name);
     assert.equal(rows.p.enabled, null);
-    assert.match(log, /emergency stop is on now/, name);
-    assert.match(s.report().done.reason.join('\n'), /emergency stop is on now/, name);
+    assert.match(log, /is on now/, name);
+    assert.match(s.report().done.reason.join('\n'), /is on now/, name);
+    assert.match(s.report().notice, /is on now/, name);
+  }
+  // Only the rows of some projects are gone.
+  const { s, rows } = await failedUpdate(t, `db.exec("DELETE FROM automation WHERE project = 'p'");`);
+  assert.deepEqual([rows.p.stop, rows.q.stop, rows.q.enabled], [1, 0, 'on']);
+  assert.match(s.report().notice, /is on now/);
+});
+
+test('a damaged page in the database from before does not keep the hub from starting', async (t) => {
+  // The version that is tried damages the copy, which is what the hub goes back to.
+  const { log, s, rows } = await failedUpdate(t, `${press('q')}
+    const copy = path.join(data, 'backups', fs.readdirSync(path.join(data, 'backups'))[0]);
+    const c = new DatabaseSync(copy), { rootpage } = c.prepare("SELECT rootpage FROM sqlite_schema WHERE name = 'automation'").get(), size = c.prepare('PRAGMA page_size').get().page_size;
+    c.close();
+    const fd = fs.openSync(copy, 'r+');
+    fs.writeSync(fd, Buffer.alloc(size, 0xaa), 0, size, (rootpage - 1) * size);
+    fs.closeSync(fd);`, { unreadable: true });
+  assert.equal(rows, null);
+  assert.match(log, /stop may be lost/);
+  assert.match(s.report().done.reason.join(), /stop may be lost/);
+  assert.equal(s.report().swap, undefined);
+});
+
+test('going back to a version that does not work leaves schedules on, and keeps a stop', async (t) => {
+  for (const stop of [0, 1]) {
+    const s = await setUp(t);
+    const sql = (fn) => {
+      const d = new DatabaseSync(s.at('data', DB));
+      try {
+        return fn(d);
+      } finally {
+        d.close();
+      }
+    };
+    s.add('one', { schema: 1, after: 'db.exec("CREATE TABLE IF NOT EXISTS docs (col TEXT, id TEXT, data TEXT)");' });
+    s.state({ current: null, change: { id: 'c1', from: null, to: 'one' } });
+    await s.runUntil(/version one works/);
+    sql((d) => {
+      TABLE.up(d);
+      d.prepare("INSERT INTO docs VALUES ('projects', 'p', ?)").run(JSON.stringify({ id: 'p', sim: { enabled: true }, channels: [{ kind: 'actuator', key: 'pump' }] }));
+      d.prepare("INSERT INTO automation VALUES ('p', '{\"version\":1,\"timeZone\":\"UTC\",\"sensors\":{},\"limits\":{},\"programs\":[]}', ?, 'on', NULL, 0, 'seen', 'print', 3)").run(STATE);
+    });
+    s.add('two', { schema: 2 });
+    s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'two' } });
+    await s.runUntil(/version two works/);
+    s.add('one', { schema: 1, after: `${stop ? "db.exec('UPDATE automation SET stop = 1');" : ''} process.exit(1);` });
+    s.state({ current: 'two', change: { id: 'c3', from: 'two', to: 'one', restore: 'c2' } });
+    await s.runUntil(/database from before is back/);
+    await s.runUntil(() => s.report().done?.id === 'c3');
+    assert.equal(s.report().done.result, 'failed');
+    assert.deepEqual({ ...sql((d) => d.prepare('SELECT stop, enabled FROM automation').get()) }, stop ? { stop: 1, enabled: null } : { stop: 0, enabled: 'on' });
+  }
+});
+
+/** Version two runs, and `during` happens to its data. Then the owner goes back. */
+async function goBack(t, during, { old = true } = {}) {
+  const s = await setUp(t);
+  const sql = (fn) => {
+    const d = new DatabaseSync(s.at('data', DB));
+    try {
+      return fn(d);
+    } finally {
+      d.close();
+    }
+  };
+  s.add('one', { schema: 1, after: 'db.exec("CREATE TABLE IF NOT EXISTS docs (col TEXT, id TEXT, data TEXT)");' });
+  s.state({ current: null, change: { id: 'c1', from: null, to: 'one' } });
+  await s.runUntil(/version one works/);
+  const fill = (d) => {
+    TABLE.up(d);
+    d.prepare("INSERT INTO automation VALUES ('p', '{\"version\":1,\"timeZone\":\"UTC\",\"sensors\":{},\"limits\":{},\"programs\":[]}', ?, 'on', NULL, 0, 'seen', 'print', 3)").run(STATE);
+  };
+  sql((d) => {
+    d.prepare("INSERT INTO docs VALUES ('projects', 'p', ?)").run(JSON.stringify({ id: 'p', sim: { enabled: true }, channels: [{ key: 'pump', kind: 'actuator', type: 'boolean', min: 0, max: 1, label: 'Pump', unit: '' }] }));
+    if (old) fill(d);
+  });
+  s.add('two', { schema: 2 });
+  s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'two' } });
+  await s.runUntil(/version two works/);
+  sql((d) => {
+    if (!old) fill(d);
+    during(d, s);
+  });
+  s.state({ current: 'two', change: { id: 'c3', from: 'two', to: 'one', restore: 'c2' } });
+  const log = await s.runUntil(/version one works/);
+  await s.runUntil(() => s.report().done?.id === 'c3');
+  return { log, done: s.report().done, row: old ? sql((d) => d.prepare('SELECT stop, enabled FROM automation').get()) : null };
+}
+
+test('going back works with damaged automation settings, and then everything with outputs is stopped', async (t) => {
+  const damage = (d, s) => {
+    // The page with the rows of the table, overwritten.
+    const { rootpage } = d.prepare("SELECT rootpage FROM sqlite_schema WHERE name = 'automation'").get(), { page_size: size } = d.prepare('PRAGMA page_size').get();
+    d.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    d.close();
+    const fd = fs.openSync(s.at('data', DB), 'r+');
+    fs.writeSync(fd, Buffer.alloc(size, 0xaa), 0, size, (rootpage - 1) * size);
+    fs.closeSync(fd);
+    d.close = () => {};
+  };
+  let r = await goBack(t, damage);
+  assert.deepEqual([r.done.result, r.row.stop, r.row.enabled], ['ok', 1, null]);
+  assert.match(r.log, /is on now/);
+  assert.match(r.done.reason.join(), /is on now/);
+  // Settings that the hub cannot use count as stopped in the hub, so also here.
+  r = await goBack(t, (d) => d.exec("UPDATE automation SET doc = '{}'"));
+  assert.equal(r.row.stop, 1);
+  r = await goBack(t, () => {});
+  assert.deepEqual([r.row.stop, r.row.enabled, r.done.reason], [0, null, undefined]);
+});
+
+test('a version without an emergency stop cannot keep one, and the owner is told', async (t) => {
+  let r = await goBack(t, (d) => d.exec('UPDATE automation SET stop = 1'), { old: false });
+  assert.match(r.done.reason.join(), /nothing holds it any more/);
+  r = await goBack(t, () => {}, { old: false });
+  assert.equal(r.done.reason, undefined);
+});
+
+test('a power cut while an update is undone does not lose what the owner has to know', async (t) => {
+  for (let n = 1; ; n++) {
+    const { s, rows, finished } = await failedUpdate(t, "db.close(); fs.writeFileSync(path.join(data, 'enriched-gravity.db'), '');", { crashAt: n });
+    assert.equal(rows.p.stop, 1, `moment ${n}`);
+    assert.match(s.report().done.reason.join(), /is on now/, `moment ${n}`);
+    if (finished) return assert.ok(n > 5, `${n} moments`);
   }
 });
 

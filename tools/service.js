@@ -439,6 +439,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     // Keep only what is needed to run, and to go back.
     const keep = new Set([now.current, now.previous?.version, now.service.version]);
     for (const name of fs.readdirSync(at('versions'))) if (!keep.has(name)) act.remove(at('versions', name));
+    for (const text of [done.reason ?? []].flat()) say(`Note: ${plain(text)}`);
     return say(`Version ${now.current} is running at ${address()}`);
   }
 
@@ -595,6 +596,8 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
       checkSpace();
       say(`Going back to ${previous.version}`);
       if (copy) say('That version cannot read the newer database, so the copy from before the update is put in place. What was recorded since then is kept in a folder "database-set-aside-…" but is no longer shown. Your password and authenticator are the ones from before the update, and AI agents have to be connected again. Schedules and rules are off until you switch them on again.');
+      const schema = Number(/-v(\d+)\.db$/.exec(String(copy?.file))?.[1]);
+      if (schema < 5) say('That version has no schedules, rules, limits or emergency stop. If an emergency stop is on, it does not hold there. Look at your hardware first.');
       return change(state, { to: previous.version, back: true, ...(copy ? { restore: previous.change } : {}) });
     },
 
@@ -634,6 +637,8 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
       say(`Version:  ${state.current ?? 'none'}${state.change ? ` (trying ${state.change.to})` : ''}${isHeld(state) ? ', switched off' : ''}`);
       say(`Before:   ${state.previous?.version ?? 'none'}`);
       say(`Address:  ${address()}\nProgram:  ${layout.app}\nData:     ${layout.data}\nSettings: ${layout.settings}\nLog:      ${sys.logHint}`);
+      const { notice } = report();
+      if (notice) say(`Note:     ${plain(notice)}`);
     },
 
     /** @param confirm asked with the folders before anything of the data is deleted */
