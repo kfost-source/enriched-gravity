@@ -23,6 +23,7 @@ import { registerAutomation, saveRunningTimes, startAutomation } from './automat
 import { registerAlerts, startAlerts } from './alerts.js';
 import { registerMachine } from './machine.js';
 import { registerHealth } from './health.js';
+import { removalsEnded } from './backup.js';
 import { lived, registerClock, saveClock } from './lived.js';
 import { registerBackups, startBackups, stopBackups } from './backup-api.js';
 import { registerMcp } from './mcp.js';
@@ -298,4 +299,5 @@ server.on('error', (e) => {
   log.error('port_in_use', `Port ${cfg.port} is already in use, perhaps by a hub that is still running.`);
   process.exit(1);
 });
-stopOnSignal({ server, live, finish: [stopBackups, saveRunningTimes, saveClock, () => db.close()] });
+// The running times come right before the end: outputs still count while the hub waits.
+stopOnSignal({ server, live, finish: [stopBackups, () => removalsEnded(3000), saveRunningTimes, saveClock, () => db.close()] });
