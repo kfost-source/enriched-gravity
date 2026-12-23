@@ -200,13 +200,13 @@ Besides the table of faults in [README.md](README.md), `devices.py`:
 - checks each output with `state()` after every command and after every `safe()`. A mismatch is a fault. The safe value must be met
   exactly; other values of a number output may be off by 1 % of its range, as long as the output is not at its safe value;
 - refuses a command outside the declared range or your limits, and also keeps the limits and the emergency stop of the hub (see
-  [README.md](README.md)); the MicroPython client does not;
+  [README.md](README.md)), as the MicroPython client does;
 - hands your `maxOnSec` and `restSec` to the controller program, which returns the output to its safe
   state when the time is up. Repeating the command does not restart the clock;
 - treats a reading outside the declared range as a fault, not as a reading.
 
 After a fault, outputs stay safe until a new command arrives, and while any connected sensor is
-broken only the safe value is accepted.
+broken only the safe value is accepted. Outputs with conditions in the hub depend only on the sensors these name.
 
 ## Before you connect a pump
 

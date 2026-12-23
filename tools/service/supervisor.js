@@ -23,7 +23,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { keepAutomationSafe, keepStops } from '../../server/automation-restore.js';
+import { DAMAGED, isDamage, keepAutomationSafe, keepStops } from '../../server/automation-restore.js';
 import { keepDosed } from '../../server/dosing-restore.js';
 
 const DB = 'enriched-gravity.db';
@@ -161,6 +161,9 @@ function keepOwnersStops(tried, back) {
     const news = keepStops(() => patient(tried, { readOnly: true }), to);
     keepDosed(() => patient(tried, { readOnly: true }), to, { undone: true });
     return news;
+  } catch (e) {
+    if (!isDamage(e)) throw e;
+    return DAMAGED; // trying again would not help
   } finally {
     to.close();
   }
@@ -180,9 +183,17 @@ class Unfinished extends Error {}
 function swapDatabase(data, mine, save, from, mark) {
   const incoming = path.join(data, 'database-incoming');
   const at = (dir) => (name) => path.join(dir, name);
+  const setNews = (news) => {
+    if (news) mine.news = news;
+    else delete mine.news;
+  };
   if (mine.swap && !['collect', 'clear', 'place', 'giveUp'].includes(mine.swap.step)) throw new Unfinished('Another version began to exchange the database, in a way that this one does not know.');
   const isNew = !mine.swap;
-  if (isNew) mine.swap = { from, mark, aside: `database-set-aside-${new Date().toISOString().replace(/[-:.]/g, '')}`, step: 'collect' };
+  if (isNew) {
+    // The database that was left comes back, so what was said about leaving it does not hold any more.
+    if (mark === 'undone' && mine.trial?.aside) setNews(mine.trial.earlier);
+    mine.swap = { from, mark, aside: `database-set-aside-${new Date().toISOString().replace(/[-:.]/g, '')}`, step: 'collect', earlier: mine.news };
+  }
   const { swap } = mine, aside = path.join(data, swap.aside), copying = swap.mark === 'aside';
   const step = (name) => {
     swap.step = name;
@@ -203,7 +214,7 @@ function swapDatabase(data, mine, save, from, mark) {
     fs.rmSync(aside, { recursive: true, force: true });
     fs.rmSync(incoming, { recursive: true, force: true });
     delete mine.swap;
-    delete mine.news;
+    setNews(swap.earlier);
     save();
   };
 
@@ -254,7 +265,7 @@ function swapDatabase(data, mine, save, from, mark) {
     }
   }
   delete mine.swap;
-  if (mine.trial) mine.trial[swap.mark] = swap.aside; // saved together, so that neither is ever known without the other
+  if (mine.trial) Object.assign(mine.trial, { [swap.mark]: swap.aside, earlier: swap.earlier }); // saved together, so that neither is ever known without the other
   try {
     save();
   } catch (e) {

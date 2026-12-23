@@ -58,7 +58,7 @@ const claimed = async (t, settings) => {
 
 test('it reports to a real hub and obeys it', { timeout: 60_000 }, async (t) => {
   const { hub, owner, id, link } = await claimed(t);
-  const it = run(['test/board_run.py'], { ...link, EG_URL: hub.origin });
+  const it = run(['test/board_run.py'], { ...link, EG_URL: hub.origin, LIMITS_FILE: path.join(dir, 'temp', 'kept') });
   t.after(() => (it.child.kill('SIGKILL'), it.gone));
   const until = async (check) => {
     let values;
@@ -73,6 +73,7 @@ test('it reports to a real hub and obeys it', { timeout: 60_000 }, async (t) => 
   const sent = await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'refill', value: true, source: 'live hardware' });
   assert.equal(sent.status, 200, JSON.stringify(sent.data));
   await until((v) => v.refill?.v === 1);
+  assert.match(it.log, /the hub's limits are in force/, 'which it checks, keeps and saves');
 });
 
 const openssl = (...args) => {

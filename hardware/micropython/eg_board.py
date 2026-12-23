@@ -10,6 +10,7 @@ A board has no second thread to fall back on, so the hardware watchdog takes tha
 hangs, the board restarts, and starting puts every output in its safe state.
 """
 import binascii
+import gc
 import hashlib
 import json
 import os
@@ -18,7 +19,9 @@ import ssl
 import time
 
 import eg_devices
+import eg_limits
 from eg_devices import DeviceError, Refused
+from eg_limits import same_text, sha256_hex
 
 COMMAND_MAX_AGE_MS = 30000
 FAIL_SAFE_AFTER = 5       # failed syncs in a row
@@ -28,11 +31,20 @@ WATCHDOG_MS = 8000        # a Pico W allows 8388 at most
 SOCKET_SECONDS = 5
 SYNC_MS = 20000           # longest a whole sync may take
 JOIN_MS = 30000           # how long joining the Wi-Fi may take before it is tried afresh
-LARGEST_REPLY = 36 * 1024
+LARGEST_REPLY = 36 * 1024  # what the hub may send, on a board with room for it
+SMALL_REPLY = 10 * 1024    # on one without, such as a Pico W. Enough for a stop with 15 outputs, each with limits and a condition
+ROOM = 320 * 1024          # with less memory than this in all, it is one without
+SAVE_ANYWAY_MS = 5000
+CALM_MS = 30000
+RESEND_MS = 10000         # how long before an output that must be off is told again
 
 
 class LinkError(Exception):
     pass
+
+
+class TooLarge(LinkError):
+    """More than fits into the memory of a board."""
 
 
 LINES = []  # what is still to be printed
@@ -59,10 +71,6 @@ def show(lines=1):
 # The signed link (hardware/README.md, protocol v1)
 # --------------------------------------------------------------------------- #
 
-def sha256_hex(data):
-    return binascii.hexlify(hashlib.sha256(data).digest()).decode()
-
-
 def hmac_hex(key, message):
     if len(key) > 64:
         key = hashlib.sha256(key).digest()
@@ -72,15 +80,6 @@ def hmac_hex(key, message):
     outer = hashlib.sha256(bytes(b ^ 0x5C for b in key))
     outer.update(inner.digest())
     return binascii.hexlify(outer.digest()).decode()
-
-
-def same_text(a, b):
-    """Compare without telling, by the time it takes, where the difference is."""
-    a, b = a.encode(), b.encode()
-    different = len(a) ^ len(b)
-    for i in range(min(len(a), len(b))):
-        different |= a[i] ^ b[i]
-    return different == 0
 
 
 class Link:
@@ -97,6 +96,8 @@ class Link:
         self.node_id, self.key = node_id, key.encode()
         self.clock_ms, self.step = clock_ms, step
         self.offset = None  # hub time minus clock_ms()
+        small = hasattr(gc, "mem_free") and gc.mem_free() + gc.mem_alloc() < ROOM
+        self.largest = SMALL_REPLY if small else LARGEST_REPLY
 
     @staticmethod
     def trust(ca):
@@ -111,6 +112,7 @@ class Link:
     def request(self, head, body):
         """One HTTP exchange: (status, headers, body)."""
         end = self.clock_ms() + SYNC_MS
+        gc.collect()  # encryption needs long pieces of free memory
         address = socket.getaddrinfo(self.name, self.port, 0, socket.SOCK_STREAM)[0][-1]
         self.step()
         plain = stream = socket.socket()
@@ -127,20 +129,28 @@ class Link:
                 if not sent:
                     raise LinkError("the connection was lost")
                 data = data[sent:]
-            raw = b""
+            parts, size = [], 0  # joined once at the end: adding to it each time would copy it each time
             while True:
                 part = stream.read(1024)
                 if not part:
                     break
-                raw += part
+                parts.append(part)
+                size += len(part)
                 self.step()
-                if len(raw) > LARGEST_REPLY or self.clock_ms() > end:
-                    raise LinkError("the answer is too long or too slow")
+                if size > self.largest:
+                    raise TooLarge("the answer is too long")
+                if self.clock_ms() > end:
+                    raise LinkError("the answer is too slow")
         finally:
             stream.close()
             if stream is not plain:
                 plain.close()
-        top, found, content = raw.partition(b"\r\n\r\n")
+        plain = stream = data = None  # the connection takes most of the memory, and unpacking needs some
+        gc.collect()
+        data = b"".join(parts)
+        parts = part = None
+        top, found, content = data.partition(b"\r\n\r\n")
+        data = None
         lines = top.decode().split("\r\n")
         words = lines[0].split(" ")
         if not found or len(words) < 2 or words[0][:5] != "HTTP/":
@@ -151,8 +161,13 @@ class Link:
             headers[name.strip().lower()] = value.strip()
         return int(words[1]), headers, content
 
-    def sync(self, values, acks, retry=True):
-        body = json.dumps({"values": values, "acks": acks}).encode()
+    def sync(self, values, acks, limits=None, refused=None, retry=True):
+        message = {"values": values, "acks": acks}
+        if limits is not None:
+            message["limits"] = limits  # the revision of the limits this board keeps, 0 for none
+        if refused:
+            message["refusedLimits"] = refused
+        body = json.dumps(message).encode()
         stamp = str(self.clock_ms() + (self.offset or 0))
         nonce = binascii.hexlify(os.urandom(12)).decode()
         signature = hmac_hex(self.key, ("v1:%s:%s:%s:%s" % (self.node_id, stamp, nonce, sha256_hex(body))).encode())
@@ -168,14 +183,15 @@ class Link:
         expected = hmac_hex(self.key, ("v1:reply:%s:%s" % (nonce, sha256_hex(content))).encode())
         signed = same_text(headers.get("x-eg-signature", ""), expected)
         try:
-            data = json.loads(content.decode())
+            content = content.decode()  # the bytes are not needed any more, and memory is short
+            data = json.loads(content)
         except ValueError:
             data = None
         if not isinstance(data, dict):
             data = {}
         if status == 401 and signed and retry and data.get("error") == "clock_skew":
             self.offset = int(data["serverTime"]) - self.clock_ms()
-            return self.sync(values, acks, False)
+            return self.sync(values, acks, limits, refused, False)
         if status != 200:
             raise LinkError("the hub refused: HTTP %d %s" % (status, data.get("error", "")))
         if not signed:
@@ -225,12 +241,22 @@ class Output:
 
 
 class Board:
-    def __init__(self, link, devices, clock_ms, feed, restart):
+    def __init__(self, link, devices, clock_ms, feed, restart, hub=None):
         self.link, self.devices, self.clock_ms, self.feed, self.restart = link, devices, clock_ms, feed, restart
         self.outputs = {c: Output(rules, clock_ms()) for c, rules in devices.limits().items()}
+        # The limits set in the hub. Those of devices.json hold as well.
+        self.hub = hub or eg_limits.Limits({c: o.safe for c, o in self.outputs.items()}, clock_ms, log=log)
+        self.hub.reads = tuple(devices.by_channel)
+        self.readings = {}      # channel -> (value, when)
+        self.last = {}          # output -> the value it was last set to
+        self.asked = {}         # output -> when it was last told to go off because of a limit from the hub
         self.acks, self.faults = [], {}
         self.failed_syncs = self.interventions = 0
+        self.switched = {}  # output -> the number of the last intervention. None: the last one for all
+        self.short = 0  # syncs in a row that ran out of memory
         self.is_safe = False
+        self.alarm = False        # that has just happened, so outputs must be made safe
+        self.broken = None        # when enforcing the hub's limits last raised an error. Nothing may run for a while then
         self.tried = None         # when the last attempt to make safe ended
         self.unsafe_since = None  # since when that has been failing
         # When outputs were last made safe. A command that was given before that must not undo it.
@@ -240,7 +266,35 @@ class Board:
         self.simulation = False
         devices.between = feed  # each device gets its own time before the watchdog bites
 
-    def step(self):
+    def keep_limits(self, node_id, key, path):
+        """Take up the limits this board has saved, and save them from now on."""
+        def sign(text):
+            return hmac_hex(key.encode(), text.encode())
+
+        store = eg_limits.Store(lambda text: sign("v1:kept:%s:%s" % (node_id, sha256_hex(text.encode()))), path, self.feed)
+        self.hub = eg_limits.Limits(self.hub.own, self.clock_ms, node_id, sign, store, log)
+        self.hub.reads = tuple(self.devices.by_channel)
+        self.tell_limits()
+
+    def tell_limits(self):
+        """A new set begins with what the outputs are doing already."""
+        for channel, value in self.last.items():
+            self.tell(channel, value)
+
+    def tell(self, channel, value):
+        """The hub's limits need to know what an output was set to. That must not hold up switching it."""
+        try:
+            self.hub.sent(channel, value)
+        except Exception as e:
+            self.limits_failed(e)
+
+    def limits_failed(self, error):
+        if self.broken is None:  # not at every error, or making safe would never come to an end
+            self.alarm = True
+            log("[limits] the hub's limits cannot be enforced, so nothing may run: %r" % error)
+        self.broken = self.clock_ms()
+
+    def step(self, save=True):
         """Between any two things that may take a while: all is well, and is any time up?"""
         self.feed()
         if not self.is_safe and self.tried is not None and self.clock_ms() - self.tried >= RETRY_MS:
@@ -250,14 +304,45 @@ class Board:
             if output.overdue(self.clock_ms()):
                 log("[limits] %s reached its longest run time" % channel)
                 self.interventions += 1
+                self.switched[channel] = self.interventions
                 switched = self.switch_off(channel, output)
                 output.safe_at = self.clock_ms()
                 if not switched:
                     failed = True  # and go on with the others
                     output.stop(self.clock_ms())
                     output.unsure = True
-        if failed:
+        try:
+            due = self.hub.step(self.readings, self.last)
+            if self.broken is not None and self.clock_ms() - self.broken >= CALM_MS:
+                self.broken = None
+                self.tell_limits()  # they may have missed something
+        except Exception as e:  # whatever goes wrong in there, outputs must end up safe
+            due = {}
+            self.limits_failed(e)
+        for channel, reason in due.items():
+            now, output, reading = self.clock_ms(), self.outputs[channel], self.readings.get(channel)
+            if self.last.get(channel) == output.safe and self.hub.is_there(channel, reading, output.safe):
+                continue
+            if now - self.asked.get(channel, -RESEND_MS) < RESEND_MS:
+                continue
+            self.asked[channel] = now
+            log("[limits] switching %s to its safe value: %s" % (channel, reason))
+            self.interventions += 1
+            self.switched[channel] = self.interventions
+            if not self.switch_off(channel, output):
+                failed = True
+            output.safe_at = self.clock_ms()
+        if self.alarm:
+            self.alarm = False
+            self.make_safe("an error in the limits")
+        elif failed:
             self.make_safe("an output did not switch off")
+        # Switching off comes first. If that goes on failing, save anyway: a restart is near.
+        ready = self.is_safe or self.unsafe_since is not None and self.clock_ms() - self.unsafe_since >= SAVE_ANYWAY_MS
+        if save and ready and self.hub.save_due():
+            self.feed()
+            self.hub.save()  # only now: writing takes a moment
+            self.feed()
 
     def switch_off(self, channel, output):
         self.feed()
@@ -266,18 +351,24 @@ class Board:
         except Exception as e:
             log("[limits] could not switch %s off: %r" % (channel, e))
             return False
-        output.stop(self.clock_ms())
+        self.is_off(channel, output)
         return True
+
+    def is_off(self, channel, output):
+        output.stop(self.clock_ms())
+        self.last[channel] = output.safe
+        self.tell(channel, output.safe)
 
     def make_safe(self, reason):
         self.interventions += 1
+        self.switched = {None: self.interventions}
         self.safe_at = self.clock_ms()
         self.acks = []
         self.is_safe = False
         try:
             self.devices.safe()
-            for output in self.outputs.values():
-                output.stop(self.clock_ms())
+            for channel, output in self.outputs.items():
+                self.is_off(channel, output)
             self.is_safe, self.unsafe_since = True, None
         except Exception as e:
             if self.unsafe_since is None:
@@ -296,9 +387,11 @@ class Board:
             self.step()
             try:
                 values[channel] = read()
+                self.readings[channel] = (values[channel], self.clock_ms())
             except Exception as e:
                 first = channel not in self.faults and not any(c not in self.faults for c in faults)
                 faults[channel] = repr(e)
+                self.readings.pop(channel, None)
                 if first:
                     self.make_safe("a sensor failed")  # now: reading the others can take a while
         self.step()
@@ -313,29 +406,41 @@ class Board:
         self.faults = faults
         for channel in new:
             log("[board] sensor fault: %s: %s" % (channel, faults[channel]))
-        before, self.synced = self.interventions, self.clock_ms()
+        before, self.synced, revision = self.interventions, self.clock_ms(), self.hub.revision
         try:
-            reply = self.link.sync(values, list(self.acks))
+            reply = self.link.sync(values, list(self.acks), revision, self.hub.refused)
             commands = [(c["id"], c["channel"], c["value"], reply["serverTime"] - c["issued"]) for c in reply["commands"]]
         except Exception as e:
             self.failed_syncs += 1
             log("[board] sync failed: %r" % e)
+            # Memory can be short for a moment. Twice in a row means that the answer does not fit.
+            self.short = self.short + 1 if isinstance(e, MemoryError) else 0
+            if isinstance(e, TooLarge) or self.short > 1:
+                self.hub.refuse("too_large", "the hub's limits are too large for this board")  # for now, sync without them
             if self.failed_syncs == FAIL_SAFE_AFTER:
                 self.make_safe("the hub is unreachable")
             return False
-        self.failed_syncs, self.acks = 0, []
+        self.failed_syncs, self.short, self.acks = 0, 0, []
         was, self.simulation = self.simulation, reply.get("mode") == "simulation"
         if self.simulation and not was:
             self.make_safe("the project is in Simulation mode now")
+        self.feed()
+        taken = self.hub.take(reply, revision is not None)
+        if taken is None:
+            self.make_safe("the hub's limits could not be used")
+        elif taken:
+            self.tell_limits()
+            if self.hub.rules.stop:
+                self.make_safe("emergency stop")
         known, self.known = self.known, before
         for number, channel, value, age in commands:
-            self.step()
+            self.step(False)  # an "off" may be among them, so nothing is saved before the last one
             output = self.outputs.get(channel)
             try:
                 if output is None or value != output.safe:  # nothing may hold up an "off"
                     if self.simulation:
                         raise Refused("the project is in Simulation mode")
-                    if self.interventions != known or not self.is_safe:
+                    if max(self.switched.get(None, 0), self.switched.get(channel, 0)) > known or not self.is_safe:
                         raise Refused("it was sent before the hub could know that outputs were made safe")
                     # A slow reply grows old on its way, too.
                     if age + self.clock_ms() - self.synced > COMMAND_MAX_AGE_MS:
@@ -353,6 +458,7 @@ class Board:
                 self.make_safe("a command failed")
                 return False
             self.acks.append(number)
+        self.step()
         return not faults and self.interventions == before
 
     def carry_out(self, channel, value):
@@ -361,16 +467,25 @@ class Board:
             raise Refused("not an output of this board, or not a value it accepts")
         if value == output.safe:
             self.devices.apply(channel, value)
-            output.stop(self.clock_ms())
+            self.is_off(channel, output)
+            self.hub.sent(channel, value, True)
             return
-        if self.faults:
-            raise Refused("nothing may run while a sensor is broken")
+        why = "the hub's limits cannot be enforced" if self.broken is not None else self.hub.refusal(channel, value, bool(self.faults))
+        if why:
+            raise Refused(why)
         before = (output.used, output.on_since)
         output.start(self.clock_ms())
+        state = self.hub.rules and dict(self.hub.rules.state[channel])
+        last, self.last[channel] = self.last.get(channel, output.safe), value
+        self.hub.sent(channel, value, True)
+        self.asked.pop(channel, None)
         try:
             self.devices.apply(channel, value)
         except Refused:
             output.used, output.on_since = before
+            self.last[channel] = last
+            if state:
+                self.hub.rules.state[channel] = state
             raise
 
 
@@ -547,10 +662,10 @@ class NetworkLink:
     def __init__(self, network, link):
         self.network, self.link = network, link
 
-    def sync(self, values, acks):
+    def sync(self, values, acks, limits=None, refused=None):
         self.network.ready(self.link)
         self.link.step()
-        return self.link.sync(values, acks)
+        return self.link.sync(values, acks, limits, refused)
 
 
 def main(folder="", rounds=None):
@@ -570,6 +685,7 @@ def main(folder="", rounds=None):
     board.make_safe("starting")  # before anything else can go wrong or take time
     try:
         env = read_env(read_file(folder + "node.env"))
+        board.keep_limits(env["EG_NODE_ID"], env["EG_NODE_KEY"], folder + "limits")
         link = Link(env["EG_URL"], env["EG_NODE_ID"], env["EG_NODE_KEY"], read_file(folder + "ca.der"), hardware.clock_ms, board.step)
         board.link = NetworkLink(Network(env["WIFI_SSID"], env["WIFI_PASSWORD"]), link)
     except Exception as e:
@@ -590,4 +706,5 @@ def main(folder="", rounds=None):
         raise
     finally:
         board.make_safe("stopping")
+        board.step()  # save the time used today
         show(-1)

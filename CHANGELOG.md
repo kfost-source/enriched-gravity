@@ -16,7 +16,7 @@ Tested with simulated hardware only.
 
 - **Automation:** schedules and rules for outputs, with a preview before you can switch them on. They run in Simulation only for now.
 - **Limits for each output:** longest run and break, most per day, and conditions such as no pump while the tank is
-  low. `eg_node.py` also keeps them without the hub.
+  low. `eg_node.py` and the client for small boards also keep them without the hub.
 - **Emergency stop** on every project page. Releasing it needs a code from your authenticator app.
 - **Long-term history:** hourly and daily summaries that stay after single readings are deleted, and CSV downloads.
 - **Backup and restore** in the app and on the command line, encrypted with a passphrase you choose.
@@ -43,6 +43,8 @@ Tested with simulated hardware only.
 - The controller client now also runs your safe-state step when a sensor or a command fails, and at start and
   stop. After a power cut it cannot, so the wiring has to be safe by itself.
 - An "off" is sent again until the controller confirms it, for up to 5 minutes, and an agent cannot replace it.
+- `eg_node.py` ignores a command that is older than the last time it put the output in its safe state, so a repeated "off"
+  cannot switch an output whose safe value is "on".
 - The controller client limits how long and how often an output runs. List each output in its `LIMITS`: one that
   is not listed can only be switched off.
 - A command meant for the simulation is refused when the project uses live hardware.
