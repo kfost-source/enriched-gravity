@@ -41,6 +41,19 @@ For guides, photos and diagrams: <https://creativecommons.org/licenses/by-sa/4.0
 Your projects, designs, readings and build guides are yours. Nothing in these licences applies
 to data you create with the software.
 
+## The Nutrient Dosing Machine
+
+The 3D model (`public/models/ndm-v3.bin`), the list of its parts and the project made from them
+(`server/machines/`) come from the
+[Nutrient Dosing Machine](https://github.com/kfost-source/nutrient-dosing-machine), Copyright (c) 2026
+Kurt Foster. Its hardware design is licensed under **CERN-OHL-P-2.0**
+(<https://ohwr.org/cern_ohl_p_v2.txt>), and its programs under MIT. The model here was changed: it was turned into triangles
+and simplified for the screen, see [docs/models.md](docs/models.md).
+
+## Font
+
+The app uses **DM Sans**, under the SIL Open Font License 1.1. The files and the licence are in `public/fonts/`.
+
 ## Third-party code
 
 The hub, browser app and node client have **no third-party runtime dependencies**. The optional

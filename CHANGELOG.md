@@ -17,7 +17,7 @@ Tested with simulated hardware only.
 - **Automation:** schedules and rules for outputs, with a preview before you can switch them on. They run in Simulation only for now.
 - **Limits for each output:** longest run and break, most per day, and conditions such as no pump while the tank is
   low. `eg_node.py` and the client for small boards also keep them without the hub.
-- **Emergency stop** on every project page. Releasing it needs a code from your authenticator app.
+- **Emergency stop** on every project page, always in sight. Releasing it needs a code from your authenticator app.
 - **Long-term history:** hourly and daily summaries that stay after single readings are deleted, and CSV downloads.
 - **Backup and restore** in the app and on the command line, encrypted with a passphrase you choose.
 - **Claude and ChatGPT** can each connect with a sign-in that you approve, and you see which is which. So far
@@ -31,7 +31,10 @@ Tested with simulated hardware only.
 - **A log** without secrets, a health check, and a clean stop that finishes what is running.
 - **Install it as an app.** It opens without the hub and shows the last known readings with their age. This
   needs trusted HTTPS or the hub's own computer.
-- Light and dark looks, a better layout for phones, and live charts.
+- **The Nutrient Dosing Machine** is ready to open: a detailed 3D model made from its CAD files, a control screen on
+  the dashboard and on the model's touchscreen, and a simulator that follows the machine's own steps. It is a design; it has
+  not been built or connected yet.
+- **A new look:** neutral dark by default, or light, a better layout for phones, and live charts.
 
 ### Better
 

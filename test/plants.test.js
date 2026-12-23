@@ -78,6 +78,7 @@ test('a batch starts with the plan for its plant and moves through its stages', 
   assert.equal((await detail(b)).batch.stage, 'seedling', 'a refused change changes nothing');
   assert.equal((await detail(b)).entries.length, 1);
   assert.equal((await call('POST', `${P()}/batches`, { plant: 'constructor' })).status, 400);
+  assert.equal((await call('GET', P())).data.project.plantRecords, true, 'the page would not be listed');
 });
 
 test('a phone clock slightly ahead, and dates that need correcting', async () => {

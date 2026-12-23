@@ -18,7 +18,7 @@ What it does, every few seconds:
 
 The node only ever makes outbound HTTPS requests. Nothing listens on your network.
 
-    python3 eg_node.py --env node.env --demo     # made-up readings, to test the link
+    python3 eg_node.py --env node.env --simulate # simulated readings, to test the link
     python3 eg_node.py --env node.env            # your real hardware
 """
 import argparse
@@ -1424,7 +1424,7 @@ def main():
     ap = argparse.ArgumentParser(description="Enriched Gravity hardware node")
     ap.add_argument("--env", help="file with EG_URL, EG_NODE_ID, EG_NODE_KEY (chmod 600)")
     ap.add_argument("--interval", type=float, default=2.0, help="seconds between syncs (default 2)")
-    ap.add_argument("--demo", action="store_true", help="send made-up readings for the project's channels, to test the link")
+    ap.add_argument("--simulate", "--demo", dest="demo", action="store_true", help="send simulated readings for the project's channels, to test the link")
     ap.add_argument("--once", action="store_true", help="sync once and exit (for testing)")
     ap.add_argument("--limits-file", help="where to keep the hub's limits (default: NODE_ID.limits.json next to the --env file)")
     args = ap.parse_args()
@@ -1444,7 +1444,7 @@ def main():
             sys.exit(f"Missing setting {e}. Provide EG_URL, EG_NODE_ID and EG_NODE_KEY (see --env).")
         sys.exit(f"Cannot start: {why(e)}")
 
-    log(f"[node] {node.node_id} -> {node.endpoint} every {args.interval:g} s" + (" (demo data)" if demo else ""), "stdout")
+    log(f"[node] {node.node_id} -> {node.endpoint} every {args.interval:g} s" + (" (simulated readings)" if demo else ""), "stdout")
     code = Controller(node, *hardware, demo=demo, limits=limits, limits_file=limits_file).run(args.interval, args.once)
     if not LOGGER.flush():
         os._exit(code)  # nobody reads the log, and an ordinary exit would wait for that
