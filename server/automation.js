@@ -436,16 +436,20 @@ const guard = {
       const safe = safeOf(a.doc, c), x = a.acked[c.key];
       if (x?.safe && x.settled === undefined && x.value === safe && c.type !== 'boolean') {
         const range = c.max - c.min, before = a.near[c.key];
-        if (same(c, v, safe) || (before !== undefined && Math.abs(v - before) <= range / 100)) x.settled = v;
+        if (same(c, v, safe)) {
+          x.settled = v;
+          delete a.near[c.key];
+        } else if (before !== undefined && Math.abs(v - before) <= range / 100) x.settled = v;
         else if (Math.abs(v - safe) <= range / 20) {
           // Did it stop there, or did somebody start it again? A second "off" tells them apart.
           a.near[c.key] = v;
-          try {
+          if (before !== undefined) x.settled = x.value; // asked twice already: it counts as running
+          else try {
             queueCommand(project, c.key, safe, 'automation');
           } catch (e) {
             warn(c.key, e);
           }
-        }
+        } else delete a.near[c.key]; // it runs, so what it did before says nothing about the next time
       }
       if (same(c, v, safe) || settledAt(a, c, v)) stopped(a, nameOf(c.key, node));
       else runs(a, c.key, node);

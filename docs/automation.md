@@ -100,7 +100,8 @@ interlock that depends on it blocks.
 - Commands from people and agents count from the moment they are given, so pulses shorter than a second add up as well.
 - `maxOnSec`, `restSec`, `minOnSec`, `minOffSec` and the age of readings use a clock that nobody can set.
   Only `maxDailySec` and schedules use the date and time. A day is over once the date is later than any seen
-  before, so setting the clock back does not free anything.
+  before, so setting the clock back does not free anything. If the clock was more than two days ahead for a while, the time used
+  still counts, and the next midnight ends the day as usual.
 - Counters survive a restart. The time in between does not count, neither as running nor as a break.
 
 An **interlock** is one of:

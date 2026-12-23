@@ -253,7 +253,8 @@ test('revoking also cancels an approval the app has not used yet', async () => {
   assert.equal((await connections()).tokens.length, 0);
 });
 
-test('any spent refresh token ends the connection, however old it is', async () => {
+// The one exception, an answer that was lost on the way, is in ai-renewal.test.js.
+test('once the newest token is in use, any spent refresh token ends the connection, however old it is', async () => {
   const refresh = async (token) => tokenCall({ grant_type: 'refresh_token', refresh_token: token });
   for (const age of [1, 2, 5]) {
     const { tokens } = await connect('chatgpt', CHATGPT_CB, 'x');

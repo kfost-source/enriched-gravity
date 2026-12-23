@@ -46,5 +46,5 @@ while True:
         if not level and broken[0] == "no":
             broken[0] = "now"
     eg_board.show(40)
-    sys.stdout.flush()
+    print(end="", flush=True)
     time.sleep(0.3)

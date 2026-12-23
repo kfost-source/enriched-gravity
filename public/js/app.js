@@ -13,6 +13,7 @@ const later = {
   newproject: () => import('./views/newproject.js'),
   security: () => import('./views/security.js'),
   ai: () => import('./views/ai.js'),
+  online: () => import('./views/online.js'),
   twin3d: () => import('./twin3d.js'),
 };
 
@@ -104,7 +105,8 @@ function leave() {
 
 async function route() {
   if (!session.state?.authenticated || !mainEl?.isConnected) return;
-  const [, a, b, c] = (location.hash || '#/').replace(/\?.*$/, '').split('/');
+  const [, a, b, c, d] = (location.hash || '#/').replace(/\?.*$/, '').split('/');
+  if (a === 'p' && c === 'plants' && d === 'history') return location.replace(`#/p/${b}/history`); // its address until it got a tab of its own
   drawProjectNav();
   // Another tab of the open project: swap the tab, keep the live connection.
   if (a === 'p' && b && current?.key === `p/${b}`) return current.setTab(c || 'twin');
@@ -124,6 +126,7 @@ async function route() {
     else if (a === 'p' && b) next = projectView(page, b, c || 'twin', projects.find((p) => p.id === b));
     else if (a === 'new') next = await open(later.newproject, 'newProjectView');
     else if (a === 'ai') next = await open(later.ai, 'aiView');
+    else if (a === 'online') next = await open(later.online, 'onlineView');
     else if (a === 'security') next = await open(later.security, 'securityView');
     else location.hash = '#/';
     if (mine !== visit) return next?.destroy?.();

@@ -24,6 +24,7 @@ import { registerBackups, startBackups, stopBackups } from './backup-api.js';
 import { registerMcp } from './mcp.js';
 import { registerOAuth } from './oauth.js';
 import { registerAi } from './ai.js';
+import { registerOnline } from './online.js';
 
 /* ---------- routes ---------- */
 
@@ -58,6 +59,7 @@ registerBackups(route);
 registerMcp(route);
 registerOAuth(route);
 registerAi(route);
+registerOnline(route);
 
 /* ---------- static files: an exact allow-list built at start-up, so no path can escape ---------- */
 
