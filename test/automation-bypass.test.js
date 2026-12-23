@@ -508,7 +508,8 @@ test('a controller never gets safe values that were designed or set in Simulatio
   assert.equal((await redesign(trick, token)).isError, false);
   await post('stop');
   let set = setOf(await node.sync({ values: {}, limits: 0 }));
-  assert.deepEqual([set.stop, set.channels, set.limits], [true, [], {}], 'never Live: only the stop');
+  assert.deepEqual([set.stop, set.limits], [true, { refill: { safe: 0 }, valve_open: { safe: 0 } }], 'never Live: off is safe, whatever the design says');
+  assert.deepEqual(set.channels.map((c) => [c.key, c.min]).sort(), [['refill', 0], ['valve_open', 0]]);
   assert.equal((await owner.call('PATCH', base, { sim: false })).data.error, 'stopped', 'and these cannot become the safe values of a stopped project');
   await owner.stepUp();
   await post('stop/release');
@@ -628,6 +629,33 @@ test('every controller that runs an output is told to stop, and a finished one i
   assert.deepEqual(await both(), [[], []]);
   await hub.restart();
   assert.deepEqual(await both(), [[], []]);
+});
+
+test('an "on" that is confirmed after the switch to Simulation counts, and is switched off until that is confirmed', async (t) => {
+  const { owner, base, command, controller } = await setUp(t, { sim: false });
+  const { sync } = await controller({ tank_level: 50 });
+  await command('refill', 1);
+  const [on] = await sync();
+  await owner.call('PATCH', base, { sim: true });
+  await sync({ obey: false, acks: [on.id] });
+  for (let i = 0; i < 14; i++) assert.deepEqual(told(await sync({ obey: false })), [['refill', 0]]);
+});
+
+test('a controller that does not confirm the limits is named, and does not count as protected', async (t) => {
+  const { put, get, post, owner, controller } = await setUp(t, { sim: false });
+  const { node } = await controller({ refill: 0 }, 'Small board');
+  await put({ limits: { refill: { maxOnSec: 60 } }, programs: [program()] });
+  assert.deepEqual((await get()).unprotected, ['Small board']);
+  await post('automation/preview');
+  await owner.stepUp();
+  assert.equal((await post('automation/on')).data.error, 'limits_not_enforced');
+  const { revision } = setOf(await node.sync({ values: {}, limits: 0 }));
+  assert.deepEqual((await get()).unprotected, ['Small board'], 'sent is not confirmed');
+  await node.sync({ values: {}, limits: revision });
+  assert.deepEqual((await get()).unprotected, []);
+  assert.equal((await post('automation/on')).status, 409, 'Live is not open yet for anybody');
+  await put({ limits: { refill: { maxOnSec: 30 } } });
+  assert.deepEqual((await get()).unprotected, ['Small board'], 'an older set does not count');
 });
 
 test('saved states of an earlier version are read, and damaged ones stop the project', async (t) => {

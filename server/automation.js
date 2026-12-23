@@ -6,7 +6,7 @@ import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { broadcast, latest, queueCommand, setOutputGuard, simulate } from './telemetry.js';
-import { endLater, endManual, hardwareView, newState, noteSent, refusal, safeOf, same, scheduled, setManual, step, takeOver, wallClock } from './limits.js';
+import { endLater, endManual, hardwareView, newState, noteSent, refusal, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
 import { EMPTY, Refused, channelPrint, designConflict, loosened, otherSafe, validateAutomation } from './automation-format.js';
 
 const now = S.now;
@@ -38,6 +38,7 @@ function read(project) {
   const doc = JSON.parse(r.doc), saved = JSON.parse(r.state), state = isObject(saved) ? { ...newState(), ...saved } : null;
   if (!isObject(doc) || !isObject(doc.sensors) || !isObject(doc.limits) || !Array.isArray(doc.programs) || !doc.programs.every(isObject)) throw new Error('the settings are incomplete');
   if (!isObject(state) || !Object.keys(newState()).every((k) => isObject(state[k]) && Object.values(state[k]).every((v) => (['rules', 'locks'].includes(k) ? v !== null : isObject(v))))) throw new Error('the running times are incomplete');
+  if (!Object.values(state.real).every((x) => typeof x.key === 'string' && typeof x.node === 'string')) throw new Error('the list of running outputs is incomplete');
   // Limits always fit the channels, because a redesign that breaks them is refused.
   validateAutomation({ ...doc, programs: [] }, project.channels, doc);
   return { doc, state, enabled: r.enabled, offReason: r.off_reason, stop: !!r.stop, previewed: r.previewed, setPrint: r.set_print, revision: r.revision };
@@ -102,10 +103,19 @@ function forHardware(project, a) {
   return a.state.held.live || null;
 }
 
+/** Nobody has said yet what is safe for real hardware. So 0 is, and nothing in Simulation can change that. */
+function neverLive(project, a) {
+  const outputs = project.channels.filter((c) => c.kind === 'actuator');
+  return {
+    timeZone: a.doc.timeZone, sensors: {}, limits: Object.fromEntries(outputs.map((c) => [c.key, { safe: 0 }])),
+    channels: Object.fromEntries(outputs.map((c) => [c.key, { ...shape(c), min: Math.min(0, c.min), max: Math.max(0, c.max) }])),
+  };
+}
+
 /** The limits as one complete set. Its revision goes up whenever anything in it changes. */
 export function limitSet(project) {
   const a = of(project);
-  const { timeZone, sensors, limits, channels } = structuredClone(forHardware(project, a) || { timeZone: a.doc.timeZone, sensors: {}, limits: {}, channels: {} });
+  const { timeZone, sensors, limits, channels } = structuredClone(forHardware(project, a) || neverLive(project, a));
   // An output that still has to go back to rest, and is no longer in the design, must be known to its controller until then.
   for (const { key, rest } of Object.values(a.state.real)) {
     if (!rest || channels[key]) continue;
@@ -164,6 +174,16 @@ function readingsOf(project) {
 }
 
 /** Automation only runs what was previewed, against the simulator. */
+/**
+ * Controllers that have not confirmed the limits as they are now, by name. Older ones, and small boards, cannot
+ * keep the hub's limits at all: they do not send a revision. Without the hub, nothing would hold them there.
+ */
+function unprotected(project, a) {
+  if (a.broken) return [];
+  limitSet(project);
+  return col.nodes.all().filter((n) => n.projectId === project.id && !(n.limits >= a.revision)).map((n) => n.name);
+}
+
 function whyNot(project, a) {
   if (!project.sim?.enabled) return 'The project was switched to live hardware.';
   if (a.enabled !== print(project, a.doc)) return 'A sensor or output that it uses was changed or removed.';
@@ -347,12 +367,13 @@ const guard = {
     if (count) look(project, a);
   },
   /** A controller was given this command. */
-  delivered(project, c, value, node) {
+  delivered(project, c, value, node, id) {
     const a = of(project);
     if (value === safeOf(a.doc, c)) return toldOff(a, c.key, node);
     const x = a.state.real[nameOf(c.key, node)];
     if (x) Object.assign(x, { offs: 0, rest: undefined });
     runs(a, c.key, node, true);
+    a.state.real[nameOf(c.key, node)].on = id;
   },
   /** A controller says it carried out a command. False while another one may still run the output. */
   acked(project, key, value, node) {
@@ -420,8 +441,10 @@ const guard = {
   rest(project, values, acks, node) {
     const a = of(project), out = [], id = (key) => `rest:${node}:${key}`;
     const tell = (key, value) => out.push({ id: id(key), channel: key, value, issued: now() });
-    for (const { key, rest, ...x } of realOf(a)) {
+    for (const x of realOf(a)) {
+      const { key, rest } = x;
       if (x.node !== node || !rest) continue;
+      if (acks.includes(x.on)) x.unsure = false; // it did switch on, just before the project left Live
       const v = values[key];
       if (acks.includes(id(key)) || (isReading(v) && same(rest, Number(v), rest.value))) stopped(a, nameOf(key, node));
       else {
@@ -604,7 +627,7 @@ export function registerAutomation(route) {
     });
     return {
       doc: a.doc, base: docPrint(a.doc), enabled: !!a.enabled, offReason: a.enabled ? null : a.offReason, stop: a.stop, unsaved: a.unsaved, broken: a.broken, previewed: a.previewed === print(project, a.doc),
-      simulation: !!project.sim?.enabled, outputs: Object.fromEntries(outs), faults: a.enabled ? a.faults : {}, log: q.recent.all(project.id),
+      simulation: !!project.sim?.enabled, unprotected: project.sim?.enabled ? [] : unprotected(project, a), outputs: Object.fromEntries(outs), faults: a.enabled ? a.faults : {}, log: q.recent.all(project.id),
     };
   };
 
@@ -664,6 +687,8 @@ export function registerAutomation(route) {
   route('POST', '/api/projects/:id/automation/on', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const project = get(ctx), a = of(project);
     if (a.stop) throw new HttpError(409, 'stopped', 'Release the emergency stop first.');
+    const open = project.sim?.enabled ? [] : unprotected(project, a); // stays when Live is opened up one day
+    if (open.length) throw new HttpError(409, 'limits_not_enforced', `These controllers do not confirm that they enforce the hub's limits by themselves: ${open.join(', ')}.`);
     if (!project.sim?.enabled) throw new HttpError(409, 'simulation_only', 'Schedules and rules only run in Simulation for now. Live hardware follows once the controller enforces the limits itself.');
     if (!a.doc.programs.some((p) => p.on)) throw new HttpError(409, 'nothing_to_run', 'Switch on at least one schedule or rule first.');
     const p = print(project, a.doc);

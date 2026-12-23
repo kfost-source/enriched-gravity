@@ -171,7 +171,7 @@ For an output without a switched-on program there is no timer: it keeps the valu
 Any signed-in browser can press it, without a code. It works with or without automation. It
 
 - sends every output its safe value, again and again until the hardware reports it. In Simulation, real controllers are told to put
-  what they report as running back to the safe value it had in Live hardware;
+  what they report as running back to the safe value it had in Live hardware, or to 0 if the project was never Live;
 - ends all manual overrides and refuses every command that would make something run;
 - switches automation off.
 
@@ -217,7 +217,7 @@ stays in the document, switched off, until the owner deletes or repairs it.
 When a project goes from Live hardware to Simulation, outputs that still run are told to go to their safe value, until their controller
 reports or confirms it, also after a restart of the hub. This is the safe value that held at the switch: nothing that is designed or set in
 Simulation reaches the hardware. For the same reason controllers keep the set of limits from Live hardware meanwhile, and one that was never
-Live gets a set without channels and limits, so that only the emergency stop counts. An output "runs" as long as its controller has not said
+Live gets a set in which the safe value of every output is 0, so that only the emergency stop counts. An output "runs" as long as its controller has not said
 otherwise. The hub forgets about it if that controller is deleted from the project, or was told to switch it off ten times and has never confirmed
 anything about it. Back in Live hardware, what still runs is switched off by the design that holds then. This switch is refused during an
 emergency stop.
@@ -246,6 +246,11 @@ until the first of these stops it: a limit, or 5 failed syncs in a row, after wh
 going, such as the circulation pump of a system whose roots dry out quickly, give it the safe value 1. It then keeps running when the
 hub is away, a sensor fails or the emergency stop is pressed, and no limit switches it off, because for such an output "running" means
 *not* being at its safe value. Protect that pump in hardware, for example with a float switch in its power line.
+
+**Controllers that cannot do this:** a controller says which revision of the limits it keeps, each time it reports. One that names none, or an older one,
+does not count as protected. That is so for older versions of `eg_node.py` and for the client for small boards, which only enforces the limits in its own
+devices file. For these the hub applies the limits as long as it is connected, the Automation page names them, and programs may never be
+switched on in Live hardware.
 
 **A possible later step:** programs the owner marks `"offline": true`, such as short watering pulses, could go on without the hub.
 For it: roots can dry out within hours, and a hub can be away for days. Against it: the controller could start something while

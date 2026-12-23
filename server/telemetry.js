@@ -438,6 +438,7 @@ export function registerTelemetry(route) {
     const firstContact = !node.lastSeen || t - node.lastSeen > 20_000;
     node.lastSeen = t;
 
+    node.limits = Number.isSafeInteger(body.limits) && body.limits >= 0 ? body.limits : null; // the revision it keeps, if it can
     let accepted = 0;
     let commandsOut = [];
     const taken = {}; // the readings that were accepted
@@ -483,7 +484,7 @@ export function registerTelemetry(route) {
         }
         if (all) (c.given ||= new Set()).add(node.id);
         else Object.assign(c, { status: 'sent', node: node.id });
-        guard.delivered(project, project.channels.find((x) => x.key === c.channel), c.value, node.id);
+        guard.delivered(project, project.channels.find((x) => x.key === c.channel), c.value, node.id, c.id);
         commandsOut.push({ id: c.id, channel: c.channel, value: c.value, issued: t - (hubClock() - c.created) });
         broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }

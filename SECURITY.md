@@ -294,7 +294,8 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   always works.
 - **Simulation and live data never mix.** While a project simulates, node readings are ignored
   and nothing designed or set in Simulation reaches the hardware. Controllers keep the limits and safe values that held when
-  the project left Live hardware, and get only the emergency stop if it was never Live. The only commands sent put outputs that
+  the project left Live hardware, and if it was never Live they get the emergency stop, with 0 as
+  the safe value of every output. The only commands sent put outputs that
   still run back to those safe values. Going to Live hardware is refused during an emergency stop. Switching cancels waiting commands and clears the current values, and
   history shows only samples from the source in use.
 - The reference client drops stale commands and never acknowledges a failed one. It calls

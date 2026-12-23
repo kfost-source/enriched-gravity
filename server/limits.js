@@ -29,7 +29,7 @@ export function wallClock(timeZone) {
 export const newState = () => ({ sensors: {}, outs: {}, locks: {}, rules: {}, manual: {}, parked: {}, real: {}, held: {} }); // the last three belong to automation.js
 const outOf = (state, key) => (state.outs[key] ||= { sent: null, sentAge: 0, running: false, on: 0, run: 0, off: null, date: '', daily: 0, by: null, ending: false });
 
-const shape = ({ key, kind, type, min, max }) => ({ key, kind, type, min, max });
+export const shape = ({ key, kind, type, min, max }) => ({ key, kind, type, min, max });
 /** What a controller has to know about a project. */
 export const hardwareView = (doc, channels) => ({ timeZone: doc.timeZone, sensors: doc.sensors, limits: doc.limits, channels: Object.fromEntries(channels.filter((c) => c.kind === 'actuator' || doc.sensors[c.key]).map((c) => [c.key, shape(c)])) });
 

@@ -2,7 +2,7 @@
 // What a restored backup may do to automation: nothing by itself. Settings come from the backup.
 // An emergency stop, running times and what real hardware is doing are facts of today, so they stay.
 import path from 'node:path';
-import { hardwareView, newState, safeOf } from './limits.js';
+import { endLater, hardwareView, newState, safeOf } from './limits.js';
 import { migrate } from './migrations.js';
 
 const hasTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'automation'").get();
@@ -69,8 +69,13 @@ function carried(today, doc, was, will) {
   if (sim && !was.sim?.enabled) state.held = { live: hardwareView(doc, was.channels) };
   for (const x of Object.values(state.real)) {
     const c = was.channels.find((y) => y.key === x.key), n = will.channels.find((y) => y.key === x.key);
+    if (!sim && n?.kind === 'actuator') {
+      delete x.rest;
+      endLater(state, x.key); // to the safe value of the restored design, which its controller is about to get
+      continue;
+    }
     // The restored project may not know this output, or look at the simulator. It still has to go back to rest.
-    if (!x.rest && c && (sim || n?.kind !== c.kind || n.type !== c.type || n.min !== c.min || n.max !== c.max)) x.rest = { value: safeOf(doc, c), type: c.type, min: c.min, max: c.max };
+    if (!x.rest && c) x.rest = { value: safeOf(doc, c), type: c.type, min: c.min, max: c.max };
   }
   return state;
 }
