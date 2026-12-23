@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Measures the app with a lot in it: many projects and a year of history, all simulated.
 // Goals (docs/performance.md): a click responds within 100 ms, a screen opens within 1 second,
-// and scrolling and panning stay smooth.
+// and scrolling, panning and live readings stay smooth, also while the hub is busy for somebody else.
 //
 //   npm run measure:scale                      50 projects
 //   npm run measure:scale -- --projects 10     fewer, for a quick look
@@ -121,6 +121,53 @@ try {
     await page.eval(`window.__old = document.querySelector('.chart .line').getAttribute('d')`);
     keep('History: 1 year', await click(page, '#year', `document.querySelector('.chart .line')?.getAttribute('d') && document.querySelector('.chart .line').getAttribute('d') !== window.__old`));
   }
+  // All simulations are running while this is measured. Readings come every few seconds.
+  await page.goto(`${hub.origin}/#/p/${first.id}/dashboard`);
+  await page.until(`document.querySelector('.widget .switch:not([disabled])')`);
+  const live = await page.eval(`(async () => {
+    const frames = [];
+    let changes = 0, last = 0, on = true;
+    new MutationObserver(() => changes++).observe(document.querySelector('main'), { subtree: true, childList: true, characterData: true });
+    const f = (t) => { if (last) frames.push(t - last); last = t; if (on) requestAnimationFrame(f); };
+    requestAnimationFrame(f);
+    await new Promise((r) => setTimeout(r, 15000));
+    on = false;
+    return { changes, frames };
+  })()`);
+  if (!live.changes) throw new Error('No live readings arrived.');
+  note('Live readings: time per frame', live.frames, 34);
+  const flips = [], busy = [];
+  const flip = async (into) => {
+    const before = await page.eval(`document.querySelector('.widget .switch').getAttribute('aria-checked')`);
+    await page.eval(`(() => { document.querySelector('.widget .switch').closest('.widget').querySelector('.state').textContent = ''; __arm(() => /^Applied/.test(document.querySelector('.widget .switch').closest('.widget').querySelector('.state').innerText)); return 1; })()`);
+    await page.click('.widget .switch');
+    await page.until(`document.querySelector('.widget .switch').getAttribute('aria-checked') !== '${before}' && __click.took`, 'the switch to change');
+    into.push(await page.eval('__click.took'));
+    await wait(400);
+  };
+  for (let i = 0; i < RUNS; i++) await flip(flips);
+  // Somebody else looks at 30 days of a sensor at the same time.
+  let asking = true;
+  const waits = []; // the hub allows 600 questions a minute
+  const pings = (async () => { while (asking) { const t = performance.now(); await hub.call('GET', '/api/state'); waits.push(performance.now() - t); await wait(120); } })();
+  const others = (async () => { while (asking) await hub.call('GET', `${H}43200`); })();
+  try { for (let i = 0; i < RUNS; i++) await flip(busy); } finally { asking = false; await others; await pings; }
+  note('Hub: a small question meanwhile', waits, 100);
+  note('Switch: applied by the simulation', flips, 100);
+  note('Switch, while the hub reads long histories', busy, 100);
+  const opened = async (name, clear) => {
+    const took = [];
+    for (let i = 0; i < RUNS; i++) {
+      const fresh = clear ? await fx.page({ cookies: hub.cookies, preload: PROBE }) : page;
+      await fresh.goto('about:blank');
+      await fresh.goto(`${hub.origin}/#/`);
+      took.push(await fresh.eval(`new Promise((done) => { const look = () => (document.querySelectorAll('a.pcard:not(.add)').length === ${COUNT} ? requestAnimationFrame(() => setTimeout(() => done(performance.now()))) : setTimeout(look, 2)); look(); })`));
+      if (clear) await fresh.close();
+    }
+    note(name, took, 1000);
+  };
+  await opened('First visit, overview is there', true);
+  await opened('Opening the app again, overview is there', false);
   for (const [name, s] of Object.entries(seen)) { note(`${name}: responds`, s.response, 100); note(`${name}: ready`, s.took, 1000); }
   await page.eval(`location.hash = '#/'`);
   await page.until(`document.querySelectorAll('a.pcard:not(.add)').length === ${COUNT}`);
