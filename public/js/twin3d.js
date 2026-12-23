@@ -328,10 +328,11 @@ function vessel(g, o, w, hh, d, x) {
 }
 
 export class Twin3D {
-  constructor(host, { onSelect, onMissing } = {}) {
+  constructor(host, { onSelect, onMissing, onLost } = {}) {
     this.host = host;
     this.onSelect = onSelect;
     this.onMissing = onMissing;
+    this.onLost = onLost;
     this.canvas = h('canvas', { tabindex: 0, 'aria-label': 'Interactive 3D model. Drag to orbit, scroll to zoom, arrow keys to rotate.' });
     this.labels = h('div.twin-labels');
     const gl = (this.gl = this.canvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'low-power' }));
@@ -724,6 +725,8 @@ export class Twin3D {
       this.dirty = true;
     });
     on(window, 'eg:theme', () => this.readTheme());
+    // The browser takes the 3D view away when the graphics driver restarts, and at times when the computer slept.
+    on(cv, 'webglcontextlost', () => this.onLost?.());
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(this.host);
     this.io = new IntersectionObserver((seen) => { this.visible = seen.at(-1).isIntersecting; this.wake(); }); // the newest of several counts
