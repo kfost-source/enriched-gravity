@@ -194,6 +194,7 @@ class Reading:
 
     def __init__(self, watch, key, stale_after=0):
         self.watch, self.key, self.stale_after = watch, key, stale_after
+        self.age, self.used = 0, False  # for Claimed.age()
 
     def get(self):
         """(value, age in seconds, or None if nobody knows)."""
@@ -203,7 +204,8 @@ class Reading:
         value, age = points[self.key][2:4]
         if not isinstance(value, (bool, int, float)) or value - value != 0:
             raise ValueError("the device has no reading there")
-        return value, None if age is None else age + waited
+        self.age, self.used = None if age is None else age + waited, True
+        return value, self.age
 
     def recent(self):
         """The value, if it is known to be recent enough."""
@@ -352,7 +354,20 @@ class Claimed:
     """The Wi-Fi devices for one driver: no two may have the same switch."""
 
     def __init__(self, wifi, claim):
-        self.reading, self._wifi, self._claim = wifi.reading, wifi, claim
+        self._wifi, self._claim, self._used = wifi, claim, []
+
+    def reading(self, kind, address, number, key, stale_after=0):
+        self._used.append(self._wifi.reading(kind, address, number, key, stale_after))
+        return self._used[-1]
+
+    def begin(self):
+        for reading in self._used:
+            reading.age, reading.used = 0, False
+
+    def age(self):
+        """Of the oldest value that was used since begin(), in seconds. None: nobody knows, or the driver gave something that it had kept."""
+        ages = [reading.age for reading in self._used if reading.used]
+        return None if None in ages or (self._used and not ages) else max(ages, default=0)
 
     def output(self, kind, address, number, n):
         self._claim("switch %d of the Wi-Fi device %s" % (n, number))

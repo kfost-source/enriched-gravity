@@ -9,6 +9,7 @@ import { col, db, audit, dispensable, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { hubClock, STARTED, uptime } from './clock.js';
+import { timed } from './link-format.js';
 
 const now = S.now;
 /** What a project's readings come from and its commands go to. Commands name it too. */
@@ -17,34 +18,90 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 /* ---------- live state ---------- */
 
-const live = new Map(); // projectId -> { values: {key: {v, t}}, saved: {key: t} }
+// projectId -> { values: { key: { v, t, heard, since, repeated } }, saved: { key: t } }. t is when it was measured, or null if nobody knows;
+// heard is when it last arrived, and since when it arrived for the first time. repeated: it comes from a program that sends it again and again while it holds.
+const live = new Map();
 const liveOf = (pid) => live.get(pid) || live.set(pid, { values: {}, saved: {} }).get(pid);
-export const latest = (pid) => Object.fromEntries(Object.entries(liveOf(pid).values).map(([k, x]) => [k, { v: x.v, t: x.t }]));
+/** For everyone who shows or uses readings. One whose age nobody knows has t: null and must not decide anything. */
+export const latest = (pid) => Object.fromEntries(Object.entries(liveOf(pid).values).map(([k, x]) => [k, { v: x.v, t: x.t, ...(x.t === null && { since: x.since }) }]));
+/** When each reading last arrived, whatever its age: { key: { heard, repeated } }. */
+export const arrivals = (pid) => liveOf(pid).values;
 
+const ROUNDING = 2000; // an age comes in whole seconds, and takes a moment to arrive
 const insertSample = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
+const lastSample = db.prepare('SELECT MAX(ts) AS ts FROM samples WHERE project = ? AND channel = ?');
 
-/** @param t when they were measured, if that was not just now */
-export function ingest(project, values, out = {}, t = now()) {
+/** The value as this channel keeps it, or undefined if it is none. */
+function fitted(c, v) {
+  if (typeof v === 'boolean') v = v ? 1 : 0;
+  if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > 1e9) return undefined;
+  if (c.type === 'boolean') v = v ? 1 : 0;
+  return c.labels ? Math.round(v) : Math.round(v * 1e4) / 1e4; // names belong to whole numbers
+}
+
+function keep(project, L, c, v, t, repeated) {
+  const prev = L.values[c.key], heard = t ?? now();
+  L.values[c.key] = { v, t, heard, since: heard, repeated };
+  // An old reading from before the switch to this source would count for the other one.
+  if (t === null || (now() - t > ROUNDING && t <= project.sourceLog?.at(-1)?.[0])) return;
+  // History: every change of a switch or setpoint, otherwise one sample per 10 s.
+  const discrete = c.kind === 'actuator' || c.type === 'boolean' || !!c.labels;
+  // (A clock that was set back must not stop the saving until it has caught up again.)
+  if (!prev || (discrete && prev.v !== v) || t < L.saved[c.key] || t - (L.saved[c.key] || 0) >= 10_000) {
+    L.saved[c.key] = t;
+    tryWrite(() => dispensable(() => insertSample.run(project.id, c.key, t, v))); // a full disk must not hold up readings or commands
+  }
+}
+
+/**
+ * @param t when they were measured, if that was not just now
+ * @param repeated they come from a program that sends all of its readings each time
+ */
+export function ingest(project, values, out = {}, t = now(), repeated = false) {
   const L = liveOf(project.id);
   for (const c of project.channels) {
-    let v = values[c.key];
-    if (typeof v === 'boolean') v = v ? 1 : 0;
-    if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > 1e9) continue;
-    if (c.type === 'boolean') v = v ? 1 : 0;
-    v = c.labels ? Math.round(v) : Math.round(v * 1e4) / 1e4; // names belong to whole numbers
-    const prev = L.values[c.key];
-    L.values[c.key] = { v, t };
+    const v = fitted(c, values[c.key]);
+    if (v === undefined) continue;
+    keep(project, L, c, v, t, repeated);
     out[c.key] = v;
-    // History: every change of a switch or setpoint, otherwise one sample per 10 s.
-    const discrete = c.kind === 'actuator' || c.type === 'boolean' || !!c.labels;
-    // (A clock that was set back must not stop the saving until it has caught up again.)
-    if (!prev || (discrete && prev.v !== v) || t < L.saved[c.key] || t - (L.saved[c.key] || 0) >= 10_000) {
-      L.saved[c.key] = t;
-      tryWrite(() => dispensable(() => insertSample.run(project.id, c.key, t, v))); // a full disk must not hold up readings or commands
-    }
   }
   if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, clock: hubClock(), sim: !!project.sim?.enabled, v: out });
   return Object.keys(out).length;
+}
+
+/** Is this another reading than `prev`, or the same one again? Both are { v, t }. */
+export function isNews(prev, { v, t }) {
+  if (!prev || prev.t > now()) return true; // the first, or the one before is from before the clock was set back
+  if (t === null) return prev.v !== v; // the same value again: then what is known about its age still holds
+  if (prev.t === null) return true;
+  return prev.v === v ? t > prev.t + ROUNDING : t >= prev.t - ROUNDING;
+}
+
+/**
+ * Readings that are not from now: { key: { v, t } }, with t null if nobody knows how old one is. Their program repeats them for as
+ * long as they hold, so most of them are no news. Returns how many the project has a sensor or output for.
+ */
+export function ingestOld(project, old) {
+  const L = liveOf(project.id), heard = now();
+  let count = 0;
+  for (const c of project.channels) {
+    const v = fitted(c, old[c.key]?.v);
+    if (v === undefined) continue;
+    count++;
+    const prev = L.values[c.key];
+    let { t } = old[c.key];
+    if (isNews(prev, { v, t })) {
+      // Two readings within the same two seconds: the one that arrives later is the later one.
+      if (t !== null && prev?.t < heard) t = Math.max(t, prev.t + 1);
+      // After a start of the hub, it may be in the history already.
+      const { ts } = !prev && t !== null ? lastSample.get(project.id, c.key) : {};
+      if (ts && t <= ts + ROUNDING) L.values[c.key] = { v, t, heard, since: heard, repeated: true };
+      else keep(project, L, c, v, t, true);
+      broadcast(project.id, 'telemetry', { t, clock: hubClock(), sim: !!project.sim?.enabled, v: { [c.key]: v }, old: true });
+    }
+    Object.assign(L.values[c.key], { heard, repeated: true });
+  }
+  return count;
 }
 
 /**
@@ -188,7 +245,7 @@ function tryWrite(fn) {
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 /** automation.js checks every command here, and once more just before it is delivered. */
-let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, offConfirmed: () => {}, owed: () => false, unreadable: () => false, safeOf: (_project, c) => restValue(c), stopped: () => false };
+let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, offConfirmed: () => {}, owed: () => false, unreadable: () => false, safeOf: (_project, c) => restValue(c), stopped: () => false, forPeople: () => false, overDay: () => null, simulated: () => {} };
 export const setOutputGuard = (g) => (guard = g);
 /** The settings cannot be read, so only the controllers know what is safe for real hardware. */
 export const safeUnknown = (project) => !project.sim?.enabled && guard.unreadable(project);
@@ -231,7 +288,7 @@ export function noPressBefore(project) {
 }
 const waiting = (x) => x.status === 'pending' || x.status === 'sent';
 
-export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source } = {}) {
+export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source, overDay } = {}) {
   const c = project.channels.find((x) => x.key === channelKey);
   if (!c) throw new HttpError(404, 'unknown_channel', `No channel called "${channelKey}".`);
   if (c.kind !== 'actuator') throw new HttpError(400, 'not_an_actuator', `"${channelKey}" is a sensor and cannot be commanded.`);
@@ -249,10 +306,15 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (blocked) throw new HttpError(409, 'output_blocked', `${c.label} may not run now: ${blocked}.`);
   const offs = timesOf(lastOffs, project.id), presses = timesOf(lastPresses, project.id);
   const created = isOff ? hubClock() : pressTime(pressed, offs[c.key], presses[c.key]);
+  // Not a refusal: the page asks, and sends it again if the owner still wants it, with the time of the press that it asked about.
+  const over = actor === 'owner' && !isOff && guard.overDay(project, c);
+  if (over && !Number.isFinite(overDay)) throw new HttpError(409, 'over_day_amount', over);
+  if (over && overDay <= Math.max(offs[c.key] ?? 0, STARTED)) throw new HttpError(409, 'overtaken', 'An "off" reached the hub while the page asked, so it stays off. Press again to change it.');
   const byAgent = actor.startsWith('ai:');
   sweepCommands();
   const ofOwner = project.sim?.enabled ? null : commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.forOwner);
   if (byAgent && !isOff) {
+    if (guard.forPeople(project, c.key)) throw new HttpError(403, 'dosing_pump', `${c.label} is a dosing pump. Only the dosing plan and the owner can run it.`);
     if (ofOwner || guard.owed(project, c.key)) {
       throw new HttpError(409, 'owner_command_waiting', 'The owner has just set this output, and the controller has not confirmed it yet. Look at the new value before you change it.');
     }
@@ -298,6 +360,7 @@ function stillAllowed(project, cmd) {
   if (c.type === 'boolean' && cmd.value !== 0 && cmd.value !== 1) return false;
   if (cmd.tokenId && !col.tokens.get(cmd.tokenId)) return false;
   if (guard.refuse(project, c, cmd.value)) return false;
+  if (cmd.by.startsWith('ai:') && guard.forPeople(project, cmd.channel)) return false;
   return project.aiControl || !cmd.by.startsWith('ai:');
 }
 
@@ -364,7 +427,7 @@ function simOf(project) {
   for (const c of project.channels) {
     if (st.vals[c.key] !== undefined || c.sim?.model === 'machine') continue; // only the machine knows its values
     const s = c.sim || {};
-    if (c.kind === 'actuator' && guard.stopped(project)) st.vals[c.key] = guard.safeOf(project, c);
+    if (c.kind === 'actuator' && (guard.stopped(project) || guard.forPeople(project, c.key))) st.vals[c.key] = guard.safeOf(project, c);
     else st.vals[c.key] = c.initial ?? s.initial ?? s.value ?? s.base ?? s.offset ?? (c.type === 'boolean' ? 0 : (c.min + c.max) / 2);
   }
   return st;
@@ -380,6 +443,7 @@ function simStep(project, dt) {
   const st = simOf(project);
   for (const k of Object.keys(st.vals)) if (!project.channels.some((c) => c.key === k)) delete st.vals[k];
   simulate(project.channels, st.vals, { t: (now() - st.t0) / 1000, dt, machines: (st.machines ||= {}) });
+  guard.simulated(project, st.vals, dt);
   ingest(project, st.vals);
 }
 
@@ -431,11 +495,22 @@ function trySimStep(project, dt) {
   }
 }
 
-/** @param machines keep the simulated machines as they are: another list of channels only shows them differently */
-export function resetSim(pid, { machines = false } = {}) {
-  const kept = machines && sim.get(pid)?.machines;
+function resetSim(pid) {
   sim.delete(pid);
-  if (kept) sim.set(pid, { vals: {}, t0: now(), machines: kept });
+}
+/**
+ * Another list of channels: sensors begin again. Machines and outputs stay as they are, because a new design is no
+ * command. Otherwise an agent could switch an output with `initial`, past every limit.
+ */
+export function redesignSim(project, before) {
+  const was = sim.get(project.id);
+  if (!was) return;
+  const st = { vals: {}, t0: now(), machines: was.machines };
+  for (const c of project.channels) {
+    const old = c.kind === 'actuator' && before.find((x) => x.key === c.key && x.kind === c.kind && x.type === c.type && x.min === c.min && x.max === c.max);
+    if (old && was.vals[c.key] !== undefined) st.vals[c.key] = was.vals[c.key];
+  }
+  sim.set(project.id, st);
 }
 
 /* ---------- hardware nodes ---------- */
@@ -494,7 +569,7 @@ export function linkView(l) {
   const quiet = Math.min(...(used.length ? used : l.fields).map(quietAfter), 26 * 3_600_000);
   const age = l.lastSeen ? now() - l.lastSeen : Infinity, node = l.node && col.nodes.get(l.node);
   // What a controller has found is there as long as the controller is.
-  return { id: l.id, node: l.node ?? null, name: node?.name ?? l.name, created: l.created, lastSeen: (node ? node.lastSeen : l.lastSeen) || null, online: node ? online(node) : age >= 0 && age < quiet, quiet, channels: used.map((f) => f.channel) };
+  return { id: l.id, node: l.node ?? null, address: !!l.hash, name: node?.name ?? l.name, created: l.created, lastSeen: (node ? node.lastSeen : l.lastSeen) || null, online: node ? online(node) : age >= 0 && age < quiet, quiet, channels: used.map((f) => f.channel) };
 }
 export const linksOf = (pid) => col.links.all().filter((l) => l.projectId === pid).map(linkView);
 /** Sensors that a link brings may be quiet for longer than those of a controller: { channel: ms }. */
@@ -555,7 +630,7 @@ export function registerTelemetry(route) {
       const c = p.channels.find((x) => x.key === ctx.body.channel && x.kind === 'actuator');
       if (!c || !guard.isSafe(p, c, Number(ctx.body.value))) throw new HttpError(429, 'rate_limited', 'Too many requests.');
     }
-    return queueCommand(p, S.plain(ctx.body.channel), ctx.body.value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source });
+    return queueCommand(p, S.plain(ctx.body.channel), ctx.body.value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source, overDay: ctx.body.overDay });
   });
 
   const addNode = (p, name, ip) => {
@@ -639,21 +714,26 @@ export function registerTelemetry(route) {
     let accepted = 0;
     let commandsOut = [];
     const taken = {}; // the readings that were accepted
-    const said = body.values && typeof body.values === 'object' && !Array.isArray(body.values) ? body.values : {};
+    const said = Object.create(null), old = Object.create(null); // those from now, and those from before: { v, t }
+    if (body.values && typeof body.values === 'object' && !Array.isArray(body.values)) for (const [k, v] of Object.entries(body.values)) {
+      const x = timed(v, t);
+      if (x?.t === t) said[k] = x.value;
+      else if (x) old[k] = { v: x.value, t: x.t };
+    }
     const acks = Array.isArray(body.acks) ? body.acks.slice(0, 50) : [];
     if (project.sim?.enabled) {
       // Simulation and live hardware never mix: readings are ignored and nothing is switched on.
-      commandsOut = guard.rest(project, said, acks, node.id);
+      commandsOut = guard.rest(project, said, acks, node.id, old);
     } else {
       if (body.values && typeof body.values === 'object' && !Array.isArray(body.values)) {
-        accepted = ingest(project, body.values, taken);
+        accepted = ingest(project, said, taken, t, true) + ingestOld(project, old);
         const keys = Object.keys(body.values).filter((k) => project.channels.some((c) => c.key === k)).sort();
         // A reading that is missing for once does not mean that the channel moved to another controller.
         for (const n of col.nodes.all()) if (n.projectId === project.id && n.id !== node.id) n.channels = (n.channels || []).filter((k) => !keys.includes(k));
         node.channels = [...new Set([...(node.channels || []), ...keys])].filter((k) => project.channels.some((c) => c.key === k)).sort();
       }
-      guard.reported(project, taken, node.id);
-      commandsOut = guard.rest(project, said, acks, node.id);
+      guard.reported(project, taken, node.id, old);
+      commandsOut = guard.rest(project, said, acks, node.id, old);
       const q = commands.get(project.id) || [];
       const siblings = col.nodes.all().filter((n) => n.projectId === project.id);
       // Who gets a command: the controller that reports the output, or the only one. An "off" also goes to every

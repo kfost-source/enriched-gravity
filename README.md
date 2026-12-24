@@ -89,7 +89,7 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude or ChatGPT in a few steps, with per-connection permissions and one-click revoke. |
-| **Security** | Posture summary, trusted-device list, active sign-ins, credentials and the audit trail. |
+| **Security** | How the hub is protected, trusted-device list, active sign-ins, credentials and the audit trail. |
 | **Settings** | Dark or light, your own colors for buttons, background, cards and text (dashboards and the twin keep theirs), and the menu: open on the left, icons only, or tabs along the top like in a web browser. The name in the menu can be hidden. |
 
 It works on a phone as well as a desktop. Point at anything in the menus, or hold it with a finger, to read what it is for.
@@ -208,7 +208,7 @@ The **Hardware** tab of a project offers three ways. The hub lists the readings 
 Controllers never accept inbound connections. A node makes one signed HTTPS request every few
 seconds, carrying readings up and bringing commands back.
 
-1. **Hardware** tab → **Add node**. The key is shown once: save it as `node.env` on the controller.
+1. **Hardware** tab → **Add controller**. The key is shown once: save it as `node.env` on the controller.
 2. Test the link with simulated readings for your project's channels:
 
    ```bash
@@ -401,6 +401,8 @@ Good to know:
 - Other things you removed after the backup was made come back, such as a controller, a device you removed
   from the list or a used recovery code. A device you revoked stays revoked, unless the
   database that is replaced is too damaged to read: then revoke it again. Look through the Security page after a restore.
+- An address for readings that you removed or renewed since the backup stays ended. Its equipment is listed on the Hardware tab again, without
+  an address: make a new one there, or remove it.
 - Automation is off after a restore. Check your limits, run a preview and switch it on yourself. An emergency stop stays on until you release it.
 - With `EG_MASTER_KEY` set, only backups with the same key can be restored, and the key is not written to
   disk. The key is inside every backup all the same.
@@ -572,7 +574,6 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
 - Passkeys (WebAuthn) as a second factor
 - Trying the device drivers and the MicroPython client on real hardware
 - Schedules and rules for live hardware
-- pH and nutrient dosing with its own protection
 
 ## License
 

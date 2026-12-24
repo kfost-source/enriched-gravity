@@ -7,6 +7,7 @@ from eg_wifi_find import MOST_DEVICES, MOST_POINTS, search
 
 KEY = "wifi"
 TITLE = "Shelly, Tasmota, HomeWizard, AirGradient and Awair, without a server"
+MORE = "Read some of them with a second program: it needs a new code from the Hardware tab and a --folder of its own. Or use them through devices.json: see DEVICES.md, \"Wi-Fi devices without a server\""
 
 
 def check_settings(settings):

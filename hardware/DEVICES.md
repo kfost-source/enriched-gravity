@@ -93,6 +93,9 @@ The hub shows the first line with its own address and a one-time code. The progr
 It only connects outward, so your router needs no open port. To answer the questions again, delete `home.json` in that folder.
 To look for Wi-Fi devices again, or to add or remove devices with Modbus only, start it once with `--add wifi` or `--add modbus`.
 
+The list for the hub has room for up to 200 sensors. Those you added come first and are read also if they don't fit, and the kinds of devices share the rest. If something didn't fit, the
+program says what, and how to get it.
+
 **Switches** need your approval on this computer. The hub can't add one. Write `devices.json` into the same folder, approve it, and start
 the program again:
 
@@ -118,6 +121,9 @@ what it found, and writes `devices.json` for what you choose. It is a list to ch
 | Anything else that describes itself for Home Assistant | Nothing more, if it uses simple descriptions |
 | Any other device that uses MQTT | Fill in the drivers `mqtt_sensor`, `mqtt_contact` and `mqtt_switch` by hand. This works for Shelly, for example |
 
+If nothing comes from the MQTT server for 10 seconds, the program connects again. Until then its sensors have no reading, and the outputs of this
+controller go to their safe state, so give it a good connection. Some programs send values that they had remembered once more when they start. Those look new, and MQTT gives no way to tell.
+
 What `find` can't use, it lists with the reason. It knows sensors, on/off sensors and switches, not yet lights, heating or covers.
 All of this was tested with a pretend MQTT server and pretend devices only.
 
@@ -132,6 +138,12 @@ addresses on your own network. On Linux and Mac, the password file must be reada
 
 **When a reading counts.** An MQTT server repeats old messages, so a value alone doesn't show that a device is still there. Each sensor needs
 `online` (a topic and the word that means "here") or `stale_after` (the longest age in seconds). Otherwise it is refused.
+The program tells the hub how old each reading is, and counts from the moment the message came. The server's kept messages have no date, so nobody knows the
+age of a reading that is only there because the server had kept it: after a start of this program, that holds until the device sends again.
+If the MQTT server itself stands still for a moment, a message that waited in it can look new for up to about 10 seconds.
+
+For a condition in the hub, such as "no pump while the tank is low", a reading may be 60 seconds old, and an hour if you allow that. A sensor that reports less
+often, or only when something changes, does not fit such a condition: the output would stay off.
 A switch always needs `online`, and counts as switched only when the device itself reports it. If it is switched on by its own button, by
 another program or by a command that arrives late, it is switched back, because nobody here would count how long it runs. That also puts
 the other outputs of this computer in their safe state for a moment. It can take as long as one round with the hub: a few seconds, or
@@ -278,8 +290,8 @@ microcontroller:
 | `io.pulses(pin, pull)` | A pulse counter: `.count()` is the total since it was opened |
 | `io.i2c(address)` | A device on the I2C bus: `.write(data)`, `.read(length)` |
 | `io.onewire(serial)` | A 1-Wire thermometer: `.celsius()` |
-| `io.mqtt()` | MQTT messages, on a computer only: `.reading(where, online, stale_after)`, `.source(where)`, `.online(rule)`, `.publish(topic, text)`. A topic for commands belongs to one device |
-| `io.wifi()` | Wi-Fi devices that need no server, on a computer only: `.reading(kind, address, device, point, stale_after)`, `.output(kind, address, device, number)`. A switch belongs to one device |
+| `io.mqtt()` | MQTT messages, on a computer only: `.reading(where, online, stale_after)`, `.source(where)`, `.online(rule)`, `.publish(topic, text)`. A topic for commands belongs to one device. Ask for the value in every `read()`: the oldest value used there gives all points of the device their age |
+| `io.wifi()` | Wi-Fi devices that need no server, on a computer only: `.reading(kind, address, device, point, stale_after)`, `.output(kind, address, device, number)`. A switch belongs to one device. Ask for the value in every `read()` here too, because of its age |
 | `io.sleep(seconds)` | Waits. Do not use another clock or timer |
 | `io.clock_ms()` | Milliseconds since some moment; it only goes forward |
 

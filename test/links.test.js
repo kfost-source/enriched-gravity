@@ -3,6 +3,8 @@
 // pairing a controller with a code.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { flatten, offered, readingOf, readings, suggest } from '../server/link-format.js';
 import { validateChannels } from '../server/schema.js';
 import { Browser, DAY, HOUR, Hub, MINUTE, NodeClient, SECOND, begin, hmac, sha256 } from './support/hub.js';
@@ -286,6 +288,28 @@ test('a controller names what it has found, and sends readings only for what the
   assert.equal((await owner.call('DELETE', `/api/links/${l.id}`)).data.error, 'not_a_link');
   await owner.call('DELETE', `/api/nodes/${node.id}`);
   assert.deepEqual(await links(), []);
+});
+
+test('links whose controller or project was removed by a version that knew no links are gone after a start', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const here = (await owner.project()).id, gone = (await owner.project()).id;
+  const nodes = [];
+  for (const name of ['Stays', 'Goes']) {
+    nodes.push(await NodeClient.add(hub, owner, here, name));
+    await nodes.at(-1).sync({ values: {}, found: [{ name: 'kitchen/temperature', type: 'number' }] });
+  }
+  const kept = await make(owner, here), left = await make(owner, gone);
+  const names = async () => (await owner.call('GET', `/api/projects/${here}/links`)).data.links.map((l) => l.name).sort();
+  assert.deepEqual(await names(), ['Goes', 'Stays', 'Weather station']);
+  const inData = (sql, ...values) => { const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db')); try { return db.prepare(sql).all(...values); } finally { db.close(); } };
+  await hub.restart(() => {
+    inData("DELETE FROM docs WHERE col = 'nodes' AND id = ?", nodes[1].id);
+    inData("DELETE FROM docs WHERE col = 'projects' AND id = ?", gone);
+  });
+  assert.deepEqual(await names(), ['Stays', 'Weather station']);
+  assert.equal(inData("SELECT id FROM docs WHERE col = 'links' AND id = ?", left.link.id).length, 0);
+  assert.equal((await send(hub, left.secret, { a: 1 })).status, 404);
+  assert.equal((await send(hub, kept.secret, { a: 1 })).status, 200);
 });
 
 test('pairing: a code works once, for ten minutes, and guessing is held back', async (t) => {
