@@ -109,8 +109,10 @@ function changed(old, input) {
 
 const named = (c) => `${c.kind === 'sensor' ? 'sensor' : 'output'} "${c.label}" (${c.key})`;
 export const keyInUse = (p, key) => p.channels.some((c) => c.key === key);
-/** Whether an earlier sensor or output had this key: its readings, its running time and an "off" that still waits stay its own. */
-export const keyUsedOnce = (p, key) => !!known.get({ p: p.id, k: key }).n || remembersOutput(p, key) || commandWaits(p.id, key);
+/** Equipment whose reading once went to a sensor with this key would go on into the new one. */
+const fedByLink = (p, key) => col.links.all().some((l) => l.projectId === p.id && l.fields.some((f) => f.channel === key));
+/** Whether an earlier sensor or output had this key: its readings, its running time, its "off" and one that still waits stay its own. */
+export const keyUsedOnce = (p, key) => !!known.get({ p: p.id, k: key }).n || remembersOutput(p, key) || commandWaits(p.id, key) || fedByLink(p, key);
 
 /** Adds these to the project, in a transaction together with what `more` writes. */
 export function addChannels(p, added, ip, more) {

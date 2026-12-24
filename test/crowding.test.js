@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { Hub, Browser, NodeClient, DAY, MINUTE, PASSWORD, begin } from './support/hub.js';
+import { openDatabase } from '../tools/lib/database.js';
 
 const from = (i) => ({ 'X-Forwarded-For': `203.0.113.${i % 250}` });
 
@@ -119,7 +119,7 @@ test('an agent that asks for a lot does not hold up the hub', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const { id, channelDefs: [{ key: channel }] } = await owner.project();
   await hub.stop();
-  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
   db.prepare(`INSERT INTO samples (project, channel, ts, value) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60000) SELECT ?, ?, ? + i * 10000, 5 FROM n`).run(id, channel, hub.now() - 8 * DAY);
   db.close();
   await hub.boot();

@@ -429,7 +429,7 @@ function realOf(a, key) {
 export function remembersOutput(project, key) {
   const a = of(project), { outs, parked, real, held, kept } = a.state;
   if (a.doc.programs.some((p) => p.output === key || p.sensor === key) || dosing.remembers(project, key)) return true;
-  return Object.hasOwn(outs, key) || Object.hasOwn(kept, key) || Object.hasOwn(parked, key) || Object.values(real).some((x) => x.key === key) || !!held.live?.channels?.[key] || Object.hasOwn(a.doc.limits, key) || Object.hasOwn(a.doc.sensors, key);
+  return Object.hasOwn(outs, key) || Object.hasOwn(parked, key) || Object.hasOwn(kept, key) || Object.values(real).some((x) => x.key === key) || !!held.live?.channels?.[key] || Object.hasOwn(a.doc.limits, key) || Object.hasOwn(a.doc.sensors, key);
 }
 
 const nodesOf = (project) => col.nodes.all().filter((n) => n.projectId === project.id);

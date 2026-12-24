@@ -4,9 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { Hub, NodeClient, MINUTE, HOUR, SECOND } from './support/hub.js';
+import { openDatabase } from '../tools/lib/database.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const program = (extra) => ({ id: 'p', name: 'Refill the tank', on: true, output: 'refill', value: 1, type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00', ...extra });
@@ -61,7 +61,7 @@ async function setUp(t, { sim = true } = {}) {
   return { hub, owner, id, base, get, put, post, command, project, value, redesign, until, on, controller };
 }
 const inDatabase = (hub, fn) => {
-  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
   try {
     return fn(db);
   } finally {

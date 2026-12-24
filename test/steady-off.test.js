@@ -7,9 +7,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cleanEnv, Hub, NodeClient, MINUTE, ROOT, SECOND } from './support/hub.js';
+import { cleanEnv, Hub, NodeClient, MINUTE, ROOT, SECOND, endWith } from './support/hub.js';
 import { keepStops } from '../server/automation-restore.js';
 import { confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
+import { openDatabase } from '../tools/lib/database.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const told = (commands) => commands.map((c) => [c.channel, c.value]);
@@ -170,7 +171,7 @@ test('the release counts every output as not yet confirmed, also after settings 
     await command(0);
     await post('stop');
     await hub.restart(() => {
-      const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+      const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
       db.prepare(lost ? "UPDATE automation SET doc = '{', state = '{'" : `UPDATE automation SET state = json_remove(state, '$.outs', '$.real')`).run();
       if (!lost) db.prepare(`UPDATE automation SET state = json_set(state, '$.outs', json('{}'), '$.real', json('{}'))`).run();
       db.close();
@@ -280,7 +281,7 @@ test('it is still to be done after a visit to Simulation, but not after older da
   await wait(1200);
   await confirmRestore(hub.dataDir, await prepareRestore({ dataDir: hub.dataDir, file, passphrase }));
   await hub.restart();
-  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { readOnly: true });
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'), { readOnly: true });
   const state = JSON.parse(db.prepare('SELECT state FROM automation').get().state);
   db.close();
   assert.ok(!state.outs.refill?.owed, 'the "off" of back then');
@@ -305,7 +306,7 @@ test('a press from before an emergency stop, or from before its end, does not sw
 test('when its settings cannot be read, the hub leaves it to each controller what is safe', async (t) => {
   const { hub, owner, base, node, sync } = await setUp(t);
   const damage = (doc) => hub.restart(() => {
-    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+    const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
     db.prepare('UPDATE automation SET doc = ?').run(doc);
     db.close();
   });
@@ -337,7 +338,7 @@ test('an "off" pressed while a version was tried is repeated after that version 
     const file = path.join(hub.dataDir, 'enriched-gravity.db'), before = path.join(hub.dataDir, 'before.db'), tried = path.join(hub.dataDir, 'tried.db');
     await wait(1200); // what the hub saves once a second
     const complete = () => {
-      const db = new DatabaseSync(file, { timeout: 5000 });
+      const db = openDatabase(file);
       db.exec('PRAGMA journal_mode = DELETE'); // no changes left in a file beside it
       db.close();
     };
@@ -394,7 +395,7 @@ test('an air pump keeps running when the settings of the hub are damaged (simula
     const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
     assert.equal((await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, limits: { refill: { safe: 1 } } } })).status, 200);
     const run = spawn(python, [path.join(ROOT, 'test/support', program)], { env: cleanEnv({ EG_URL: hub.origin, EG_NODE_ID: node.id, EG_NODE_KEY: node.key, LIMITS_FILE: path.join(hub.dataDir, 'limits'), SAFE_ON: '1', FAIL_SAFE_AFTER: '100' }), windowsHide: true });
-    t.after(() => run.kill());
+    endWith(t, run);
     let said = '';
     for (const s of [run.stdout, run.stderr]) s.on('data', (d) => (said += d));
     for (let i = 0; i < 200 && !/limits are in force/.test(said); i++) await wait(50);
@@ -403,7 +404,7 @@ test('an air pump keeps running when the settings of the hub are damaged (simula
     await wait(1000);
     said = '';
     await hub.restart(() => {
-      const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+      const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
       db.prepare("UPDATE automation SET doc = '{'").run();
       db.close();
     });
