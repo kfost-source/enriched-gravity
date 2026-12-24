@@ -410,6 +410,30 @@ const sentence = (text) => (/[.!?)]$/.test(text) ? text : `${text}.`); // what t
 /** What went wrong, and what was changed all the same. */
 const alsoCancelled = (e, waiting) => (!waiting ? e : new BackupError(`${sentence(e.message.replace(/(nothing) (was changed)/i, '$1 else $2'))} The restore that was waiting before is cancelled.`, { cause: e }));
 
+/**
+ * For the hub at its start: do something while no restore can come in between. A restore that comes
+ * later finds the hub running. One that came before, since the hub read its key, is noticed here.
+ * @param {Buffer|null} key  the key the hub is using, if it came from the data folder
+ */
+export function withoutRestore(dataDir, key, fn) {
+  let begun = false;
+  const run = () => {
+    begun = true;
+    const file = path.join(dataDir, 'master.key');
+    if (interrupted(dataDir) || (key && !(fs.existsSync(file) && Buffer.from(fs.readFileSync(file, 'utf8').trim(), 'hex').equals(key)))) {
+      throw new BackupError('Other data was put in place while the hub was starting, most likely by a restore. The hub has not opened it. Start the hub again.');
+    }
+    return fn();
+  };
+  try {
+    return alone(dataDir, run);
+  } catch (e) {
+    if (begun || !e.cause) throw e; // without a cause: another program has the lock
+    log.warn('restore_lock', `The hub starts all the same, but without the lock against a restore at the same moment: ${e.cause.message}`);
+    return run();
+  }
+}
+
 /** Go back to the data a restore moved aside. The current data is moved aside in its place. */
 export function undoRestore(dataDir, name, masterKey) {
   if (!/^before-restore-\d{8}T\d{6}Z$/.test(name) || !fs.existsSync(path.join(dataDir, name, DB))) throw new BackupError(`There is no data from before a restore in ${path.join(dataDir, name)}.`);
@@ -453,7 +477,7 @@ function alone(dataDir, fn, waitMs = 10_000) {
       fs.accessSync(file, fs.constants.W_OK); // two programs that can only read it would not notice each other
       lock.exec(`PRAGMA busy_timeout = ${waitMs}; PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE`);
     } catch (e) {
-      if (isBusy(e)) throw new BackupError('Another program is finishing a restore. Try again in a moment.');
+      if (isBusy(e)) throw new BackupError('The hub is just starting, or another program is finishing a restore. Try again in a moment.');
       throw new BackupError(`${file} cannot be locked: ${e.message}. Nothing was changed. Stop everything that uses this data, delete that file (it holds nothing), and try again.`, { cause: e });
     }
     if (process.getuid?.() === 0) { // made with "sudo": the hub has to be able to lock it, too

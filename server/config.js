@@ -3,7 +3,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { finishRestore, RestoreDropped } from './backup.js';
+import { finishRestore, RestoreDropped, withoutRestore } from './backup.js';
+import { BackupError } from './backup-file.js';
 import { log } from './log.js';
 
 const env = process.env;
@@ -61,16 +62,25 @@ function loadMasterKey() {
   }
   if (fixed) return fixed;
   const file = path.join(dataDir, 'master.key');
-  if (fs.existsSync(file)) {
+  const read = () => {
     const k = Buffer.from(fs.readFileSync(file, 'utf8').trim(), 'hex');
     if (k.length !== 32) fatal(`${file} is corrupt (expected 32 bytes of hex).`);
     return k;
-  }
+  };
+  if (fs.existsSync(file)) return read();
   // A new key cannot open old data. It would only hide what is wrong until somebody signs in.
   if (fs.existsSync(path.join(dataDir, 'enriched-gravity.db'))) fatal(`The key of this data is missing: there is no ${file}. If the hub got it from EG_MASTER_KEY, set that again. Nothing was changed.`);
-  const k = crypto.randomBytes(32);
-  fs.writeFileSync(file, k.toString('hex') + '\n', { mode: 0o600, flush: true }); // on the disk before anything is sealed with it
-  return k;
+  try {
+    return withoutRestore(dataDir, null, () => {
+      if (fs.existsSync(file)) return read(); // a restore brought one in the meantime
+      const k = crypto.randomBytes(32);
+      fs.writeFileSync(file, k.toString('hex') + '\n', { mode: 0o600, flush: true }); // on the disk before anything is sealed with it
+      return k;
+    });
+  } catch (e) {
+    if (!(e instanceof BackupError)) throw e;
+    fatal(e.message);
+  }
 }
 
 function fatal(msg) {
