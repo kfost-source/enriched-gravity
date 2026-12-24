@@ -119,7 +119,8 @@ on your own network, where others on that network could read it. With `https://`
 
 **What is offered:** sensors with a number (`sensor`) and on/off sensors (`binary_sensor`), at most 200. Batteries, signal strength and the like come last. Texts are left out.
 
-**How old a reading is:** the program asks every 5 seconds, and sends along when Home Assistant last heard from the device. Two things to know:
+**How old a reading is:** the program asks every 5 seconds, and sends along when Home Assistant last heard from the device. So an age is only as
+right as what Home Assistant reports. Two things to know:
 
 - Some integrations tell Home Assistant only about changes. A door that nobody opens for a day then has a reading that is a day old.
 - After a start, Home Assistant repeats old states from its memory, and they look new. So the age counts as unknown for whatever was
