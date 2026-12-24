@@ -259,9 +259,22 @@ class Readings(WithPretend):
             self.assertIsNone(source.value(name)[1])
             self.there.states["sensor.tank"]["last_reported"] = self.there.stamp(0)
             self.assertTrue(until(lambda: source.value(name)[1] is not None))
-        self.tank("5")  # away and back between two looks: the same state, but "changed" again
+
+    def test_a_state_that_changed_unseen_counts_as_old_as_before(self):
+        """Away and back between two looks: the same state, but "changed" again."""
+        self.tank(age=500)
+        source, name = self.ready(), "homeassistant:sensor.tank"
+        self.assertGreaterEqual(source.value(name)[1], 498)
+        self.tank()
+        self.assertTrue(until(lambda: source.before[name][5]))
         time.sleep(0.5)
-        self.assertEqual(source.value(name), (5, None))
+        self.assertGreaterEqual(source.value(name)[1], 498)
+        self.tank()  # another report: the device is there
+        self.assertTrue(until(lambda: source.value(name)[1] < 5))
+        for _ in range(30):  # one that goes to and fro all the time
+            self.tank()
+            time.sleep(0.05)
+            self.assertLess(source.value(name)[1], 5)
 
     def test_after_sleep_everything_is_looked_at_again(self):
         self.tank()
@@ -276,10 +289,11 @@ class Readings(WithPretend):
         self.tank()
         self.patch(ha, "LOOK_LIMIT", 1)
         source, name = self.ready(), "homeassistant:sensor.tank"
-        self.there.trickle = b'HTTP/1.1 200 OK\r\nContent-Length: 9000\r\n\r\n'
-        self.assertTrue(until(lambda: self.fails(source, name) and "too long to answer" in source.problem))
-        self.there.trickle = None
-        self.assertTrue(until(lambda: source.value(name)[0] == 19.5))
+        for more in (b"", b"Connection: close\r\n"):
+            self.there.trickle = b"HTTP/1.1 200 OK\r\nContent-Length: 9000\r\n" + more + b"\r\n"
+            self.assertTrue(until(lambda: self.fails(source, name) and "too long to answer" in source.problem))
+            self.there.trickle = None
+            self.assertTrue(until(lambda: source.value(name)[0] == 19.5))
 
     def test_a_server_that_ends_the_connection_after_each_answer(self):
         self.tank()
@@ -487,6 +501,8 @@ class Switching(WithPretend):
         self.there.obeys = False
         self.assertRaises(OSError, pump.write, "on", True)  # perhaps still on its way
         self.assertRaisesRegex(OSError, "not confirmed", pump.safe)
+        self.there.states["switch.pump"]["last_reported"] = self.there.stamp(0)
+        self.assertRaisesRegex(OSError, "not confirmed", pump.safe)  # it said so before the command
         self.there.obeys = True
         pump.safe()
 
@@ -500,7 +516,7 @@ class Switching(WithPretend):
     def test_answers_that_trickle_in_do_not_keep_it_on(self):
         pump = self.pump()
         pump.write("on", True)
-        for start in (b"HTTP/1.1 200 OK\r\nContent-Length: 9000\r\n\r\n", b"HTTP/1.1 200 OK\r\nX: ", b""):
+        for start in (b"HTTP/1.1 200 OK\r\nContent-Length: 9000\r\n\r\n", b"HTTP/1.0 200 OK\r\n\r\n", b"HTTP/1.1 200 OK\r\nX: ", b""):
             self.there.trickle = start
             begun = time.monotonic()
             self.assertRaises(OSError, pump.safe)
@@ -537,6 +553,14 @@ class Switching(WithPretend):
         socket.socket.shutdown(switches.idle[0].http.sock, socket.SHUT_RDWR)
         self.assertEqual(switches.state("switch.pump", 3)[0], "off")
         self.assertEqual([path for _, path in self.there.asked].count("/api/config"), 2, "it may have started anew")
+        spare = switches.server.connection(5)
+        spare.rest()
+        switches.idle.insert(0, spare)
+        self.there.instead = (502, {})  # a proxy, while Home Assistant starts
+        self.assertRaises(OSError, switches.state, "switch.pump", 3)
+        self.assertEqual(switches.idle, [], "the others are no better")
+        self.there.instead, self.there.running = None, "STARTING"
+        self.assertRaisesRegex(OSError, "starting", switches.state, "switch.pump", 3)
 
     def test_switched_on_by_somebody_else(self):
         pump = self.pump()

@@ -34,6 +34,7 @@ LOOK_SECONDS = 60          # between looks at everything there is
 WANTED_SECONDS = 60        # a sensor that was not asked for in this time was given up
 GONE_SECONDS = 30          # without an answer from Home Assistant, a reading counts for this long
 MOST_KEPT = 10_000         # names of what is gone
+IDLE_SECONDS = 10          # a connection that was not used for longer may be dead
 SINGLE = 20                # with more sensors than this, one request for all is less work
 MEMORY_SECONDS = 600       # after its start, Home Assistant repeats old states from its memory as if they were new
 REFUSED_SECONDS = 300      # it can lock out an address that tries a wrong token too often
@@ -161,8 +162,8 @@ class Connection:
     """One use at a time, with one time limit for all of it, however slowly the answers trickle in."""
 
     def __init__(self, server):
-        self.server, self.end, self.late, self.timer = server, 0, False, None
-        self.http = (http.client.HTTPSConnection if server.secure else http.client.HTTPConnection)(server.host, server.port)
+        self.server, self.end, self.late, self.timer, self.sock, self.used = server, 0, False, None, None, 0
+        self.http = http.client.HTTPSConnection(server.host, server.port, context=server.tls) if server.secure else http.client.HTTPConnection(server.host, server.port)
         self.http.auto_open = 0  # only open() makes a connection, because it looks where that leads
 
     def __enter__(self):
@@ -181,10 +182,11 @@ class Connection:
     def rest(self):
         """Ready for another use?"""
         self.timer.cancel()
+        self.used = time.monotonic()
         return not self.late and self.http.sock is not None
 
     def stop(self):
-        self.late, sock = True, self.http.sock
+        self.late, sock = True, self.sock  # not http.sock: that is None as soon as the last answer has begun
         try:
             if sock:
                 socket.socket.shutdown(sock, socket.SHUT_RDWR)  # whoever waits for it gets an error at once
@@ -208,10 +210,10 @@ class Connection:
                 problem = OSError("%s is not on your own network, so it needs https" % server.host)
                 continue
             try:
-                self.http.sock = sock = socket.create_connection(address, timeout=self.left())
+                self.http.sock = self.sock = sock = socket.create_connection(address, timeout=self.left())
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 if server.secure:
-                    self.http.sock = sock = server.tls.wrap_socket(sock, server_hostname=server.host, do_handshake_on_connect=False)
+                    self.http.sock = self.sock = sock = server.tls.wrap_socket(sock, server_hostname=server.host, do_handshake_on_connect=False)
                     self.left()
                     sock.do_handshake()
                 self.left()  # the limit may have passed before there was anything to stop
@@ -247,7 +249,7 @@ class Connection:
         except (http.client.HTTPException, OSError, ValueError, AttributeError) as e:  # the last two: it was closed meanwhile
             self.http.close()
             self.left()
-            if isinstance(e, (ConnectionError, http.client.NotConnected)):
+            if isinstance(e, (ConnectionError, http.client.NotConnected)) or getattr(e, "winerror", None) == 10058:  # Windows: already shut
                 raise Gone("Home Assistant closed the connection")
             raise e if type(e) in (OSError, Gone, socket.timeout) else OSError("this is not Home Assistant, or it broke off")
         if response.status in (401, 403):
@@ -365,7 +367,7 @@ class Source:
         self.server, self.log, self.problem = Server(settings, folder), log, "Home Assistant has not answered yet"
         self.found, self.given, self.offered = None, None, {}
         self.heard, self.wanted, self.listed, self.known_from = {}, {}, None, None
-        self.before = {}    # name -> (state, when it last changed, when it was reported, when this program first saw that report)
+        self.before = {}    # name -> (state, when it last changed, when it was reported, that by this program's clock, is that known?, may it be from memory?)
         self.returned = {}  # those that were away: None, or when the first report after that was made
         self.closing, self.hurry = threading.Event(), threading.Event()
         threading.Thread(target=self.run, name=KEY, daemon=True).start()
@@ -483,20 +485,21 @@ class Source:
         if value is None:
             return entry(None)
         # When a device or its integration comes back, the first state may be an old one from memory, with a new time.
-        # That also shows when the same state has "changed" again, however short the time away was.
-        before = self.before.get(name)
-        if before and before[0] == word and before[1] != changed:
-            self.returned[name] = None
-        first = before[3] if before and before[2] == said else at
-        self.before[name] = word, changed, said, first
+        before, known = self.before.get(name), None not in (said, their_time, self.known_from) and self.known_from <= said <= their_time + 5
+        since, doubt = at - (max(0, their_time - said) if known else 0), False
+        if before and before[2] == said:
+            since, doubt = min(since, before[3]), before[5]  # its clock can go back
+        elif before and before[0] == word and before[1] != changed and not before[5]:
+            # The same state has "changed" again. Either it was another one for a moment, or the device was away for a moment
+            # and this is from memory. So it counts as old as the report before, until there is another one.
+            since, known, doubt = min(since, before[3]), known and before[4], True
+        self.before[name] = word, changed, said, since, known, doubt
         if name in self.returned:
             if self.returned[name] is None or self.returned[name] == said:
                 self.returned[name] = said
                 return entry(None)
             del self.returned[name]
-        if None in (said, their_time, self.known_from) or said < self.known_from or said > their_time + 5:
-            return entry(None)
-        return entry(max(0, their_time - said, at - first))  # the last one, because its clock can go back
+        return entry(at - since if known else None)
 
 
 def start(settings, folder, log):
@@ -512,10 +515,7 @@ class Switches:
     def use(self, seconds, what):
         """what(connection), through one that is open already if there is one. No lock: each is taken by one thread only."""
         end = time.monotonic() + seconds
-        try:
-            connection = self.idle.pop()
-        except IndexError:
-            connection = None
+        connection = self.spare()
         if connection:
             try:
                 connection.limit(seconds)
@@ -530,17 +530,32 @@ class Switches:
             raise
         return self.used(connection, what)
 
+    def spare(self):
+        while True:
+            try:
+                connection = self.idle.pop()
+            except IndexError:
+                return None
+            if time.monotonic() - connection.used < IDLE_SECONDS:
+                return connection
+            connection.close()
+
     def used(self, connection, what):
         done = False
         try:
             answer = what(connection)
-            done = connection.rest() and len(self.idle) < 4
+            done = connection.rest()
             return answer
         finally:
-            if done:
+            if done and len(self.idle) < 4:
                 self.idle.append(connection)
             else:
                 connection.close()
+            while not done and self.idle:  # what ended this one has ended the others too, or Home Assistant is starting anew
+                try:
+                    self.idle.pop().close()
+                except IndexError:
+                    pass
 
     def state(self, entity, seconds=3):
         """(its state as a word, when it was reported)."""
