@@ -127,6 +127,44 @@ test('one that is slow to start is not lost, and neither is one from just before
   });
 });
 
+test('an output that was just told to run is still known after a power cut, also in Simulation', async (t) => {
+  for (const value of [1, 40]) await t.test(String(value), async (t) => {
+    const { hub, owner, base, add, remove, command, sync } = await setUp(t);
+    await add(motor);
+    await sync({ motor: 0 });
+    await command('motor', value);
+    await sync({ motor: 0 });
+    await hub.cutOff();
+    await owner.refresh();
+    await owner.call('PATCH', base, { sim: true });
+    const [rest] = (await sync({ motor: value })).commands;
+    assert.deepEqual([rest?.channel, rest?.value], ['motor', 0]);
+    assert.equal(await remove('motor'), 'output_not_off');
+  });
+});
+
+test('an output that stopped by itself and then went to another controller can be switched off', async (t) => {
+  const { hub, owner, base, node, add, remove, command, sync } = await setUp(t);
+  const other = await NodeClient.add(hub, owner, base.split('/').pop(), 'Second');
+  await add(motor);
+  await command('motor', 40);
+  const [on] = (await sync({ motor: 0 })).commands;
+  await sync({ motor: 40 }, { acks: [on.id] });
+  await sync({ motor: 0 });
+  await other.sync({ values: { motor: 0 } });
+  await command('motor', 0);
+  assert.equal(await remove('motor'), 'output_not_off');
+  for (let i = 0; i < 65; i++) {
+    await node.sync({ values: {} });
+    const { commands } = (await other.sync({ values: { motor: 0 } })).data;
+    if (commands.length) await other.sync({ values: { motor: 0 }, acks: commands.map((c) => c.id) });
+    await hub.advance(10_000);
+  }
+  await node.sync({ values: {} });
+  await other.sync({ values: { motor: 0 } });
+  assert.equal(await remove('motor'), 200);
+});
+
 test('a device that reads a little above 0 at rest counts as off when it was not told to run', async (t) => {
   const { add, remove, sync } = await setUp(t);
   await add(motor);
