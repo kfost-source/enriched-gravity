@@ -184,7 +184,7 @@ export function registerChannels(route) {
     if (used.length) refuse(409, 'channel_used', `${old.label} is used on the Automation tab, by: ${used.join(', ')}. Change or delete that first.`);
     if (old.kind === 'actuator' && hasLimits(p, old.key)) {
       const rest = restValue(old), to = old.type === 'boolean' ? 'off' : rest, own = safeValues(p)[old.key] !== rest;
-      refuse(409, 'design_conflict', `${old.label} has limits of its own. ${own ? `Set it to ${to} on the dashboard first. Then open` : 'Open'} “Limits” for it on the Automation tab, empty the fields${own ? `, choose ${to} as its safe value` : ''} and save. After that it can be removed.`);
+      refuse(409, 'design_conflict', `${old.label} has limits of its own. Open “Limits” for it on the Automation tab, delete its conditions, empty the other fields${own ? `, choose ${to} as its safe value` : ''} and save. Then switch it off, and remove it.`);
     }
     const from = p.channels.filter((c) => SOURCES.some((f) => c.sim?.[f] === old.key)).map((c) => c.label);
     if (from.length) refuse(409, 'channel_used', `In Simulation, these are worked out from ${old.label}: ${from.join(', ')}. Remove them first, or ask your AI to change them.`);

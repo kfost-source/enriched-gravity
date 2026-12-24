@@ -104,6 +104,29 @@ test('one that runs that slowly is stopped by an emergency stop and by leaving l
   });
 });
 
+test('one that is slow to start is not lost, and neither is one from just before a power cut', async (t) => {
+  for (const cut of [false, true]) await t.test(cut ? 'power cut' : 'slow start', async (t) => {
+    const { hub, owner, base, add, remove, command, sync } = await setUp(t);
+    await add(motor);
+    await sync({ motor: 0 });
+    assert.equal(await command('motor', 1), 200);
+    const [on] = (await sync({ motor: 0 })).commands;
+    if (cut) {
+      await hub.cutOff();
+      await owner.refresh();
+    } else await sync({ motor: 0 }, { acks: [on.id] });
+    await sync({ motor: 0 });
+    await sync({ motor: 1 });
+    await sync({ motor: 1 });
+    assert.equal(await remove('motor'), 'output_not_off');
+    assert.equal((await owner.call('PUT', `${base}/design`, { channels: [{ ...motor, key: 'other' }] })).status, 409);
+    await owner.call('PATCH', base, { sim: true });
+    const [rest] = (await sync({ motor: 1 })).commands;
+    assert.deepEqual([rest?.channel, rest?.value], ['motor', 0]);
+    assert.equal(await remove('motor'), 'output_not_off');
+  });
+});
+
 test('a device that reads a little above 0 at rest counts as off when it was not told to run', async (t) => {
   const { add, remove, sync } = await setUp(t);
   await add(motor);
@@ -125,7 +148,7 @@ test('a controller that is ahead of a restored hub has to take over the new sett
 });
 
 test('an output with limits says how to remove it', async (t) => {
-  const { owner, base, add, sync } = await setUp(t);
+  const { owner, base, add, remove, command, sync } = await setUp(t);
   await add({ key: 'pump', label: 'Air pump', kind: 'actuator', type: 'boolean' });
   await sync({ pump: 1 });
   const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
@@ -136,7 +159,16 @@ test('an output with limits says how to remove it', async (t) => {
   const { revision } = (await owner.call('GET', base)).data.project;
   const { data } = await owner.call('POST', `${base}/channels/pump/remove`, { revision });
   assert.equal(data.error, 'design_conflict');
-  assert.match(data.message, /Air pump has limits of its own\. Set it to off on the dashboard first\..*“Limits”.*choose off as its safe value/);
+  assert.match(data.message, /Air pump has limits of its own\. Open “Limits”.*choose off as its safe value and save\. Then switch it off, and remove it\./);
+  // And that works.
+  const now = (await owner.call('GET', `${base}/automation`)).data;
+  await owner.stepUp();
+  await sync({ pump: 1 });
+  assert.equal((await owner.call('PUT', `${base}/automation`, { base: now.base, doc: { ...now.doc, limits: {} } })).status, 200);
+  await command('pump', 0);
+  const off = (await sync({ pump: 1 })).commands.filter((c) => c.channel === 'pump');
+  await sync({ pump: 0 }, { acks: off.map((c) => c.id) });
+  assert.equal(await remove('pump'), 200);
 });
 
 test('an old report that it is off does not count', async (t) => {

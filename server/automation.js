@@ -424,7 +424,8 @@ let manualMs = MANUAL_MS; // set for the length of one call by the route below
 const nameOf = (key, node) => `${node} ${key}`;
 /**
  * It was given a command to run, and `on` is that command. A report close to "off" does not show that it stopped then, because
- * it may have been told to run that slowly. Only exactly "off" does, or when the controller confirms an "off".
+ * it may have been told to run that slowly. Only a confirmed "off" does, or a report of exactly "off" after it was told so:
+ * before that, it may only be slow to start.
  */
 const wasTold = (x) => !!x && x.on !== undefined;
 const dirty = (a) => (a.savedAt = -Infinity); // save at the next look, not some time later
@@ -596,7 +597,9 @@ const guard = {
         Object.assign(a.state.outs[c.key], { ending: true, once: true, ...(forOwner && { owed: true }) });
         a.asked[c.key] = uptime();
       }
-      if (live && (off || wasEnding || a.savedAt === -Infinity)) {
+      // One that runs almost at "off" is known by its command alone, so that has to outlast a power cut.
+      const slow = !off && same(c, value, safeOf(a.doc, c));
+      if (live && (off || slow || wasEnding || a.savedAt === -Infinity)) {
         try {
           if (!a.broken) save(a); // a restart right after the press must neither forget an "off" nor undo an "on"
         } catch {
@@ -613,16 +616,9 @@ const guard = {
     if (value === safeOf(a.doc, c)) return toldOff(a, c.key, node);
     const x = a.state.real[nameOf(c.key, node)];
     if (x) Object.assign(x, { offs: 0, rest: undefined });
-    const isNews = !wasTold(x);
+    if (!wasTold(x)) dirty(a);
     runs(a, c.key, node, true);
     a.state.real[nameOf(c.key, node)].on = id;
-    // On the disk before the command leaves: after a power cut, a report alone may not show that it runs.
-    if (isNews && !a.broken) try {
-      save(a);
-    } catch (e) {
-      a.unsaved = true;
-      warn('could not save which outputs run', e);
-    }
   },
   /** A controller says it carried out a command. False while another one may still run the output. */
   acked(project, key, value, node) {
@@ -668,9 +664,14 @@ const guard = {
           }
         } else delete a.near[c.key]; // it runs, so what it did before says nothing about the next time
       }
-      const name = nameOf(c.key, node);
-      if (wasTold(a.state.real[name]) && c.type !== 'boolean' ? v === safe : same(c, v, safe) || settledAt(a, c, v)) stopped(a, name);
-      else runs(a, c.key, node);
+      const name = nameOf(c.key, node), known = a.state.real[name], sent = a.state.outs[c.key]?.sent ?? null;
+      // Without an entry, its last command counts: the hub may have been cut off before it wrote the entry down.
+      const told = c.type !== 'boolean' && (wasTold(known) || (!known && sent !== null && sent !== safe && !realOf(a, c.key).length));
+      if (told ? v === safe && (!known || known.offs > 0) : same(c, v, safe) || settledAt(a, c, v)) stopped(a, name);
+      else {
+        runs(a, c.key, node);
+        if (told) a.state.real[name].on ??= 'reported';
+      }
     }
   },
   /** The controllers that last ran this output, if they still belong to the project. */
