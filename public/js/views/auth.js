@@ -92,7 +92,7 @@ function setupPanel(done) {
         const out = await api.post('/api/setup/complete', { setupToken, code: code.value.trim(), deviceName: name.value });
         step3(out.recoveryCodes);
       }) } },
-        h('p.muted', 'Sign-in always needs a 6-digit code from an authenticator app on your phone. If you have none yet: Ente Auth (Android and iPhone) and Aegis (Android) are free and open source, and any other app for TOTP codes works too. Scan the code with the app. If you are doing this on the phone itself, press Open in authenticator app, or copy the key.'),
+        h('p.muted', 'Sign-in always needs a 6-digit code from an authenticator app on your phone. If you have none yet: Ente Auth (Android and iPhone) and Aegis (Android) are free and open source, and any other app for TOTP codes works too. Scan the code with the app. If you are doing this on the phone itself, press “Open in the app”, or copy the key.'),
         h('div.enrol',
           qrFigure(r.otpauth),
           h('div.col',
