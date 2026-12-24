@@ -3,8 +3,8 @@
 // readings when zoomed in, target range and log entries. Part of `npm run check:ui`.
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { Hub } from './hub.js';
+import { openDatabase } from './database.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -22,7 +22,7 @@ async function chartProject(hub) {
   const basil = await start(catalog.find((x) => /basil/i.test(x.name)).id, 'Basil', 26, 1, 6);
   const lettuce = await start(catalog.find((x) => /lettuce/i.test(x.name)).id, 'Lettuce', 20, 1, 3);
   for (const [days, e] of [[24, { kind: 'feeding', batch: basil.id, product: 'Grow A + B', amount: 40, amount_unit: 'ml' }], [15, { kind: 'water_change', batch: null, volume_l: 60, ph: 6 }], [9, { kind: 'reading', batch: basil.id, ph: 6.1, ec: 1.4 }], [2, { kind: 'feeding', batch: lettuce.id, product: 'Grow A + B', amount: 25, amount_unit: 'ml', note: 'Half strength' }], [1.98, { kind: 'note', batch: lettuce.id, note: 'New leaves look good' }]]) await hub.call('POST', `${base}/log`, { ts: at(days), ...e });
-  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
   const add = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
   const hour = db.prepare('INSERT OR REPLACE INTO hourly (project, channel, simulated, hour, n, ms, avg, min, max) VALUES (?, ?, 1, ?, 60, 3600000, ?, ?, ?)');
   const value = (days) => 6 + 0.25 * Math.sin(days * 2.1) + 0.08 * Math.sin(days * 6.283) + 0.02 * Math.sin(days * 141);
@@ -121,7 +121,7 @@ async function checks(hub, fx, check, shots) {
     await page.eval(`(document.querySelectorAll('.modal details.data').forEach((d) => { d.open = false; }), 1)`);
   });
   await check('chart: zoomed into an outage, it says so and does not load for ever', async () => {
-    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 }), now = Date.now(), gap = [p.id, ph.key, now - 4 * HOUR, now - 2 * HOUR];
+    const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db')), now = Date.now(), gap = [p.id, ph.key, now - 4 * HOUR, now - 2 * HOUR];
     const lost = db.prepare('SELECT project, channel, ts, value FROM samples WHERE project = ? AND channel = ? AND ts BETWEEN ? AND ?').all(...gap);
     db.prepare('DELETE FROM samples WHERE project = ? AND channel = ? AND ts BETWEEN ? AND ?').run(...gap);
     await page.click('.modal .seg button:nth-child(2)'); // 6 hours: every reading is there, so nothing finer is asked for
@@ -139,7 +139,7 @@ async function checks(hub, fx, check, shots) {
     await settled();
   });
   await check('chart: with very many log entries the older ones appear when zoomed in, and stay out of the full view', async () => {
-    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+    const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
     const add = db.prepare("INSERT INTO grow_log (project, batch, ts, kind, product, note) VALUES (?, NULL, ?, 'note', '', 'many')"), now = Date.now();
     db.exec('BEGIN');
     for (let i = 0; i < 520; i++) add.run(p.id, now - 3 * DAY - i * 60_000);
