@@ -286,6 +286,27 @@ test('an "off" that waited when the project left Live reaches the output, whatev
   });
 });
 
+test('an open "off" that no controller reports waits for each of them, and keeps its age', async (t) => {
+  const { hub, owner, base, node, add, remove, command, sync } = await setUp(t);
+  const other = await NodeClient.add(hub, owner, base.split('/').pop(), 'Second');
+  const of = async (n, more) => (await n.sync({ values: {}, limits: 0, ...more })).data.commands;
+  await add(motor);
+  await of(node);
+  await of(other);
+  await command('motor', 0);
+  await hub.live(60);
+  await owner.call('PATCH', base, { sim: true });
+  await hub.advance(MINUTE);
+  const [a] = await of(node), left = hub.now() - a.issued;
+  assert.ok(left >= 1.9 * MINUTE && left < 3 * MINUTE, `given ${left} ms ago`);
+  assert.deepEqual(await of(node, { acks: [a.id] }), [], 'it has answered');
+  assert.equal(await remove('motor'), 'output_not_off', 'the other one may have it');
+  const [b] = await of(other);
+  assert.deepEqual([b.channel, b.value], ['motor', 0]);
+  await of(other, { acks: [b.id] });
+  assert.equal(await remove('motor'), 200);
+});
+
 test('without an open "off", an output that somebody started at the device is left alone in Simulation', async (t) => {
   const { owner, base, add, sync } = await setUp(t);
   await add(motor);

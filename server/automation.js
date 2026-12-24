@@ -729,6 +729,7 @@ const guard = {
     }
     dosing.settle(project);
     const { real, parked, outs, follow, kept, held } = a.state;
+    if (sim) for (const o of Object.values(outs)) if (o.owed) o.given = now() - (o.sent === null ? 0 : o.sentAge); // when the "off" that is still open was given
     for (const o of Object.values(outs)) Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
     a.state = { ...newState(), real, follow, kept, outs: parked, parked: outs };
     if (sim) {
@@ -798,16 +799,24 @@ const guard = {
     if (project.sim?.enabled && a.state.held.live) for (const [key, o] of Object.entries(a.state.parked)) {
       const c = o.owed && a.state.held.live.channels[key], v = values[key];
       if (!c) continue;
+      const asked = (a.unheard[key] ||= {}), isMine = isReading(v) || !!col.nodes.get(node)?.channels?.includes(key);
       if (acks.includes(id(key))) {
-        restConfirmed(project, a, key);
-        continue;
+        asked[node] = Infinity;
+        // While nobody reports the output, every controller may be the one that has it. So each has to answer, or to be given up.
+        if (isMine || nodesOf(project).every((n) => !n.lastSeen || asked[n.id] >= MAX_OFFS)) {
+          restConfirmed(project, a, key);
+          continue;
+        }
       }
-      if (commandedElsewhere(project, key, node) || (!isReading(v) && a.gaveUp[key])) continue; // nobody has ever said anything about it
+      if (commandedElsewhere(project, key, node)) continue;
+      if (!isReading(v) && asked[node] === Infinity) continue; // it has answered, so only the others are asked on
+      if (!isReading(v) && a.gaveUp[key]) continue; // nobody has ever said anything about it
       const safe = safeOf(a.state.held.live, c), rests = isReading(v) ? exactly(c, v, safe) : a.rested[key];
       if (isReading(v) && rests && a.rested[key]) restConfirmed(project, a, key);
       else if (!out.some((x) => x.channel === key)) {
-        tell(key, safe);
+        tell(key, safe, o.given);
         toldOff(a, key, node);
+        if (a.gaveUp[key] && Object.values(asked).includes(Infinity)) restConfirmed(project, a, key); // one has confirmed, the others never answer
       }
       a.rested[key] = rests;
     }
