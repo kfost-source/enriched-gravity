@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
-import { Hub, NodeClient, MINUTE, HOUR, SECOND } from './support/hub.js';
+import { Hub, NodeClient, dayZone, MINUTE, HOUR, SECOND } from './support/hub.js';
 
 const ALL_DAY = { type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00' };
 const refill = (extra) => ({ id: 'refill', name: 'Refill the tank', on: true, output: 'refill', value: 1, ...ALL_DAY, ...extra });
@@ -83,7 +83,7 @@ test('a schedule needs a preview, a code and simulation, and hands back after a 
 test('limits hold for the owner and for agents, and outlast a restart', async (t) => {
   const { hub, owner, id, get, put, command, value, until } = await setUp(t);
   const lock = { sensor: 'tank_level', block: 'below', at: 15, clear: 20 };
-  assert.equal((await put({ limits: { refill: { maxOnSec: 600, restSec: 300 }, valve_open: { interlocks: [lock] } } })).status, 200);
+  assert.equal((await put({ timeZone: dayZone(hub), limits: { refill: { maxOnSec: 600, restSec: 300 }, valve_open: { interlocks: [lock] } } })).status, 200);
   await command('refill', 1);
   const counting = async () => (await get()).outputs.refill.todayMs;
   await until(counting, 'counting');
