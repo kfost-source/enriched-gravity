@@ -1146,6 +1146,53 @@ class FromTheHub(unittest.TestCase):
         rig = self.rig([on] * 9, day(9)).run()
         self.assertIn(("pump", 1), rig.applied, "after midnight")
 
+    def test_a_date_that_goes_back_frees_nothing_over_restarts(self):
+        limits = {0: {"limits": signed(hub_set({"pump": {"maxDailySec": 60}})), "day": {"date": "2026-03-10", "left": 4000}}}
+        on = [command("c1")]
+        self.assertIn("used up", self.rig([[], on] + [[]] * 40, limits).run().log)
+        old, right = {"date": "2024-06-01", "left": 4000}, {"date": "2026-03-10", "left": 4000}
+        for name, days in {"the old date": {0: old}, "again": {0: old}, "in a step": {0: {"date": "2025-06-01", "left": 4000}}, "set right": {0: right},
+                           "back and right in one run": {0: old, 3: right}, "no date yet": {}}.items():
+            with self.subTest(name):
+                self.assertEqual(self.rig([on] * 9, {i: {"day": day} for i, day in days.items()}).run().applied, [])
+        rig = self.rig([on] * 9, {0: {"day": old}, 3: {"day": {"date": "2026-03-11", "left": 4000}}}).run()
+        self.assertIn(("pump", 1), rig.applied, "the next day")
+
+    def test_a_date_that_goes_back_before_anything_has_run_today(self):
+        old, right = {"date": "2024-06-01", "left": 40_000}, {"date": "2026-03-10", "left": 40_000}
+        self.rig([[]] * 3, {0: {"limits": signed(hub_set({"pump": {"maxDailySec": 60}})), "day": right}}).run()
+        rig = self.rig([[]] * 40 + [[command("c1")]] + [[]] * 40 + [[command("c2")]] * 30, {0: {"day": old}, 80: {"day": right}}).run()
+        self.assertEqual([a for acks in rig.acks for a in acks], ["c1"], rig.log)
+
+    def test_an_uncertain_day_is_kept_while_there_is_no_daily_limit(self):
+        old, right, limits = {"date": "2024-06-01", "left": 40_000}, {"date": "2026-03-10", "left": 40_000}, {"pump": {"maxDailySec": 60}}
+        self.rig([[]] * 9, {0: {"limits": signed(hub_set(limits)), "day": right}, 3: {"day": old}, 6: {"limits": signed(hub_set({}, revision=6)), "day": old}}).run()
+        self.assertEqual(json.loads(json.loads(self.saved())["kept"])["back"]["pump"][0], "2026-03-10")
+
+    def test_time_used_without_a_date_counts_for_the_first_one(self):
+        hub = eg_node.HubLimits(eg_node.check_set(hub_set({"pump": {"maxDailySec": 20}})))
+        hub.sent("pump", 1)
+        for date, used in (("", 0), ("", 10), ("2026-03-10", 20), ("2026-03-11", 10)):
+            hub.step(10, date, {})
+            self.assertEqual(hub.state["pump"]["daily"], used)
+
+    def test_a_file_from_before_and_one_for_an_older_program(self):
+        limits = {0: {"limits": signed(hub_set({"pump": {"maxDailySec": 60}})), "day": {"date": "2026-03-10", "left": 4000}}}
+        on = [command("c1")]
+        rig = self.rig([[], on] + [[]] * 40, limits).run()
+        saved = json.loads(self.saved())
+        kept = json.loads(saved["kept"])
+        self.assertEqual(sorted(kept), ["back", "safe", "used"])
+        self.assertEqual([len(v) for v in kept["used"].values()], [2], "an older program expects these two")
+        del kept["back"]
+        saved["kept"] = json.dumps(kept)
+        saved["keptSignature"] = eg_node.Node("http://localhost", ENV["EG_NODE_ID"], ENV["EG_NODE_KEY"]).sign_kept(saved["kept"], saved["signature"])
+        with open(self.file, "w", encoding="utf-8") as fh:
+            json.dump(saved, fh)
+        rig = self.rig([on] * 5, {0: {"day": {"date": "2026-03-10", "left": 4000}}}).run()
+        self.assertEqual(rig.applied, [])
+        self.assertNotIn("cannot be used", rig.log)
+
     def test_an_output_or_a_value_the_project_does_not_have_is_refused(self):
         batch = [command("a", 1, "heater"), command("b", 0.5), command("c", 101, "vent")]
         rig = self.rig([[], batch, []], {0: {"limits": signed(hub_set())}}, limits={k: {"maxOnSec": None} for k in ("pump", "vent", "heater")}).run()

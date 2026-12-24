@@ -13,6 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { BackupError, readBackupFile, writeBackupFile } from './backup-file.js';
 import { carryAutomation, pauseAutomation } from './automation-restore.js';
+import { carryDosing, markUsedUp, pauseDosing } from './dosing-restore.js';
 import { log } from './log.js';
 import { MIGRATIONS } from './migrations.js';
 
@@ -161,6 +162,7 @@ function checkPhotoNames(db) {
 function endAccess(db, action, detail) {
   db.exec("PRAGMA synchronous = FULL; BEGIN; DELETE FROM docs WHERE col IN ('sessions', 'tokens')");
   pauseAutomation(db);
+  pauseDosing(db);
   db.prepare("INSERT INTO audit (ts, actor, action, detail, ip) VALUES (?, 'system', ?, ?, '')").run(Date.now(), action, detail);
   db.exec('COMMIT');
 }
@@ -486,8 +488,18 @@ function carryDevices(current, next, inUse) {
 
 /** An emergency stop that is on today stays on, and hardware that runs today is not forgotten. */
 function carryStops(current, next) {
-  if (!fs.existsSync(current)) return;
   let from, to;
+  if (!fs.existsSync(current)) {
+    try {
+      to = new DatabaseSync(next);
+      markUsedUp(to);
+    } catch (e) {
+      log.warn('restore_not_noted', `The dosing log does not say that a backup was restored (${e.message}).`);
+    } finally {
+      to?.close();
+    }
+    return;
+  }
   try {
     from = new DatabaseSync(current, { readOnly: true });
     to = new DatabaseSync(next);
@@ -495,6 +507,16 @@ function carryStops(current, next) {
     carryAutomation(from, to, next);
   } catch (e) {
     log.error('stop_not_kept', `Whether an emergency stop was on could not be taken over (${e.message}). Automation is off. Check your hardware before you use it.`);
+  }
+  try {
+    carryDosing(from, to, next);
+  } catch (e) {
+    log.error('doses_not_kept', `What was dosed today could not be taken over (${e.message}). Dosing is off, and the amounts for 24 hours count as used up.`);
+    try {
+      if (to) markUsedUp(to);
+    } catch {
+      /* the line in the log is all that is missing */
+    }
   } finally {
     from?.close();
     to?.close();

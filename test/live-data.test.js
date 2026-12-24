@@ -631,13 +631,15 @@ test('setting the clock of the hub changes nothing about which press came first'
 
 test('to the controller a waiting command never looks newer than it is, even if the hub slept or its clock was set', (t) => {
   for (const jump of [-3_600_000, 0, 3_600_000]) { // forward is also what a sleep looks like
-    const p = later(t);
+    const p = later(t), from = performance.now();
     p.command(0);
     p.skip(10_000);
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() + jump });
     const { serverTime, commands: [off] } = p.sync({}, true, { limits: 0 }); // one that keeps limits is told the real age
     t.mock.timers.reset();
-    assert.ok(Math.abs(serverTime - off.issued - Math.max(10_000, jump)) < 500, `${serverTime - off.issued} ms`);
+    // It is as old as was skipped, and as this computer took meanwhile, which can stand still for a moment.
+    const age = serverTime - off.issued, least = Math.max(10_000, jump), took = performance.now() - from - 10_000;
+    assert.ok(age > least - 500 && age < least + took + 500, `${age} ms, of which this took ${Math.round(took)}`);
     t.mock.restoreAll();
   }
 });

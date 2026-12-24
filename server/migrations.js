@@ -123,6 +123,27 @@ export const MIGRATIONS = [
       END;
     `),
   },
+  {
+    version: 7,
+    name: 'pH and nutrient dosing',
+    up: (db) => db.exec(`
+      -- previewed holds a fingerprint of the plan and limits it was made for.
+      CREATE TABLE dosing (
+        project TEXT PRIMARY KEY, plan TEXT NOT NULL, state TEXT NOT NULL, enabled INTEGER, off_reason TEXT, previewed TEXT
+      ) WITHOUT ROWID;
+      CREATE TABLE dosing_log (id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, ts INTEGER NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL);
+      CREATE INDEX dosing_log_idx ON dosing_log (project, id);
+      CREATE TABLE calibrations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, probe TEXT NOT NULL, ts INTEGER NOT NULL, note TEXT NOT NULL, before REAL, after REAL
+      );
+      CREATE INDEX calibrations_idx ON calibrations (project, probe, id);
+      CREATE TRIGGER project_deleted_dosing AFTER DELETE ON docs WHEN OLD.col = 'projects' BEGIN
+        DELETE FROM dosing WHERE project = OLD.id;
+        DELETE FROM dosing_log WHERE project = OLD.id;
+        DELETE FROM calibrations WHERE project = OLD.id;
+      END;
+    `),
+  },
 ];
 
 const KEEP_BACKUPS = 3;

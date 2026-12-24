@@ -108,7 +108,13 @@ export async function automationTab(body, getProject, values, onStopChange, pres
       : o.automatic ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: set by hand`, on: { click: () => manualDialog({ output: c, current: v, save: async (value, minutes) => {
         const pressed = press();
         if (pressed.pressed === undefined && value !== o.safe) throw new Error('Not sent: still connecting to the hub. Try again in a moment.');
-        take(await api.post(`${base}/automation/manual`, { channel: c.key, value, minutes, ...pressed }));
+        const send = (more) => api.post(`${base}/automation/manual`, { channel: c.key, value, minutes, ...pressed, ...more });
+        try {
+          take(await send());
+        } catch (e) {
+          if (e.code !== 'over_day_amount') throw e;
+          take(await (await import('../dosing/ask.js')).askAndSend(e, () => send({ ...press(), source: pressed.source, overDay: pressed.pressed })));
+        }
       } }) } }, 'By hand') : null,
     a.broken ? null : h('button.btn.sm', { type: 'button', 'aria-label': `Limits for ${c.label}`, on: { click: () => limitsDialog({ output: c, limits: L, channels: channels(), save: (next) => { const limits = { ...a.doc.limits, [c.key]: next }; if (!next) delete limits[c.key]; return save({ limits }, 'Limits saved. They hold from now on.'); } }) } }, 'Limits')));
   }
@@ -182,6 +188,8 @@ export async function automationTab(body, getProject, values, onStopChange, pres
       const c = channel(x.output);
       return h('li', h('span.num.muted', dateTime(x.ts)), ` ${c?.label ?? x.output}: ${c ? amount(c, x.value) : x.value}`, h('span.muted', ` (${{ program: x.reason, limit: `limit: ${x.reason}`, stop: 'emergency stop', manual: 'by hand', idle: x.reason || 'nothing asks for it' }[x.cause] ?? x.cause})`));
     })) : h('p.muted.mt', 'Every switch made by a schedule, a rule or a limit is listed here.')));
+    const canDose = !getProject().dosing && channels().some((c) => c.kind === 'sensor' && /(^|_)ph($|_)/i.test(c.key)) && channels().some((c) => c.kind === 'actuator' && c.type === 'boolean');
+    if (canDose) logBox.append(h('p.small.muted.mt', 'Small pumps that keep pH and EC in range have a page of their own: ', h('a.in-text', { href: `#/p/${project.id}/dosing` }, 'Dosing'), '.'));
     if (label && !document.querySelector('.modal')) [...host.querySelectorAll('button, a')].find((e) => (e.getAttribute('aria-label') || e.textContent) === label)?.focus({ preventScroll: true });
   }
 
