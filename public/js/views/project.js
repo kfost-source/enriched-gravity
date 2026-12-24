@@ -34,7 +34,7 @@ export const isMachine = (p) => !!p.scene?.objects.some((o) => o.props?.model ==
 export const hasOutputs = (p) => p.channelDefs.some((c) => c.kind === 'actuator');
 
 const FRESH_MS = 15_000, SILENT_MS = 25_000, DOUBT_MS = 2500;
-let connect = null; // the ways to connect equipment, once they are loaded
+let waysIn = null; // the ways to connect equipment, once they are loaded
 let machineScreen = null; // loaded only for a project that has one
 let has3d = 'WebGLRenderingContext' in window; // set to false if the 3D view then fails to start
 let had3d = false; // it did start here before, so a failure is a passing one
@@ -666,10 +666,10 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /* ================= Hardware ================= */
   function hardwareTab() {
-    if (!connect) {
+    if (!waysIn) {
       let gone = false;
       body.append(loadingNote('Loading the ways to connect equipment'));
-      import('./connect.js').then((m) => (connect = m), (e) => { connect = {}; if (!gone) toast(e.message, 'bad'); }).then(() => gone || drawTab()).finally(() => { if (!connect.connectSection) connect = null; });
+      import('./connect.js').then((m) => (waysIn = m), (e) => { waysIn = {}; if (!gone) toast(e.message, 'bad'); }).then(() => gone || drawTab()).finally(() => { if (!waysIn.connectSection) waysIn = null; });
       return { destroy() { gone = true; } };
     }
     const setSource = async (v) => {
@@ -714,7 +714,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       }
     };
     const equipment = h('div');
-    connect.connectSection?.(equipment, { path, project: () => project, reload, addNode, lost: () => linkLost });
+    waysIn.connectSection?.(equipment, { path, project: () => project, reload, addNode, lost: () => linkLost });
     body.append(
       equipment,
       h('div.split.mt',
