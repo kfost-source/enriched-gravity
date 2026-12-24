@@ -293,10 +293,16 @@ try {
       assert.equal(await page.eval(`document.querySelector('main').innerText.includes('changed somewhere else')`), false);
       assert.equal(await page.eval(`document.querySelector('textarea').value`), 'saved words');
     });
-    await check('a refused data source change is not shown as done', async () => {
+    await check('the Hardware tab does not move after it has appeared', async () => {
+      const where = `Math.round(document.querySelector('main .seg')?.getBoundingClientRect().y + scrollY)`;
+      await page.eval(`(() => { const o = new MutationObserver(() => { if (!document.querySelector('main .seg')) return; o.disconnect(); window.__first = ${where}; }); o.observe(document.querySelector('main'), { childList: true, subtree: true }); return 1; })()`);
       await page.click('.tabs .more');
       await page.click('.tabs a[data-tab="hardware"]');
-      await page.until(`document.querySelector('main .seg')`);
+      await page.until(`document.querySelector('main .seg') && document.querySelector('.card.connect')`);
+      await wait(500);
+      assert.equal(await page.eval(where), await page.eval('window.__first'));
+    });
+    await check('a refused data source change is not shown as done', async () => {
       await page.eval(`(() => { window.__fetch = fetch; window.fetch = (u, o) => (o?.method === 'PATCH' ? Promise.reject(new TypeError('blocked')) : __fetch(u, o)); return 1; })()`);
       await page.click('main .seg button[data-v="sim"]');
       await page.until(`document.querySelector('main .seg button[data-v="live"]').getAttribute('aria-pressed') === 'true' && document.querySelector('.toast.bad, .toast')?.innerText.includes('Not changed')`);
