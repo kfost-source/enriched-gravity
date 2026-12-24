@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { flatten, offered, readingOf, readings, suggest } from '../server/link-format.js';
 import { validateChannels } from '../server/schema.js';
-import { Browser, DAY, HOUR, Hub, MINUTE, NodeClient, SECOND } from './support/hub.js';
+import { Browser, DAY, HOUR, Hub, MINUTE, NodeClient, SECOND, begin, hmac, sha256 } from './support/hub.js';
 
 const read = (body, query = '') => Object.fromEntries([...flatten(Buffer.from(typeof body === 'string' ? body : JSON.stringify(body)), new URLSearchParams(query))].map(([k, r]) => [k, r.unit ? [r.value, r.unit] : r.value]));
 
@@ -131,6 +131,60 @@ test('the secret address: needs a code to make, can be renewed and removed, and 
   const again = await make(owner, id);
   assert.equal((await owner.call('DELETE', `/api/projects/${id}`)).status, 200);
   assert.equal((await send(hub, again.secret, { a: 1 })).status, 404, 'it goes with its project');
+});
+
+test('a message that was still arriving counts for nothing once its address, project, controller or code is gone', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const project = async () => (await owner.call('POST', '/api/projects', { name: 'Roof', tier: 1 })).data.project.id;
+  const id = await project(), list = async () => (await owner.call('GET', `/api/projects/${id}/links`)).data.links;
+  const slow = async (url, body, headers) => { const m = begin(hub, url, headers, JSON.stringify(body)); await new Promise((r) => setTimeout(r, 200)); return m; };
+  const gone = async (secret) => { for (const body of [{ temperature: 3 }, { other: 4 }]) assert.equal((await send(hub, secret, body)).status, 404); };
+
+  // Removed: with a name the link did not know, and with a known one when it is time to save it again.
+  for (const body of [{ other: 1 }, { temperature: 2 }]) {
+    const { link, secret } = await make(owner, id);
+    await send(hub, secret, { temperature: 1 });
+    await hub.advance(2 * MINUTE);
+    const open = await slow(`/api/in/${secret}`, body);
+    await owner.stepUp();
+    assert.equal((await owner.call('DELETE', `/api/links/${link.id}`, {})).status, 200);
+    assert.equal(await open.end(), 404);
+    assert.deepEqual(await list(), []);
+    await gone(secret);
+  }
+
+  // Renewed: the old address brings nothing in, and the new one works.
+  const { link, secret } = await make(owner, id), old = await slow(`/api/in/${secret}`, { other: 1 });
+  const next = (await owner.call('POST', `/api/links/${link.id}/secret`, {})).data.secret;
+  assert.equal(await old.end(), 404);
+  assert.deepEqual((await list())[0].fields, []);
+  assert.equal((await send(hub, next, { temperature: 1 })).status, 200);
+
+  // The project is deleted.
+  const second = await project(), theirs = await make(owner, second), late = await slow(`/api/in/${theirs.secret}`, { other: 1 });
+  assert.equal((await owner.call('DELETE', `/api/projects/${second}`, {})).status, 200);
+  assert.equal(await late.end(), 404);
+  await gone(theirs.secret);
+
+  // A controller is removed.
+  const node = await NodeClient.add(hub, owner, id), said = { found: [{ name: 'door', type: 'boolean' }] }, ts = hub.now(), nonce = 'abcdefgh12345678';
+  const sync = await slow('/api/node/v1/sync', said, { 'X-EG-Node': node.id, 'X-EG-Timestamp': String(ts), 'X-EG-Nonce': nonce, 'X-EG-Signature': hmac(node.key, `v1:${node.id}:${ts}:${nonce}:${sha256(JSON.stringify(said))}`) });
+  assert.equal((await owner.call('DELETE', `/api/nodes/${node.id}`, {})).status, 200);
+  assert.equal(await sync.end(), 401);
+
+  // A pairing code is replaced by a newer one.
+  const { code } = (await owner.call('POST', `/api/projects/${id}/pairing`, {})).data, pair = await slow('/api/node/v1/pair', { code, name: 'Late' });
+  await owner.call('POST', `/api/projects/${id}/pairing`, {});
+  assert.equal(await pair.end(), 403);
+
+  const same = async () => {
+    assert.deepEqual((await list()).map((l) => [l.id, l.fields.map((f) => f.name)]), [[link.id, ['temperature']]]);
+    assert.deepEqual((await owner.call('GET', `/api/projects/${id}`)).data.project.nodeList, []);
+  };
+  await same();
+  await hub.restart();
+  await same();
+  await gone(secret);
 });
 
 test('a device gone wild is held back, and the owner can still sign in from the same address', async (t) => {

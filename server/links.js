@@ -207,16 +207,19 @@ export function registerLinks(route) {
     return { link: view(link), revision: p.revision };
   });
 
-  // Equipment -> hub. The secret in the address is all there is, so it is looked up before the body is taken in.
-  const known = (ctx) => {
+  // Equipment -> hub. The secret in the address is all there is, so it is looked up before the body is taken in, and again
+  // afterwards: a body can take a while to arrive, and by then the owner may have removed the link or renewed its address.
+  const linkAt = (ctx) => {
     const hash = S.sha256(ctx.params.secret);
     const link = col.links.find((l) => l.hash && S.safeEqual(l.hash, hash));
     if (!link || !col.projects.get(link.projectId)) throw new HttpError(404, 'unknown_link', 'This address is not in use. Make a new one in the hub.');
-    if (!S.rateLimit(`link:${link.id}`, 300, MINUTE)) throw new HttpError(429, 'rate_limited', 'At most 300 messages a minute.');
-    ctx.link = link;
+    return link;
+  };
+  const known = (ctx) => {
+    if (!S.rateLimit(`link:${linkAt(ctx).id}`, 300, MINUTE)) throw new HttpError(429, 'rate_limited', 'At most 300 messages a minute.');
   };
   const take = (ctx) => {
-    const { link } = ctx, project = projectOf(link.projectId);
+    const link = linkAt(ctx), project = projectOf(link.projectId);
     const found = flatten(ctx.raw, ctx.query);
     const accepted = found.size ? receive(link, project, found) : 0;
     return { ok: true, readings: found.size, accepted, mode: project.sim?.enabled ? 'simulation' : 'live' };
