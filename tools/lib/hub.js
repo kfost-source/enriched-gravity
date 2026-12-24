@@ -31,11 +31,11 @@ export async function freePort() {
   throw new Error('No free port found.');
 }
 
-export function totp(secret) {
+export function totp(secret, at = Date.now()) {
   let bits = '';
   for (const ch of secret) bits += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(ch).toString(2).padStart(5, '0');
   const msg = Buffer.alloc(8);
-  msg.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  msg.writeBigUInt64BE(BigInt(Math.floor(at / 30000)));
   const d = crypto.createHmac('sha1', Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)))).update(msg).digest();
   return String((d.readUInt32BE(d[19] & 15) & 0x7fffffff) % 1e6).padStart(6, '0');
 }
@@ -134,7 +134,7 @@ export class Hub {
     this.password = crypto.randomBytes(18).toString('base64url');
     const r = await this.call('POST', '/api/setup/begin', { setupToken, username: OWNER, password: this.password });
     this.secret = r.totpSecret;
-    await this.call('POST', '/api/setup/complete', { setupToken, code: totp(this.secret), deviceName: 'This computer' });
+    this.recovery = (await this.call('POST', '/api/setup/complete', { setupToken, code: totp(this.secret), deviceName: 'This computer' })).recoveryCodes;
     this.confirmed = Date.now();
     this.csrf = (await this.call('GET', '/api/state')).csrf;
   }
