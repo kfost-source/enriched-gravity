@@ -23,7 +23,8 @@ import https from 'node:https';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { DAMAGED, isDamage, keepAutomationSafe, keepStops } from '../../server/automation-restore.js';
+import { DAMAGED, isLasting, keepAutomationSafe, keepStops } from '../../server/automation-restore.js';
+import { keepDosed } from '../../server/dosing-restore.js';
 
 const DB = 'enriched-gravity.db';
 const DB_FILES = [DB, `${DB}-wal`, `${DB}-shm`, `${DB}-journal`];
@@ -132,6 +133,7 @@ function endOldAccess(current, copy) {
     try {
       // First, while nothing depends on the rest being readable.
       const news = keepAutomationSafe(() => new DatabaseSync(current, { readOnly: true }), to, copy);
+      keepDosed(() => new DatabaseSync(current, { readOnly: true }), to, { undone: false });
       const devices = from.prepare("SELECT id, data FROM docs WHERE col = 'devices'").all();
       const put = to.prepare("INSERT INTO docs (col, id, data) VALUES ('devices', ?, ?)");
       to.exec("BEGIN; DELETE FROM docs WHERE col IN ('sessions', 'tokens', 'devices')");
@@ -156,9 +158,11 @@ function keepOwnersStops(tried, back) {
   const to = patient(back);
   try {
     to.exec('PRAGMA synchronous = FULL');
-    return keepStops(() => patient(tried, { readOnly: true }), to);
+    const news = keepStops(() => patient(tried, { readOnly: true }), to);
+    keepDosed(() => patient(tried, { readOnly: true }), to, { undone: true });
+    return news;
   } catch (e) {
-    if (!isDamage(e)) throw e;
+    if (!isLasting(e)) throw e;
     return DAMAGED; // trying again would not help
   } finally {
     to.close();

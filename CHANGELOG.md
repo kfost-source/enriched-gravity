@@ -2,33 +2,10 @@
 
 The newest changes are at the top. Before you update, read [Updating](README.md#updating).
 
-## Not released yet
+## 1.0.0-beta.1
 
-### New
-
-- **The hub on a web server.** `sh deploy/setup.sh hub.example.org` starts it in a container with its own HTTPS certificate, so the dashboard
-  opens from anywhere. See [docs/hosting.md](docs/hosting.md).
-- **Connect equipment**, on the Hardware tab: a secret address for anything that can call one, with steps for Home Assistant, Shelly, ESPHome, LoRaWAN,
-  Node-RED, Python and more. The readings that arrive are listed, and you pick which ones go on the dashboard.
-- **A program at home** (`hardware/home.py`) finds Zigbee2MQTT, ESPHome, Tasmota and other devices that use MQTT, and passes on the readings you
-  pick to a hub somewhere else. It is paired with a one-time code instead of a copied key.
-- **Home Assistant:** the program at home also offers the sensors that Home Assistant knows, with an access token that never leaves your home. Its switches,
-  lights and fans can be used after your approval on that computer. See [the steps](hardware/DEVICES.md#home-assistant).
-- **Solar inverters, batteries, power meters and industrial controllers** that speak Modbus over the network: the program at home finds those that describe
-  themselves (SunSpec), has a list of other meters and car chargers, and takes registers that you enter. It only reads. See
-  [hardware/DEVICES.md](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
-- **Download the programs for controllers** from the hub itself.
-- Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
-  one stays away.
-- **Your own colors:** choose the accent, "on and good", background, cards and text under **Settings**, for the dark and the light look separately.
-  All text stays readable, dashboards and the twin keep their own colors, and warnings, alarms and the emergency stop stay yellow and red.
-  The choice is kept on each device.
-
-### Better
-
-- **Settings** end with the version of the app and a link to what changed in it.
-
-## 1.0.0
+Not released yet. This is a test version on the way to 1.0.0, and it still grows: what is added goes into this list.
+A copy that calls itself 1.0.0 is an earlier state of it, and updates in the usual way.
 
 The app grew from a simulated twin into a hub that can look after real systems: it has limits, an emergency stop,
 schedules, long-term history and backups. Updating keeps everything from 0.1.0: projects, history, sign-in, trusted
@@ -65,6 +42,29 @@ devices, controllers and AI connections.
 - **Claude and ChatGPT** can each connect with a sign-in that you approve.
 - **Going online:** a guide, and a check of the hub's address that says what is wrong and how to fix it.
 - **Device drivers** for common sensors and relays, and a client for ESP32 and Pico W boards.
+- **Devices on your network:** Zigbee2MQTT, ESPHome, Tasmota and others are found through an MQTT server. Only tested with simulated devices.
+  See [DEVICES.md](hardware/DEVICES.md#devices-on-your-network).
+- **The hub on a web server.** `sh deploy/setup.sh hub.example.org` starts it in a container with its own HTTPS certificate, so the dashboard
+  opens from anywhere. See [docs/hosting.md](docs/hosting.md).
+- **Connect equipment**, on the Hardware tab: a secret address for anything that can call one, with steps for Home Assistant, Shelly, ESPHome, LoRaWAN,
+  Node-RED, Python and more. The readings that arrive are listed, and you pick which ones go on the dashboard.
+- **A program at home** (`hardware/home.py`) finds Zigbee2MQTT, ESPHome, Tasmota and other devices that use MQTT, and passes on the readings you
+  pick to a hub somewhere else. It is paired with a one-time code instead of a copied key.
+- **Home Assistant:** the program at home also offers the sensors that Home Assistant knows, with an access token that never leaves your home. Its switches,
+  lights and fans can be used after your approval on that computer. Only tested with a pretend Home Assistant. See [the steps](hardware/DEVICES.md#home-assistant).
+- **Solar inverters, batteries, power meters and industrial controllers** that speak Modbus over the network: the program at home finds those that describe
+  themselves (SunSpec), has a list of other meters and car chargers, and takes registers that you enter. It only reads. See
+  [hardware/DEVICES.md](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
+- **Download the programs for controllers** from the hub itself.
+- Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
+  one stays away.
+- **The true age of a reading.** The program at home and the controllers say how old a reading is, also after a restart, a lost connection or a sleep of the
+  computer. The dashboard, history, alerts and limits go by that age. When nobody knows it, the value is shown with "Age unknown", and nothing is switched
+  because of it. An MQTT server that stands still is noticed after 10 seconds. Update the programs from `hardware/` together with the hub.
+- **Dosing a tank:** pH and nutrients in small amounts with waiting times, limits per hour and per day, and a stop at anything that doesn't fit. It is an optional
+  part, runs in Simulation only, and has only been tested with a simulated tank. See [docs/dosing.md](docs/dosing.md). The database is upgraded for it (version 7);
+  a copy is saved first.
+- **Controllers keep the most per day also when the hub's date jumps,** as the hub does. Update `eg_node.py` or `eg_limits.py` on them.
 - **Start with the computer:** an installer for Windows and for Linux with systemd. It also updates the hub, puts the version
   before back if the new one does not start, and can undo the last update. Try it with `--dry-run` first.
 - **Install it as an app.** It then opens without the hub and shows the last known readings with their age. This needs
@@ -78,6 +78,12 @@ devices, controllers and AI connections.
 - **The 3D view** draws more smoothly, rests when nothing moves or nobody sees it, has a lighter model for slow devices, and starts again by itself when
   the browser stops it.
 - A much smaller first download, a log without secrets, and a health check.
+- **Your own colors:** choose the accent, "on and good", background, cards and text under **Settings**, for the dark and the light look separately.
+  All text stays readable, dashboards and the twin keep their own colors, and warnings, alarms and the emergency stop stay yellow and red.
+  The choice is kept on each device.
+- **Clearer where people got stuck:** restoring a backup, a new password, an empty project, a design that cannot be imported, and an output that is held back
+  now say what is going on and what to do next.
+- **Settings** end with the version of the app and a link to what changed in it.
 
 ### Safer
 

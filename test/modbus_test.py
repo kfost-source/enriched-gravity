@@ -266,11 +266,17 @@ class Running(Case):
         self.assertGreater(it.value(name)[1], 0.4)
         with unittest.mock.patch.object(source, "TOO_OLD", 0.3):
             self.assertRaises(OSError, it.value, name)
-        real = source.clock
-        with unittest.mock.patch.object(source, "clock", lambda: real() + 30_000):  # the computer slept
-            self.assertRaises(OSError, it.value, name)
-        device.silent = False
-        self.assertTrue(until(lambda: it.value(name)[1] < 0.3), "it comes back by itself")
+        whole, real = home.Home(True, lambda line: None), time.time
+        whole.sources, whole.picked = {"modbus": it}, [name]
+        it.lines[("127.0.0.1", device.port)].news = True
+        whole.look()
+        with unittest.mock.patch.object(home.eg_node, "SLEEPS", home.eg_node.Sleeps()):
+            self.assertEqual(whole.value(name), 432.1)
+            with unittest.mock.patch.object(time, "time", lambda: real() + 30_000):  # the computer slept
+                self.assertEqual(whole.value(name), [432.1, None], "nobody knows how old it is")
+                device.silent = False
+                self.assertTrue(until(lambda: whole.value(name) == 432.1), "it comes back by itself")
+        self.assertLess(it.value(name)[1], 0.3)
 
     def test_what_the_device_no_longer_has_goes_at_once(self):
         registers = sunspec(*HOUSE)

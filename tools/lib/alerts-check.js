@@ -175,7 +175,7 @@ export async function alertChecks(fx, check, shots, axe) {
       await page.until(`document.title.includes('Line 1') && document.querySelector('.widget')`);
       assert.deepEqual(await named(), ['Dashboard, Line 1 · Enriched Gravity', 'Dashboard, Line 1']);
       await hub.call('PATCH', `/api/projects/${live.id}`, { name: 'Line 9' });
-      await page.until(`document.title.includes('Line 9')`, 'the new name');
+      await page.until(`document.title.includes('Line 9')`, 'the new name', 30_000); // the app asks for the names every 15 seconds
       assert.deepEqual(await named(), ['Dashboard, Line 9 · Enriched Gravity', '']);
       await page.eval(`location.hash = '#/p/${sim.id}/dashboard'`);
       await page.until(`document.title.includes('Line 2')`);

@@ -127,7 +127,7 @@ export function ruleDialog({ program: p, outputs, sensors, limits, batches, save
     title: p ? 'Edit rule' : 'New rule', label: 'Save',
     body: [
       field('Name', name),
-      field('Sensor', select(sensors.map((c) => [c.key, c.label]), sensor.key, (k) => { sensor = sensors.find((c) => c.key === k); drawCondition(); }), 'pH and EC are not offered: dosing needs extra protection and will get its own.'),
+      field('Sensor', select(sensors.map((c) => [c.key, c.label]), sensor.key, (k) => { sensor = sensors.find((c) => c.key === k); drawCondition(); }), 'pH and EC are not offered: dosing needs extra protection and has its own page.'),
       condition,
       h('div.form-grid', field('Output', select(outputs.map((c) => [c.key, c.label]), output.key, (k) => { output = outputs.find((c) => c.key === k); drawValue(); })), valueBox),
     ],

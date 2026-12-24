@@ -8,7 +8,6 @@ Implementation Guide V1.0b" (modbus.org). NEVER RUN WITH REAL DEVICES by this pr
 import math
 import socket
 import struct
-import sys
 import time
 
 from eg_mqtt import at_home
@@ -20,15 +19,6 @@ REFUSALS = {1: "it does not know this function", 2: "it has no such register", 3
             10: "the gateway has no way to it", 11: "the device behind the gateway does not answer"}
 # name: (registers, how to read them)
 FORMATS = {"int16": (1, ">h"), "uint16": (1, ">H"), "int32": (2, ">i"), "uint32": (2, ">I"), "float32": (2, ">f"), "int64": (4, ">q"), "uint64": (4, ">Q"), "float64": (4, ">d")}
-
-
-def clock():
-    """Seconds that also count while the computer sleeps, so that no reading looks fresh after a night."""
-    if hasattr(time, "CLOCK_BOOTTIME"):
-        return time.clock_gettime(time.CLOCK_BOOTTIME)
-    if sys.platform == "darwin":
-        return time.clock_gettime(time.CLOCK_MONOTONIC)  # there, unlike time.monotonic(), it goes on
-    return time.monotonic()
 
 
 class Refused(OSError):

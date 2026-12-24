@@ -48,9 +48,9 @@ export function randomCases(count, seed = 7) {
       continue; // limits that contradict each other
     }
     const state = newState(), values = { level: 50, leak: 0, pump: 0, vent: 0, heat: -5 }, ages = {}, steps = [];
-    let day = 10, stop = false;
+    let day = 10, away = 0, stop = false;
     for (let i = 0; i < 60; i++) {
-      const ms = pick([0, 200, 1000, 2000, 10_000, 29_000, 30_000, 31_000, 60_000, 100_000, int(0, 30_000)]);
+      const ms = pick([0, 200, 1000, 2000, 10_000, 29_000, 30_000, 31_000, 60_000, 100_000, int(0, 30_000), int(0, 30_000), rnd() < 0.2 ? 30_000_000 : 5000]);
       const readings = {};
       for (const c of channels) {
         ages[c.key] = (ages[c.key] ?? 0) + ms;
@@ -62,7 +62,8 @@ export function randomCases(count, seed = 7) {
       }
       if (rnd() < 0.04) day += pick([-1, 1, 1]);
       if (rnd() < 0.05) stop = !stop;
-      const date = `2026-03-${String(day).padStart(2, '0')}`;
+      if (rnd() < 0.05) away = away ? pick([0, 0, -200]) : pick([-400, -400, 500]); // the date is wrong for a while
+      const date = new Date(Date.UTC(2026, 2, day + away)).toISOString().slice(0, 10);
       const given = Object.fromEntries(Object.entries(readings).map(([k, [v, age]]) => [k, { v, age }]));
       const decided = step(doc, channels, state, { elapsed: ms, at: { date, weekday: 1, sec: 0 }, readings: given, stop });
       const due = {}, refused = {}, sent = [];

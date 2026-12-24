@@ -13,6 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { BackupError, readBackupFile, writeBackupFile } from './backup-file.js';
 import { carryAutomation, pauseAutomation } from './automation-restore.js';
+import { carryDosing, markUsedUp, pauseDosing } from './dosing-restore.js';
 import { log } from './log.js';
 import { MIGRATIONS } from './migrations.js';
 
@@ -168,6 +169,7 @@ function checkPhotoNames(db) {
 function endAccess(db, action, detail) {
   db.exec("PRAGMA synchronous = FULL; BEGIN; DELETE FROM docs WHERE col IN ('sessions', 'tokens')");
   pauseAutomation(db);
+  pauseDosing(db);
   db.prepare("INSERT INTO audit (ts, actor, action, detail, ip) VALUES (?, 'system', ?, ?, '')").run(Date.now(), action, detail);
   db.exec('COMMIT');
 }
@@ -505,6 +507,7 @@ function swap(dataDir, step) {
   if (!interrupted(dataDir)) {
     mustBeStopped(dataDir);
     carryDevices(path.join(dataDir, DB), path.join(dataDir, origin, DB), origin === READY ? readyRestore(dataDir).device : null);
+    carryLinks(path.join(dataDir, DB), path.join(dataDir, origin, DB), origin === READY);
     carryStops(path.join(dataDir, DB), path.join(dataDir, origin, DB));
     // Always later than the ones before, also when the clock was set back: undo takes the last one.
     const last = idTime(keptData(dataDir).at(-1)?.split('-').pop() ?? '') || 0;
@@ -579,10 +582,49 @@ function carryDevices(current, next, inUse) {
   }
 }
 
-/** An emergency stop that is on today stays on, and hardware that runs today is not forgotten. */
-function carryStops(current, next) {
+/**
+ * Whoever has the secret address of a link can send readings to it. One that the owner renewed or removed since the backup must
+ * not work again, so each link keeps today's address, and one that is gone today comes back without any until the owner makes
+ * a new one. A project that is not here today says nothing about its links: this may be another computer.
+ * @param isBackup false for data that comes back with "undo". What it has more than today's data is newer, not removed
+ */
+function carryLinks(current, next, isBackup) {
   if (!fs.existsSync(current)) return;
   let from, to;
+  try {
+    from = new DatabaseSync(current, { readOnly: true });
+    to = new DatabaseSync(next);
+    const all = (db, col) => new Map(db.prepare('SELECT id, data FROM docs WHERE col = ?').all(col).map((r) => [r.id, r.data]));
+    const today = all(from, 'links'), projects = all(from, 'projects'), put = to.prepare("UPDATE docs SET data = ? WHERE col = 'links' AND id = ?");
+    to.exec('PRAGMA synchronous = FULL; BEGIN');
+    for (const [id, data] of all(to, 'links')) {
+      const link = JSON.parse(data), now = today.has(id) ? JSON.parse(today.get(id)) : null;
+      if (!link.hash || (!now && !(isBackup && projects.has(link.projectId)))) continue;
+      put.run(JSON.stringify({ ...link, hash: now?.hash }), id);
+    }
+    to.exec('COMMIT');
+  } catch (e) {
+    log.warn('links_not_kept', `The addresses for readings could not be compared (${e.message}). One that you removed or renewed since the backup works again: open Hardware in each project, and make a new address where that matters.`);
+  } finally {
+    from?.close();
+    to?.close();
+  }
+}
+
+/** An emergency stop that is on today stays on, and hardware that runs today is not forgotten. */
+function carryStops(current, next) {
+  let from, to;
+  if (!fs.existsSync(current)) {
+    try {
+      to = new DatabaseSync(next);
+      markUsedUp(to);
+    } catch (e) {
+      log.warn('restore_not_noted', `The dosing log does not say that a backup was restored (${e.message}).`);
+    } finally {
+      to?.close();
+    }
+    return;
+  }
   try {
     from = new DatabaseSync(current, { readOnly: true });
     to = new DatabaseSync(next);
@@ -590,6 +632,16 @@ function carryStops(current, next) {
     carryAutomation(from, to, next);
   } catch (e) {
     log.error('stop_not_kept', `Whether an emergency stop was on could not be taken over (${e.message}). Automation is off. Check your hardware before you use it.`);
+  }
+  try {
+    carryDosing(from, to, next);
+  } catch (e) {
+    log.error('doses_not_kept', `What was dosed today could not be taken over (${e.message}). Dosing is off, and the amounts for 24 hours count as used up.`);
+    try {
+      if (to) markUsedUp(to);
+    } catch {
+      /* the line in the log is all that is missing */
+    }
   } finally {
     from?.close();
     to?.close();
