@@ -170,6 +170,16 @@ test('a version that upgrades the database and then crashes is undone, with its 
   assert.ok(fs.existsSync(s.at('data', aside, `${DB}-wal`)), 'set aside together with its database');
 });
 
+test('a version that stops once while it starts, as after a restore at that moment, is started again and stays', async (t) => {
+  const s = await setUp(t);
+  await install(s);
+  s.add('two', { schema: 1, after: "if (!fs.existsSync(path.join(data, 'once'))) { fs.writeFileSync(path.join(data, 'once'), ''); process.exit(1); }" });
+  s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'two' } });
+  const log = await s.runUntil(/version two works/);
+  assert.equal(log.split('trying version two').length - 1, 2);
+  assert.equal(s.report().done.result, 'ok');
+});
+
 test('a version that never answers is undone too, and the next start does not try it again', async (t) => {
   const s = await setUp(t);
   await install(s);
