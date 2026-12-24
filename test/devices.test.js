@@ -31,6 +31,12 @@ test('the program at home takes sensors from other sources too (simulated)', { s
   t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
 });
 
+test('Modbus: solar inverters, batteries and meters (simulated)', { skip }, (t) => {
+  const run = spawnSync(python, [path.join(import.meta.dirname, 'modbus_test.py')], { encoding: 'utf8', timeout: 120_000 });
+  assert.equal(run.status, 0, run.stderr || String(run.error));
+  t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
+});
+
 test('devices found over MQTT report to the hub and obey it (pretend MQTT server)', { skip }, async (t) => {
   const { port, said } = await pretendHome(t);
   const log = await obeys(t, (config) => [program, 'run', config, '--interval', '0.5'], /connected to 127/, true, findAll(port));

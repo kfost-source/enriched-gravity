@@ -105,7 +105,7 @@ class Home:
         self.offered, self.confirmed, self.sent_at, self.turn = {}, None, None, True
         self.found, self.told, self.started = [], False, time.monotonic()
         self.looked, self.picked, self.readings, self.left_out = 0, [], {}, 0
-        self.sources, self.lists = {}, {}  # of the modules in eg_sources.py, by their KEY; "" is MQTT
+        self.sources, self.lists = {}, {"": []}  # of the modules in eg_sources.py, by their KEY; "" is MQTT
 
     def feed(self, topic, payload):
         with self.lock:
@@ -116,11 +116,11 @@ class Home:
         with self.lock:
             heard = self.finder.fresh()
         news = heard is not None
+        for key, source in self.sources.items():
+            news = self.look_at(key, source) or news
         try:
-            if news:
+            if heard is not None:
                 self.lists[""] = self.finder.results(heard)  # without the lock, so that messages go on arriving
-            for key, source in self.sources.items():
-                news = self.look_at(key, source) or news
             if news:
                 self.offer([f for found in self.lists.values() for f in found])
         except Exception:
@@ -268,6 +268,8 @@ def set_up(folder):
     settings = {"mqtt": server, "share": False}
     for source in SOURCES:
         settings[source.KEY] = source.set_up(folder, ask, None)
+        if settings[source.KEY] is not None:
+            source.check_settings(settings[source.KEY])  # before it is kept
     ask_to_share(settings)
     if switches:
         print("\n%d switches were found too. For safety, those are approved on this computer: see DEVICES.md, \"The program at home\"." % len(switches))
@@ -281,10 +283,12 @@ def ask_to_share(settings):
 
 
 def set_up_more(settings, folder, wanted):
-    """The questions of one source (--add), or of those that this program did not know yet when home.json was made."""
+    """The questions of one source, for --add."""
     for source in SOURCES:
-        if source.KEY == wanted or (wanted is None and source.KEY not in settings):
+        if source.KEY == wanted:
             settings[source.KEY] = source.set_up(folder, ask, settings.get(source.KEY))
+            if settings[source.KEY] is not None:
+                source.check_settings(settings[source.KEY])  # before it is kept
     ask_to_share(settings)
 
 
@@ -340,11 +344,12 @@ def start(args):
     if first:
         write_private(kept, json.dumps(set_up(folder), indent=2) + "\n")
     settings = read_settings(kept)
-    # Outputs must be made safe without waiting for answers, so with devices.json it asks only for --add.
-    new = not first and any(source.KEY not in settings for source in SOURCES) and not os.path.exists(listed) and sys.stdin and sys.stdin.isatty()
-    if (args.add and not first) or new:
+    if args.add and not first:
         set_up_more(settings, folder, args.add)
         write_private(kept, json.dumps(settings, indent=2) + "\n")
+    for source in SOURCES:
+        if source.KEY not in settings:  # home.json is older. Nobody may be there to answer a question
+            print("New: this program can now read %s. Start it once with --add %s" % (source.TITLE, source.KEY))
 
     home = Home(settings["share"])
     if home.share:

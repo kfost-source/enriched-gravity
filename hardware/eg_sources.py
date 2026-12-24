@@ -15,6 +15,8 @@ start(settings, folder, log) returns at once, without waiting for a device, an o
 
 A source only reads. Outputs need devices.json and an approval, see DEVICES.md.
 """
+
+import eg_modbus_home
 import eg_wifi_home
 
-SOURCES = (eg_wifi_home,)
+SOURCES = (eg_wifi_home, eg_modbus_home)

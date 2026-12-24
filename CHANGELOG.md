@@ -15,6 +15,9 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 - **Wi-Fi devices without a server.** The program at home and `devices.py find wifi` find Shelly, Tasmota, HomeWizard, AirGradient and Awair in your own
   network and ask them directly. Shelly plugs, and those with Tasmota 13.4 or newer, are told to switch off by themselves when the program or the network is gone. Written from the makers'
   documentation and tested with pretend devices only. See [hardware/DEVICES.md](hardware/DEVICES.md#wi-fi-devices-without-a-server).
+- **Solar inverters, batteries, power meters and industrial controllers** that speak Modbus over the network: the program at home finds those that describe
+  themselves (SunSpec), has a list of other meters and car chargers, and takes registers that you enter. It only reads. See
+  [hardware/DEVICES.md](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
 - **Download the programs for controllers** from the hub itself.
 - Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
   one stays away.

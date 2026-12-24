@@ -86,12 +86,12 @@ python3 hardware/home.py                           # from then on
 The hub shows the first line with its own address and a one-time code. The program then:
 
 1. swaps the code for a key of its own, and keeps it in `enriched-gravity-home` in your user folder. The hub learns the computer's name, or what you give with `--name`;
-2. asks for your MQTT server and looks for devices there, and asks whether to look for [Wi-Fi devices](#wi-fi-devices-without-a-server);
+2. asks for your MQTT server and looks for devices there, then for [Wi-Fi devices](#wi-fi-devices-without-a-server) and [devices with Modbus](#solar-inverters-batteries-and-power-meters);
 3. asks whether the hub may know the names of the sensors. After a yes, the names go to the hub, also those found later;
 4. sends the readings of the sensors that you add in the app, and of no others.
 
 It only connects outward, so your router needs no open port. To answer the questions again, delete `home.json` in that folder.
-`python3 hardware/home.py --add wifi` asks only about Wi-Fi devices, and keeps the rest.
+To look for Wi-Fi devices again, or to add or remove devices with Modbus only, start it once with `--add wifi` or `--add modbus`.
 
 **Switches** need your approval on this computer. The hub can't add one. Write `devices.json` into the same folder, approve it, and start
 the program again:
@@ -179,6 +179,38 @@ All of this is written from the makers' documentation and was tested with preten
 Shelly's documentation doesn't say whether saying it again starts the time anew. If it doesn't, the plug goes off after 120 seconds.
 Try it before you rely on it: switch the plug on, pull the network cable or stop the program with `kill -9`, and wait.
 As with MQTT, a switch that somebody else turns on is switched back, and nothing that is dangerous when it stays on belongs on such a plug.
+
+## Solar inverters, batteries and power meters
+
+Most of them speak Modbus over the network (Modbus TCP), and so do many industrial controllers. [The program at home](#the-program-at-home) reads them, and
+only reads: it can't change anything in them. All of this was tested with pretend devices only, never with a real one.
+
+1. **Switch Modbus TCP on** in the device, in its app or on its own web page. It is often off at first. If you can choose, allow reading only.
+2. Give the device a fixed address in your router.
+3. Start the program, or add Modbus later with `python3 hardware/home.py --add modbus`. Answer *yes* to let it ask each address of your home network, or type the
+   address of the device. It shows what it finds with the readings of this moment, so you can compare them with the device's own display.
+
+| What you have | What happens |
+|---|---|
+| A device that describes itself by the SunSpec standard. Makers whose documents say so: SolarEdge, Fronius, SMA, Kostal | It is found with its name, and its readings are listed: power, energy, voltage, DC inputs, battery charge, and its meters |
+| Carlo Gavazzi EM24 Ethernet | It is recognised |
+| Eastron SDM120 and SDM630, ABB B21, B23 and B24 (these need a gateway from RS-485 to Modbus TCP), Janitza UMG 511, KEBA KeContact P30, ABB Terra AC | Pick it from the list |
+| Anything else with Modbus TCP, such as a PLC | Enter its registers from its manual. You see each reading at once and say whether it is right |
+
+Good to know:
+
+- A solar inverter sleeps at night. Its readings then stop, and come back in the morning.
+- Some devices, such as SolarEdge inverters, accept one connection only. If another program reads it over Modbus too, one of the two gets nothing.
+- Energy counters at 0 are listed once they have counted something. The standard gives 0 the meaning "nothing counted".
+- Whether + means buying or selling differs between meters, and depends on how yours is built in. Compare it with the meter's display.
+- Fronius meters have a device number of their own (normally 200), which is tried too. For others type it after the address: `192.168.1.20:502/3`.
+- For a KEBA P40 with software older than 1.2.1 don't pick P30: it counts energy in another unit.
+- If another device gets the address one day, nothing is read from it as long as the program can tell them apart: that works for devices that describe
+  themselves and for the EM24 and SDM120. For all others it can't, so the fixed address matters. For a device that describes itself with a serial number,
+  `--add modbus` finds the new address and its readings keep their names.
+- For registers that you enter, the program can't know which number your device uses for "no value".
+
+The readings are fetched every 5 seconds, only those you picked. Every 10 minutes the program looks at the others, to see what the device has.
 
 ## Write a driver
 
