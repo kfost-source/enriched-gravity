@@ -212,6 +212,18 @@ test('the mark belongs to the owner of the folder, also after a start with sudo'
   assert.deepEqual([fs.statSync(file('last-used')).uid, fs.statSync(file('last-used')).gid], [1234, 1234]);
 });
 
+test('what a start that failed left behind is replaced, and a link is not followed', { skip: process.platform === 'win32' && 'links need rights there' }, async (t) => {
+  const { hub, file } = await setUp(t);
+  await hub.restart(() => {
+    fs.writeFileSync(file('elsewhere'), 'untouched');
+    fs.symlinkSync(file('elsewhere'), file('last-used.new'));
+  });
+  assert.doesNotMatch(hub.log, OLDER);
+  assert.match(fs.readFileSync(file('last-used'), 'utf8'), /^[0-9a-f]{32} \d+\n$/);
+  assert.equal(fs.lstatSync(file('last-used')).isFile(), true);
+  assert.equal(fs.readFileSync(file('elsewhere'), 'utf8'), 'untouched');
+});
+
 test('a restored backup is no older copy by hand, and neither is a new beginning', async (t) => {
   const { hub, owner, get, file } = await setUp(t);
   const out = file('test.egbackup'), passphrase = 'purple tractor seventeen lamps';

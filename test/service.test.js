@@ -920,11 +920,15 @@ if (process.platform === 'win32') test('a database that another program holds op
   await s.runUntil(/version two works/);
   s.write('newer');
   const holder = spawn(process.execPath, ['-e', `const { DatabaseSync } = require('node:sqlite'); new DatabaseSync(${JSON.stringify(s.at('data', DB))}).exec('SELECT 1 FROM notes'); console.log('open'); setInterval(() => {}, 1000)`], { stdio: ['ignore', 'pipe', 'ignore'] });
-  await once(holder.stdout, 'data');
-  s.state({ current: 'two', change: { id: 'c3', from: 'two', to: 'one', restore: 'c2' } });
-  await s.runUntil(() => s.report().done?.id === 'c3');
-  holder.kill();
-  await once(holder, 'exit');
+  const gone = once(holder, 'exit');
+  try {
+    await once(holder.stdout, 'data');
+    s.state({ current: 'two', change: { id: 'c3', from: 'two', to: 'one', restore: 'c2' } });
+    await s.runUntil(() => s.report().done?.id === 'c3');
+  } finally {
+    holder.kill(); // also if that failed: otherwise it holds the folder for ever
+    await gone;
+  }
   assert.deepEqual([s.report().done.result, s.report().swap], ['failed', undefined]);
   await s.runUntil(/./).catch(() => {}); // an ordinary restart later on
   assert.deepEqual(s.notes(), { schema: 2, notes: ['from before', 'newer'] });

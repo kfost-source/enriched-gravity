@@ -77,20 +77,22 @@ function markFile(db, dataDir) {
   atOnce(db, () => {
     // Not before anything in the database, also if the date of this computer was wrong, or is now.
     const time = Math.max(Date.now(), lastTime(db));
-    const file = fileOf(dataDir), fd = fs.openSync(`${file}.new`, 'w', 0o600);
+    const file = fileOf(dataDir);
+    fs.rmSync(`${file}.new`, { force: true, maxRetries: 5, retryDelay: 20 }); // left by a start that failed here, perhaps as root
+    const fd = fs.openSync(`${file}.new`, 'wx', 0o600);
     try {
+      if (process.getuid?.() === 0) { // started with "sudo" once: the hub has to be able to read it later, too
+        try {
+          const { uid, gid } = fs.statSync(dataDir);
+          fs.fchownSync(fd, uid, gid);
+        } catch {
+          /* some containers and network disks do not allow it, not even to root */
+        }
+      }
       fs.writeSync(fd, `${inDatabase(db).now} ${time}\n`);
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
-    }
-    if (process.getuid?.() === 0) { // started with "sudo" once: the hub has to be able to read it later, too
-      try {
-        const { uid, gid } = fs.statSync(dataDir);
-        fs.lchownSync(`${file}.new`, uid, gid);
-      } catch {
-        /* some containers and network disks do not allow it, not even to root */
-      }
     }
     for (let tries = 0; ; tries++) {
       try {

@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
-import { Hub, cleanEnv, hmac, removeDir, sha256, tempDir } from '../support/hub.js';
+import { Hub, cleanEnv, hmac, removeDir, sha256, tempDir, endWith } from '../support/hub.js';
 
 const micropython = process.env.MICROPYTHON;
 let dir, tests, number, env;
@@ -59,7 +59,7 @@ const claimed = async (t, settings) => {
 test('it reports to a real hub and obeys it', { timeout: 60_000 }, async (t) => {
   const { hub, owner, id, link } = await claimed(t);
   const it = run(['test/board_run.py'], { ...link, EG_URL: hub.origin, LIMITS_FILE: path.join(dir, 'temp', 'kept') });
-  t.after(() => (it.child.kill('SIGKILL'), it.gone));
+  endWith(t, it.child);
   const until = async (check) => {
     let values;
     for (let i = 0; i < 300; i++) {

@@ -553,6 +553,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
              stop-reasons.test.js (after a restore or an undone update: who stopped what)
              machine.test.js (the Nutrient Dosing Machine: model, control screen and simulator agree)
              ai-connections.test.js (Claude and ChatGPT sign-in, limits, labels)
+             real/update.js (updates from one version to another and goes back, for real)
 ```
 
 ## Honest limits
