@@ -721,7 +721,7 @@ class Portable(unittest.TestCase):
     """The board has only a part of Python. This catches the likeliest slips, not all of them."""
 
     def test_board_files_use_only_modules_and_syntax_that_micropython_has(self):
-        known = {"binascii", "gc", "hashlib", "json", "os", "socket", "ssl", "time", "machine", "network", "ntptime", "onewire", "ds18x20", "eg_board", "eg_devices", "eg_limits"}
+        known = {"binascii", "struct", "gc", "hashlib", "json", "os", "socket", "ssl", "time", "machine", "network", "ntptime", "onewire", "ds18x20", "eg_board", "eg_devices", "eg_limits"}
         drivers = [os.path.join("drivers", n, "driver.py") for n in os.listdir(os.path.join(HARDWARE, "drivers"))]
         for name in [*DEVICES, *drivers]:
             with open(os.path.join(HARDWARE, name), encoding="utf-8") as fh:

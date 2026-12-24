@@ -12,6 +12,8 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
   Node-RED, Python and more. The readings that arrive are listed, and you pick which ones go on the dashboard.
 - **A program at home** (`hardware/home.py`) finds Zigbee2MQTT, ESPHome, Tasmota and other devices that use MQTT, and passes on the readings you
   pick to a hub somewhere else. It is paired with a one-time code instead of a copied key.
+- **Drivers for more parts:** carbon dioxide (SCD40, SCD41), air pressure (BME280, BMP280) and the voltage, current and power of a battery or
+  panel (INA219). [All parts](hardware/DEVICES.md#parts-that-have-a-driver)
 - **Download the programs for controllers** from the hub itself.
 - Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
   one stays away.

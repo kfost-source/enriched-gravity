@@ -33,6 +33,23 @@ python3 hardware/devices.py run devices.json --env node.env --fake   # real hub,
 python3 hardware/devices.py run devices.json --env node.env          # real hub, real devices
 ```
 
+### Parts that have a driver
+
+| Part | Driver | Reads or controls |
+|---|---|---|
+| SHT30, SHT31, SHT35 | `sht31` | Air temperature and humidity |
+| BME280, BMP280 | `bme280` | Air temperature and pressure, and humidity with the BME280 |
+| SCD40, SCD41 | `scd4x` | Carbon dioxide, air temperature and humidity |
+| DS18B20 | `ds18b20` | Water temperature |
+| INA219 | `ina219` | Voltage, current and power of a low direct current. Never mains voltage |
+| ADS1115 | `analog` | Any sensor with a voltage output |
+| Atlas Scientific EZO | `ezo_ph`, `ezo_ec` | pH and conductivity |
+| Flow meter with pulses | `flow_pulse` | Flow |
+| Float switch or other contact | `level_switch` | On or off |
+| Relay board | `relay` | Switches an output |
+
+For parts on your network, see [below](#devices-on-your-network). For any other part, [write a driver](#write-a-driver).
+
 `devices.json`:
 
 ```json

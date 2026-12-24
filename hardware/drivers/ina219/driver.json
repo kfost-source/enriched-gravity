@@ -1,0 +1,19 @@
+{
+  "interface": 1,
+  "name": "ina219",
+  "version": "1.0.0",
+  "title": "Voltage, current and power: TI INA219",
+  "license": "AGPL-3.0-or-later",
+  "summary": "For direct current up to 26 V, such as a battery, a solar panel or a pump. Never for mains voltage. Many boards have a 0.1 ohm resistor and measure up to 3.2 A.",
+  "uses": ["i2c"],
+  "points": {
+    "voltage": {"kind": "sensor", "type": "number", "label": "Voltage", "unit": "V", "min": 0, "max": 26},
+    "current": {"kind": "sensor", "type": "number", "label": "Current", "unit": "A", "min": -320, "max": 320},
+    "power": {"kind": "sensor", "type": "number", "label": "Power", "unit": "W", "min": -8320, "max": 8320}
+  },
+  "settings": {
+    "address": {"type": "integer", "min": 64, "max": 79, "default": 64, "help": "I2C address"},
+    "shunt_ohms": {"type": "number", "min": 0.001, "max": 10, "default": 0.1, "help": "The measuring resistor on the board, in ohms. R100 printed on it means 0.1"}
+  },
+  "example": {}
+}

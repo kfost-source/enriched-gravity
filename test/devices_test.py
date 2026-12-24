@@ -81,6 +81,109 @@ class Folder(unittest.TestCase):
         return out
 
 
+class Parts(unittest.TestCase):
+    """What the compatibility test does not look at."""
+
+    def bench(self, name):
+        with open(os.path.join(DRIVERS, name, "driver.py"), "rb") as fh:
+            driver = eg_check.driver_class(name, fh.read())
+        with open(os.path.join(DRIVERS, name, "fake.py"), "rb") as fh:
+            fake = eg_check.load_fake(fh.read(), name)
+        d = declaration(name)
+        return eg_check.Bench(d, driver, fake, eg_check.fill_settings(d, d["example"], "settings"))
+
+    def test_the_example_in_the_datasheet_of_the_pressure_sensor(self):
+        b = self.bench("bme280")
+        b.read("pressure")
+        b.fake.measure = lambda: b.fake.registers.update({0xF4: 0x24, 0xF7: 415148 >> 12, 0xF8: 415148 >> 4 & 255, 0xF9: (415148 & 15) << 4,
+                                                         0xFA: 519888 >> 12, 0xFB: 519888 >> 4 & 255, 0xFC: (519888 & 15) << 4})
+        self.assertAlmostEqual(b.read("temperature"), 25.08, 2)
+        self.assertAlmostEqual(b.read("pressure"), 1006.5327, 3)
+
+    def test_both_ways_in_the_datasheet_agree(self):
+        """The driver calculates with decimals, the fake with whole numbers. The test for all drivers allows 1 %, which hides a wrong small term."""
+        b = self.bench("bme280")
+        for celsius in (-35, -10, 0, 25, 50, 80):
+            for humidity, pressure in ((5, 310), (35, 800), (70, 1013), (98, 1090)):
+                for point, value in (("temperature", celsius), ("humidity", humidity), ("pressure", pressure)):
+                    b.fake.set(point, value)
+                got = [b.read(point) for point in ("temperature", "humidity", "pressure")]
+                for value, wanted, near in zip(got, (celsius, humidity, pressure), (0.02, 0.05, 0.05)):
+                    self.assertAlmostEqual(value, wanted, delta=near)
+
+    def test_a_pressure_sensor_without_humidity(self):
+        b = self.bench("bme280")
+        b.read("humidity")
+        b.fake.registers[0xD0] = 0x58  # another one in its place
+        self.assertAlmostEqual(b.read("temperature"), 25.08, 1)
+        self.assertAlmostEqual(b.read("pressure"), 1006.53, 1)
+        self.assertRaisesRegex(eg_check.DeviceError, "no reading", b.read, "humidity")
+        b.fake.registers[0xD0] = 0x60
+        self.assertAlmostEqual(b.read("humidity"), 50, 1)
+
+    def test_a_garbled_factory_value_does_not_stay(self):
+        b = self.bench("bme280")
+        read, bad = b.fake.read, [1]
+
+        def garbled(length):
+            data = read(length)
+            if length == 24 and bad:
+                bad.pop()
+                data = bytes([data[0] ^ 64]) + data[1:]
+            return data
+
+        b.fake.read = garbled
+        self.assertRaisesRegex(OSError, "garbled", b.read, "temperature")
+        self.assertAlmostEqual(b.read("temperature"), 25.08, 1)
+
+    def test_a_pressure_sensor_that_does_not_measure_gives_no_reading(self):
+        b = self.bench("bme280")
+        b.fake.measure = lambda: None
+        self.assertRaisesRegex(OSError, "not finished", b.read, "temperature")
+
+    def test_carbon_dioxide_waits_for_the_sensor_and_starts_it_again(self):
+        b = self.bench("scd4x")
+        b.fake.running = True  # from before a restart of the controller
+        self.assertEqual((b.read("co2"), b.fake.starts), (900, 0))
+        for _ in range(3):  # a controller that reads less often than the sensor measures
+            b.io.sleep(15)
+            self.assertEqual((b.read("co2"), b.fake.starts), (900, 0))
+        b.fake.ready = False
+        b.io.sleep(9)
+        self.assertRaisesRegex(OSError, "no measurement yet", b.read, "co2")
+        b.io.sleep(5)
+        b.fake.ready = True
+        self.assertEqual(b.read("co2"), 900)
+        b.fake.ready = False
+        b.fake.set("co2", 1500)
+        b.io.sleep(4)
+        self.assertEqual(b.read("co2"), 900, "until the next measurement")
+        self.assertEqual(b.fake.starts, 1)
+        b.fake.running = False  # its power was gone for a moment
+        b.io.sleep(5)
+        self.assertRaisesRegex(OSError, "no measurement yet", b.read, "co2")
+        b.fake.ready = True
+        self.assertEqual((b.read("co2"), b.fake.starts), (1500, 2))
+
+    def test_a_garbled_answer_about_carbon_dioxide_is_no_reading(self):
+        b = self.bench("scd4x")
+        b.read("humidity")
+        right = b.fake.read
+        b.fake.read = lambda length: right(length)[:-1] + bytes([right(length)[-1] ^ 1])  # one bit in the last checksum
+        for point in ("co2", "temperature", "humidity"):
+            self.assertRaisesRegex(OSError, "garbled", b.read, point)
+        b.io.garbled = 0xFF
+        self.assertRaisesRegex(OSError, "garbled", b.read, "humidity")
+
+    def test_more_current_than_the_board_can_measure_is_no_reading(self):
+        b = self.bench("ina219")
+        b.fake.set("current", 3.19)
+        self.assertAlmostEqual(b.read("current"), 3.19, 2)
+        for amps in (3.3, -3.3):
+            b.fake.set("current", amps)
+            self.assertRaisesRegex(OSError, "more current", b.read, "power")
+
+
 class CompatibilityTest(Folder):
     def test_every_driver_here_passes(self):
         for name in devices.drivers_in(DRIVERS):
@@ -101,6 +204,7 @@ class CompatibilityTest(Folder):
             ("relay", "driver.py", "self.pin.set(value != self.active_low)", "self.pin.set(value != self.active_low)\n        self.io.sleep(6)", "do what they are told"),
             ("sht31", "driver.py", "if crc8(data[0:2]) != data[2] or crc8(data[3:5]) != data[5]:", "if False:", "garbage"),
             ("sht31", "driver.py", "-45 + 175", "-40 + 175", "sensors report"),
+            ("ina219", "driver.py", "if self.register(0) != self.CONFIG:", "if False:", "garbage"),
             ("ezo_ph", "driver.py", "self.ask(self.command, 0.9)", "self.ask(self.command, 5.1)", "sensors report"),
             ("ds18b20", "driver.py", "celsius = self.probe.celsius()", "try:\n            celsius = self.probe.celsius()\n        except OSError:\n            celsius = 20", "nothing answers"),
             ("relay", "driver.py", "class Driver:", "import os\n\n\nclass Driver:", "uses only what it declares"),

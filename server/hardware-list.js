@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-const drivers = ['analog', 'ds18b20', 'ezo_ec', 'ezo_ph', 'flow_pulse', 'level_switch', 'mqtt_contact', 'mqtt_sensor', 'mqtt_switch', 'relay', 'sht31', 'simulated', 'template'];
+const drivers = ['analog', 'bme280', 'ds18b20', 'ezo_ec', 'ezo_ph', 'flow_pulse', 'ina219', 'level_switch', 'mqtt_contact', 'mqtt_sensor', 'mqtt_switch', 'relay', 'scd4x', 'sht31', 'simulated', 'template'];
 /**
  * Every file by name. The folder is never listed instead: on somebody's hub it also holds their node.env,
  * devices.json or drivers of their own. test/hardware-files.test.js fails when a new file is missing here.
