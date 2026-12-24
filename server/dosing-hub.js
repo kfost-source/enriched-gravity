@@ -273,6 +273,14 @@ export function byHand(project, key) {
 }
 /** Does dosing rely on this output, as a pump or as the mixer? */
 export const reliesOn = (project, key) => usesOutput(project, key) || of(project).plan?.mixer === key;
+/** Is this sensor or output named in the plan? */
+export const inPlan = (project, key) => named(of(project).plan, key);
+const named = (plan, key) => !!plan && [...Object.values(plan.sensors), plan.mixer, ...pumpsOf(plan).map((p) => p.output)].includes(key);
+/** Or was it in the last one, or are amounts still counted for it? Then nothing new may take its key. */
+export function remembers(project, key) {
+  const d = of(project), { used, other, leaving, dose } = d.state || {};
+  return inPlan(project, key) || named(countedPlan(d), key) || !!used?.some((e) => e.output === key) || Object.hasOwn(other || {}, key) || Object.hasOwn(leaving || {}, key) || dose?.output === key;
+}
 /** Does the project use dosing at all? Only then its page is shown. */
 export const hasDosing = (project) => !!of(project).plan || of(project).broken;
 /** What goes on only once the owner has looked: { kind, subject, label, detail }. Dosing that waits and then goes on by itself is not in it. */

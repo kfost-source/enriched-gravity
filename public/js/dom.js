@@ -107,7 +107,7 @@ export function icon(name, size = 18) {
 
 let toastHost;
 export function toast(message, kind = '') {
-  if (!toastHost) toastHost = document.body.appendChild(h('div.toasts', { role: 'status', 'aria-live': 'polite' }));
+  if (!toastHost) toastHost = document.body.appendChild(h('div.toasts', { role: 'status', 'aria-live': 'polite', style: { 'pointer-events': 'none' } }) /* never in the way of a button under it */);
   const t = h('div.toast', { class: kind }, message);
   toastHost.append(t);
   setTimeout(() => t.remove(), kind === 'bad' ? 7000 : 3800);
@@ -139,6 +139,7 @@ export function modal({ title, body, actions = [], onClose, wide }) {
   hidden = [...document.body.children].filter((el) => !el.inert && !el.classList.contains('toasts'));
   for (const el of hidden) el.inert = true;
   document.body.append(overlay);
+  toastHost?.querySelectorAll('.ok').forEach((t) => t.remove()); // good news from before must not cover its buttons
   (card.querySelector('input, textarea, select') || card.querySelector('button'))?.focus();
   return { close, card };
 }

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Automation tab: schedules, rules and limits, their preview, and what is happening now.
 // Loaded only when the tab is opened.
-import { h, blank, clear, icon, field, select, toast, toggle, confirmDialog, dateTime } from '../dom.js';
+import { h, blank, clear, icon, field, select, toast, toggle, confirmDialog } from '../dom.js';
 import { api } from '../api.js';
-import { amount, countdown, describe, describeLimits, duration } from '../automation/words.js';
+import { amount, countdown, describe, describeLimits, duration, projectClock } from '../automation/words.js';
 import { limitsDialog, manualDialog, ruleDialog, scheduleDialog } from '../automation/forms.js';
 import { drawPreview } from '../automation/preview.js';
 
@@ -42,9 +42,11 @@ export async function automationTab(body, getProject, values, onStopChange, pres
     const next = await api.get(`${base}/automation`, { background: true });
     take(next);
   }
+  /** The zone that times are meant in. Until there is anything that uses one, it is the zone of this device. */
+  const zoneOf = () => (a.doc.programs.length || Object.keys(a.doc.limits).length ? a.doc.timeZone : Intl.DateTimeFormat().resolvedOptions().timeZone);
   /** Save a changed document. Throws, so that a dialog can show the reason. */
   async function save(patch, ok) {
-    const zone = a.doc.programs.length || Object.keys(a.doc.limits).length ? a.doc.timeZone : Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const zone = zoneOf();
     const was = a.enabled;
     try {
       take(await api.put(`${base}/automation`, { base: a.base, doc: { ...a.doc, timeZone: zone, ...patch } }));
@@ -116,7 +118,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
           take(await (await import('../dosing/ask.js')).askAndSend(e, () => send({ ...press(), source: pressed.source, overDay: pressed.pressed })));
         }
       } }) } }, 'By hand') : null,
-    a.broken ? null : h('button.btn.sm', { type: 'button', 'aria-label': `Limits for ${c.label}`, on: { click: () => limitsDialog({ output: c, limits: L, channels: channels(), save: (next) => { const limits = { ...a.doc.limits, [c.key]: next }; if (!next) delete limits[c.key]; return save({ limits }, 'Limits saved. They hold from now on.'); } }) } }, 'Limits')));
+    a.broken ? null : h('button.btn.sm', { type: 'button', 'aria-label': `Limits for ${c.label}`, on: { click: () => limitsDialog({ output: c, limits: L, channels: channels(), zone: projectClock(zoneOf()).name, save: (next) => { const limits = { ...a.doc.limits, [c.key]: next }; if (!next) delete limits[c.key]; return save({ limits }, 'Limits saved. They hold from now on.'); } }) } }, 'Limits')));
   }
 
   function programRow(p) {
@@ -159,7 +161,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
       h('div.mt', button), result));
     drawn?.destroy();
     drawn = null;
-    if (shown?.print === a.base) drawn = drawPreview(result, shown.r, { channel, programs: a.doc.programs });
+    if (shown?.print === a.base) drawn = drawPreview(result, shown.r, { channel, programs: a.doc.programs, timeZone: a.doc.timeZone });
     previewFor = a.base + a.previewed;
   }
   let drawn = null, previewFor = null;
@@ -177,16 +179,17 @@ export async function automationTab(body, getProject, values, onStopChange, pres
       return;
     }
     clear(now).append(status(), outputs().length ? h('section.card.mt-lg', h('h2', 'Outputs'), h('ul.plain.mt', outputs().map(outputRow))) : h('div.card.mt-lg', h('p.muted', 'This project has no outputs yet.')));
-    const add = (dialog, extra) => dialog({ outputs: outputs(), limits: a.doc.limits, batches, save: putProgram, ...extra });
+    const add = (dialog, extra) => dialog({ outputs: outputs(), limits: a.doc.limits, batches, zone: projectClock(zoneOf()).name, save: putProgram, ...extra });
     clear(list).append(h('section.card.mt-lg', h('div.row.between.wrap', h('h2', 'Schedules and rules'),
       outputs().length && !a.broken ? h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: () => add(scheduleDialog) } }, icon('plus', 14), 'Schedule'),
         sensors().length ? h('button.btn.sm', { type: 'button', on: { click: () => add(ruleDialog, { sensors: sensors() }) } }, icon('plus', 14), 'Rule') : null) : null),
     a.doc.programs.length ? h('ul.plain.mt', a.doc.programs.map(programRow)) : h('p.muted.mt', 'A schedule switches something by the clock. A rule follows a sensor.'),
     a.doc.programs.length ? h('p.small.faint.mt', `Times are in the time zone ${a.doc.timeZone.replaceAll('_', ' ')}.`) : null));
     if (previewFor !== a.base + a.previewed) drawPreviewCard();
-    clear(logBox).append(h('section.card.mt-lg', h('h2', 'What happened'), a.log.length ? h('ul.plain.auto-log.mt', a.log.map((x) => {
+    const zone = projectClock(zoneOf(), a.log.length ? a.log.map((x) => x.ts) : undefined);
+    clear(logBox).append(h('section.card.mt-lg', h('h2', 'What happened'), a.log.length && zone.name ? h('p.small.faint', `Times are in the time zone of the project, ${zone.name}.`) : null, a.log.length ? h('ul.plain.auto-log.mt', a.log.map((x) => {
       const c = channel(x.output);
-      return h('li', h('span.num.muted', dateTime(x.ts)), ` ${c?.label ?? x.output}: ${c ? amount(c, x.value) : x.value}`, h('span.muted', ` (${{ program: x.reason, limit: `limit: ${x.reason}`, stop: 'emergency stop', manual: 'by hand', idle: x.reason || 'nothing asks for it' }[x.cause] ?? x.cause})`));
+      return h('li', h('span.num.muted', zone.long(x.ts)), ` ${c?.label ?? x.output}: ${c ? amount(c, x.value) : x.value}`, h('span.muted', ` (${{ program: x.reason, limit: `limit: ${x.reason}`, stop: 'emergency stop', manual: 'by hand', idle: x.reason || 'nothing asks for it' }[x.cause] ?? x.cause})`));
     })) : h('p.muted.mt', 'Every switch made by a schedule, a rule or a limit is listed here.')));
     const canDose = !getProject().dosing && channels().some((c) => c.kind === 'sensor' && /(^|_)ph($|_)/i.test(c.key)) && channels().some((c) => c.kind === 'actuator' && c.type === 'boolean');
     if (canDose) logBox.append(h('p.small.muted.mt', 'Small pumps that keep pH and EC in range have a page of their own: ', h('a.in-text', { href: `#/p/${project.id}/dosing` }, 'Dosing'), '.'));

@@ -313,6 +313,7 @@ test('when its settings cannot be read, the hub leaves it to each controller wha
   });
   const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
   await owner.stepUp();
+  await sync(0); // off, or its safe value could not change
   assert.equal((await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, limits: { refill: { safe: 1 } } } })).status, 200);
   await sync(1);
   await damage('{');
@@ -350,6 +351,7 @@ test('an "off" pressed while a version was tried is repeated after that version 
     if (how.startsWith('"on"')) {
       const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
       await owner.stepUp();
+      await sync(0); // off, or its safe value could not change
       assert.equal((await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, limits: { refill: { safe: 1 } } } })).status, 200);
       await command(1);
     } else {
