@@ -83,7 +83,7 @@ test('a schedule needs a preview, a code and simulation, and hands back after a 
 test('limits hold for the owner and for agents, and outlast a restart', async (t) => {
   const { hub, owner, id, get, put, command, value, until } = await setUp(t);
   const lock = { sensor: 'tank_level', block: 'below', at: 15, clear: 20 };
-  assert.equal((await put({ limits: { refill: { maxOnSec: 600, restSec: 300 }, valve_open: { interlocks: [lock] } } })).status, 200);
+  assert.equal((await put({ timeZone: hub.noonZone(), limits: { refill: { maxOnSec: 600, restSec: 300 }, valve_open: { interlocks: [lock] } } })).status, 200);
   await command('refill', 1);
   const counting = async () => (await get()).outputs.refill.todayMs;
   await until(counting, 'counting');

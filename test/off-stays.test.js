@@ -175,6 +175,19 @@ for (const live of [false, true]) {
   });
 }
 
+test('real hardware is still remembered after the owner set another safe value and took it back', async (t) => {
+  const { owner, base, node, owned, byAgent, put } = await setUp(t, { sim: false, first: motor({ min: 20 }) });
+  assert.equal(await owned(level), 200);
+  await node.sync({ values: {} });
+  await owner.call('PATCH', base, { sim: true });
+  assert.equal(await owned(motor({ min: 20 })), 200);
+  assert.equal(await put({ motor: { safe: 40 } }), 200);
+  assert.equal(await put({}), 200);
+  assert.equal(await byAgent(level), '');
+  for (let i = 1; i < 7; i++) assert.equal(await byAgent(...Array.from({ length: 75 }, (_, n) => motor({ key: `out_${i}_${n}` }))), '');
+  assert.match(await byAgent(motor({ min: 60 })), /safe value/);
+});
+
 test('a safe value that joins other limits does not make the next small change look like a new setting', async (t) => {
   const { owner, base, owned, put } = await setUp(t, { first: motor({ min: 20 }) });
   assert.equal(await put({ motor: { maxOnSec: 600 } }), 200);

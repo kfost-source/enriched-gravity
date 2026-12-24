@@ -22,6 +22,10 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
   All text stays readable, dashboards and the twin keep their own colors, and warnings, alarms and the emergency stop stay yellow and red.
   The choice is kept on each device.
 
+### Better
+
+- **Settings** end with the version of the app and a link to what changed in it.
+
 ## 1.0.0
 
 The app grew from a simulated twin into a hub that can look after real systems: it has limits, an emergency stop,

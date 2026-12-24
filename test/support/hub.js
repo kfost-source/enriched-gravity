@@ -140,6 +140,11 @@ export class Hub {
   now() {
     return Date.now() + this.offset + (this.date || 0);
   }
+  /** A time zone where it is about noon for the hub, for a test that counts "today" and must not meet midnight. */
+  noonZone() {
+    const ahead = 12 - new Date(this.now()).getUTCHours();
+    return `Etc/GMT${ahead > 0 ? '-' : '+'}${Math.abs(ahead)}`; // the signs of these names are the other way round
+  }
   async advance(ms) {
     this.offset += ms;
     const done = once(this.proc, 'message');

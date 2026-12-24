@@ -6,13 +6,14 @@
 //   npm run check:ui                      checks only
 //   npm run check:ui -- --shots <folder>  also saves a picture of each screen
 //   npm run check:ui -- --failed <folder> saves a picture of the screen when a check fails
+//   npm run check:ui -- --minutes <n>     gives up after so long (10 unless said) and tells where it was
 //   npm run check:ui -- --axe <file>      also runs the accessibility checker axe-core, see test/axe
 // A new screen only has to be added in furnish(): every check of all screens then includes it.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { Hub } from './lib/hub.js';
+import { Hub, running as started } from './lib/hub.js';
 import { Firefox, asked, lastUsed } from './lib/firefox.js';
 import { accessChecks } from './lib/access-check.js';
 import { offlineChecks } from './lib/offline-check.js';
@@ -24,8 +25,10 @@ import { lateChecks } from './lib/late-check.js';
 import { twinChecks } from './lib/twin-check.js';
 import { colorChecks } from './lib/colors-check.js';
 
-const { values: opt } = parseArgs({ options: { shots: { type: 'string' }, failed: { type: 'string' }, axe: { type: 'string' } } });
+const { values: opt } = parseArgs({ options: { shots: { type: 'string' }, failed: { type: 'string' }, axe: { type: 'string' }, minutes: { type: 'string', default: '10' } } });
 if (opt.shots) fs.mkdirSync(opt.shots, { recursive: true });
+const minutes = Number(opt.minutes);
+if (!(minutes > 0)) throw new Error('--minutes needs a number above 0.');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
 const says = (e) => String(e?.message ?? e);
@@ -33,9 +36,12 @@ const says = (e) => String(e?.message ?? e);
 const picture = (name, context) => opt.failed && fx && Promise.race([fx.pictures(opt.failed, name, context), wait(10_000).then(() => { throw new Error('no answer'); })])
   .catch((e) => console.log(`      No picture: ${e.message}`));
 const LIMIT_MS = 150_000; // the slowest check waits up to two minutes for the app to recover
+const running = new Set();
+let finished = 'the start';
 async function check(name, fn) {
   const used = new Set(), from = Date.now();
   let timer;
+  running.add(name);
   try {
     await Promise.race([lastUsed.run(used, fn), new Promise((_, no) => { timer = setTimeout(() => no(new Error('No end after 150 seconds.')), LIMIT_MS); })]);
     console.log(`ok    ${name}`);
@@ -47,8 +53,21 @@ async function check(name, fn) {
     if (used.size) await picture(name, [...used].at(-1));
   } finally {
     clearTimeout(timer);
+    running.delete(name);
+    finished = `"${name}"`;
   }
 }
+
+// A step between two checks can hang as well. Then this says where, instead of leaving no result at all.
+const whole = setTimeout(async () => {
+  failed++;
+  console.log(`FAIL  not done after ${minutes} minutes\n      ${running.size ? `Still running: ${[...running].join('; ')}` : 'No check was running.'}\n      The last one that ended: ${finished}`);
+  await picture('not done');
+  // Every check has hubs of its own. What does not end by itself is ended, so that nothing goes on after this.
+  await Promise.race([Promise.allSettled([...started].map((x) => (x instanceof Hub ? x.destroy() : x.close()))), wait(10_000)]);
+  for (const x of started) x.proc?.kill('SIGKILL');
+  process.exit(1);
+}, minutes * 60_000);
 
 /** An owner and projects for a started hub, and every screen with them: its name, its address and what it shows when it is ready. */
 async function furnish(hub) {
@@ -232,6 +251,20 @@ try {
     });
     await page.close();
   }
+  async function aboutCheck() {
+    await check('Settings end with the version, and a link to the notes for it that exist', async () => {
+      const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+      const page = await fx.page({ cookies: hub.cookies });
+      await page.goto(`${hub.origin}/#/settings`);
+      await page.until(`document.querySelector('.about')`);
+      const [last, said, link, address] = await page.eval(`(() => { const e = document.querySelector('.about'), a = e.querySelector('a'); return [!e.nextElementSibling, e.querySelector('dd').innerText, a.innerText, a.href]; })()`);
+      assert.deepEqual([last, said, link], [true, version, `What changed in version ${version}`]);
+      const [file, heading] = address.replace('https://github.com/kfost-source/enriched-gravity/blob/main/', '').split('#');
+      const headings = fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').match(/^#+ .+$/gm).map((x) => x.replace(/^#+ /, '').toLowerCase().replace(/[^\w -]/g, '').replace(/ /g, '-')); // as GitHub makes them
+      assert.ok(headings.includes(heading), `${file} has no heading #${heading}`);
+      await page.close();
+    });
+  }
   async function formChecks() {
     const page = await fx.page({ cookies: hub.cookies });
     const guide = written.guide.steps[0].id;
@@ -293,7 +326,7 @@ try {
     await page.close();
   }
 
-  await Promise.all([liveChecks(), formChecks(), chartChecks(), twinChecks(fx, hub, machine, check), colorChecks(fx, hub, SCREENS, check), ...[['desktop', 1280, 800], ['phone', 390, 844]].flatMap(([size, width, height]) => ['dark', 'light'].map(async (theme) => {
+  await Promise.all([liveChecks(), aboutCheck(), formChecks(), chartChecks(), twinChecks(fx, hub, machine, check), colorChecks(fx, hub, SCREENS, check), ...[['desktop', 1280, 800], ['phone', 390, 844]].flatMap(([size, width, height]) => ['dark', 'light'].map(async (theme) => {
     const page = await fx.page({ width, height, cookies: hub.cookies, preload: `() => { try { localStorage.setItem('eg-theme', '${theme}'); } catch {} }` });
     await page.goto(`${hub.origin}/`);
     for (const [name, hash, ready] of SCREENS) {
@@ -549,5 +582,6 @@ try {
   await fx?.close();
   await hub.destroy();
 }
+clearTimeout(whole);
 console.log(failed ? `\n${failed} failed` : '\nAll passed');
 process.exitCode = failed ? 1 : 0;
