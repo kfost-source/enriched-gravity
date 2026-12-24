@@ -10,7 +10,7 @@ import { BackupError } from './backup-file.js';
 import { cfg, masterKey, masterKeyIsFixed } from './config.js';
 import { log } from './log.js';
 import { migrate, UpgradeError } from './migrations.js';
-import { markLastUsed, noticeOlderCopy } from './older-copy.js';
+import { markLastUsed, noticeOlderCopy, patiently } from './older-copy.js';
 
 const file = path.join(cfg.dataDir, 'enriched-gravity.db');
 export const db = open();
@@ -30,11 +30,11 @@ function open() {
       const { from, to, backup } = migrate(db, { backupDir: path.join(cfg.dataDir, 'backups') });
       if (backup) log.info('upgraded', `database upgraded from version ${from} to ${to}. The previous one is saved as ${backup}`);
       // FULL: whatever the hub has saved is on the disk before it goes on, so a power cut does not take it back. See dispensable().
-      db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;'); // fullfsync: only macOS knows it, and only waits with it
+      patiently(() => db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;')); // fullfsync: only macOS knows it, and only waits with it
       db.prepare('SELECT count(*) FROM docs').get(); // from the first read on, a restore sees that the hub is running
       const { older, error, unknown } = noticeOlderCopy(db, cfg.dataDir);
       if (older) log.warn('older_copy', 'This database is an older copy, not the one that was used last. Nobody can tell what was stopped since, so the emergency stop is on in every project with outputs, and schedules, rules and dosing are off. Look at your hardware before you release it.');
-      if (unknown) log.error('older_copy_unknown', `The hub could not check whether this database is an older copy that somebody put in place: ${error.message}\nIf you did that, press the emergency stop in every project now. Otherwise nothing is wrong with your data. ${path.join(cfg.dataDir, 'last-used')} has to be a file that the hub can read. If it is not, stop the hub and delete it.`, { error });
+      if (unknown) log.error('older_copy_unknown', `The hub could not check whether this database is an older copy that somebody put in place: ${error.message}\nIf you did that, press the emergency stop in every project now: later starts will not notice it either. The hub has to be able to read the file ${path.join(cfg.dataDir, 'last-used')}. If it cannot, stop the hub, delete it, and start the hub again.`, { error });
       else if (error) notMarked(error);
       return db;
     });

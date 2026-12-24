@@ -7,12 +7,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { keepStops, pauseAutomation } from './automation-restore.js';
-import { syncDir } from './backup.js';
 import { keepDosed } from './dosing-restore.js';
 import { UpgradeError } from './migrations.js';
 
 const fileOf = (dataDir) => path.join(dataDir, 'last-used');
-const BUSY = 5, TRIES = 6; // with the 5 seconds that store.js lets SQLite wait, half a minute
+const BUSY = 5, PATIENCE = 30_000;
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const isMark = (v) => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
 
 /** The mark in the file, and when it was written. Nothing if there is none, or something else. */
@@ -23,6 +23,17 @@ function inFile(dataDir) {
   } catch (e) {
     if (e.code === 'ENOENT') return { known: null };
     throw e;
+  }
+}
+/** Another program, such as one that copies the data, will be done soon. If not, the hub does not start: it could not check what follows. */
+export function patiently(fn, ms = PATIENCE) {
+  for (const from = performance.now(); ; pause(100)) { // SQLite itself does not wait for everything
+    try {
+      return fn();
+    } catch (e) {
+      if ((e.errcode & 0xff) !== BUSY) throw e;
+      if (performance.now() - from >= ms) throw new UpgradeError('Another program is using this database, most likely a copy of the app that is still running, or one that copies the data.\nNothing was changed. Stop it, then start this version again.', { cause: e });
+    }
   }
 }
 function inDatabase(db, id = 'lastUsed') {
@@ -86,10 +97,24 @@ function markFile(db, dataDir) {
         return syncDir(dataDir); // otherwise a power cut after the next mark can bring back the file from before this one
       } catch (e) {
         if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || tries >= 5) throw e;
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); // on Windows a virus scanner may hold it for a moment
+        pause(20); // on Windows a virus scanner may hold it for a moment
       }
     }
   });
+}
+
+/** Keep finished work through a power cut. Folders cannot be opened for this on Windows. */
+export function syncDir(dir) {
+  try {
+    const fd = fs.openSync(dir, 'r');
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    /* not possible here */
+  }
 }
 
 /** For a database that takes the place of the current one in a proper way. */
@@ -102,9 +127,9 @@ export const forgetLastUsed = (dataDir) => fs.rmSync(fileOf(dataDir), { force: t
  */
 export function noticeOlderCopy(db, dataDir) {
   let older = false, isKnown = false;
-  for (let tries = 1; ; tries++) try {
+  try {
     // Read while nobody else can write: a hub that is just stopping writes a mark, too.
-    atOnce(db, () => {
+    patiently(() => atOnce(db, () => {
       const { known, time } = inFile(dataDir), { now, before } = inDatabase(db);
       if (known && known !== now && known !== before) {
         // A version from before there were marks writes none. If it has run on this database since, the owner has decided
@@ -113,12 +138,10 @@ export function noticeOlderCopy(db, dataDir) {
       }
       isKnown = true;
       if (!older) mark(db, known);
-    });
-    break;
+    }));
   } catch (error) {
-    if ((error.errcode & 0xff) === BUSY && tries < TRIES) continue; // another program, such as one that copies the data, will be done soon
-    if (older) throw error;
-    return { older, error, unknown: !isKnown }; // nothing has changed, so the next start can tell
+    if (older || error instanceof UpgradeError) throw error;
+    return { older, error, unknown: !isKnown }; // once the hub has run on it, later starts cannot tell either
   }
   if (older) {
     try {

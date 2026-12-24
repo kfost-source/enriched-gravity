@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
+import { patiently } from '../server/older-copy.js';
 import { Hub, SECOND } from './support/hub.js';
 
 const NAMES = ['', '-wal', '-shm'].map((x) => `enriched-gravity.db${x}`);
@@ -133,17 +134,19 @@ test('a database that another program holds at the start is still checked, and a
   const { hub, get, put, copy, file } = await setUp(t);
   copy('now.db');
   await hub.restart(() => {});
-  await hub.stop();
-  put(file('now.db'));
-  const other = new DatabaseSync(file(NAMES[0]));
-  other.exec('PRAGMA journal_mode = WAL; BEGIN IMMEDIATE');
-  const boot = hub.boot();
-  await new Promise((r) => setTimeout(r, 8000)); // longer than the hub waits for anything else
-  other.exec('ROLLBACK');
-  other.close();
-  await boot;
-  assert.match(hub.log, OLDER);
-  assert.equal((await get()).stop, true);
+  for (const mode of ['DELETE', 'WAL']) {
+    await hub.stop();
+    put(file('now.db'));
+    const other = new DatabaseSync(file(NAMES[0]));
+    other.exec(`PRAGMA journal_mode = ${mode}; BEGIN IMMEDIATE`);
+    const boot = hub.boot();
+    await new Promise((r) => setTimeout(r, 7000)); // longer than SQLite waits
+    other.exec('ROLLBACK');
+    other.close();
+    await boot;
+    assert.match(hub.log, OLDER, mode);
+    assert.equal((await get()).stop, true, mode);
+  }
 
   await hub.stop();
   fs.rmSync(file('last-used'));
@@ -155,6 +158,19 @@ test('a database that another program holds at the start is still checked, and a
   fs.rmdirSync(file('last-used'));
   await hub.boot();
   assert.doesNotMatch(hub.log, /could not/);
+});
+
+test('a database that stays busy is not used unchecked', () => {
+  const busy = Object.assign(new Error('database is locked'), { errcode: 5 });
+  let asked = 0;
+  assert.throws(() => patiently(() => {
+    asked++;
+    throw busy;
+  }, 300), /Another program is using this database/);
+  assert.ok(asked > 1);
+  assert.throws(() => patiently(() => {
+    throw new Error('something else');
+  }), /something else/);
 });
 
 test('the mark belongs to the owner of the folder, also after a start with sudo', { skip: process.getuid?.() !== 0 && 'only root can give files away' }, async (t) => {

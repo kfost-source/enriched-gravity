@@ -8,7 +8,7 @@ import { db, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { cleanJpeg, BadImage } from './jpeg.js';
-import { syncDir } from './backup.js';
+import { syncDir } from './older-copy.js';
 
 const DIR = path.join(cfg.dataDir, 'photos');
 const MAX_PHOTOS = 1000; // per project
