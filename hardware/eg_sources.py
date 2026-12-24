@@ -16,4 +16,6 @@ start(settings, folder, log) returns at once, without waiting for a device, an o
 A source only reads. Outputs need devices.json and an approval, see DEVICES.md.
 """
 
-SOURCES = ()
+import eg_modbus_home
+
+SOURCES = (eg_modbus_home,)
