@@ -7,7 +7,7 @@ import path from 'node:path';
 import { axeCheck } from './access-check.js';
 import { Hub } from './hub.js';
 
-const TAB = '\uE004', ENTER = '\uE007', ESCAPE = '\uE00C', TYPED = 'Half a na';
+const TAB = '\uE004', SHIFT = '\uE008', ENTER = '\uE007', ESCAPE = '\uE00C', TYPED = 'Half a na';
 const STOP = '.estop button';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -115,8 +115,17 @@ export async function reachChecks(fx, check, shots, axe) {
       if (size === 'desktop') {
         await check('the emergency stop can be reached and pressed with the keyboard while a dialog is open', async () => {
           const wrote = await open('automation', [['main button', 'Schedule']]);
-          for (let i = 0; i < 30 && !(await page.eval(`!!document.activeElement.closest('.estop')`)); i++) await page.key(TAB);
-          assert.ok(await page.eval(`!!document.activeElement.closest('.estop') && document.activeElement.matches(':focus-visible')`), 'the Tab key does not reach it');
+          const there = () => page.eval(`!!document.activeElement.closest('.estop')`);
+          for (let i = 0; i < 30 && !(await there()); i++) await page.key(TAB);
+          assert.ok(await there(), 'the Tab key does not reach it');
+          // Firefox shows the focus only in the window in front, and other checks open windows meanwhile. So go there again, in front.
+          const shown = () => page.eval(`document.activeElement.matches('.estop *:focus-visible')`);
+          for (let i = 0; i < 10 && !(await shown()); i++) {
+            await page.browser.send('browsingContext.activate', { context: page.context });
+            await page.key(TAB, SHIFT);
+            await page.key(TAB);
+          }
+          assert.ok(await shown(), 'nobody sees that the Tab key reached it');
           await page.key(ENTER);
           await held(wrote);
           assert.ok(await page.eval(`!!document.activeElement.closest('.estop')`), 'the keyboard lost its place');
