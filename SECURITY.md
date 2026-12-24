@@ -417,7 +417,7 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   Python modules that a driver uses are not noticed; `approve` names them. No driver is
   confined, so read it before you test or approve it: see [hardware/DEVICES.md](hardware/DEVICES.md).
 
-- **The program at home** (`hardware/home.py`) offers the hub the names of sensors that it finds over MQTT, only after a yes on that
+- **The program at home** (`hardware/home.py`) offers the hub the names of sensors that it finds over MQTT or in Home Assistant, only after a yes on that
   computer, and sends readings only for the names that the owner added in the app. Whoever controls the hub could therefore read any sensor that was
   offered. They can't reach an output this way: outputs need `devices.json` and its approval on that computer. The pairing code goes only to the
   address that was typed, over HTTPS, and follows no redirect.
@@ -425,6 +425,11 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   used. Without TLS, the client connects only to addresses on a private network; whoever is on that network can then read the password
   and the messages. Whoever can write to the MQTT server can send false readings and switch its devices past every limit here. A limit
   on an MQTT switch also ends with the network, so the device needs one of its own.
+- **Home Assistant.** Its access token stays in a file of its own on the computer at home, readable by that user only. It is never printed and never goes to the hub.
+  The program sends it only to the address that was typed, follows no redirect, uses no proxy, and without HTTPS connects only to addresses on a private
+  network; whoever is on that network can then read the token. The token can do whatever its user can in Home Assistant, so make one for a user without
+  administrator rights. The hub can't reach anything there: it gets the names of sensors after a yes, and readings of those that were picked. Switches need
+  `devices.json` and its approval, and whoever controls Home Assistant can switch them past every limit here.
 
 ## Before you go online
 

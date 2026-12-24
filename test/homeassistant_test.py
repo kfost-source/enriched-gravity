@@ -1,0 +1,478 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Home Assistant as a source, against a small pretend one on this computer."""
+import contextlib
+import datetime
+import http.server
+import importlib.util
+import io
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import unittest.mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "hardware"))
+sys.dont_write_bytecode = True
+
+import devices  # noqa: E402
+import eg_homeassistant as ha  # noqa: E402
+import eg_io  # noqa: E402
+import home  # noqa: E402
+
+TOKEN = "a-secret.token_1"
+DAY = 86400
+
+
+class Pretend:
+    """Just enough of Home Assistant's REST interface. Written apart from the client, from its documentation."""
+
+    def __init__(self):
+        self.token, self.states, self.asked, self.calls, self.running = TOKEN, {}, [], [], "RUNNING"
+        self.obeys, self.slow, self.instead, self.ahead, self.late, self.dated = True, 0, None, 0, 0, True
+        self.set("zone.home", "0", age=30 * DAY)
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def answer(self, status, body, headers=()):
+                raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+                self.send_response(status)
+                for item in headers:
+                    self.send_header(*item)
+                if not any(name == "Content-Length" for name, _ in headers):
+                    self.send_header("Content-Length", str(len(raw)))
+                else:
+                    self.close_connection = True
+                self.end_headers()
+                with contextlib.suppress(OSError):
+                    self.wfile.write(raw)
+
+            def send_header(self, name, value):
+                if name != "Date" or outer.dated:
+                    super().send_header(name, value)
+
+            def date_time_string(self, timestamp=None):
+                return super().date_time_string(time.time() + outer.ahead)
+
+            def handle_one(self):
+                outer.asked.append((self.command, self.path))
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if self.headers["Authorization"] != "Bearer " + outer.token:
+                    return self.answer(401, {"message": "401: Unauthorized"})
+                if outer.instead:
+                    return self.answer(*outer.instead)
+                if self.command == "POST":
+                    _, _, _, domain, service = self.path.split("/")
+                    entity = json.loads(body)["entity_id"]
+                    outer.calls.append((domain, service, entity))
+                    if outer.obeys:
+                        timer = threading.Timer(outer.late, outer.set, (entity, service[5:]))
+                        timer.start()
+                        if not outer.late:
+                            timer.join()
+                    time.sleep(outer.slow)
+                    return self.answer(200, [])
+                if self.path == "/api/config":
+                    return self.answer(200, {"state": outer.running, "version": "2026.12.3"})
+                if self.path == "/api/states":
+                    return self.answer(200, list(outer.states.values()))
+                state = outer.states.get(self.path[len("/api/states/"):])
+                return self.answer(200, state) if state else self.answer(404, {"message": "Entity not found."})
+
+            do_GET = do_POST = handle_one
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = "http://127.0.0.1:%d" % self.server.server_port
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def set(self, entity, state, age=0, **attributes):
+        at = datetime.datetime.fromtimestamp(time.time() + self.ahead - age, datetime.timezone.utc).isoformat()
+        self.states[entity] = {"entity_id": entity, "state": state, "attributes": attributes or self.states.get(entity, {}).get("attributes", {}),
+                               "last_changed": at, "last_reported": at, "last_updated": at, "context": {}}
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def until(check, seconds=10):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            if check():
+                return True
+        time.sleep(0.02)
+    return False
+
+
+class WithPretend(unittest.TestCase):
+    def setUp(self):
+        self.there, self.said = Pretend(), []
+        self.addCleanup(self.there.close)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        ha.save_token(os.path.join(self.folder, ha.TOKEN_FILE), TOKEN)
+        self.settings = {"url": self.there.url, "token_file": ha.TOKEN_FILE}
+        self.patch(ha, "ROUND_SECONDS", 0.1)
+        self.patch(ha, "LOOK_SECONDS", 0.3)
+
+    def patch(self, where, name, value):
+        patch = unittest.mock.patch.object(where, name, value)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def source(self):
+        source = ha.start(self.settings, self.folder, self.said.append)
+        self.addCleanup(source.close)
+        return source
+
+    def ready(self):
+        source = self.source()
+        self.assertTrue(until(lambda: source.results() is not None), source.problem)
+        return source
+
+    def tank(self, state="19.5", age=0, **more):
+        self.there.set("sensor.tank", state, age, **{"unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Tank", **more})
+
+
+class Readings(WithPretend):
+    def test_what_is_offered(self):
+        self.tank()
+        self.there.set("sensor.phone", "80", unit_of_measurement="%", device_class="battery", friendly_name="A phone")
+        self.there.set("binary_sensor.door", "on", friendly_name="Door")
+        self.there.set("switch.pump", "off", friendly_name="Pump")
+        self.there.set("sensor.words", "sunny", friendly_name="Weather")
+        self.there.set("light.lamp", "off", assumed_state=True)
+        self.there.states["odd"] = {"entity_id": "../../x", "attributes": {}}
+        self.there.states["odd2"] = {"entity_id": "sensor.a", "attributes": 5}
+        self.there.states["odd3"] = {"entity_id": "sensor.b", "attributes": {"state_class": "x", "device_class": ["x"], "friendly_name": "\x1b[2J"}}
+        source = self.source()
+        listed = []
+        self.assertTrue(until(lambda: listed.extend(source.results() or ()) or listed))
+        self.assertEqual([(f["name"], f["label"], f["unit"], f["type"], f["output"]) for f in listed], [
+            ("homeassistant:binary_sensor.door", "Door", "", "boolean", False), ("homeassistant:sensor.tank", "Tank", "°C", "number", False),
+            ("homeassistant:sensor.b", "?[2J", "", "number", False), ("homeassistant:sensor.phone", "A phone", "%", "number", False)])
+        self.assertIsNone(source.results(), "nothing new")
+        found = {f["name"]: f for f in ha.look(self.settings, self.folder)}
+        self.assertEqual(found["homeassistant:switch.pump"]["settings"], {"entity": "switch.pump"})
+        self.assertIn("only assumes", found["homeassistant:light.lamp"]["problem"])
+
+    def test_readings_and_their_age(self):
+        self.tank(age=75)
+        self.there.set("binary_sensor.door", "on", age=3 * DAY)
+        source = self.ready()
+        value, age = source.value("homeassistant:sensor.tank")
+        self.assertEqual(value, 19.5)
+        self.assertTrue(74 <= age <= 80, age)
+        value, age = source.value("homeassistant:binary_sensor.door")
+        self.assertIs(value, True)
+        self.assertGreaterEqual(age, 3 * DAY - 1)
+        self.tank("20.25")
+        self.assertTrue(until(lambda: source.value("homeassistant:sensor.tank")[0] == 20.25))
+        self.assertLess(source.value("homeassistant:sensor.tank")[1], 3)
+        self.assertIn(("GET", "/api/states/sensor.tank"), self.there.asked)
+        for word in ("unavailable", "unknown", "warm", "", "nan", None, ["on"], True):
+            self.tank(word)
+            with self.subTest(word):
+                self.assertTrue(until(lambda: self.fails(source, "homeassistant:sensor.tank")))
+        self.tank("21")
+        self.assertTrue(until(lambda: source.value("homeassistant:sensor.tank")[0] == 21))
+        del self.there.states["sensor.tank"]
+        self.assertTrue(until(lambda: self.fails(source, "homeassistant:sensor.tank")))
+        self.assertRaises(KeyError, source.value, "homeassistant:switch.none")
+
+    def fails(self, source, name):
+        try:
+            source.value(name)
+        except (OSError, ValueError, KeyError):
+            return True
+
+    def test_the_age_goes_on_while_nobody_answers(self):
+        self.tank()
+        source = self.ready()
+        name = "homeassistant:sensor.tank"
+        state, age, at, clock = source.heard[name]
+        source.closing.set()
+        time.sleep(0.4)
+        source.heard[name] = (state, 5, at - 20, clock - 20)
+        self.assertGreaterEqual(source.value(name)[1], 25)
+        source.heard[name] = (state, 5, time.monotonic(), time.time() - 100)
+        self.assertTrue(self.fails(source, name), "the computer has slept")
+
+    def test_what_comes_from_its_memory_has_no_age(self):
+        self.tank()
+        self.there.set("zone.home", "0", age=60)  # it started a minute ago
+        source = self.ready()
+        self.assertEqual(source.value("homeassistant:sensor.tank"), (19.5, None))
+        self.there.set("zone.home", "0", age=ha.MEMORY_SECONDS + 5)
+        self.tank("20")
+        self.assertTrue(until(lambda: source.value("homeassistant:sensor.tank")[1] is not None))
+
+    def test_the_first_state_after_being_away_has_no_age(self):
+        self.tank()
+        source, name = self.ready(), "homeassistant:sensor.tank"
+        self.assertIsNotNone(source.value(name)[1])
+        for away in ("unavailable", None):
+            if away:
+                self.tank(away)
+            else:
+                del self.there.states["sensor.tank"]
+            self.assertTrue(until(lambda: self.fails(source, name)))
+            self.tank("5")
+            self.assertTrue(until(lambda: source.value(name)[0] == 5))
+            time.sleep(0.5)
+            self.assertIsNone(source.value(name)[1])
+            self.tank("5")
+            self.assertTrue(until(lambda: source.value(name)[1] is not None))
+
+    def test_while_it_starts_nothing_counts(self):
+        self.tank()
+        source = self.ready()
+        before = source.found
+        self.there.running = "NOT_RUNNING"
+        self.there.states.clear()
+        self.assertTrue(until(lambda: self.fails(source, "homeassistant:sensor.tank")))
+        self.assertIn("still starting", source.problem)
+        self.assertEqual(source.found, before, "nothing is taken off the list meanwhile")
+
+    def test_its_own_clock_counts(self):
+        self.there.ahead = -40 * DAY
+        self.there.set("zone.home", "0", age=30 * DAY)
+        self.tank(age=50)
+        source = self.ready()
+        name = "homeassistant:sensor.tank"
+        self.assertTrue(48 <= source.value(name)[1] <= 56)
+        self.there.ahead -= DAY  # it goes back
+        self.assertTrue(until(lambda: source.value(name)[1] is None))
+        self.there.ahead += DAY
+        self.assertTrue(until(lambda: source.value(name)[1] is not None))
+        self.there.dated = False
+        self.assertTrue(until(lambda: source.value(name)[1] is None))
+        self.there.dated = True
+        self.there.states["sensor.tank"]["last_reported"] = "yesterday"
+        self.assertTrue(until(lambda: source.value(name)[1] is None))
+        del self.there.states["sensor.tank"]["last_reported"]
+        self.assertTrue(until(lambda: source.value(name)[1] is not None), "older versions only have last_updated")
+
+    def test_a_new_unit_waits_until_the_hub_knows(self):
+        self.tank()
+        source, name = self.ready(), "homeassistant:sensor.tank"
+        self.tank("67", unit_of_measurement="°F")
+        self.assertTrue(until(lambda: self.fails(source, name)))
+        self.assertTrue(until(lambda: [f for f in source.results() or () if f["unit"] == "°F"]))
+        self.assertEqual(source.value(name)[0], 67)
+
+    def test_a_device_that_is_away_stays_in_the_list(self):
+        self.tank()
+        source = self.ready()
+        self.there.states["sensor.tank"].update(state="unavailable", attributes={})
+        time.sleep(0.8)
+        self.assertIsNone(source.results())
+        del self.there.states["sensor.tank"]
+        self.assertTrue(until(lambda: source.results() == []))
+
+    def test_a_lost_connection_ends_every_reading_and_comes_back(self):
+        self.tank()
+        source, name = self.ready(), "homeassistant:sensor.tank"
+        for instead in ((500, {}), (200, b"[" * 100_000), (200, b"<html>"), (200, []), (200, b"\xff"), (404, {}), (200, b"{}", [("Content-Length", "50")]), (200, b"[1]", [("Transfer-Encoding", "chunked")])):
+            self.there.instead = instead
+            with self.subTest(instead[:1]):
+                self.assertTrue(until(lambda: self.fails(source, name)))
+                self.there.instead = None
+                self.assertTrue(until(lambda: source.value(name)[0] == 19.5))
+        self.patch(ha, "LARGEST", 1000)
+        self.tank("1", friendly_name="x" * 2000)
+        self.assertTrue(until(lambda: self.fails(source, name)))
+        self.assertTrue(any("too long" in line for line in self.said))
+
+    def test_many_are_asked_for_at_once(self):
+        for i in range(30):
+            self.there.set("sensor.s%d" % i, str(i), unit_of_measurement="W", device_class="power")
+        self.patch(ha, "LOOK_SECONDS", 60)
+        source = self.ready()
+        for i in range(30):
+            source.value("homeassistant:sensor.s%d" % i)
+        time.sleep(0.5)
+        self.there.asked.clear()
+        self.there.set("sensor.s29", "77")
+        self.assertTrue(until(lambda: source.value("homeassistant:sensor.s29")[0] == 77))
+        self.assertLessEqual({path for _, path in self.there.asked}, {"/api/states", "/api/config"})
+
+
+class Trust(WithPretend):
+    def test_a_wrong_token_is_not_tried_again_and_again(self):
+        self.there.token = "another"
+        source = self.source()
+        self.assertTrue(until(lambda: "token" in source.problem))
+        time.sleep(0.6)
+        self.assertEqual(len(self.there.asked), 1, "it warns its owner about each try")
+        self.assertEqual(len(self.said), 1)
+        self.assertNotIn(TOKEN, str(self.said))
+
+    def test_the_token_goes_nowhere_else(self):
+        other = Pretend()
+        self.addCleanup(other.close)
+        self.there.instead = (307, {}, [("Location", other.url + "/api/config")])
+        source = self.source()
+        self.assertTrue(until(lambda: "another address" in source.problem))
+        self.there.instead = None
+        with unittest.mock.patch.dict(os.environ, {"http_proxy": other.url, "no_proxy": ""}):
+            self.assertTrue(until(lambda: source.results() is not None))
+        self.assertEqual(other.asked, [])
+
+    def test_without_encryption_only_at_home(self):
+        self.patch(ha, "at_home", lambda address: False)
+        source = self.source()
+        self.assertTrue(until(lambda: "https" in source.problem))
+        self.assertEqual(self.there.asked, [])
+
+    def test_a_connection_that_ends_is_not_made_again_unseen(self):
+        with ha.Server(self.settings, self.folder).connection() as connection:
+            connection.http.close()
+            self.assertRaises(OSError, connection.ask, "/api/config")
+        self.assertEqual(self.there.asked, [])
+
+    def test_settings_with_mistakes(self):
+        good = {"url": "http://ha.local:8123", "token_file": "t"}
+        self.assertEqual(ha.check_settings(good), good)
+        for change in ({"url": "ha.local"}, {"url": "ftp://ha.local"}, {"url": "http://"}, {"url": "http://a:b@ha.local"}, {"url": "http://ha.local/lovelace"}, {"url": "http://ha.local:x"},
+                       {"url": "http://ha.local\r\nX: y"}, {"url": "http://ha.local?x"}, {"url": 5}, {"token": "x"}, {"token_file": ""}, {"ca_file": "x"}):
+            with self.subTest(change), self.assertRaises(ValueError):
+                ha.check_settings({**good, **change})
+        for wrong in (None, [], {}):
+            self.assertRaises(ValueError, ha.check_settings, wrong)
+        for typed, url in (("homeassistant.local", "http://homeassistant.local:8123"), ("10.0.0.2:80", "http://10.0.0.2:80"), ("fd12::1", "http://[fd12::1]:8123"),
+                           ("http://ha.local:8123/lovelace/0", "http://ha.local:8123"), ("https://ha.example.org/", "https://ha.example.org")):
+            self.assertEqual(ha.address_from(typed), url)
+        for wrong in ("ftp://x", "a b", "http://a:b@c", "x:99999", "http://"):
+            self.assertRaises(ValueError, ha.address_from, wrong)
+        for text in ("", "two words", "a\nb", "é"):
+            ha.save_token(os.path.join(self.folder, "bad"), text)
+            with self.subTest(text), self.assertRaises(ValueError) as raised:
+                ha.Server(dict(self.settings, token_file="bad"), self.folder)
+            self.assertNotIn(text or "?", str(raised.exception))
+        if os.name == "posix":
+            os.chmod(os.path.join(self.folder, ha.TOKEN_FILE), 0o644)
+            self.assertRaisesRegex(ValueError, "read by others", ha.Server, self.settings, self.folder)
+
+    def test_the_questions(self):
+        self.tank()
+        self.there.set("switch.pump", "off")
+        os.unlink(os.path.join(self.folder, ha.TOKEN_FILE))
+        with socket.create_server(("127.0.0.1", 0)) as free:
+            closed = free.getsockname()[1]
+        answers, tokens = "127.0.0.1:%d\n%s/lovelace/0\n%s\n" % (closed, self.there.url, self.there.url), ["wrong", TOKEN]
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdin", io.StringIO(answers)), unittest.mock.patch.object(ha.getpass, "getpass", lambda text: tokens.pop(0)), contextlib.redirect_stdout(out):
+            self.assertEqual(ha.set_up(self.folder, home.ask, None), self.settings)
+        self.assertEqual(tokens, [], "no token is asked for before something answers there")
+        said = out.getvalue()
+        self.assertIn("Tank (°C)", said)
+        self.assertIn("1 switches", said)
+        self.assertNotIn(TOKEN, said)
+        path = os.path.join(self.folder, ha.TOKEN_FILE)
+        with open(path, encoding="utf-8") as fh:
+            self.assertEqual(fh.read().strip(), TOKEN)
+        if os.name == "posix":
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        with unittest.mock.patch("sys.stdin", io.StringIO("\n")), contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(ha.set_up(self.folder, home.ask, None))
+
+
+class Switching(WithPretend):
+    def setUp(self):
+        super().setUp()
+        self.there.set("switch.pump", "off", friendly_name="Pump")
+
+    def pump(self):
+        spec = importlib.util.spec_from_file_location("ha_switch", os.path.join(HERE, "..", "hardware", "drivers", "homeassistant_switch", "driver.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        access = eg_io.NetworkIO(None, ha.Switches(self.settings, self.folder))
+        return module.Driver({"entity": "switch.pump", "safe_on": False}, access)
+
+    def test_it_counts_only_what_is_reported(self):
+        self.there.set("switch.pump", "on")
+        pump = self.pump()
+        self.assertEqual(self.there.calls, [("switch", "turn_off", "switch.pump")], "it begins safe")
+        pump.write("on", True)
+        self.assertEqual(pump.state(), {"on": True})
+        pump.safe()
+        self.assertEqual(pump.state(), {"on": False})
+        self.there.late = 0.8
+        pump.write("on", True)
+        self.there.late, self.there.obeys = 0, False
+        self.assertRaisesRegex(OSError, "did not switch", pump.safe)
+
+    def test_an_old_report_does_not_confirm_after_a_doubt(self):
+        pump = self.pump()
+        self.there.obeys = False
+        self.assertRaises(OSError, pump.write, "on", True)  # perhaps still on its way
+        self.assertRaisesRegex(OSError, "not confirmed", pump.safe)
+        self.there.obeys = True
+        pump.safe()
+
+    def test_a_call_that_hangs_ends(self):
+        pump = self.pump()
+        self.there.slow, self.there.obeys = 6, False
+        begun = time.monotonic()
+        self.assertRaises(OSError, pump.write, "on", True)
+        self.assertLess(time.monotonic() - begun, 5)
+
+    def test_switched_on_by_somebody_else(self):
+        pump = self.pump()
+        self.there.set("switch.pump", "on")
+        self.assertRaisesRegex(OSError, "something else", pump.state)
+        self.assertEqual(pump.state(), {"on": False})
+
+    def test_out_of_reach_is_never_off(self):
+        pump = self.pump()
+        for word in ("unavailable", "unknown", "", None):
+            self.there.set("switch.pump", word)
+            self.assertRaises(OSError, pump.state)
+        self.there.set("switch.pump", "off", assumed_state=True)
+        self.assertRaisesRegex(OSError, "assumes", pump.state)
+        self.there.set("switch.pump", "off", friendly_name="Pump")
+        self.there.running = "STARTING"
+        self.assertRaisesRegex(OSError, "starting", pump.state)
+        self.there.running = "RUNNING"
+        self.there.states.clear()
+        self.assertRaises(OSError, pump.state)
+
+    def test_only_switches_can_be_switched(self):
+        switches = ha.Switches(self.settings, self.folder)
+        for entity in ("lock.door", "homeassistant.restart", "switch.a/../../x", "switch"):
+            self.assertRaises(ValueError, switches.turn, entity, True)
+        self.assertEqual(self.there.calls, [])
+
+    def test_find_approve_and_connect(self):
+        config = os.path.join(self.folder, "devices.json")
+        program = [sys.executable, os.path.join(HERE, "..", "hardware", "devices.py")]
+        env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        found = subprocess.run(program + ["find", self.there.url, "--token-file", ha.TOKEN_FILE, "--out", config], input=b"all\n60\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=60)
+        self.assertEqual(found.returncode, 0, found.stdout.decode())
+        shown = subprocess.run(program + ["approve", config], input=b"yes\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=60)
+        self.assertEqual(shown.returncode, 0, shown.stdout.decode())
+        self.assertIn("switched over the network", shown.stdout.decode())
+        self.assertNotIn(TOKEN, (found.stdout + shown.stdout).decode())
+        connected = devices.connect(config, os.path.join(HERE, "..", "hardware", "drivers"))
+        connected.apply("pump", 1)
+        self.assertEqual(self.there.states["switch.pump"]["state"], "on")
+        connected.safe()
+        self.assertEqual(self.there.states["switch.pump"]["state"], "off")
+
+
+if __name__ == "__main__":
+    unittest.main()
