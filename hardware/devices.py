@@ -3,6 +3,7 @@
 """Connect devices to an Enriched Gravity hub through drivers. See DEVICES.md.
 
     python3 devices.py find 192.168.1.10          # devices on your network, through an MQTT server
+    python3 devices.py find wifi                  # Wi-Fi devices that answer without a server
     python3 devices.py list                       # the drivers in the drivers folder
     python3 devices.py test relay                 # the compatibility test, on a fake device
     python3 devices.py approve devices.json       # shows everything, then asks you
@@ -16,12 +17,14 @@ import threading
 import time
 
 import eg_node
+import eg_wifi_find
 from eg_check import check_driver, code_problems, load_fake, local_modules, read_files
 from eg_devices import INTERFACE, DeviceError, Devices, check_declaration, check_devices, check_imports, clean, fingerprint, load, parse
 from eg_fake import FakeIO
 from eg_find import TOPICS, Finder
 from eg_io import LinuxIO, NetworkIO
 from eg_mqtt import Mqtt, check_settings
+from eg_wifi import Wifi
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAFE_SECONDS = 5  # shorter than HANG_SECONDS in eg_node.py
@@ -111,6 +114,10 @@ def summary(items, io):
             out.append("  WARNING   it also uses %s, so it can do more than talk to its device. Changes to that are not noticed" % ", ".join(d["imports"]))
         if "mqtt" in d["uses"] and any(p["kind"] == "actuator" and k in item["channels"] for k, p in item["points"].items()):
             out.append("  WARNING   it is switched over the network. If that, the MQTT server or this program fails, nothing here can switch it off. Set the device to do so by itself")
+        if "wifi" in d["uses"] and any(p["kind"] == "actuator" and k in item["channels"] for k, p in item["points"].items()):
+            back = item["settings"].get("back_after") if item["settings"].get("kind") != "homewizard" else None
+            out.append("  WARNING   it is switched over the network. If that or this program fails, nothing here can switch it off. " + (
+                "The device is told to go back by itself after %d s, but this was never tried with a real one" % back if back else "This device can't be told to go back by itself"))
     if io:
         out += ["", "Pins, buses and servers: " + json.dumps(io)]
     return "\n".join(out)
@@ -211,6 +218,12 @@ def key_for(label, taken):
 def command_find(args):
     if os.path.lexists(args.out):
         raise DeviceError("%s is already there. Choose another name with --out" % args.out)
+    if args.server == "wifi":
+        try:
+            found = eg_wifi_find.offers(eg_wifi_find.search(os.path.dirname(os.path.abspath(args.out)), ask) or [])
+        except (OSError, ValueError) as e:
+            raise DeviceError(str(e))
+        return write_found(args, found, {}, "Nothing found that can be used. See DEVICES.md, \"Wi-Fi devices without a server\".")
     try:
         server = server_from(args.server)
     except ValueError as e:
@@ -232,7 +245,11 @@ def command_find(args):
     print("Listening for %d seconds ..." % args.seconds, flush=True)
     time.sleep(args.seconds)
     client.close()
-    found = finder.results()
+    return write_found(args, finder.results(), {"mqtt": server}, "Nothing found that can be used. In Zigbee2MQTT, turn on its Home Assistant integration; ESPHome needs its mqtt part. See DEVICES.md.")
+
+
+def write_found(args, found, io, nothing):
+    """Let the owner choose from what was found, and write devices.json for that."""
     good = [f for f in found if "problem" not in f]
     for n, f in enumerate(good, 1):
         print("%4d  %s %s%s" % (n, "SWITCH " if f["output"] else "reading", f["label"], " (%s)" % f["unit"] if f["unit"] else ""))
@@ -242,7 +259,7 @@ def command_find(args):
         for f in others:
             print("      %s: %s" % (f["label"], f["problem"]))
     if not good:
-        print("Nothing found that can be used. In Zigbee2MQTT, turn on its Home Assistant integration; ESPHome needs its mqtt part. See DEVICES.md.")
+        print(nothing)
         return 1
     chosen = [good[n - 1] for n in ask("\nWhich ones? Numbers, or all: ", numbers(len(good)))]
     if not 0 < len(chosen) <= 40:
@@ -256,7 +273,7 @@ def command_find(args):
         devices.append(entry)
     try:
         with open(args.out, "x", encoding="utf-8", newline="\n") as fh:
-            fh.write(json.dumps({"interface": INTERFACE, "devices": devices, "io": {"mqtt": server}}, indent=2, ensure_ascii=False) + "\n")
+            fh.write(json.dumps({"interface": INTERFACE, "devices": devices, "io": io}, indent=2, ensure_ascii=False) + "\n")
     except OSError as e:
         raise DeviceError("cannot write %s: %s" % (args.out, e.strerror))
     print("\nWritten: %s\nYour project needs these channels, with exactly these keys:" % args.out)
@@ -337,20 +354,24 @@ def connect(config, drivers, fake=False, server=None):
         try:
             if not server and "mqtt" in uses and "mqtt" in io:
                 server = Mqtt(io["mqtt"], folder, eg_node.log)
-            hardware = LinuxIO(**dict(io, mqtt=server)) if uses - {"mqtt"} else NetworkIO(server)
+            web = Wifi(folder, eg_node.log) if "wifi" in uses else None
+            hardware = LinuxIO(**dict(io, mqtt=server, web=web)) if uses - {"mqtt", "wifi"} else NetworkIO(server, web)
             if server:
                 server.wait(5)  # or the first look at every device would fail
         except (OSError, ValueError) as e:
             raise DeviceError(str(e))
     devices = ThreadedDevices(items, hardware, eg_node.CommandRefused, io)
-    if not fake and "mqtt" in uses:
+    if not fake and uses & {"mqtt", "wifi"}:
         for device in devices.devices:  # so that what the server has kept is here before the first look
             if not device.outputs:
                 try:
                     device.open()
                 except (OSError, ValueError, DeviceError):
                     pass  # reading it will say why
-        time.sleep(0.5)
+        if "mqtt" in uses:
+            time.sleep(0.5)
+        if web:
+            web.wait(3)
     return devices
 
 
@@ -369,8 +390,8 @@ def main():
     ap.add_argument("--drivers", default=os.path.join(HERE, "drivers"), help="folder with the drivers")
     commands = ap.add_subparsers(dest="command", metavar="find | list | test | approve | run")
     commands.required = True
-    p = commands.add_parser("find", help="find devices through an MQTT server, and write devices.json")
-    p.add_argument("server", help="its address, such as 192.168.1.10 or 192.168.1.10:1883")
+    p = commands.add_parser("find", help="find devices through an MQTT server or in your Wi-Fi, and write devices.json")
+    p.add_argument("server", help="its address, such as 192.168.1.10 or 192.168.1.10:1883, or the word wifi")
     p.add_argument("--user", help="user name for the server")
     p.add_argument("--password-file", help="a file that holds only the password, beside devices.json")
     p.add_argument("--tls", action="store_true", help="use an encrypted connection")

@@ -26,6 +26,7 @@ a device nor an AI agent can add a driver: only somebody who can edit files on t
 
 ```bash
 python3 hardware/devices.py find 192.168.1.10          # devices on your network, see below
+python3 hardware/devices.py find wifi                  # Wi-Fi plugs and sensors that need no server
 python3 hardware/devices.py list                       # the drivers in hardware/drivers
 python3 hardware/devices.py test relay                 # the compatibility test, on a fake device
 python3 hardware/devices.py approve devices.json       # shows everything, then asks you
@@ -85,11 +86,12 @@ python3 hardware/home.py                           # from then on
 The hub shows the first line with its own address and a one-time code. The program then:
 
 1. swaps the code for a key of its own, and keeps it in `enriched-gravity-home` in your user folder. The hub learns the computer's name, or what you give with `--name`;
-2. asks for your MQTT server and looks for devices there;
+2. asks for your MQTT server and looks for devices there, and asks whether to look for [Wi-Fi devices](#wi-fi-devices-without-a-server);
 3. asks whether the hub may know the names of the sensors. After a yes, the names go to the hub, also those found later;
 4. sends the readings of the sensors that you add in the app, and of no others.
 
 It only connects outward, so your router needs no open port. To answer the questions again, delete `home.json` in that folder.
+`python3 hardware/home.py --add wifi` asks only about Wi-Fi devices, and keeps the rest.
 
 **Switches** need your approval on this computer. The hub can't add one. Write `devices.json` into the same folder, approve it, and start
 the program again:
@@ -98,6 +100,8 @@ the program again:
 python3 hardware/devices.py find 192.168.1.10 --out ~/enriched-gravity-home/devices.json
 python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json
 ```
+
+For switches in your Wi-Fi, write `wifi` instead of the server's address.
 
 If your MQTT server needs a password, add `--user NAME --password-file mqtt-password.txt`. The file is in the same folder.
 
@@ -139,6 +143,40 @@ switch for anything that is dangerous when it stays on.
 
 Whoever can write to your MQTT server can send false readings and switch the devices, with or without this program. Give it a password.
 
+## Wi-Fi devices without a server
+
+These can be asked directly in your own network. They need no MQTT server and no account with their maker.
+
+| What you have | What it needs | Switches |
+|---|---|---|
+| Shelly Plus, Pro, and all newer ones | Nothing | Yes. It goes back by itself, see below |
+| Shelly, first generation | Nothing | Yes. It goes back by itself |
+| Tasmota | In its web page, under Tools and Console: `SetOption128 1`. Without that it answers no other program | Yes. It goes back by itself, unless its Tasmota is too old to know `TimedPower` |
+| HomeWizard | "Local API" turned on in its app | Yes, but it can't go back by itself |
+| AirGradient (from firmware 3.0.10) | Nothing | |
+| Awair | "Local API" turned on in its app | |
+
+`home.py` asks whether to look for them, and `devices.py find wifi` writes `devices.json`, for switches and for readings. To find them,
+the program tries port 80 of each address around your computer's own once, up to 16 at a time, and asks those that answer up to ten short questions.
+It does so only when you say yes. You can also type the addresses.
+
+All of this is written from the makers' documentation and was tested with pretend devices only.
+
+- **Let your router always give a device the same address.** A device is known by its own number. If another one gets its address, that one is
+  refused, and nothing is switched. Then start `home.py --add wifi` again, or change the address in `devices.json` and approve it again.
+- **Passwords** are asked for once and stay in `wifi-passwords.json` in the same folder. They are in no log and never go to the hub. The newer Shelly
+  devices never send or get the password itself. The first Shelly generation and Tasmota use no encryption, so somebody in your network could read it.
+  A Tasmota with a password doesn't say who it is without it, so the program asks for that one each time it looks.
+- **Devices that run on a battery** sleep and can't be asked. Let them report by themselves: over MQTT, or to an address from **Connect equipment** in the app.
+- **A reading that a device only passes on**, such as one from a Bluetooth thermometer or a gas meter, counts with its own age if the device gives that. If not, its age is
+  shown as unknown, and the drivers `wifi_sensor` and `wifi_contact` refuse it. They also refuse readings older than `stale_after`, normally an hour.
+
+**When the program or the network is gone,** a plug must not stay on. So each "on" tells a Shelly or a Tasmota to go off by itself after 120 seconds
+(`back_after`), and the program says it again every half a minute while it runs. If you have set a time in the device itself, such as auto off or
+`PulseTime`, that one counts and is not changed. After an "off", a device whose own timer would switch it on again (auto on) counts as a fault. HomeWizard has no such timer.
+Try it before you rely on it: switch the plug on, pull the network cable or stop the program with `kill -9`, and wait.
+As with MQTT, a switch that somebody else turns on is switched back, and nothing that is dangerous when it stays on belongs on such a plug.
+
 ## Write a driver
 
 Copy `hardware/drivers/template`, rename the folder, and edit its three files. Then run
@@ -171,7 +209,7 @@ Copy `hardware/drivers/template`, rename the folder, and edit its three files. T
 | `interface` | The version of this document: `1`. A controller refuses a version it does not know. |
 | `name`, `version`, `title`, `license` | `name` is the folder name. `version` is the driver's own. |
 | `summary` | Optional: what it is for and what it needs, in a sentence or two. |
-| `uses` | The hardware access it needs: `gpio`, `pulses`, `i2c`, `onewire`, `mqtt`. It gets nothing else. |
+| `uses` | The hardware access it needs: `gpio`, `pulses`, `i2c`, `onewire`, `mqtt`, `wifi`. It gets nothing else. |
 | `shares_address` | Optional: `true` if several devices with this driver may use one I2C address, such as the inputs of one converter. Otherwise that is refused. |
 | `imports` | Optional: Python modules it needs besides `math`, `struct`, `binascii` and `json`. The owner is warned about each one, because it means the driver can do more than talk to its device, and changes to that module are not noticed. Files from the `hardware` folder or the drivers' folder are refused: put everything in `driver.py`. A module that loads others by name, such as `importlib`, can still reach them, so be wary of one. |
 | `points` | What it reads (`"kind": "sensor"`) and controls (`"kind": "actuator"`). `type` is `number` (then `min` and `max` are required) or `boolean`. `label` and `unit` are optional. |
@@ -206,6 +244,7 @@ microcontroller:
 | `io.i2c(address)` | A device on the I2C bus: `.write(data)`, `.read(length)` |
 | `io.onewire(serial)` | A 1-Wire thermometer: `.celsius()` |
 | `io.mqtt()` | MQTT messages, on a computer only: `.reading(where, online, stale_after)`, `.source(where)`, `.online(rule)`, `.publish(topic, text)`. A topic for commands belongs to one device |
+| `io.wifi()` | Wi-Fi devices that need no server, on a computer only: `.reading(kind, address, device, point, stale_after)`, `.output(kind, address, device, number)`. A switch belongs to one device |
 | `io.sleep(seconds)` | Waits. Do not use another clock or timer |
 | `io.clock_ms()` | Milliseconds since some moment; it only goes forward |
 

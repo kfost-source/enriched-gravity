@@ -45,7 +45,7 @@ test('from the download to a live reading (pretend MQTT server)', { skip: !pytho
   assert.equal(spawnSync(python, ['-m', 'zipfile', '-e', zip, dir]).status, 0);
   const { code } = (await owner.call('POST', `/api/projects/${id}/pairing`)).data;
   const program = start([path.join('enriched-gravity', 'hardware', 'home.py'), hub.origin, code, '--name', 'Cellar', '--folder', path.join(dir, 'kept'), '--interval', '0.5'], { cwd: dir });
-  program.stdin.end(`127.0.0.1:${port}\nyes\n`);
+  program.stdin.end(`127.0.0.1:${port}\nno\nyes\n`);
 
   const link = await until('the list', async () => (await owner.call('GET', `/api/projects/${id}/links`)).data.links.find((l) => l.fields.length));
   assert.deepEqual(link.fields.map((f) => [f.name, f.suggest.label, f.unit]), [['zigbee2mqtt/water#temperature', 'Water temp', '°C']], 'the switch is not offered');

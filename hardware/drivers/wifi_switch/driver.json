@@ -1,0 +1,65 @@
+{
+  "interface": 1,
+  "name": "wifi_switch",
+  "version": "1.0.0",
+  "title": "A plug or relay in your Wi-Fi",
+  "license": "AGPL-3.0-or-later",
+  "summary": "For Shelly, Tasmota and HomeWizard. Shelly and Tasmota also switch back by themselves when this program or the network is gone. HomeWizard can't do that: it stays as it was.",
+  "uses": [
+    "wifi"
+  ],
+  "points": {
+    "on": {
+      "kind": "actuator",
+      "type": "boolean",
+      "label": "Switched on",
+      "safe": {
+        "setting": "safe_on"
+      }
+    }
+  },
+  "settings": {
+    "kind": {
+      "type": "text",
+      "choices": [
+        "shelly",
+        "shelly1",
+        "tasmota",
+        "homewizard"
+      ],
+      "help": "The make: shelly is Plus, Pro and newer, shelly1 the first generation"
+    },
+    "address": {
+      "type": "text",
+      "help": "Its address in your network, such as 192.168.1.20. Let your router always give it the same one"
+    },
+    "device": {
+      "type": "text",
+      "help": "Its own number (MAC address or serial number), small letters and digits only. Another device at this address is refused"
+    },
+    "number": {
+      "type": "integer",
+      "min": 0,
+      "max": 64,
+      "default": 0,
+      "help": "Which of its switches. Shelly and HomeWizard count from 0, Tasmota from 1"
+    },
+    "back_after": {
+      "type": "integer",
+      "min": 60,
+      "max": 3600,
+      "default": 120,
+      "help": "Shelly and Tasmota: seconds after which it goes back to its safe state by itself, unless this program still runs. A time that is set in the device is used instead"
+    },
+    "safe_on": {
+      "type": "boolean",
+      "default": false,
+      "help": "Safe state is on (for an air pump, say)"
+    }
+  },
+  "example": {
+    "kind": "shelly",
+    "address": "192.168.1.20",
+    "device": "a8032ab12345"
+  }
+}

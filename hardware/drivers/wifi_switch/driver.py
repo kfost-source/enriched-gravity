@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""A switch in the home network. It counts as switched only when the device itself reports so.
+
+Where the device can do that, each command away from the safe state carries a time after which the device goes back by itself.
+It is repeated for as long as this program runs, so a plug does not stay on when the program or the network is gone."""
+
+
+class Driver:
+    def __init__(self, settings, io):
+        self.io, self.settings = io, settings
+        self.plug = io.wifi().output(settings["kind"], settings["address"], settings["device"], settings["number"])
+        # `turns` tells a look that began before a command from one after it.
+        self.wanted, self.switching, self.turns, self.timed, self.renewed = settings["safe_on"], [], 0, False, 0
+        self.safe()
+
+    def switch(self, on):
+        safe, ask = on == self.settings["safe_on"], self.plug.device.asking()
+        self.wanted = on
+        self.turns += 1
+        self.switching.append(on)  # a list, because two threads can be here after a hang
+        try:
+            self.plug.look(ask)  # is it still this device?
+            now = self.io.clock_ms()
+            self.timed = self.plug.switch(on, 0 if safe else self.settings["back_after"], ask)
+            self.renewed = now
+            for _ in range(20):
+                is_on, timer = self.plug.look(ask)
+                if is_on == on:
+                    break
+                self.io.sleep(0.1)
+            else:
+                raise OSError("the device did not switch")
+            if safe and timer:
+                raise OSError("a timer in the device will switch it %s again. Turn that off in the device" % ("off" if on else "on"))
+        finally:
+            self.switching.pop()
+            self.turns += 1
+
+    def write(self, point, value):
+        if point != "on":
+            raise ValueError("there is no output " + point)
+        self.switch(value)
+
+    def now(self):
+        """Is it on? Never from a look that a command has overtaken."""
+        for _ in range(3):
+            before = self.turns
+            on = self.plug.look()[0]
+            if before == self.turns:
+                return on
+        raise OSError("it is being switched")
+
+    def state(self):
+        on, safe = self.now(), self.settings["safe_on"]
+        if self.switching:
+            return {"on": on}
+        if on == safe:
+            self.wanted = safe  # its own timer, its button, or another program: from here on, it is not to run
+        elif self.wanted == safe:
+            # Nobody here counts how long it runs, so it goes back.
+            self.switch(safe)
+            raise OSError("something else switched the device, so it was switched back")
+        elif self.timed and self.io.clock_ms() - self.renewed > self.settings["back_after"] * 250:
+            self.renew(on)
+        return {"on": on}
+
+    def renew(self, on):
+        now = self.io.clock_ms()
+        try:
+            self.plug.switch(on, self.settings["back_after"], self.plug.device.asking())
+            self.renewed = now
+        except OSError:
+            pass  # tried again at the next look, and until then the device keeps its time
+        if self.wanted != on:  # safe() came in between, and must have the last word
+            self.safe()
+
+    def safe(self):
+        self.switch(self.settings["safe_on"])

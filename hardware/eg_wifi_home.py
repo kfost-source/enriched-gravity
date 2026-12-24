@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Wi-Fi devices for home.py: a source as eg_sources.py describes it. It only reads. What was found stays in home.json, so the
+names are the same after a restart, also when a device is away. `home.py --add wifi` looks again."""
+from eg_devices import fits
+from eg_wifi import KINDS, Wifi, place
+from eg_wifi_find import MOST_DEVICES, MOST_POINTS, search
+
+KEY = "wifi"
+TITLE = "Shelly, Tasmota, HomeWizard, AirGradient and Awair, without a server"
+
+
+def check_settings(settings):
+    try:
+        devices = settings["devices"]
+        good = isinstance(devices, list) and len(devices) <= MOST_DEVICES
+        for d in devices if good else ():
+            place(d["address"])
+            good = good and d["kind"] in KINDS and all(isinstance(d[k], str) and 0 < len(d[k]) <= 64 for k in ("id", "name")) and len(d["points"]) <= MOST_POINTS
+            for key, p in d["points"].items():
+                good = good and fits(key, {"type": "text"}) and p["type"] in ("number", "boolean") and all(isinstance(p[k], str) and len(p[k]) <= 60 for k in ("label", "unit"))
+    except (KeyError, TypeError, AttributeError):
+        good = False
+    if not good:
+        raise ValueError("the part \"wifi\" of home.json is not in order. Start with --add wifi to look for the devices again")
+
+
+def set_up(folder, ask, old):
+    found = search(folder, ask)
+    if found is None:
+        return old
+    usable = [d for d in found if "problem" not in d]
+    switches = sum(len(d["outputs"]) for d in usable)
+    if switches:
+        print("\n%d Wi-Fi switches were found. Their state can be shown, but for safety, switching them is approved on this computer: see DEVICES.md, \"Wi-Fi devices without a server\"." % switches)
+    kept = {d["id"]: {k: d[k] for k in ("kind", "address", "id", "name", "points")} for d in usable if d["points"]}
+    away = [d for d in (old or {}).get("devices", []) if d["id"] not in kept]
+    if away:
+        print("Kept, although they did not answer now: " + ", ".join(d["name"] for d in away))
+    return {"devices": (list(kept.values()) + away)[:MOST_DEVICES]}
+
+
+class Source:
+    def __init__(self, settings, folder, log):
+        self.wifi, self.told, self.readings, self.found = Wifi(folder, log), False, {}, []
+        self.wifi.passwords()  # a file that is not in order stops the start, with the reason
+        for d in settings["devices"]:
+            for key, p in d["points"].items():
+                name = "%s:%s/%s" % (KEY, d["id"], key)
+                self.found.append({"name": name, "label": ("%s %s" % (d["name"], p["label"]))[:80], "unit": p["unit"], "type": p["type"], "output": False})
+                self.readings[name] = (d, key)
+
+    def results(self):
+        told, self.told = self.told, True
+        return None if told else self.found
+
+    def value(self, name):
+        d, key = self.readings[name]
+        return self.wifi.reading(d["kind"], d["address"], d["id"], key).get()
+
+    def close(self):
+        self.wifi.close()
+
+
+def start(settings, folder, log):
+    return Source(settings, folder, log)

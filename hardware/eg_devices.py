@@ -9,7 +9,7 @@ import hashlib
 import json
 
 INTERFACE = 1
-ACCESS = ("gpio", "pulses", "i2c", "onewire", "mqtt")
+ACCESS = ("gpio", "pulses", "i2c", "onewire", "mqtt", "wifi")
 LETTERS = "abcdefghijklmnopqrstuvwxyz"
 MAX_SEC = 86400
 ALWAYS_ALLOWED = ("math", "struct", "binascii", "json")  # modules every driver may import
@@ -365,6 +365,12 @@ class DeviceIO:
         if not hasattr(self._io, "mqtt"):
             raise DeviceError("%s: MQTT works on a computer, not on this board" % self._owner)
         return self._io.mqtt(lambda topic: self._claim("mqtt", "MQTT topic " + topic))
+
+    def wifi(self):
+        self._need("wifi")
+        if not hasattr(self._io, "wifi"):
+            raise DeviceError("%s: Wi-Fi devices work on a computer, not on this board" % self._owner)
+        return self._io.wifi(lambda what: self._claim("wifi", what))
 
     def onewire(self, serial):
         self._claim("onewire", "1-Wire serial " + serial)

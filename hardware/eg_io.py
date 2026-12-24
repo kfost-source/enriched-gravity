@@ -11,6 +11,7 @@ import os
 import struct
 import time
 
+import eg_wifi
 from eg_topics import Claimed
 
 try:
@@ -111,10 +112,10 @@ class Thermometer:
 
 
 class NetworkIO:
-    """For devices on the network only: this runs on any computer. `mqtt` is a connection from eg_mqtt.py."""
+    """For devices on the network only: this runs on any computer. `mqtt` is a connection from eg_mqtt.py, `web` a Wifi from eg_wifi.py."""
 
-    def __init__(self, mqtt=None):
-        self.topics, self.sleep = mqtt, time.sleep
+    def __init__(self, mqtt=None, web=None):
+        self.topics, self.web, self.sleep = mqtt, web, time.sleep
 
     @staticmethod
     def clock_ms():
@@ -125,10 +126,13 @@ class NetworkIO:
             raise OSError("devices.json does not say where the MQTT server is: \"io\": {\"mqtt\": {\"host\": \"…\"}}")
         return Claimed(self.topics, claim)
 
+    def wifi(self, claim):
+        return eg_wifi.Claimed(self.web, claim)
+
 
 class LinuxIO(NetworkIO):
-    def __init__(self, gpiochip="/dev/gpiochip0", i2c_bus=1, mqtt=None, **other):
-        super().__init__(mqtt)
+    def __init__(self, gpiochip="/dev/gpiochip0", i2c_bus=1, mqtt=None, web=None, **other):
+        super().__init__(mqtt, web)
         if fcntl is None:
             raise OSError("real devices need Linux; try --fake here")
         if other:

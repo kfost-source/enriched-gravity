@@ -425,6 +425,10 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   used. Without TLS, the client connects only to addresses on a private network; whoever is on that network can then read the password
   and the messages. Whoever can write to the MQTT server can send false readings and switch its devices past every limit here. A limit
   on an MQTT switch also ends with the network, so the device needs one of its own.
+- **Wi-Fi devices without a server.** The program looks for them only after a yes on that computer, and only at private addresses. Each answer is checked
+  for the device's own number before it counts or anything is switched. That catches a changed address, not somebody in your network who
+  pretends to be the device. Answers have a size and time limit, and no redirect is followed. Passwords stay in `wifi-passwords.json` on that computer. First-generation
+  Shelly and Tasmota devices get theirs without encryption, so whoever is on that network can read it.
 
 ## Before you go online
 

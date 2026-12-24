@@ -12,6 +12,9 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
   Node-RED, Python and more. The readings that arrive are listed, and you pick which ones go on the dashboard.
 - **A program at home** (`hardware/home.py`) finds Zigbee2MQTT, ESPHome, Tasmota and other devices that use MQTT, and passes on the readings you
   pick to a hub somewhere else. It is paired with a one-time code instead of a copied key.
+- **Wi-Fi devices without a server.** The program at home and `devices.py find wifi` find Shelly, Tasmota, HomeWizard, AirGradient and Awair in your own
+  network and ask them directly. Shelly and Tasmota plugs switch off by themselves when the program or the network is gone. Written from the makers'
+  documentation and tested with pretend devices only. See [hardware/DEVICES.md](hardware/DEVICES.md#wi-fi-devices-without-a-server).
 - **Download the programs for controllers** from the hub itself.
 - Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
   one stays away.
