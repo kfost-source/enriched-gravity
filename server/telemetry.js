@@ -569,7 +569,7 @@ export function linkView(l) {
   const quiet = Math.min(...(used.length ? used : l.fields).map(quietAfter), 26 * 3_600_000);
   const age = l.lastSeen ? now() - l.lastSeen : Infinity, node = l.node && col.nodes.get(l.node);
   // What a controller has found is there as long as the controller is.
-  return { id: l.id, node: l.node ?? null, name: node?.name ?? l.name, created: l.created, lastSeen: (node ? node.lastSeen : l.lastSeen) || null, online: node ? online(node) : age >= 0 && age < quiet, quiet, channels: used.map((f) => f.channel) };
+  return { id: l.id, node: l.node ?? null, address: !!l.hash, name: node?.name ?? l.name, created: l.created, lastSeen: (node ? node.lastSeen : l.lastSeen) || null, online: node ? online(node) : age >= 0 && age < quiet, quiet, channels: used.map((f) => f.channel) };
 }
 export const linksOf = (pid) => col.links.all().filter((l) => l.projectId === pid).map(linkView);
 /** Sensors that a link brings may be quiet for longer than those of a controller: { channel: ms }. */

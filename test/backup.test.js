@@ -232,6 +232,37 @@ test('a restore does not lock the owner out, nor let a revoked device back in', 
   assert.deepEqual(['used', 'revoked', 'forgotten', 'new', 'mine'].map(state), ['trusted now', 'revoked now', 'trusted then', undefined, 'trusted now']);
 });
 
+test('an address for readings that was removed or renewed since the backup does not work again', async (t) => {
+  const dir = folder(t);
+  createV010(dir);
+  const put = (col, id, data) => exec(dir, `INSERT OR REPLACE INTO docs VALUES ('${col}', '${id}', '${JSON.stringify({ id, ...data })}')`);
+  const link = (id, hash, projectId = 'p') => put('links', id, { projectId, name: id, hash, fields: [] });
+  put('projects', 'p', { name: 'Workshop' });
+  put('projects', 'elsewhere', { name: 'Shed' });
+  for (const id of ['same', 'renewed', 'removed']) link(id, 'then');
+  link('other', 'then', 'elsewhere');
+  const file = await backupOf(dir, path.join(dir, 'b.egbackup'));
+  link('renewed', 'now');
+  link('new', 'now');
+  exec(dir, "DELETE FROM docs WHERE id IN ('removed', 'other', 'elsewhere')");
+  const today = JSON.stringify(query(dir, "SELECT * FROM docs WHERE col = 'links' ORDER BY id"));
+  const hashes = () => Object.fromEntries(query(dir, "SELECT id, data FROM docs WHERE col = 'links' ORDER BY id").map(({ id, data }) => [id, JSON.parse(data).hash]));
+  const again = async () => { await restoreAtNextStart({ dataDir: dir, file, passphrase: PASS }); return path.basename(finishRestore(dir)); };
+  const kept = await again();
+  assert.deepEqual(hashes(), { other: 'then', removed: undefined, renewed: 'now', same: 'then' }, 'the project of the last one is not here today, so nobody can tell');
+  await again();
+  assert.deepEqual(hashes(), { other: 'then', removed: undefined, renewed: 'now', same: 'then' }, 'nor the next time');
+  undoRestore(dir, kept);
+  assert.equal(JSON.stringify(query(dir, "SELECT * FROM docs WHERE col = 'links' ORDER BY id")), today, 'an undo brings back those that are newer than the backup');
+
+  // On another computer, all of them work.
+  const fresh = folder(t);
+  createV010(fresh);
+  await restoreAtNextStart({ dataDir: fresh, file, passphrase: PASS });
+  finishRestore(fresh);
+  assert.deepEqual([...new Set(query(fresh, "SELECT data FROM docs WHERE col = 'links'").map((r) => JSON.parse(r.data).hash))], ['then']);
+});
+
 test('a full disk, a damaged database and lost photos are noticed', async (t) => {
   const from = folder(t), dir = folder(t);
   createV010(from);
