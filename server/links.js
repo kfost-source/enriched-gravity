@@ -108,6 +108,15 @@ function fromNode(node, project, body) {
 }
 setLinks({ quietAfter, fromNode });
 
+/**
+ * Links go together with their controller or project. A version of the hub from before links, started on the same data,
+ * leaves them behind, and nobody could remove them afterwards.
+ */
+export function startLinks() {
+  const left = col.links.all().filter((l) => !col.projects.get(l.projectId) || (l.node && !col.nodes.get(l.node)));
+  if (left.length) transaction(() => left.forEach((l) => col.links.del(l.id)));
+}
+
 export function registerLinks(route) {
   const projectOf = (id) => {
     const p = col.projects.get(id);
