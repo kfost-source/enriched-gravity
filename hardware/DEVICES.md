@@ -123,6 +123,7 @@ on your own network, where others on that network could read it. With `https://`
 - Some integrations tell Home Assistant only about changes. A door that nobody opens for a day then has a reading that is a day old.
 - After a start, Home Assistant repeats old states from its memory, and they look new. So the age counts as unknown for whatever was
   reported in the first 10 minutes, until the device reports again. It is also unknown after a device was away, until it has reported twice.
+  If it was away so briefly that the program could not see it, the reading counts as old as the one before.
 
 "Unavailable" and "unknown" are never a reading.
 

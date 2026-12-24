@@ -266,15 +266,35 @@ class Readings(WithPretend):
         source, name = self.ready(), "homeassistant:sensor.tank"
         self.assertGreaterEqual(source.value(name)[1], 498)
         self.tank()
-        self.assertTrue(until(lambda: source.before[name][5]))
+        self.assertTrue(until(lambda: source.before[name].flaps == 1))
         time.sleep(0.5)
         self.assertGreaterEqual(source.value(name)[1], 498)
-        self.tank()  # another report: the device is there
+        self.tank()  # once more
+        self.assertTrue(until(lambda: source.before[name].flaps == 2))
+        self.assertGreaterEqual(source.value(name)[1], 498)
+        self.there.states["sensor.tank"]["last_reported"] = self.there.stamp(0)  # another report: the device is there
         self.assertTrue(until(lambda: source.value(name)[1] < 5))
         for _ in range(30):  # one that goes to and fro all the time
             self.tank()
             time.sleep(0.05)
             self.assertLess(source.value(name)[1], 5)
+
+    def test_ages_by_hand(self):
+        """Without waiting: `look` is one answer of Home Assistant. Its time starts at 0, the clock here at `ran`."""
+        source, f = self.ready(), {"name": "homeassistant:sensor.x", "type": "number", "unit": "W"}
+        source.closing.set()
+        time.sleep(0.6)
+        source.known_from = 600
+        text = lambda at: datetime.datetime.fromtimestamp(at, datetime.timezone.utc).isoformat()
+
+        def look(now, ran, changed, said, word="5"):
+            return source.hear(f, {"entity_id": "sensor.x", "state": word, "last_changed": text(changed), "last_reported": text(said)}, now, ran, 0)[3]
+        self.assertEqual([look(540, 40, 1, 1), look(660, 160, 659, 659), look(665, 165, 659, 659)], [None] * 3, "from memory, then away for a moment")
+        self.assertEqual(look(670, 170, 659, 669), 1, "reported again")
+        self.assertEqual(look(29470, 175, 29469, 29469), 28801, "this computer slept, and the device was away for a moment")
+        self.assertEqual([look(29480, 185, 29479, 29479), look(29485, 190, 29479, 29479)], [28811, 28816], "twice")
+        self.assertEqual(look(29490, 195, 29489, 29489, "6"), 1)
+        self.assertEqual([look(29500 + 5 * i, 205 + 5 * i, 29500 + 5 * i, 29500 + 5 * i, "6") for i in range(5)], [11, 16, 0, 0, 0], "to and fro")
 
     def test_after_sleep_everything_is_looked_at_again(self):
         self.tank()
@@ -505,6 +525,24 @@ class Switching(WithPretend):
         self.assertRaisesRegex(OSError, "not confirmed", pump.safe)  # it said so before the command
         self.there.obeys = True
         pump.safe()
+
+    def test_without_a_look_before_the_command_a_later_report_confirms(self):
+        pump = self.pump()
+        self.there.obeys = False
+        self.assertRaises(OSError, pump.write, "on", True)
+        self.there.obeys = True
+        real, times = pump.home.state, []
+
+        def state(seconds):
+            times.append(seconds)
+            if len(times) == 1:
+                raise OSError("slow")
+            if len(times) == 3:
+                self.there.states["switch.pump"]["last_reported"] = self.there.stamp(0)
+            return real(seconds)
+        pump.home.state = state
+        pump.safe()
+        self.assertEqual(len(times), 3)
 
     def test_a_call_that_hangs_ends(self):
         pump = self.pump()

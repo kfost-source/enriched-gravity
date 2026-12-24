@@ -29,13 +29,15 @@ class Driver:
             try:
                 before = self.home.state(1)[1]
             except OSError:
-                pass  # switch it in any case, but without this, nothing can confirm it
+                pass  # then the first look after the command takes its place
         self.home.turn(on, 2.5 if not doubted else 2)
         while True:
             is_on, reported = self.look(left())
             if is_on == on and (not doubted or (before is not None and reported != before)):
                 self.doubt = None
                 return
+            if before is None:
+                before = reported
             if self.io.clock_ms() - now >= 3000:
                 break
             self.io.sleep(0.2)

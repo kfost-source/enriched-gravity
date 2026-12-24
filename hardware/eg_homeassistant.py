@@ -5,6 +5,7 @@ It uses Home Assistant's documented REST interface and an access token that the 
 made from here, only on your own network or with https, and the token goes nowhere else. It is never printed.
 NEVER RUN WITH A REAL Home Assistant by this project. See DEVICES.md, "Home Assistant".
 """
+import collections
 import datetime
 import email.utils
 import getpass
@@ -35,6 +36,7 @@ WANTED_SECONDS = 60        # a sensor that was not asked for in this time was gi
 GONE_SECONDS = 30          # without an answer from Home Assistant, a reading counts for this long
 MOST_KEPT = 10_000         # names of what is gone
 IDLE_SECONDS = 10          # a connection that was not used for longer may be dead
+ENOUGH_FLAPS = 3           # after so many, a state that keeps "changing" to the same is one that goes to and fro
 SINGLE = 20                # with more sensors than this, one request for all is less work
 MEMORY_SECONDS = 600       # after its start, Home Assistant repeats old states from its memory as if they were new
 REFUSED_SECONDS = 300      # it can lock out an address that tries a wrong token too often
@@ -360,6 +362,10 @@ def reported(state):
     return moment(state.get("last_reported") or state.get("last_updated"))
 
 
+# The last one of a sensor. `real` is the time of the report that its age goes by, and `since` when this program first saw that one.
+Report = collections.namedtuple("Report", "word changed said real since known flaps")
+
+
 class Source:
     """What home.py uses, see eg_sources.py. A thread of its own asks Home Assistant, so that nobody waits for it."""
 
@@ -367,7 +373,7 @@ class Source:
         self.server, self.log, self.problem = Server(settings, folder), log, "Home Assistant has not answered yet"
         self.found, self.given, self.offered = None, None, {}
         self.heard, self.wanted, self.listed, self.known_from = {}, {}, None, None
-        self.before = {}    # name -> (state, when it last changed, when it was reported, that by this program's clock, is that known?, may it be from memory?)
+        self.before = {}    # name -> Report
         self.returned = {}  # those that were away: None, or when the first report after that was made
         self.closing, self.hurry = threading.Event(), threading.Event()
         threading.Thread(target=self.run, name=KEY, daemon=True).start()
@@ -485,21 +491,24 @@ class Source:
         if value is None:
             return entry(None)
         # When a device or its integration comes back, the first state may be an old one from memory, with a new time.
-        before, known = self.before.get(name), None not in (said, their_time, self.known_from) and self.known_from <= said <= their_time + 5
-        since, doubt = at - (max(0, their_time - said) if known else 0), False
-        if before and before[2] == said:
-            since, doubt = min(since, before[3]), before[5]  # its clock can go back
-        elif before and before[0] == word and before[1] != changed and not before[5]:
+        ok = None not in (said, their_time, self.known_from) and self.known_from <= said <= their_time + 5
+        real, since, known, flaps, before = said, at, ok, 0, self.before.get(name)
+        if before and before.said == said:
+            real, since, flaps = before.real, before.since, before.flaps
+            known = ok and (before.known or not 0 < flaps < ENOUGH_FLAPS)
+        elif before and before.word == word and before.changed != changed:
             # The same state has "changed" again. Either it was another one for a moment, or the device was away for a moment
-            # and this is from memory. So it counts as old as the report before, until there is another one.
-            since, known, doubt = min(since, before[3]), known and before[4], True
-        self.before[name] = word, changed, said, since, known, doubt
+            # and this is from memory. So it counts as old as the report before, unless this goes on and on.
+            flaps = before.flaps + 1
+            if flaps < ENOUGH_FLAPS:
+                real, since, known = before.real, before.since, ok and before.known
+        self.before[name] = Report(word, changed, said, real, since, known, flaps)
         if name in self.returned:
             if self.returned[name] is None or self.returned[name] == said:
                 self.returned[name] = said
                 return entry(None)
             del self.returned[name]
-        return entry(at - since if known else None)
+        return entry(max(0, their_time - real, at - since) if known else None)  # by both clocks: its clock can go back, and this one can stop
 
 
 def start(settings, folder, log):
