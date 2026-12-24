@@ -154,7 +154,9 @@ test('a dose is on the disk before its pump runs, and an "off" waits for nothing
     stop: [async () => ok(await owner.call('POST', `${P}/stop`)), /INTO audit .*"dosing_off"/s],
   };
   for (const [how, [act, what]] of Object.entries(ends)) {
-    const list = await during(act), off = told(list, 0), wait = list.findIndex((c) => c.waits);
+    // The regular save of a dose that goes on may come just before. It has nothing to do with the command.
+    const regular = (c) => /INTO dosing .*\\"phase\\":\\"dosing\\"/s.test(c.text) && !/INTO (audit|dosing_log) /.test(c.text);
+    const list = await during(act), off = told(list, 0), wait = list.findIndex((c) => c.waits && !regular(c));
     assert.ok(off >= 0 && (how === 'over by itself' || wait < 0 || off < wait), `${how}: ${JSON.stringify(list)}`);
     if (what) assert.ok(saved(list, what) > off, `${how}: saved before the answer: ${JSON.stringify(list)}`);
     if (how === 'stop') break;

@@ -73,6 +73,8 @@ export async function offlineChecks(fx, check, shots) {
       assert.deepEqual(said.filter((t) => !/Trusted Types policy|injection sink/.test(t)), []);
     });
 
+    // Again, because on a busy computer the first report may be too long ago by now to count as fresh.
+    await report({ [sensor.key]: value, [pump.key]: 0 });
     await page.eval(`location.hash = '${D}'`);
     await page.until(`document.querySelector('${SWITCH}') && !document.querySelector('${SWITCH}').disabled && document.querySelector('.mark.ok .dot.pulse')`);
     await hub.stop();
