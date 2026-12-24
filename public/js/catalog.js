@@ -36,7 +36,7 @@ export const OPTIONS = {
   growMethod: ['Growing method', [['soil', 'Soil or pots'], ['nft', 'NFT channels'], ['dwc', 'Deep water culture'], ['ebb_flow', 'Ebb and flow'], ['drip', 'Drip'], ['aeroponic', 'Aeroponic'], ['kratky', 'Kratky (passive)'], ['wicking', 'Wicking bed'], ['aquaponic', 'Aquaponic']]],
   power: ['Power', [['grid', 'Grid'], ['hybrid', 'Grid + solar'], ['solar_battery', 'Solar + battery (off-grid)'], ['battery_only', 'Battery only']]],
   water: ['Water source', [['mains', 'Mains'], ['rainwater', 'Rainwater'], ['well', 'Well'], ['hauled', 'Hauled / tank']]],
-  controller: ['Controller', [['esp32', 'ESP32'], ['raspberry_pi', 'Raspberry Pi'], ['pi_pico', 'Raspberry Pi Pico W'], ['arduino', 'Arduino'], ['undecided', 'Let the AI suggest']]],
+  controller: ['Controller', [['esp32', 'ESP32'], ['raspberry_pi', 'Raspberry Pi'], ['pi_pico', 'Raspberry Pi Pico W'], ['arduino', 'Arduino']]],
   connectivity: ['Connectivity', [['wifi', 'Wi-Fi'], ['ethernet', 'Ethernet'], ['lora', 'LoRa'], ['cellular', 'Cellular']]],
   skill: ['Your experience', [['beginner', 'New to this'], ['intermediate', 'Built a few things'], ['advanced', 'Experienced']]],
   units: ['Units', [['metric', 'Metric'], ['imperial', 'Imperial']]],
@@ -59,10 +59,10 @@ export const FLAGS = {
     lowVoltageOnly: 'Low-voltage DC only (no mains work)',
   }],
 };
+/** Nothing is decided for the owner. The hub works with ordinary values until something is. */
 export const DEFAULT_SETTINGS = {
-  environment: 'indoor', growMethod: 'none', power: 'grid', water: 'mains', controller: 'esp32', connectivity: 'wifi',
-  skill: 'beginner', units: 'metric', viz: '3d', vizDetail: 'standard', dashboard: 'standard', automation: 'assisted',
-  budget: 100, currency: 'USD', retentionDays: 30, crops: '', footprint: '', climate: '',
+  ...Object.fromEntries(Object.keys(OPTIONS).map((k) => [k, 'undecided'])), growMethod: 'none',
+  budget: null, currency: 'USD', retentionDays: 30, crops: '', footprint: '', climate: '',
   repair: { offTheShelf: true, noCloudLockIn: true, printableParts: true, documentedBom: true },
   safety: { manualOverride: true, failSafe: true, leakDetection: true, lowVoltageOnly: true },
 };
@@ -80,12 +80,9 @@ const grows = (s) => s.growMethod !== 'none';
 const label = (key, value) => OPTIONS[key][1].find(([v]) => v === value)?.[1] || value;
 
 /** The prompt handed to the AI agent. Written from the owner's point of view, addressed to the agent. */
-/**
- * Only what the owner said stands in it as said. `d.said` holds the names of the settings that were chosen;
- * the rest is listed as open, because the project keeps an ordinary value for each of them.
- */
+/** Only what the owner said stands in it as said. The rest is listed as open. */
 export function composeBrief(d) {
-  const t = TIERS[d.tier], s = d.settings, said = (key) => d.said.has(key);
+  const t = TIERS[d.tier], s = d.settings, said = (key) => (key === 'tier' ? !!t : s[key] !== null && s[key] !== 'undecided');
   const on = (group) => Object.entries(FLAGS[group][1]).filter(([k]) => s[group]?.[k]).map(([, text]) => `- ${text}`);
   const lines = [`PROJECT: ${d.name.trim() || 'Untitled project'}`];
   if (said('tier')) lines.push(`SCALE: ${d.tier} of 6, ${t.name}. ${t.blurb}`);
@@ -99,10 +96,10 @@ export function composeBrief(d) {
     said('budget') && `- Hardware budget: about ${s.budget} ${s.currency}`, pick('units'), pick('skill', 'My experience')]);
   part('TWIN AND DASHBOARD', [pick('viz'), pick('vizDetail'), pick('dashboard'), pick('automation')]);
   // The app suggests these. They count as the owner's own only once the owner has gone through them.
-  part(said('principles') ? 'PRINCIPLES (non-negotiable unless I say so)' : 'USUAL PRINCIPLES (suggested by the app; ask me before you leave one out)', [...on('repair'), ...on('safety')]);
+  part(d.principles ? 'PRINCIPLES (non-negotiable unless I say so)' : 'USUAL PRINCIPLES (suggested by the app; ask me before you leave one out)', [...on('repair'), ...on('safety')]);
   if (d.sparks.length) lines.push('', 'IDEAS I WANT TO EXPLORE', ...d.sparks.map((x) => `- ${x}`));
   const open = [['tier', 'how big it should be'], ['environment', 'where it lives'], ['power', 'power'], ['water', 'water source'], ['controller', 'controller'], ['connectivity', 'connectivity'], ['budget', 'budget'], ['units', 'units'], ['skill', 'my experience']].filter(([key]) => !said(key)).map(([, text]) => text);
-  if (open.length) lines.push('', 'NOT DECIDED YET', `I have not said: ${open.join(', ')}. The settings of the project hold ordinary values for these, not my choice. Ask me about those that matter.`);
+  if (open.length) lines.push('', 'NOT DECIDED YET', `I have not said: ${open.join(', ')}. Ask me about those that matter.`);
   lines.push(
     '',
     'WHAT I NEED FROM YOU',
@@ -114,29 +111,20 @@ export function composeBrief(d) {
   return lines.join('\n');
 }
 
-/**
- * Settings editor shared by project creation and the project Settings tab.
- * @param said for a new project: a Set that gets the name of each setting that is chosen. Until then a setting reads "Not decided".
- */
-export function settingsForm(settings, onChange, said = null) {
-  const s = settings, usual = { ...settings };
-  const changed = () => onChange?.();
-  const say = (key, on = true) => { if (on) said?.add(key); else said?.delete(key); };
-  const pick = (key) => {
-    const options = OPTIONS[key][1].filter(([v]) => !said || v !== 'undecided');
-    return field(OPTIONS[key][0], select(said ? [['', 'Not decided'], ...options] : options, said ? '' : s[key], (v) => { s[key] = v || usual[key]; say(key, !!v); changed(); }));
-  };
-  const text = (key, labelText, placeholder, max) => field(labelText, h('input.input', { value: s[key] || '', placeholder, maxlength: max, on: { input: (e) => { s[key] = e.target.value; changed(); } } }));
+/** Settings editor shared by project creation and the project Settings tab. `onChange` gets the name of what was changed. */
+export function settingsForm(settings, onChange) {
+  const s = settings, changed = (key) => onChange?.(key);
+  const pick = (key) => field(OPTIONS[key][0], select([...(key === 'growMethod' ? [] : [['undecided', 'Not decided']]), ...OPTIONS[key][1]], s[key], (v) => { s[key] = v; changed(key); }));
+  const text = (key, labelText, placeholder, max) => field(labelText, h('input.input', { value: s[key] || '', placeholder, maxlength: max, on: { input: (e) => { s[key] = e.target.value; changed(key); } } }));
   const flags = (group) => h('div.col', h('span.eyebrow', FLAGS[group][0]), Object.entries(FLAGS[group][1]).map(([k, labelText]) =>
-    h('label.check', h('input', { type: 'checkbox', checked: !!s[group][k], on: { change: (e) => { s[group][k] = e.target.checked; say('principles'); changed(); } } }), h('span', labelText))));
+    h('label.check', h('input', { type: 'checkbox', checked: !!s[group][k], on: { change: (e) => { s[group][k] = e.target.checked; changed(group); } } }), h('span', labelText))));
   const out = {};
-  const budget = h('input.input.num', { type: 'number', min: 0, max: 10000000, step: 10, value: said ? '' : s.budget, placeholder: 'Not decided', on: { input: () => { s.budget = budget.value === '' ? usual.budget : Math.max(0, Number(budget.value) || 0); say('budget', budget.value !== ''); changed(); } } });
+  const budget = h('input.input.num', { type: 'number', min: 0, max: 10000000, step: 10, value: s.budget ?? '', placeholder: 'Not decided', on: { input: () => { s.budget = budget.value === '' ? null : Math.max(0, Number(budget.value) || 0); changed('budget'); } } });
   // Turning it off hides the two fields; what was chosen comes back if it is turned on again before saving.
   let method = grows(s) ? s.growMethod : 'soil';
-  const growPick = () => field(OPTIONS.growMethod[0], select(OPTIONS.growMethod[1], s.growMethod, (v) => { s.growMethod = v; changed(); }));
   const plantFields = h('div.form-grid');
   const drawPlantFields = () => {
-    clear(plantFields).append(...(grows(s) ? [growPick(), text('crops', 'What you grow', 'Basil, lettuce, strawberries…', 200)] : []));
+    clear(plantFields).append(...(grows(s) ? [pick('growMethod'), text('crops', 'What you grow', 'Basil, lettuce, strawberries…', 200)] : []));
     plantFields.classList.toggle('hidden', !grows(s));
   };
   const growing = h('label.check', h('input', { type: 'checkbox', checked: grows(s), on: { change: (e) => {

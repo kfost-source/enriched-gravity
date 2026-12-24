@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // One project: digital twin, live dashboard, build guide, hardware, AI, settings.
-import { h, clear, icon, field, toast, modal, confirmDialog, copyText, segmented, toggle, ago, clock, withUnit, money, blank, errorState, skeletonCards, loadingNote, busy, hubNow } from '../dom.js';
+import { h, clear, icon, field, toast, modal, confirmDialog, copyText, segmented, select, toggle, ago, clock, withUnit, money, blank, errorState, skeletonCards, loadingNote, busy, hubNow } from '../dom.js';
 import { api, session, remembered } from '../api.js';
 import { Twin2D } from '../twin2d.js';
 import { createWidget, safeValue, OWN_SAFE } from '../widgets.js';
 import { createChart } from '../chart.js';
-import { settingsForm } from '../catalog.js';
+import { settingsForm, TIERS } from '../catalog.js';
 import { stopButton } from '../automation/stop.js';
 import { noteReadings } from '../offline.js';
 import { dropdown } from '../popup.js';
@@ -195,7 +195,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     if (isMachine(p)) head.append(h('span.small.faint.at-machine', { 'data-tip': 'The machine decides and doses by itself. The app shows it and can only pass on requests.' }, icon('alert', 14), 'This app cannot stop the machine. Use its red button.'));
     const source = p.sim ? 'Simulation' : 'Live hardware';
     const about = { class: p.sim ? 'sim' : '', 'data-tip': p.sim ? 'The hub calculates the readings itself. No hardware is connected.' : 'Readings come from your own equipment, and commands go to your own controllers.' };
-    marks.append(...[h('span.mark.plain', { 'data-tip': `The size of this project.${by ? ` ${by}.` : ''}` }, p.tierName), saved ? h('span.mark', about, h('span.dot'), source) : sourceMark, project && !saved ? liveChip : null].filter(Boolean));
+    marks.append(...[p.tierName || by ? h('span.mark.plain', { 'data-tip': p.tierName ? `The size of this project.${by ? ` ${by}.` : ''}` : 'Who made the design.' }, p.tierName || by) : null, saved ? h('span.mark', about, h('span.dot'), source) : sourceMark, project && !saved ? liveChip : null].filter(Boolean));
     sourceText.textContent = source;
     sourceMark.className = `mark ${about.class}`;
     sourceMark.dataset.tip = about['data-tip'];
@@ -841,11 +841,13 @@ export function projectView(main, id, firstTab, known, saved = null) {
   function settingsTab() {
     const draft = structuredClone(project.settings);
     const forms = settingsForm(draft);
+    let { tier } = project;
+    const size = select([['', 'Not decided'], ...TIERS.slice(1).map((t, i) => [String(i + 1), t.name])], String(tier ?? ''), (v) => { tier = v ? Number(v) : null; });
     const name = h('input.input', { maxlength: 80, value: project.name });
     const desc = h('textarea.input', { rows: 3, maxlength: 600, value: project.description });
     const save = async () => {
       try {
-        await form.save(() => api.patch(path, { name: name.value, description: desc.value, settings: draft }));
+        await form.save(() => api.patch(path, { name: name.value, description: desc.value, tier, settings: draft }));
         window.dispatchEvent(new Event('eg:projects-changed'));
         toast('Settings saved', 'ok');
       } catch (e) {
@@ -882,7 +884,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     };
     const card = (title, ...kids) => h('section.card.mt', h('h2', { style: { 'margin-bottom': '14px' } }, title), ...kids);
     body.append(
-      h('section.card', h('h2', { style: { 'margin-bottom': '14px' } }, 'Project'), h('div.col.gap-lg', field('Name', name), field('Description', desc))),
+      h('section.card', h('h2', { style: { 'margin-bottom': '14px' } }, 'Project'), h('div.col.gap-lg', field('Name', name), field('Description', desc), field('Size', size))),
       card('Site and system', forms.site), card('Hardware and budget', forms.hardware), card('Twin and dashboard', forms.twin), card('Principles', forms.principles),
       h('div.row.mt', h('button.btn.primary', { type: 'button', on: { click: busy(save) } }, 'Save settings')),
       h('p.small.muted.mt', 'Colors and the menu are the same for every project: ', h('a.in-text', { href: '#/settings' }, 'Settings of the app'), '.'),
@@ -891,7 +893,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Turning it off only stops new commands from agents. What is already running keeps running: switch it off yourself', hasOutputs(project) ? ', or press “Emergency stop” at the top of this page' : '', '.', isMachine(project) ? ' This app cannot stop the machine: use the red button on it.' : '')), aiSwitch)),
       h('section.card.mt', { style: { 'border-color': 'rgba(255,107,107,0.3)' } }, h('div.row.between.wrap', h('div', h('h2', 'Delete project'), h('p.muted', { style: { 'margin-top': '6px' } }, 'Removes the twin, history and controller keys from this hub.')),
         h('button.btn.danger', { type: 'button', on: { click: remove } }, icon('trash', 15), 'Delete'))));
-    const form = keepForm(() => [project.name, project.description, project.settings]);
+    const form = keepForm(() => [project.name, project.description, project.tier, project.settings]);
     return { onDesign() { aiSwitch.setAttribute('aria-checked', String(!!project.aiControl)); form.check(); } };
   }
 

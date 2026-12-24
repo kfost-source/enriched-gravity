@@ -5,15 +5,9 @@ import { h, clear, icon, field, toast, copyText, money, segmented } from '../dom
 import { api } from '../api.js';
 import { TIERS, METERS, SPARKS, DEFAULT_SETTINGS, composeBrief, settingsForm } from '../catalog.js';
 
-const midBudget = (t) => {
-  const m = Math.sqrt(t.low * t.high);
-  const mag = 10 ** Math.floor(Math.log10(m));
-  return Math.round(m / (mag / 2)) * (mag / 2);
-};
-
 export function newProjectView(main) {
   let assistant = { available: false };
-  const draft = { name: '', description: '', tier: 2, sparks: [], settings: structuredClone(DEFAULT_SETTINGS), said: new Set() };
+  const draft = { name: '', description: '', tier: null, sparks: [], settings: structuredClone(DEFAULT_SETTINGS), principles: false };
   let briefTouched = false;
 
   const marks = []; // [element, text()]: what each folded part holds so far
@@ -29,16 +23,14 @@ export function newProjectView(main) {
   /* ----- scale ----- */
   const detail = h('div.tier-detail');
   const ticks = h('div.scale-ticks');
-  const range = h('input', { type: 'range', min: 1, max: 6, step: 1, value: draft.tier, 'aria-label': 'Project scale', 'aria-valuetext': 'Not decided', on: { input: (e) => setTier(Number(e.target.value)) } });
+  const range = h('input', { type: 'range', min: 1, max: 6, step: 1, value: 2, 'aria-label': 'Project scale', 'aria-valuetext': 'Not decided', on: { input: (e) => setTier(Number(e.target.value)) } });
   const drawTicks = (n) => clear(ticks).append(...TIERS.slice(1).map((x, i) => h('button', { type: 'button', class: i + 1 === n ? 'on' : '', on: { click: () => setTier(i + 1) } }, x.short)));
   drawTicks(0);
   function setTier(n) {
     draft.tier = n;
-    draft.said.add('tier');
     range.value = n;
     const t = TIERS[n];
     range.setAttribute('aria-valuetext', t.name);
-    if (!draft.said.has('budget')) draft.settings.budget = midBudget(t);
     drawTicks(n);
     clear(detail).append(
       h('div.col',
@@ -53,7 +45,7 @@ export function newProjectView(main) {
   }
 
   /* ----- settings ----- */
-  const forms = settingsForm(draft.settings, sync, draft.said);
+  const forms = settingsForm(draft.settings, (key) => { if (key === 'repair' || key === 'safety') draft.principles = true; sync(); });
 
   /* ----- idea ----- */
   const name = h('input.input', { maxlength: 80, required: true, placeholder: 'e.g. Workshop air control', on: { input: (e) => { draft.name = e.target.value; sync(); } } });
@@ -166,7 +158,7 @@ export function newProjectView(main) {
     h('button.btn.primary', { type: 'button', on: { click: () => create('dashboard') } }, icon('plus', 16), 'Create project')];
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); create('dashboard'); } });
 
-  const chosen = (...keys) => { const n = keys.filter((k) => draft.said.has(k)).length; return n ? `${n} chosen` : ''; };
+  const chosen = (...keys) => { const n = keys.filter((k) => draft.settings[k] !== 'undecided' && draft.settings[k] !== null).length; return n ? `${n} chosen` : ''; };
   const part = (title, about, text, ...body) => {
     const mark = h('span.small.muted');
     marks.push([mark, text]);
@@ -180,12 +172,12 @@ export function newProjectView(main) {
     h('h2.mt-lg', 'For your AI'),
     h('p.muted.parts-about', 'Only if you want an AI to design the system. What you say here goes into the brief that it reads. It will ask you about the rest.'),
     h('div.parts',
-      part('How big is the idea?', 'Tap a size. It gives your AI a feeling for the effort.', () => (draft.said.has('tier') ? TIERS[draft.tier].name : ''), h('div.scale', range, ticks, detail)),
+      part('How big is the idea?', 'Tap a size. It gives your AI a feeling for the effort.', () => TIERS[draft.tier]?.name ?? '', h('div.scale', range, ticks, detail)),
       part('Ideas to explore', 'Tap anything that excites you.', () => (draft.sparks.length ? `${draft.sparks.length} chosen` : ''), sparks),
       part('Site and system', 'Where it lives and what it runs on.', () => chosen('environment', 'power', 'water'), forms.site),
       part('Hardware and budget', 'Free, open tools and hardware come first.', () => chosen('controller', 'connectivity', 'skill', 'units', 'budget'), forms.hardware),
       part('Twin and dashboard', 'How rich the interactive model and controls should be.', () => chosen('viz', 'vizDetail', 'dashboard', 'automation'), forms.twin),
-      part('Principles', 'Your AI keeps to these. Untick what does not fit.', () => (draft.said.has('principles') ? 'Your choice' : 'Suggested by the app'), forms.principles),
+      part('Principles', 'Your AI keeps to these. Untick what does not fit.', () => (draft.principles ? 'Your choice' : 'Suggested by the app'), forms.principles),
       part('Read or change the brief', 'Written from what you say here. You can edit it freely.', () => (briefTouched ? 'Edited by you' : ''),
         h('div.row', h('button.btn.sm', { type: 'button', on: { click: () => copyText(brief.value, 'Brief copied') } }, icon('copy', 14), 'Copy'), resetBtn), brief),
       part('Think it through with an AI', null, () => '', thinking)),
