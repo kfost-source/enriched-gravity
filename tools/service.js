@@ -20,6 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
+import { HARDWARE_FILES } from '../server/hardware-list.js';
 import { move, readJson, readSettings, works } from './service/supervisor.js';
 
 export class ServiceError extends Error {}
@@ -166,6 +167,8 @@ export function readSource(source) {
     if (fs.statSync(at).isDirectory()) for (const f of walk(at)) files.push({ ...f, name: path.join(part, f.name) });
     else files.push({ name: part, folder: false });
   }
+  // By name, because the owner's own settings and drivers may be in that folder. The hub offers these files as a download.
+  for (const f of HARDWARE_FILES) if (fs.existsSync(path.join(source, 'hardware', f))) files.push({ name: path.join('hardware', f), folder: false });
   const wanted = files.filter((f) => !f.folder && !f.name.split(path.sep).some((p) => LEFT_OUT.test(p)));
   if (!wanted.some((f) => f.name === path.join('server', 'index.js'))) fail(`${source} is not a copy of the app.`);
   const hash = crypto.createHash('sha256');

@@ -90,7 +90,7 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude or ChatGPT in a few steps, with per-connection permissions and one-click revoke. |
 | **Security** | Posture summary, trusted-device list, active sign-ins, credentials and the audit trail. |
-| **Settings** | Dark or light colors, and the menu: open on the left, icons only, or tabs along the top like in a web browser. The name in the menu can be hidden. |
+| **Settings** | Dark or light, your own colors for buttons, background, cards and text (dashboards and the twin keep theirs), and the menu: open on the left, icons only, or tabs along the top like in a web browser. The name in the menu can be hidden. |
 
 It works on a phone as well as a desktop. Point at anything in the menus, or hold it with a finger, to read what it is for.
 
@@ -198,6 +198,13 @@ pasted back as JSON on the same tab and goes through the same validation.
 
 ## Connecting hardware
 
+The **Hardware** tab of a project offers three ways. The hub lists the readings that arrive, and you pick what goes on the dashboard:
+
+- **Equipment that can use the internet** (Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, scripts, webhooks) sends its readings to a
+  secret address. The app shows the steps for each. It only ever brings readings in. [What it understands](docs/hosting.md#what-a-secret-address-understands).
+- **Equipment on a network of its own** is found by a program on a computer there, which is paired with a one-time code.
+- **A controller of your own** can switch outputs, too. The rest of this section is about those.
+
 Controllers never accept inbound connections. A node makes one signed HTTPS request every few
 seconds, carrying readings up and bringing commands back.
 
@@ -225,7 +232,16 @@ says what being public means, and checks the address afterwards. It changes noth
 
 On your own machine the hub listens on `127.0.0.1` over plain HTTP. **It refuses to start on any
 other address without HTTPS.** To reach it from other devices or from Claude or ChatGPT, give
-it a domain name and TLS. Two free ways:
+it a domain name and TLS.
+
+**On a web server**, so that the dashboard opens from anywhere: one command starts the hub in a container with its own
+HTTPS certificate. See [docs/hosting.md](docs/hosting.md).
+
+```bash
+sh deploy/setup.sh hub.example.org
+```
+
+**On your own computer**, there are two free ways:
 
 **A reverse proxy that handles certificates** (for example Caddy, which gets Let's Encrypt
 certificates automatically):
@@ -506,16 +522,21 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              history.js (hourly and daily summaries, CSV downloads)
              alerts.js (what is wrong now, and what was)
              projects.js  telemetry.js (live data, simulator, node sync)  templates.js (what a new project starts with)  ai.js
+             links.js, link-format.js (equipment that sends readings to a secret address)
+             hardware-files.js, hardware-list.js (the download with the programs in hardware/)
              machines/ (the Nutrient Dosing Machine: parts, signals, simulator)
 public/      index.html, sw.js, css/, js/ (dom, api, app, offline, theme, catalog, chart, zoom, twin3d, twin2d, ndm3, widgets, qr, popup, views/), fonts/, models/
 hardware/    eg_node.py (reference node client), README.md (protocol)
              devices.py, drivers/ (open device interface, see DEVICES.md), micropython/ (ESP32, Pico W)
+deploy/      setup.sh, compose.yaml, Dockerfile, Caddyfile (the hub on a web server, see docs/hosting.md)
 tools/       mcp-bridge.js (stdio bridge for Claude Desktop)   test-mode.js (signed in, on temporary data)
              service.js, service/ (install as a service on Linux and Windows, update, go back)
              ui-check.js (tries every screen in Firefox)     measure.js (speed and size)
              check-speed.js (limits for start-up and memory, shows size)
+             check-hosting.js (starts deploy/ in containers and uses it)
 test/        smoke.test.js (end-to-end security and behaviour checks)
              migrations.test.js (updating from 0.1.0 without losing anything)
+             links.test.js (equipment that sends readings, pairing)
              plants.test.js (batches, stages, grow log, photos)
              history.test.js (summaries and downloads)
              automation.test.js, decisions.test.js, limits-cases.json (schedules, rules, limits, emergency stop)

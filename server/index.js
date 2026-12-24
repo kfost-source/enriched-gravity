@@ -30,6 +30,8 @@ import { registerMcp } from './mcp.js';
 import { registerOAuth } from './oauth.js';
 import { registerAi } from './ai.js';
 import { registerOnline } from './online.js';
+import { registerLinks } from './links.js';
+import { registerHardwareFiles } from './hardware-files.js';
 
 /* ---------- routes ---------- */
 
@@ -68,6 +70,8 @@ registerMcp(route);
 registerOAuth(route);
 registerAi(route);
 registerOnline(route);
+registerLinks(route);
+registerHardwareFiles(route);
 
 /* ---------- static files: an exact allow-list built at start-up, so no path can escape ---------- */
 
@@ -237,7 +241,9 @@ async function handle(req, res) {
     if (UNSAFE.has(req.method)) {
       ctx.raw = await S.readBody(req, opts.limit || 64 * 1024);
       const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-      if (type === 'application/json') {
+      if (opts.anyType) {
+        // Small devices often name no type, or a wrong one. The handler looks at the content itself.
+      } else if (type === 'application/json') {
         if (!opts.unparsed) ctx.body = S.parseJson(ctx.raw);
       } else if (type === 'application/x-www-form-urlencoded' && opts.form) {
         ctx.body = Object.fromEntries(new URLSearchParams(ctx.raw.toString('utf8')));
