@@ -165,6 +165,28 @@ test('an output that stopped by itself and then went to another controller can b
   assert.equal(await remove('motor'), 200);
 });
 
+test('giving up on the controller from before does not end an "off" for the one that runs the output now', async (t) => {
+  const { hub, owner, base, node, add, command, sync } = await setUp(t);
+  const other = await NodeClient.add(hub, owner, base.split('/').pop(), 'Second');
+  await add(motor);
+  await command('motor', 40);
+  const [on] = (await sync({ motor: 0 })).commands;
+  await sync({ motor: 40 }, { acks: [on.id] });
+  await sync({ motor: 0 });
+  await other.sync({ values: { motor: 40 } });
+  await command('motor', 0);
+  for (let i = 0; i < 100; i++) {
+    await node.sync({ values: {} });
+    await hub.live(10);
+  }
+  const told = [];
+  for (let i = 0; i < 3; i++) {
+    told.push(...(await other.sync({ values: { motor: 40 } })).data.commands.filter((c) => c.channel === 'motor').map((c) => c.value));
+    await hub.live(10);
+  }
+  assert.ok(told.length > 0 && told.every((v) => v === 0), 'it is still told to stop');
+});
+
 test('a device that reads a little above 0 at rest counts as off when it was not told to run', async (t) => {
   const { add, remove, sync } = await setUp(t);
   await add(motor);
