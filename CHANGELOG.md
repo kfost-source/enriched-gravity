@@ -15,6 +15,9 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 - **Drivers for more parts:** carbon dioxide (SCD40, SCD41), air pressure (BME280, BMP280) and the voltage, current and power of a battery or
   panel (INA219). [All parts](hardware/DEVICES.md#parts-that-have-a-driver)
 - **Download the programs for controllers** from the hub itself.
+- **Set up an ESP32 or Pico W with one command:** `python3 hardware/board.py` finds the board on the USB port, asks for the Wi-Fi and the connected parts,
+  copies what the board needs, and shows its first readings. Tested with a pretend board only.
+  See [its guide](hardware/micropython/README.md#set-it-up-with-one-command).
 - Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
   one stays away.
 - **Your own colors:** choose the accent, "on and good", background, cards and text under **Settings**, for the dark and the light look separately.
@@ -23,6 +26,7 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 - **Dosing a tank:** pH and nutrients in small amounts with waiting times, limits per hour and per day, and a stop at anything that doesn't fit. It is an optional
   part, runs in Simulation only, and has only been tested with a simulated tank. See [docs/dosing.md](docs/dosing.md). The database is upgraded for it (version 7);
   a copy is saved first.
+- **Controllers with slow sensors** tell the hub how old a reading is by the time they send it. Update `eg_node.py` or `eg_board.py` on them.
 - **Controllers keep the most per day also when the hub's date jumps,** as the hub does. Update `eg_node.py` or `eg_limits.py` on them.
 
 ### Better

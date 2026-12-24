@@ -14,6 +14,7 @@ import net from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
 import { Hub, cleanEnv, hmac, removeDir, sha256, tempDir } from '../support/hub.js';
+import '../board-setup.test.js'; // once more, here with the real MicroPython inside the pretend board
 
 const micropython = process.env.MICROPYTHON;
 let dir, tests, number, env;

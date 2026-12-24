@@ -516,6 +516,18 @@ class Rig:
         return ok
 
 
+class Shared(unittest.TestCase):
+    def test_readings_of_one_device_have_the_age_of_its_measurement(self):
+        rig = Rig({"id": "air", "driver": "sht31", "settings": {"address": 68}, "channels": {"temperature": "warm", "humidity": "damp"}})
+        for between, sent in ((1, False), (4, True)):
+            now = rig.devices.read()
+            first = now["warm"]()
+            rig.io.sleep(between)  # another, slow device
+            second = now["damp"]()
+            self.assertNotIsInstance(first, tuple)
+            self.assertEqual(second[1] if sent else isinstance(second, tuple), between if sent else False)
+
+
 PLUG = {"id": "plug", "driver": "mqtt_switch", "settings": {"state": "plug", "command": "plug/set", "online": "plug/status=online"}, "channels": {"on": "plug_on"}, "limits": {"on": {"maxOnSec": 60}}}
 
 

@@ -1,0 +1,594 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""hardware/board.py with a pretend board (support/pretend_board.py) and a pretend hub: what it refuses, and what is left
+on the board when something goes wrong. Nothing here shows that it works with a real board.
+Run with: npm test   (or: python3 test/setup_test.py)
+"""
+import contextlib
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "support"))
+from pretend_board import HARDWARE, PretendBoard, connect  # noqa: E402  it also makes hardware/ known
+import board  # noqa: E402
+import devices  # noqa: E402
+import eg_serial  # noqa: E402
+
+REAL_SERIAL = eg_serial
+REAL_HUB = board.Hub
+KEY = "k" * 43
+PASSWORD = "right password"
+quick = time.sleep
+board.Board.__init__.__defaults__ = (lambda seconds: quick(min(seconds, 0.05)),)
+
+
+class PretendHub:
+    """In place of board.Hub: a project with two sensors and one output."""
+    keys = [("air", "sensor", "number"), ("damp", "sensor", "number"), ("fan", "actuator", "boolean")]
+
+    def __init__(self, env):
+        PretendHub.said = []
+
+    def send(self, **more):
+        PretendHub.said.append(more)
+        return {"mode": "simulation", "channels": self.channels(), "picked": []}
+
+    def channels(self):
+        return [{"key": k, "kind": kind, "type": t} for k, kind, t in self.keys]
+
+
+def pretend_pair(url, code, name):
+    if code != "GOOD":
+        raise board.DeviceError("the hub did not accept the code")
+    return "EG_URL=%s\nEG_NODE_ID=n_new\nEG_NODE_KEY=%s\n" % (url, KEY)
+
+
+ANSWERS = [("Which one is the board", "2"), ("Set it up anew", "yes"), ("Which one\\? Number", "Shed"), ("Password of", PASSWORD), ("SDA and SCL", "4 5"), ("What is it\\?", "1"), ("thermometers", ""),
+           ("Is one of these", "3"), ("GPIO number", "17"), ("pin is low", ""), ("safe state is on", ""), ("Is one of these", ""),
+           ("Air temperature", "1"), ("Relative humidity", "-"), ("Which output", "1"), ("longest", "60"), ("Type yes to approve", "yes")]
+
+
+class Person:
+    """Answers questions, in the order given. One that does not come is left out."""
+
+    def __init__(self, answers):
+        self.answers, self.out, self.seen = list(answers), io.StringIO(), 0
+
+    def isatty(self):
+        return False
+
+    def readline(self):
+        said = self.out.getvalue()
+        question, self.seen = said[self.seen:], len(said)
+        for n, (pattern, answer) in enumerate(self.answers):
+            if re.search(pattern, question):
+                del self.answers[:n + 1]
+                return (answer() if callable(answer) else answer) + "\n"
+        raise AssertionError("no answer to: %s" % said)
+
+
+class Rig(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="eg-setup-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.folder = os.path.join(self.dir, "board")
+        for patch in (mock.patch.object(board, "Hub", PretendHub), mock.patch.object(board, "pair", pretend_pair), mock.patch.object(board, "START_SECONDS", 1)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.pretend = None
+
+    def start(self, **changes):
+        self.pretend = PretendBoard(self.folder, **changes)
+        self.addCleanup(self.pretend.off)
+        connect(board, self.pretend)
+        return self.pretend
+
+    def set_up(self, answers=ANSWERS, code="GOOD"):
+        """Run the program. Returns (exit code, everything it said)."""
+        person = Person(answers)
+        with mock.patch.object(sys, "argv", ["board.py", "http://localhost:9", code, "--name", "Test"]), mock.patch.object(sys, "stdin", person), \
+                contextlib.redirect_stdout(person.out), contextlib.redirect_stderr(person.out):
+            person.out.reconfigure = lambda **_: None
+            code = board.main()
+        said = person.out.getvalue()
+        for secret in (KEY, PASSWORD):
+            self.assertNotIn(secret, said, "a secret was printed")
+        self.assertEqual(self.pretend.problems, [])
+        return code, said
+
+    def installed(self, **settings):
+        """A board that is a controller already, with a relay whose safe state is on, so that making safe can be seen."""
+        for name, path in board.PROGRAM.items():
+            os.makedirs(self.folder, exist_ok=True)
+            shutil.copy(os.path.join(HARDWARE, path), os.path.join(self.folder, name))
+        shutil.copytree(os.path.join(HARDWARE, "drivers", "relay"), os.path.join(self.folder, "drivers", "relay"))
+        config = json.dumps({"interface": 1, "devices": [{"id": "old", "driver": "relay", "settings": {"pin": 21, "safe_on": True}, "channels": {"on": "old_fan"}, "limits": {"on": {"maxOnSec": 60}}}]}).encode()
+        record = devices.look_at(config, "devices.json", board.DRIVERS)[3]
+        self.put("devices.json", config)
+        self.put("approved.json", json.dumps(record))
+        self.put("node.env", "EG_URL=http://localhost:9\nEG_NODE_ID=n_old\nEG_NODE_KEY=old-key-old-key\nWIFI_SSID=x\nWIFI_PASSWORD=old wifi password\n")
+        self.put("ca.der", "")
+
+    def put(self, path, content):
+        full = os.path.join(self.folder, *path.split("/"))
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "wb") as fh:
+            fh.write(content if isinstance(content, bytes) else content.encode())
+
+    def files(self):
+        out = {}
+        for top, _, names in os.walk(self.folder):
+            for name in names:
+                if "__pycache__" not in top:
+                    with open(os.path.join(top, name), "rb") as fh:
+                        out[os.path.relpath(os.path.join(top, name), self.folder).replace(os.sep, "/")] = hashlib.sha256(fh.read()).hexdigest()
+        return out
+
+    def after_a_new_start(self):
+        """What the pins do when the board gets power again."""
+        self.pretend.off()
+        self.pretend.pins()
+        self.pretend.cut = lambda code: False
+        self.pretend.power()
+        end, pins = time.monotonic() + 20, []
+        while self.pretend.busy and not pins and time.monotonic() < end:
+            time.sleep(0.05)
+            pins += self.pretend.pins()
+        time.sleep(0.2)
+        return pins + self.pretend.pins()
+
+    def running(self):
+        """Wait until the program on the board has touched its pin."""
+        end = time.monotonic() + 20
+        while not self.pretend.pins():
+            self.assertLess(time.monotonic(), end, "the board does not start")
+            time.sleep(0.05)
+        time.sleep(0.3)
+        self.pretend.pins()
+
+
+class TheWholeWay(Rig):
+    def test_a_new_board(self):
+        self.start()
+        code, said = self.set_up()
+        self.assertEqual(code, 1, said)
+        self.assertIn("did not say that it reached the hub", said)  # there is none
+        self.assertIn("The project is in Simulation", said)
+        self.assertRegex(said, r"air +21\.\d")
+        kept = self.files()
+        self.assertEqual(sorted(kept), sorted(["ca.der", "devices.json", "approved.json", "node.env", "eg_setup.json"] + list(board.PROGRAM) + ["drivers/%s/%s" % (d, f) for d in ("sht31", "relay") for f in ("driver.json", "driver.py")]))
+        self.assertIn(17, [pin for pin, _ in self.after_a_new_start()])
+
+    def test_a_wrong_code_or_no_approval_changes_nothing_or_leaves_nothing_approved(self):
+        self.installed()
+        self.start()
+        self.running()
+        before = self.files()
+        code, said = self.set_up(code="BAD")
+        self.assertEqual((code, self.files()), (1, before), said)
+        self.running()  # its own program goes on
+        code, said = self.set_up([a for a in ANSWERS if a[1] != "yes"] + [("Set it up anew", "no")])
+        self.assertEqual((code, self.files()), (1, before), said)
+        self.running()
+        code, said = self.set_up(ANSWERS[:-1] + [("Type yes to approve", "no")])
+        self.assertEqual(code, 1, said)
+        self.assertNotIn("approved.json", self.files())
+        self.assertIn('remove "Test"', said)
+        self.assertEqual(self.after_a_new_start(), [])
+
+    def test_a_controller_in_use_is_made_safe_first_and_the_old_key_is_named(self):
+        self.installed()
+        pretend = self.start()
+        self.running()
+        seen = []
+        real = pretend.paste
+
+        def paste(byte):
+            if not seen:
+                seen.append(pretend.pins())
+            real(byte)
+
+        pretend.paste = paste
+        code, said = self.set_up()
+        self.assertEqual(seen, [[[21, 1]]], "stopping set the output to its safe value, before any code of the setup ran")
+        self.assertIn("a controller already", said)
+        self.assertIn("The earlier key of this board still works", said)
+        self.assertIn("n_old", said)
+        self.assertNotIn("old-key", said)
+        with open(os.path.join(self.folder, "node.env"), encoding="utf-8") as fh:
+            self.assertNotIn("old", fh.read())
+        self.assertIn("devices.json.before", self.files(), "the owner may have written it by hand")
+        removed = [n for n, c in enumerate(pretend.ran) if "eg_remove(['approved.json'])" in c][0]
+        self.assertEqual([c for c in pretend.ran[:removed] if c not in (board.TOOLS, board.LOOK) and not c.startswith(("print(json.dumps(", "eg_look(", "import machine"))], [], "the approval goes before anything else changes")
+
+    def test_files_of_the_owner_stay(self):
+        self.put("main.py", "print('blink')\nimport time\nwhile True: time.sleep(0.05)\n")
+        self.put("boot.py", "# comment\nprint('mine')\n")
+        self.put("diary.txt", "dear diary")
+        self.put("eg_board.py", "# something else with this name")
+        self.put("drivers/sht31/driver.py", "# my own")
+        before = self.files()
+        self.start()
+        code, said = self.set_up([a for a in ANSWERS if a[0] != "Set it up anew"] + [("Set it up anew", "no")])
+        self.assertEqual((code, self.files()), (1, before), said)
+        for name in ("main.py", "eg_board.py", "drivers/sht31/driver.py", "diary.txt", "boot.py"):
+            self.assertIn(name, said)
+        time.sleep(1)  # it starts again
+        code, said = self.set_up()
+        self.assertIn("The board starts", said)
+        after = self.files()
+        for name in ("main.py", "eg_board.py", "drivers/sht31/driver.py"):
+            self.assertEqual(after[name + ".before"], before[name])
+            self.assertNotEqual(after[name], before[name])
+        for name in ("boot.py", "diary.txt"):
+            self.assertEqual(after[name], before[name])
+        self.assertNotIn("earlier key", said)
+        self.assertEqual(sorted(n for n in after if ".before" in n), ["drivers/sht31/driver.py.before", "eg_board.py.before", "main.py.before"])
+        # What this program wrote itself is no file of the owner's, also when a newer one replaces it.
+        with mock.patch.dict(board.PROGRAM, {"eg_limits.py": "eg_node.py"}):
+            code, said = self.set_up()
+        self.assertNotIn("not from this program", said)
+        self.assertEqual(sorted(n for n in self.files() if ".before" in n), ["drivers/sht31/driver.py.before", "eg_board.py.before", "main.py.before"])
+
+    def test_what_the_owner_changed_is_kept(self):
+        self.installed()
+        for name in ("main.py", "eg_limits.py"):
+            with open(os.path.join(self.folder, name), "a", encoding="utf-8") as fh:
+                fh.write("\n# my own line\n")
+        before = self.files()
+        self.start()
+        self.running()
+        code, said = self.set_up()
+        self.assertRegex(said, "may have been changed:\n +devices.json\n +eg_limits.py\n +main.py\n")
+        after = self.files()
+        for name in ("main.py", "eg_limits.py", "devices.json"):
+            self.assertEqual(after[name + ".before"], before[name])
+        self.assertFalse([n for n in after if n.startswith("node.env.")], "an old key does not stay")
+
+    def test_what_the_old_program_wrote_goes_also_after_a_run_that_broke_off(self):
+        self.installed()
+        with open(os.path.join(self.folder, "main.py"), "a", encoding="utf-8") as fh:
+            fh.write("# my own line\n")
+        self.put("limits.a", "old limits")
+        pretend = self.start()
+        self.running()
+        pretend.cut = lambda code: "eg_aside('main.py')" in code
+        with self.no_waiting_for_a_pulled_cable():
+            self.set_up()
+        self.assertNotIn("limits.a", self.files())
+        pretend.cut = lambda code: False
+        pretend.power()
+
+        def think():
+            self.put("limits.b", "written while the owner thinks")
+            return "yes"
+        code, said = self.set_up([(q, think if q == "Set it up anew" else a) for q, a in ANSWERS])
+        self.assertIn("The board starts", said)
+        self.assertFalse([n for n in self.files() if n.startswith("limits")])
+
+    def test_outputs_that_do_not_go_off(self):
+        self.installed()
+        self.start()
+        self.running()
+        real, stops = board.Board.ready, []
+
+        def ready(it):
+            stops.append(1)
+            return real(it) + ("[fail-safe] FAILED" if len(stops) == 2 else "")
+        with mock.patch.object(board.Board, "ready", ready):
+            code, said = self.set_up(ANSWERS[:2] + [("ATTENTION", "")] + ANSWERS[2:])
+        self.assertIn("ATTENTION", said)
+        self.assertIn("The board starts", said)
+
+    def test_folders_and_the_temporary_name_belong_to_the_owner_too(self):
+        self.put("eg_board.py/notes.txt", "mine")
+        self.put("eg_new.tmp", "mine")
+        self.put("limits.a", "mine")
+        before = self.files()
+        self.start()
+        code, said = self.set_up()
+        self.assertIn("The board starts", said)
+        after = self.files()
+        for old, new in (("eg_board.py/notes.txt", "eg_board.py.before/notes.txt"), ("eg_new.tmp", "eg_new.tmp.before"), ("limits.a", "limits.a.before")):
+            self.assertEqual(after[new], before[old])
+
+    def test_an_approval_of_something_else_is_kept(self):
+        self.put("main.py", "print('blink')\n")
+        self.put("approved.json", '"mine"')
+        self.put("eg_setup.json", '{"mine": 1}')
+        self.put("node.env", "MINE=1\n")
+        before = self.files()
+        self.start()
+        self.set_up()
+        after = self.files()
+        for name in ("approved.json", "eg_setup.json", "node.env"):
+            self.assertEqual(after[name + ".before"], before[name])
+
+    def test_a_controller_in_use_works_on_while_the_owner_thinks(self):
+        """Longer than its watchdog waits. The port may come back under another name."""
+        self.installed()
+        pretend = self.start(renames=True)
+        self.running()
+        begun = []
+
+        def think():
+            quick(10)
+            begun.append((pretend.restarts, pretend.busy, pretend.device))
+            return "yes"
+        code, said = self.set_up([(q, think if q == "Set it up anew" else a) for q, a in ANSWERS])
+        self.assertEqual(begun, [(1, True, "COM6")], "started once more, and at work")
+        self.assertIn("works on until you say yes", said)
+        self.assertIn("The board starts", said)
+
+    def test_the_earlier_key_is_named_when_the_setup_ends_early(self):
+        self.installed()
+        self.start()
+        self.running()
+        code, said = self.set_up(ANSWERS[:-1] + [("Type yes to approve", "no")])
+        self.assertRegex(said, "Stopped: not approved\n[^]*earlier key of this board still works.*n_old".replace("[^]", "[\\s\\S]"))
+
+    def test_a_lost_answer_to_the_code_is_named(self):
+        self.start()
+        code, said = self.set_up(code="BAD")
+        self.assertIn('If "Test" is listed in the app all the same', said)
+
+    def test_a_wrong_password_on_an_esp32(self):
+        self.start(reconnects=1)
+        code, said = self.set_up([a for a in ANSWERS if a[1] not in ("Shed", PASSWORD)][:2] + [("Which one\\? Number", "Shed"), ("Password of", "wrong"), ("Which one\\? Number", "Shed"), ("Password of", PASSWORD)] + ANSWERS[4:])
+        self.assertIn("The password is wrong.", said)
+        self.assertIn("The board starts", said)
+        self.assertNotIn("Internal", said)
+
+    def test_only_a_hub_with_a_certificate(self):
+        self.start()
+        board.HTTPS_ONLY = True
+        code, said = self.set_up()
+        self.assertEqual((code, self.pretend.ran), (1, []))
+        self.assertIn("begins with https://", said)
+
+    def test_when_the_cable_is_pulled(self):
+        """At many moments: the board starts either as it was before, or with nothing approved, or complete."""
+        self.installed()
+        keep = os.path.join(self.dir, "keep")
+        shutil.copytree(self.folder, keep)
+        self.start()
+        self.set_up()
+        steps = len(self.pretend.ran)
+        approving = [n for n, c in enumerate(self.pretend.ran) if "eg_place(" in c and "approved.json" in c][0]
+        self.pretend.off()
+        kinds = {}
+        for step in sorted({2, 4, 5, 6, 7, 8, 9, 12, 14, 18, 25, 40, steps // 2, approving - 6, approving - 1, approving, approving + 1, approving + 2, steps - 1}):
+            with self.subTest(step=step, of=steps):
+                self.folder = os.path.join(self.dir, "step%d" % step)
+                shutil.copytree(keep, self.folder)
+                before = self.files()
+                pretend = self.start()
+                self.running()
+                pretend.cut = lambda code: len(pretend.ran) > step
+                with self.no_waiting_for_a_pulled_cable():
+                    code, said = self.set_up()
+                self.assertEqual(code, 1, said)
+                after = self.files()
+                if after.get("approved.json") == before["approved.json"]:
+                    self.assertEqual(after, before, said)
+                    kinds[step] = "as before"
+                    pretend.off()
+                    continue
+                pins = self.after_a_new_start()
+                pretend.off()
+                if pins:
+                    self.assertGreater(step, approving, "complete, so it may start")
+                    self.assertEqual({p for p, _ in pins}, {17})
+                    kinds[step] = "complete"
+                else:
+                    kinds[step] = "nothing approved"
+        self.assertEqual(set(kinds.values()), {"as before", "nothing approved", "complete"}, (kinds, approving, steps, [c[:60] for c in self.pretend.ran[-8:]]))
+
+    def no_waiting_for_a_pulled_cable(self):
+        """It is given up at once, instead of after 20 seconds."""
+        real, pretend = board.Board.reopen, self.pretend
+
+        def reopen(it):
+            if pretend.process is None:
+                it.close()
+                raise eg_serial.Gone("gone")
+            real(it)
+        return mock.patch.object(board.Board, "reopen", reopen)
+
+    def test_a_loose_wire(self):
+        self.start(env={"EG_LOOSE": "1"})
+        code, said = self.set_up(ANSWERS + [("Enter tries again", ""), ("Enter tries again", "go")])
+        self.assertRegex(said, "air +no reading. OSError: .*19")
+        self.assertIn("approved.json", self.files(), said)
+
+    def test_it_needs_the_right_board(self):
+        real = board.LOOK
+        for old, new, words in (("import network\n        wifi = hasattr(network, \"WLAN\")", "wifi = False", "no Wi-Fi"), ("safe = hasattr", "safe = not hasattr", "cannot check the hub's certificate"),
+                                ("sys.implementation[0]", "'circuitpython'", "not MicroPython")):
+            self.assertIn(old, real)
+            with self.subTest(words), mock.patch.object(board, "LOOK", real.replace(old, new)):
+                self.start()
+                code, said = self.set_up()
+                self.assertEqual(code, 1)
+                self.assertIn(words, said)
+                self.pretend.off()
+
+    def test_a_device_that_is_no_board(self):
+        class Silent:
+            def read(self):
+                time.sleep(0.02)
+                return b"\x00garbage"
+
+            def write(self, data):
+                pass
+
+            close = write_all = lambda self: None
+
+        self.start()
+        board.eg_serial.Port = lambda device: Silent()
+        real = board.Board.enter
+        with mock.patch.object(board.Board, "enter", lambda it: real(it, 2)):
+            code, said = self.set_up()
+        self.assertEqual(code, 1)
+        self.assertIn("\n    2. Hold the button BOOTSEL", said)
+        self.assertIn("esptool", said)
+
+
+class FromTheHub(unittest.TestCase):
+    def test_names_that_are_none_are_left_out(self):
+        hub = REAL_HUB({"EG_URL": "http://localhost:9", "EG_NODE_ID": "n", "EG_NODE_KEY": KEY})
+        for given, kept in (([{"key": "ok"}, {"key": "a\x1b[2J"}, {"key": 5}, {}, "x"], [{"key": "ok"}]), ("x", []), (None, [])):
+            with mock.patch.object(hub.node, "sync", return_value={"channels": given}):
+                self.assertEqual(hub.channels(), kept)
+
+
+class Parts(unittest.TestCase):
+    INFO = {"machine": "Raspberry Pi Pico W with RP2040", "platform": "rp2"}
+
+    def test_pins(self):
+        pico, old, new = board.Pins(self.INFO), board.Pins({"machine": "Generic ESP32 module with ESP32", "platform": "esp32"}), board.Pins({"machine": "Generic ESP32S3 module with ESP32S3", "platform": "esp32"})
+        self.assertEqual(pico.two("4, 5"), {"i2c_bus": 0, "scl": 5, "sda": 4})
+        self.assertEqual(pico.two("2 3"), {"i2c_bus": 1, "scl": 3, "sda": 2})
+        self.assertEqual(old.two("21 22"), {"i2c_bus": 0, "scl": 22, "sda": 21})
+        self.assertEqual(pico.two(""), {})
+        for pins, answer in ((pico, "5 4"), (pico, "4 3"), (pico, "4"), (pico, "a b"), (pico, "24 25"), (old, "34 22"), (old, "6 7"), (old, "21 21")):
+            with self.subTest(answer), self.assertRaises(ValueError):
+                pins.two(answer)
+        self.assertRaises(ValueError, old.one, "34", wire=True)
+        for pin in (34, 0, 12, 1, 20, 28, 40):
+            self.assertRaises(ValueError, old.one, str(pin), True)
+        self.assertEqual((old.one("34"), new.one("12", True), old.one("25", True)), (34, 12, 25))
+        pico.used[17] = "a relay"
+        self.assertRaisesRegex(ValueError, "a relay", pico.one, "17")
+
+    def test_every_driver_can_be_chosen(self):
+        """So that a new driver is not forgotten here."""
+        for name, d in board.drivers_for_boards().items():
+            with self.subTest(name):
+                ways = "pin" in d["settings"], "onewire" in d["uses"], any(board.fits_address(d, name, a) for a in range(128))
+                self.assertEqual(sum(ways), 1, "a pin, a serial number, or an address")
+        with open(os.path.join(HARDWARE, "drivers", "scd4x", "driver.py"), encoding="utf-8") as fh:
+            self.assertRegex(fh.read(), r"i2c\((0x62|98|ADDRESS)\)")
+
+    def test_ports(self):
+        self.assertIsInstance(REAL_SERIAL.ports(), list)
+        for bad in ("..\\x", "COM5\\..", "/dev/there-is-none"):
+            self.assertRaises(REAL_SERIAL.SerialError, REAL_SERIAL.Port, bad)
+
+
+@unittest.skipIf(os.name == "nt", "needs a pseudo terminal")
+class SerialPort(unittest.TestCase):
+    def test_bytes_go_through_as_they_are(self):
+        import pty
+        far, near = pty.openpty()
+        port = REAL_SERIAL.Port(os.ttyname(near))
+        everything = bytes(range(256)) * 8
+        port.write(everything[:256])
+        got = b""
+        while len(got) < 256:
+            got += os.read(far, 4096)
+        self.assertEqual(got, everything[:256])
+        threading.Thread(target=os.write, args=(far, everything), daemon=True).start()
+        got = b""
+        while len(got) < len(everything):
+            got += port.read()
+        self.assertEqual(got, everything)
+        self.assertEqual(port.read(), b"")
+        os.close(near)
+        os.close(far)
+        with self.assertRaises(REAL_SERIAL.Gone):
+            for _ in range(5):
+                port.read()
+        port.close()
+
+
+@unittest.skipUnless(shutil.which("openssl"), "needs openssl")
+class Certificates(unittest.TestCase):
+    def test_the_right_authority_is_found_among_many(self):
+        folder = tempfile.mkdtemp(prefix="eg-setup-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        at = lambda name: os.path.join(folder, name)
+
+        def make(name, by, *extensions):
+            args = ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=" + name, "-keyout", at(name + ".key"), "-out", at(name + ".pem")]
+            for e in extensions:
+                args += ["-addext", e]
+            subprocess.run(args + (["-CA", at(by + ".pem"), "-CAkey", at(by + ".key")] if by else []), check=True, capture_output=True, env=dict(os.environ, MSYS_NO_PATHCONV="1"))
+
+        def pem(name):
+            with open(at(name + ".pem"), encoding="ascii") as fh:
+                return fh.read()
+
+        for name in ("one", "two", "three", "four", "five"):
+            make(name, None)
+        make("between", "three", "basicConstraints=critical,CA:TRUE")
+        make("hub", "between", "basicConstraints=critical,CA:FALSE", "subjectAltName=DNS:localhost")
+
+        def serve(chain):
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            with open(at("chain.pem"), "w", encoding="ascii") as fh:
+                fh.write("".join(pem(n) for n in chain))
+            context.load_cert_chain(at("chain.pem"), at("hub.key"))
+            listener = socket.create_server(("127.0.0.1", 0))
+            self.addCleanup(listener.close)
+
+            def work():
+                while True:
+                    try:
+                        plain, _ = listener.accept()
+                    except OSError:
+                        return
+                    try:
+                        with context.wrap_socket(plain, server_side=True) as secure:
+                            secure.recv(1)
+                    except OSError:
+                        pass
+            threading.Thread(target=work, daemon=True).start()
+            return "https://localhost:%d" % listener.getsockname()[1]
+
+        def trusting(*names):
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.load_verify_locations(cadata="".join(pem(n) for n in names))
+            return mock.patch.object(ssl, "create_default_context", return_value=context)
+
+        good, short = serve(["hub", "between"]), serve(["hub"])
+        with trusting("one", "two", "three", "four", "five"):
+            self.assertEqual(board.root_for(good), ssl.PEM_cert_to_DER_cert(pem("three")))
+            self.assertRaisesRegex(board.DeviceError, "does not trust", board.root_for, short)
+        with trusting("one", "two"):
+            self.assertRaisesRegex(board.DeviceError, "does not trust", board.root_for, good)
+        with trusting("one", "three", "between", "two"):
+            self.assertRaisesRegex(board.DeviceError, "whole chain", board.root_for, short)
+        # A computer that has them only in a folder, as many with Linux.
+        os.mkdir(at("certs"))
+        for n, name in enumerate(("one", "two", "three")):
+            shutil.copy(at(name + ".pem"), at("certs/0123456%d.0" % n))
+        shutil.copy(at("between.pem"), at("certs/not-used.pem"))
+        with open(at("certs/01234569.0"), "w", encoding="ascii") as fh:
+            fh.write("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
+        empty = mock.patch.object(ssl, "create_default_context", return_value=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+        with empty, mock.patch.object(ssl, "get_default_verify_paths", return_value=mock.Mock(capath=at("certs"))):
+            self.assertEqual(board.root_for(good), ssl.PEM_cert_to_DER_cert(pem("three")))
+            self.assertRaisesRegex(board.DeviceError, "does not trust", board.root_for, short)
+        with empty, mock.patch.object(ssl, "get_default_verify_paths", return_value=mock.Mock(capath=None)):
+            self.assertRaisesRegex(board.DeviceError, "knows no certificate authorities", board.root_for, good)
+        with trusting("three"):
+            self.assertRaisesRegex(board.DeviceError, "cannot reach", board.root_for, "https://localhost:1")
+
+
+if __name__ == "__main__":
+    unittest.main()

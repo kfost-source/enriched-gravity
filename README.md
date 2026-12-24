@@ -221,7 +221,7 @@ seconds, carrying readings up and bringing commands back.
    [hardware/eg_node.py](hardware/eg_node.py) for your wiring, then run it without `--simulate`.
 4. Switch the project to **Live hardware**.
 
-For an ESP32 or Pico W there is a [MicroPython client](hardware/micropython/README.md). It and the
+For an ESP32 or Pico W there is a [MicroPython client](hardware/micropython/README.md), and `hardware/board.py` sets the board up over USB. It and the
 drivers, also those for MQTT, have only been tested with fake devices so far. The protocol is small enough to port to
 anything else: see [hardware/README.md](hardware/README.md).
 

@@ -829,6 +829,7 @@ class Controller:
         self.readings = {}      # channel -> (value, when), as last read
         self.last = {}          # channel -> the value it was last set to
         self.mine = set()       # channels that this controller has reported or carried out a command for
+        self.ages = False       # has the hub said that it takes readings with their age?
         self.others = set()     # outputs of the project that apply_command() does not know
         self.hub, self.hub_text, self.hub_signature = None, "", ""  # the limits set in the hub
         self.distrust = False   # the saved limits were altered or damaged
@@ -1311,6 +1312,13 @@ class Controller:
             raise NodeError(f"the hub did not answer within {SYNC_SECONDS} s")
         return job.answer()
 
+    def aged(self, values):
+        """A round can take a while: a reading from its beginning is not from now when it is sent. An older hub would leave
+        out a reading with an age, so only one that has said that it takes them gets it here. Outputs always go as they are."""
+        now, outputs = time.monotonic(), self.known_outputs()
+        return {k: with_age(self.readings[k][0], now - self.readings[k][1] if self.readings[k][1] > -math.inf else None)
+                if k in self.readings and k not in outputs else v for k, v in values.items()}
+
     def cycle(self):
         """One round: read, sync, apply. Returns True if all of it worked."""
         clocks = time.monotonic(), time.time()
@@ -1325,14 +1333,14 @@ class Controller:
 
         want_channels = bool(self.demo and self.demo.channels is None)
         try:
-            reply = self.sync(values, want_channels)
+            reply = self.sync(self.aged(values) if self.ages else values, want_channels)
         except Exception as e:
             self.failed_syncs += 1
             log(f"[node] sync failed: {why(e)}")
             if self.failed_syncs == FAIL_SAFE_AFTER:
                 self.make_safe("the hub is unreachable")
             return False
-        self.acks = []
+        self.acks, self.ages = [], reply.get("ages") is True
         if self.failed_syncs:
             log("[node] hub reachable again")
         self.failed_syncs = 0
