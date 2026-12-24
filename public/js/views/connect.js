@@ -3,7 +3,7 @@
 // readings that arrive become sensors on the dashboard. Loaded only when the tab is opened.
 import { h, clear, icon, ago, busy, confirmDialog, copyText, field, modal, select, toast, withUnit } from '../dom.js';
 import { api, session } from '../api.js';
-import { RECIPES } from '../connect-recipes.js';
+import { RECIPES, usualRange } from '../connect-recipes.js';
 
 const styled = new Promise((done) => {
   document.head.append(h('link', { rel: 'stylesheet', href: '/css/connect.css', on: { load: done, error: done } }));
@@ -53,13 +53,35 @@ export function connectSection(host, app) {
     await app.reload().catch(() => {});
   };
 
+  /**
+   * Whether a project may go to live hardware without being asked about it: only while there is nothing at all in it.
+   * A schedule can outlast the output it was made for, so that is looked up. If in doubt, the owner is asked.
+   */
+  async function nothingYet() {
+    if (app.project().channelDefs.length) return false;
+    try {
+      const { doc } = await api.get(`${path}/automation`, { background: true });
+      return !doc.programs.length && !Object.keys(doc.limits).length;
+    } catch {
+      return false;
+    }
+  }
+
   /* ----- choosing readings ----- */
-  function readingsDialog(link) {
+  async function readingsDialog(link) {
     const project = app.project(), sensors = project.channelDefs.filter((c) => c.kind === 'sensor');
     const chosen = new Map(), known = new Set(); // name -> what the owner typed
-    const empty = !project.channelDefs.length; // then there is no simulation to keep
+    const here = location.hash;
+    let empty = project.sim && (await nothingYet()); // then there is no simulation to keep
+    if (location.hash !== here) return; // the owner has gone on
     const list = h('ul.found'), error = h('p.error', { role: 'alert' }), rows = new Map(); // name -> { li, tick }, of those that can be picked
-    const live = h('input', { type: 'checkbox', checked: true });
+    const live = h('input', { type: 'checkbox', checked: true }), source = h('div');
+    const drawSource = () => {
+      if (!project.sim) return;
+      clear(source).append(empty
+        ? h('p.hint', 'Adding these shows live readings: the project leaves the built-in simulation, which has nothing in it yet.')
+        : h('label.check', live, h('span', h('b', 'Show live hardware from now on'), h('div.small.muted', 'This project runs on the built-in simulation. Live readings stay hidden until it is switched over. Nothing that was simulated is mixed in.'))));
+    };
     const add = h('button.btn.primary', { type: 'button' });
     const none = h('p.muted', { role: 'status' }, 'Nothing has arrived yet. This list fills by itself.');
     const all = h('input', { type: 'checkbox', on: { change: () => { const on = all.checked; for (const { tick } of inSight()) if (tick.checked !== on) tick.click(); } } }), allText = h('b');
@@ -100,7 +122,7 @@ export function connectSection(host, app) {
         }) } }, 'Stop');
         return h('li', h('div.row', name, value, h('span.chip.ok', icon('check', 13), c && c.label !== f.suggest.label ? `Shown as ${c.label}` : 'On the dashboard'), stop));
       }
-      const s = f.suggest, form = h('div.form.hidden'), tick = h('input', { type: 'checkbox' });
+      const s = { ...f.suggest, ...(f.value === null && usualRange(f.suggest)) }, form = h('div.form.hidden'), tick = h('input', { type: 'checkbox' });
       const change = h('button.btn.sm.unseen', { type: 'button', 'aria-expanded': 'false', 'aria-label': `Change ${s.label}`, on: { click: () => change.setAttribute('aria-expanded', String(!form.classList.toggle('hidden'))) } }, 'Change');
       const label = h('input.input', { maxlength: 60, value: s.label }), unit = h('input.input', { maxlength: 12, value: s.unit ?? '' });
       const low = h('input.input', { type: 'number', step: 'any', value: s.min ?? 0 }), high = h('input.input', { type: 'number', step: 'any', value: s.max ?? 1 });
@@ -140,11 +162,21 @@ export function connectSection(host, app) {
       count();
     }
     draw(link, true);
+    drawSource();
 
     add.addEventListener('click', busy(async () => {
       error.textContent = '';
       try {
-        if (app.project().sim && (empty || live.checked)) await api.patch(path, { sim: false });
+        if (app.project().sim && (empty || live.checked)) {
+          // Something may have been added since this dialog was opened.
+          if (empty) await app.reload();
+          if (empty && !(await nothingYet())) {
+            empty = false;
+            drawSource();
+            throw new Error('Something else has been added to this project meanwhile. Choose if it should show live hardware, then press again.');
+          }
+          await api.patch(path, { sim: false });
+        }
         const n = chosen.size;
         await api.post(`/api/links/${link.id}/fields`, { add: [...chosen.values()].map((said) => said()) });
         await changed();
@@ -158,9 +190,8 @@ export function connectSection(host, app) {
     const m = modal({
       title: `Readings from ${link.name}`, wide: true,
       body: h('div.col.gap-lg',
-        h('p.muted', 'Tick what you want to see. Each one becomes a sensor with its own live value, chart and history.', link.node ? ' Only the names have arrived so far. Readings are sent for what you pick, and for nothing else.' : ''), none, head, list,
-        link.full ? h('p.hint', 'This equipment sends more readings than the hub lists. Only the first 200 are shown.') : null,
-        project.sim && !empty ? h('label.check', live, h('span', h('b', 'Show live hardware from now on'), h('div.small.muted', 'This project runs on the built-in simulation. Live readings stay hidden until it is switched over. Nothing that was simulated is mixed in.'))) : null),
+        h('p.muted', 'Tick what you want to see. Each one becomes a sensor with its own live value, chart and history.', link.node ? ' Only the names have arrived so far. Readings are sent for what you pick, and for nothing else.' : ''), source, none, head, list,
+        link.full ? h('p.hint', 'This equipment sends more readings than the hub lists. Only the first 200 are shown.') : null),
       actions: [{ label: 'Close' }], onClose: () => stop(),
     });
     const foot = footOf(m);
@@ -295,7 +326,7 @@ export function connectSection(host, app) {
     const open = (id) => busy(async () => {
       try {
         const l = await linkOf(id);
-        if (l) readingsDialog(l);
+        if (l) await readingsDialog(l);
       } catch (e) {
         cancelled(e);
       }

@@ -47,12 +47,16 @@ export class Series {
   }
 }
 
-/** A value range that shows real change without blowing sensor noise up into mountains. `also` stays in sight too. */
+/**
+ * A value range that shows real change without blowing sensor noise up into mountains. `also` stays in sight too.
+ * It follows the readings: a scale that goes far beyond them does not press them flat.
+ */
 function domain(points, ch, also) {
   let lo = Infinity, hi = -Infinity;
   for (const [, v, low = v, high = v] of also ? [...points, [0, also[0]], [0, also[1]]] : points) { if (low < lo) lo = low; if (high > hi) hi = high; }
   if (lo > hi) return null;
-  const least = Math.max((ch.max - ch.min) * 0.04, 10 ** -(ch.precision ?? 1) * 4) || 1;
+  const size = ch.min < 0 ? Infinity : Math.abs(hi) * 0.2; // (from zero up; near 0 °C, a small number is no small amount)
+  const least = Math.max(Math.min((ch.max - ch.min) * 0.04, size), 10 ** -(ch.precision ?? 1) * 4) || 1;
   const pad = Math.max((hi - lo) * 0.12, (least - (hi - lo)) / 2);
   return [lo - pad, hi + pad];
 }

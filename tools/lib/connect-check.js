@@ -41,11 +41,56 @@ export async function connectChecks(fx, check, shots, axe) {
         await page.until(`document.querySelectorAll('.found li').length === 2`);
         await press('.found input');
         await look('readings');
+        // Nothing is in this project yet, so it goes to live hardware without a question, but not without saying so.
+        assert.match(await page.eval(`document.querySelector('.modal').innerText`), /Adding these shows live readings/);
         await press('.modal .btn.primary', 'Add 1 to the dashboard');
         await page.until(`${widgets} === 'Shed temperature 21.5°C'`, 'the reading on the dashboard');
         await post(address, { shed: { temperature: 23 } });
         await page.until(`${widgets} === 'Shed temperature 23.0°C'`, 'the next reading');
         assert.equal(await page.eval(`document.querySelectorAll('.widget.stale').length`), 0);
+        assert.match(await page.eval(`document.querySelector('.marks').innerText`), /Live hardware/);
+      });
+      await check(`${size}: a project with something in it is never switched to live hardware without a question`, async () => {
+        const simulated = async (p) => (await hub.call('GET', `/api/projects/${p.id}`)).project.sim;
+        const offer = async (p) => {
+          const { link, secret } = await hub.call('POST', `/api/projects/${p.id}/links`, { name: 'Meter' });
+          await post(`${hub.origin}/api/in/${secret}`, { power: '312 W' });
+          await page.goto(`${hub.origin}/#/p/${p.id}/hardware`);
+          await press('.linked button', 'Choose what to show');
+          await page.until(`document.querySelector('.modal .found li')`);
+          return link;
+        };
+        const asked = `!!document.querySelector('.modal .check b') && document.querySelector('.modal').innerText.includes('Show live hardware from now on')`;
+        const add = async () => { await press('.modal .btn.primary', 'Add 1 to the dashboard'); await page.until(`!document.querySelector('.modal')`); };
+        const untick = `[...document.querySelectorAll('.modal .check')].find((x) => x.innerText.includes('Show live hardware')).click()`;
+
+        // With outputs.
+        const full = await hub.project(`Full (${size})`);
+        await offer(full);
+        assert.ok(await page.eval(asked), 'a project with outputs asks');
+        await page.eval(`(${untick}, 1)`);
+        await add();
+        assert.equal(await simulated(full), true, 'the answer counts');
+
+        // Without outputs, but with a schedule that was made for one.
+        const left = await hub.project(`Schedule left (${size})`), url = `/api/projects/${left.id}/automation`;
+        const { doc, base } = await hub.call('GET', url), out = left.channelDefs.find((c) => c.kind === 'actuator');
+        await hub.call('PUT', url, { base, doc: { ...doc, programs: [{ id: 'a', name: 'Morning', on: true, output: out.key, value: out.max, type: 'schedule', days: [1], from: '08:00', to: '09:00' }] } });
+        await hub.call('PUT', `/api/projects/${left.id}/design`, { channels: [] });
+        await offer(left);
+        assert.ok(await page.eval(asked), 'a project with a schedule asks');
+        await page.eval(`(${untick}, 1)`);
+        await add();
+        assert.equal(await simulated(left), true);
+
+        // Empty when the dialog opened, but not any more when the button is pressed.
+        const { project: late } = await hub.call('POST', '/api/projects', { name: `Late (${size})`, tier: 1 });
+        await offer(late);
+        assert.equal(await page.eval(asked), false);
+        await hub.call('PUT', `/api/projects/${late.id}/design`, { channels: full.channelDefs });
+        await press('.modal .btn.primary', 'Add 1 to the dashboard');
+        await page.until(`${asked} && document.querySelector('.modal .error').innerText.includes('Choose if it should show live hardware')`, 'the question');
+        assert.equal(await simulated(late), true, 'nothing was switched');
       });
       await check(`${size}: connect a program with a code`, async () => {
         await page.eval(`(location.hash = '#/p/${project.id}/hardware', 1)`);
@@ -58,11 +103,11 @@ export async function connectChecks(fx, check, shots, axe) {
         assert.ok(node.key);
         const sync = hub.node(node.node, node.key);
         const rooms = Array.from({ length: 14 }, (_, i) => ({ name: `room/${i + 1}`, label: `Room ${i + 1}`, unit: '°C', type: 'number' }));
-        await sync({ values: {}, found: [...rooms, { name: 'tank/level', label: 'Tank level', unit: '%', type: 'number' }] });
+        await sync({ values: {}, found: [...rooms, { name: 'tank/level', label: 'Tank level', unit: '%', type: 'number' }, { name: 'mains/power', label: 'Mains power', unit: 'W', type: 'number' }] });
         await press('.modal button', 'Choose what to show');
         const picked = `document.querySelector('.modal .actions .primary').innerText`;
         await press('.found-head .all input');
-        await page.until(`${picked} === 'Add 15 to the dashboard'`, 'all of them picked');
+        await page.until(`${picked} === 'Add 16 to the dashboard'`, 'all of them picked');
         await look('found-all');
         await press('.found-head .all input');
         await page.until(`${picked} === 'Add to the dashboard'`, 'none of them picked');
@@ -71,6 +116,7 @@ export async function connectChecks(fx, check, shots, axe) {
         await press('.found-head .all input');
         await press('.found li:not(.hidden) button', 'Change');
         await page.until(`document.querySelector('.found .form:not(.hidden) input').value === 'Tank level'`, 'the details of the picked one');
+        assert.equal(await page.eval(`[...document.querySelectorAll('.found li')].at(-1).querySelector('.form .field:last-child input').value`), '10000', 'a scale that fits the unit');
         await look('found');
         await press('.modal .btn.primary', 'Add 1 to the dashboard');
         await page.until(`document.querySelectorAll('.widget').length === 2`);
