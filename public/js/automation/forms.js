@@ -186,7 +186,7 @@ export function limitsDialog({ output: c, limits: L = {}, channels, save }) {
     ],
     save: () => {
       const maxOnSec = maxOn.get(), s = safe.get();
-      const next = { maxOnSec, restSec: maxOnSec === undefined ? undefined : rest.get(), maxDailySec: daily.get(), minOnSec: minOn.get(), minOffSec: minOff.get(), safe: s === safeDefault && L.safe === undefined ? undefined : s, interlocks: locks.length ? locks.map((x) => x.get()) : undefined };
+      const next = { maxOnSec, restSec: maxOnSec === undefined ? undefined : rest.get(), maxDailySec: daily.get(), minOnSec: minOn.get(), minOffSec: minOff.get(), safe: s === safeDefault ? undefined : s, interlocks: locks.length ? locks.map((x) => x.get()) : undefined };
       const set = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined));
       return save(Object.keys(set).length ? set : null);
     },

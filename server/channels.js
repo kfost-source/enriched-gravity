@@ -6,10 +6,10 @@ import { col, db, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateChannels } from './schema.js';
-import { checkDesign, offWouldMove, programsWith, remembersOutput, saveDesign, whyNotOff } from './automation.js';
+import { checkDesign, hasLimits, offWouldMove, programsWith, remembersOutput, saveDesign, whyNotOff } from './automation.js';
 import { inPlan } from './dosing-hub.js';
 import { restValue } from './limits.js';
-import { broadcast, commandWaits, forgetReading, restSimulated } from './telemetry.js';
+import { broadcast, commandWaits, forgetReading, restSimulated, safeValues } from './telemetry.js';
 import { view } from './projects.js';
 
 const FIELDS = ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'usual'];
@@ -182,6 +182,10 @@ export function registerChannels(route) {
     if (inPlan(p, old.key)) refuse(409, 'channel_used', planned(old));
     const used = programsWith(p, old.key);
     if (used.length) refuse(409, 'channel_used', `${old.label} is used on the Automation tab, by: ${used.join(', ')}. Change or delete that first.`);
+    if (old.kind === 'actuator' && hasLimits(p, old.key)) {
+      const rest = restValue(old), to = old.type === 'boolean' ? 'off' : rest, own = safeValues(p)[old.key] !== rest;
+      refuse(409, 'design_conflict', `${old.label} has limits of its own. ${own ? `Set it to ${to} on the dashboard first. Then open` : 'Open'} “Limits” for it on the Automation tab, empty the fields${own ? `, choose ${to} as its safe value` : ''} and save. After that it can be removed.`);
+    }
     const from = p.channels.filter((c) => SOURCES.some((f) => c.sim?.[f] === old.key)).map((c) => c.label);
     if (from.length) refuse(409, 'channel_used', `In Simulation, these are worked out from ${old.label}: ${from.join(', ')}. Remove them first, or ask your AI to change them.`);
     const channels = p.channels.filter((c) => c !== old);
