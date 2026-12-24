@@ -48,6 +48,15 @@ def at_home(address):
     return ip.is_loopback or ip.is_private or ip.is_link_local
 
 
+def read_secret(path):
+    """What a file holds that only its owner may read."""
+    with open(path, encoding="utf-8") as fh:
+        secret = fh.read().strip("\r\n")
+    if os.name == "posix" and os.stat(path).st_mode & 0o077:
+        raise ValueError("%s can be read by others: chmod 600 it" % path)
+    return secret
+
+
 def string(text):
     raw = text.encode() if isinstance(text, str) else text
     if len(raw) > 65535:
@@ -73,11 +82,7 @@ class Mqtt(Topics):
         self.settings, self.log, self.watch = check_settings(settings), log, watch
         self.password = None
         if "password_file" in self.settings:
-            path = os.path.join(folder, self.settings["password_file"])
-            with open(path, encoding="utf-8") as fh:
-                self.password = fh.read().strip("\r\n")
-            if os.name == "posix" and os.stat(path).st_mode & 0o077:
-                raise ValueError("%s can be read by others: chmod 600 it" % path)
+            self.password = read_secret(os.path.join(folder, self.settings["password_file"]))
         self.tls = ssl.create_default_context(cafile=os.path.join(folder, self.settings["ca_file"]) if "ca_file" in self.settings else None) if self.settings["tls"] else None
         self.name = "eg-" + os.urandom(9).hex()  # another client with the same name would throw this one out
         self.filters, self.sock, self.lock, self.number, self.asked = [], None, threading.Lock(), 0, {}

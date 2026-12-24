@@ -55,7 +55,7 @@ class Source:
 
     def count(self):
         """How many messages have come. A number that has changed means a new one."""
-        return self.topics.counts.get(self.topic, 0)
+        return self.topics.count(self.topic)
 
     def get(self):
         """(value, its age in seconds, was it an old message that the server had kept)."""
@@ -112,6 +112,9 @@ class Topics:
 
     def last(self, topic):
         return self.messages.get(topic)
+
+    def count(self, topic):
+        return self.counts.get(topic, 0)
 
     def subscribe(self, topic):
         pass

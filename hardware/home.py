@@ -5,8 +5,8 @@
     python3 hardware/home.py https://YOUR-HUB CODE     # the first time; the code is on the Hardware tab
     python3 hardware/home.py                           # from then on
 
-It only connects outward, so nothing has to be opened in your router. It finds sensors through your
-MQTT server and, if you agree, tells the hub their names. You then add the ones you want in the app, and
+It only connects outward, so nothing has to be opened in your router. It finds sensors through Home Assistant
+or your MQTT server and, if you agree, tells the hub their names. You then add the ones you want in the app, and
 only their readings are sent. The hub cannot add an output: switches need devices.json and your approval on
 this computer. See DEVICES.md, "The program at home".
 """
@@ -30,9 +30,12 @@ import devices as approved  # noqa: E402
 import eg_node  # noqa: E402
 from eg_devices import DeviceError, clean  # noqa: E402
 from eg_find import TOPICS, Finder  # noqa: E402
+from eg_ha import HomeAssistant, Network, address_of  # noqa: E402
+from eg_ha import check_settings as check_home_assistant  # noqa: E402
 from eg_mqtt import Mqtt, check_settings  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+MOST_SHOWN = 40            # sensors listed when the questions are asked
 MOST_FOUND = 200           # sensors offered to the hub
 FOUND_BYTES = 20 * 1024    # a whole message may have 32 KiB
 AGAIN_SECONDS = 10         # before an unanswered list is sent again
@@ -87,14 +90,20 @@ def pair(url, code, name):
     return "EG_URL=%s\nEG_NODE_ID=%s\nEG_NODE_KEY=%s\n" % (url, *values)
 
 
+def together(over_mqtt, home_assistant):
+    """Both lists. Home Assistant often knows the same devices, so its names then say where they are from."""
+    known = {f["label"] for f in over_mqtt}
+    return over_mqtt + [dict(f, label=f["label"][:63] + " (Home Assistant)") if f["label"] in known else f for f in home_assistant]
+
+
 class Home:
     """Offers the sensors that were found, and reads the ones that the owner has added in the app."""
 
     def __init__(self, share, log=eg_node.log):
         self.share, self.log = share, log
-        self.finder, self.mqtt, self.lock = Finder(), None, threading.Lock()
+        self.finder, self.network, self.home_assistant, self.lock = Finder(), None, None, threading.Lock()
         self.offered, self.confirmed, self.sent_at, self.turn = {}, None, None, True
-        self.found, self.told, self.started = [], False, time.monotonic()
+        self.found, self.over_mqtt, self.told, self.started = [], [], False, time.monotonic()
         self.looked, self.picked, self.readings, self.left_out = 0, [], {}, 0
 
     def feed(self, topic, payload):
@@ -105,12 +114,17 @@ class Home:
         """What can be offered now, by name."""
         with self.lock:
             heard = self.finder.fresh()
-        if heard is None:
+        news = self.home_assistant is not None and self.home_assistant.fresh()
+        if heard is None and not news:
             return
         try:
-            self.offer(self.finder.results(heard))  # without the lock, so that messages go on arriving
+            if heard is not None:
+                self.over_mqtt = self.finder.results(heard)  # without the lock, so that messages go on arriving
+            self.offer(together(self.over_mqtt, self.home_assistant.results() if self.home_assistant else []))
         except Exception:
             self.finder.news = True  # look at it again
+            if self.home_assistant:
+                self.home_assistant.news = True
             raise
 
     def offer(self, found):
@@ -138,7 +152,7 @@ class Home:
         f = self.offered[name]
         s = f["settings"]
         if name not in self.readings:
-            self.readings[name] = self.mqtt.reading(s["value"], [s.get("online"), s.get("online_too")], s["stale_after"])
+            self.readings[name] = self.network.reading(s["value"], [s.get("online"), s.get("online_too")], s["stale_after"])
         reading = self.readings[name]
         if f["type"] == "boolean":
             return reading.one_of(s["on"], s["off"])
@@ -150,7 +164,7 @@ class Home:
     # -- called by eg_node.Node for each message and each signed reply ------- #
 
     def outgoing(self):
-        if not self.share or not self.mqtt:
+        if not self.share or not self.network:
             return {}
         now = time.monotonic()
         if not self.looked or not self.offered or now - self.looked >= LOOK_SECONDS:
@@ -231,9 +245,35 @@ def set_up_mqtt(folder):
         print("  That did not work: %s" % problem)
 
 
+def set_up_home_assistant(folder):
+    """Ask for Home Assistant until it answers. (settings, what it knows), or (None, []) if there is none."""
+    name = "home-assistant-token.txt"
+    while True:
+        answer = ask("\nAddress of Home Assistant, such as http://homeassistant.local:8123 (empty if you have none): ")
+        if not answer:
+            return None, []
+        server = {"url": answer if "://" in answer else "http://" + answer, "token_file": name}
+        try:
+            address_of(server["url"])
+            print("It needs a token: in Home Assistant, open your profile, then Security, and create a long-lived access token.\n"
+                  "Better use a user of its own that is not an administrator. The token is kept on this computer only.")
+            write_private(os.path.join(folder, name), getpass.getpass("Token (it is not shown): ").strip() + "\n")
+            client = HomeAssistant(server, folder, lambda line: None)
+            good, problem = client.wait(10), client.problem
+            client.close()
+            if good:
+                return server, client.results()
+        except (OSError, ValueError) as e:
+            problem = str(e)
+        if os.path.exists(os.path.join(folder, name)):
+            os.unlink(os.path.join(folder, name))
+        print("  That did not work: %s" % problem)
+
+
 def set_up(folder):
     """The questions of the first start. Returns what is kept in home.json."""
-    server, share = set_up_mqtt(folder), False
+    home_assistant, known = set_up_home_assistant(folder)
+    server, share, found = set_up_mqtt(folder), False, []
     if server:
         finder = Finder()
         client = Mqtt(server, folder, print, finder.feed)
@@ -244,10 +284,14 @@ def set_up(folder):
         time.sleep(6)
         client.close()
         found = finder.results()
+    if server or home_assistant:
+        found = together(found, known)
         sensors = [f for f in found if "problem" not in f and not f["output"]]
         switches = [f for f in found if "problem" not in f and f["output"]]
-        for f in sensors:
+        for f in sensors[:MOST_SHOWN]:
             print("  %s%s" % (f["label"], " (%s)" % f["unit"] if f["unit"] else ""))
+        if len(sensors) > MOST_SHOWN:
+            print("  and %d more" % (len(sensors) - MOST_SHOWN))
         for f in found:
             if "problem" in f:
                 print("  not usable: %s: %s" % (f["label"], f["problem"]))
@@ -257,7 +301,7 @@ def set_up(folder):
         share = ask("Send the names of the sensors found, now and later, to your hub? (yes or no): ", yes_or_no)
         if switches:
             print("\n%d switches were found too. For safety, those are approved on this computer: see DEVICES.md, \"The program at home\"." % len(switches))
-    return {"mqtt": server, "share": share}
+    return {"mqtt": server, "home_assistant": home_assistant, "share": share}
 
 
 def read_settings(path):
@@ -267,6 +311,8 @@ def read_settings(path):
         raise ValueError("home.json is not in order. Delete it to answer the questions again")
     if settings.get("mqtt") is not None:
         check_settings(settings["mqtt"])
+    if settings.get("home_assistant") is not None:
+        check_home_assistant(settings["home_assistant"])
     return settings
 
 
@@ -288,13 +334,16 @@ def start(args):
     settings = read_settings(kept)
 
     home = Home(settings["share"])
-    if settings.get("mqtt"):
-        home.mqtt = Mqtt(settings["mqtt"], folder, eg_node.log, home.feed)
-        if home.share:
+    mqtt = Mqtt(settings["mqtt"], folder, eg_node.log, home.feed) if settings.get("mqtt") else None
+    if settings.get("home_assistant"):
+        home.home_assistant = HomeAssistant(settings["home_assistant"], folder, eg_node.log)
+    if mqtt or home.home_assistant:
+        home.network = Network(mqtt, home.home_assistant)
+        if mqtt and home.share:
             for topic in TOPICS:
-                home.mqtt.subscribe(topic)
+                mqtt.subscribe(topic)
         if not os.path.exists(listed):  # outputs are made safe first, without waiting
-            home.mqtt.wait(5)  # so that the first message to the hub can have the whole list
+            home.network.wait(5)  # so that the first message to the hub can have the whole list
             time.sleep(1)
     eg_node.LIMITS.clear()
     if os.path.exists(listed):

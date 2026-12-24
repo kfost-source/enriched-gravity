@@ -2,9 +2,9 @@
   "interface": 1,
   "name": "mqtt_sensor",
   "version": "1.0.0",
-  "title": "Any number that a device sends over MQTT",
+  "title": "Any number from the network, through MQTT or Home Assistant",
   "license": "AGPL-3.0-or-later",
-  "summary": "For Zigbee2MQTT, ESPHome, Tasmota, Shelly and anything else that sends to an MQTT server.",
+  "summary": "For Zigbee2MQTT, ESPHome, Tasmota, Shelly and anything else that sends to an MQTT server, and for every sensor in Home Assistant.",
   "uses": [
     "mqtt"
   ],

@@ -3,6 +3,7 @@
 """Connect devices to an Enriched Gravity hub through drivers. See DEVICES.md.
 
     python3 devices.py find 192.168.1.10          # devices on your network, through an MQTT server
+    python3 devices.py find http://homeassistant.local:8123 --token-file token.txt     # or through Home Assistant
     python3 devices.py list                       # the drivers in the drivers folder
     python3 devices.py test relay                 # the compatibility test, on a fake device
     python3 devices.py approve devices.json       # shows everything, then asks you
@@ -20,6 +21,8 @@ from eg_check import check_driver, code_problems, load_fake, local_modules, read
 from eg_devices import INTERFACE, DeviceError, Devices, check_declaration, check_devices, check_imports, clean, fingerprint, load, parse
 from eg_fake import FakeIO
 from eg_find import TOPICS, Finder
+from eg_ha import HomeAssistant, Network
+from eg_ha import check_settings as check_home_assistant
 from eg_io import LinuxIO, NetworkIO
 from eg_mqtt import Mqtt, check_settings
 
@@ -110,7 +113,7 @@ def summary(items, io):
         if d.get("imports"):
             out.append("  WARNING   it also uses %s, so it can do more than talk to its device. Changes to that are not noticed" % ", ".join(d["imports"]))
         if "mqtt" in d["uses"] and any(p["kind"] == "actuator" and k in item["channels"] for k, p in item["points"].items()):
-            out.append("  WARNING   it is switched over the network. If that, the MQTT server or this program fails, nothing here can switch it off. Set the device to do so by itself")
+            out.append("  WARNING   it is switched over the network. If that, the MQTT server, Home Assistant or this program fails, nothing here can switch it off. Set the device to do so by itself")
     if io:
         out += ["", "Pins, buses and servers: " + json.dumps(io)]
     return "\n".join(out)
@@ -142,11 +145,12 @@ def command_test(args):
 
 
 def check_server(io):
-    if "mqtt" in io:
-        try:
-            check_settings(io["mqtt"])
-        except ValueError as e:
-            raise DeviceError("devices.json: %s" % e)
+    for key, check in (("mqtt", check_settings), ("home_assistant", check_home_assistant)):
+        if key in io:
+            try:
+                check(io[key])
+            except ValueError as e:
+                raise DeviceError("devices.json: %s" % e)
 
 
 def ask(question, check):
@@ -198,6 +202,12 @@ def server_from(answer):
     return server
 
 
+def link_to(io, folder, log):
+    """A connection to each of the servers that devices.json names, or None if it names none."""
+    clients = [make(io[key], folder, log) if key in io else None for key, make in (("mqtt", Mqtt), ("home_assistant", HomeAssistant))]
+    return Network(*clients) if any(clients) else None
+
+
 def key_for(label, taken):
     """A channel key or an id from a label: "Kitchen Temperature" is kitchen_temperature."""
     key = "_".join("".join(c if c in "abcdefghijklmnopqrstuvwxyz0123456789" else " " for c in label.lower()).split())[:34].strip("_")
@@ -208,9 +218,25 @@ def key_for(label, taken):
     return key if n == 1 else "%s_%d" % (key, n)
 
 
-def command_find(args):
-    if os.path.lexists(args.out):
-        raise DeviceError("%s is already there. Choose another name with --out" % args.out)
+def find_home_assistant(args, folder):
+    if not args.token_file or args.user or args.password_file or args.tls:
+        raise DeviceError("Home Assistant needs --token-file, a file that holds only the token, and no other option. See DEVICES.md")
+    server = {"url": args.server, "token_file": args.token_file}
+    check_server({"home_assistant": server})
+    try:
+        client = HomeAssistant(server, folder, print)
+    except (OSError, ValueError) as e:
+        raise DeviceError(str(e))
+    there = client.wait(10)
+    client.close()
+    if not there:
+        raise DeviceError("cannot reach Home Assistant: %s" % client.problem)
+    return {"home_assistant": server}, client.results()
+
+
+def find_mqtt(args, folder):
+    if args.token_file:
+        raise DeviceError("--token-file is for Home Assistant, whose address begins with http")
     try:
         server = server_from(args.server)
     except ValueError as e:
@@ -221,7 +247,7 @@ def command_find(args):
     check_server({"mqtt": server})
     finder = Finder()
     try:
-        client = Mqtt(server, os.path.dirname(os.path.abspath(args.out)), print, finder.feed)
+        client = Mqtt(server, folder, print, finder.feed)
     except (OSError, ValueError) as e:
         raise DeviceError(str(e))
     for topic in TOPICS:
@@ -232,7 +258,17 @@ def command_find(args):
     print("Listening for %d seconds ..." % args.seconds, flush=True)
     time.sleep(args.seconds)
     client.close()
-    found = finder.results()
+    return {"mqtt": server}, finder.results()
+
+
+def command_find(args):
+    if os.path.lexists(args.out):
+        raise DeviceError("%s is already there. Choose another name with --out" % args.out)
+    folder = os.path.dirname(os.path.abspath(args.out))
+    if args.server.startswith(("http://", "https://")):
+        io, found = find_home_assistant(args, folder)
+    else:
+        io, found = find_mqtt(args, folder)
     good = [f for f in found if "problem" not in f]
     for n, f in enumerate(good, 1):
         print("%4d  %s %s%s" % (n, "SWITCH " if f["output"] else "reading", f["label"], " (%s)" % f["unit"] if f["unit"] else ""))
@@ -242,7 +278,7 @@ def command_find(args):
         for f in others:
             print("      %s: %s" % (f["label"], f["problem"]))
     if not good:
-        print("Nothing found that can be used. In Zigbee2MQTT, turn on its Home Assistant integration; ESPHome needs its mqtt part. See DEVICES.md.")
+        print("Nothing found that can be used. In Zigbee2MQTT, turn on its Home Assistant integration; ESPHome needs its mqtt part. See DEVICES.md." if "mqtt" in io else "Home Assistant knows no device that can be used. See DEVICES.md.")
         return 1
     chosen = [good[n - 1] for n in ask("\nWhich ones? Numbers, or all: ", numbers(len(good)))]
     if not 0 < len(chosen) <= 40:
@@ -256,7 +292,7 @@ def command_find(args):
         devices.append(entry)
     try:
         with open(args.out, "x", encoding="utf-8", newline="\n") as fh:
-            fh.write(json.dumps({"interface": INTERFACE, "devices": devices, "io": {"mqtt": server}}, indent=2, ensure_ascii=False) + "\n")
+            fh.write(json.dumps({"interface": INTERFACE, "devices": devices, "io": io}, indent=2, ensure_ascii=False) + "\n")
     except OSError as e:
         raise DeviceError("cannot write %s: %s" % (args.out, e.strerror))
     print("\nWritten: %s\nYour project needs these channels, with exactly these keys:" % args.out)
@@ -316,7 +352,7 @@ def command_approve(args):
 
 
 def connect(config, drivers, fake=False, server=None):
-    """The approved devices in this file, ready to use. `server` is a connection to its MQTT server, if there is one already."""
+    """The approved devices in this file, ready to use. `server` is a Network from eg_ha.py, if there is one already."""
     approved_raw, folder = read_file(approval_path(config)), os.path.dirname(os.path.abspath(config))
     items, io = load(read_file(config), approved_raw, lambda name, file: read_files(folder_of(drivers, name), file)[0], local_modules(drivers))
     if fake:
@@ -335,9 +371,10 @@ def connect(config, drivers, fake=False, server=None):
         check_server(io)
         uses = {name for item in items for name in item["declaration"]["uses"]}
         try:
-            if not server and "mqtt" in uses and "mqtt" in io:
-                server = Mqtt(io["mqtt"], folder, eg_node.log)
-            hardware = LinuxIO(**dict(io, mqtt=server)) if uses - {"mqtt"} else NetworkIO(server)
+            if not server and "mqtt" in uses:
+                server = link_to(io, folder, eg_node.log)
+            pins = {key: value for key, value in io.items() if key not in ("mqtt", "home_assistant")}
+            hardware = LinuxIO(mqtt=server, **pins) if uses - {"mqtt"} else NetworkIO(server)
             if server:
                 server.wait(5)  # or the first look at every device would fail
         except (OSError, ValueError) as e:
@@ -369,10 +406,11 @@ def main():
     ap.add_argument("--drivers", default=os.path.join(HERE, "drivers"), help="folder with the drivers")
     commands = ap.add_subparsers(dest="command", metavar="find | list | test | approve | run")
     commands.required = True
-    p = commands.add_parser("find", help="find devices through an MQTT server, and write devices.json")
-    p.add_argument("server", help="its address, such as 192.168.1.10 or 192.168.1.10:1883")
+    p = commands.add_parser("find", help="find devices through an MQTT server or Home Assistant, and write devices.json")
+    p.add_argument("server", help="its address: 192.168.1.10 or 192.168.1.10:1883 for MQTT, http://homeassistant.local:8123 for Home Assistant")
     p.add_argument("--user", help="user name for the server")
     p.add_argument("--password-file", help="a file that holds only the password, beside devices.json")
+    p.add_argument("--token-file", help="for Home Assistant: a file that holds only the token, beside devices.json")
     p.add_argument("--tls", action="store_true", help="use an encrypted connection")
     p.add_argument("--seconds", type=int, default=6, help="how long to listen (default 6)")
     p.add_argument("--out", default="devices.json", help="the file to write (default devices.json)")

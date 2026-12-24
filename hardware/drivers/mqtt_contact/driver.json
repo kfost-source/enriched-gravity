@@ -2,7 +2,7 @@
   "interface": 1,
   "name": "mqtt_contact",
   "version": "1.0.0",
-  "title": "Any on/off reading that a device sends over MQTT",
+  "title": "Any on/off reading from the network, through MQTT or Home Assistant",
   "license": "AGPL-3.0-or-later",
   "summary": "Door contacts, leak and motion sensors, buttons that stay in.",
   "uses": [

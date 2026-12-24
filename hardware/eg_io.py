@@ -111,7 +111,7 @@ class Thermometer:
 
 
 class NetworkIO:
-    """For devices on the network only: this runs on any computer. `mqtt` is a connection from eg_mqtt.py."""
+    """For devices on the network only: this runs on any computer. `mqtt` is a Network from eg_ha.py."""
 
     def __init__(self, mqtt=None):
         self.topics, self.sleep = mqtt, time.sleep
@@ -122,7 +122,7 @@ class NetworkIO:
 
     def mqtt(self, claim):
         if not self.topics:
-            raise OSError("devices.json does not say where the MQTT server is: \"io\": {\"mqtt\": {\"host\": \"…\"}}")
+            raise OSError("devices.json does not say where the MQTT server or Home Assistant is: see DEVICES.md")
         return Claimed(self.topics, claim)
 
 

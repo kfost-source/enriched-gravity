@@ -494,7 +494,7 @@ class AtHome(unittest.TestCase):
             env = {k: v for k, v in os.environ.items() if not k.startswith("EG_")}
             env.update(PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
             SigningHub.syncs.clear()
-            for arguments, answers in ((["http://127.0.0.1:%d" % server.server_port, "ABCD-1234"], "127.0.0.1:%d\nyes\n" % broker.port), ([], "")):
+            for arguments, answers in ((["http://127.0.0.1:%d" % server.server_port, "ABCD-1234"], "\n127.0.0.1:%d\nyes\n" % broker.port), ([], "")):
                 program = subprocess.Popen(command + arguments, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
                 try:
                     program.stdin.write(answers.encode())
@@ -517,12 +517,12 @@ class AtHome(unittest.TestCase):
 
     def made(self, share=True):
         it = home.Home(share, lambda line: None)
-        it.mqtt = eg_topics.Topics(lambda: int(time.monotonic() * 1000))
+        it.network = eg_topics.Topics(lambda: int(time.monotonic() * 1000))
         self.say(it, "temp", {"stat_t": "air#t".split("#")[0], "val_tpl": "{{ value_json.t }}", "unit_of_meas": "°C", "avty_t": "air/online", "name": "Air"})
         self.say(it, "door", {"stat_t": "door", "avty_t": "door/online", "name": "Door"}, "binary_sensor")
         self.say(it, "plug", {"stat_t": "plug", "cmd_t": "plug/set", "avty_t": "plug/online", "name": "Plug"}, "switch")
         for topic, payload in (("air", b'{"t": 20.5}'), ("air/online", b"online"), ("door", b"ON"), ("door/online", b"online"), ("plug", b"ON"), ("plug/online", b"online")):
-            it.mqtt.deliver(topic, payload)
+            it.network.deliver(topic, payload)
         return it
 
     def say(self, it, name, d, kind="sensor"):
@@ -537,7 +537,7 @@ class AtHome(unittest.TestCase):
         self.assertEqual(it.outgoing(), {"readings": {}}, "the list goes once, and no reading before one is picked")
         it.incoming({"picked": ["air#t", "plug", "plug/set", "nothing", 5, None, "x" * 500]}, {})
         self.assertEqual(it.outgoing(), {"readings": {"air#t": 20.5}}, "never a switch or anything that was not offered")
-        it.mqtt.deliver("air/online", b"offline")
+        it.network.deliver("air/online", b"offline")
         self.assertEqual(it.outgoing(), {"readings": {}})
         it.incoming({"picked": ["door"], "find": True}, {})
         out = it.outgoing()
@@ -552,7 +552,7 @@ class AtHome(unittest.TestCase):
         it = self.made()
         it.incoming({"picked": ["air#t", "door"]}, it.outgoing())
         for payload in (b"[" * 100_000, b'{"t": ' + b"9" * 4000 + b"}", b'{"t": 1e300}', b'{"t": NaN}', b"\xff"):
-            it.mqtt.deliver("air", payload)
+            it.network.deliver("air", payload)
             self.assertEqual(it.outgoing(), {"readings": {"door": True}}, payload[:20])
         node = home.eg_node.Node("http://127.0.0.1:1", "n", "k")
         node.extra = unittest.mock.Mock(outgoing=unittest.mock.Mock(side_effect=RecursionError("x")))
@@ -561,7 +561,7 @@ class AtHome(unittest.TestCase):
 
     def test_no_empty_list_at_the_start_but_when_all_are_gone(self):
         it = home.Home(True, lambda line: None)
-        it.mqtt = eg_topics.Topics(lambda: 0)
+        it.network = eg_topics.Topics(lambda: 0)
         self.assertEqual(it.outgoing(), {"readings": {}})
         it.feed("homeassistant/sensor/a/config", b'{"stat_t": "a", "unit_of_meas": "W"}')
         out = it.outgoing()
@@ -572,7 +572,7 @@ class AtHome(unittest.TestCase):
         it.looked, it.confirmed = 0, None  # the hub has asked for it again
         self.assertEqual(it.outgoing(), {"found": []})
         it = home.Home(True, lambda line: None)
-        it.mqtt = eg_topics.Topics(lambda: 0)
+        it.network = eg_topics.Topics(lambda: 0)
         it.started -= 31
         self.assertEqual(it.outgoing(), {"found": []}, "nothing was heard for a while after a restart")
 
@@ -581,14 +581,14 @@ class AtHome(unittest.TestCase):
         for i in range(300):
             self.say(it, "s%d" % i, {"stat_t": "s/%d" % i, "avty_t": "s/online", "unit_of_meas": "W", "name": "A %03d" % i})
         last = "s/299"
-        it.mqtt.deliver(last, b"7")
-        it.mqtt.deliver("s/online", b"online")
+        it.network.deliver(last, b"7")
+        it.network.deliver("s/online", b"online")
         out = it.outgoing()
         self.assertNotIn(last, [f["name"] for f in out["found"]])
         it.incoming({"picked": [last, "s/0"]}, out)  # the hub remembers it from before a restart
         self.assertEqual(it.outgoing()["readings"], {last: 7})
         for state in (b"offline", b"online"):
-            it.mqtt.deliver("s/online", state)
+            it.network.deliver("s/online", state)
             it.confirmed, it.sent_at, it.turn = None, None, True
             self.say(it, "new" + state.decode(), {"stat_t": "n", "unit_of_meas": "W", "name": "A 000"})
             names = [f["name"] for f in it.outgoing()["found"]]

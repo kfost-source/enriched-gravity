@@ -189,10 +189,10 @@ def check_devices(config, declaration_of):
         raise DeviceError("devices.json: \"interface\" must be %d" % INTERFACE)
     if not isinstance(config["devices"], list) or not 0 < len(config["devices"]) <= 40:
         raise DeviceError("devices.json: list 1 to 40 devices")
-    io = fields(config.get("io", {}), "devices.json: io", (), ("gpiochip", "i2c_bus", "scl", "sda", "onewire_pin", "mqtt"))
+    io = fields(config.get("io", {}), "devices.json: io", (), ("gpiochip", "i2c_bus", "scl", "sda", "onewire_pin", "mqtt", "home_assistant"))
     for key, value in io.items():
-        if key == "mqtt":
-            continue  # devices.py checks it: a board has no MQTT
+        if key in ("mqtt", "home_assistant"):
+            continue  # devices.py checks them: a board has neither
         if key == "gpiochip":
             if not isinstance(value, str) or value[:13] != "/dev/gpiochip" or not value[13:].isdigit():
                 raise DeviceError("io.gpiochip must look like /dev/gpiochip0")

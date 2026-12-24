@@ -2,9 +2,9 @@
   "interface": 1,
   "name": "mqtt_switch",
   "version": "1.0.0",
-  "title": "Any plug, relay or lamp that is switched over MQTT",
+  "title": "Any plug, relay or lamp on the network, through MQTT or Home Assistant",
   "license": "AGPL-3.0-or-later",
-  "summary": "The network is between this program and the device. Set the device to switch off by itself as well: nothing here can do that once the network, the MQTT server or this program is gone.",
+  "summary": "The network is between this program and the device. Set the device to switch off by itself as well: nothing here can do that once the network, the MQTT server, Home Assistant or this program is gone.",
   "uses": [
     "mqtt"
   ],
