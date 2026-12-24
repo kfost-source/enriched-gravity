@@ -60,7 +60,7 @@ async function furnish(hub) {
   const screens = [
     ['overview', '#/', '.pcard:not(.add)'], ['twin', P, '.twin-label.placed'], ['dashboard', `${P}/dashboard`, '.widget:not(.stale) .sparkline .line[d]'],
     ['history', `${P}/history`, '.chart .line[d]'],
-    ['automation', `${P}/automation`, 'main section.card h2 + .chip'], ['guide', `${P}/guide`, '.step'], ['plants', `${P}/plants`, '.btn.primary'], ['hardware', `${P}/hardware`, '.connect tbody tr'], ['project-ai', `${P}/ai`, 'textarea'], ['settings', `${P}/settings`, '.form-grid'],
+    ['automation', `${P}/automation`, 'main section.card h2 + .chip'], ['guide', `${P}/guide`, '.step'], ['plants', `${P}/plants`, '.btn.primary'], ['hardware', `${P}/hardware`, '.connect .linked > li'], ['project-ai', `${P}/ai`, 'textarea'], ['settings', `${P}/settings`, '.form-grid'],
     ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['online', '#/online', '.split'], ['security', '#/security', '.table'], ['alerts', '#/alerts', '.alert, .blank'], ['app-settings', '#/settings', '.appearance'],
     ['machine', `#/p/${machine.id}/dashboard`, 'svg.mimic'], ['machine-twin', `#/p/${machine.id}`, '.twin-label.placed'],
   ];
