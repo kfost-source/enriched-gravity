@@ -6,7 +6,7 @@ import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { lived } from './lived.js';
 import { HttpError } from './security.js';
-import { broadcast, latest, noPressBefore, queueCommand, setOutputGuard, simulate } from './telemetry.js';
+import { broadcast, commandWaits, dropOff, latest, noPressBefore, simulatedValue, queueCommand, setOutputGuard, simulate } from './telemetry.js';
 import { SAVE_MS, endLater, endManual, hardwareView, newState, noteSent, oweOff, oweRest, refusal, resumeOwed, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
 import { uptime } from './clock.js';
 import * as dosing from './dosing-hub.js';
@@ -56,7 +56,7 @@ function of(project) {
     }
     a = {
       project: project.id, enabled: null, offReason: null, stop: false, previewed: null, setPrint: '', revision: 0, broken: false, ...saved,
-      clock: wallClock(saved.doc.timeZone), last: uptime(), outputs: {}, faults: {}, usable: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, savedAt: 0, rows: 0, unsaved: false, offs: [], failed: null,
+      clock: wallClock(saved.doc.timeZone), last: uptime(), outputs: {}, faults: {}, usable: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, rested: {}, savedAt: 0, rows: 0, unsaved: false, offs: [], failed: null,
     };
     loaded.set(project.id, a);
     // Saved before anything runs: cut off again within seconds, the next start must not take this for an ordinary stop.
@@ -427,10 +427,75 @@ function realOf(a, key) {
 }
 /** Whether anything is still kept about a sensor or output with this key, which is not in the design now. Also what waits for the other data source. */
 export function remembersOutput(project, key) {
-  const a = of(project), { outs, parked, real, held } = a.state;
+  const a = of(project), { outs, parked, real, held, kept } = a.state;
   if (a.doc.programs.some((p) => p.output === key || p.sensor === key) || dosing.remembers(project, key)) return true;
-  return Object.hasOwn(outs, key) || Object.hasOwn(parked, key) || Object.values(real).some((x) => x.key === key) || !!held.live?.channels?.[key] || Object.hasOwn(a.doc.limits, key) || Object.hasOwn(a.doc.sensors, key);
+  return Object.hasOwn(outs, key) || Object.hasOwn(kept, key) || Object.hasOwn(parked, key) || Object.values(real).some((x) => x.key === key) || !!held.live?.channels?.[key] || Object.hasOwn(a.doc.limits, key) || Object.hasOwn(a.doc.sensors, key);
 }
+
+const nodesOf = (project) => col.nodes.all().filter((n) => n.projectId === project.id);
+/** Has a controller ever been connected to it? Then hardware may know its outputs, and what "off" means has to hold. */
+const wasConnected = (project) => !!project.hadController || nodesOf(project).some((n) => n.lastSeen);
+const FRESH_MS = 20_000;
+/**
+ * Why nobody can be sure that this output is off, or null. Asked before it is removed, or before its range, its step or
+ * its safe value changes: afterwards the hub might be unable to switch it off, or mean something else by "off".
+ * @param next the new safe value. What its only controller reports to be there already does not have to go to the old one first.
+ */
+export function whyNotOff(project, c, next = null) {
+  const a = of(project), nodes = nodesOf(project).filter((n) => n.lastSeen), live = !project.sim?.enabled, safe = safeOf(a.doc, c);
+  if (a.broken) throw unreadable();
+  if (a.stop) return 'Release the emergency stop first.';
+  if (!live && simulatedValue(project, c.key) !== safe) return `${c.label} is on. Switch it off first.`;
+  const gone = 'If its controller no longer exists, delete it on the Hardware tab.', seen = latest(project.id)[c.key], age = seen ? now() - seen.t : -1;
+  const reports = (value) => live && age >= 0 && age < FRESH_MS && same(c, seen.v, value), open = a.state.outs[c.key]?.owed || commandWaits(project.id, c.key);
+  const x = a.acked[c.key];
+  if (next !== null && !open && reports(next) && (!x || x.value === next || x.t < seen.t) && realOf(a, c.key).every((x) => col.nodes.get(x.node).channels?.includes(c.key))) return null;
+  if (realOf(a, c.key).length) return `The controller has not said that ${c.label} is off. Switch it off first. ${gone}`;
+  if (!nodes.length) return null; // no controller was ever connected, so none was told to run it
+  if (!live && (a.state.parked[c.key]?.owed || open)) return `The real ${c.label} was switched off, and its controller has not confirmed that yet. If this stays, switch to live hardware and switch it off there. ${gone}`;
+  if (open) return `The controller has not confirmed “off” for ${c.label} yet. Wait for it. ${gone}`;
+  if (!live) return null;
+  if (x?.safe && x.value === safe) return null;
+  if (reports(safe)) return null;
+  if (a.gaveUp[c.key] && !nodes.some((n) => n.channels?.includes(c.key))) return null; // every controller was asked, and none has it
+  return `No controller has confirmed that ${c.label} is off. Switch it off${project.channels.some((y) => y.sim?.model === 'machine') ? '' : ', which the gear on its dashboard tile can do as well,'} and wait until it is applied. ${gone}`;
+}
+/** Why a range that the owner sets by hand cannot be taken, or null: it would move "off", which keepOffs() does not allow. */
+export function offWouldMove(project, old, c) {
+  const { doc } = of(project), was = safeOf(doc, old), will = safeOf(doc, c);
+  if (!wasConnected(project) || (was >= c.min && was <= c.max)) return null;
+  const how = will >= old.min && will <= old.max ? `set ${will} as its safe value on the Automation tab first.` : `first use a range that contains both. Then set ${will} as its safe value on the Automation tab, and then this range.`;
+  return `With this range, “off” for ${old.label} would be ${will} instead of ${was}. If you want that, ${how}`;
+}
+/**
+ * On live hardware its controller must have the new settings before this output may run again: until then, it would go by the
+ * old range or the old safe value. Call it in the transaction that saves the change.
+ */
+export function followNewSettings(project, key) {
+  const a = of(project), before = a.state.follow[key];
+  if (!project.sim?.enabled) {
+    try {
+      a.state.follow[key] = { revision: limitSet(project).revision };
+      save(a);
+    } catch (e) {
+      if (before) a.state.follow[key] = before;
+      else delete a.state.follow[key];
+      throw e;
+    }
+  }
+  delete a.acked[key];
+  delete a.near[key];
+}
+function waitsForController(project, a, key) {
+  const f = a.state.follow[key];
+  if (!f || project.sim?.enabled) return false;
+  const nodes = nodesOf(project), mine = nodes.filter((n) => n.channels?.includes(key));
+  // One that never keeps limits cannot follow. The hub alone checks its commands, as it always did.
+  return (mine.length ? mine : nodes).some((n) => Number.isSafeInteger(n.limits) && n.limits < f.revision);
+}
+/** The schedules and rules that use this sensor or output. */
+export const programsWith = (project, key) => of(project).doc.programs.filter((p) => p.output === key || p.sensor === key).map((p) => p.name);
+
 function runs(a, key, node, unsure = false) {
   const x = a.state.real[nameOf(key, node)];
   if (x && (!x.unsure || unsure)) return;
@@ -472,6 +537,16 @@ function offConfirmed(a, key) {
   o.owed = false;
   dirty(a);
 }
+/** In Simulation, the real output is where it has to be: the "off" that was open when the project left Live is done. */
+function restConfirmed(project, a, key) {
+  if (!project.sim?.enabled || realOf(a, key).length) return;
+  const o = a.state.parked[key];
+  if (o?.owed) o.owed = false;
+  dirty(a);
+  dropOff(project.id, key);
+}
+/** Whether another controller is the one that reports this output. */
+const commandedElsewhere = (project, key, node) => nodesOf(project).some((n) => n.id !== node && n.channels?.includes(key));
 const outputsOf = (project) => project.channels.filter((c) => c.kind === 'actuator');
 const isReading = (v) => typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
 
@@ -482,7 +557,7 @@ const guard = {
   /** Why this output may not be set to this value now, or null. */
   refuse(project, c, value) {
     const a = of(project);
-    return refusal(a.doc, c, a.state, value, a.stop);
+    return refusal(a.doc, c, a.state, value, a.stop) ?? (value !== safeOf(a.doc, c) && waitsForController(project, a, c.key) ? 'its controller has not taken over the new settings yet' : null);
   },
   /** @param forOwner the owner gave it, or it takes the place of something the owner gave */
   sent(project, c, value, actor, forOwner = actor === 'owner') {
@@ -535,8 +610,10 @@ const guard = {
   /** A controller says it carried out a command. False while another one may still run the output. */
   acked(project, key, value, node) {
     const a = of(project), c = project.channels.find((x) => x.key === key), safe = !!c && value === safeOf(a.doc, c);
-    if (safe) stopped(a, nameOf(key, node));
-    else runs(a, key, node);
+    if (safe) {
+      stopped(a, nameOf(key, node));
+      (a.unheard[key] ||= {})[node] = Infinity; // it has answered, so only the others are asked on
+    } else runs(a, key, node);
     if (realOf(a, key).some((x) => x.node !== node)) return false;
     a.acked[key] = { value, safe, t: now() };
     return true;
@@ -591,9 +668,9 @@ const guard = {
       }
     }
     dosing.settle(project);
-    const { real, parked, outs, kept } = a.state;
+    const { real, parked, outs, follow, kept, held } = a.state;
     for (const o of Object.values(outs)) Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
-    a.state = { ...newState(), real, kept, outs: parked, parked: outs };
+    a.state = { ...newState(), real, follow, kept, outs: parked, parked: outs };
     if (sim) {
       a.state.held = { live: hardwareView(a.doc, project.channels) };
       toRest(project, a);
@@ -606,9 +683,17 @@ const guard = {
         oweRest(a.state, c.key); // from here on the design counts again, and nobody has set this output since
       }
     }
-    Object.assign(a, { asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, outputs: {}, faults: {}, usable: {}, last: uptime() });
+    Object.assign(a, { asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, rested: {}, outputs: {}, faults: {}, usable: {}, last: uptime() });
     look(project, a); // a limit that was used up holds from the first command on
     try {
+      // What was changed in Simulation has to reach the controllers before it runs.
+      if (!sim) {
+        const before = held.live || neverLive(project, a);
+        const facts = (view, c) => c && [c.type, c.min, c.max, safeOf(view, c)].join(' ');
+        const other = outputsOf(project).filter((c) => facts(a.doc, c) !== facts(before, before.channels[c.key]));
+        const revision = other.length && limitSet(project).revision;
+        for (const c of other) a.state.follow[c.key] = { revision };
+      }
       if (!a.broken) save(a);
     } catch (e) {
       a.unsaved = true;
@@ -635,11 +720,23 @@ const guard = {
       }
       if (acks.includes(x.on)) x.unsure = false; // it did switch on, just before the project left Live
       const v = values[key];
-      if (acks.includes(id(key)) || (isReading(v) && same(rest, Number(v), rest.value))) stopped(a, nameOf(key, node));
-      else {
+      // A report counts once it was told to rest: one from before may be older than an "on" that is still on its way.
+      if (acks.includes(id(key)) || (x.offs > 0 && isReading(v) && same(rest, Number(v), rest.value))) {
+        stopped(a, nameOf(key, node));
+        restConfirmed(project, a, key);
+      } else {
         tell(key, rest.value, rest.given);
         toldOff(a, key, node);
       }
+    }
+    // An "off" that was still open when the project left Live, for an output that did not run as far as the hub knew.
+    // Two reports in a row have to say so, because the first one may be from before the last command.
+    if (project.sim?.enabled && a.state.held.live) for (const [key, o] of Object.entries(a.state.parked)) {
+      const c = o.owed && a.state.held.live.channels[key], v = values[key];
+      if (!c || !isReading(v) || commandedElsewhere(project, key, node)) continue;
+      const rests = same(c, Number(v), safeOf(a.state.held.live, c));
+      if (rests && a.rested[key]) restConfirmed(project, a, key);
+      a.rested[key] = rests;
     }
     // The emergency stop also reaches what somebody switched on at the device itself.
     if (a.stop && project.sim?.enabled) {
@@ -695,7 +792,7 @@ function wouldMove(c, was) {
  * @returns { limits, kept, stays } or null if there is nothing to keep. Throws if an output cannot keep it
  */
 function keepOffs(project, a, channels, limits) {
-  if (!project.hadController && !col.nodes.all().some((n) => n.projectId === project.id && n.lastSeen)) return null;
+  if (!wasConnected(project)) return null;
   const isOutput = (c) => c?.kind === 'actuator', kept = { ...a.state.kept }, stays = [], live = a.state.held.live;
   const before = new Map(project.channels.filter(isOutput).map((c) => [c.key, c])), after = new Set(channels.filter(isOutput).map((c) => c.key));
   limits = { ...limits };
@@ -717,11 +814,15 @@ function keepOffs(project, a, channels, limits) {
   const order = [...new Set([...Object.keys(a.doc.limits), ...Object.keys(limits)])].filter((k) => limits[k]);
   return { limits: Object.fromEntries(order.map((k) => [k, limits[k]])), kept, stays };
 }
-/** Saves a design, with what checkDesign() returned for it. */
-export function saveDesign(project, offs, write) {
+/** Saves a design, with what checkDesign() returned for it. The controllers have to follow before a changed output runs again. */
+export function saveDesign(project, { offs, follow } = { offs: null, follow: [] }, write) {
   const a = of(project), same_ = (x, y) => JSON.stringify(x) === JSON.stringify(y);
-  if (!offs || (same_(offs.limits, a.doc.limits) && same_(offs.kept, a.state.kept))) return transaction(write);
-  change(a, { doc: { ...a.doc, limits: offs.limits }, state: { ...a.state, kept: offs.kept } }, write);
+  const all = () => {
+    write();
+    for (const key of follow) followNewSettings(project, key);
+  };
+  if (!offs || (same_(offs.limits, a.doc.limits) && same_(offs.kept, a.state.kept))) return transaction(all);
+  change(a, { doc: { ...a.doc, limits: offs.limits }, state: { ...a.state, kept: offs.kept } }, all);
 }
 
 /** During an emergency stop nothing may start, and the design made in Simulation may have other safe values. */
@@ -735,14 +836,20 @@ export function checkDesign(project, channels, actor) {
   const limits = Object.fromEntries(Object.entries(a.doc.limits).filter(([key]) => !isKept(a, key)));
   const why = designConflict({ ...a.doc, limits }, project.channels, channels, { agent, stop: a.stop, live });
   if (why) throw new HttpError(agent ? 403 : 409, 'design_conflict', why);
-  if (!live) return keepOffs(project, a, channels, limits); // real outputs that still run are remembered with what they need, whatever the design says now
+  if (!live) return { offs: keepOffs(project, a, channels, limits), follow: [] }; // real outputs that still run are remembered with what they need, whatever the design says now
   const next = new Map(channels.map((c) => [c.key, c]));
   const on = project.channels.filter((c) => {
     const b = next.get(c.key);
     return c.kind === 'actuator' && realOf(a, c.key).length && (b?.kind !== c.kind || b.type !== c.type || b.min !== c.min || b.max !== c.max);
   });
   if (on.length) throw new HttpError(409, 'output_running', `Switch these off first, because the hub could not do it afterwards: ${on.map((c) => c.label).join(', ')}. If their controller no longer exists, delete it on the Hardware tab.`);
-  return keepOffs(project, a, channels, limits);
+  const was = new Map(project.channels.map((c) => [c.key, c]));
+  const follow = channels.filter((c) => {
+    const b = was.get(c.key);
+    if (b?.kind !== 'actuator') return c.kind === 'actuator' && remembersOutput(project, c.key); // back again, perhaps with another range
+    return c.kind === 'actuator' && ['type', 'min', 'max', 'step'].some((k) => b[k] !== c[k]);
+  }).map((c) => c.key);
+  return { offs: keepOffs(project, a, channels, limits), follow };
 }
 
 function runAll() {
@@ -900,7 +1007,7 @@ export function registerAutomation(route) {
       return [c.key, {
         safe: safeOf(a.doc, c), by: now_?.by ?? null, reason: now_?.reason || null, name: now_?.name || null,
         automatic: programmed(project, a, c.key), manualLeftMs: a.state.manual[c.key]?.left ?? null,
-        todayMs: L && o ? Math.round(o.daily) : 0, refused: refusal(a.doc, c, a.state, c.type === 'boolean' ? 1 - safeOf(a.doc, c) : safeOf(a.doc, c) === c.max ? c.min : c.max, a.stop),
+        todayMs: L && o ? Math.round(o.daily) : 0, refused: guard.refuse(project, c, c.type === 'boolean' ? 1 - safeOf(a.doc, c) : safeOf(a.doc, c) === c.max ? c.min : c.max),
       }];
     });
     return {
@@ -919,11 +1026,16 @@ export function registerAutomation(route) {
     const taken = doc.programs.find((p) => dosing.usesOutput(project, p.output));
     if (taken) throw new HttpError(400, 'bad_automation', `"${taken.name}" uses "${taken.output}", which is a dosing pump. Only the dosing plan may run it.`);
     if (a.stop && otherSafe(a.doc, doc, project.channels).length) throw new HttpError(409, 'stopped', 'Release the emergency stop before you change a safe value.');
+    const moved = otherSafe(a.doc, doc, project.channels);
+    if (!project.sim?.enabled) for (const key of moved) {
+      const c = project.channels.find((x) => x.key === key), why = whyNotOff(project, c, safeOf(doc, c));
+      if (why) throw new HttpError(409, 'output_not_off', `Its safe value cannot change now. ${why}`);
+    }
     const weaker = loosened(a.doc, doc, project.channels);
     if (weaker.length && ctx.session.sudoUntil < lived()) throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
     const same_ = docPrint(doc) === docPrint(a.doc);
     if (same_) return view(project);
-    const newSafe = otherSafe(a.doc, doc, project.channels).length > 0;
+    const newSafe = moved.length > 0;
     // What the owner sets here is the owner's, also if the hub wrote the same value down once. That hardware can know the output stays true.
     const setHere = (k) => doc.limits[k] && JSON.stringify(doc.limits[k]) !== JSON.stringify(a.doc.limits[k]);
     const kept = Object.fromEntries(Object.entries(a.state.kept).filter(([k, x]) => !setHere(k) || x.known).map(([k, x]) => [k, setHere(k) ? { ...x, safe: null } : x]));
@@ -933,6 +1045,7 @@ export function registerAutomation(route) {
     change(a, next, () => {
       audit('owner', 'automation_changed', `${project.name}: ${counted(doc.programs.length, 'schedule or rule', 'schedules and rules')}, limits for ${counted(Object.keys(doc.limits).length, 'output', 'outputs')}${weaker.length ? `, weaker limits for ${weaker.join(', ')}` : ''}`, ctx.ip);
       if (a.enabled === null && next.offReason) audit('owner', 'automation_off', `${project.name}: ${next.offReason}`, ctx.ip);
+      for (const key of moved) followNewSettings(project, key);
     });
     a.state.locks = {}; // numbered by place in the list, so they start over
     if (!a.enabled) endManual(a.state, (key) => programmed(project, a, key));

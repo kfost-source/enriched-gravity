@@ -3,7 +3,7 @@
 // existing SVG shapes, at most once per frame, so nothing else on the page is redrawn.
 import { h, s, icon, blank, errorState, segmented, select, fmtValue, withUnit, hubNow, ago } from './dom.js';
 import { api } from './api.js';
-import { gestures, panBy, zoomBy } from './zoom.js';
+import { gestures, panBy, timeMarks, zoomBy } from './zoom.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const MIN = 60_000;
@@ -115,11 +115,8 @@ function niceTicks(lo, hi, n) {
   for (let i = Math.ceil(lo / step); i * step <= hi + step * 1e-6; i++) out.push(i * step || 0); // never "-0"
   return { ticks: out, digits: Math.max(0, Math.ceil(-Math.log10(step) - 1e-9) + (step / mag === 2.5 ? 1 : 0)) };
 }
-/** Hours, and a date where a day begins. When clocks change, a day begins an hour off the grid. */
-function timeText(t, step) {
-  const d = new Date(step >= DAY ? t + 90 * MIN : t);
-  return format(step >= DAY || !(d.getHours() || d.getMinutes()) ? DATE : { hour: 'numeric', minute: '2-digit' }).format(d);
-}
+/** Hours, and a date where a day begins. */
+const timeText = (t, day) => format(day ? DATE : { hour: 'numeric', minute: '2-digit' }).format(t);
 const TIME = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
 // Making a formatter takes far longer than using it, and a chart that moves needs several in each picture.
 const made = new Map();
@@ -341,11 +338,9 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     for (const [k, v] of Object.entries({ x: L, y: 0, width: R - L, height: H, viewBox: `${L} 0 ${R - L} ${H}` })) inside.setAttribute(k, v);
 
     const every = STEPS.find((k) => ((R - L) * k) / (to - from) >= 74) || STEPS.at(-1);
-    const zone = new Date(to).getTimezoneOffset() * MIN, times = [];
-    for (let at = Math.ceil((from - zone) / every) * every + zone; at <= to; at += every) times.push(at);
     grid.replaceChildren(
       ...ticks.flatMap((v, i) => [s('path', { class: 'gridline', d: `M${L} ${y(v).toFixed(1)}H${R}` }), s('text', { x: L - 8, y: y(v) + 4, 'text-anchor': 'end' }, labels[i])]),
-      ...times.filter((at) => x(at) > L + 14 && x(at) < R - 14).map((at) => s('text', { x: x(at), y: H - 6, 'text-anchor': 'middle' }, timeText(at, every))));
+      ...timeMarks(from, to, every).filter(([at]) => x(at) > L + 14 && x(at) < R - 14).map(([at, day]) => s('text', { x: x(at), y: H - 6, 'text-anchor': 'middle' }, timeText(at, day))));
 
     if (aim) {
       const x0 = Math.max(L, x(t.since)), [low, high] = aim.map(y);
