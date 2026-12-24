@@ -49,6 +49,12 @@ KINDS = (("ac", {111: FLOAT, 112: FLOAT, 113: FLOAT, 101: WHOLE, 102: WHOLE, 103
 TITLES = {"ac": "Inverter ", "meter": "Meter ", "battery": "Battery "}
 
 
+def titled(kind, number_, label):
+    """The label for the second meter, or for the inputs of the second inverter."""
+    title = TITLES.get(kind, "")
+    return label if number_ < 2 else "%s%d %s" % (title, number_, label[len(title):]) if title else "Inverter %d %s" % (number_, label[0].lower() + label[1:])
+
+
 def word(data, place):
     return int.from_bytes(data[2 * place:2 * place + 2], "big")
 
@@ -58,8 +64,17 @@ def words(data, place, length):
     return clean(data[2 * place:2 * (place + length)].split(b"\0")[0].decode("utf-8", "replace")).strip()
 
 
-def chain(bus, unit):
-    """[(model, address, length), ...], or None if this is no SunSpec device."""
+def who(bus, unit, at):
+    """Maker, model and serial number from the common model at this address."""
+    data = bus.read(unit, HOLDING, at, 66)
+    if word(data, 0) != 1:
+        raise OSError("its registers have moved")
+    return {"maker": words(data, 2, 16), "model": words(data, 18, 16), "serial": words(data, 50, 16)}
+
+
+def parts(bus, unit):
+    """(What is there: [{maker, model, serial, at, blocks}], one for each common model; is that all?)
+    (None, True) if this is no SunSpec device."""
     for start in PLACES:
         try:
             if bus.read(unit, HOLDING, start, 2) == b"SunS":
@@ -68,38 +83,27 @@ def chain(bus, unit):
             if not e.no_such:
                 raise
     else:
-        return None
-    out, at = [], start + 2
-    while len(out) < MOST_MODELS and at < 65534:
+        return None, True
+    out, at, count, complete = [], start + 2, 0, True
+    while count < MOST_MODELS and at < 65534:
         try:
             head = bus.read(unit, HOLDING, at, 2)
-        except Refused as e:
-            if e.later:
+            model, length = word(head, 0), word(head, 1)
+            if model == 0xFFFF or not length or at + 2 + length > 65536:
+                break
+            if model == 1 and length >= 64:
+                out.append(dict(who(bus, unit, at), at=at, models=[]))
+            elif out:
+                out[-1]["models"].append((model, at, length))
+        except OSError as e:
+            if not out:
                 raise
-            break  # some end without the closing mark
-        model, length = word(head, 0), word(head, 1)
-        if model == 0xFFFF or not length or at + 2 + length > 65536:
+            complete = isinstance(e, Refused) and e.no_such  # some end without the closing mark
             break
-        out.append((model, at, length))
-        at += 2 + length
-    return out
-
-
-def parts(bus, unit):
-    """What is there: [{maker, model, serial, blocks}], one for each common model. None if this is no SunSpec device."""
-    found = chain(bus, unit)
-    if found is None:
-        return None
-    out = []
-    for model, at, length in found:
-        if model == 1 and length >= 64:
-            data = bus.read(unit, HOLDING, at, 66)
-            out.append({"maker": words(data, 2, 16), "model": words(data, 18, 16), "serial": words(data, 50, 16), "models": []})
-        elif out:
-            out[-1]["models"].append((model, at, length))
+        at, count = at + 2 + length, count + 1
     for part in out:
         part["blocks"] = blocks(part.pop("models"))
-    return out
+    return out, complete
 
 
 def blocks(models):

@@ -61,21 +61,29 @@ class Modbus:
 
     def __init__(self, host, port=502, seconds=ANSWER_SECONDS, total=None):
         self.host, self.port, self.seconds, self.sock, self.count, self.number = host, port, seconds, None, 0, 0
+        self.answered = False  # in Modbus, ever
         self.end = time.monotonic() + total if total else None
 
     def open(self):
         if self.sock:
             return
-        address = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)[0][4]
-        if not at_home(address[0]):
-            raise OSError("%s is not on your own network" % self.host)  # Modbus knows neither passwords nor encryption
-        sock = socket.create_connection(address[:2], timeout=self.seconds)
-        try:
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        except BaseException:
-            sock.close()
-            raise
-        self.sock, self.count = sock, self.count + 1
+        # A name can have several addresses, and not all of them may be at home or answer.
+        places = [a for a in socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM) if at_home(a[4][0])]
+        problem = OSError("%s is not on your own network" % self.host)  # Modbus knows neither passwords nor encryption
+        for family, kind, protocol, _, address in places[:4]:
+            sock = None
+            try:
+                sock = socket.socket(family, kind, protocol)
+                sock.settimeout(self.seconds)
+                sock.connect(address)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                self.sock, self.count = sock, self.count + 1
+                return
+            except OSError as e:
+                problem = e
+                if sock:
+                    sock.close()
+        raise problem
 
     def close(self):
         sock, self.sock = self.sock, None
@@ -113,6 +121,8 @@ class Modbus:
             number_, protocol, length, from_, kind, size = struct.unpack(">HHHBBB", self.exactly(9, end))
             if (number_, protocol, from_) != (self.number, 0, unit):
                 raise OSError("its answer belongs to something else")
+            if kind & 0x7F == function:
+                self.answered = True
             if (kind, length) == (function | 0x80, 3):
                 raise Refused(size)
             if (kind, size, length) != (function, 2 * count, 3 + 2 * count):

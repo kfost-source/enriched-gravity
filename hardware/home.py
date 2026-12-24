@@ -285,6 +285,8 @@ def set_up_more(settings, folder, wanted):
     for source in SOURCES:
         if source.KEY == wanted:
             settings[source.KEY] = source.set_up(folder, ask, settings.get(source.KEY))
+            if settings[source.KEY] is not None:
+                source.check_settings(settings[source.KEY])  # before it is kept
     ask_to_share(settings)
 
 
