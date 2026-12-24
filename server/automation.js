@@ -632,15 +632,15 @@ const guard = {
   delivered(project, c, value, node, id) {
     const a = of(project);
     if (value === safeOf(a.doc, c)) return toldOff(a, c.key, node);
-    const x = a.state.real[nameOf(c.key, node)];
+    const x = a.state.real[nameOf(c.key, node)], slow = same(c, value, safeOf(a.doc, c));
     if (x) Object.assign(x, { offs: 0, zeros: 0, rest: undefined });
     if (x) delete x.zero;
-    if (!wasTold(x)) {
+    if (!wasTold(x) || !!x.slow !== slow) { // that it runs almost at "off" shows in no report after a power cut
       dirty(a);
       a.newlyOn = true;
     }
     runs(a, c.key, node, true);
-    Object.assign(a.state.real[nameOf(c.key, node)], { on: id, slow: same(c, value, safeOf(a.doc, c)) || undefined });
+    Object.assign(a.state.real[nameOf(c.key, node)], { on: id, slow: slow || undefined });
   },
   /**
    * After the commands of one reply, before it leaves. What was just told to run is written down once for all of them: after a
