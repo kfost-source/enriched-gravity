@@ -23,7 +23,7 @@ const MORE = [
   ['hardware', 'chip', 'Hardware', 'Controllers, and simulation or live hardware.'],
   ['ai', 'spark', 'AI', 'The brief your AI agent reads, and its design.'],
   ['plants', 'leaf', 'Plant records', 'Batches, log and photos kept in this project.'], // only in a project that has some
-  ['settings', 'cog', 'Settings', 'Name, site, appearance, and deleting the project.'],
+  ['settings', 'cog', 'Settings', 'Name, site, and deleting the project.'],
 ];
 const TABS = [...MAIN, ...MORE];
 export const tabName = (tab) => (TABS.find(([key]) => key === tab) ?? TABS[0])[2];
@@ -34,6 +34,7 @@ export const isMachine = (p) => !!p.scene?.objects.some((o) => o.props?.model ==
 export const hasOutputs = (p) => p.channelDefs.some((c) => c.kind === 'actuator');
 
 const FRESH_MS = 15_000, SILENT_MS = 25_000, DOUBT_MS = 2500;
+let waysIn = null; // the ways to connect equipment, once they are loaded
 let machineScreen = null; // loaded only for a project that has one
 let has3d = 'WebGLRenderingContext' in window; // set to false if the 3D view then fails to start
 let had3d = false; // it did start here before, so a failure is a passing one
@@ -246,6 +247,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       },
     };
   }
+  let added = null;
   function drawTab() {
     const y = window.scrollY;
     touched = false;
@@ -254,6 +256,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
     clear(body);
     if (!project) return body.append(loadingNote('Loading the project'), h('div.widgets', skeletonCards(6, 'widget')));
     ctl = VIEWS[tab]();
+    // After adding something the keyboard goes on from the same button, which was drawn again.
+    if (added && performance.now() - added.at < 3000 && document.activeElement === document.body) body.querySelector(`[data-add="${added.kind}"]`)?.focus({ preventScroll: true });
     if (window.scrollY !== y) window.scrollTo(0, y); // a redraw in place must not move the page
   }
 
@@ -269,6 +273,11 @@ export function projectView(main, id, firstTab, known, saved = null) {
     return [...lo, ...hi].map((n) => Math.round(n * 4)).join();
   }
   function twinTab() {
+    if (!project.scene.objects.length && !saved) {
+      body.append(h('div.card', blank({ ic: 'cube', ...(project.channelDefs.length ? { title: 'No model yet', text: 'The sensors and controls are on the Dashboard. Ask your AI to draw the parts, or paste a design on the AI tab.' }
+        : { title: 'Nothing here yet', text: 'Describe the project to your AI, and its model, dashboard and build guide appear here. Or add sensors and outputs one by one.' }), action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, h('a.btn.primary', { href: `#/p/${id}/ai` }, 'Go to the AI tab'), project.channelDefs.length ? null : addButtons()) })));
+      return { onDesign: () => { if (project.scene.objects.length) drawTab(); } };
+    }
     const host = h('div.twin');
     const selCard = h('section.twin-panel.hidden', { 'aria-label': 'Selected part' });
     const wait = h('div.twin-msg.hidden', { role: 'status' }, 'Loading the 3D view…');
@@ -444,7 +453,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     return {
       onDesign: () => { if (JSON.stringify([project.channelDefs, project.scene]) !== design) drawTab(); else age(); },
       onNodes: age, onSource: drawTab, onLock: more.onLock, onBack: more.onBack, onCommand: more.onCommand,
-      onMachine: () => requests?.refresh(), onAutomation: () => requests?.refresh(),
+      onMachine: () => requests?.refresh(), onAutomation: () => { requests?.refresh(); more.onAutomation(); },
       onTick(now) { age(); more.onTick(now); requests?.refresh(); },
       onSync() { show(); more.onSync(); requests?.refresh(); },
       onValues(v, t) { show(); more.onValues(v, t); for (const c of CHARTS) if (v[c[0]] !== undefined) trend?.key === c[0] && trend.add(t, v[c[0]]); },
@@ -462,7 +471,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         return mine;
       }
     }
-    if (!project.channelDefs.length) body.append(h('div.card', blank({ ic: 'gauge', title: 'Nothing to show yet', text: 'Connect equipment and pick the readings you want to see here, or let your AI design the project.', action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, h('a.btn.primary', { href: `#/p/${id}/hardware` }, icon('plus', 16), 'Connect equipment'), h('a.btn', { href: `#/p/${id}/ai` }, 'Go to the AI tab')) })));
+    if (!project.channelDefs.length) body.append(h('div.card', blank({ ic: 'gauge', title: 'Nothing to show yet', text: 'Connect equipment and pick the readings you want to see here, add sensors and outputs one by one, or let your AI design the project.', action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, h('a.btn.primary', { href: `#/p/${id}/hardware` }, icon('plus', 16), 'Connect equipment'), addButtons(), h('a.btn', { href: `#/p/${id}/ai` }, 'Go to the AI tab')) })));
     const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but nothing that is connected to it is online. ', h('a.in-text', { href: `#/p/${id}/hardware` }, 'Connect equipment or switch to simulation →')));
     const drawNoData = () => noData.classList.toggle('hidden', !!saved || !!project.sim || connected(project).online > 0);
     drawNoData();
@@ -474,6 +483,21 @@ export function projectView(main, id, firstTab, known, saved = null) {
       onNodes: drawNoData,
       onSource: drawTab,
     };
+  }
+
+  /** Add a sensor or an output by hand. A machine brings its own, and a saved copy cannot be changed. */
+  const mayAdd = () => !saved && !project.scene.objects.some((o) => o.type === 'model') && !project.channelDefs.some((c) => c.sim?.model === 'machine');
+  function addButtons() {
+    if (!mayAdd()) return null;
+    const add = (kind) => busy(async () => {
+      try {
+        const { addChannel } = await import('./channel-form.js');
+        addChannel(kind, { project: () => project, reload: () => reload(true), done: () => { added = { kind, at: performance.now() }; return tab === 'dashboard' ? load(true) : (location.hash = `#/p/${id}/dashboard`); } });
+      } catch (e) {
+        toast(e.message, 'bad');
+      }
+    });
+    return h('div.row.wrap', [['sensor', 'Add sensor'], ['actuator', 'Add output']].map(([kind, label]) => h('button.btn.sm', { type: 'button', 'data-add': kind, on: { click: add(kind) } }, icon('plus', 14), label)));
   }
 
   /** A widget for each of these sensors and outputs, by group, and what keeps them up to date. */
@@ -489,7 +513,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
         if (values[c.key] !== undefined) w.update(values[c.key], times[c.key]);
         grid.append(w.el);
       }
-      body.append(h('h2.mt-lg', group), h('div.mt', grid));
+      const first = group === groups.keys().next().value;
+      body.append(first && mayAdd() ? h('div.row.between.wrap.mt-lg', h('h2', group), addButtons()) : h('h2.mt-lg', group), h('div.mt', grid));
     }
     let open = true;
     /** A few at a time: quick on a slow connection without crowding out commands. */
@@ -508,12 +533,32 @@ export function projectView(main, id, firstTab, known, saved = null) {
       };
       for (let i = 0; i < 4; i++) next();
     };
+    /** The hub knows why an output is off or may not run. Asked again while there is such a reason, since a break ends without an event. */
+    const outputs = saved ? [] : defs.filter((c) => c.kind === 'actuator');
+    let askAgain = Infinity;
+    const loadWhy = async () => {
+      if (!outputs.length) return;
+      askAgain = Infinity;
+      try {
+        const a = await api.get(`${path}/automation`, { background: true });
+        if (!open) return;
+        for (const c of outputs) {
+          const o = a.outputs[c.key], text = !o ? '' : a.stop ? 'Held back: the emergency stop is on. Release it first.' : o.by === 'limit' ? `Held back: ${o.reason}` : o.refused ? `May not run: ${o.refused}` : '';
+          widgets.get(c.key).why(text);
+          if (text) askAgain = performance.now() + 5000;
+        }
+      } catch {
+        askAgain = performance.now() + 15_000;
+      }
+    };
+    loadWhy();
     if (!saved) loadHistory(true); // a redraw may come from elsewhere; opening the tab is a touch, which counts
     return {
       onLock: () => widgets.forEach((w) => w.lock(locked)),
-      onBack: () => loadHistory(true),
+      onBack: () => { loadHistory(true); loadWhy(); },
+      onAutomation: loadWhy,
       onSync: () => { for (const [k, w] of widgets) if (times[k] > w.time) w.update(values[k], times[k]); },
-      onTick: (now) => widgets.forEach((w) => w.tick(now)),
+      onTick: (now) => { widgets.forEach((w) => w.tick(now)); if (performance.now() > askAgain) loadWhy(); },
       onValues(v, t) {
         for (const [k, val] of Object.entries(v)) widgets.get(k)?.update(val, t);
       },
@@ -621,6 +666,12 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /* ================= Hardware ================= */
   function hardwareTab() {
+    if (!waysIn) {
+      let gone = false;
+      body.append(loadingNote('Loading the ways to connect equipment'));
+      import('./connect.js').then((m) => (waysIn = m), (e) => { waysIn = {}; if (!gone) toast(e.message, 'bad'); }).then(() => gone || drawTab()).finally(() => { if (!waysIn?.connectSection) waysIn = null; });
+      return { destroy() { gone = true; } };
+    }
     const setSource = async (v) => {
       try {
         await api.patch(`/api/projects/${id}`, { sim: v === 'sim' });
@@ -634,12 +685,12 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const source = segmented([['sim', 'Simulation'], ['live', 'Live hardware']], project.sim ? 'sim' : 'live', setSource);
     const addNode = () => {
       const name = h('input.input', { maxlength: 60, placeholder: 'e.g. Main controller (ESP32)' });
-      modal({ title: 'Add a controller', body: field('Name', name, 'One for each board.'), actions: [{ label: 'Cancel' }, { label: 'Create key', kind: 'primary', run: async (close) => {
+      modal({ title: 'Add a controller', body: field('Name', name, 'Add each controller board on its own.'), actions: [{ label: 'Cancel' }, { label: 'Create key', kind: 'primary', run: async (close) => {
         try {
           const r = await api.post(`/api/projects/${id}/nodes`, { name: name.value });
           close();
           const env = `EG_URL=${session.state.origin}\nEG_NODE_ID=${r.node.id}\nEG_NODE_KEY=${r.key}\n`;
-          modal({ title: 'Controller key (shown once)', wide: true, body: h('div.col.gap-lg',
+          modal({ title: 'Key for the controller (shown once)', wide: true, body: h('div.col.gap-lg',
             h('div.notice.warn', icon('key'), h('span', 'Copy this now and put it only on the controller. The hub keeps it encrypted and will not show it again. Never paste it into a chat.')),
             h('div', h('span.eyebrow', 'Save as node.env next to eg_node.py (chmod 600)'), h('pre.codeblock.mt', env)),
             h('button.btn', { type: 'button', on: { click: () => copyText(env, 'Settings copied') } }, icon('copy', 15), 'Copy settings'),
@@ -663,8 +714,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       }
     };
     const equipment = h('div');
-    let links = null, gone = false;
-    import('./connect.js').then((m) => { if (gone) return; links = m.connectSection(equipment, { path, project: () => project, reload, addNode, removeNode, lost: () => linkLost }); }).catch((e) => gone || toast(e.message, 'bad'));
+    waysIn.connectSection?.(equipment, { path, project: () => project, reload, addNode, removeNode, lost: () => linkLost });
     body.append(
       equipment,
       h('div.split.mt',
@@ -674,22 +724,22 @@ export function projectView(main, id, firstTab, known, saved = null) {
             ? 'The hub is running the simulation models defined for each channel, so the twin and dashboard behave like the real system before you build it. Commands act on the simulation.'
             : 'The dashboard shows what your equipment reports, and commands are queued for them. Simulation is off.'),
           h('p.hint.mt', 'The two never mix: while simulating, readings from equipment are ignored and no commands are sent to hardware.')),
-        h('section.card', h('span.eyebrow', 'How controllers connect'), h('h2', { style: { margin: '6px 0 10px' } }, 'Outbound only, signed both ways'),
+        h('section.card', h('span.eyebrow', 'How controllers connect'), h('h2', { style: { margin: '6px 0 10px' } }, 'They call the hub, and every message is signed'),
           h('ul.muted', { style: { margin: 0, 'padding-left': '18px' } },
             h('li', 'Your controller calls the hub over HTTPS every few seconds. Nothing listens on the network your equipment uses, so there are no ports to open.'),
-            h('li', 'Every request is signed with the node key (HMAC-SHA256) with a timestamp and nonce, so it cannot be forged or replayed.'),
+            h('li', 'Every request is signed with the key of the controller (HMAC-SHA256) with a timestamp and nonce, so it cannot be forged or replayed.'),
             h('li', 'Commands ride back in the signed reply, are limited to each channel’s range, and expire after 30 seconds if not delivered.'),
             h('li', h('span', 'Reference client: '), h('code', 'hardware/eg_node.py'), h('span', ' (Python standard library only). Protocol: '), h('code', 'hardware/README.md'), '.')))),
       h('section.card.mt',
-        h('div.row.between', h('div', h('span.eyebrow', 'Controllers'), h('h2', { style: { 'margin-top': '6px' } }, 'Boards and programs with a key of their own')), h('button.btn', { type: 'button', on: { click: addNode } }, icon('plus', 16), 'Add controller')),
+        h('div.row.between', h('div', h('span.eyebrow', 'Controllers'), h('h2', { style: { 'margin-top': '6px' } }, 'In this project')), h('button.btn', { type: 'button', on: { click: addNode } }, icon('plus', 16), 'Add controller')),
         project.nodeList.length
           ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th', h('span.sr-only', 'Actions')))),
             h('tbody', project.nodeList.map((n) => h('tr', h('td', n.name, h('div.small.faint.mono', n.id)),
               h('td', linkLost ? h('span.chip.warn', h('span.dot'), 'Not known') : n.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), 'Offline'), refusedLimits(n)),
               h('td', ago(n.lastSeen)), h('td.small', n.channels.length ? n.channels.join(', ') : '–'),
               h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => removeNode(n) } }, icon('trash', 14), 'Remove')))))))
-          : h('p.muted.mt', 'None yet. ', project.sim ? 'Add one when your controller is ready; until then the project runs in simulation.' : 'Without one, no output of this project can be switched. To try the project without a controller, choose Simulation above.')));
-    return { onDesign: drawTab, onNodes: drawTab, onLink: drawTab, destroy() { gone = true; links?.destroy(); } };
+          : h('p.muted.mt', 'No controller yet. ', project.sim ? 'Add one when your controller is ready; until then the project runs in simulation.' : 'Without one, no output of this project can be switched. To try the project without a controller, choose Simulation above.')));
+    return { onDesign: drawTab, onNodes: drawTab, onLink: drawTab };
   }
 
   /* ================= AI ================= */
@@ -698,6 +748,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const prompt = `Use Enriched Gravity. Open my project "${project.name}" (id ${project.id}), read the design guide and my brief, then ask me your questions before you design anything.`;
     const importBox = h('textarea.input.mono', { rows: 10, spellcheck: 'false', placeholder: '{ "channels": [...], "scene": {...}, "guide": {...} }' });
     const importErr = h('p.error', { role: 'alert' });
+    const importDone = h('div.notice.ok.mt.hidden', { role: 'status' }, icon('check'), h('div', h('b', 'The design is in place. '), 'See it on the ', h('a.in-text', { href: `#/p/${id}/dashboard` }, 'Dashboard'), ' or the ', h('a.in-text', { href: `#/p/${id}/twin` }, 'Twin'), '.'));
+    /** "channels[0].kind: is required" in words. */
+    const designError = (text) => text.replace(/^(channels|objects|scene\.objects|links|scene\.links|steps|guide\.steps)\[(\d+)\](?:\.(\S+))?: /, (_, list, n, what) => `In ${{ channels: 'channel', objects: 'part', links: 'link', steps: 'step' }[list.split('.').at(-1)]} number ${Number(n) + 1}${what ? `, “${what}”` : ''}: `);
     const exportJson = () => JSON.stringify({ channels: project.channelDefs, scene: project.scene, guide: project.guide }, null, 2);
     body.append(h('div.split',
       h('section.card', h('div.row.between.wrap', h('div', h('span.eyebrow', 'Brief'), h('h2', { style: { 'margin-top': '6px' } }, 'What your AI reads first')),
@@ -715,14 +768,15 @@ export function projectView(main, id, firstTab, known, saved = null) {
           h('p.hint.mt', 'A connected AI can only send validated design data (shapes, channels, steps). It cannot run code here, and it cannot control hardware unless you allow that in Settings.')),
         h('section.card', h('span.eyebrow', 'Without a connection'), h('h2', { style: { margin: '6px 0 10px' } }, 'Import or export a design'),
           h('p.muted', 'Paste JSON that an AI wrote in a normal chat. It passes the same checks as a connected AI before anything changes.'),
-          h('div.mt', importBox), importErr,
+          h('div.mt', importBox), importErr, importDone,
           h('div.row.wrap', h('button.btn.primary', { type: 'button', on: { click: busy(async () => {
             importErr.textContent = '';
+            importDone.classList.add('hidden');
             let data;
             try {
               data = JSON.parse(importBox.value);
             } catch {
-              importErr.textContent = 'That is not valid JSON.';
+              importErr.textContent = importBox.value.trim() ? 'This is not complete JSON, so nothing was changed. Copy the whole block, from the first { to the last }.' : 'Paste a design first.';
               return;
             }
             try {
@@ -730,8 +784,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
               importBox.value = '';
               toast(`Updated: ${r.updated.join(', ')}`, 'ok');
               r.warnings.forEach((w) => toast(w, 'bad'));
+              importDone.classList.remove('hidden');
             } catch (e) {
-              importErr.textContent = e.message;
+              importErr.textContent = `Nothing was changed. ${designError(e.message)}`;
             }
           }) } }, 'Validate and apply'),
           h('button.btn', { type: 'button', on: { click: () => copyText(exportJson(), 'Design JSON copied') } }, icon('copy', 15), 'Copy current design'))))));
@@ -773,7 +828,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       }
     }, 'Allow AI control');
     const remove = async () => {
-      if (!(await confirmDialog(`Delete "${project.name}"?`, 'This removes the project, its history and its node keys. It cannot be undone.', 'Delete project'))) return;
+      if (!(await confirmDialog(`Delete "${project.name}"?`, 'This removes the project, its history and the keys of its controllers. It cannot be undone.', 'Delete project'))) return;
       try {
         await api.del(`/api/projects/${id}`);
         window.dispatchEvent(new Event('eg:projects-changed'));
@@ -782,18 +837,16 @@ export function projectView(main, id, firstTab, known, saved = null) {
         if (e.code !== 'cancelled') toast(e.message, 'bad');
       }
     };
-    const looks = h('div.mt'); // the same card as on the app's own Settings page
-    import('./settings.js').then((m) => looks.append(m.appearanceCard()), () => {});
     const card = (title, ...kids) => h('section.card.mt', h('h2', { style: { 'margin-bottom': '14px' } }, title), ...kids);
     body.append(
       h('section.card', h('h2', { style: { 'margin-bottom': '14px' } }, 'Project'), h('div.col.gap-lg', field('Name', name), field('Description', desc))),
-      looks,
       card('Site and system', forms.site), card('Hardware and budget', forms.hardware), card('Twin and dashboard', forms.twin), card('Principles', forms.principles),
       h('div.row.mt', h('button.btn.primary', { type: 'button', on: { click: busy(save) } }, 'Save settings')),
+      h('p.small.muted.mt', 'Colors and the menu are the same for every project: ', h('a.in-text', { href: '#/settings' }, 'Settings of the app'), '.'),
       h('section.card.mt-lg', h('div.row.between.top', h('div.grow', h('h2', 'Let AI agents send commands'),
         h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Off by default. When on, a connection that also holds the “control” permission can set this project’s actuators within their limits. Every command is recorded in the audit log. Turning this on asks for your authenticator code.'),
         h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Turning it off only stops new commands from agents. What is already running keeps running: switch it off yourself', hasOutputs(project) ? ', or press “Emergency stop” at the top of this page' : '', '.', isMachine(project) ? ' This app cannot stop the machine: use the red button on it.' : '')), aiSwitch)),
-      h('section.card.mt', { style: { 'border-color': 'rgba(255,107,107,0.3)' } }, h('div.row.between.wrap', h('div', h('h2', 'Delete project'), h('p.muted', { style: { 'margin-top': '6px' } }, 'Removes the twin, history and node keys from this hub.')),
+      h('section.card.mt', { style: { 'border-color': 'rgba(255,107,107,0.3)' } }, h('div.row.between.wrap', h('div', h('h2', 'Delete project'), h('p.muted', { style: { 'margin-top': '6px' } }, 'Removes the twin, history and controller keys from this hub.')),
         h('button.btn.danger', { type: 'button', on: { click: remove } }, icon('trash', 15), 'Delete'))));
     const form = keepForm(() => [project.name, project.description, project.settings]);
     return { onDesign() { aiSwitch.setAttribute('aria-checked', String(!!project.aiControl)); form.check(); } };

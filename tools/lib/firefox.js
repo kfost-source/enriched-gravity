@@ -42,10 +42,16 @@ export const lastUsed = new AsyncLocalStorage();
  *  because a hub does not count them. */
 export const asked = [];
 
+/** What Firefox says about a file that a page was still loading through the service worker when it was left. */
+const CUT_OFF = /^Failed to load \S(http\S+)\S\. A ServiceWorker intercepted the request and encountered an unexpected error/;
+/** Does the hub have this file? One that is stopped cannot say, so then the app's own folder counts. */
+const isThere = (url) => fetch(url, { signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => fs.existsSync(new URL(`../../public${new URL(url).pathname}`, import.meta.url)));
+
 export class Firefox {
   #id = 0;
   #waiting = new Map();
   #asking = {};
+  #looked = [];
   events = [];
 
   /** `watch` writes requests to a hub down in `asked`. It costs time, so nothing that measures should use it. */
@@ -79,7 +85,7 @@ export class Firefox {
     await new Promise((resolve, reject) => { f.ws.onopen = resolve; f.ws.onerror = () => reject(new Error('Could not connect to Firefox.')); });
     f.ws.onmessage = ({ data }) => {
       const m = JSON.parse(data);
-      if (m.type === 'event') return m.method.startsWith('network.') ? f.#ask(m) : f.events.push(m);
+      if (m.type === 'event') return m.method.startsWith('network.') ? f.#ask(m) : f.#note(m);
       const w = f.#waiting.get(m.id);
       f.#waiting.delete(m.id);
       if (m.type === 'error') w?.reject(new Error(`${w.method}: ${m.error}: ${m.message}`));
@@ -113,6 +119,19 @@ export class Firefox {
         /* the tab is gone already, or the browser has ended */
       }
     }
+  }
+
+  /** Keeps what the browser console says. */
+  #note(m) {
+    this.events.push(m);
+    const url = CUT_OFF.exec(m.params.text)?.[1];
+    // The same words stand for a file that is missing. So it is no error only if the hub gives that file out.
+    if (url) this.#looked.push(isThere(url).then((there) => { m.cutOff = there; }));
+  }
+  /** The errors in the browser console, without files that were only cut off because their page was left. */
+  async errors(events = this.events) {
+    await Promise.all(this.#looked);
+    return events.filter((e) => e.params.level === 'error' && !e.cutOff).map((e) => e.params.text);
   }
 
   #ask({ method, params: { request, response } }) {

@@ -5,6 +5,19 @@ import { api } from '../api.js';
 import { keeping, setKeeping } from '../offline.js';
 import { backupSection } from './backup.js';
 
+/** What the log calls an event, in words. The log itself keeps its own names. */
+const EVENTS = {
+  automation_changed: 'Automation changed', automation_off: 'Automation switched off', automation_on: 'Automation switched on', automation_reset: 'Automation started over',
+  backup_created: 'Backup made', backup_deleted: 'Backup deleted', backup_downloaded: 'Backup downloaded', backup_restored: 'Backup restored', restore_prepared: 'Restore prepared', restore_cancelled: 'Restore cancelled', restore_undone: 'Restore undone',
+  batch_created: 'Batch started', batch_deleted: 'Batch deleted', command: 'Output set', data_exported: 'Data downloaded', date_confirmed: 'Date confirmed', design_updated: 'Design changed', data_source: 'Simulation or live hardware chosen',
+  device_pending: 'New device asked to sign in', device_revoked: 'Device revoked', device_trusted: 'Device approved', emergency_stop: 'Emergency stop pressed', emergency_stop_released: 'Emergency stop released',
+  login: 'Signed in', login_failed: 'Sign-in failed', login_throttled: 'Sign-in slowed down after too many tries', logout: 'Signed out', session_ended: 'Sign-in ended', machine_request: 'Request to the machine', node_created: 'Controller added', node_removed: 'Controller removed',
+  oauth_approved: 'AI connection approved', oauth_connected: 'AI connected', oauth_denied: 'AI connection refused', output_limits_refused: 'A controller refused the limits', pairing_window: 'Pairing window',
+  password_changed: 'Password changed', password_check_failed: 'Wrong password entered', photo_deleted: 'Photo deleted', project_created: 'Project created', project_deleted: 'Project deleted', recovery_codes_regenerated: 'New recovery codes made',
+  setup_complete: 'Owner account created', stepup_failed: 'Wrong authenticator code entered', token_created: 'Access token created', token_revoked: 'AI connection removed',
+};
+const eventName = (name) => EVENTS[name] ?? (name.startsWith('mcp:') ? `AI used ${name.slice(4).replaceAll('_', ' ')}` : null) ?? (name[0].toUpperCase() + name.slice(1)).replaceAll('_', ' ');
+
 export async function securityView(main) {
   const wrap = h('div', h('div.col.gap-lg', skeletonCards(3)));
   main.append(
@@ -40,15 +53,15 @@ export async function securityView(main) {
     /* ----- posture ----- */
     const p = d.posture;
     const check = (ok, title, text) => h('div.row.top', h('span.chip', { class: ok ? 'ok' : 'warn' }, icon(ok ? 'check' : 'alert', 13), ok ? 'OK' : 'Check'), h('div', h('b', title), h('div.small.muted', text)));
-    const posture = h('section.card', h('span.eyebrow', 'Posture'), h('h2', { style: { margin: '6px 0 14px' } }, 'How this instance is protected'),
+    const posture = h('section.card', h('span.eyebrow', 'Protection'), h('h2', { style: { margin: '6px 0 14px' } }, 'How this hub is protected'),
       h('div.col.gap-lg',
-        check(p.https, 'Encrypted transport', p.https ? `Served only over HTTPS at ${p.origin}, with HSTS.` : `Loopback development mode at ${p.origin}. The server refuses to start on a network address without HTTPS.`),
-        check(true, 'Single owner, two factors', 'One account; password (scrypt) plus an authenticator code on every sign-in. Setup is closed.'),
-        check(true, 'Trusted devices only', 'A correct password and code are not enough on a new device: it must be approved from one you already trust.'),
-        check(true, 'Locked-down browser surface', 'Strict Content-Security-Policy (no inline or third-party scripts), no framing, same-origin API with CSRF tokens, HttpOnly SameSite=Strict cookies.'),
-        check(true, 'AI and hardware are least-privilege', 'Agents send validated data, never code. Nodes sign every request. Commands are range-checked and expire.'),
+        check(true, 'Connection', p.https ? `Always encrypted (HTTPS), at ${p.origin}.` : `Only this computer can reach the hub, at ${p.origin}, so nothing travels over a network. From other devices it can only be reached over an encrypted address (HTTPS).`),
+        check(true, 'One owner, two locks', 'There is one account, and every sign-in needs the password and a code from the authenticator app. No other account can be made.'),
+        check(true, 'Trusted devices only', 'A correct password and code are not enough on a new device: you approve it from one you already trust.'),
+        check(true, 'Protected in the browser', 'The browser runs only the hub’s own program files. Other websites cannot show this app inside theirs or act in your name.'),
+        check(true, 'AI and controllers may do only what they need', 'AI agents send checked data, never program code. Controllers sign every message. A command has to be within its range, and it expires.'),
         check(d.recoveryLeft >= 3, 'Recovery codes', `${d.recoveryLeft} unused code${d.recoveryLeft === 1 ? '' : 's'} left.`)),
-      h('p.hint.mt', `Sessions end after ${p.idleMinutes} minutes idle or ${p.maxDays} days. Sensitive actions ask for a fresh authenticator code.`));
+      h('p.hint.mt', `You are signed out after ${p.idleMinutes % 60 ? `${p.idleMinutes} minutes` : p.idleMinutes === 60 ? 'an hour' : `${p.idleMinutes / 60} hours`} without use, and after ${p.maxDays} days in any case. Important changes ask for a new code from the authenticator app.`));
 
     /* ----- devices ----- */
     const pending = d.devices.filter((x) => x.status === 'pending');
@@ -98,9 +111,13 @@ export async function securityView(main) {
     const changePassword = () => {
       const cur = h('input.input', { type: 'password', autocomplete: 'current-password' });
       const next = h('input.input', { type: 'password', autocomplete: 'new-password', minlength: 12 });
-      const err = h('p.error');
-      modal({ title: 'Change password', body: h('div.col.gap-lg', field('Current password', cur), field('New password', next, 'At least 12 characters. All other sessions are signed out.'), err),
+      const again = h('input.input', { type: 'password', autocomplete: 'new-password' });
+      const err = h('p.error', { role: 'alert' });
+      modal({ title: 'Change password', body: h('div.col.gap-lg', field('Current password', cur), field('New password', next, 'At least 12 characters. Everywhere else you are signed out.'), field('New password again', again), err),
         actions: [{ label: 'Cancel' }, { label: 'Change password', kind: 'primary', run: async (close) => {
+          err.textContent = '';
+          if (next.value.length < 12) return (err.textContent = 'Use at least 12 characters for the new password.');
+          if (next.value !== again.value) return (err.textContent = 'The two new passwords are not the same.');
           try {
             await api.post('/api/auth/password', { current: cur.value, next: next.value });
             close();
@@ -126,9 +143,9 @@ export async function securityView(main) {
       h('div.row.wrap', h('button.btn', { type: 'button', on: { click: changePassword } }, icon('key', 15), 'Change password'), h('button.btn', { type: 'button', on: { click: newCodes } }, icon('refresh', 15), 'New recovery codes')));
 
     /* ----- audit ----- */
-    const audit = h('section.card.mt', h('span.eyebrow', 'Audit trail'), h('h2', { style: { margin: '6px 0 14px' } }, 'Recent security events'),
+    const audit = h('section.card.mt', h('span.eyebrow', 'Log'), h('h2', { style: { margin: '6px 0 14px' } }, 'What happened recently'),
       h('div.table-wrap', { tabindex: 0, role: 'region', 'aria-label': 'Recent security events' }, h('table.table', h('thead', h('tr', h('th', 'When'), h('th', 'Who'), h('th', 'Event'), h('th', 'Detail'), h('th', 'Address'))),
-        h('tbody', d.audit.map((a) => h('tr', h('td.small', { title: dateTime(a.ts) }, ago(a.ts)), h('td', a.actor), h('td.mono.small', a.action), h('td.small.muted', a.detail), h('td.mono.small.faint', a.ip)))))));
+        h('tbody', d.audit.map((a) => h('tr', h('td.small', { title: dateTime(a.ts) }, ago(a.ts)), h('td', a.actor), h('td.small', { title: a.action }, eventName(a.action)), h('td.small.muted', a.detail), h('td.mono.small.faint', a.ip)))))));
 
     // Keep the keyboard where it was, if the same button is still in the same place.
     const all = () => [...wrap.querySelectorAll('button')], was = all(), at = was.indexOf(document.activeElement);

@@ -13,6 +13,7 @@ import * as dosing from './dosing-hub.js';
 import { EMPTY, Refused, channelPrint, checkSaved, designConflict, loosened, otherSafe, validateAutomation } from './automation-format.js';
 
 const now = S.now;
+const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const MANUAL_MS = 30 * 60_000;
 const RESEND_MS = 10_000;
 const LOG_ROWS = 500;
@@ -423,6 +424,12 @@ const dirty = (a) => (a.savedAt = -Infinity); // save at the next look, not some
 function realOf(a, key) {
   for (const [name, x] of Object.entries(a.state.real)) if (!col.nodes.get(x.node)) stopped(a, name); // its controller was deleted
   return Object.values(a.state.real).filter((x) => key === undefined || x.key === key);
+}
+/** Whether anything is still kept about a sensor or output with this key, which is not in the design now. Also what waits for the other data source. */
+export function remembersOutput(project, key) {
+  const a = of(project), { outs, parked, real, held } = a.state;
+  if (a.doc.programs.some((p) => p.output === key || p.sensor === key) || dosing.remembers(project, key)) return true;
+  return Object.hasOwn(outs, key) || Object.hasOwn(parked, key) || Object.values(real).some((x) => x.key === key) || !!held.live?.channels?.[key] || Object.hasOwn(a.doc.limits, key) || Object.hasOwn(a.doc.sensors, key);
 }
 function runs(a, key, node, unsure = false) {
   const x = a.state.real[nameOf(key, node)];
@@ -917,13 +924,14 @@ export function registerAutomation(route) {
     const same_ = docPrint(doc) === docPrint(a.doc);
     if (same_) return view(project);
     const newSafe = otherSafe(a.doc, doc, project.channels).length > 0;
-    // What the owner sets here is the owner's, also if the hub wrote the same value down once.
-    const kept = Object.fromEntries(Object.entries(a.state.kept).filter(([k]) => !doc.limits[k] || JSON.stringify(doc.limits[k]) === JSON.stringify(a.doc.limits[k])));
+    // What the owner sets here is the owner's, also if the hub wrote the same value down once. That hardware can know the output stays true.
+    const setHere = (k) => doc.limits[k] && JSON.stringify(doc.limits[k]) !== JSON.stringify(a.doc.limits[k]);
+    const kept = Object.fromEntries(Object.entries(a.state.kept).filter(([k, x]) => !setHere(k) || x.known).map(([k, x]) => [k, setHere(k) ? { ...x, safe: null } : x]));
     const next = { doc, clock: wallClock(doc.timeZone), state: { ...a.state, kept } };
     if (a.enabled && !whyNot(project, a) && onlyLess(a.doc, doc)) next.enabled = next.previewed = print(project, doc);
     else if (a.enabled) Object.assign(next, { enabled: null, offReason: 'It was changed. Preview it again, then switch it on.' });
     change(a, next, () => {
-      audit('owner', 'automation_changed', `${project.name}: ${doc.programs.length} schedules and rules, limits for ${Object.keys(doc.limits).length} outputs${weaker.length ? `, weaker limits for ${weaker.join(', ')}` : ''}`, ctx.ip);
+      audit('owner', 'automation_changed', `${project.name}: ${counted(doc.programs.length, 'schedule or rule', 'schedules and rules')}, limits for ${counted(Object.keys(doc.limits).length, 'output', 'outputs')}${weaker.length ? `, weaker limits for ${weaker.join(', ')}` : ''}`, ctx.ip);
       if (a.enabled === null && next.offReason) audit('owner', 'automation_off', `${project.name}: ${next.offReason}`, ctx.ip);
     });
     a.state.locks = {}; // numbered by place in the list, so they start over

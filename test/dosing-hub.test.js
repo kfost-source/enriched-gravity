@@ -589,6 +589,24 @@ test('a damaged plan stops only dosing: limits, commands and the emergency stop 
   assert.equal((await command('light', 1)).data.error, 'output_blocked');
 });
 
+test('nothing new takes a name that a dosing plan uses, or used last', async (t) => {
+  const { hub, owner, P, ok, get, put, post } = await setUp(t);
+  const add = async (key) => {
+    const { revision } = ok(await owner.call('GET', P)).project;
+    return owner.call('POST', `${P}/channels`, { revision, channel: { key, label: 'New', kind: 'sensor', type: 'number', unit: '', min: 0, max: 14 } });
+  };
+  ok(await owner.call('PUT', `${P}/design`, { channels: CHANNELS.filter((c) => c.key !== 'ph') }));
+  // Without a single reading of the old sensor, only the plan still knows its name.
+  await hub.restart(() => inDatabase(hub, (db) => { for (const [table, column] of [['samples', 'channel'], ['hourly', 'channel'], ['alerts', 'subject'], ['automation_log', 'output']]) db.prepare(`DELETE FROM ${table} WHERE ${column} = 'ph'`).run(); }));
+  assert.equal((await add('ph')).data.error, 'key_used');
+  ok(await post('off'));
+  await owner.stepUp();
+  ok(await put(null));
+  assert.equal((await get()).plan, null);
+  assert.equal((await add('ph')).data.error, 'key_used', 'its amounts still count');
+  ok(await add('ph_new'));
+});
+
 test('after a restore, the amounts are those of today, or count as used up', async (t) => {
   const { hub, owner, id, P, get, ok, phase } = await setUp(t);
   const file = path.join(hub.dataDir, 'backups', 'test.egbackup'), passphrase = 'purple tractor seventeen lamps';

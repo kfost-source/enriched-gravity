@@ -5,7 +5,8 @@ import { h, clear, icon, ago, busy, confirmDialog, copyText, field, modal, selec
 import { api, session } from '../api.js';
 import { RECIPES, usualRange } from '../connect-recipes.js';
 
-const styled = new Promise((done) => {
+// Whoever imports this gets it once it can be drawn as it stays, because a page that moves makes a press land on something else.
+await new Promise((done) => {
   document.head.append(h('link', { rel: 'stylesheet', href: '/css/connect.css', on: { load: done, error: done } }));
 });
 const LOOK_MS = 2000; // how often an open dialog asks whether something has arrived
@@ -45,7 +46,6 @@ function reachNote(local = '') {
  * @param app { path, project(), reload(), addNode(), removeNode(node), lost() }: the open project, and what the page can do with it
  */
 export function connectSection(host, app) {
-  let alive = true;
   const { path } = app;
   const linkOf = async (id) => (await api.get(`${path}/links`, { background: true })).links.find((l) => l.id === id);
   const changed = async () => {
@@ -344,15 +344,11 @@ export function connectSection(host, app) {
         l.node ? null : h('button.btn.sm', { type: 'button', on: { click: () => renew(l) } }, icon('key', 14), 'New address'),
         h('button.btn.sm.danger', { type: 'button', on: { click: () => (l.node ? app.removeNode(app.project().nodeList.find((n) => n.id === l.node)) : remove(l)) } }, icon('trash', 14), 'Remove'))))));
   }
-  styled.then(() => {
-    if (!alive) return;
-    const more = !!app.project().linkList?.length;
-    host.append(h('section.card.connect', h('span.eyebrow', 'Connect equipment'), h('h2', more ? 'Your equipment' : 'How do the readings get here?'), list, more ? h('h3', 'Connect more') : null,
-      h('div.choices',
-        way('wave', 'It sends them itself', 'Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, a script, or any service with webhooks.', 'You get a secret address for it', newAddress),
-        way('device', 'A program fetches them', 'For Zigbee2MQTT, ESPHome, Tasmota and others that use MQTT. It runs on a computer near them and finds them. No ports to open.', 'You get a one-time code', pairDialog),
-        way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The only way to switch outputs.', 'You get a key for it', app.addNode))));
-    draw();
-  });
-  return { destroy() { alive = false; } };
+  const more = !!app.project().linkList?.length;
+  host.append(h('section.card.connect', h('span.eyebrow', 'Connect equipment'), h('h2', more ? 'Your equipment' : 'How do the readings get here?'), list, more ? h('h3', 'Connect more') : null,
+    h('div.choices',
+      way('wave', 'It sends them itself', 'Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, a script, or any service with webhooks.', 'You get a secret address for it', newAddress),
+      way('device', 'A program fetches them', 'For Zigbee2MQTT, ESPHome, Tasmota and others that use MQTT. It runs on a computer near them and finds them. No ports to open.', 'You get a one-time code', pairDialog),
+      way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The only way to switch outputs.', 'You get a key for it', app.addNode))));
+  draw();
 }
