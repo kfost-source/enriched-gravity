@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { keepStops } from '../server/automation-restore.js';
 import { newState, step } from '../server/limits.js';
 import { migrate } from '../server/migrations.js';
-import { Hub, dayZone, removeDir, tempDir } from './support/hub.js';
+import { Hub, removeDir, tempDir } from './support/hub.js';
 
 test('the running time of a trial still counts when the update is undone', async (t) => {
   for (const clean of [false, true]) {
@@ -18,7 +18,7 @@ test('the running time of a trial still counts when the update is undone', async
     const today = async () => (await owner.call('GET', url)).data.outputs.refill.todayMs / 1000;
     await owner.stepUp();
     const { doc, base } = (await owner.call('GET', url)).data;
-    assert.equal((await owner.call('PUT', url, { base, doc: { ...doc, timeZone: dayZone(hub), limits: { refill: { maxDailySec: 120 } } } })).status, 200);
+    assert.equal((await owner.call('PUT', url, { base, doc: { ...doc, timeZone: hub.noonZone(), limits: { refill: { maxDailySec: 120 } } } })).status, 200);
     await command();
     await hub.live(5);
     assert.equal(await hub.stopCleanly(), 0);
