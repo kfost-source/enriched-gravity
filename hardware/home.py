@@ -39,6 +39,7 @@ FOUND_BYTES = 20 * 1024    # a whole message may have 32 KiB
 AGAIN_SECONDS = 10         # before an unanswered list is sent again
 EMPTY_SECONDS = 30         # after the start, before an empty list means that there is nothing
 LOOK_SECONDS = 5           # between looks at what devices say about themselves
+MQTT_MORE = "You can use them through devices.json: see DEVICES.md"
 FRESH_SECONDS = 2          # a reading older than this goes out with its age
 
 
@@ -104,7 +105,7 @@ class Home:
         self.finder, self.mqtt, self.lock = Finder(), None, threading.Lock()
         self.offered, self.confirmed, self.sent_at, self.turn = {}, None, None, True
         self.found, self.told, self.started = [], False, time.monotonic()
-        self.looked, self.picked, self.readings, self.left_out = 0, [], {}, 0
+        self.looked, self.picked, self.readings, self.left_out = 0, [], {}, {}
         self.sources, self.lists = {}, {"": []}  # of the modules in eg_sources.py, by their KEY; "" is MQTT
 
     def feed(self, topic, payload):
@@ -140,21 +141,37 @@ class Home:
             return False
 
     def offer(self, found):
-        """Make the list for the hub. Picked ones go first, so that none of them is cut off."""
+        """Make the list for the hub. Picked ones go first, so that none of them is cut off. Then the sources take turns, so that
+        a large one leaves room for the others, and what one doesn't need goes to them."""
         self.found, picked = found, set(self.picked)
-        good = [f for f in sorted(found, key=lambda f: f.get("name") not in picked) if "problem" not in f and not f["output"] and len(f["name"]) <= 120]
+        good, count = [], {}
+        for f in found:
+            if "problem" not in f and not f["output"] and len(f["name"]) <= 120:
+                source, turn = f.get("source", ""), 0
+                if f["name"] not in picked:
+                    turn = count[source] = count.get(source, 0) + 1
+                good.append((turn, f))
+        good = [f for _, f in sorted(good, key=lambda pair: pair[0])]
         offered, size = {}, 0
         for f in good:
             size += len(json.dumps(self.public(f))) + 2
             if len(offered) == MOST_FOUND or size > FOUND_BYTES:
                 break
             offered[f["name"]] = f
-        if len(good) - len(offered) > self.left_out:
-            self.left_out = len(good) - len(offered)
-            self.log("[home] %d more sensors were found than fit in the list for the hub. The others can be used through devices.json" % self.left_out)
+        self.tell_left_out([f for f in good if f["name"] not in offered])
         # A reading is made anew if the device now describes it in another way.
         self.readings = {name: r for name, r in self.readings.items() if offered.get(name) == self.offered.get(name) and name in offered}
         self.offered = offered
+
+    def tell_left_out(self, rest):
+        """Say what didn't fit and how to get it, for each source, and again only if it became more."""
+        more = dict({source.KEY: source.MORE for source in SOURCES}, **{"": MQTT_MORE})
+        for key in sorted({f.get("source", "") for f in rest}):
+            labels = [clean(f["label"]) for f in rest if f.get("source", "") == key]
+            if len(labels) > self.left_out.get(key, 0):
+                self.left_out[key] = len(labels)
+                self.log("[home] the list for the hub is full. Left out from %s: %s%s. %s" % (
+                    key or "MQTT", ", ".join(labels[:3]), " and %d more" % (len(labels) - 3) if len(labels) > 3 else "", more.get(key, "")))
 
     @staticmethod
     def public(f):

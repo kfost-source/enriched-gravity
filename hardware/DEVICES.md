@@ -92,6 +92,9 @@ The hub shows the first line with its own address and a one-time code. The progr
 It only connects outward, so your router needs no open port. To answer the questions again, delete `home.json` in that folder.
 To add or remove devices with Modbus only, start it once with `--add modbus`.
 
+The list for the hub has room for 200 sensors. Those you added always stay in it, and the kinds of devices share the rest. If something didn't fit, the
+program says what, and how to get it.
+
 **Switches** need your approval on this computer. The hub can't add one. Write `devices.json` into the same folder, approve it, and start
 the program again:
 

@@ -3,6 +3,8 @@
 
 KEY                          its key in home.json. The names of its sensors begin with KEY and a colon.
 TITLE                        what it connects, for the owner.
+MORE                         one or two sentences for the owner: how to get sensors that did not fit in the list for the hub.
+                             It has room for 200, and the sources take turns to fill it.
 check_settings(settings)     raises ValueError if they are not in order.
 set_up(folder, ask, old)     asks its questions, prints what it found, and returns its settings, or None if it is not
                              wanted. `old` is what it returned before, or None. ask(question, check) is home.ask.

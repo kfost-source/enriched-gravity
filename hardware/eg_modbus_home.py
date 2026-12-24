@@ -20,6 +20,7 @@ from eg_modbus_types import TYPES
 from eg_mqtt import at_home
 
 KEY, TITLE = "modbus", "solar inverters, batteries, power meters and controllers with Modbus"
+MORE = "To make room, start this program once with --add modbus and forget devices that you don't need. Or read some of them with a second program: it needs a new code from the Hardware tab and a --folder of its own"
 PORTS = (502, 1502)                        # where devices listen
 UNITS = (1, 126, 200, 201, 2, 3, 71, 240, 255)  # usual device numbers: 126 is SMA's, 71 Kostal's, 200 the first of Fronius' meters, 255 KEBA's
 EVERY = 5            # seconds between two readings
