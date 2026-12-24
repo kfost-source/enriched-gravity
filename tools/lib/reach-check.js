@@ -40,6 +40,8 @@ export async function reachChecks(fx, check, shots, axe) {
     // Every kind of dialog in a project: where it is, and what to press until it is open.
     const DIALOGS = [
       ['chart', 'dashboard', [['.widget .spark-btn', '']]],
+      ['sensor', 'dashboard', [['main button', 'Add sensor']]],
+      ['output', 'dashboard', [['main button', 'Add output']]],
       ['address', 'hardware', [['.connect .choice', 'It can use the internet']]],
       ['pairing', 'hardware', [['.connect .choice:nth-child(2)', '']]],
       ['controller', 'hardware', [['main button', 'Add ']]],
