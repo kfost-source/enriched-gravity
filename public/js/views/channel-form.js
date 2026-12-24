@@ -2,7 +2,7 @@
 // Add, change or remove a sensor or an output by hand. Loaded when first used.
 import { h, field, icon, modal, segmented, select, toast } from '../dom.js';
 import { api } from '../api.js';
-import { safeValue } from '../widgets.js';
+import { safeValue, span, stateName } from '../widgets.js';
 
 const UNITS = ['%', '°C', '°F', 'W', 'V', 'A', 'L', 'L/min', 'bar', 'kPa', 'Pa', 'rpm', 'm/s', 'mm', 'cm', 'g', 'kg', 'ppm', 'pH', 'mS/cm', 'lx', 'dB'];
 let lists = 0;
@@ -68,9 +68,21 @@ export function channelForm(kind, { project, reload, done, old, off }) {
   const range = h('div.col.gap-lg', row(field('Unit', unit), field('Lowest', min), field('Highest', max), sensor ? null : field('Step', step)),
     sensor ? row(field('Warn below (optional)', warnLow), field('Warn above (optional)', warnHigh)) : null);
   const usualField = h('div'), usualHint = 'Shown in Simulation, a little up and down, until a controller sends real readings.';
-  const onOff = h('p.small.muted', 'An on/off sensor that you add yourself cannot warn about its state yet, for example that a leak was found. The dashboard and the history show it.');
+  // On or off: a limit of one half warns in one of the two states.
+  const both = old?.warnLow !== undefined && old?.warnHigh !== undefined, name01 = [0, 1].map((v) => (old?.labels ? stateName(old, v) : v ? 'On' : 'Off'));
+  const warnWhen = select([['', 'No warning'], ['1', name01[1]], ['0', name01[0]], ...(both ? [['01', 'Either']] : [])], '');
+  const waits = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 28800, 43200, 86400];
+  if (old?.warnAfterSec && !waits.includes(old.warnAfterSec)) waits.push(old.warnAfterSec);
+  const warnAfter = select(waits.sort((a, b) => a - b).map((s) => [String(s), span(s)]), '10');
+  const afterField = field('For at least', warnAfter, 'Without a break. A door may stand open for a moment.');
+  const onOff = row(field('Warn when it is', warnWhen), afterField);
+  const drawAfter = () => afterField.classList.toggle('hidden', !warnWhen.value);
+  let ownUsual = !!old;
+  usualOn.addEventListener('change', () => { ownUsual = true; });
+  warnWhen.addEventListener('change', () => { drawAfter(); if (!ownUsual) usualOn.value = warnWhen.value === '0' ? '1' : '0'; });
+  const warnings = () => (type === 'number' ? { warnLow: warnLow.value, warnHigh: warnHigh.value } : { warnLow: warnWhen.value.includes('0') ? '0.5' : '', warnHigh: warnWhen.value.includes('1') ? '0.5' : '', warnAfterSec: warnWhen.value && warnAfter.value !== '10' ? warnAfter.value : '' });
   const draw = () => {
-    onOff.classList.toggle('hidden', !sensor || type !== 'boolean' || old?.warnHigh != null || old?.warnLow != null);
+    onOff.classList.toggle('hidden', !sensor || type !== 'boolean');
     range.classList.toggle('hidden', type === 'boolean');
     if (sensor) return usualField.replaceChildren(type === 'number' ? field('Usual value (optional)', usual, usualHint) : field('Usual state', usualOn, 'Shown in Simulation, until a controller sends real readings.'));
     const lo = val(min), hi = val(max), off = type === 'boolean' ? 0 : lo < hi ? safeValue({ type, min: lo, max: hi }) : null;
@@ -100,7 +112,7 @@ export function channelForm(kind, { project, reload, done, old, off }) {
         channel.step = val(step);
         if (!(channel.step > 0)) return wrong('The step has to be more than 0.', step);
       }
-    } else if (sensor && !simulated) channel.usual = Number(usualOn.value);
+    } else if (sensor) Object.assign(channel, Object.fromEntries(Object.entries(warnings()).map(([k, v]) => [k, v === '' ? null : Number(v)])), !simulated && { usual: Number(usualOn.value) });
     // Only what was changed here, so that a change made elsewhere meanwhile stays.
     const now = old && inputs();
     const news = old && Object.fromEntries(Object.keys(now).filter((k) => now[k] !== shown[k] && (k in channel || k === 'group')).map((k) => [k, channel[k] ?? null]));
@@ -125,19 +137,22 @@ export function channelForm(kind, { project, reload, done, old, off }) {
     }
   };
 
-  const inputs = () => ({ label: name.value, group: group.value, unit: unit.value, min: min.value, max: max.value, step: step.value, usual: type === 'number' ? usual.value : usualOn.value, warnLow: warnLow.value, warnHigh: warnHigh.value });
+  const inputs = () => ({ label: name.value, group: group.value, unit: unit.value, min: min.value, max: max.value, step: step.value, usual: type === 'number' ? usual.value : usualOn.value, ...warnings() });
   const fixed = !!old?.labels; // its range comes from the names of its states
   const simulated = old?.sim && !['noise', 'constant'].includes(old.sim.model); // worked out from others
   if (old) {
     const put = (el, v) => { el.value = v ?? ''; };
     for (const [el, v] of [[name, old.label], [unit, old.unit], [min, old.min], [max, old.max], [step, old.step], [group, old.group], [warnLow, old.warnLow], [warnHigh, old.warnHigh], [usual, old.sim?.base ?? old.sim?.value]]) put(el, v);
     usualOn.value = old.sim?.value ? '1' : '0';
+    if (type === 'boolean') warnWhen.value = both ? '01' : old.warnHigh !== undefined && old.warnHigh < 1 ? '1' : old.warnLow > 0 ? '0' : '';
+    warnAfter.value = String(old.warnAfterSec ?? 10);
     key.value = old.key;
     ownKey = true;
     for (const el of [unit, min, max, step]) el.disabled = fixed;
   }
   const shown = inputs();
   draw();
+  drawAfter();
   const types = segmented(sensor ? [['number', 'A number'], ['boolean', 'On or off']] : [['boolean', 'On or off'], ['number', 'A range']], type, (v) => { type = v; draw(); });
   types.setAttribute('aria-label', sensor ? 'What it measures' : 'How it is set');
   const dialog = modal({ title: old ? `Change “${old.label}”` : sensor ? 'Add a sensor' : 'Add an output', wide: true, body: h('div.col.gap-lg.mt', { on: { input: () => err.replaceChildren() } },

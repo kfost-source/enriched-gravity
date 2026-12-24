@@ -9,6 +9,10 @@ const unit = (a) => (a.unit ? ` ${a.unit}` : '');
 export function words(a, over = !!a.recovering) {
   const is = over ? 'was' : 'is';
   const worst = a.unit || a.kind === 'end' ? `Reached ${num(a.value)}${unit(a)}; the limit is ${num(a.bound)}${unit(a)}.` : `Outside its limit of ${num(a.bound)}.`;
+  if (a.detail && (a.kind === 'low' || a.kind === 'high')) {
+    const state = a.detail === 'On' ? 'on' : a.detail === 'Off' ? 'off' : `“${a.detail}”`; // an on/off sensor
+    return [`${a.label} ${is} ${state}`, 'You are warned when it is in this state.'];
+  }
   return {
     low: [`${a.label} ${is} too low`, worst],
     high: [`${a.label} ${is} too high`, worst],
@@ -102,7 +106,7 @@ export function alertsView(main, refresh) {
   }
   main.append(
     h('header.page-head', h('div', h('span.eyebrow', 'Alerts'), h('h1', { style: { 'margin-top': '6px' } }, 'What needs attention'),
-      h('p', 'Raised when a reading stays outside its limits, a sensor or controller goes quiet, a limit holds back an output, or the emergency stop is on. To set the limits of a reading, press the gear on its card on the project’s dashboard, if it has one, and fill in “Warn below” or “Warn above”. An on/off sensor that you add yourself cannot warn about its state yet. Alerts show only here, inside the app: nothing is sent to your phone or email, and an alert never switches anything off.'))),
+      h('p', 'Raised when a reading stays outside its limits, a sensor or controller goes quiet, a limit holds back an output, or the emergency stop is on. To set the limits of a reading, press the gear on its card on the project’s dashboard, if it has one, and fill in “Warn below” or “Warn above”, or choose the state of an on/off sensor that should warn you. Alerts show only here, inside the app: nothing is sent to your phone or email, and an alert never switches anything off.'))),
     lost, now, later, h('h2.mt-lg', 'History'), h('section.card.mt', past, more));
   loadPast(true);
   return { key: 'alerts', onAlerts: draw, destroy: () => (alive = false) };

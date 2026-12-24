@@ -79,6 +79,8 @@ devices, controllers and AI connections.
   now say what is going on and what to do next.
 - **Made-up values cannot be taken for real ones:** going to Simulation asks first when real equipment is connected. While its readings are ignored,
   every page of the project says so, and simulated cards look different.
+- **On/off sensors can warn:** choose in the sensor's form whether it warns when it is on or off, such as a leak or an open door, and for how long
+  it has to be so first. An AI can propose it in a design, too.
 - **Honest about what does not run yet:** schedules on live hardware say that they are not running, limits say which controller has not confirmed them,
   and a controller that refuses a command tells why. Update `eg_node.py` on your controllers for that.
 - **Settings** end with the version of the app and a link to what changed in it.

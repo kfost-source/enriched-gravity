@@ -18,7 +18,7 @@ async function everyAlert(fx, hub, project, check, source) {
   const one = { project: project.id, projectName: project.name, label: 'pH', value: 7.24, bound: 6.5, unit: 'pH', opened: at(-2), acked: null, snoozed: null, detail: null, recovering: false, simulated: false };
   const all = KINDS.flatMap((kind) => STATES.map((s) => ({ ...one, ...s, kind, value: ['silent', 'offline'].includes(kind) ? at(-3) : 7.24, detail: kind === 'limited' ? 'its longest run is over' : null, acked: at(s.acked), snoozed: at(s.snoozed) })))
     .map((a, i) => ({ id: i + 1, ...a }));
-  all.push({ ...one, id: 'date', project: null, projectName: 'Hub', kind: 'date', value: t, bound: at(-1500) });
+  all.push({ ...one, id: 'door', kind: 'high', label: 'Door', value: 1, bound: 0.5, unit: '', detail: 'Open' }, { ...one, id: 'date', project: null, projectName: 'Hub', kind: 'date', value: t, bound: at(-1500) });
   const quiet = all.filter((a) => a.snoozed);
   for (const [size, width, height] of [['desktop', 1280, 800], ['phone', 390, 844]]) for (const theme of ['dark', 'light']) {
     const page = await fx.page({ width, height, cookies: hub.cookies, preload: `() => { try { localStorage.setItem('eg-theme', '${theme}'); } catch {} }` });

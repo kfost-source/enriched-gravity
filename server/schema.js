@@ -206,7 +206,7 @@ export function validateChannels(input) {
   const keys = new Set();
   const out = arr(input, 'channels', 80).map((raw, i) => {
     const w = `channels[${i}]`;
-    const c = obj(raw, w, ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'precision', 'widget', 'warnLow', 'warnHigh', 'group', 'initial', 'labels', 'sim']);
+    const c = obj(raw, w, ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'precision', 'widget', 'warnLow', 'warnHigh', 'warnAfterSec', 'group', 'initial', 'labels', 'sim']);
     const key = ident(c.key, `${w}.key`, KEY_RX);
     if (keys.has(key)) fail(`${w}.key`, `"${key}" is used twice`);
     if (key in {}) fail(`${w}.key`, 'this name is reserved');
@@ -231,6 +231,14 @@ export function validateChannels(input) {
     };
     if (c.warnLow != null) ch.warnLow = num(c.warnLow, `${w}.warnLow`, -BIG, BIG);
     if (c.warnHigh != null) ch.warnHigh = num(c.warnHigh, `${w}.warnHigh`, -BIG, BIG);
+    // On or off: one half lies between them, so a limit there means "while it is on" or "while it is off",
+    // also for a version of the hub that knows nothing more about it.
+    if (type === 'boolean') for (const k of ['warnLow', 'warnHigh']) if (ch[k] !== undefined) ch[k] = 0.5;
+    if (c.warnAfterSec != null) {
+      if (kind !== 'sensor' || type !== 'boolean') fail(`${w}.warnAfterSec`, 'is for on/off sensors');
+      if (ch.warnLow === undefined && ch.warnHigh === undefined) fail(`${w}.warnAfterSec`, 'needs warnHigh (warn while it is on) or warnLow (warn while it is off)');
+      ch.warnAfterSec = Math.round(num(c.warnAfterSec, `${w}.warnAfterSec`, 10, 86400));
+    }
     if (c.labels != null) {
       if (kind !== 'sensor' || (type !== 'boolean' && min !== 0)) fail(`${w}.labels`, 'are for on/off sensors and for number sensors that start at 0');
       ch.labels = arr(c.labels, `${w}.labels`, 100, 2).map((l, j) => text(l, `${w}.labels[${j}]`, 60));
@@ -340,7 +348,10 @@ One entry per sensor reading or controllable output. Fields:
   precision  decimals to show (0-4)
   widget     "stat" | "gauge" | "level" | "toggle" | "slider"
   group      dashboard section name
-  warnLow, warnHigh   optional alert thresholds
+  warnLow, warnHigh   optional alert thresholds. For an on/off sensor, "warnHigh": 0.5 warns the owner while it is on (a leak, an
+             open door), and "warnLow": 0.5 while it is off (e.g. a power or "ready" contact). Set the one that means trouble
+  warnAfterSec   on/off sensors with a threshold: how long without a break it must be in that state first, 10 to 86400.
+             Leave it out for a leak, which then warns after about 10 seconds; e.g. 600 for a door that may stand open for a while
   labels     for a number sensor that stands for a state: names for 0, 1, 2, ... (min 0, max = names - 1);
              for an on/off sensor: two names, such as ["Closed", "Open"]
   initial    starting value (actuators)

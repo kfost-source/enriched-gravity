@@ -14,6 +14,7 @@ process.env.EG_DATA_DIR = dir;
 const { col, db } = await import('../server/store.js');
 const { ingest, switchSource } = await import('../server/telemetry.js');
 const { watch, prune } = await import('../server/alerts.js');
+await import('../server/links.js'); // says how long equipment on a link may be quiet
 const { EMPTY } = await import('../server/automation-format.js');
 const { newState } = await import('../server/limits.js');
 after(() => { db.close(); removeDir(dir); });
@@ -89,6 +90,47 @@ test('an on/off sensor alerts after ten seconds', () => {
   assert.deepEqual(r.open(), ['high leak']);
   r.run(12, { leak: 0 });
   assert.deepEqual(r.open(), []);
+  r.done();
+});
+
+test('an on/off sensor can wait: only a time without a break counts, and what a hub was not told does not', () => {
+  const door = sensor('door', { type: 'boolean', min: 0, max: 1, unit: '', warnHigh: 0.5, warnAfterSec: 60, labels: ['Closed', 'Open'] });
+  const r = rig([door, sensor('power', { type: 'boolean', min: 0, max: 1, unit: '', warnLow: 0.5 }), sensor('gate', { type: 'boolean', min: 0, max: 1, unit: '', warnHigh: 0.5, warnAfterSec: 300 })]);
+  for (let i = 0; i < 5; i++) { r.run(50, { door: 1, power: 1 }); r.run(2, { door: 0, power: 1 }); }
+  assert.deepEqual(r.open(), [], 'opened often is not open for long');
+  r.run(58, { door: 1, power: 1 });
+  assert.deepEqual(r.open(), []);
+  r.run(5, { door: 1, power: 0 });
+  assert.deepEqual(r.open(), ['high door']);
+  assert.equal(r.rows()[0].detail, 'Open');
+  r.run(8, { door: 1, power: 0 });
+  assert.deepEqual(r.open(), ['high door', 'low power']);
+  assert.equal(r.rows()[1].detail, 'Off');
+  r.run(12, { door: 0, power: 1 });
+  assert.deepEqual(r.open(), []);
+  assert.deepEqual(r.rows().map((x) => x.reason), ['over', 'over']);
+  r.run(100, { gate: 1 });
+  r.run(400, {}); // not a word from it
+  assert.ok(!r.open().includes('high gate'), 'nobody knows how long it stayed open');
+  assert.ok(r.open().includes('silent gate'), 'silence is an alert of its own');
+  r.done();
+});
+
+test('an on/off sensor on a link says once that it is open, and once that it is closed', () => {
+  const r = rig([sensor('door', { type: 'boolean', min: 0, max: 1, unit: '', warnHigh: 0.5, warnAfterSec: 60 })]);
+  col.nodes.del(r.node);
+  col.links.put(`l${r.id}`, { id: `l${r.id}`, projectId: r.id, name: 'Door', created: clock, lastSeen: clock, fields: [{ name: 'door', type: 'boolean', channel: 'door', t: clock }] });
+  const say = (v) => {
+    const link = col.links.get(`l${r.id}`);
+    link.lastSeen = link.fields[0].t = clock;
+    ingest(r.project, { door: v });
+    for (let i = 0; i < 70; i++) { clock += SECOND; watch(); }
+  };
+  say(1);
+  assert.deepEqual(r.open(), ['high door']);
+  say(0);
+  assert.deepEqual(r.open(), []);
+  col.links.del(`l${r.id}`);
   r.done();
 });
 
