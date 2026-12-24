@@ -9,7 +9,7 @@ import zlib from 'node:zlib';
 import { promisify } from 'node:util';
 import { cfg } from './config.js';
 import { log } from './log.js';
-import { col, db } from './store.js';
+import { col, db, markDatabase } from './store.js';
 import { stopOnSignal } from './shutdown.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
@@ -308,4 +308,4 @@ server.on('error', (e) => {
   process.exit(1);
 });
 // The running times come right before the end: outputs still count while the hub waits.
-stopOnSignal({ server, live, finish: [stopBackups, () => removalsEnded(3000), saveRunningTimes, saveClock, () => db.close()] });
+stopOnSignal({ server, live, finish: [stopBackups, () => removalsEnded(3000), saveRunningTimes, saveClock, markDatabase, () => db.close()] });
