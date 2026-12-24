@@ -12,7 +12,8 @@ start(settings, folder, log) returns at once, without waiting for a device, an o
     results()                a list of {name, label, unit, type, output: False}, or None if nothing changed since the last call.
                              One that cannot be used has a "problem" instead of a name.
     value(name)              (value, its age in seconds, or None if nobody knows), or an error if there is none. The age counts from
-                             when the device was asked. It never waits for the network: it runs in the loop that talks to the hub.
+                             when the device was asked, by time.monotonic(). If the computer slept since, home.py sends the
+                             age as unknown. It never waits for the network: it runs in the loop that talks to the hub.
     close()
 
 A source only reads. Outputs need devices.json and an approval, see DEVICES.md.

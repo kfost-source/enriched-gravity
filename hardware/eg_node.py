@@ -47,6 +47,7 @@ SWITCH_OFF_SECONDS = 3        # the same, when an output's time is up: then fail
 RESEND_SECONDS = 10           # how often an output that does not follow is told again
 CALM_SECONDS = 30             # how long nothing may run after an error in enforcing the hub's limits
 SAVE_SECONDS = 60             # how often the running time of the day is saved
+UNCERTAIN_SECONDS = 600       # how often it is saved while the date may be wrong
 RETRY_SECONDS = 1             # wait before fail_safe() is tried again, a little longer each time
 GRACE_SECONDS = 1             # how long an urgent call waits for the hardware call before it
 SYNC_SECONDS = 25             # longest wait for the hub, however slowly it answers
@@ -93,6 +94,9 @@ def read_sensors():
 
         return {"tank_level": read_ultrasonic_percent, "valve_open": lambda: valve.position}
 
+    If a reading is not from now, give its age in seconds with it, as (value, age). (value, None)
+    means that nobody knows how old it is.
+
     A sensor that raises an error or hangs is logged and left out, and fail_safe() runs once
     when the fault appears. While any sensor is broken, outputs only accept their safe value.
     """
@@ -122,6 +126,7 @@ def fail_safe():
 # Protocol (see hardware/README.md). You should not need to edit below here.
 # --------------------------------------------------------------------------- #
 
+MAX_AGE = 30 * 86400  # seconds. The hub takes no larger age, so an older reading has an unknown one
 AGENT = "enriched-gravity-node/1"  # some web hosts turn away Python's own name
 
 
@@ -129,8 +134,41 @@ class NodeError(Exception):
     pass
 
 
+class Sleeps:
+    """Notices that the computer was asleep. On Linux and macOS, time.monotonic() stands still meanwhile, so a reading
+    from hours ago would look new. The time of day goes on, and is ahead afterwards."""
+
+    def __init__(self):
+        self.ahead, self.woke = time.time() - time.monotonic(), None
+
+    def true_age(self, age):
+        """The age, or None if the computer may have slept since: then nobody knows how old the reading is.
+        Setting the clock forward looks the same."""
+        now = time.monotonic()
+        ahead = time.time() - now
+        if ahead - self.ahead > 2:
+            self.woke = now
+        self.ahead = ahead
+        if age is None:
+            return None
+        if not usable(age) or age < 0:
+            raise ValueError("the age of the reading is not a number of seconds")
+        return None if age > MAX_AGE or (self.woke is not None and now - age < self.woke) else age
+
+
+SLEEPS = Sleeps()
+
+
+def with_age(value, age):
+    """How a reading goes to the hub: alone while it is new, otherwise [value, whole seconds], or [value, null]
+    if nobody knows how old it is."""
+    age = SLEEPS.true_age(age)
+    return [value, None] if age is None else value if age < 2 else [value, int(age)]
+
+
 class Node:
     extra = None  # home.py: something that adds to each message, and sees each signed reply
+    measuring = None  # when the program began to read what it now sends, by both clocks, and when it had read all of it
 
     def __init__(self, url, node_id, key, timeout=10):
         parsed = urlparse(url)
@@ -175,6 +213,10 @@ class Node:
         more = self.ask_extra("outgoing") or {}
         message.update(more)
         body = json.dumps(message, separators=(",", ":")).encode()
+        if self.measuring:
+            now, (began, date, ended) = time.monotonic(), self.measuring
+            if now - ended > 60 or now - began > 600 or time.time() - date - (now - began) > 2:
+                raise NodeError("the computer was asleep or paused, so these readings are old: measuring again")
         ts = str(int(time.time() * 1000) + self.clock_offset_ms)
         nonce = secrets.token_urlsafe(12)
         request = urllib.request.Request(self.endpoint, data=body, method="POST", headers={
@@ -536,6 +578,7 @@ class HubLimits:
     SETTLE = 30      # seconds a sensor must be good for after a fault
     TRUST_SENT = 30  # how long a command counts as running although the hardware says otherwise
     REPORT = 60      # how long an output's own report counts
+    DAY = 86_400
 
     def __init__(self, data, before=None, after_restart=False, own_safe=None):
         self.data, self.limits, self.stop = data, data["limits"], data["stop"]
@@ -550,7 +593,7 @@ class HubLimits:
 
     @staticmethod
     def fresh(after_restart):
-        o = {"sent": None, "sent_age": 0, "ordered": False, "told": 0, "still": 0, "running": False, "run": 0, "off": None, "date": "", "daily": 0, "blocked": None, "ending": False}
+        o = {"sent": None, "sent_age": 0, "ordered": False, "told": 0, "still": 0, "running": False, "run": 0, "off": None, "date": "", "daily": 0, "back": "", "since": 0, "blocked": None, "ending": False}
         if after_restart:
             o.update(run=math.inf, off=0)  # it may have run until just now, so begin with the break
         return o
@@ -614,6 +657,27 @@ class HubLimits:
                 reason = reason or f"{sensor} is " + {"on": "on", "off": "off", "below": "too low", "above": "too high"}[block]
         return reason
 
+    @classmethod
+    def count_day(cls, o, date, elapsed):
+        """Does the time used belong to today? As in the hub's limits.js. "back" is the day that it was counted for, before
+        the hub's date went back by more than two days. Until the date is there again, only the very next day or 24 hours
+        of this program running ("since") begin a new one, however the date is corrected. Without a date, nothing does."""
+        if not date:
+            return
+        if o["back"]:
+            o["since"] += elapsed
+        elif not o["date"]:
+            o["date"] = date  # the time so far was used without a date. In doubt it was today
+        later = date > o["date"]
+        if o["since"] >= cls.DAY or later and date != o["back"] and (date > o["back"] or date == day_after(o["date"])):
+            o["date"], o["daily"], o["back"], o["since"] = date, 0, "", 0
+        elif later:
+            o["date"] = date
+            if date == o["back"]:
+                o["back"], o["since"] = "", 0
+        elif o["date"] > day_after(day_after(date)):
+            o["back"], o["date"] = max(o["back"], o["date"]), date
+
     def step(self, elapsed, date, readings):
         """One moment. `elapsed` is in seconds, `date` the local date as text, `readings` is
         {channel: (value, age)}. Returns {output: reason} for each that must be at its safe value."""
@@ -625,10 +689,7 @@ class HubLimits:
             sent_on = o["sent"] is not None and o["sent"] != safe
             said_on = reading is not None and not self.same(key, reading[0], safe)
             running = said_on or (sent_on and (not fresh or reading[1] >= o["sent_age"] or o["sent_age"] < self.TRUST_SENT))
-            if date > o["date"]:
-                o.update(date=date, daily=0)
-            elif date and o["date"] > day_after(day_after(date)):
-                o["date"] = date  # the hub's clock was wrong for a while. The next midnight must count again
+            self.count_day(o, date, elapsed)
             # The time since the last look belongs to what the output was doing then.
             if o["running"]:
                 o["run"] += elapsed
@@ -777,6 +838,7 @@ class Controller:
         self.calendar = Calendar()
         self.looked, self.asked, self.saved = now, {}, now
         self.limits_file, self.unsaved, self.save_failed = limits_file, False, False
+        self.days = []          # which day the time of each output with a daily limit is counted for, as last saved
         self.load_limits()
 
     def check_stop(self):
@@ -861,6 +923,7 @@ class Controller:
             for key, (date, daily) in kept["used"].items():
                 state = self.hub.state.get(key) or self.hub.gone.setdefault(key, self.hub.fresh(True))
                 state.update(date=date, daily=daily)
+                state["back"], state["since"] = kept.get("back", {}).get(key, ("", 0))  # older versions do not save it
         except FileNotFoundError:
             pass  # none yet
         except Exception as e:
@@ -872,8 +935,10 @@ class Controller:
         if not self.limits_file or not self.hub or self.disk.busy:
             return  # enforce_hub_limits() comes back to it
         self.saved, self.unsaved = time.monotonic(), False
-        used = {k: [o["date"], o["daily"]] for k, o in {**self.hub.gone, **self.hub.state}.items() if o["daily"]}
-        kept = json.dumps({"used": used, "safe": self.hub.safe if self.hub.stop else {}})
+        states = {**self.hub.gone, **self.hub.state}
+        used = {k: [o["date"], o["daily"]] for k, o in states.items() if o["daily"] or o["back"] or "maxDailySec" in self.hub.limits.get(k, {})}
+        back = {k: [o["back"], o["since"]] for k, o in states.items() if k in used and o["back"]}
+        kept = json.dumps({"used": used, "back": back, "safe": self.hub.safe if self.hub.stop else {}})
         self.disk.submit(Job(self.write_limits, {"limits": self.hub_text, "signature": self.hub_signature,
                                                  "kept": kept, "keptSignature": self.node.sign_kept(kept, self.hub_signature)}))
 
@@ -968,6 +1033,10 @@ class Controller:
         counted = any("maxDailySec" in rules for rules in self.hub.limits.values())
         if counted and (stopped or (ran and now - self.saved >= SAVE_SECONDS)):
             self.unsaved = True
+        days = [(k, o["date"], o["back"]) for k, o in self.hub.state.items() if o["date"] and "maxDailySec" in self.hub.limits.get(k, {})]
+        # Also before anything has run: after a power cut the date may be wrong. And with "since", or many restarts would hold the time for ever.
+        if days != self.days or (now - self.saved >= UNCERTAIN_SECONDS and any(back for _, _, back in days)):
+            self.days, self.unsaved = days, True
         if self.unsaved or (self.save_failed and now - self.saved >= SAVE_SECONDS):
             self.save_limits()
 
@@ -1212,12 +1281,14 @@ class Controller:
             try:
                 if callable(value):
                     value = self.read_one(key, value)
+                value, age = value if isinstance(value, tuple) else (value, 0)
+                age = SLEEPS.true_age(age)
                 if not isinstance(key, str) or not usable(value):
                     raise ValueError("the reading is not a finite number or True/False")
-                values[key] = value
+                values[key] = with_age(value, age)
                 self.mine.add(key)
                 self.others.discard(key)
-                self.readings[key] = (value, time.monotonic())
+                self.readings[key] = (value, time.monotonic() - (math.inf if age is None else age))  # counts as too old
             except Exception as e:
                 self.readings.pop(key, None)
                 fault(str(key), e)
@@ -1242,7 +1313,9 @@ class Controller:
 
     def cycle(self):
         """One round: read, sync, apply. Returns True if all of it worked."""
+        clocks = time.monotonic(), time.time()
         values, faults = self.read_all()
+        self.node.measuring = clocks + (time.monotonic(),)
         for key in self.faults:
             if key not in faults:
                 log(f"[node] sensor working again: {key}")

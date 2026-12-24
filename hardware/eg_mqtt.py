@@ -16,9 +16,13 @@ import time
 
 from eg_topics import Topics, topic_ok
 
-KEEP_ALIVE = 30           # seconds between signs of life
+KEEP_ALIVE = 30           # seconds without a sign of life after which the server may drop this program
+ASK_SECONDS = 5           # between questions to the server whether it is still there
+SILENT_SECONDS = 10       # without a word from it: its connection is dropped
+LONGEST_WAIT = 5          # between attempts to connect: until then, nothing can be switched off
 LARGEST = 256 * 1024      # a longer message is thrown away
 SEND_SECONDS = 3
+PAUSE_SECONDS = 5          # a wait for a message ends after 1, or 3 at first. Much more means that this program stood still
 REFUSALS = {1: "it does not know MQTT 3.1.1", 2: "it does not accept the client's name", 3: "it is not available", 4: "wrong user name or password", 5: "not allowed"}
 
 
@@ -147,6 +151,7 @@ class Mqtt(Topics):
     def connect(self):
         host, port = self.settings["host"], self.settings["port"]
         sock = socket.create_connection((host, port), timeout=SEND_SECONDS)
+        self.clocks, self.heard = None, (time.monotonic(), time.thread_time())
         try:
             if not self.tls and not at_home(sock.getpeername()[0]):
                 raise OSError("%s is not on your own network, so it needs \"tls\": true" % host)
@@ -169,6 +174,29 @@ class Mqtt(Topics):
             self.drop(sock)
             raise
 
+    def look_at_clocks(self):
+        """An error if this program stood still since the last look. One of the clocks goes on while the computer sleeps.
+        Its own work does not count, so that a slow computer keeps its connection."""
+        now = time.monotonic(), time.time(), time.thread_time()
+        before, self.clocks = self.clocks, now
+        if before and max(now[0] - before[0], now[1] - before[1]) - (now[2] - before[2]) > PAUSE_SECONDS:
+            # Nobody knows how long the next message has waited. After a new connection, the server says which ones are old.
+            raise OSError("this computer was asleep or paused")
+
+    def take(self, sock, length):
+        """What sock.recv() gives, if this program did not stand still meanwhile."""
+        self.look_at_clocks()
+        try:
+            data = sock.recv(length)
+        finally:
+            self.look_at_clocks()
+            now, busy = self.clocks[0], self.clocks[2]
+            if now - self.heard[0] - (busy - self.heard[1]) > SILENT_SECONDS:
+                # Also if there is something now: it may have waited in a server that stood still.
+                raise OSError("the MQTT server has gone silent")
+        self.heard = now, busy
+        return data
+
     def bytes_from(self, sock, length, end):
         """`length` bytes, or an error at `end`. More than LARGEST are read and thrown away."""
         parts, left = [], length
@@ -176,7 +204,7 @@ class Mqtt(Topics):
             if time.monotonic() > end:
                 raise OSError("the MQTT server has gone silent")
             try:
-                data = sock.recv(min(left, 65536))
+                data = self.take(sock, min(left, 65536))
             except socket.timeout:
                 continue
             if not data:
@@ -226,29 +254,26 @@ class Mqtt(Topics):
                 told = self.problem
             finally:
                 self.ready.clear()
-                self.messages.clear()
+                self.forget()
                 if self.sock:
                     self.drop(self.sock)
             self.closing.wait(pause)
-            pause = min(30, pause * 2)
+            pause = min(LONGEST_WAIT, pause * 2)
 
     def listen(self, sock):
-        heard = asked = time.monotonic()
+        asked = time.monotonic()
         while not self.closing.is_set():
             now = time.monotonic()
-            if now - asked >= KEEP_ALIVE / 2:
+            if now - asked >= ASK_SECONDS:
                 self.send(sock, packet(0xC0, b""))
                 asked = now
             try:
-                first = sock.recv(1)
+                first = self.take(sock, 1)
             except socket.timeout:
-                if now - heard > KEEP_ALIVE:
-                    raise OSError("the MQTT server has gone silent")
                 continue
             if not first:
                 raise OSError("the MQTT server closed the connection")
             kind, body = self.receive(sock, first[0])
-            heard = time.monotonic()
             if kind == 0x90 and len(body) == 3 and body[2] == 0x80:
                 self.say("[mqtt] the server does not let this user read %s" % self.asked.get(struct.unpack(">H", body[:2])[0]))
             if kind & 0xF0 == 0x30 and body:

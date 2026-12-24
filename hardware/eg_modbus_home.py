@@ -15,7 +15,7 @@ import time
 import eg_sunspec
 from devices import key_for, numbers
 from eg_devices import clean, hidden
-from eg_modbus import FORMATS, HOLDING, INPUT, Modbus, Refused, clock, number, shifted
+from eg_modbus import FORMATS, HOLDING, INPUT, Modbus, Refused, number, shifted
 from eg_modbus_types import TYPES
 from eg_mqtt import at_home
 
@@ -137,7 +137,7 @@ class SunSpec(Parted):
         """Find each model again: an update may have moved them, and another device may have this address now."""
         found, complete = eg_sunspec.parts(bus, self.unit)
         if not complete and self.blocks and bus.count == self.count and not self.twins:
-            self.missing, self.when = True, clock()
+            self.missing, self.when = True, time.monotonic()
             return  # what was found over this connection still holds: read() checks whose it is
         found, blocks, wanted = found or [], [], self.settings["parts"]
         if not complete:  # one of the twins may be the part that is not seen
@@ -153,7 +153,7 @@ class SunSpec(Parted):
             blocks += [("%d.%s." % (i, block[0]), block, i, it["at"]) for block in it["blocks"]]
         if not blocks:
             raise OSError("another device is at this address. If it was replaced, start the program with --add modbus" if complete else "it does not say what it has now")
-        self.blocks, self.count, self.when = blocks, bus.count, clock()
+        self.blocks, self.count, self.when = blocks, bus.count, time.monotonic()
 
     @staticmethod
     def has(piece, keys):
@@ -168,7 +168,7 @@ class SunSpec(Parted):
 
     def read(self, bus, piece):
         mark, block, i, at = piece
-        asked = clock()
+        asked = time.monotonic()
         try:
             got = eg_sunspec.read_block(bus, self.unit, block)
             # Another part may have come to this place since, such as the next meter when one is switched off.
@@ -183,7 +183,7 @@ class SunSpec(Parted):
 
     def fetch(self, bus, wanted=None, first=()):
         bus.open()
-        if bus.count != self.count or wanted is None or self.twins or (self.missing and clock() - self.when > FIND_AGAIN):
+        if bus.count != self.count or wanted is None or self.twins or (self.missing and time.monotonic() - self.when > FIND_AGAIN):
             try:
                 self.recognise(bus)
             except Refused:  # busy, perhaps
@@ -242,7 +242,7 @@ class Listed(Parted):
         return any(p["key"] in keys for p in piece[1]["points"])
 
     def read(self, bus, piece):
-        run, out, asked = piece[1], {}, clock()
+        run, out, asked = piece[1], {}, time.monotonic()
         data = bus.read(self.unit, run["function"], run["start"], run["end"] - run["start"])
         for p in run["points"]:
             place = 2 * (p["register"] - run["start"])
@@ -290,7 +290,7 @@ class Line(threading.Thread):
             pass  # nobody is reading
 
     def visit(self, w):
-        now = clock()
+        now = time.monotonic()
         for key, when in list(w.wanted.items()):
             if now - when >= WANTED:
                 w.wanted.pop(key)
@@ -306,7 +306,7 @@ class Line(threading.Thread):
             if not isinstance(e, Refused):
                 self.bus.close()
             w.fails, problem = w.fails + 1, str(e) or type(e).__name__
-            w.next = clock() + min(LONGEST_PAUSE, EVERY * 2 ** min(w.fails, 10))
+            w.next = time.monotonic() + min(LONGEST_PAUSE, EVERY * 2 ** min(w.fails, 10))
             if problem != w.problem:
                 self.say("%s: %s" % (w.name, problem))
             w.problem = problem
@@ -328,13 +328,13 @@ class Line(threading.Thread):
             self.wake.clear()
             busy = False
             for w in self.watched:
-                if not self.closing and clock() >= w.next:
+                if not self.closing and time.monotonic() >= w.next:
                     busy = self.visit(w) or busy
                 else:
                     busy = busy or bool(w.wanted)
             if not busy:
                 self.bus.close()  # leaves the device to others
-            self.wake.wait(max(0.05, min(1, min(w.next for w in self.watched) - clock())))
+            self.wake.wait(max(0.05, min(1, min(w.next for w in self.watched) - time.monotonic())))
         self.bus.close()
 
 
@@ -372,14 +372,14 @@ class Source:
     def value(self, name):
         line, w, key = self.names[name]
         new = key not in w.wanted
-        w.wanted[key] = clock()
+        w.wanted[key] = time.monotonic()
         if new and not w.fails:
             w.next = 0
             line.wake.set()
         got = w.values.get(key)
         if got is None:
             raise OSError(w.problem or "it has no such reading now")
-        age = max(0, clock() - got[3])
+        age = max(0, time.monotonic() - got[3])
         if age > TOO_OLD:
             raise OSError(w.problem or "its last reading is too old")
         return got[2], age

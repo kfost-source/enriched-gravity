@@ -41,8 +41,8 @@ class Sources(unittest.TestCase):
         return [f["name"] for f in it.outgoing()["found"]]
 
     def test_readings_go_out_with_their_age(self):
-        it = self.made(a=Pretend(**{"a:new": (5, 0.4), "a:old": (6, 75.9), "a:who": (7, None), "a:on": (True, 0), "a:odd": (float("nan"), 0), "a:word": ("x", 0)}))
-        self.assertEqual(len(self.names(it)), 6)
+        it = self.made(a=Pretend(**{"a:new": (5, 0.4), "a:old": (6, 75.9), "a:who": (7, None), "a:on": (True, 0), "a:odd": (float("nan"), 0), "a:word": ("x", 0), "a:later": (5, -3), "a:when": (5, "3")}))
+        self.assertEqual(len(self.names(it)), 8)
         self.assertEqual(it.outgoing(), {"readings": {}}, "none before it is picked")
         it.incoming({"picked": list(it.offered)}, {})
         self.assertEqual(it.outgoing(), {"readings": {"a:new": 5, "a:old": [6, 75], "a:who": [7, None], "a:on": True}})

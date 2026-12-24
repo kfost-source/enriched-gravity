@@ -40,7 +40,6 @@ AGAIN_SECONDS = 10         # before an unanswered list is sent again
 EMPTY_SECONDS = 30         # after the start, before an empty list means that there is nothing
 LOOK_SECONDS = 5           # between looks at what devices say about themselves
 MQTT_MORE = "You can use them through devices.json: see DEVICES.md"
-FRESH_SECONDS = 2          # a reading older than this goes out with its age
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -184,15 +183,14 @@ class Home:
             value, age = self.sources[f["source"]].value(name)
             if f["type"] == "boolean" and not isinstance(value, bool):
                 raise ValueError("neither on nor off")
-            value = value if f["type"] == "boolean" else possible(value)
-            return value if age is not None and age < FRESH_SECONDS else [value, None if age is None else int(age)]
-        s = f["settings"]
-        if name not in self.readings:
-            self.readings[name] = self.mqtt.reading(s["value"], [s.get("online"), s.get("online_too")], s["stale_after"])
-        reading = self.readings[name]
-        if f["type"] == "boolean":
-            return reading.one_of(s["on"], s["off"])
-        return possible(reading.number())
+        else:
+            s = f["settings"]
+            if name not in self.readings:
+                self.readings[name] = self.mqtt.reading(s["value"], [s.get("online"), s.get("online_too")], s["stale_after"])
+            reading = self.readings[name]
+            value = reading.one_of(s["on"], s["off"]) if f["type"] == "boolean" else reading.number()
+            age = reading.source.age
+        return eg_node.with_age(value if f["type"] == "boolean" else possible(value), age)
 
     # -- called by eg_node.Node for each message and each signed reply ------- #
 

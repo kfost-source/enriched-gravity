@@ -680,5 +680,100 @@ class LinuxAccess(unittest.TestCase):
             self.assertRaises(ValueError, self.linux.onewire, serial)
 
 
+
+class Ages(unittest.TestCase):
+    def test_the_age_comes_with_the_reading(self):
+        io = FakeIO()
+        items = [{"id": "tank", "settings": {"value": "tank", "online": "tank/online=yes", "online_too": "", "stale_after": 0, "factor": 1, "offset": 0}, "channels": {"value": "tank"},
+                  "driver": network_driver("mqtt_sensor"), "declaration": {"name": "mqtt_sensor", "uses": ["mqtt"]},
+                  "points": {"value": {"kind": "sensor", "type": "number", "min": -1e9, "max": 1e9}}}]
+        read = eg_devices.Devices(items, io).read
+        io.topics.deliver("tank/online", b"yes")
+        io.topics.deliver("tank", b"5")
+        self.assertRaises(OSError, lambda: eg_devices.Devices(items, FakeIO()).read()["tank"]())
+        self.assertEqual(read()["tank"](), 5)
+        io.sleep(75)
+        self.assertEqual(read()["tank"](), (5, 75))
+        io.topics.deliver("tank", b"6", True)
+        self.assertEqual(read()["tank"](), (6, None))
+
+
+    def test_a_device_that_does_not_answer_costs_no_memory(self):
+        io, seen = FakeIO(), []
+
+        class Away:
+            def __init__(self, settings, io):
+                io.mqtt().source("one")
+                seen.append(io)
+                raise OSError("away")
+
+        read = eg_devices.Devices([{"id": "x", "settings": {}, "channels": {"value": "x"}, "driver": Away, "declaration": {"name": "x", "uses": ["mqtt"]},
+                                    "points": {"value": {"kind": "sensor", "type": "number", "min": 0, "max": 9}}}], io).read
+        for _ in range(5):
+            self.assertRaises(OSError, read()["x"])
+        self.assertEqual(len(seen[-1].heard._used), 1)
+
+    def test_a_second_thread_does_not_lose_the_age(self):
+        io, entered, go = FakeIO(), threading.Event(), threading.Event()
+
+        class Slow:
+            def __init__(self, settings, io):
+                self.source = io.mqtt().source("one")
+                entered.set()
+                go.wait(10)
+
+            def read(self):
+                return {"value": float(self.source.text())}
+
+        read = eg_devices.Devices([{"id": "x", "settings": {}, "channels": {"value": "x"}, "driver": Slow, "declaration": {"name": "x", "uses": ["mqtt"]},
+                                    "points": {"value": {"kind": "sensor", "type": "number", "min": 0, "max": 9}}}], io)
+        io.topics.deliver("one", b"5")
+        first = threading.Thread(target=lambda: read.devices[0].open())
+        first.start()
+        entered.wait(10)
+        self.assertRaises(eg_devices.DeviceError, read.read()["x"])
+        go.set()
+        first.join()
+        io.sleep(3600)
+        self.assertEqual(read.read()["x"](), (5, 3600))
+
+    def test_a_driver_cannot_lose_the_age(self):
+        class AsksTwice:
+            def __init__(self, settings, io):
+                self.one, self.two = io.mqtt().source("one"), io.mqtt().source("two")
+
+            def read(self):
+                return {"value": float(self.one.text()) + float(self.two.text())}
+
+        class Keeps:
+            def __init__(self, settings, io):
+                self.source, self.count, self.value = io.mqtt().source("one"), 0, None
+
+            def read(self):
+                if self.source.count() != self.count:
+                    self.count, self.value = self.source.count(), float(self.source.text())
+                return {"value": self.value}
+
+        for driver, later in ((AsksTwice, 3600), (Keeps, None)):
+            with self.subTest(driver.__name__):
+                io = FakeIO()
+                read = eg_devices.Devices([{"id": "x", "settings": {}, "channels": {"value": "x"}, "driver": driver, "declaration": {"name": "x", "uses": ["mqtt"]},
+                                            "points": {"value": {"kind": "sensor", "type": "number", "min": 0, "max": 9}}}], io).read
+                io.topics.deliver("one", b"5")
+                io.topics.deliver("two", b"0")
+                self.assertEqual(read()["x"](), 5)
+                io.sleep(3600)
+                io.topics.deliver("two", b"0")
+                self.assertEqual(read()["x"](), (5, later))
+
+
+def network_driver(name):
+    path = os.path.join(DRIVERS, name, "driver.py")
+    space = {}
+    with open(path, encoding="utf-8") as fh:
+        exec(compile(fh.read(), path, "exec"), space)
+    return space["Driver"]
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -108,7 +108,7 @@ export function keepStops(current, next) {
     try {
       fn();
     } catch (e) {
-      if (!isDamage(e)) throw e; // a full disk may pass, so that is tried again
+      if (!isLasting(e)) throw e; // a full disk may pass, so that is tried again
       known.damaged++;
     }
   };
@@ -139,8 +139,9 @@ export function keepStops(current, next) {
 }
 const CANNOT_TELL = 'The newer or tried database cannot be read properly, so nobody can tell whether an emergency stop was on. It is on now in every project with outputs where that is so. Look at your hardware before you release it.';
 export const DAMAGED = 'Part of the database is damaged, so an emergency stop may be lost. Look at your hardware, and press the emergency stop again where you need it. Then restore a backup.';
-export const isDamage = (e) => [11, 26].includes(e.errcode & 0xff); // SQLITE_CORRUPT, SQLITE_NOTADB
-const versionOf = (db) => db.prepare('PRAGMA user_version').get().user_version;
+/** Will it fail again? Not when the database is busy or locked, or memory or the disk is short: SQLITE_BUSY, LOCKED, NOMEM, IOERR, FULL. */
+export const isLasting = (e) => ![5, 6, 7, 10, 13].includes(e.errcode & 0xff);
+export const versionOf = (db) => db.prepare('PRAGMA user_version').get().user_version;
 const isDay = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v);
 /** The day that the running time of an output was counted for. See `back` in limits.js. */
 const dayOf = ({ date, back }) => (isDay(back) && back > date ? back : isDay(date) ? date : '');
