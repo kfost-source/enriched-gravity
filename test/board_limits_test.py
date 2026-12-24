@@ -189,6 +189,8 @@ class LimitsRig(BoardRig):
         for _ in range(int(seconds / every)):
             self.now += every * 1000
             self.cycle(*commands)
+            for said in (self.values, self.acks, self.held):
+                del said[:-200]  # hours of it would fill the memory of a real MicroPython
 
 
 class OnABoard(unittest.TestCase):
