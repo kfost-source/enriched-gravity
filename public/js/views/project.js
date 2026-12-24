@@ -78,7 +78,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   const quietFor = (key) => (!project?.sim && project?.quiet?.[key]) || 0;
   const isFresh = () => hubNow() - lastData < FRESH_MS || (!project?.sim && Object.entries(project?.quiet || {}).some(([k, ms]) => hubNow() - times[k] < ms));
   const setLocked = (on) => { if (on && !locked) losses++; locked = on || !!saved; ctl?.onLock?.(); };
-  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses, off: () => offValue(c), safeUnknown: () => !!project.safeUnknown, quiet: () => quietFor(c.key) }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
+  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses, off: () => offValue(c), safeUnknown: () => !!project.safeUnknown, quiet: () => quietFor(c.key), edit: tab === 'dashboard' && mayAdd() ? editChannel : null }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
   // The hub's own clock minus this page's stopwatch, as [when heard, difference]; empty until the hub has
   // said. A message that came late makes the difference too small, so the largest of the last minute counts.
   let clocks = [], lastPress = 0;
@@ -192,7 +192,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     }
     if (isMachine(p)) head.append(h('span.small.faint.at-machine', { 'data-tip': 'The machine decides and doses by itself. The app shows it and can only pass on requests.' }, icon('alert', 14), 'This app cannot stop the machine. Use its red button.'));
     const source = p.sim ? 'Simulation' : 'Live hardware';
-    const about = { class: p.sim ? 'sim' : '', 'data-tip': p.sim ? 'The hub calculates the readings itself. No hardware is connected.' : 'Readings and commands go to and from your own controllers.' };
+    const about = { class: p.sim ? 'sim' : '', 'data-tip': p.sim ? 'The hub calculates the readings itself. No hardware is connected.' : 'Readings come from your own equipment, and commands go to your own controllers.' };
     marks.append(...[h('span.mark.plain', { 'data-tip': `The size of this project.${by ? ` ${by}.` : ''}` }, p.tierName), saved ? h('span.mark', about, h('span.dot'), source) : sourceMark, project && !saved ? liveChip : null].filter(Boolean));
     sourceText.textContent = source;
     sourceMark.className = `mark ${about.class}`;
@@ -249,7 +249,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       },
     };
   }
-  let added = null;
+  let redrawn = null;
   function drawTab() {
     const y = window.scrollY;
     touched = false;
@@ -258,8 +258,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
     clear(body);
     if (!project) return body.append(loadingNote('Loading the project'), h('div.widgets', skeletonCards(6, 'widget')));
     ctl = VIEWS[tab]();
-    // After adding something the keyboard goes on from the same button, which was drawn again.
-    if (added && performance.now() - added.at < 3000 && document.activeElement === document.body) body.querySelector(`[data-add="${added.kind}"]`)?.focus({ preventScroll: true });
+    // After adding or changing something the keyboard goes on from the same button, which was drawn again.
+    if (redrawn && performance.now() - redrawn.at < 3000 && document.activeElement === document.body) (body.querySelector(redrawn.again) ?? body.querySelector('[data-add]'))?.focus({ preventScroll: true });
     if (window.scrollY !== y) window.scrollTo(0, y); // a redraw in place must not move the page
   }
 
@@ -277,7 +277,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   function twinTab() {
     if (!project.scene.objects.length && !saved) {
       body.append(h('div.card', blank({ ic: 'cube', ...(project.channelDefs.length ? { title: 'No model yet', text: 'The sensors and controls are on the Dashboard. Ask your AI to draw the parts, or paste a design on the AI tab.' }
-        : { title: 'Nothing here yet', text: 'Describe the project to your AI, and its model, dashboard and build guide appear here. Or add sensors and outputs one by one.' }), action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, h('a.btn.primary', { href: `#/p/${id}/ai` }, 'Go to the AI tab'), project.channelDefs.length ? null : addButtons()) })));
+        : { title: 'Nothing here yet', text: 'Connect equipment and pick its readings, add sensors and outputs one by one, or describe the project to your AI, which can also draw the model that appears here.' }), action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, project.channelDefs.length ? null : [h('a.btn.primary', { href: `#/p/${id}/hardware` }, icon('plus', 16), 'Connect equipment'), addButtons()], h('a.btn', { class: project.channelDefs.length ? 'primary' : '', href: `#/p/${id}/ai` }, 'Go to the AI tab')) })));
       return { onDesign: () => { if (project.scene.objects.length) drawTab(); } };
     }
     const host = h('div.twin');
@@ -519,16 +519,22 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /** Add a sensor or an output by hand. A machine brings its own, and a saved copy cannot be changed. */
   const mayAdd = () => !saved && !project.scene.objects.some((o) => o.type === 'model') && !project.channelDefs.some((c) => c.sim?.model === 'machine');
+  /** @param again what the keyboard goes back to once the tab is drawn again */
+  async function channelForm(kind, again, more) {
+    try {
+      const m = await import('./channel-form.js');
+      m.channelForm(kind, { project: () => project, reload: () => reload(true), ...more,
+        done: () => { if (!more?.old) boardFind = ''; redrawn = { again, at: performance.now() }; return tab === 'dashboard' ? load(true) : (location.hash = `#/p/${id}/dashboard`); } });
+    } catch (e) {
+      toast(e.message, 'bad');
+    }
+  }
+  function editChannel(c) {
+    channelForm(c.kind, `[data-edit="${c.key}"]`, { old: c, off: c.kind === 'actuator' ? () => command(c.key, offValue(c), press()) : null });
+  }
   function addButtons() {
     if (!mayAdd()) return null;
-    const add = (kind) => busy(async () => {
-      try {
-        const { addChannel } = await import('./channel-form.js');
-        addChannel(kind, { project: () => project, reload: () => reload(true), done: () => { boardFind = ''; added = { kind, at: performance.now() }; return tab === 'dashboard' ? load(true) : (location.hash = `#/p/${id}/dashboard`); } });
-      } catch (e) {
-        toast(e.message, 'bad');
-      }
-    });
+    const add = (kind) => busy(() => channelForm(kind, `[data-add="${kind}"]`));
     return h('div.row.wrap', [['sensor', 'Add sensor'], ['actuator', 'Add output']].map(([kind, label]) => h('button.btn.sm', { type: 'button', 'data-add': kind, on: { click: add(kind) } }, icon('plus', 14), label)));
   }
 

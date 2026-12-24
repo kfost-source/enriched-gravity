@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Adding a sensor or an output by hand: one at a time, onto the design as it is now.
+// Adding, changing and removing a sensor or an output by hand: one at a time, in the design as it is now.
 // Runs in this process, with its own temporary database.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -162,4 +162,110 @@ test('a full project says so', () => {
   const { id } = create();
   design(id, Array.from({ length: 80 }, (_, i) => ({ key: `s${i}`, kind: 'sensor' })));
   assert.throws(() => add(id, level), { code: 'too_many_channels' });
+});
+
+/* ---------- changing and removing ---------- */
+
+const edit = (id, key, channel, revision = col.projects.get(id).revision) => call('PATCH /api/projects/:id/channels/:key', { id, key }, { revision, channel });
+const remove = (id, key, revision = col.projects.get(id).revision) => call('POST /api/projects/:id/channels/:key/remove', { id, key }, { revision });
+const defOf = (id, key) => col.projects.get(id).channels.find((c) => c.key === key);
+const motor = { key: 'motor', label: 'Motor', kind: 'actuator', type: 'number', min: 0, max: 100, step: 5 };
+
+test('only a signed-in browser may change or remove', () => {
+  for (const r of ['PATCH /api/projects/:id/channels/:key', 'POST /api/projects/:id/channels/:key/remove']) assert.equal(opts.get(r).auth, 'session');
+});
+
+test('a sensor is changed, and what was not sent stays', () => {
+  const { id } = create();
+  add(id, level);
+  edit(id, 'tank_level', { label: 'Main tank', max: 200, warnHigh: 180, usual: 120 });
+  let c = defOf(id, 'tank_level');
+  assert.deepEqual([c.label, c.unit, c.min, c.max, c.warnLow, c.warnHigh, c.sim.base], ['Main tank', '%', 0, 200, 20, 180, 120]);
+  edit(id, 'tank_level', { warnLow: null, warnHigh: null });
+  c = defOf(id, 'tank_level');
+  assert.deepEqual([c.warnLow, c.warnHigh, c.sim.base], [undefined, undefined, 120]);
+  assert.match(auditTail()[0].detail, /sensor "Main tank" \(tank_level\) changed/);
+});
+
+test('an older page, a machine, or what cannot be changed is refused', () => {
+  const { id } = create();
+  add(id, level);
+  add(id, pump);
+  assert.throws(() => edit(id, 'pump', { label: 'x' }, 2), { code: 'design_changed' });
+  assert.throws(() => remove(id, 'pump', 2), { code: 'design_changed' });
+  assert.throws(() => edit(id, 'nope', { label: 'x' }), { code: 'unknown_channel' });
+  const bad = [['tank_level', { key: 'other' }], ['tank_level', { kind: 'actuator' }], ['tank_level', { type: 'boolean' }], ['tank_level', { sim: {} }], ['tank_level', { label: '' }], ['tank_level', { max: 0 }], ['tank_level', { max: null }],
+    ['tank_level', { max: 50 }], ['tank_level', { max: 10, usual: 5 }], ['tank_level', { usual: 101 }], ['tank_level', { warnHigh: 10 }], ['tank_level', null], ['pump', { max: 5 }], ['pump', { warnLow: 1 }], ['pump', { usual: 1 }]];
+  for (const [key, change] of bad) assert.throws(() => edit(id, key, change), { code: 'bad_channel' }, JSON.stringify(change));
+  assert.equal(defOf(id, 'tank_level').max, 100);
+  const machine = col.projects.all().find((p) => p.channels.some((c) => c.sim?.model === 'machine'));
+  assert.throws(() => remove(machine.id, machine.channels[0].key), { code: 'from_machine' });
+});
+
+test('in Simulation, the range of an output changes only while it is off, and it stays off', () => {
+  const { id } = create();
+  add(id, motor);
+  queueCommand(col.projects.get(id), 'motor', 50, 'owner');
+  assert.throws(() => edit(id, 'motor', { min: 20 }), { code: 'output_not_off' });
+  assert.throws(() => remove(id, 'motor'), { code: 'output_not_off' });
+  edit(id, 'motor', { label: 'Main motor' }); // a name may change while it runs
+  assert.equal(latest(id).motor.v, 50);
+  queueCommand(col.projects.get(id), 'motor', 0, 'owner');
+  edit(id, 'motor', { min: 20, max: 80.5 });
+  assert.equal(latest(id).motor.v, 20, 'off is 20 now');
+  assert.deepEqual([defOf(id, 'motor').initial, defOf(id, 'motor').precision], [20, 1]);
+  remove(id, 'motor');
+  assert.equal(col.projects.get(id).channels.length, 0);
+  assert.throws(() => add(id, motor), { code: 'key_used' });
+});
+
+test('a cleared usual value or group is the ordinary one again', () => {
+  const { id } = create();
+  add(id, { ...level, group: 'Tanks' });
+  edit(id, 'tank_level', { usual: null, group: null });
+  assert.deepEqual([defOf(id, 'tank_level').sim.base, defOf(id, 'tank_level').group], [50, 'Sensors']);
+});
+
+test('removing keeps the history, and says what still needs it', () => {
+  const { id } = create();
+  add(id, level);
+  add(id, pump);
+  queueCommand(col.projects.get(id), 'pump', 0, 'owner');
+  const samples = () => db.prepare('SELECT COUNT(*) AS n FROM samples WHERE project = ? AND channel = ?').get(id, 'pump').n;
+  const before = samples();
+  assert.ok(before > 0);
+  const saveDoc = (more) => { const { doc, base } = call('GET /api/projects/:id/automation', { id }); return call('PUT /api/projects/:id/automation', { id }, { base, doc: { ...doc, ...more } }); };
+  saveDoc({ programs: [{ id: 'r', name: 'Drain', output: 'pump', on: true, value: 1, type: 'rule', sensor: 'tank_level', when: 'above', start: 80, stop: 70 }] });
+  for (const key of ['pump', 'tank_level']) assert.throws(() => remove(id, key), (e) => e.code === 'channel_used' && /Drain/.test(e.message));
+  saveDoc({ programs: [], limits: { pump: { maxOnSec: 60 } } });
+  assert.throws(() => remove(id, 'pump'), { code: 'design_conflict' });
+  saveDoc({ limits: {} });
+  remove(id, 'pump');
+  assert.equal(samples(), before);
+  assert.equal(latest(id).pump, undefined);
+  design(id, [{ key: 'tank_level', kind: 'sensor' }, { key: 'copy', label: 'Copy', kind: 'sensor', sim: { model: 'follow', source: 'tank_level' } }]);
+  assert.throws(() => remove(id, 'tank_level'), (e) => e.code === 'channel_used' && /Copy/.test(e.message));
+});
+
+test('nothing is changed or removed during an emergency stop, but a sensor may', () => {
+  const { id } = create();
+  add(id, level);
+  add(id, pump);
+  call('POST /api/projects/:id/stop', { id }, {});
+  assert.throws(() => remove(id, 'pump'), (e) => e.code === 'output_not_off' && /emergency stop/.test(e.message));
+  remove(id, 'tank_level');
+});
+
+test('a failed save changes nothing', () => {
+  const { id } = create();
+  add(id, motor);
+  queueCommand(col.projects.get(id), 'motor', 0, 'owner');
+  const before = structuredClone(col.projects.get(id));
+  db.exec("CREATE TEMP TRIGGER broken BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'simulated disk error'); END");
+  try {
+    for (const run of [() => edit(id, 'motor', { max: 50 }), () => remove(id, 'motor')]) assert.throws(run, /simulated disk error/);
+  } finally {
+    db.exec('DROP TRIGGER broken');
+  }
+  assert.deepEqual(col.projects.get(id), before);
 });

@@ -589,6 +589,27 @@ test('a damaged plan stops only dosing: limits, commands and the emergency stop 
   assert.equal((await command('light', 1)).data.error, 'output_blocked');
 });
 
+test('what a dosing plan uses is not removed by hand, and only its name can be changed', async (t) => {
+  const { owner, P, ok, put, post } = await setUp(t);
+  const send = async (method, key, body = {}) => {
+    const { revision } = ok(await owner.call('GET', P)).project;
+    return owner.call(method, `${P}/channels/${key}${method === 'POST' ? '/remove' : ''}`, { revision, ...body });
+  };
+  ok(await post('off'));
+  ok(await owner.call('POST', `${P}/commands`, { channel: 'mixer', value: 0, source: 'simulation' }));
+  for (const key of ['ph', 'mixer', 'acid']) {
+    const { status, data } = await send('POST', key);
+    assert.deepEqual([status, data.error], [409, 'channel_used'], key);
+    assert.match(data.message, /dosing plan/);
+  }
+  assert.equal((await send('PATCH', 'ph', { channel: { max: 12 } })).data.error, 'channel_used');
+  ok(await send('PATCH', 'ph', { channel: { label: 'Tank pH' } }));
+  await owner.stepUp();
+  ok(await put(null));
+  ok(await send('PATCH', 'ph', { channel: { max: 12 } }));
+  ok(await send('POST', 'ph'));
+});
+
 test('nothing new takes a name that a dosing plan uses, or used last', async (t) => {
   const { hub, owner, P, ok, get, put, post } = await setUp(t);
   const add = async (key) => {

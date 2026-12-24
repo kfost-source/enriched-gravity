@@ -39,6 +39,12 @@ export async function boardChecks(fx, check, shots, axe) {
         const height1 = await page.eval('document.documentElement.scrollHeight');
         assert.ok(await page.eval('document.documentElement.scrollWidth <= innerWidth'), 'it scrolls sideways');
         assert.deepEqual(await page.eval(`${seen}.filter((w) => w.querySelector('.head span').scrollWidth > w.querySelector('.head span').clientWidth + 1).length`), 0, 'no name is cut off');
+        // Each has its button to change it, in the first line at the right edge, and it opens the form.
+        assert.deepEqual(await page.eval(`${seen}.filter((w) => { const b = w.querySelector('[data-edit]')?.getBoundingClientRect(), r = w.getBoundingClientRect(); return !b || b.top > r.top + 20 || r.right - b.right > 12 || b.width < 24; }).map((w) => w.dataset.key)`), []);
+        await page.eval(`(${card('level_2')}.querySelector('[data-edit]').click(), 1)`);
+        await page.until(`document.querySelector('.modal')?.innerText.includes('Remove')`, 'the form to change it');
+        await page.key('\uE00C');
+        await page.until(`!document.querySelector('.modal')`);
         // What needs a look says so in words here too.
         assert.match(await page.eval(`${card('level_1')}.innerText`), /Too low: under 20 %/);
         assert.match(await page.eval(`${card('level_4')}.innerText`), /No reading yet/);

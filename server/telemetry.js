@@ -201,6 +201,11 @@ const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must 
 const CONFIRM_TTL = 5 * 60_000;
 const commands = new Map(); // projectId -> [cmd]
 
+/** Real hardware has done it already, as it said while the project was in Simulation. */
+export function dropOff(pid, key) {
+  for (const c of commands.get(pid) || []) if (c.channel === key && c.off && waiting(c)) c.status = 'superseded';
+}
+
 /**
  * When a button was pressed, in hubClock() time. The browser works it out from the last time the hub
  * told it (`clock` in the live stream and with the project) plus what its own stopwatch measured since, so a wrong
@@ -381,6 +386,21 @@ function simOf(project) {
 export function simulatedMachine(project, name) {
   if (!project.sim?.enabled || !project.channels.some((c) => c.sim?.machine === name)) return null;
   return ((simOf(project).machines ||= {})[name] ||= MACHINES[name]());
+}
+
+/** What an output is set to in Simulation. */
+export const simulatedValue = (project, key) => simOf(project).vals[key];
+/** After its range changed, an output that was off is off again, at its new safe value. */
+export function restSimulated(project, c) {
+  simOf(project).vals[c.key] = guard.safeOf(project, c);
+  ingest(project, { [c.key]: simOf(project).vals[c.key] });
+}
+/** Its last reading, once a sensor or output is no longer in the design. */
+export function forgetReading(pid, key) {
+  const L = live.get(pid);
+  if (!L) return;
+  delete L.values[key];
+  delete L.saved[key];
 }
 
 function simStep(project, dt) {
