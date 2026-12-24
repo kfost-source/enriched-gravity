@@ -21,6 +21,7 @@ import { fullChartChecks } from './lib/chart-check.js';
 import { wordsChecks } from './lib/words-check.js';
 import { lateChecks } from './lib/late-check.js';
 import { twinChecks } from './lib/twin-check.js';
+import { colorChecks } from './lib/colors-check.js';
 
 const { values: opt } = parseArgs({ options: { shots: { type: 'string' }, failed: { type: 'string' }, axe: { type: 'string' } } });
 if (opt.shots) fs.mkdirSync(opt.shots, { recursive: true });
@@ -288,7 +289,7 @@ try {
     await page.close();
   }
 
-  await Promise.all([liveChecks(), formChecks(), chartChecks(), twinChecks(fx, hub, machine, check), ...[['desktop', 1280, 800], ['phone', 390, 844]].flatMap(([size, width, height]) => ['dark', 'light'].map(async (theme) => {
+  await Promise.all([liveChecks(), formChecks(), chartChecks(), twinChecks(fx, hub, machine, check), colorChecks(fx, hub, SCREENS, check), ...[['desktop', 1280, 800], ['phone', 390, 844]].flatMap(([size, width, height]) => ['dark', 'light'].map(async (theme) => {
     const page = await fx.page({ width, height, cookies: hub.cookies, preload: `() => { try { localStorage.setItem('eg-theme', '${theme}'); } catch {} }` });
     await page.goto(`${hub.origin}/`);
     for (const [name, hash, ready] of SCREENS) {
