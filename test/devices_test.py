@@ -771,6 +771,32 @@ class Ages(unittest.TestCase):
 
         late = device(Late)
         self.assertEqual((late.read(), late.age), ({"value": 5}, 7200))
+
+        class HangsAfterwards:
+            def __init__(self, settings, io):
+                self.io, self.two = io, io.mqtt().source("two")
+
+            def read(self):
+                value = float(self.two.text())
+                self.io.sleep(12)
+                return {"value": value}
+
+        slow = device(HangsAfterwards)
+        self.assertEqual((slow.read(), slow.age), ({"value": 6}, 12))
+
+        class TakesTwice:
+            def __init__(self, settings, io):
+                self.one, self.deliver = io.mqtt().source("one"), io._io.topics.deliver
+
+            def read(self):
+                value = float(self.one.text())
+                self.deliver("one", b"7")
+                self.one.text()
+                return {"value": value}
+
+        twice = device(TakesTwice)
+        self.assertEqual((twice.read(), twice.age), ({"value": 5}, 7200))
+        self.assertEqual((twice.read(), twice.age), ({"value": 7}, 0), "and the next read begins anew")
         entered, go = threading.Event(), threading.Event()
 
         class Hangs:

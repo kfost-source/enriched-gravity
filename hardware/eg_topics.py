@@ -45,6 +45,11 @@ def topic_ok(topic, wildcards=False):
     return topic
 
 
+def older(a, b):
+    """The greater of two ages. None is an age that nobody knows, and counts as the greatest."""
+    return None if a is None or b is None else max(a, b)
+
+
 class Source:
     """One value on one topic. `where` is TOPIC, or TOPIC#PATH for a value inside JSON."""
 
@@ -52,7 +57,7 @@ class Source:
         self.topics = topics
         self.topic, _, self.path = where.partition("#")
         self.age = 0  # of what get() gave last, in seconds. None: nobody knows
-        self.used = False
+        self.used, self.oldest = False, 0  # since Claimed.begin()
         topics.subscribe(topic_ok(self.topic))
 
     def count(self):
@@ -65,8 +70,8 @@ class Source:
         if message is None:
             raise OSError("no message on %s yet" % self.topic)
         payload, at, kept = message
-        self.used = True
         self.age = None if kept else (self.topics.clock_ms() - at) / 1000
+        self.used, self.oldest = True, older(self.age, self.oldest)
         return pick(payload, self.path), (self.topics.clock_ms() - at) / 1000, kept
 
     def text(self):
@@ -166,12 +171,12 @@ class Claimed:
 
     def begin(self):
         for source in self._used:
-            source.age, source.used = 0, False
+            source.used, source.oldest = False, 0
 
     def age(self):
         """Of the oldest value that was used since begin(), in seconds. None: nobody knows. That is also the answer if
         nothing was used, because then the driver gave something that it had kept."""
-        ages = [source.age for source in self._used if source.used]
+        ages = [source.oldest for source in self._used if source.used]
         return None if None in ages or (self._used and not ages) else max(ages, default=0)
 
     def publish(self, topic, payload):
