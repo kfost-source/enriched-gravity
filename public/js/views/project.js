@@ -34,6 +34,7 @@ export const isMachine = (p) => !!p.scene?.objects.some((o) => o.props?.model ==
 export const hasOutputs = (p) => p.channelDefs.some((c) => c.kind === 'actuator');
 
 const FRESH_MS = 15_000, SILENT_MS = 25_000, DOUBT_MS = 2500;
+let connect = null; // the ways to connect equipment, once they are loaded
 let machineScreen = null; // loaded only for a project that has one
 let has3d = 'WebGLRenderingContext' in window; // set to false if the 3D view then fails to start
 let had3d = false; // it did start here before, so a failure is a passing one
@@ -665,6 +666,12 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /* ================= Hardware ================= */
   function hardwareTab() {
+    if (!connect) {
+      let gone = false;
+      body.append(loadingNote('Loading the ways to connect equipment'));
+      import('./connect.js').then((m) => (connect = m), (e) => { connect = {}; if (!gone) toast(e.message, 'bad'); }).then(() => gone || drawTab()).finally(() => { if (!connect.connectSection) connect = null; });
+      return { destroy() { gone = true; } };
+    }
     const setSource = async (v) => {
       try {
         await api.patch(`/api/projects/${id}`, { sim: v === 'sim' });
@@ -707,8 +714,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       }
     };
     const equipment = h('div');
-    let links = null, gone = false;
-    import('./connect.js').then((m) => { if (gone) return; links = m.connectSection(equipment, { path, project: () => project, reload, addNode, lost: () => linkLost }); }).catch((e) => gone || toast(e.message, 'bad'));
+    connect.connectSection?.(equipment, { path, project: () => project, reload, addNode, lost: () => linkLost });
     body.append(
       equipment,
       h('div.split.mt',
@@ -733,7 +739,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
               h('td', ago(n.lastSeen)), h('td.small', n.channels.length ? n.channels.join(', ') : '–'),
               h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => removeNode(n) } }, icon('trash', 14), 'Remove')))))))
           : h('p.muted.mt', 'No controller yet. ', project.sim ? 'Add one when your controller is ready; until then the project runs in simulation.' : 'Without one, no output of this project can be switched. To try the project without a controller, choose Simulation above.')));
-    return { onDesign: drawTab, onNodes: drawTab, onLink: drawTab, destroy() { gone = true; links?.destroy(); } };
+    return { onDesign: drawTab, onNodes: drawTab, onLink: drawTab };
   }
 
   /* ================= AI ================= */
