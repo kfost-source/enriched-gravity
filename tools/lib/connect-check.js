@@ -125,6 +125,7 @@ export async function connectChecks(fx, check, shots, axe) {
         await page.until(`${widgets}.includes('Tank level 63.0%')`, 'the reading of the program');
         await page.eval(`(location.hash = '#/p/${project.id}/hardware', 1)`);
         await page.until(`document.querySelectorAll('.linked > li').length === 2`);
+        assert.equal(await page.eval(`document.querySelector('main').innerText.split('Shed computer').length - 1`), 1, 'the program is listed once');
         await look('list');
       });
       await page.close();

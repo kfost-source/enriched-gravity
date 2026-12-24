@@ -714,6 +714,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
       import('./connect.js').then((m) => (waysIn = m), (e) => { waysIn = {}; if (!gone) toast(e.message, 'bad'); }).then(() => gone || drawTab()).finally(() => { if (!waysIn?.connectSection) waysIn = null; });
       return { destroy() { gone = true; } };
     }
+    // A program that only brings readings is in the list of equipment already.
+    const boards = project.nodeList.filter((n) => n.channels.length || n.refusedLimits || !project.linkList?.some((l) => l.node === n.id));
     const setSource = async (v) => {
       try {
         await api.patch(`/api/projects/${id}`, { sim: v === 'sim' });
@@ -775,13 +777,14 @@ export function projectView(main, id, firstTab, known, saved = null) {
             h('li', h('span', 'Reference client: '), h('code', 'hardware/eg_node.py'), h('span', ' (Python standard library only). Protocol: '), h('code', 'hardware/README.md'), '.'))))),
       h('section.card.mt',
         h('div.row.between', h('div', h('span.eyebrow', 'Controllers'), h('h2', { style: { 'margin-top': '6px' } }, 'In this project')), h('button.btn', { type: 'button', on: { click: addNode } }, icon('plus', 16), 'Add controller')),
-        project.nodeList.length
+        boards.length
           ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th', h('span.sr-only', 'Actions')))),
-            h('tbody', project.nodeList.map((n) => h('tr', h('td', n.name, h('div.small.faint.mono', n.id)),
+            h('tbody', boards.map((n) => h('tr', h('td', n.name, h('div.small.faint.mono', n.id)),
               h('td', linkLost ? h('span.chip.warn', h('span.dot'), 'Not known') : n.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), 'Offline'), refusedLimits(n)),
               h('td', ago(n.lastSeen)), h('td.small', n.channels.length ? n.channels.join(', ') : '–'),
               h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => removeNode(n) } }, icon('trash', 14), 'Remove')))))))
-          : h('p.muted.mt', 'No controller yet. ', project.sim ? 'Add one when your controller is ready; until then the project runs in simulation.' : 'Without one, no output of this project can be switched. To try the project without a controller, choose Simulation above.')));
+          : h('p.muted.mt', 'No controller yet. ', project.sim ? 'Add one when your controller is ready; until then the project runs in simulation.' : 'Without one, no output of this project can be switched. To try the project without a controller, choose Simulation above.'),
+        boards.length < project.nodeList.length ? h('p.hint.mt', 'Programs that only bring readings are listed above, under “Your equipment”.') : null));
     return { onDesign: drawTab, onNodes: drawTab, onLink: drawTab };
   }
 

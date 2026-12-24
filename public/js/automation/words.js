@@ -37,12 +37,16 @@ function days(list) {
   return list.map((d) => DAYS[d - 1]).join(', ');
 }
 
+const wall = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
+/** "22:00", as it is stored, the way the field for a time shows it here: 22:00 or 10:00 PM */
+const atTime = (hhmm) => wall.format(Date.parse(`2000-01-01T${hhmm}Z`));
+
 /** When a program runs, as a sentence. `channel` finds a channel by key, `batches` lists the batches. */
 export function describe(p, channel, batches = []) {
   const out = channel(p.output);
   const does = out ? `${out.label} ${out.type === 'boolean' ? amount(out, p.value) : `at ${amount(out, p.value)}`}` : `"${p.output}" (removed)`;
   if (p.type === 'schedule') {
-    const when = p.from === p.to ? (p.from === '00:00' ? 'all day' : `from ${p.from} for 24 hours`) : `${p.from} to ${p.to}`;
+    const when = p.from === p.to ? (p.from === '00:00' ? 'all day' : `from ${atTime(p.from)} for 24 hours`) : `${atTime(p.from)} to ${atTime(p.to)}`;
     return `${does}. ${days(p.days)}, ${when}${p.everySec ? `, ${duration(p.forSec)} every ${duration(p.everySec)}` : ''}.`;
   }
   const s = channel(p.sensor);

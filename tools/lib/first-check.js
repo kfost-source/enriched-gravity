@@ -78,6 +78,29 @@ export async function firstChecks(fx, check, shots, axe) {
         assert.ok(await page.eval(`(() => { const r = document.querySelector('.modal .waiting').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`), 'what it waits for is in sight');
         await picture('first-connect');
       });
+      await check(`${size}: backups are easy to find, and each one fits its line`, async () => {
+        const PHRASE = 'copper lantern river maple';
+        await page.eval(`(location.hash = '#/settings', 1)`);
+        await page.until(`document.querySelector('a[href="#/security/backups"]')`);
+        await page.click('a[href="#/security/backups"]');
+        await page.until(`(() => { const r = document.querySelector('#backups h2')?.getBoundingClientRect(); return document.querySelector('#backups .btn.primary') && document.querySelectorAll('.table').length && r.top >= 0 && r.bottom < innerHeight; })()`, 'the backups in sight');
+        await page.click('#backups .btn.primary');
+        await page.until(`document.querySelectorAll('.modal input').length === 3`);
+        await page.eval(`(() => { const [own, one, two] = document.querySelectorAll('.modal input'); own.value = ${JSON.stringify(hub.password)}; one.value = two.value = '${PHRASE}'; two.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return 1; })()`);
+        await page.until(`!document.querySelector('.modal') && document.querySelector('.rows li')`, 'a backup, made with Enter', 60_000);
+        assert.ok(await page.eval(`(() => { const box = document.querySelector('#backups').getBoundingClientRect(); return [...document.querySelectorAll('.rows button')].every((b) => b.getBoundingClientRect().right <= box.right) && document.querySelector('.rows b').getClientRects().length === 1; })()`), 'nothing is cut off, and the date takes one line');
+        await picture('first-backups');
+        if (source) await axeCheck(page, source);
+      });
+      await check(`${size}: the page for the AI connection starts with Claude and ChatGPT, and says why a button is off`, async () => {
+        await page.eval(`(location.hash = '#/ai', 1)`);
+        await page.until(`document.querySelectorAll('.split .card').length >= 2`);
+        const cards = await page.eval(`[...document.querySelectorAll('main .card')].slice(0, 3).map((c) => c.innerText)`);
+        assert.match(cards[0], /^Claude[^]*Possible once this hub has a public HTTPS address/);
+        assert.match(cards[1], /^ChatGPT[^]*Possible once this hub has a public HTTPS address/);
+        assert.match(cards[2], /^Connect right now[^]*claude mcp add/);
+        await picture('first-ai');
+      });
       await page.close();
     } finally {
       await hub.destroy();

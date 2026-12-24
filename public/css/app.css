@@ -310,6 +310,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .table th { text-align: left; font-size: 12.5px; color: var(--muted); font-weight: 500; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .table td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .table tr:last-child td { border-bottom: 0; }
+.rows { list-style: none; margin: 0; padding: 0; } .rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 0; border-bottom: 1px solid var(--line); } .rows > li > .grow { flex: 1 1 200px; } .rows b { margin-right: 12px; }
 .table-wrap { position: relative; overflow-x: auto; }
 
 /* ---------- signed-out screens ---------- */

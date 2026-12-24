@@ -111,11 +111,12 @@ export async function aiView(main) {
           : [port ? h('div.notice.warn', icon('alert'), h('span', `Claude only connects to the standard HTTPS port, 443. This hub’s address has another one: ${new URL(c.mcpUrl).host}.`)) : null,
             h('p.muted', mine.length ? `${v.name} can reach this hub. Its permissions are listed below.` : `Three short steps in ${v.name}, then one approval here.`),
             v.note ? h('p.hint', v.note, ' ', h('a.in-text', { href: v.noteLink, target: '_blank', rel: 'noopener noreferrer' }, 'OpenAI’s page about it')) : null,
-            h('div.row.wrap', h('button.btn', { type: 'button', class: mine.length ? '' : 'primary', disabled: inside || port, on: { click: pair(id) } }, icon('spark', 15), mine.length ? `Connect ${v.name} again` : `Connect ${v.name}`))]));
+            h('div.row.wrap', h('button.btn', { type: 'button', class: mine.length ? '' : 'primary', disabled: inside || port, on: { click: pair(id) } }, icon('spark', 15), mine.length ? `Connect ${v.name} again` : `Connect ${v.name}`)),
+            inside ? h('p.hint', 'Possible once this hub has a public HTTPS address. ', h('a.in-text', { href: '#/online' }, 'How to go online')) : null]));
     };
     const reach = inside ? h('div.notice.warn', { style: { 'margin-bottom': '16px' } }, icon('alert'), h('span', onlyHere
-      ? 'This hub is only on this computer (localhost). Programs on it, such as Claude Code, can connect right now. Claude and ChatGPT on the web connect from the internet, so they need a public HTTPS address first. '
-      : `This hub’s address (${new URL(c.mcpUrl).host}) only works inside your own network. Claude Code can connect from there. Claude and ChatGPT on the web connect from the internet, so they need a public HTTPS address first. `, h('a.in-text', { href: '#/online' }, 'How to go online'))) : null;
+      ? 'This hub is only on this computer (localhost). Programs on it, such as Claude Code, can connect right now. Claude and ChatGPT on the web connect from the internet, so they need a public HTTPS address first.'
+      : `This hub’s address (${new URL(c.mcpUrl).host}) only works inside your own network. Claude Code can connect from there. Claude and ChatGPT on the web connect from the internet, so they need a public HTTPS address first.`)) : null;
 
     /* ----- everything else ----- */
     const guide = h('div.mt-lg');
@@ -143,7 +144,7 @@ export async function aiView(main) {
     };
     const tabs = segmented([['code', 'Claude Code'], ['desktop', 'Claude Desktop bridge'], ['other', 'Another app']], which, (v) => { which = v; clear(guide).append(panels[v]()); });
     guide.append(panels[which]());
-    const more = h('details.card.mt', { open: moreOpen ?? inside, on: { toggle: (e) => { moreOpen = e.target.open; } } }, h('summary', h('b', 'Other ways to connect')), h('div.mt', tabs), guide);
+    const more = h('details.card.mt', { open: moreOpen ?? inside, on: { toggle: (e) => { moreOpen = e.target.open; } } }, h('summary', h('b', inside ? 'Connect right now: Claude Code and other programs' : 'Other ways to connect')), h('div.mt', tabs), guide);
 
     /* ----- connections ----- */
     const create = () => {
@@ -202,7 +203,7 @@ export async function aiView(main) {
         : 'Off. To chat with Claude or ChatGPT while drafting a project, set one up on the server (README → “In-app brainstorming”). This uses a paid API account, separate from your Claude or ChatGPT subscription. The hub never stores an API key and never asks for one in the browser.')),
       h('span.chip', { class: assistant.available ? 'ok' : '' }, assistant.available ? 'On' : 'Off')));
 
-    clear(wrap).append(...[reach, inside ? more : null, h(inside ? 'div.split.mt' : 'div.split', service('claude'), service('chatgpt')), connections, inside ? null : more, rules, brainstorm].filter(Boolean));
+    clear(wrap).append(...[reach, h('div.split', service('claude'), service('chatgpt')), inside ? more : null, connections, inside ? null : more, rules, brainstorm].filter(Boolean));
   }
 
   await draw();

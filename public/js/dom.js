@@ -161,6 +161,21 @@ export async function copyText(text, what = 'Copied') {
   }
 }
 
+/** Two ways to keep recovery codes: copy them, or save them as a file that can be printed. */
+export function keepCodes(codes) {
+  const text = codes.join('\n');
+  const save = () => {
+    const url = URL.createObjectURL(new Blob([`Recovery codes for the hub at ${location.origin}\nEach one works once, in place of the authenticator code.\n\n${text}\n`], { type: 'text/plain' }));
+    const a = h('a', { href: url, download: 'recovery-codes.txt' });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+  return h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: () => copyText(text, 'Recovery codes copied') } }, icon('copy', 14), 'Copy all'),
+    h('button.btn.sm', { type: 'button', on: { click: save } }, icon('save', 14), 'Save as a file'));
+}
+
 /* ---------- loading, empty and error states ---------- */
 
 const bar = (width, height, top = 0) => h('span.skel', { style: { width, height: `${height}px`, 'margin-top': `${top}px` } });

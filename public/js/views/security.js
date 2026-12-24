@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Security centre: trusted devices, sessions, recovery codes, password, audit trail.
-import { h, clear, icon, skeletonCards, field, toast, modal, confirmDialog, copyText, toggle, ago, dateTime } from '../dom.js';
+import { h, clear, icon, skeletonCards, field, toast, modal, confirmDialog, keepCodes, toggle, ago, dateTime } from '../dom.js';
 import { api } from '../api.js';
 import { keeping, setKeeping } from '../offline.js';
 import { backupSection } from './backup.js';
@@ -22,11 +22,11 @@ const EVENTS = { // every event the hub writes, see test/event-names.test.js
 const eventName = (name) => EVENTS[name] ?? (name.startsWith('mcp:') ? `AI used ${name.slice(4).replaceAll('_', ' ')}` : null) ?? (name[0].toUpperCase() + name.slice(1)).replaceAll('_', ' ');
 
 export async function securityView(main) {
-  const wrap = h('div', h('div.col.gap-lg', skeletonCards(3)));
+  const first = h('div', h('div.col.gap-lg', skeletonCards(1))), wrap = h('div'); // the backups stand between the two
   main.append(
     h('header.page-head', h('div', h('span.eyebrow', 'Security'), h('h1', { style: { 'margin-top': '6px' } }, 'Who and what can reach your systems'),
       h('p', 'One owner, an explicit list of trusted devices, and a record of everything that changes access.'))),
-    wrap,
+    first, backupSection(), wrap,
     h('section.card.mt', h('div.row.between.top',
       h('div.grow', h('h2', 'Keep the last readings on this device'),
         h('p.muted', { style: { 'margin-top': '6px' } }, 'Lets this browser show the last known readings when the hub cannot be reached. It keeps project names, the model and the latest value of each channel, not briefs, plant records, keys or passwords. They are removed when you sign out. Anyone who can use this browser profile could read them, so turn this off on a shared computer.')),
@@ -37,8 +37,7 @@ export async function securityView(main) {
         } catch {
           toast('This browser did not allow the change.', 'bad');
         }
-      }, 'Keep the last readings on this device'))),
-    backupSection());
+      }, 'Keep the last readings on this device'))));
 
   async function draw(background = false) {
     const d = await api.get('/api/security', { background });
@@ -136,7 +135,7 @@ export async function securityView(main) {
       try {
         const r = await api.post('/api/auth/recovery-codes');
         modal({ title: 'New recovery codes (shown once)', body: h('div.col.gap-lg', h('div.codes', r.recoveryCodes.map((c) => h('span', c))),
-          h('button.btn.sm', { type: 'button', on: { click: () => copyText(r.recoveryCodes.join('\n'), 'Recovery codes copied') } }, icon('copy', 14), 'Copy all')), actions: [{ label: 'I saved them', kind: 'primary' }] });
+          keepCodes(r.recoveryCodes)), actions: [{ label: 'I saved them', kind: 'primary' }] });
         draw();
       } catch (e) {
         if (e.code !== 'cancelled') toast(e.message, 'bad');
@@ -152,7 +151,8 @@ export async function securityView(main) {
 
     // Keep the keyboard where it was, if the same button is still in the same place.
     const all = () => [...wrap.querySelectorAll('button')], was = all(), at = was.indexOf(document.activeElement);
-    clear(wrap).append(posture, devices, sessions, creds, audit);
+    clear(first).append(posture);
+    clear(wrap).append(devices, sessions, creds, audit);
     const now = all();
     if (at >= 0 && now.length === was.length && now[at].textContent === was[at].textContent) now[at].focus({ preventScroll: true });
   }
@@ -160,6 +160,7 @@ export async function securityView(main) {
   // Refresh in the background, but never under the owner's hands.
   const inUse = () => document.hidden || document.querySelector('.overlay') || (wrap.contains(document.activeElement) && document.activeElement.matches('input, textarea, select')) || (wrap.contains(getSelection().anchorNode) && !getSelection().isCollapsed);
   await draw();
+  if (location.hash.endsWith('/backups')) document.getElementById('backups')?.scrollIntoView();
   const timer = setInterval(() => !inUse() && draw(true).catch(() => {}), 15000);
   return { destroy: () => clearInterval(timer) };
 }

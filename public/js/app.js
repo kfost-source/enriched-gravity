@@ -90,7 +90,7 @@ let spokenFor = null; // the address whose page was named last
 function nameWindow() {
   const [, a, b, c] = (location.hash || '#/').replace(/\?.*$/, '').split('/');
   const project = a === 'p' && projects.find((p) => p.id === b);
-  const page = project ? `${tabName(c)}, ${project.name}` : a === 'p' ? 'Project' : a === 'online' ? 'Going online' : a === 'alerts' ? 'Alerts' : (NAV.find(([href]) => href === `#/${a ?? ''}`) ?? NAV[0])[2];
+  const page = project ? `${tabName(c || (project.objects ? 'twin' : 'dashboard'))}, ${project.name}` : a === 'p' ? 'Project' : a === 'online' ? 'Going online' : a === 'alerts' ? 'Alerts' : (NAV.find(([href]) => href === `#/${a ?? ''}`) ?? NAV[0])[2];
   const title = `${page} · ${APP}`;
   if (document.title !== title) spoken.textContent = ''; // never an old name
   document.title = title;
