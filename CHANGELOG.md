@@ -23,6 +23,10 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
   a copy is saved first.
 - **Controllers keep the most per day also when the hub's date jumps,** as the hub does. Update `eg_node.py` or `eg_limits.py` on them.
 
+### Better
+
+- **Settings** end with the version of the app and a link to what changed in it.
+
 ## 1.0.0
 
 The app grew from a simulated twin into a hub that can look after real systems: it has limits, an emergency stop,
