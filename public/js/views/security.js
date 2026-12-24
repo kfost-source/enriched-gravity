@@ -6,14 +6,17 @@ import { keeping, setKeeping } from '../offline.js';
 import { backupSection } from './backup.js';
 
 /** What the log calls an event, in words. The log itself keeps its own names. */
-const EVENTS = {
-  automation_changed: 'Automation changed', automation_off: 'Automation switched off', automation_on: 'Automation switched on', automation_reset: 'Automation started over',
-  backup_created: 'Backup made', backup_deleted: 'Backup deleted', backup_downloaded: 'Backup downloaded', backup_restored: 'Backup restored', restore_prepared: 'Restore prepared', restore_cancelled: 'Restore cancelled', restore_undone: 'Restore undone',
+const EVENTS = { // every event the hub writes, see test/event-names.test.js
+  ai_control: 'AI control switched on or off', automation_changed: 'Automation changed', automation_off: 'Automation switched off', automation_on: 'Automation switched on', automation_reset: 'Automation started over',
+  backup_created: 'Backup made', backup_deleted: 'Backup deleted', backup_downloaded: 'Backup downloaded', backup_failed: 'Backup failed', backup_restored: 'Backup restored', restore_prepared: 'Restore prepared', restore_failed: 'Restore failed', restore_cancelled: 'Restore cancelled', restore_undone: 'Restore undone',
   batch_created: 'Batch started', batch_deleted: 'Batch deleted', command: 'Output set', data_exported: 'Data downloaded', date_confirmed: 'Date confirmed', design_updated: 'Design changed', data_source: 'Simulation or live hardware chosen',
   device_pending: 'New device asked to sign in', device_revoked: 'Device revoked', device_trusted: 'Device approved', emergency_stop: 'Emergency stop pressed', emergency_stop_released: 'Emergency stop released',
+  dosing_continued: 'Dosing continued', dosing_off: 'Dosing switched off', dosing_on: 'Dosing switched on', dosing_plan_changed: 'Dosing plan changed', dosing_plan_deleted: 'Dosing plan deleted',
+  link_created: 'Address for equipment made', link_readings: 'Readings of equipment chosen', link_removed: 'Equipment removed', link_renewed: 'New address for equipment made',
   login: 'Signed in', login_failed: 'Sign-in failed', login_throttled: 'Sign-in slowed down after too many tries', logout: 'Signed out', session_ended: 'Sign-in ended', machine_request: 'Request to the machine', node_created: 'Controller added', node_removed: 'Controller removed',
-  oauth_approved: 'AI connection approved', oauth_connected: 'AI connected', oauth_denied: 'AI connection refused', output_limits_refused: 'A controller refused the limits', pairing_window: 'Pairing window',
-  password_changed: 'Password changed', password_check_failed: 'Wrong password entered', photo_deleted: 'Photo deleted', project_created: 'Project created', project_deleted: 'Project deleted', recovery_codes_regenerated: 'New recovery codes made',
+  oauth_approved: 'AI connection approved', oauth_client_refused: 'AI app refused', oauth_client_registered: 'AI app asked to connect', oauth_connected: 'AI connected', oauth_denied: 'AI connection refused', oauth_refresh_retry: 'AI asked for its access again', oauth_refresh_reuse: 'AI connection ended, because an old key was used',
+  oauth_registration_flood: 'Too many AI apps asked to connect', output_limits_refused: 'A controller refused the limits', pairing_opened: 'Pairing code made', pairing_window: 'Pairing window',
+  password_changed: 'Password changed', password_check_failed: 'Wrong password entered', photo_deleted: 'Photo deleted', probe_calibrated: 'Probe calibrated', project_created: 'Project created', project_deleted: 'Project deleted', recovery_codes_regenerated: 'New recovery codes made',
   setup_complete: 'Owner account created', stepup_failed: 'Wrong authenticator code entered', token_created: 'Access token created', token_revoked: 'AI connection removed',
 };
 const eventName = (name) => EVENTS[name] ?? (name.startsWith('mcp:') ? `AI used ${name.slice(4).replaceAll('_', ' ')}` : null) ?? (name[0].toUpperCase() + name.slice(1)).replaceAll('_', ' ');

@@ -2,12 +2,10 @@
 // Shows what a preview found: when each output would run, and where a limit would step in.
 import { h, s, clear } from '../dom.js';
 import { trendChart } from '../plants/trend.js';
-import { amount, duration } from './words.js';
-
-const clock = (t) => new Date(t).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+import { amount, duration, projectClock } from './words.js';
 
 /** One bar for one output over the whole time. Drawn in per cent, so it fits any width. */
-function lane(c, o, r) {
+function lane(c, o, r, clock) {
   const span = r.to - r.from, W = 1000;
   const values = o.spans.map((x) => Math.abs(x[2]));
   const most = Math.max(...values, 1e-9);
@@ -47,7 +45,8 @@ function lane(c, o, r) {
 }
 
 /** @returns {{destroy}} */
-export function drawPreview(host, r, { channel, programs }) {
+export function drawPreview(host, r, { channel, programs, timeZone }) {
+  const zone = projectClock(timeZone, [r.from, r.to]), clock = zone.text;
   const charts = [];
   const outs = Object.entries(r.outputs).map(([k, o]) => [channel(k), o]).filter(([c]) => c);
   const involved = outs.filter(([c, o]) => o.starts || programs.some((p) => p.output === c.key));
@@ -57,8 +56,8 @@ export function drawPreview(host, r, { channel, programs }) {
     if (c && c.type !== 'boolean' && points.length > 1) charts.push(trendChart({ title: `${c.label}, simulated`, points, format: (v) => amount(c, v), when: clock, label: `${c.label} during the preview, simulated.` }));
   }
   clear(host).append(h('div',
-    h('p.muted', `Simulated ${r.days === 1 ? 'day' : 'week'} from ${clock(r.from)}. Nothing was switched.`),
-    h('div.lanes.mt', involved.map(([c, o]) => lane(c, o, r)), h('div.row.between.small.faint', h('span', clock(r.from)), h('span', clock(r.to)))),
+    h('p.muted', `Simulated ${r.days === 1 ? 'day' : 'week'} from ${clock(r.from)}. Nothing was switched.${zone.name ? ` Times are in the time zone of the project, ${zone.name}.` : ''}`),
+    h('div.lanes.mt', involved.map(([c, o]) => lane(c, o, r, clock)), h('div.row.between.small.faint', h('span', clock(r.from)), h('span', clock(r.to)))),
     charts.length ? h('div.trends.mt', charts.map((c) => c.el)) : null,
     faults.length ? h('div.notice.warn.mt', h('div', h('b', 'Some rules could not run'), faults.map(([p, f]) => h('div', `${p.name}: ${f.why} (${clock(f.t)}).`)))) : null,
     h('h3.mt', 'Where a limit steps in'),

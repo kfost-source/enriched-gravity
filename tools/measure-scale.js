@@ -20,10 +20,10 @@ import { execFileSync, spawn } from 'node:child_process';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { Hub } from './lib/hub.js';
 import { Firefox } from './lib/firefox.js';
+import { openDatabase } from './lib/database.js';
 
 const { values: opt } = parseArgs({ options: { projects: { type: 'string', default: '50' }, runs: { type: 'string', default: '5' }, slow: { type: 'string' }, only: { type: 'string' }, root: { type: 'string' }, 'no-card': { type: 'boolean', default: false } } });
 const COUNT = Math.max(1, Number(opt.projects) || 50), RUNS = Math.max(1, Number(opt.runs) || 5);
@@ -36,7 +36,7 @@ const rows = [];
 const note = (name, list, goal) => rows.push({ name, middle: middle(list), worst: Math.max(...list), goal });
 
 function yearOfHours(hub, projects) {
-  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
   const add = db.prepare('INSERT OR REPLACE INTO hourly (project, channel, simulated, hour, n, ms, avg, min, max) VALUES (?, ?, 1, ?, 360, 3600000, ?, ?, ?)');
   const end = Date.now() - (Date.now() % HOUR);
   let n = 0;

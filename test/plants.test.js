@@ -8,10 +8,10 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { cleanJpeg } from '../server/jpeg.js';
 import { createV010 } from './fixtures/v0.1.0.js';
 import { unitsFor, daysBetween, dayNumber, toDateInput, fromDateInput, endOfDateInput } from '../public/js/plants/units.js';
+import { openDatabase } from '../tools/lib/database.js';
 
 const root = path.resolve(import.meta.dirname, '..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-plants-'));
@@ -278,7 +278,7 @@ test('a chart gets the log entries of its time and the targets of what is growin
 
 test('deleting a batch or a project removes its log', async () => {
   const count = () => {
-    const db = new DatabaseSync(path.join(dir, 'enriched-gravity.db'), { timeout: 5000 });
+    const db = openDatabase(path.join(dir, 'enriched-gravity.db'));
     const n = db.prepare('SELECT (SELECT COUNT(*) FROM batches WHERE project = ?) AS b, (SELECT COUNT(*) FROM grow_log WHERE project = ?) AS l').get(pid, pid);
     db.close();
     return [n.b, n.l];
@@ -289,7 +289,7 @@ test('deleting a batch or a project removes its log', async () => {
   assert.equal((await call('DELETE', `${P()}/batches/${b.id}`)).status, 200);
   assert.deepEqual(count(), [batches - 1, entries - 1]);
   // Deleting a project needs a fresh authenticator check, so do what that route does to the table.
-  const db = new DatabaseSync(path.join(dir, 'enriched-gravity.db'), { timeout: 5000 });
+  const db = openDatabase(path.join(dir, 'enriched-gravity.db'));
   db.prepare("DELETE FROM docs WHERE col = 'projects' AND id = ?").run(pid);
   db.close();
   assert.deepEqual(count(), [0, 0]);

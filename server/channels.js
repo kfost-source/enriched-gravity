@@ -6,10 +6,10 @@ import { col, db, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateChannels } from './schema.js';
-import { checkDesign, offWouldMove, programsWith, remembersOutput, saveDesign, whyNotOff } from './automation.js';
+import { checkDesign, hasLimits, offWouldMove, programsWith, remembersOutput, saveDesign, whyNotOff } from './automation.js';
 import { inPlan } from './dosing-hub.js';
 import { restValue } from './limits.js';
-import { broadcast, commandWaits, forgetReading, restSimulated } from './telemetry.js';
+import { broadcast, commandWaits, forgetReading, restSimulated, safeValues } from './telemetry.js';
 import { view } from './projects.js';
 
 const FIELDS = ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'usual'];
@@ -109,8 +109,10 @@ function changed(old, input) {
 
 const named = (c) => `${c.kind === 'sensor' ? 'sensor' : 'output'} "${c.label}" (${c.key})`;
 export const keyInUse = (p, key) => p.channels.some((c) => c.key === key);
-/** Whether an earlier sensor or output had this key: its readings, its running time and an "off" that still waits stay its own. */
-export const keyUsedOnce = (p, key) => !!known.get({ p: p.id, k: key }).n || remembersOutput(p, key) || commandWaits(p.id, key);
+/** Equipment whose reading once went to a sensor with this key would go on into the new one. */
+const fedByLink = (p, key) => col.links.all().some((l) => l.projectId === p.id && l.fields.some((f) => f.channel === key));
+/** Whether an earlier sensor or output had this key: its readings, its running time, its "off" and one that still waits stay its own. */
+export const keyUsedOnce = (p, key) => !!known.get({ p: p.id, k: key }).n || remembersOutput(p, key) || commandWaits(p.id, key) || fedByLink(p, key);
 
 /** Adds these to the project, in a transaction together with what `more` writes. */
 export function addChannels(p, added, ip, more) {
@@ -180,6 +182,10 @@ export function registerChannels(route) {
     if (inPlan(p, old.key)) refuse(409, 'channel_used', planned(old));
     const used = programsWith(p, old.key);
     if (used.length) refuse(409, 'channel_used', `${old.label} is used on the Automation tab, by: ${used.join(', ')}. Change or delete that first.`);
+    if (old.kind === 'actuator' && hasLimits(p, old.key)) {
+      const rest = restValue(old), to = old.type === 'boolean' ? 'off' : rest, own = safeValues(p)[old.key] !== rest;
+      refuse(409, 'design_conflict', `${old.label} has limits of its own. Open “Limits” for it on the Automation tab, delete its conditions, empty the other fields${own ? `, choose ${to} as its safe value` : ''} and save. Then switch it off, and remove it.`);
+    }
     const from = p.channels.filter((c) => SOURCES.some((f) => c.sim?.[f] === old.key)).map((c) => c.label);
     if (from.length) refuse(409, 'channel_used', `In Simulation, these are worked out from ${old.label}: ${from.join(', ')}. Remove them first, or ask your AI to change them.`);
     const channels = p.channels.filter((c) => c !== old);
