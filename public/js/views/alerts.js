@@ -102,7 +102,7 @@ export function alertsView(main, refresh) {
   }
   main.append(
     h('header.page-head', h('div', h('span.eyebrow', 'Alerts'), h('h1', { style: { 'margin-top': '6px' } }, 'What needs attention'),
-      h('p', 'Raised when a reading stays outside its limits, a sensor or controller goes quiet, a limit holds back an output, or the emergency stop is on. They show only here, inside the app: nothing is sent to your phone or email, and an alert never switches anything off.'))),
+      h('p', 'Raised when a reading stays outside its limits, a sensor or controller goes quiet, a limit holds back an output, or the emergency stop is on. To set the limits of a reading, press the gear on its card on the project’s dashboard and fill in “Warn below” or “Warn above”. On/off sensors do not raise alerts yet. Alerts show only here, inside the app: nothing is sent to your phone or email, and an alert never switches anything off.'))),
     lost, now, later, h('h2.mt-lg', 'History'), h('section.card.mt', past, more));
   loadPast(true);
   return { key: 'alerts', onAlerts: draw, destroy: () => (alive = false) };

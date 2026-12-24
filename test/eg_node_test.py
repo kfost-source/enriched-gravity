@@ -46,7 +46,7 @@ class Rig:
         self.cycles = cycles or max(1, len(self.hub))
         self.pump = 1          # as if left running by an earlier crash
         self.safe_calls = 0
-        self.values, self.acks, self.applied, self.events = [], [], [], []
+        self.values, self.acks, self.declined, self.applied, self.events = [], [], [], [], []
         self._read = read or (lambda rig: {"pump": rig.pump})
         self._apply, self._safe = apply, safe
         self.sleeps = 0
@@ -86,6 +86,7 @@ class Rig:
     def sync(self, _node, values, acks=(), describe=False, limits=0, refused=None, _retry=True):
         self.values.append(dict(values))
         self.acks.append(list(acks))
+        self.declined.append(_node.declined)
         self.events.append(("sync",))
         step = self.hub[len(self.values) - 1] if len(self.values) <= len(self.hub) else []
         if isinstance(step, BaseException):
@@ -962,6 +963,7 @@ class FromTheHub(unittest.TestCase):
                        read=lambda rig: {"pump": rig.pump, "level": levels[len(rig.values)]}).run()
         self.assertEqual([v["pump"] for v in rig.values], [0, 0, 1, 1, 1, 0, 0, 0, 1])
         self.assertIn("refused command for pump: level is too low", rig.log)
+        self.assertEqual([d for d in rig.declined if d], [{"c2b": "level is too low"}], "told to the hub, once")
         self.assertEqual(rig.safe_calls, 2, "only the pump was switched")
 
     def test_the_break_set_in_the_hub_begins_when_the_output_is_really_off(self):

@@ -77,6 +77,10 @@ devices, controllers and AI connections.
   The choice is kept on each device.
 - **Clearer where people got stuck:** restoring a backup, a new password, an empty project, a design that cannot be imported, and an output that is held back
   now say what is going on and what to do next.
+- **Made-up values cannot be taken for real ones:** going to Simulation asks first when real equipment is connected. While its readings are ignored,
+  every page of the project says so, and simulated cards look different.
+- **Honest about what does not run yet:** schedules on live hardware say that they are not running, limits say which controller has not confirmed them,
+  and a controller that refuses a command can tell why. Update `eg_node.py` on your controllers for that.
 - **Settings** end with the version of the app and a link to what changed in it.
 
 ### Safer

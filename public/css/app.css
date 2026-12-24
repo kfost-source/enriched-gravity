@@ -546,6 +546,11 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .widget .val small { font-size: 13px; color: var(--muted); margin-left: 5px; }
 .widget svg.sparkline { display: block; width: 100%; height: 38px; }
 .widget.warn { border-color: var(--warn-line); }
+/* Simulated values look different from real ones, also without reading anything. */
+.pretend .widget { border-style: dashed; border-color: var(--line-2); }
+.pretend .widget .head .dot { background: none; box-shadow: inset 0 0 0 1.5px var(--muted); }
+.ignored { margin-bottom: 14px; align-items: center; flex-wrap: wrap; }
+.ignored .grow { flex: 1 1 220px; }
 .widget.warn .val { color: var(--amber); }
 .widget.stale .val, .widget.stale .val small { color: var(--faint); }
 .widget.stale .gauge path.fg, .widget.stale .sparkline .line { stroke: var(--faint); }
