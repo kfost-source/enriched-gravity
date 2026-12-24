@@ -291,6 +291,7 @@ class Switches(WithPretend):
     def test_out_of_reach_is_never_off(self):
         pump = self.drive(self.client(), "switch.pump")
         self.there.set("switch.pump", "unavailable")
+        self.there.obeys = False
         time.sleep(0.5)
         self.assertRaises(OSError, pump.state)
         self.assertRaises(OSError, pump.safe)
@@ -366,7 +367,12 @@ class AtHome(WithPretend):
         names = {f["name"]: f["label"] for f in out["found"]}
         self.assertEqual(names, {"air": "Air", "home-assistant:sensor.air#state": "Air (Home Assistant)", "home-assistant:sensor.tank#state": "Tank"})
         it.incoming({"picked": ["air", "home-assistant:sensor.tank#state", "home-assistant:switch.pump#state"]}, out)
-        self.assertTrue(until(lambda: it.outgoing() == {"readings": {"air": 20.4, "home-assistant:sensor.tank#state": 19.5}}))
+
+        def next_one():
+            sent = it.outgoing()
+            it.incoming({}, sent)
+            return sent
+        self.assertTrue(until(lambda: next_one() == {"readings": {"air": 20.4, "home-assistant:sensor.tank#state": 19.5}}))
         self.there.set("sensor.new", "1", unit_of_measurement="V")
         time.sleep(0.5)
         it.looked = 0

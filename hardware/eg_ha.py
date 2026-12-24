@@ -82,10 +82,10 @@ def describe(entity_id, attributes):
         out.update(driver="mqtt_switch", point="on", settings=dict(settings, state=out["name"], state_on="on", state_off="off", command=PREFIX + entity_id, command_on="on", command_off="off"))
         return out
     settings.update(value=out["name"], stale_after=STALE_SECONDS)
-    out["less"] = attributes.get("device_class") in LESS
     if domain == "binary_sensor":
         out.update(driver="mqtt_contact", point="on", settings=dict(settings, on="on", off="off"))
         return out
+    out["less"] = attributes.get("device_class") in LESS
     unit = attributes.get("unit_of_measurement")
     if domain != "sensor" or not (unit or attributes.get("state_class")):
         return None  # words, or something that is no device
