@@ -68,9 +68,9 @@ export function channelForm(kind, { project, reload, done, old, off }) {
   const range = h('div.col.gap-lg', row(field('Unit', unit), field('Lowest', min), field('Highest', max), sensor ? null : field('Step', step)),
     sensor ? row(field('Warn below (optional)', warnLow), field('Warn above (optional)', warnHigh)) : null);
   const usualField = h('div'), usualHint = 'Shown in Simulation, a little up and down, until a controller sends real readings.';
-  const onOff = h('p.small.muted', 'On/off sensors do not raise alerts yet, for example when a leak is found. The dashboard and the history show them.');
+  const onOff = h('p.small.muted', 'An on/off sensor that you add yourself cannot warn about its state yet, for example that a leak was found. The dashboard and the history show it.');
   const draw = () => {
-    onOff.classList.toggle('hidden', !sensor || type !== 'boolean');
+    onOff.classList.toggle('hidden', !sensor || type !== 'boolean' || old?.warnHigh != null || old?.warnLow != null);
     range.classList.toggle('hidden', type === 'boolean');
     if (sensor) return usualField.replaceChildren(type === 'number' ? field('Usual value (optional)', usual, usualHint) : field('Usual state', usualOn, 'Shown in Simulation, until a controller sends real readings.'));
     const lo = val(min), hi = val(max), off = type === 'boolean' ? 0 : lo < hi ? safeValue({ type, min: lo, max: hi }) : null;

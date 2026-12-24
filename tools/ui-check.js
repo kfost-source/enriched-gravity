@@ -582,7 +582,7 @@ try {
     await page.until(`document.querySelector('.linkbar:not(.hidden)')`);
     await hub.start();
     await page.until(`document.querySelector('.linkbar.hidden') && document.querySelector('${LINE}')`, 'recovery', 20_000);
-    await page.until(`document.querySelector('.marks .mark.ok')`);
+    await page.until(`document.querySelector('.marks .dot.pulse')`);
   });
   await page.close();
 } catch (e) {

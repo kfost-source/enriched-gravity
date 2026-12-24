@@ -956,6 +956,19 @@ class FromTheHub(unittest.TestCase):
                 self.assertAlmostEqual(off - on, 50, delta=3)
                 os.remove(self.file)
 
+    def test_what_a_driver_says_stays_on_the_controller(self):
+        def apply(_rig, _channel, value):
+            if value:
+                raise eg_node.CommandRefused("cannot open /home/someone/key")
+
+        rig = self.rig([[command("c1")], [], []], apply=apply).run()
+        self.assertEqual([d for d in rig.declined if d], [{"c1": eg_node.DRIVER_REFUSED}])
+        self.assertIn("cannot open /home/someone/key", rig.log)
+
+    def test_reasons_are_dropped_with_a_message_that_failed(self):
+        rig = self.rig([[command("c1", value=float("inf"))], eg_node.NodeError("too long"), [], []]).run()
+        self.assertEqual([bool(d) for d in rig.declined][:4], [False, True, False, False])
+
     def test_an_interlock_stops_the_pump_by_itself(self):
         levels = [50] * 4 + [10] * 3 + [50] * 3
         rig = self.rig([[], [command("c1")], [], [], [], [command("c2")], [command("c2b")], [command("c3")], []],

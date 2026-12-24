@@ -77,7 +77,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   const quietFor = (key) => (!project?.sim && project?.quiet?.[key]) || 0;
   const isFresh = () => hubNow() - lastData < FRESH_MS || (!project?.sim && Object.entries(project?.quiet || {}).some(([k, ms]) => hubNow() - times[k] < ms));
   const setLocked = (on) => { if (on && !locked) losses++; locked = on || !!saved; ctl?.onLock?.(); };
-  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses, off: () => offValue(c), safeUnknown: () => !!project.safeUnknown, quiet: () => quietFor(c.key), edit: tab === 'dashboard' && mayAdd() ? editChannel : null }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
+  const widget = (c) => { const w = createWidget(c, { press, command, sim: () => !!project.sim, losses: () => losses, off: () => offValue(c), safeUnknown: () => !!project.safeUnknown, quiet: () => quietFor(c.key), edit: tab === 'dashboard' && mayAdd() ? editChannel : null }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
   // The hub's own clock minus this page's stopwatch, as [when heard, difference]; empty until the hub has
   // said. A message that came late makes the difference too small, so the largest of the last minute counts.
   let clocks = [], lastPress = 0;
@@ -154,12 +154,14 @@ export function projectView(main, id, firstTab, known, saved = null) {
   const estop = saved ? null : stopButton(id, () => ctl?.onAutomation?.()); // a saved copy never talks to the hub
   /** Real equipment is connected, and the page shows the simulation all the same. */
   function drawIgnored() {
-    const p = project || known, names = p?.sim && !saved ? [...new Set([...(p.linkList || []), ...(p.nodeList || [])].filter((x) => x.lastSeen).map((x) => x.name))] : [];
+    const p = project || known, names = p?.sim && !saved ? [...new Set([...(p.linkList || []), ...(p.nodeList || [])].filter((x) => x.online).map((x) => x.name))] : [];
     const said = names.join(', ');
+    ignored.querySelector('.btn')?.classList.toggle('hidden', tab === 'hardware'); // the switch is on that page
     if (ignored.dataset.said === said) return;
     ignored.dataset.said = said;
     ignored.classList.toggle('hidden', !said);
     clear(ignored).append(icon('wave'), h('div.grow', h('b', 'These values are made up. '), `The project is in Simulation, so what ${said} sends is ignored.`), h('a.btn.sm', { href: `#/p/${id}/hardware` }, 'Show real readings'));
+    ignored.querySelector('.btn').classList.toggle('hidden', tab === 'hardware');
   }
   let behind = false; // the hub uses another data source than this page shows, and a refresh is on its way
   let linkLost = false, missed = false; // missed: something may have changed while the hub was out of reach
@@ -203,7 +205,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     if (isMachine(p)) head.append(h('span.small.faint.at-machine', { 'data-tip': 'The machine decides and doses by itself. The app shows it and can only pass on requests.' }, icon('alert', 14), 'This app cannot stop the machine. Use its red button.'));
     body.classList.toggle('pretend', !!p.sim);
     const source = p.sim ? 'Simulation' : 'Live hardware';
-    const about = { class: p.sim ? 'sim' : '', 'data-tip': p.sim ? 'The hub calculates the readings itself. No hardware is connected.' : 'Readings come from your own equipment, and commands go to your own controllers.' };
+    const about = { class: p.sim ? 'sim' : '', 'data-tip': p.sim ? 'The hub calculates the values itself. Nothing shown here comes from real equipment.' : 'Readings come from your own equipment, and commands go to your own controllers.' };
     marks.append(...[h('span.mark.plain', { 'data-tip': `The size of this project.${by ? ` ${by}.` : ''}` }, p.tierName), saved ? h('span.mark', about, h('span.dot'), source) : sourceMark, project && !saved ? liveChip : null].filter(Boolean));
     sourceText.textContent = source;
     sourceMark.className = `mark ${about.class}`;
@@ -694,7 +696,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const setSource = async (v) => {
       // Pretend values would take the place of real ones, so this is asked first.
       const real = !project.sim && [...(project.linkList || []), ...project.nodeList].some((x) => x.lastSeen);
-      if (v === 'sim' && real && !(await confirmDialog('Go to Simulation?', 'Every page of this project will then show made-up values. What your equipment sends is ignored until you come back, which leaves a gap in the history and ends the open alerts. Outputs that still run are told to go to their safe value.', 'Show made-up values'))) return source.set('live');
+      if (v === 'sim' && real && !(await confirmDialog('Go to Simulation?', 'Every page of this project will then show made-up values. What your equipment sends is ignored until you come back, which leaves a gap in the history and ends the open alerts about readings. Outputs that still run are told to go to their safe value.', 'Show made-up values'))) return source.set('live');
       try {
         await api.patch(`/api/projects/${id}`, { sim: v === 'sim' });
         toast(v === 'sim' ? 'Simulation is on: all values are made up' : 'Listening for live hardware', 'ok');

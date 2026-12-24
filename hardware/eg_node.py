@@ -53,6 +53,10 @@ GRACE_SECONDS = 1             # how long an urgent call waits for the hardware c
 SYNC_SECONDS = 25             # longest wait for the hub, however slowly it answers
 
 
+# A driver may put anything into its reason, such as a path or an address. That stays in the log here.
+DRIVER_REFUSED = "its driver refused, and the log of the controller says why"
+
+
 class CommandRefused(Exception):
     """Raise this in apply_command() to decline a command without touching the output."""
 
@@ -765,6 +769,7 @@ class Controller:
         self.node, self.read, self.apply, self.safe, self.demo = node, read, apply, safe, demo
         self.acks = []          # commands applied since the last successful sync
         self.declined = {}      # command -> why it was refused, since then
+        self.driver_refused = None  # the last refusal that came from the owner's own code
         self.faults = {}        # sensor -> error, for faults that are still present
         self.failed_syncs = 0
         self.simulation = False  # the hub shows a simulation: nobody is watching these outputs
@@ -1287,6 +1292,7 @@ class Controller:
         try:
             reply = self.sync(values, want_channels)
         except Exception as e:
+            self.declined = {}  # only information: it must never be what makes a message too long, again and again
             self.failed_syncs += 1
             log(f"[node] sync failed: {why(e)}")
             if self.failed_syncs == FAIL_SAFE_AFTER:
@@ -1352,7 +1358,8 @@ class Controller:
             self.drive(channel, value)
             self.mine.add(channel)
             self.others.discard(channel)
-        except CommandRefused:
+        except CommandRefused as e:
+            self.driver_refused = e
             if self.interventions == interventions:  # nothing happened, so it does not count
                 if output:
                     vars(output).update(before[0])
@@ -1402,7 +1409,7 @@ class Controller:
             except CommandRefused as e:
                 log(f"[node] refused command for {channel}: {e}")
                 if len(self.declined) < 20:
-                    self.declined[cid] = str(e)[:160]
+                    self.declined[cid] = DRIVER_REFUSED if self.driver_refused is e else str(e)[:160]
                 continue
             except Exception as e:
                 log(f"[node] command failed: {why(e)}")

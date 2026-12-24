@@ -72,7 +72,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
     }
     if (nothing()) {
       return h('section.card', blank(machine ? { ic: 'bolt', title: 'The machine runs by itself', text: 'Its own controller decides when to mix, check and deliver. There is nothing to schedule here.', action: h('a.btn', { href: `#/p/${project.id}/dashboard` }, 'See what it is doing') }
-        : { ic: 'bolt', title: 'Nothing to switch yet', text: 'Schedules, rules and limits are for outputs such as a pump or a fan, and this project has none. Add one here, or ask your AI to design them.', action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, addOutput ? h('button.btn.primary', { type: 'button', on: { click: addOutput } }, icon('plus', 14), 'Add output') : null, h('a.btn', { href: `#/p/${project.id}/ai` }, 'Go to the AI tab')) }));
+        : { ic: 'bolt', title: 'Nothing to switch yet', text: 'Schedules, rules and limits are for outputs such as a pump or a fan, and this project has none. ' + (addOutput ? 'Add one here, or ask your AI to design them.' : 'Ask your AI to design them, or paste a design on the AI tab.'), action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, addOutput ? h('button.btn.primary', { type: 'button', on: { click: addOutput } }, icon('plus', 14), 'Add output') : null, h('a.btn', { href: `#/p/${project.id}/ai` }, 'Go to the AI tab')) }));
     }
     const programs = a.doc.programs.filter((p) => p.on);
     const text = a.enabled ? 'Your schedules and rules are running, in Simulation.'
@@ -104,7 +104,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
     };
     show();
     chips.push(show);
-    const ran = !L ? '' : a.simulation || v !== undefined ? ` · Ran ${duration(o.todayMs / 1000)} today` : ` · Counted as on for ${duration(o.todayMs / 1000)} today, because no controller reports it`;
+    const ran = !L ? '' : a.simulation ? ` · Ran ${duration(o.todayMs / 1000)} today` : o.todayMs ? ` · Counted as on for ${duration(o.todayMs / 1000)} today` : '';
     return h('li.auto-out', h('div.grow', h('div.row.wrap', h('b', c.label), chip), h('div.small', why),
       h('div.small.faint', a.broken ? 'Limits unknown' : lines.length ? lines.join(' · ') : 'No limits', ran)),
     h('div.row.wrap', o.manualLeftMs !== null ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: back to automatic`, on: { click: () => run('automation/manual', { channel: c.key }, 'Automatic again') } }, 'Back to automatic')
