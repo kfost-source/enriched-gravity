@@ -54,21 +54,21 @@ export async function reachChecks(fx, check, shots, axe) {
     for (const [size, width, height] of [['desktop', 1280, 800], ['phone', 390, 844], ['small phone', 320, 480]]) {
       const page = await fx.page({ width, height, cookies: hub.cookies });
       const press = (sel, text) => page.until(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => x.innerText.includes(${JSON.stringify(text)}) && !x.disabled && !x.closest('.estop')); e?.focus(); e?.click(); return e; })()`, `${sel} "${text}"`);
-      const typed = `[...document.querySelectorAll('.modal')].at(-1)?.querySelector('input:not([type=checkbox], [type=date], [type=time], [type=number]), textarea')`;
+      const typed = `[...document.querySelectorAll('.modal')].at(-1)?.querySelector('input:not([type=checkbox], [type=date], [type=time]), textarea')`;
       const open = async (tab, steps) => {
         await page.eval(`(location.hash = '${P}/${tab}', 1)`);
         await page.until(`document.querySelector('.tabs [aria-current], .tabs .active') && document.querySelector('${STOP}')`);
         for (const [sel, text] of steps) await press(sel, text);
         await page.until(`document.querySelector('.modal') && document.querySelector('.estop')`);
         await wait(150);
-        return page.eval(`(() => { const e = ${typed}; if (!e || e.readOnly) return false; e.value = '${TYPED}'; e.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+        return page.eval(`(() => { const e = ${typed}; if (!e || e.readOnly) return false; e.value = e.type === 'number' ? '12' : '${TYPED}'; e.dispatchEvent(new Event('input', { bubbles: true })); return e.value; })()`);
       };
       /** After a press: the hub has stopped the project, and the dialog is as it was. */
       const held = async (wrote) => {
         await page.until(`document.querySelector('.estop').innerText.startsWith('Stopped')`, 'the stop to get through');
         assert.equal(await stopped(), true, 'the hub did not stop the project');
         assert.ok(await page.eval(`!!document.querySelector('.modal')`), 'the dialog closed');
-        if (wrote) assert.equal(await page.eval(`${typed}.value`), TYPED, 'what was typed is gone');
+        if (wrote) assert.equal(await page.eval(`${typed}.value`), wrote, 'what was typed is gone');
         assert.deepEqual(await page.eval(LOOK), []);
       };
       const close = async () => {
@@ -79,6 +79,9 @@ export async function reachChecks(fx, check, shots, axe) {
         assert.ok(await page.eval(`!!document.querySelector('.estop-place .estop') && !document.querySelector('.shell').closest('[inert]')`), 'the emergency stop is not back in its place');
       };
       await page.goto(`${hub.origin}/${P}/dashboard`);
+      // Counts what is sent. A phone may send no click after a long press, so here none arrives.
+      await page.eval(`(() => { const real = window.fetch; window.__stops = 0; window.fetch = (u, o) => { if (String(u).endsWith('/stop')) window.__stops++; return real(u, o); };
+        if (${size !== 'desktop'}) addEventListener('click', (e) => { if (e.target.closest?.('.estop') && !window.__clicks) e.stopImmediatePropagation(); }, true); return 1; })()`);
       for (const [name, tab, steps] of DIALOGS) {
         await check(`${size}: the emergency stop is within reach in a dialog (${name})`, async () => {
           const wrote = await open(tab, steps);
@@ -89,8 +92,17 @@ export async function reachChecks(fx, check, shots, axe) {
           if (size === 'desktop') await page.press(x, y);
           else await fx.send('input.performActions', { context: page.context, actions: [{ type: 'pointer', id: 'p-touch', parameters: { pointerType: 'touch' }, actions: [{ type: 'pointerMove', x, y }, { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 700 }, { type: 'pointerUp', button: 0 }] }] });
           await held(wrote);
-          // A second press, as in a fright, does no harm either.
-          await page.press(x, y);
+          // A second press, as in a fright, is sent as well and does no harm.
+          const sent = await page.eval('__stops');
+          await wait(550);
+          await page.eval('(window.__clicks = true, 1)');
+          await page.click('.estop > *');
+          await page.until(`__stops === ${sent + 1}`, 'the second press to be sent');
+          await wait(100);
+          await held(wrote);
+          await page.eval('(window.__clicks = false, 1)');
+          // One beside it is a miss, and closes nothing.
+          await page.press(x, y + (size === 'desktop' ? 24 : 26));
           await wait(100);
           await held(wrote);
           await close();
@@ -122,6 +134,45 @@ export async function reachChecks(fx, check, shots, axe) {
           assert.equal(await page.eval(`document.querySelector('.modal input')?.value`), TYPED, 'Escape closed both');
           assert.deepEqual(await page.eval(LOOK), []);
           await close();
+        });
+        await check('the emergency stop stays when a dialog is closed twice', async () => {
+          await open('hardware', [['main button', 'Add ']]);
+          // The answer to "Create key" comes only after the dialog was closed and opened again.
+          await page.eval(`(() => { const real = window.fetch; window.fetch = async (u, o) => { if (o?.method !== 'POST' || !String(u).endsWith('/nodes')) return real(u, o); await new Promise((r) => { window.__answer = r; }); return real(u, o); }; window.__real = real; return 1; })()`);
+          await page.eval(`(() => { const b = document.querySelector('.modal .btn.primary'); b.click(); b.click(); return 1; })()`);
+          await page.until('window.__answer');
+          await page.key(ESCAPE);
+          await page.until(`!document.querySelector('.modal')`);
+          await press('main button', 'Add ');
+          await page.until(`document.querySelectorAll('.modal').length === 1`);
+          await page.eval('(__answer(), window.fetch = __real, 1)');
+          await page.until(`document.querySelectorAll('.modal').length === 2`, 'the key');
+          await wait(300);
+          assert.equal(await page.eval(`document.querySelectorAll('.modal').length`), 2, 'two presses made two keys');
+          assert.deepEqual(await page.eval(LOOK), []);
+          await page.key(ESCAPE);
+          await page.until(`document.querySelectorAll('.modal').length === 1`);
+          assert.deepEqual(await page.eval(LOOK), []);
+          await close();
+        });
+        await check('the emergency stop can be pressed again while the hub does not answer', async () => {
+          await open('automation', [['main button', 'Schedule']]);
+          await page.eval(`(() => { window.__real = window.fetch; window.__asked = 0; window.fetch = (u, o) => (String(u).endsWith('/stop') ? (window.__asked++, new Promise(() => {})) : __real(u, o)); return 1; })()`);
+          await page.click(STOP);
+          await page.until(`document.querySelector('${STOP}').innerText === 'Stopping…'`);
+          await close();
+          assert.equal(await page.eval(`document.querySelector('${STOP}').innerText`), 'Stopping…');
+          await wait(550);
+          await page.click(STOP);
+          await page.until('__asked === 2');
+          await page.until(`document.querySelector('.toasts').innerText.includes('The stop did not get through') && document.querySelector('${STOP}').innerText === 'Emergency stop'`);
+          await page.eval('(window.fetch = __real, 1)');
+        });
+        await check('leaving the page closes the dialog and leaves one emergency stop', async () => {
+          await open('automation', [['main button', 'Schedule']]);
+          await page.eval(`(location.hash = '${P}/hardware', 1)`);
+          await page.until(`!document.querySelector('.modal') && document.querySelector('.connect')`);
+          assert.equal(await page.eval(`document.querySelectorAll('.estop').length === 1 && !!document.querySelector('.estop-place .estop') && !document.querySelector('.has-stop')`), true);
         });
         await check('the emergency stop floats again after a dialog on a scrolled page', async () => {
           await page.eval(`(location.hash = '${P}/dashboard', 1)`);

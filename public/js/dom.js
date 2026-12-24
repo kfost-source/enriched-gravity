@@ -130,6 +130,7 @@ export function modal({ title, body, actions = [], onClose, wide }) {
   const opener = document.activeElement;
   let hidden = [];
   const close = (result) => {
+    if (!dialogs.includes(overlay)) return; // closed already, for example with Escape while an answer was on its way
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('hashchange', onLeave);
     window.removeEventListener('eg:signed-out', onLeave);
@@ -141,13 +142,26 @@ export function modal({ title, body, actions = [], onClose, wide }) {
     onClose?.(result);
   };
   const onKey = (e) => e.key === 'Escape' && dialogs.at(-1) === overlay && close();
+  /** A second press while the first is being worked on does nothing. */
+  const once = ({ run }) => {
+    let going = false;
+    return async () => {
+      if (!run) return close();
+      if (going) return;
+      going = true;
+      try { await run(close); } finally { going = false; }
+    };
+  };
   // A dialog never outlives the page it belongs to (back button, sign-out on another tab).
   const onLeave = () => close();
   const card = h('div.card.modal', { style: wide ? { width: 'min(760px, 100%)' } : null },
     h('h2', title), body,
-    h('div.actions', actions.map((a) => h(`button.btn${a.kind ? '.' + a.kind : ''}`, { type: 'button', on: { click: () => a.run ? a.run(close) : close() } }, a.label))));
+    h('div.actions', actions.map((a) => h(`button.btn${a.kind ? '.' + a.kind : ''}`, { type: 'button', on: { click: once(a) } }, a.label))));
   // All of it is the dialog, not only the card, so that a screen reader finds the emergency stop in it as well.
-  const overlay = h('div.overlay', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, on: { mousedown: (e) => e.target === overlay && close() } }, card, h('div.reach'));
+  const reachPlace = h('div.reach');
+  /** Beside the emergency stop: somebody missed it, and did not mean to close the dialog. */
+  const near = (e) => { const r = reachPlace.getBoundingClientRect(); return r.width > 0 && e.clientX > r.left - 60 && e.clientX < r.right + 60 && e.clientY > r.top - 60 && e.clientY < r.bottom + 60; };
+  const overlay = h('div.overlay', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, on: { mousedown: (e) => e.target === overlay && !near(e) && close() } }, card, reachPlace);
   document.addEventListener('keydown', onKey);
   window.addEventListener('hashchange', onLeave);
   window.addEventListener('eg:signed-out', onLeave);

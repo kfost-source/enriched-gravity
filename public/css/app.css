@@ -642,10 +642,9 @@ svg.mimic { width: 100%; height: auto; font-family: var(--sans); font-variant-nu
 .modal h2 { margin-bottom: 6px; }
 .modal .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 /* The emergency stop has a row of its own above the dialog, so neither ever covers the other. */
-.reach { display: none; }
-.overlay:has(.reach > .estop:not(.hidden)) { grid-template-rows: auto minmax(0, 1fr); row-gap: 10px; padding-top: calc(10px + env(safe-area-inset-top)); }
-.reach:has(> .estop:not(.hidden)) { display: block; order: -1; justify-self: end; }
-.modal:has(~ .reach > .estop:not(.hidden)) { max-height: 100%; }
+.overlay.has-stop { grid-template-rows: auto minmax(0, 1fr); row-gap: 10px; padding-top: calc(10px + env(safe-area-inset-top)); }
+.reach { display: none; } .has-stop > .reach { display: block; order: -1; justify-self: end; }
+.has-stop > .modal { max-height: 100%; }
 .reach .btn { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
 .toasts { position: fixed; right: 18px; bottom: 18px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: min(420px, calc(100vw - 36px)); }
 .toast { padding: 11px 14px; border-radius: 10px; background: var(--panel-3); border: 1px solid var(--line-2); box-shadow: var(--shadow); font-size: 13.5px; animation: rise 0.2s ease-out; }
@@ -749,7 +748,7 @@ details.data summary { cursor: pointer; color: var(--muted); }
   .scale-ticks { font-size: 10.5px; }
 
   .overlay { padding: 0; place-items: end stretch; }
-  .overlay:has(.reach > .estop:not(.hidden)) { padding-top: calc(8px + env(safe-area-inset-top)); row-gap: 8px; }
+  .overlay.has-stop { padding-top: calc(8px + env(safe-area-inset-top)); row-gap: 8px; }
   .reach { padding-right: 14px; }
   .modal { width: 100% !important; max-height: 92vh; border-radius: var(--radius) var(--radius) 0 0; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
 }
