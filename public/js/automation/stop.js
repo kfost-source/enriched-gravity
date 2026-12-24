@@ -8,6 +8,9 @@ document.head.append(h('link', { rel: 'stylesheet', href: '/css/automation.css' 
 
 export function stopButton(id, onChange) {
   const button = h('span.estop'), el = h('span.estop-place', button);
+  // One button for as long as the page is open, of which only the words change: were it replaced between press and release, the press would be lost.
+  const words = document.createTextNode('');
+  const press = h('button.btn.sm.danger', { type: 'button', on: { click: stop, pointerdown: down, pointerup: up, contextmenu: (e) => e.preventDefault() } }, icon('alert', 14), words);
   let stopped = null, asked = 0, dialog = null, sending = 0, held = -Infinity;
   /** Once its place at the top is out of sight, it floats in the corner. */
   function follow() {
@@ -41,9 +44,13 @@ export function stopButton(id, onChange) {
   function draw() {
     const focused = button.contains(document.activeElement);
     // In a dialog there is no link: it would leave the page, and what was typed with it. Pressing it again stops again.
-    clear(button).append(stopped && !dialog && !sending
+    const link = stopped && !dialog && !sending;
+    words.data = sending ? 'Stopping…' : stopped ? 'Stopped' : 'Emergency stop';
+    press.dataset.tip = stopped ? 'The emergency stop is on. Close this window to release it under Automation.' : 'Switches every output of this project to its safe value now';
+    if (!link && press.parentElement === button) return;
+    clear(button).append(link
       ? h('a.btn.sm.danger', { href: `#/p/${id}/automation`, 'data-tip': 'The emergency stop is on. Open Automation to release it.' }, icon('alert', 14), 'Stopped: release')
-      : h('button.btn.sm.danger', { type: 'button', 'data-tip': stopped ? 'The emergency stop is on. Close this window to release it under Automation.' : 'Switches every output of this project to its safe value now', on: { click: stop, pointerdown: down, pointerup: up, contextmenu: (e) => e.preventDefault() } }, icon('alert', 14), sending ? 'Stopping…' : stopped ? 'Stopped' : 'Emergency stop'));
+      : press);
     if (focused) button.firstChild.focus({ preventScroll: true });
   }
   // A phone may send no click after a long press, so there the button acts when the finger leaves it.

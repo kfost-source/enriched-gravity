@@ -159,6 +159,7 @@ export async function reachChecks(fx, check, shots, axe) {
         });
         await check('the emergency stop can be pressed again while the hub does not answer', async () => {
           await open('automation', [['main button', 'Schedule']]);
+          await page.eval(`(window.__button = document.querySelector('${STOP}'), 1)`);
           await page.eval(`(() => { window.__real = window.fetch; window.__asked = 0; window.fetch = (u, o) => (String(u).endsWith('/stop') ? (window.__asked++, new Promise(() => {})) : __real(u, o)); return 1; })()`);
           await page.click(STOP);
           await page.until(`document.querySelector('${STOP}').innerText === 'Stopping…'`);
@@ -168,6 +169,7 @@ export async function reachChecks(fx, check, shots, axe) {
           await page.click(STOP);
           await page.until('__asked === 2');
           await page.until(`document.querySelector('.toasts').innerText.includes('The stop did not get through') && document.querySelector('${STOP}').innerText === 'Emergency stop'`);
+          assert.equal(await page.eval(`document.querySelector('${STOP}') === __button`), true, 'it is one button all along: a press is lost if it is replaced before the finger leaves it');
           await page.eval('(window.fetch = __real, 1)');
         });
         await check('leaving the page closes the dialog and leaves one emergency stop', async () => {

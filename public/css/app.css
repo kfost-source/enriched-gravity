@@ -651,7 +651,7 @@ svg.mimic { width: 100%; height: auto; font-family: var(--sans); font-variant-nu
 .overlay.has-stop { grid-template-rows: auto minmax(0, 1fr); row-gap: 10px; padding-top: calc(10px + env(safe-area-inset-top)); }
 .reach { display: none; } .has-stop > .reach { display: block; order: -1; justify-self: end; }
 .has-stop > .modal { max-height: 100%; }
-.reach .btn { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
+.reach .btn { min-width: 152px; justify-content: center; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
 .toasts { position: fixed; right: 18px; bottom: 18px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: min(420px, calc(100vw - 36px)); }
 .toast { padding: 11px 14px; border-radius: 10px; background: var(--panel-3); border: 1px solid var(--line-2); box-shadow: var(--shadow); font-size: 13.5px; animation: rise 0.2s ease-out; }
 .toast.bad { border-color: var(--bad-line); }
