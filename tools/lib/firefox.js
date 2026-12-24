@@ -41,10 +41,14 @@ export const lastUsed = new AsyncLocalStorage();
  *  because a hub does not count them. */
 export const asked = [];
 
+/** What Firefox says about a file that a page was still loading through the service worker when it was left. */
+const CUT_OFF = /A ServiceWorker intercepted the request and encountered an unexpected error/;
+
 export class Firefox {
   #id = 0;
   #waiting = new Map();
   #asking = {};
+  #left = new Map(); // window -> when it last began to load another page, or the same one again
   events = [];
 
   /** `watch` writes requests to a hub down in `asked`. It costs time, so nothing that measures should use it. */
@@ -76,7 +80,7 @@ export class Firefox {
     await new Promise((resolve, reject) => { f.ws.onopen = resolve; f.ws.onerror = () => reject(new Error('Could not connect to Firefox.')); });
     f.ws.onmessage = ({ data }) => {
       const m = JSON.parse(data);
-      if (m.type === 'event') return m.method.startsWith('network.') ? f.#ask(m) : f.events.push(m);
+      if (m.type === 'event') return m.method.startsWith('network.') ? f.#ask(m) : f.#note(m);
       const w = f.#waiting.get(m.id);
       f.#waiting.delete(m.id);
       if (m.type === 'error') w?.reject(new Error(`${w.method}: ${m.error}: ${m.message}`));
@@ -89,7 +93,7 @@ export class Firefox {
     };
     const s = await f.send('session.new', { capabilities: {} });
     f.version = `${s.capabilities.browserName} ${s.capabilities.browserVersion}`;
-    await f.send('session.subscribe', { events: ['log.entryAdded', ...(watch ? ['network.beforeRequestSent', 'network.responseStarted'] : [])] });
+    await f.send('session.subscribe', { events: ['log.entryAdded', 'browsingContext.navigationStarted', ...(watch ? ['network.beforeRequestSent', 'network.responseStarted'] : [])] });
     f.#keepInSight();
     return f;
   }
@@ -110,6 +114,19 @@ export class Firefox {
         /* the tab is gone already, or the browser has ended */
       }
     }
+  }
+
+  /** Keeps what the browser console says. A file that was cut off because its page was left is no error of the app:
+   *  Firefox reports it in the same window around the moment that the next page begins to load. */
+  #note(m) {
+    const { params: p } = m;
+    const cutOff = (e, window, at) => e.source?.context === window && CUT_OFF.test(e.text) && Math.abs(e.timestamp - at) < 2000;
+    if (m.method !== 'browsingContext.navigationStarted') {
+      if (!cutOff(p, p.source?.context, this.#left.get(p.source?.context))) this.events.push(m);
+      return;
+    }
+    this.#left.set(p.context, p.timestamp);
+    for (let i = this.events.length - 1; i >= 0; i--) if (cutOff(this.events[i].params, p.context, p.timestamp)) this.events.splice(i, 1);
   }
 
   #ask({ method, params: { request, response } }) {
