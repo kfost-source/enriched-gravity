@@ -28,9 +28,6 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 
 - **Clearer where people got stuck:** restoring a backup, a new password, an empty project, a design that cannot be imported, and an output that is held back
   now say what is going on and what to do next.
-
-### Better
-
 - **Settings** end with the version of the app and a link to what changed in it.
 
 ## 1.0.0
