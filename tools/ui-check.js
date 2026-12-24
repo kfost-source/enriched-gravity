@@ -157,13 +157,13 @@ try {
     });
     await check('a press carries its own time and source, and presses keep their order', async () => {
       const W = `.widget[data-key="${pump.key}"]`, press = () => page.eval(`document.querySelector('${W} .switch').click()`);
+      // Several presses at a fixed pace, made within the page: on a busy computer, each call from here takes too long.
+      const presses = (...pauses) => page.eval(`(async () => { for (const ms of ${JSON.stringify(pauses)}) { await new Promise((r) => setTimeout(r, ms)); document.querySelector('${W} .switch').click(); } return 1; })()`);
       // Answers are made up and slow, and what is sent is written down.
       await page.eval(`(() => { const real = window.fetch; window.__sent = []; window.__answer = { status: 200, body: { status: 'sent', source: 'live hardware' } };
         window.fetch = async (u, o) => { if (!String(u).endsWith('/commands')) return real(u, o); __sent.push({ ...JSON.parse(o.body), at: performance.now() }); await new Promise((r) => setTimeout(r, 600)); return new Response(JSON.stringify(__answer.body), { status: __answer.status, headers: { date: new Date().toUTCString() } }); }; return 1; })()`);
-      await press(); // on: sent
-      await press(); // off: sent at once, without waiting for the first
-      await press(); // on: waits
-      await press(); // off: at once, and the waiting "on" is dropped
+      // On: sent. Off: sent at once, without waiting for the first. On: waits. Off: at once, and the waiting "on" is dropped.
+      await presses(0, 0, 0, 0);
       await wait(200);
       assert.deepEqual((await page.eval('__sent')).map((x) => x.value), [1, 0, 0]);
       await wait(1500);
@@ -172,10 +172,7 @@ try {
       assert.ok(sent.every((x) => x.source === 'live hardware'));
       // The hub started moments ago, so its clock and this computer's agree.
       assert.ok(Math.abs(sent[0].pressed - Date.now()) < 5000, `pressed ${sent[0].pressed}`);
-      await press(); // on
-      await wait(100);
-      await press(); // off
-      await press(); // on: waits, and keeps the time of its own press
+      await presses(0, 100, 0); // on, off, and on again: that one waits, and keeps the time of its own press
       await wait(1500);
       const last = (await page.eval('__sent')).slice(3);
       assert.deepEqual(last.map((x) => x.value), [1, 0, 1]);
