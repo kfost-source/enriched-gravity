@@ -271,6 +271,30 @@ test('an "off" that waited when the project left Live is done only when it is co
   assert.equal(await remove('motor'), 200);
 });
 
+test('an "off" that waited when the project left Live reaches the output, whatever it reports', async (t) => {
+  for (const [name, v] of [['it was turned up at the device', 40], ['it is never reported', undefined]]) await t.test(name, async (t) => {
+    const { owner, base, add, remove, command, sync } = await setUp(t);
+    await add(motor);
+    await sync({ motor: 0 });
+    await command('motor', 0);
+    await owner.call('PATCH', base, { sim: true });
+    assert.deepEqual(await toldIn(sync, 4, v), [[0], [0], [0], [0]]);
+    assert.equal(await remove('motor'), 'output_not_off');
+    const [off] = (await sync({ motor: v })).commands;
+    assert.deepEqual((await sync({ motor: v }, { acks: [off.id] })).commands, []);
+    assert.deepEqual(await toldIn(sync, 2, v), [[], []], 'once it is confirmed, no more');
+  });
+});
+
+test('without an open "off", an output that somebody started at the device is left alone in Simulation', async (t) => {
+  const { owner, base, add, sync } = await setUp(t);
+  await add(motor);
+  await sync({ motor: 0 });
+  await owner.call('PATCH', base, { sim: true });
+  assert.deepEqual(await toldIn(sync, 4, 40), [[], [], [], []]);
+  assert.deepEqual(await toldIn(sync, 2, 1), [[], []]);
+});
+
 test('one old report of 0 after "off" is not taken for the answer', async (t) => {
   for (const how of ['Simulation', 'Live']) await t.test(how, async (t) => {
     const all = await setUp(t), { hub, owner, base, add, remove, command, sync } = all;

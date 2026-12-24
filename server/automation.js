@@ -792,8 +792,9 @@ const guard = {
         toldOff(a, key, node);
       }
     }
-    // An "off" that was still open when the project left Live, for an output that did not run as far as the hub knew.
-    // Two reports in a row have to say so, because the first one may be from before the last command.
+    // An "off" that was still open when the project left Live, for an output that did not run as far as the hub knew. Somebody
+    // asked for it, so it is said on, whatever is reported. It is done once it is confirmed, or reported exactly twice in a row:
+    // the first report may be from before the last command.
     if (project.sim?.enabled && a.state.held.live) for (const [key, o] of Object.entries(a.state.parked)) {
       const c = o.owed && a.state.held.live.channels[key], v = values[key];
       if (!c) continue;
@@ -801,10 +802,13 @@ const guard = {
         restConfirmed(project, a, key);
         continue;
       }
-      if (!isReading(v) || commandedElsewhere(project, key, node)) continue;
-      const safe = safeOf(a.state.held.live, c), rests = exactly(c, v, safe);
-      if (!rests && same(c, Number(v), safe) && !out.some((x) => x.channel === key)) tell(key, safe); // it may run that slowly: ask for a confirmation
-      if (rests && a.rested[key]) restConfirmed(project, a, key);
+      if (commandedElsewhere(project, key, node) || (!isReading(v) && a.gaveUp[key])) continue; // nobody has ever said anything about it
+      const safe = safeOf(a.state.held.live, c), rests = isReading(v) ? exactly(c, v, safe) : a.rested[key];
+      if (isReading(v) && rests && a.rested[key]) restConfirmed(project, a, key);
+      else if (!out.some((x) => x.channel === key)) {
+        tell(key, safe);
+        toldOff(a, key, node);
+      }
       a.rested[key] = rests;
     }
     // The emergency stop also reaches what somebody switched on at the device itself.

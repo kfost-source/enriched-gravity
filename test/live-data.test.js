@@ -538,7 +538,7 @@ test('an "off" survives a visit to the simulation, and does not follow a new ran
   p.source(true);
   p.command(60);
   p.command(0);
-  assert.deepEqual(p.sync(), []);
+  assert.deepEqual(p.sync(), [0], 'the one from before, and nothing of what the simulation did');
   p.source(false);
   assert.deepEqual(p.sync(), [0]);
   const { channels } = col.projects.get(p.id);
