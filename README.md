@@ -103,7 +103,7 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | **History** | Hourly and daily averages, lows and highs of every sensor for five years, and what share of the time a pump or fan was on. Zoom from a year down to single hours, and download readings, summaries and the log as CSV. |
 | **Automation** | Schedules ("10 minutes every hour, 06:00 to 22:00") and rules ("fan on at 28 °C, off at 26 °C", or along a batch's target range). For each output: longest run and break, most per day, shortest run and pause, and conditions such as no pump when the tank is low. A preview against the simulator comes before anything can be switched on. Take over by hand for a while, and an **emergency stop** on the pages of every project with outputs. Schedules and rules run in Simulation only for now; limits and the emergency stop also work with live hardware. The format is in [docs/automation.md](docs/automation.md). |
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
-| **Hardware** | Create node keys and switch a project between **Simulation** and **Live hardware**. |
+| **Hardware** | Connect equipment and controllers, and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude or ChatGPT in a few steps, with per-connection permissions and one-click revoke. |
 | **Security** | How the hub is protected, trusted-device list, active sign-ins, credentials and the audit trail. |
 | **Settings** | Dark or light, your own colors for buttons, background, cards and text (dashboards and the twin keep theirs), and the menu: open on the left, icons only, or tabs along the top like in a web browser. The name in the menu can be hidden. |
