@@ -807,6 +807,16 @@ test('dosing that waits for the owner raises an alert, and dosing that goes on b
   assert.deepEqual(await alertsOf(owner, ['dosing', 'off'], false), []);
 });
 
+test('the alert about a dose that was cut off stays during an emergency stop', async (t) => {
+  const { hub, owner, P, ok, phase } = await setUp(t);
+  await phase('dosing');
+  await hub.cutOff();
+  const [a] = await alertsOf(owner, ['dosing'], true);
+  ok(await owner.call('POST', `${P}/stop`));
+  await seconds(2.5);
+  assert.deepEqual((await alertsOf(owner, ['dosing'], true)).map((x) => x.id), [a.id]);
+});
+
 test('dosing that the hub switched off raises an alert, and dosing that the owner switched off does not', async (t) => {
   const { hub, owner, P, ok, post, automation } = await setUp(t);
   ok(await post('off'));
@@ -870,12 +880,21 @@ test('a snooze is over with the stop it was for, and what the hub stopped or can
   ok(await owner.call('POST', `${P}/stop/release`));
   assert.deepEqual(await alertsOf(owner, ALL, false), []);
 
-  await edit("UPDATE dosing SET plan = 'x'");
+  const read = (sql) => {
+    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+    const row = db.prepare(sql).get();
+    db.close();
+    return row;
+  };
+  await edit("UPDATE dosing SET plan = 'x', enabled = 1, off_reason = NULL");
   assert.deepEqual((await alertsOf(owner, ['off'], true)).map((a) => a.subject), ['plan']);
   await seconds(1);
   await hub.restart();
   await seconds(2.5);
   assert.equal((await get()).broken, true, 'the hub does not write over what it cannot read');
+  const { plan, enabled, off_reason: reason } = read('SELECT plan, enabled, off_reason FROM dosing');
+  assert.deepEqual([plan, enabled], ['x', null]);
+  assert.match(reason, /could not be read for a while/, 'so an alert opens should it be readable again');
   assert.deepEqual((await alertsOf(owner, ['off'], true)).map((a) => a.subject), ['plan']);
   await owner.stepUp();
   ok(await put(null));

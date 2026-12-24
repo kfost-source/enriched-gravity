@@ -22,7 +22,7 @@ const q = {
   load: db.prepare('SELECT * FROM dosing WHERE project = ?'),
   save: db.prepare('INSERT OR REPLACE INTO dosing (project, plan, state, enabled, off_reason, previewed) VALUES (:project, :plan, :state, :enabled, :offReason, :previewed)'),
   // A plan that cannot be read stays as it is until the owner has decided. It must not start dosing should it be readable again.
-  saveState: db.prepare('UPDATE dosing SET state = :state, enabled = NULL WHERE project = :project'),
+  saveState: db.prepare('UPDATE dosing SET state = :state, off_reason = CASE WHEN enabled = 1 THEN :why ELSE off_reason END, enabled = NULL WHERE project = :project'),
   log: db.prepare('INSERT INTO dosing_log (project, ts, type, data) VALUES (?, ?, ?, ?)'),
   recent: db.prepare('SELECT ts, type, data FROM dosing_log WHERE project = ? ORDER BY id DESC LIMIT ?'),
   trim: db.prepare('DELETE FROM dosing_log WHERE project = :project AND id <= (SELECT id FROM dosing_log WHERE project = :project ORDER BY id DESC LIMIT 1 OFFSET :keep)'),
@@ -63,7 +63,7 @@ function of(project) {
 }
 
 function save(d) {
-  if (d.broken) q.saveState.run({ project: d.project, state: JSON.stringify(d.state) });
+  if (d.broken) q.saveState.run({ project: d.project, why: 'The saved plan could not be read for a while.', state: JSON.stringify(d.state) });
   else q.save.run({ project: d.project, plan: JSON.stringify(d.plan), state: JSON.stringify(d.state), enabled: d.enabled ? 1 : null, offReason: d.offReason, previewed: d.previewed });
   d.savedAt = uptime();
   d.unsaved = false;

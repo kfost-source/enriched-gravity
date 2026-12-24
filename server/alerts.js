@@ -89,10 +89,10 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
     const about = { unit: '', value: null, bound: null, at: t };
     out.push({ ...about, kind: 'stop', subject: 'project', label: 'Emergency stop', hold: 0, back: 0, atOnce: true, state: auto.stop ? 'bad' : 'ok', detail: auto.unreadable ? 'The saved automation settings cannot be read, so the hub stopped everything.' : auto.stopReason ? `${auto.stopReason} So the hub stopped every output. Look at your hardware before you release the stop.` : null });
     // What the hub switched off or stopped, and what does not go on by itself. While the emergency stop is on, that is the alert:
-    // no other one opens, and one that is open ends only if the owner has settled it.
+    // no other one opens. One about something that is off ends if the owner leaves it off; one about a dose that was cut off stays.
     for (const [kind, subject, label] of WAITING) {
       const x = auto.waiting?.find((w) => w.kind === kind && w.subject === subject);
-      out.push({ ...about, kind, subject, label, hold: 0, back: 0, atOnce: true, state: x ? (auto.stop ? 'unknown' : 'bad') : auto.unreadable ? 'unknown' : 'ok', detail: x?.detail ?? null });
+      out.push({ ...about, kind, subject, label, hold: 0, back: 0, atOnce: true, state: x && !auto.stop ? 'bad' : x || auto.unreadable || (auto.stop && kind === 'dosing') ? 'unknown' : 'ok', detail: x?.detail ?? null });
     }
     const limited = new Map(auto.limited.map((x) => [x.key, x.reason]));
     for (const c of project.channels) {
