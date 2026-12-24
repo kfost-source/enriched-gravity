@@ -40,6 +40,9 @@ function totp(secret) {
   return String((d.readUInt32BE(d[19] & 15) & 0x7fffffff) % 1e6).padStart(6, '0');
 }
 
+/** Every hub and browser that these tools started and that has not ended, for whoever has to give up half way. */
+export const running = new Set();
+
 export class Hub {
   /**
    * @param root   folder of the version to run (so an older copy can be measured the same way)
@@ -66,6 +69,8 @@ export class Hub {
       windowsHide: true,
     });
     this.exited = new Promise((r) => this.proc.once('exit', r));
+    running.add(this);
+    this.exited.then(() => running.delete(this));
     for (;;) {
       if (this.proc.exitCode !== null) throw new Error('The hub stopped while starting.');
       if (performance.now() - t0 > 20_000) throw new Error('The hub did not start.');
