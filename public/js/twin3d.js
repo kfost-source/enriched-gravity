@@ -378,9 +378,9 @@ export class Twin3D {
     this.dirty = true;
   }
 
-  /** Background, grid and outline colours come from the page's light or dark look. */
+  /** Background, grid and outline colours come from the light or dark look of twins, not from colours the owner chose. */
   readTheme() {
-    const css = getComputedStyle(document.documentElement), pick = (name) => hex(css.getPropertyValue(name).trim());
+    const css = getComputedStyle(this.host.isConnected ? this.host : document.documentElement), pick = (name) => hex(css.getPropertyValue(name).trim());
     this.look = { bg: pick('--twin-bg'), grid: pick('--twin-grid'), hover: pick('--muted'), chosen: pick('--accent'), running: pick('--good'), light: document.documentElement.dataset.theme === 'light', rim: document.documentElement.dataset.theme === 'light' ? [0, 0, 0] : [0.2, 0.2, 0.2] };
     this.dirty = true;
   }
