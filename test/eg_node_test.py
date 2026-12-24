@@ -1173,7 +1173,7 @@ class FromTheHub(unittest.TestCase):
         node = eg_node.Node("http://localhost:1", "n", "k" * 43)
         for passed, asleep, sent in ((5, 0, True), (59, 1, True), (0, 7200, False), (7200, 0, False)):
             with self.subTest((passed, asleep)), mock.patch.object(eg_node.urllib.request, "urlopen", side_effect=OSError("asked the hub")):
-                node.measuring = time.monotonic() - passed, time.time() - passed - asleep
+                node.measuring = time.monotonic() - passed - 90, time.time() - passed - 90 - asleep, time.monotonic() - passed
                 self.assertRaisesRegex(eg_node.NodeError, "asked the hub" if sent else "asleep", node.sync, {"ph": 6})
 
     @mock.patch.object(eg_node, "SLEEPS", mock.Mock(true_age=lambda age: age))  # only one of the two clocks is pretended here

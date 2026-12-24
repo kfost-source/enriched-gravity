@@ -698,6 +698,21 @@ class Ages(unittest.TestCase):
         self.assertEqual(read()["tank"](), (6, None))
 
 
+    def test_a_device_that_does_not_answer_costs_no_memory(self):
+        io, seen = FakeIO(), []
+
+        class Away:
+            def __init__(self, settings, io):
+                io.mqtt().source("one")
+                seen.append(io)
+                raise OSError("away")
+
+        read = eg_devices.Devices([{"id": "x", "settings": {}, "channels": {"value": "x"}, "driver": Away, "declaration": {"name": "x", "uses": ["mqtt"]},
+                                    "points": {"value": {"kind": "sensor", "type": "number", "min": 0, "max": 9}}}], io).read
+        for _ in range(5):
+            self.assertRaises(OSError, read()["x"])
+        self.assertEqual(len(seen[-1].heard._used), 1)
+
     def test_a_driver_cannot_lose_the_age(self):
         class AsksTwice:
             def __init__(self, settings, io):

@@ -168,7 +168,7 @@ def with_age(value, age):
 
 class Node:
     extra = None  # home.py: something that adds to each message, and sees each signed reply
-    measuring = None  # when the program began to read what it now sends, by both clocks
+    measuring = None  # when the program began to read what it now sends, by both clocks, and when it had read all of it
 
     def __init__(self, url, node_id, key, timeout=10):
         parsed = urlparse(url)
@@ -214,8 +214,8 @@ class Node:
         message.update(more)
         body = json.dumps(message, separators=(",", ":")).encode()
         if self.measuring:
-            passed, date = time.monotonic() - self.measuring[0], time.time() - self.measuring[1]
-            if passed > 60 or date - passed > 2:
+            now, (began, date, ended) = time.monotonic(), self.measuring
+            if now - ended > 60 or time.time() - date - (now - began) > 2:
                 raise NodeError("the computer was asleep or paused, so these readings are old: measuring again")
         ts = str(int(time.time() * 1000) + self.clock_offset_ms)
         nonce = secrets.token_urlsafe(12)
@@ -1313,8 +1313,9 @@ class Controller:
 
     def cycle(self):
         """One round: read, sync, apply. Returns True if all of it worked."""
-        self.node.measuring = time.monotonic(), time.time()
+        clocks = time.monotonic(), time.time()
         values, faults = self.read_all()
+        self.node.measuring = clocks + (time.monotonic(),)
         for key in self.faults:
             if key not in faults:
                 log(f"[node] sensor working again: {key}")

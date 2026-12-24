@@ -399,6 +399,7 @@ class Device:
 
     def open(self):
         if self.handle is None:
+            self.io.heard = None  # what an earlier attempt had asked for does not count
             self.handle = self.doing("connecting", lambda: self.driver(dict(self.settings), self.io))
         return self.handle
 

@@ -223,42 +223,110 @@ class Connection(unittest.TestCase):
 
     def test_after_the_computer_was_asleep_no_message_passes_for_a_new_one(self):
         for clocks in (("time",), ("time", "monotonic")):  # Linux and macOS, and a program that was frozen
-            with self.subTest(clocks):
-                gone = [0]
-                clock = {name: (lambda name=name: getattr(time, name)() + gone[0]) if name in clocks else getattr(time, name) for name in ("time", "monotonic")}
-                with mock.patch.object(eg_mqtt, "time", mock.Mock(wraps=time, **clock)):
-                    broker = self.broker()
-                    client = self.client(broker)
-                    client.wait(5)
-                    source, other = client.source("home/air"), client.source("home/door")
-                    self.assertTrue(until(lambda: len(broker.clients[0][1]) == 2))
-                    broker.send("home/air", "20", keep=True)
-                    broker.send("home/door", "shut")
-                    self.assertTrue(until(other.get))
-                    take, held = client.receive, threading.Event()
+            for when in ("waiting, the message is there", "waiting, the message comes later", "taking the message"):
+                with self.subTest((clocks, when)):
+                    self.sleep_while(clocks, when)
 
-                    def slow(sock, first):  # it falls asleep while the message is on its way
-                        got = take(sock, first)
-                        if b"21" in got[1] and not held.is_set():
-                            held.set()
-                            gone[0] = 7200
-                        return got
+    def sleep_while(self, clocks, when):
+        gone = [0]
+        clock = {name: (lambda name=name: getattr(time, name)() + gone[0]) if name in clocks else getattr(time, name) for name in ("time", "monotonic")}
+        with mock.patch.object(eg_mqtt, "time", mock.Mock(wraps=time, **clock)):
+            broker = self.broker()
+            client = self.client(broker)
+            client.wait(5)
+            source, other = client.source("home/air"), client.source("home/door")
+            self.assertTrue(until(lambda: len(broker.clients[0][1]) == 2))
+            broker.send("home/air", "20", keep=True)
+            broker.send("home/door", "shut")
+            self.assertTrue(until(lambda: client.last("home/door")))
+            looks, take, slept = client.look_at_clocks, client.receive, threading.Event()
 
-                    client.receive = slow
-                    broker.send("home/air", "21", keep=True)
-                    self.assertTrue(until(lambda: held.is_set() and client.last("home/air")))
-                    self.assertEqual(source.text(), "21")
-                    self.assertIsNone(source.age)
-                    self.assertRaises(OSError, other.get)
+            def sleep():
+                if not slept.is_set():
+                    gone[0] = 7200
+                    if when != "waiting, the message comes later":
+                        broker.send("home/air", "21", keep=True)
+                    slept.set()
+
+            def look():
+                if when != "taking the message":
+                    sleep()
+                looks()
+
+            def receive(sock, first):
+                sleep()
+                return take(sock, first)
+
+            if when == "taking the message":
+                client.receive = receive
+                broker.send("home/air", "20.5")
+            client.look_at_clocks = look
+            self.assertTrue(until(slept.is_set))
+            if when == "waiting, the message comes later":
+                broker.send("home/air", "21", keep=True)
+            self.assertTrue(until(lambda: client.last("home/air") and source.text() == "21"))
+            self.assertIsNone(source.age)
+            self.assertRaises(OSError, other.get)
+
+    def test_a_slow_line_or_a_slow_computer_is_no_pause(self):
+        gone, spent = [0], [0]
+        with mock.patch.object(eg_mqtt, "time", mock.Mock(wraps=time, monotonic=lambda: time.monotonic() + gone[0], time=lambda: time.time() + gone[0], thread_time=lambda: time.thread_time() + spent[0])):
+            broker = self.broker()
+            client = self.client(broker)
+            client.wait(5)
+            source, looks = client.source("home/air"), client.look_at_clocks
+
+            def look():  # each piece of the message takes a second
+                gone[0] += 0.5
+                looks()
+
+            def busy(topic, payload):  # and then the program works on it for 20
+                gone[0] += 20
+                spent[0] += 20
+
+            client.look_at_clocks, client.watch = look, busy
+            self.assertTrue(until(lambda: broker.clients[0][1]))
+            broker.send("home/air", "x" * 200_000, pieces=12)
+            self.assertTrue(until(lambda: client.last("home/air")))
+            broker.send("home/air", "21")
+            self.assertTrue(until(lambda: client.last("home/air") and source.text() == "21"))
+            self.assertEqual([x for x in self.log if "no connection" in x], [])
 
     def test_a_server_that_goes_silent_counts_as_gone(self):
         broker = self.broker()
         broker.answers = False
-        alive, eg_mqtt.KEEP_ALIVE = eg_mqtt.KEEP_ALIVE, 2
-        self.addCleanup(setattr, eg_mqtt, "KEEP_ALIVE", alive)
-        client = self.client(broker)
+        with mock.patch.object(eg_mqtt, "ASK_SECONDS", 1), mock.patch.object(eg_mqtt, "SILENT_SECONDS", 2):
+            client = self.client(broker)
+            client.wait(5)
+            self.assertTrue(until(lambda: "silent" in client.problem))
+
+    def test_what_waited_in_a_server_that_stood_still_is_not_taken(self):
+        client = self.client(self.broker())
         client.wait(5)
-        self.assertTrue(until(lambda: "silent" in client.problem))
+        quiet = mock.Mock(recv=lambda length: b"x")
+        for silent, taken in ((8, True), (12, False)):
+            client.close()
+            client.clocks, client.heard = None, (time.monotonic() - silent, time.thread_time())
+            if taken:
+                self.assertEqual(client.take(quiet, 1), b"x")
+                self.assertLess(time.monotonic() - client.heard[0], 1, "a sign of life")
+            else:
+                self.assertRaisesRegex(OSError, "silent", client.take, quiet, 1)
+
+    def test_a_quiet_server_keeps_the_connection_and_one_that_is_back_is_found_soon(self):
+        with mock.patch.object(eg_mqtt, "ASK_SECONDS", 1), mock.patch.object(eg_mqtt, "SILENT_SECONDS", 3), mock.patch.object(eg_mqtt, "LONGEST_WAIT", 2):
+            broker = self.broker()
+            client = self.client(broker)
+            client.wait(5)
+            time.sleep(5)
+            self.assertEqual([x for x in self.log if "no connection" in x], [])
+            broker.refuse = 3
+            broker.cut()
+            time.sleep(6)  # without a limit, the next attempt after this would come 7 seconds after the last
+            broker.refuse = 0
+            began = time.monotonic()
+            self.assertTrue(client.wait(8))
+            self.assertLess(time.monotonic() - began, 3)
 
     def test_what_the_server_refuses(self):
         client = self.client(self.broker(refuse=5))
