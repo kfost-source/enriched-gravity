@@ -1,31 +1,49 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The emergency stop button at the top of the pages of every project with outputs. It stays in sight when the page is scrolled.
-import { h, clear, icon, toast } from '../dom.js';
+// The emergency stop button at the top of the pages of every project with outputs. It stays in sight when the page is scrolled,
+// and within reach while a dialog is open.
+import { h, clear, icon, toast, withinReach } from '../dom.js';
 import { api } from '../api.js';
 
 document.head.append(h('link', { rel: 'stylesheet', href: '/css/automation.css' }));
 
 export function stopButton(id, onChange) {
   const button = h('span.estop'), el = h('span.estop-place', button);
+  let stopped = null, asked = 0, dialog = null;
   /** Once its place at the top is out of sight, it floats in the corner. */
   function follow() {
     const look = getComputedStyle(document.documentElement), top = parseFloat(look.getPropertyValue('--bar')) + parseFloat(look.getPropertyValue('--strip')) || 0;
-    const place = el.getBoundingClientRect(), away = place.height > 0 && place.top < top;
+    const place = el.getBoundingClientRect(), away = !dialog && place.height > 0 && place.top < top;
     if (away === button.classList.contains('away')) return;
-    el.style.setProperty('min-width', away ? `${place.width}px` : '');
-    el.style.setProperty('min-height', away ? `${place.height}px` : '');
+    if (!dialog) keepRoom(away && place);
     button.classList.toggle('away', away);
   }
   addEventListener('scroll', follow, { passive: true });
   addEventListener('resize', follow);
-  let stopped = null, asked = 0;
+  /** Its place stays as large as it was, so that nothing on the page moves. */
+  function keepRoom(size) {
+    el.style.setProperty('min-width', size ? `${size.width}px` : '');
+    el.style.setProperty('min-height', size ? `${size.height}px` : '');
+  }
+  /** Into the dialog that opened, or back to the page. */
+  function sit(place) {
+    if (place === dialog) return;
+    if (!dialog) keepRoom(el.getBoundingClientRect());
+    dialog = place;
+    (place ?? el).append(button);
+    draw();
+    if (!place) keepRoom(null);
+    follow();
+  }
   function draw() {
-    clear(button).append(stopped
+    const held = button.contains(document.activeElement);
+    // In a dialog there is no link: it would leave the page, and what was typed with it. Pressing it again stops again.
+    clear(button).append(stopped && !dialog
       ? h('a.btn.sm.danger', { href: `#/p/${id}/automation`, 'data-tip': 'The emergency stop is on. Open Automation to release it.' }, icon('alert', 14), 'Stopped: release')
-      : h('button.btn.sm.danger', { type: 'button', 'data-tip': 'Switches every output of this project to its safe value now', on: { click: stop, pointerdown: down, pointerup: up, contextmenu: (e) => e.preventDefault() } }, icon('alert', 14), 'Emergency stop'));
+      : h('button.btn.sm.danger', { type: 'button', 'data-tip': stopped ? 'The emergency stop is on. Close this window to release it under Automation.' : 'Switches every output of this project to its safe value now', on: { click: stop, pointerdown: down, pointerup: up, contextmenu: (e) => e.preventDefault() } }, icon('alert', 14), stopped ? 'Stopped' : 'Emergency stop'));
+    if (held) button.firstChild.focus({ preventScroll: true });
   }
   // A phone may send no click after a long press, so there the button acts when the finger leaves it.
-  let since = 0;
+  let since = 0, sending = false;
   function down(e) { since = e.pointerType === 'touch' ? e.timeStamp : 0; }
   function up(e) {
     const r = e.currentTarget.getBoundingClientRect(), inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
@@ -34,8 +52,9 @@ export function stopButton(id, onChange) {
   }
   async function stop(e) {
     const b = e.currentTarget;
-    if (b.disabled) return; // the click that follows a long press
-    b.disabled = true;
+    if (sending) return; // the click that follows a long press
+    sending = true; // not `disabled`, which would throw the keyboard out of the dialog
+    b.setAttribute('aria-busy', 'true');
     try {
       const late = new Promise((_, no) => setTimeout(() => no(new Error('The hub did not answer in time.')), 10_000));
       const a = await Promise.race([api.post(`/api/projects/${id}/stop`), late]);
@@ -45,8 +64,10 @@ export function stopButton(id, onChange) {
       draw();
       onChange?.();
     } catch (err) {
-      b.disabled = false;
       toast(`The stop did not get through: ${err.message} Switch the power off by hand.`, 'bad');
+    } finally {
+      sending = false;
+      b.removeAttribute('aria-busy');
     }
   }
   /** Ask the hub, for example when another browser pressed or released it. */
@@ -67,5 +88,8 @@ export function stopButton(id, onChange) {
   }
   draw(); // usable at once, whatever the hub answers later
   refresh();
-  return { el, refresh, set, follow, destroy() { removeEventListener('scroll', follow); removeEventListener('resize', follow); } };
+  const leave = withinReach(sit);
+  /** Only where there is something to stop. */
+  const show = (on) => { for (const x of [el, button]) x.classList.toggle('hidden', !on); };
+  return { el, show, refresh, set, follow, destroy() { leave(); sit(null); removeEventListener('scroll', follow); removeEventListener('resize', follow); } };
 }

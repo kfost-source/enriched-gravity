@@ -108,9 +108,22 @@ export function icon(name, size = 18) {
 let toastHost;
 export function toast(message, kind = '') {
   if (!toastHost) toastHost = document.body.appendChild(h('div.toasts', { role: 'status', 'aria-live': 'polite' }));
+  for (const old of [...toastHost.children]) if (old.textContent === message) old.remove(); // said again, it is said once
   const t = h('div.toast', { class: kind }, message);
   toastHost.append(t);
   setTimeout(() => t.remove(), kind === 'bad' ? 7000 : 3800);
+}
+
+// The dialogs that are open, the topmost last. One thing may be needed whatever is open: the emergency
+// stop of the page. The topmost dialog holds it for as long as it is open.
+const dialogs = [];
+let reach = null;
+const seat = () => reach?.(dialogs.at(-1)?.querySelector('.reach') ?? null);
+/** `sit(place)` is called with the place in the topmost dialog, or with null when none is open. Returns how to end it. */
+export function withinReach(sit) {
+  reach = sit;
+  seat();
+  return () => { if (reach === sit) reach = null; };
 }
 
 export function modal({ title, body, actions = [], onClose, wide }) {
@@ -120,18 +133,21 @@ export function modal({ title, body, actions = [], onClose, wide }) {
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('hashchange', onLeave);
     window.removeEventListener('eg:signed-out', onLeave);
+    dialogs.splice(dialogs.indexOf(overlay), 1);
+    seat(); // before the dialog goes, so that nothing in its place goes with it
     overlay.remove();
     for (const el of hidden) el.inert = false;
     if (opener?.isConnected) opener.focus?.({ preventScroll: true });
     onClose?.(result);
   };
-  const onKey = (e) => e.key === 'Escape' && close();
+  const onKey = (e) => e.key === 'Escape' && dialogs.at(-1) === overlay && close();
   // A dialog never outlives the page it belongs to (back button, sign-out on another tab).
   const onLeave = () => close();
-  const card = h('div.card.modal', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, style: wide ? { width: 'min(760px, 100%)' } : null },
+  const card = h('div.card.modal', { style: wide ? { width: 'min(760px, 100%)' } : null },
     h('h2', title), body,
     h('div.actions', actions.map((a) => h(`button.btn${a.kind ? '.' + a.kind : ''}`, { type: 'button', on: { click: () => a.run ? a.run(close) : close() } }, a.label))));
-  const overlay = h('div.overlay', { on: { mousedown: (e) => e.target === overlay && close() } }, card);
+  // All of it is the dialog, not only the card, so that a screen reader finds the emergency stop in it as well.
+  const overlay = h('div.overlay', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, on: { mousedown: (e) => e.target === overlay && close() } }, card, h('div.reach'));
   document.addEventListener('keydown', onKey);
   window.addEventListener('hashchange', onLeave);
   window.addEventListener('eg:signed-out', onLeave);
@@ -139,6 +155,8 @@ export function modal({ title, body, actions = [], onClose, wide }) {
   hidden = [...document.body.children].filter((el) => !el.inert && !el.classList.contains('toasts'));
   for (const el of hidden) el.inert = true;
   document.body.append(overlay);
+  dialogs.push(overlay);
+  seat();
   (card.querySelector('input, textarea, select') || card.querySelector('button'))?.focus();
   return { close, card };
 }
