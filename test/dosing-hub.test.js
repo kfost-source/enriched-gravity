@@ -861,11 +861,21 @@ test('a snooze is over with the stop it was for, and what the hub stopped or can
   assert.equal((await alertsOf(owner, ['stop'], true))[0].detail, null, 'they can be read again');
   ok(await owner.call('POST', `${P}/stop/release`));
   const [off] = await alertsOf(owner, ['off'], true);
+  ok(await owner.call('POST', `${P}/stop`));
+  await seconds(2.5);
+  assert.deepEqual((await alertsOf(owner, ['off'], true)).map((x) => x.id), [off.id], 'a stop does not settle it');
   assert.deepEqual([off.subject, /hub pressed the emergency stop/.test(off.detail)], ['dosing', true]);
   ok(await post('off'));
-  assert.deepEqual(await alertsOf(owner, ALL, false), [], 'the owner leaves it off');
+  assert.deepEqual(await alertsOf(owner, ['dosing', 'off'], false), [], 'the owner leaves it off, also during a stop');
+  ok(await owner.call('POST', `${P}/stop/release`));
+  assert.deepEqual(await alertsOf(owner, ALL, false), []);
 
   await edit("UPDATE dosing SET plan = 'x'");
+  assert.deepEqual((await alertsOf(owner, ['off'], true)).map((a) => a.subject), ['plan']);
+  await seconds(1);
+  await hub.restart();
+  await seconds(2.5);
+  assert.equal((await get()).broken, true, 'the hub does not write over what it cannot read');
   assert.deepEqual((await alertsOf(owner, ['off'], true)).map((a) => a.subject), ['plan']);
   await owner.stepUp();
   ok(await put(null));

@@ -43,7 +43,7 @@ export function alertsView(main, refresh) {
   const now = h('section.col'), later = h('section.col'), past = h('div.table-wrap'), rows = h('tbody');
   const more = h('button.btn.sm.hidden', { type: 'button', on: { click: busy(() => loadPast()) } }, 'Show older');
 
-  const act = (fn, done) => busy(async () => {
+  const act = (fn, done, looksAgain = false) => busy(async () => {
     try {
       await fn();
       toast(done, 'ok');
@@ -52,6 +52,7 @@ export function alertsView(main, refresh) {
     }
     for (const d of main.querySelectorAll('details[open]')) d.open = false; // an open menu holds back the redraw
     await refresh().catch(() => {});
+    if (looksAgain) setTimeout(() => alive && refresh().catch(() => {}), 1500); // the hub ends the alert at its next look, a second later
   });
   function card(a) {
     const [title, text] = words(a), quiet = isSnoozed(a);
@@ -66,7 +67,7 @@ export function alertsView(main, refresh) {
         a.recovering ? h('p.small', 'Better now. The alert ends once this has lasted a little while.') : null,
         h('p.small.muted', h('a.in-text', { href: `#/p/${a.project}/${a.kind === 'offline' ? 'hardware' : ['dosing', 'off'].includes(a.kind) && a.subject !== 'schedules' ? 'dosing' : ['stop', 'limited', 'unprotected', 'off'].includes(a.kind) ? 'automation' : 'dashboard'}` }, a.projectName), ` · Since ${dateTime(a.opened)} (`, h('span', { 'data-ago': a.opened }, ago(a.opened)), ')'),
         h('div.row.wrap', a.simulated ? h('span.chip.aqua', 'Simulation') : null, a.acked ? h('span.chip', icon('check', 13), h('span', 'Acknowledged ', h('span', { 'data-ago': a.acked }, ago(a.acked)))) : null, quiet ? h('span.chip', `Snoozed until ${dateTime(a.snoozed)}`) : null)),
-      h('div.alert-acts', a.kind === 'off' && a.subject !== 'plan' ? h('button.btn.sm', { type: 'button', on: { click: act(() => api.post(`/api/projects/${a.project}/${a.subject === 'dosing' ? 'dosing' : 'automation'}/off`), 'It stays off') } }, 'Leave it off') : null, a.acked ? null : h('button.btn.sm.primary', { type: 'button', on: { click: act(() => api.post(`/api/alerts/${a.id}/acknowledge`), 'Acknowledged') } }, 'Acknowledge'),
+      h('div.alert-acts', a.kind === 'off' && a.subject !== 'plan' ? h('button.btn.sm', { type: 'button', on: { click: act(() => api.post(`/api/projects/${a.project}/${a.subject === 'dosing' ? 'dosing' : 'automation'}/off`), 'It stays off', true) } }, 'Leave it off') : null, a.acked ? null : h('button.btn.sm.primary', { type: 'button', on: { click: act(() => api.post(`/api/alerts/${a.id}/acknowledge`), 'Acknowledged') } }, 'Acknowledge'),
         quiet ? h('button.btn.sm', { type: 'button', on: { click: snooze(0, 'Snooze ended') } }, 'End snooze') : pick));
   }
   function draw(open, failed = false) {
