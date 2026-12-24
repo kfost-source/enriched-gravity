@@ -300,6 +300,20 @@ class Connection(unittest.TestCase):
             client.wait(5)
             self.assertTrue(until(lambda: "silent" in client.problem))
 
+    def test_a_slow_search_for_the_server_is_no_silence(self):
+        create, gone = socket.create_connection, [0]
+
+        def slow(*args, **more):
+            gone[0] += 60
+            return create(*args, **more)
+
+        clock = mock.Mock(wraps=time, monotonic=lambda: time.monotonic() + gone[0], time=lambda: time.time() + gone[0])
+        with mock.patch.object(eg_mqtt, "time", clock), mock.patch.object(eg_mqtt.socket, "create_connection", slow):
+            client = self.client(self.broker())
+            self.assertTrue(client.wait(5))
+            time.sleep(1.5)
+            self.assertEqual([x for x in self.log if "no connection" in x], [])
+
     def test_what_waited_in_a_server_that_stood_still_is_not_taken(self):
         client = self.client(self.broker())
         client.wait(5)

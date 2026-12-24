@@ -151,6 +151,7 @@ class Mqtt(Topics):
     def connect(self):
         host, port = self.settings["host"], self.settings["port"]
         sock = socket.create_connection((host, port), timeout=SEND_SECONDS)
+        self.clocks, self.heard = None, (time.monotonic(), time.thread_time())
         try:
             if not self.tls and not at_home(sock.getpeername()[0]):
                 raise OSError("%s is not on your own network, so it needs \"tls\": true" % host)
@@ -235,7 +236,6 @@ class Mqtt(Topics):
         pause, told = 1, None
         while not self.closing.is_set():
             try:
-                self.clocks, self.heard = None, (time.monotonic(), time.thread_time())
                 self.sock = sock = self.connect()
                 sock.settimeout(1)
                 wanted = list(self.filters)

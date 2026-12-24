@@ -1171,9 +1171,9 @@ class FromTheHub(unittest.TestCase):
 
     def test_readings_from_before_a_sleep_are_not_sent_after_it(self):
         node = eg_node.Node("http://localhost:1", "n", "k" * 43)
-        for passed, asleep, sent in ((5, 0, True), (59, 1, True), (0, 7200, False), (7200, 0, False)):
-            with self.subTest((passed, asleep)), mock.patch.object(eg_node.urllib.request, "urlopen", side_effect=OSError("asked the hub")):
-                node.measuring = time.monotonic() - passed - 90, time.time() - passed - 90 - asleep, time.monotonic() - passed
+        for reading, passed, asleep, sent in ((90, 5, 0, True), (90, 59, 1, True), (90, 0, 7200, False), (90, 7200, 0, False), (7200, 0, 0, False)):
+            with self.subTest((reading, passed, asleep)), mock.patch.object(eg_node.urllib.request, "urlopen", side_effect=OSError("asked the hub")):
+                node.measuring = time.monotonic() - passed - reading, time.time() - passed - reading - asleep, time.monotonic() - passed
                 self.assertRaisesRegex(eg_node.NodeError, "asked the hub" if sent else "asleep", node.sync, {"ph": 6})
 
     @mock.patch.object(eg_node, "SLEEPS", mock.Mock(true_age=lambda age: age))  # only one of the two clocks is pretended here

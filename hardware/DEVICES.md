@@ -114,7 +114,8 @@ what it found, and writes `devices.json` for what you choose. It is a list to ch
 | Anything else that describes itself for Home Assistant | Nothing more, if it uses simple descriptions |
 | Any other device that uses MQTT | Fill in the drivers `mqtt_sensor`, `mqtt_contact` and `mqtt_switch` by hand. This works for Shelly, for example |
 
-Some programs send values that they had remembered once more when they start. Those look new, and MQTT gives no way to tell.
+If nothing comes from the MQTT server for 10 seconds, the program connects again. Until then its sensors have no reading, and the outputs of this
+controller go to their safe state, so give it a good connection. Some programs send values that they had remembered once more when they start. Those look new, and MQTT gives no way to tell.
 
 What `find` can't use, it lists with the reason. It knows sensors, on/off sensors and switches, not yet lights, heating or covers.
 All of this was tested with a pretend MQTT server and pretend devices only.

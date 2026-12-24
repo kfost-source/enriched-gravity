@@ -215,7 +215,7 @@ class Node:
         body = json.dumps(message, separators=(",", ":")).encode()
         if self.measuring:
             now, (began, date, ended) = time.monotonic(), self.measuring
-            if now - ended > 60 or time.time() - date - (now - began) > 2:
+            if now - ended > 60 or now - began > 600 or time.time() - date - (now - began) > 2:
                 raise NodeError("the computer was asleep or paused, so these readings are old: measuring again")
         ts = str(int(time.time() * 1000) + self.clock_offset_ms)
         nonce = secrets.token_urlsafe(12)

@@ -713,6 +713,30 @@ class Ages(unittest.TestCase):
             self.assertRaises(OSError, read()["x"])
         self.assertEqual(len(seen[-1].heard._used), 1)
 
+    def test_a_second_thread_does_not_lose_the_age(self):
+        io, entered, go = FakeIO(), threading.Event(), threading.Event()
+
+        class Slow:
+            def __init__(self, settings, io):
+                self.source = io.mqtt().source("one")
+                entered.set()
+                go.wait(10)
+
+            def read(self):
+                return {"value": float(self.source.text())}
+
+        read = eg_devices.Devices([{"id": "x", "settings": {}, "channels": {"value": "x"}, "driver": Slow, "declaration": {"name": "x", "uses": ["mqtt"]},
+                                    "points": {"value": {"kind": "sensor", "type": "number", "min": 0, "max": 9}}}], io)
+        io.topics.deliver("one", b"5")
+        first = threading.Thread(target=lambda: read.devices[0].open())
+        first.start()
+        entered.wait(10)
+        self.assertRaises(eg_devices.DeviceError, read.read()["x"])
+        go.set()
+        first.join()
+        io.sleep(3600)
+        self.assertEqual(read.read()["x"](), (5, 3600))
+
     def test_a_driver_cannot_lose_the_age(self):
         class AsksTwice:
             def __init__(self, settings, io):
