@@ -69,7 +69,7 @@ export async function offlineChecks(fx, check, shots) {
       assert.deepEqual(r, [...Array(6).fill('TypeError'), 1, '/sw.js']);
       // The browser reports each refusal as an error. These, and only these, were asked for.
       await wait(300);
-      const said = fx.events.splice(before).filter((e) => e.params.level === 'error').map((e) => e.params.text);
+      const said = await fx.errors(fx.events.splice(before));
       assert.deepEqual(said.filter((t) => !/Trusted Types policy|injection sink/.test(t)), []);
     });
 

@@ -42,13 +42,15 @@ export const lastUsed = new AsyncLocalStorage();
 export const asked = [];
 
 /** What Firefox says about a file that a page was still loading through the service worker when it was left. */
-const CUT_OFF = /A ServiceWorker intercepted the request and encountered an unexpected error/;
+const CUT_OFF = /^Failed to load \S(http\S+)\S\. A ServiceWorker intercepted the request and encountered an unexpected error/;
+/** Does the hub have this file? One that is stopped cannot say, so then the app's own folder counts. */
+const isThere = (url) => fetch(url, { signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => fs.existsSync(new URL(`../../public${new URL(url).pathname}`, import.meta.url)));
 
 export class Firefox {
   #id = 0;
   #waiting = new Map();
   #asking = {};
-  #left = new Map(); // window -> when it last began to load another page, or the same one again
+  #looked = [];
   events = [];
 
   /** `watch` writes requests to a hub down in `asked`. It costs time, so nothing that measures should use it. */
@@ -93,7 +95,7 @@ export class Firefox {
     };
     const s = await f.send('session.new', { capabilities: {} });
     f.version = `${s.capabilities.browserName} ${s.capabilities.browserVersion}`;
-    await f.send('session.subscribe', { events: ['log.entryAdded', 'browsingContext.navigationStarted', ...(watch ? ['network.beforeRequestSent', 'network.responseStarted'] : [])] });
+    await f.send('session.subscribe', { events: ['log.entryAdded', ...(watch ? ['network.beforeRequestSent', 'network.responseStarted'] : [])] });
     f.#keepInSight();
     return f;
   }
@@ -116,17 +118,17 @@ export class Firefox {
     }
   }
 
-  /** Keeps what the browser console says. A file that was cut off because its page was left is no error of the app:
-   *  Firefox reports it in the same window around the moment that the next page begins to load. */
+  /** Keeps what the browser console says. */
   #note(m) {
-    const { params: p } = m;
-    const cutOff = (e, window, at) => e.source?.context === window && CUT_OFF.test(e.text) && Math.abs(e.timestamp - at) < 2000;
-    if (m.method !== 'browsingContext.navigationStarted') {
-      if (!cutOff(p, p.source?.context, this.#left.get(p.source?.context))) this.events.push(m);
-      return;
-    }
-    this.#left.set(p.context, p.timestamp);
-    for (let i = this.events.length - 1; i >= 0; i--) if (cutOff(this.events[i].params, p.context, p.timestamp)) this.events.splice(i, 1);
+    this.events.push(m);
+    const url = CUT_OFF.exec(m.params.text)?.[1];
+    // The same words stand for a file that is missing. So it is no error only if the hub gives that file out.
+    if (url) this.#looked.push(isThere(url).then((there) => { m.cutOff = there; }));
+  }
+  /** The errors in the browser console, without files that were only cut off because their page was left. */
+  async errors(events = this.events) {
+    await Promise.all(this.#looked);
+    return events.filter((e) => e.params.level === 'error' && !e.cutOff).map((e) => e.params.text);
   }
 
   #ask({ method, params: { request, response } }) {

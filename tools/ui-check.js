@@ -503,7 +503,7 @@ try {
     await page.eval(`location.hash = '#/p/p_missing'`);
     await page.until(`document.querySelector('main').innerText.includes('does not exist')`);
   });
-  const errors = fx.events.filter((e) => e.params.level === 'error').map((e) => e.params.text);
+  const errors = await fx.errors();
   await check('no errors in the browser console', () => assert.deepEqual(errors.filter((t) => !/p_missing/.test(t)), []));
 
   await check('no test hub is asked close to the 600 requests a minute that it allows', () => {
