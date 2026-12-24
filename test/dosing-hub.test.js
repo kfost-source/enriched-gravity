@@ -136,11 +136,17 @@ test('a dose is on the disk before its pump runs, and an "off" waits for nothing
   fs.writeFileSync(file, '');
   const { hub, owner, P, ok, post, command, phase, until } = await setUp(t, { env: { TEST_COMMITS: file } });
   /** The changes saved during `act`, one text for each commit. */
+  const read = () => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const during = async (act) => {
-    const read = () => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)), before = read().length;
+    const before = read().length;
     await act();
     return read().slice(before).map(({ waits, changes }) => ({ waits, text: changes.map((c) => `${c.sql} ${JSON.stringify(c.values)}`).join('\n') }));
   };
+  /** The hub saves that a pump runs at its next look, a moment after the start. Without waiting for that, it could look like a part of the "off". */
+  const startSaved = () => until(() => {
+    const all = read().flatMap((c) => c.changes), from = all.findLastIndex((c) => /INTO samples/.test(c.sql) && c.values[1] === 'acid' && c.values[3] === 1);
+    return from >= 0 && all.slice(from).some((c) => /UPDATE automation SET state/.test(c.sql) && JSON.parse(c.values[0]).outs.acid.running);
+  }, 'the start is saved');
   // In Simulation an output takes a command at once, and its new reading is the first thing written.
   const told = (list, v) => list.findIndex((c) => new RegExp(`INTO samples .*"acid",\\d+,${v}\\]`, 's').test(c.text));
   const saved = (list, what) => list.findIndex((c) => c.waits && what.test(c.text));
@@ -155,6 +161,7 @@ test('a dose is on the disk before its pump runs, and an "off" waits for nothing
     stop: [async () => ok(await owner.call('POST', `${P}/stop`)), /INTO audit .*"dosing_off"/s],
   };
   for (const [how, [act, what]] of Object.entries(ends)) {
+    await startSaved();
     const list = await during(act), off = told(list, 0), wait = list.findIndex((c) => c.waits);
     assert.ok(off >= 0 && (how === 'over by itself' || wait < 0 || off < wait), `${how}: ${JSON.stringify(list)}`);
     if (what) assert.ok(saved(list, what) > off, `${how}: saved before the answer: ${JSON.stringify(list)}`);
