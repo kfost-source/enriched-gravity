@@ -431,7 +431,8 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
 - **Wi-Fi devices without a server.** The program looks for them only after a yes on that computer, and only at private addresses. Each answer is checked
   for the device's own number before it counts or anything is switched. That catches a changed address, not somebody in your network who
   pretends to be the device. Answers have a size and time limit, and no redirect is followed. Passwords stay in `wifi-passwords.json` on that computer. First-generation
-  Shelly and Tasmota devices get theirs without encryption, so whoever is on that network can read it.
+  Shelly and Tasmota devices get theirs without encryption, so whoever is on that network can read it. A Shelly says who it is first; a Tasmota with a password can't,
+  so another device at its address could get that password once.
 
 ## Before you go online
 

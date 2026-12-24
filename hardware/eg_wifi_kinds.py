@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """What each make of Wi-Fi device is asked in the home network, and what its answers mean.
 
-Written from the makers' documentation (and Tasmota's source): NEVER RUN WITH REAL DEVICES by this project.
+Written from the makers' documentation (and Tasmota's source): NEVER RUN WITH REAL DEVICES by this project. For the first
+generation of Shelly, only a part of that documentation could be read; the rest is what other open source programs expect.
 An answer is data from outside: it is read, never run, and what is not understood is left out, not guessed.
 
 Each kind has
@@ -10,16 +11,20 @@ Each kind has
     look(ask)             everything it says now, with its "id"
     names(ask, data)      the names its owner gave, for the finder only
     points(data, names)   {key: (label, unit, value, age in seconds or None if nobody knows)}
+    look_outputs(ask)     only what outputs() needs, if that is less
     outputs(data, names)  {number: (label, is it on, is a timer running that will switch it)}
-    limited(ask, n, on)   does the device itself end this state after a time that its owner has set?
+    limited(ask, n, on)   does the device itself end this state after a time that its owner has set? An error if that is unclear
     switch(ask, n, on, seconds)   seconds: the device goes back by itself after that. Returns whether it can do that
 where ask(path, method, body, login) returns parsed JSON.
 """
 import calendar
+import collections
 import re
 import time
 
 SLEEPS = "it runs on a battery and sleeps, so it can't be asked. Let it report by itself: over MQTT, or to an address from \"Connect equipment\" in the app"
+
+ODD = (LookupError, TypeError, ValueError, AttributeError, ArithmeticError, RecursionError)  # what an answer can cause that is not as expected
 
 
 class NotUsable(Exception):
@@ -44,6 +49,13 @@ def part(value, *path):
         else:
             return None
     return value
+
+
+def is_set(value):
+    """A time in the settings of a device: true or a number above 0 if there is one."""
+    if isinstance(value, (bool, int, float)) and value >= 0:
+        return value > 0
+    raise ValueError("it isn't clear whether the device has a time set")
 
 
 def numbered(value):
@@ -117,7 +129,7 @@ class Shelly2:
         return ask("/rpc/Shelly.GetConfig")
 
     def points(self, data, names=None):
-        out, now, kinds = {}, part(data, "sys", "unixtime"), [key.partition(":")[0] for key in data]
+        out, now, kinds = {}, part(data, "sys", "unixtime"), collections.Counter(key.partition(":")[0] for key in data)
         for key, status in data.items():
             kind, _, number = key.partition(":")
             if kind == "bthomesensor" and isinstance(status, dict):
@@ -127,7 +139,7 @@ class Shelly2:
             if kind not in PARTS or not number.isdigit():
                 continue
             title, inside = PARTS[kind]
-            own = called(part(names, key.replace("em1data", "em1").replace("emdata", "em"), "name"), title, number, kinds.count(kind) if inside.get("value", (1,))[0] else 0)
+            own = called(part(names, key.replace("em1data", "em1").replace("emdata", "em"), "name"), title, number, kinds[kind] if inside.get("value", (1,))[0] else 0)
             for name, (label, unit, where) in inside.items():
                 out["%s.%s" % (key, name)] = (joined(own, label), unit, part(status, *where), 0)
         return out
@@ -139,7 +151,7 @@ class Shelly2:
 
     @staticmethod
     def limited(ask, n, on):
-        return ask("/rpc/Switch.GetConfig?id=%d" % n)["auto_off" if on else "auto_on"] is not False
+        return is_set(ask("/rpc/Switch.GetConfig?id=%d" % n)["auto_off" if on else "auto_on"])
 
     @staticmethod
     def switch(ask, n, on, seconds=0):
@@ -208,7 +220,10 @@ class Shelly1:
 
     @staticmethod
     def limited(ask, n, on):
-        return ask("/settings/relay/%d" % n)["auto_off" if on else "auto_on"] != 0
+        settings = ask("/settings")
+        if settings.get("mode") == "roller":
+            raise OSError("its switches drive a motor")
+        return is_set(settings["relays"][n]["auto_off" if on else "auto_on"])
 
     @staticmethod
     def switch(ask, n, on, seconds=0):
@@ -269,18 +284,20 @@ class Tasmota:
     @staticmethod
     def outputs(data, names=None):
         s, out = data.get("StatusSTS"), {}
-        if "StatusSHT" in data:
-            return out  # its relays drive a motor
+        # With PowerOnState 5, PulseTime runs while the switch is off, and then switches it on.
+        turned = part(data, "Status", "PowerOnState") == 5
+        if "StatusSHT" in data or (turned and names is not None):
+            return out  # its relays drive a motor, or it can't stay off
         for key, word in (s.items() if isinstance(s, dict) else ()):
             if re.fullmatch(r"POWER([1-9]\d?)?", key):
                 n = int(key[5:] or 1)
-                out[n] = (called(part(names, "relays", n - 1), "Switch", n, sum(k.startswith("POWER") for k in s)), {"ON": True, "OFF": False}.get(word) if isinstance(word, str) else None, False)
+                out[n] = (called(part(names, "relays", n - 1), "Switch", n, sum(k.startswith("POWER") for k in s)), {"ON": True, "OFF": False}.get(word) if isinstance(word, str) else None, turned)
         return out
 
     @staticmethod
     def limited(ask, n, on):
         pulse = ask("/cm?cmnd=PulseTime%d" % n)["PulseTime%d" % n]
-        return on and (pulse["Set"] if isinstance(pulse, dict) else int(str(pulse).split()[0])) != 0
+        return is_set(pulse["Set"] if isinstance(pulse, dict) else int(str(pulse).split()[0])) and on
 
     @staticmethod
     def switch(ask, n, on, seconds=0):
@@ -313,6 +330,10 @@ class HomeWizard:
         if str(about.get("product_type")).startswith("HWE-SKT"):
             d["state"] = ask("/api/v1/state")
         return d
+
+    @staticmethod
+    def look_outputs(ask):
+        return {"id": one(ask("/api").get("serial")), "state": ask("/api/v1/state")}
 
     @staticmethod
     def names(ask, data):

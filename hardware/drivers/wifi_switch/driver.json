@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "title": "A plug or relay in your Wi-Fi",
   "license": "AGPL-3.0-or-later",
-  "summary": "For Shelly, Tasmota and HomeWizard. Shelly and Tasmota also switch back by themselves when this program or the network is gone. HomeWizard can't do that: it stays as it was.",
+  "summary": "For Shelly, Tasmota and HomeWizard. Shelly, and Tasmota from version 13.4, also switch back by themselves when this program or the network is gone. HomeWizard and older Tasmota can't do that: they stay as they were.",
   "uses": [
     "wifi"
   ],

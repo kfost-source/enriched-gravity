@@ -2,7 +2,7 @@
 """A switch in the home network. It counts as switched only when the device itself reports so.
 
 Where the device can do that, each command away from the safe state carries a time after which the device goes back by itself.
-It is repeated for as long as this program runs, so a plug does not stay on when the program or the network is gone."""
+It is repeated for as long as this program runs, so such a plug does not stay on when the program or the network is gone."""
 
 
 class Driver:
@@ -11,11 +11,12 @@ class Driver:
         self.plug = io.wifi().output(settings["kind"], settings["address"], settings["device"], settings["number"])
         # `turns` tells a look that began before a command from one after it.
         self.wanted, self.switching, self.turns, self.timed, self.renewed = settings["safe_on"], [], 0, False, 0
+        self.confirmed = None
         self.safe()
 
     def switch(self, on):
         safe, ask = on == self.settings["safe_on"], self.plug.device.asking()
-        self.wanted = on
+        self.wanted, self.confirmed = on, None
         self.turns += 1
         self.switching.append(on)  # a list, because two threads can be here after a hang
         try:
@@ -24,6 +25,7 @@ class Driver:
             self.timed = self.plug.switch(on, 0 if safe else self.settings["back_after"], ask)
             self.renewed = now
             for _ in range(20):
+                looked = self.io.clock_ms()
                 is_on, timer = self.plug.look(ask)
                 if is_on == on:
                     break
@@ -31,10 +33,11 @@ class Driver:
             else:
                 raise OSError("the device did not switch")
             if safe and timer:
-                raise OSError("a timer in the device will switch it %s again. Turn that off in the device" % ("off" if on else "on"))
+                raise OSError("a timer in the device will switch it %s again. Turn that off in the device (auto on, or PowerOnState 5)" % ("off" if on else "on"))
         finally:
             self.switching.pop()
             self.turns += 1
+        self.confirmed = (self.turns, on, looked)
 
     def write(self, point, value):
         if point != "on":
@@ -43,6 +46,9 @@ class Driver:
 
     def now(self):
         """Is it on? Never from a look that a command has overtaken."""
+        confirmed, self.confirmed = self.confirmed, None
+        if confirmed and confirmed[0] == self.turns and self.io.clock_ms() - confirmed[2] < 2000:
+            return confirmed[1]  # the look that confirmed a command also answers the question right after it, once
         for _ in range(3):
             before = self.turns
             on = self.plug.look()[0]
@@ -67,7 +73,7 @@ class Driver:
     def renew(self, on):
         now = self.io.clock_ms()
         try:
-            self.plug.switch(on, self.settings["back_after"], self.plug.device.asking())
+            self.timed = self.plug.again(on, self.settings["back_after"], self.plug.device.asking())
             self.renewed = now
         except OSError:
             pass  # tried again at the next look, and until then the device keeps its time

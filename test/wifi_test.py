@@ -145,6 +145,28 @@ class Asking(Base):
             self.device("shelly", shelly, ("admin", "s3cret")).look()
         self.assertFalse([h for _, h in shelly.sent if "Authorization" in h])
 
+    def test_no_password_goes_to_another_device_at_the_address(self):
+        for kind, right, stranger in (("shelly1", pretend.OldShelly, pretend.Shelly), ("shelly1", pretend.OldShelly, pretend.Air), ("tasmota", pretend.Tasmota, pretend.OldShelly), ("tasmota", pretend.Tasmota, pretend.Web)):
+            web = self.there(stranger())
+            web.basic = "other"
+            device = self.device(kind, web, ("admin", "s3cret"))
+            for _ in range(2):
+                self.assertRaises(OSError, device.look)
+            self.assertFalse([h for _, h in web.sent if "Authorization" in h], (kind, stranger))
+            web = self.there(right())
+            web.basic = "s3cret"
+            self.assertTrue(self.device(kind, web, ("admin", "s3cret")).look())
+        web = self.there(pretend.OldShelly())
+        web.basic, device = "s3cret", self.device("shelly1", web, ("admin", "s3cret"))
+        device.id = "ffffffffffff"
+        self.assertRaisesRegex(OSError, "another device", device.look)
+        self.assertFalse([h for _, h in web.sent if "Authorization" in h])
+        web = self.there(pretend.Tasmota())  # this one can't say who it is before
+        web.basic, device = "other", self.device("tasmota", web, ("admin", "s3cret"))
+        for _ in range(3):
+            self.assertRaises(OSError, device.look)
+        self.assertEqual(len([h for _, h in web.sent if "Authorization" in h]), 1, "once and never again")
+
     def test_a_challenge_is_used_again_until_it_wears_out(self):
         shelly = self.there(pretend.Shelly())
         shelly.digest = "pw"
@@ -196,6 +218,18 @@ class Asking(Base):
         self.assertRaises(OSError, self.device("shelly", web).look)
         self.assertLess(time.monotonic() - began, 3, "however slowly the bytes come")
 
+    def test_odd_values_do_not_end_the_search(self):
+        tasmota, old = self.there(pretend.Tasmota()), self.there(pretend.OldShelly())
+        real = tasmota.answer
+        tasmota.answer = lambda *a: dict(real(*a), **({"Status": {"Module": 1, "FriendlyName": []}} if "Status" in str(real(*a)) and "Status 5" not in a[2].values() else {}))
+        status = old.answer("GET", "/status", {}, None)
+        status["meters"][0]["total"] = 10 ** 400
+        good = old.answer
+        old.answer = lambda method, path, query, body: status if path == "/status" else good(method, path, query, body)
+        found, _ = self.search(self.folder(), tasmota, old, self.there(pretend.Air()))
+        self.assertEqual([d["kind"] for d in found if "problem" not in d], ["airgradient"])
+        self.assertEqual(len(found), 3)
+
     def test_addresses(self):
         self.assertEqual(eg_wifi.place("192.168.1.20"), ("192.168.1.20", 80))
         for wrong in ("8.8.8.8", "plug.local", "192.168.1.20:0", "192.168.1.20:x", "192.168.1.20:", "0.0.0.0", "255.255.255.255", "192.168.1.20/x", "", None, "192.168.1.20\r\nX: y"):
@@ -228,6 +262,8 @@ class Switching(Base):
         wifi.logins = {"a8032ab12345": ("admin", web.digest)} if web.digest else {}
         ids = {"shelly": "a8032ab12345", "shelly1": "98f4abb929cc", "tasmota": "2c3ae8010203", "homewizard": "3c39e7aabbcc"}
         self.box = Box(wifi)
+        self.log = []
+        wifi.log = self.log.append
         with open(os.path.join(DRIVERS, "wifi_switch", "driver.py"), "rb") as fh:
             driver = eg_devices.driver_class("wifi_switch", fh.read())
         return driver(dict({"kind": kind, "address": web.address, "device": ids[kind], "number": number, "back_after": 120, "safe_on": False}, **more), self.box)
@@ -251,6 +287,7 @@ class Switching(Base):
         self.assertEqual(self.sets(web)[2:], ["id=0&on=true&toggle_after=120"])
         web.back_at = 1  # the program was away for too long
         self.assertEqual(plug.state(), {"on": False})
+        self.assertEqual(self.log, [])
         self.box.skip = 90_000
         plug.state()
         self.assertEqual(len(self.sets(web)), 3, "and it is not switched on again")
@@ -266,6 +303,17 @@ class Switching(Base):
         self.box.skip = 100_000
         plug.state()
         self.assertEqual(self.sets(web), ["id=0&on=false", "id=0&on=true"])
+        self.assertIn("its own time limit counts", self.log[0])
+        web.auto_off = None
+        plug.safe()
+        self.assertRaises(OSError, plug.write, "on", True)
+        self.assertFalse(web.on, "unclear, so not on")
+        web.auto_off = False  # it is set while the plug is on
+        plug.write("on", True)
+        web.auto_off, before = True, len(self.sets(web))
+        for self.box.skip in (200_000, 300_000):
+            plug.state()
+        self.assertEqual(len(self.sets(web)), before, "its time is not started anew")
         old = self.there(pretend.OldShelly())
         for auto, last in ((0.0, "turn=on&timer=120"), (30.0, "turn=on")):
             old.auto_off = auto
@@ -283,10 +331,12 @@ class Switching(Base):
     def test_its_button(self):
         web = self.there(pretend.Shelly())
         plug = self.plug(web)
+        self.assertEqual(plug.state(), {"on": False})
         web.on = True
         self.assertRaisesRegex(OSError, "switched back", plug.state)
         self.assertEqual((web.on, plug.state()), (False, {"on": False}))
         plug.write("on", True)
+        plug.state()
         web.on = web.back_at = False
         self.assertEqual(plug.state(), {"on": False})
         web.on = True
@@ -297,21 +347,38 @@ class Switching(Base):
         plug = self.plug(web)
         plug.write("on", True)
         self.box.skip = 40_000
-        switch = plug.plug.switch
+        kind, late = plug.plug.device.kind, []
+        switch = kind.switch
 
-        def late(on, seconds, ask):
-            if seconds:  # safe() runs while "on" is on its way again
-                plug.plug.switch = switch
+        def slow(ask, n, on, seconds=0):
+            if seconds and not late:  # safe() runs while "on" is on its way again
+                late.append(on)
                 plug.safe()
-            return switch(on, seconds, ask)
-        plug.plug.switch = late
-        plug.state()
-        self.assertFalse(web.on)
+            return switch(ask, n, on, seconds)
+        with unittest.mock.patch.object(kind, "switch", slow):
+            plug.state()
+        self.assertEqual((late, web.on), ([True], False))
+
+    def test_its_button_while_it_is_told_again(self):
+        web = self.there(pretend.Shelly())
+        plug = self.plug(web)
+        plug.write("on", True)
+        self.box.skip = 40_000
+        kind = plug.plug.device.kind
+        limited = kind.limited
+
+        def pressed(*args):
+            web.on = False
+            return limited(*args)
+        with unittest.mock.patch.object(kind, "limited", pressed):
+            plug.state()
+        self.assertEqual((web.on, plug.state()), (False, {"on": False}))
 
     def test_safe_state_on(self):
         web = self.there(pretend.Shelly())
         plug = self.plug(web, safe_on=True)
         plug.write("on", False)
+        plug.state()
         self.assertEqual(self.sets(web), ["id=0&on=true", "id=0&on=false&toggle_after=120"])
         web.back_at = 1
         self.assertEqual(plug.state(), {"on": True})
@@ -327,19 +394,33 @@ class Switching(Base):
             plug.write("on", True)
             self.assertEqual((web.on, plug.timed, web.commands[-2]), (True, False, "Power1 1"))
             plug.safe()
+        web.start = 5
+        self.assertRaisesRegex(OSError, "PowerOnState 5", plug.safe)
+        self.assertEqual((web.on, self.search(self.folder(), web)[0][0]["outputs"]), (False, {}))
+
+    def test_slow_devices_are_made_safe_in_time(self):
+        web = self.there(pretend.HomeWizard())
+        web.late = 3  # its readings are slow, and nobody needs them for that
+        plug = self.plug(web, "homewizard")
+        web.on, before, began = True, len(web.asked), time.monotonic()
+        plug.safe()
+        self.assertEqual((plug.state(), web.on), ({"on": False}, False))
+        self.assertLess(time.monotonic() - began, 2)
+        self.assertEqual(len(web.asked) - before, 5, "each question may take a while")
 
     def test_homewizard(self):
         web = self.there(pretend.HomeWizard())
         plug = self.plug(web, "homewizard")
         plug.write("on", True)
         self.assertEqual((web.on, plug.state(), plug.timed), (True, {"on": True}, False))
+        self.assertIn("can't go back by itself", self.log[0])
 
     def test_a_plug_that_does_not_switch_or_answer(self):
         web = self.there(pretend.HomeWizard())
         plug = self.plug(web, "homewizard")
         with unittest.mock.patch.object(eg_wifi.KINDS["homewizard"], "switch", lambda *a: False):
             self.assertRaisesRegex(OSError, "did not switch", plug.write, "on", True)
-        web.down = True
+        plug.confirmed, web.down = None, True
         for call in (plug.state, plug.safe, lambda: plug.write("on", True)):
             self.assertRaises(OSError, call)
 

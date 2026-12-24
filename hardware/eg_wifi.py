@@ -10,24 +10,33 @@ import hashlib
 import http.client
 import io
 import ipaddress
+import itertools
 import json
 import os
 import re
 import socket
+import sys
 import threading
 import time
 
 from eg_mqtt import at_home
-from eg_wifi_kinds import KINDS
+from eg_wifi_kinds import KINDS, ODD
 
 LARGEST = 128 * 1024   # bytes in one answer
 ASK_SECONDS = 2        # for one question
 LOOK_SECONDS = 4       # for all questions of one look or one command
 EVERY_SECONDS = 5      # between looks, while somebody wants the readings
-WANTED_SECONDS = 120   # after that, nobody does
+WANTED_SECONDS = 900   # after that, nobody does
 GONE_SECONDS = 30      # an answer older than this counts no longer
 MOST_WAIT = 60         # between tries with a device that does not answer
 PASSWORDS = "wifi-passwords.json"
+
+
+def clock():
+    """Seconds that also go on while the computer sleeps, or a reading from before could look fresh."""
+    if hasattr(time, "CLOCK_BOOTTIME"):
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+    return time.clock_gettime(time.CLOCK_MONOTONIC) if sys.platform == "darwin" else time.monotonic()
 
 
 class Locked(OSError):
@@ -98,22 +107,23 @@ def sha(*parts):
 class Device:
     """One device. No locks: after a hang, another thread must be able to switch it off."""
 
-    def __init__(self, kind, address, number, login=None, fetch=fetch, clock=time.monotonic):
+    def __init__(self, kind, address, number, login=None, fetch=fetch, clock=clock):
         self.kind, self.address, self.id, self.login = KINDS[kind], address, number, login
-        self.fetch, self.clock, self.challenge = fetch, clock, None
+        self.fetch, self.clock, self.challenge, self.stranger = fetch, clock, None, False
 
     def ask(self, path, method="GET", body=None, login=True, end=None):
         """The JSON it answers with. The password never goes into an address or an error."""
         body = None if body is None else json.dumps(body).encode()
-        for again in (False, True):
+        challenge = self.challenge  # another thread may put a new one there meanwhile
+        for again in range(3):
             left = ASK_SECONDS if end is None else min(ASK_SECONDS, end - self.clock())
             if left <= 0:
                 raise OSError("it answers too slowly")
-            sent = self.header(method, path) if login and self.login else {}
+            sent = self.header(method, path, challenge) if login and self.login else {}
             status, headers, data = self.fetch(self.address, method, path, sent, body, left)
             # A digest needs a question from the device first, and that wears out.
-            if status == 401 and login and self.login and self.kind.login == "digest" and not again:
-                self.challenge = self.read_challenge(headers.get("WWW-Authenticate"))
+            if status == 401 and login and self.login and self.kind.login == "digest" and again < 2:
+                self.challenge = challenge = self.read_challenge(headers.get("WWW-Authenticate"))
                 continue
             break
         if status == 401 and login:
@@ -133,17 +143,15 @@ class Device:
         found = {k.lower(): a or b for k, a, b in re.findall(r'(\w+)=(?:"([^"]*)"|([^\s,"]+))', str(text)[:1000])}
         if found.get("algorithm", "").upper() != "SHA-256" or not found.get("nonce") or "realm" not in found:
             raise OSError("it asks for the password in a way this program does not know")
-        return {"realm": found["realm"], "nonce": found["nonce"], "count": 0}
+        return {"realm": found["realm"], "nonce": found["nonce"], "count": itertools.count(1)}
 
-    def header(self, method, path):
+    def header(self, method, path, challenge):
         user, password = self.login
         if self.kind.login == "basic":
             return {"Authorization": "Basic " + base64.b64encode(("%s:%s" % (user, password)).encode()).decode()}
-        challenge = self.challenge
         if self.kind.login != "digest" or not challenge:
             return {}
-        challenge["count"] += 1
-        count, own = "%08x" % challenge["count"], os.urandom(8).hex()
+        count, own = "%08x" % next(challenge["count"]), os.urandom(8).hex()
         answer = sha(sha(user, challenge["realm"], password), challenge["nonce"], count, own, "auth", sha(method, path))
         return {"Authorization": 'Digest username="%s", realm="%s", nonce="%s", uri="%s", algorithm=SHA-256, qop=auth, nc=%s, cnonce="%s", response="%s"'
                 % (user, challenge["realm"], challenge["nonce"], path, count, own, answer)}
@@ -152,15 +160,31 @@ class Device:
         end = self.clock() + seconds
         return lambda path, method="GET", body=None, login=True: self.ask(path, method, body, login, end)
 
-    def look(self, ask=None):
-        """All it says now, once it is known to be the right device."""
+    def look(self, ask=None, outputs=False):
+        """All it says now, or what its outputs need, once it is known to be the right device."""
+        ask = ask or self.asking()
         try:
-            data = self.kind.look(ask or self.asking())
-        except (KeyError, TypeError, ValueError, AttributeError):
+            if self.login and self.kind.login == "basic":
+                self.before_password(ask)
+            data = (getattr(self.kind, "look_outputs", self.kind.look) if outputs else self.kind.look)(ask)
+            if data["id"] != self.id:
+                self.stranger = True
+                raise OSError("another device has the address %s now" % self.address)
+        except Locked:
+            self.stranger = True
+            raise
+        except ODD:
             raise OSError("it gives no proper answer")
-        if data["id"] != self.id:
-            raise OSError("another device has the address %s now" % self.address)
         return data
+
+    def before_password(self, ask):
+        """These get the password as it is, so first they say who they are. A Tasmota with a password tells that only afterwards.
+        So one that turned out to be another gets no password again until this program is started anew."""
+        about = self.kind.find(ask)
+        if not about or about["id"] not in (None, self.id):
+            raise OSError("another device has the address %s now" % self.address)
+        if about["id"] is None and self.stranger:
+            raise OSError("it did not accept the password, or was another device. Put that right, then start this program again")
 
 
 class Reading:
@@ -238,12 +262,12 @@ class Watch:
 class Output:
     """One switch of a device. It is asked directly each time: a command needs the truth of now."""
 
-    def __init__(self, device, number):
-        self.device, self.number = device, number
+    def __init__(self, device, number, log):
+        self.device, self.number, self.log, self.told = device, number, log, False
 
     def look(self, ask=None):
         """(is it on, is a timer running that will switch it)."""
-        found = self.device.kind.outputs(self.device.look(ask)).get(self.number)
+        found = self.device.kind.outputs(self.device.look(ask, True)).get(self.number)
         if not found or not isinstance(found[1], bool):
             raise OSError("the device doesn't say whether switch %d is on" % self.number)
         return found[1], found[2]
@@ -251,17 +275,30 @@ class Output:
     def switch(self, on, seconds, ask):
         """Returns whether the device goes back by itself after `seconds`. A time that its owner has set there is left alone."""
         try:
-            if seconds and self.device.kind.limited(ask, self.number, on):
-                seconds = 0
+            own = bool(seconds) and self.device.kind.limited(ask, self.number, on)
+            timed = self.device.kind.switch(ask, self.number, on, 0 if own else seconds)
+        except ODD:
+            raise OSError("it gives no proper answer")
+        if seconds and not timed and not self.told:
+            self.told = True
+            self.log("[wifi] %s, switch %d: %s" % (self.device.address, self.number, "its own time limit counts" if own else "it can't go back by itself, so it stays as it is if this program or the network fails"))
+        return timed
+
+    def again(self, on, seconds, ask):
+        """Says the same once more, so that the time starts anew. Returns whether that time still holds: not if its owner
+        has set one in the device meanwhile, or if it has been switched by somebody else."""
+        try:
+            if self.device.kind.limited(ask, self.number, on) or self.look(ask)[0] != on:
+                return False
             return self.device.kind.switch(ask, self.number, on, seconds)
-        except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+        except ODD:
             raise OSError("it gives no proper answer")
 
 
 class Wifi:
     """What drivers see."""
 
-    def __init__(self, folder=".", log=print, background=True, fetch=fetch, clock=time.monotonic):
+    def __init__(self, folder=".", log=print, background=True, fetch=fetch, clock=clock):
         self.folder, self.log, self.background, self.fetch, self.clock = folder, log, background, fetch, clock
         self.logins, self.watches, self.closing = None, {}, threading.Event()
 
@@ -297,7 +334,7 @@ class Wifi:
         return Reading(self.watches[name], key, stale_after)
 
     def output(self, kind, address, number, n):
-        return Output(self.device(kind, address, number), n)
+        return Output(self.device(kind, address, number), n, self.log)
 
 
 class Claimed:

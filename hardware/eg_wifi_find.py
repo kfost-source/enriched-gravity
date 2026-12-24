@@ -16,7 +16,7 @@ import time
 from eg_devices import DeviceError, clean, fits
 from eg_mqtt import at_home
 from eg_wifi import KINDS, Device, Locked, load_passwords, place, save_passwords
-from eg_wifi_kinds import NotUsable
+from eg_wifi_kinds import ODD, NotUsable
 
 AT_ONCE = 16            # addresses tried at the same time
 CONNECT_SECONDS = 0.6
@@ -80,7 +80,7 @@ def identify(address):
             found = KINDS[kind].find(lambda path, login=False: device.ask(path, login=False, end=end))
             if found:
                 return dict(found, kind=kind, address=address)
-        except (OSError, KeyError, TypeError, ValueError, AttributeError):
+        except (OSError,) + ODD:
             silent += time.monotonic() - started > 1
             if silent > 1 or time.monotonic() > end:
                 break  # something that has no time for this
@@ -99,6 +99,8 @@ def describe(found, login):
     out.pop("problem", None)
     try:
         ask = device.asking(8)
+        if login and kind.login == "basic":
+            device.before_password(ask)
         if out["id"] is None:  # it says who it is only after the password
             data = kind.look(ask)
             out["id"] = data["id"]
@@ -119,7 +121,7 @@ def describe(found, login):
         raise
     except NotUsable as e:
         out["problem"] = str(e)
-    except (OSError, KeyError, TypeError, ValueError, AttributeError) as e:
+    except (OSError,) + ODD as e:
         out["problem"] = kind.CLOSED if found["kind"] == "homewizard" and "HTTP 403" in str(e) else str(e) if isinstance(e, OSError) else "it gives no proper answer"
     return out
 

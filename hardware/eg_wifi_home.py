@@ -55,7 +55,10 @@ class Source:
 
     def value(self, name):
         d, key = self.readings[name]
-        return self.wifi.reading(d["kind"], d["address"], d["id"], key).get()
+        value, age = self.wifi.reading(d["kind"], d["address"], d["id"], key).get()
+        if isinstance(value, bool) != (d["points"][key]["type"] == "boolean"):
+            raise ValueError("the device means something else by that now")
+        return value, age
 
     def close(self):
         self.wifi.close()

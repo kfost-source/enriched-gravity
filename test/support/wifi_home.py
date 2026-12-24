@@ -159,8 +159,6 @@ class OldShelly(Web):
             return {"type": "SHSW-25", "mac": "98F4ABB929CC", "auth": bool(self.basic), "fw": "20230913-112003", "num_outputs": 2}
         if path == "/settings":
             return {"device": {"type": "SHSW-25"}, "name": "Cellar", "mode": self.mode, "relays": [{"name": "Fan", "auto_off": self.auto_off, "auto_on": 0.0}, {"name": None, "auto_off": 0.0, "auto_on": 0.0}]}
-        if path == "/settings/relay/0":
-            return {"name": "Fan", "auto_off": self.auto_off, "auto_on": 0.0}
         if path == "/status":
             return {"mac": "98F4ABB929CC", "unixtime": 0, "relays": [{"ison": on, "has_timer": self.timer and i == 0} for i, on in enumerate(self.on)],
                     "meters": [{"power": 23.5, "is_valid": True, "total": 1200}, {"power": 0, "is_valid": False, "total": 0}], "inputs": [{"input": 1}, {"input": 0}],
@@ -175,6 +173,7 @@ class OldShelly(Web):
 class Tasmota(Web):
     REFUSAL = {"WARNING": "Need user=<username>&password=<password>"}
     closed = old = False
+    start = 3  # PowerOnState
 
     def __init__(self, sensors=None):
         super().__init__()
@@ -189,7 +188,7 @@ class Tasmota(Web):
             return None if path != "/cm" else (200, b"")
         words = query["cmnd"].split()
         self.commands.append(query["cmnd"])
-        status = {"Module": 1, "DeviceName": "Heater", "FriendlyName": ["Heater"], "Power": "1" if self.on else "0"}
+        status = {"Module": 1, "DeviceName": "Heater", "FriendlyName": ["Heater"], "PowerOnState": self.start, "Power": "1" if self.on else "0"}
         word = "ON" if self.on else "OFF"
         if words == ["Status"]:
             return {"Status": status}
@@ -211,7 +210,7 @@ class Tasmota(Web):
 
 
 class HomeWizard(Web):
-    enabled, on, kind = True, False, "HWE-SKT-21"
+    enabled, on, kind, late = True, False, "HWE-SKT-21", 0  # late: seconds that the readings take
 
     def answer(self, method, path, query, body):
         if path == "/api":
@@ -219,6 +218,7 @@ class HomeWizard(Web):
         if not self.enabled:
             return 403, {"error": {"id": 202, "description": "API not enabled"}}
         if path == "/api/v1/data":
+            time.sleep(self.late)
             return {"wifi_ssid": "home", "wifi_strength": 80, "total_power_import_kwh": 30.5, "active_power_w": 543.3, "active_voltage_v": 231.5, "total_gas_m3": 100.5, "gas_timestamp": 261224001500,
                     "external": [{"unique_id": "4730", "type": "water_meter", "timestamp": 261224001500, "value": 7.5, "unit": "m3"}]}
         if path == "/api/v1/state":

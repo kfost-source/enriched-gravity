@@ -117,7 +117,7 @@ def summary(items, io):
         if "wifi" in d["uses"] and any(p["kind"] == "actuator" and k in item["channels"] for k, p in item["points"].items()):
             back = item["settings"].get("back_after") if item["settings"].get("kind") != "homewizard" else None
             out.append("  WARNING   it is switched over the network. If that or this program fails, nothing here can switch it off. " + (
-                "The device is told to go back by itself after %d s, but this was never tried with a real one" % back if back else "This device can't be told to go back by itself"))
+                "The device is told to go back by itself after %d s, unless it has a time of its own or is too old for that. This was never tried with a real one" % back if back else "This device can't be told to go back by itself"))
     if io:
         out += ["", "Pins, buses and servers: " + json.dumps(io)]
     return "\n".join(out)
