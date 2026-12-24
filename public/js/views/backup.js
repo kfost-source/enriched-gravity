@@ -2,6 +2,7 @@
 // Backup and restore, on the Security page.
 import { h, clear, icon, field, toast, modal, confirmDialog, busy, dateTime } from '../dom.js';
 import { api } from '../api.js';
+import { noteRestore } from '../restored.js';
 
 const PIECE = 2 * 1024 * 1024; // the hub takes no more at once
 const size = (n) => (n < 1e6 ? `${Math.ceil(n / 1e3)} KB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(2)} GB`);
@@ -156,9 +157,14 @@ export function backupSection() {
     if (JSON.stringify(d) === last) return;
     last = JSON.stringify(d);
     const running = d.job?.running;
+    noteRestore(d.ready?.created);
     clear(box).append(
       ...[d.ready ? h('div.notice.warn', icon('alert'), h('div.grow', h('b', `Restart the hub to go back to ${dateTime(d.ready.created)}`),
-        h('div.small.muted', `Stop the hub and start it again within an hour. Everything since then moves to a before-restore folder in the data folder. After that, sign in with the password and authenticator of "${d.ready.username}" from the time of the backup, and connect your AI agents again.`),
+        h('div.small.muted', 'Do this within an hour, on the computer the hub runs on:'),
+        h('ul.small.muted', { style: { margin: '6px 0', 'padding-left': '18px' } },
+          h('li', 'Started by hand: press Ctrl + C in the window of the hub, then type ', h('code', 'npm start'), '.'),
+          h('li', 'Installed as a service: in the folder you installed from, run ', h('code', 'npm run service -- restart'), ' with administrator rights.')),
+        h('div.small.muted', `Everything since then moves to a before-restore folder in the data folder. After that, sign in with the password and authenticator of "${d.ready.username}" from the time of the backup, and connect your AI agents again.`),
         h('button.btn.sm.mt', { type: 'button', on: { click: act(cancel) } }, 'Cancel restore'))) : null,
       running ? h('div.notice', { role: 'status' }, icon('refresh'), h('div', d.job.kind === 'backup' ? 'Making a backup. The hub keeps working meanwhile, and you can leave this page.' : 'Checking the backup. Nothing has changed yet.')) : null,
       d.backups.length ? h('div.table-wrap', h('table.table', h('thead', h('tr', h('th', 'Made'), h('th', 'Size'), h('th', h('span.sr-only', 'Actions')))),

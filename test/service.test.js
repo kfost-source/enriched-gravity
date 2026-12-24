@@ -360,7 +360,7 @@ test('the installed program has rights of its own, whatever those of its source 
 
 test('install, update, go back, stop, start and remove', async (t) => {
   const c = await computer(t);
-  const one = c.release('1.0.0', { schema: 1 }), two = c.release('1.1.0', { schema: 2 });
+  const one = c.release('1.0.0', { schema: 1 }), two = c.release('1.0.0-beta.1', { schema: 2 });
   await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
   assert.ok(await c.answers());
   assert.match(c.state().current, /^1\.0\.0-[0-9a-f]{10}$/);
@@ -369,15 +369,15 @@ test('install, update, go back, stop, start and remove', async (t) => {
   await assert.rejects(c.using(one).install({ isNew: true }), /already installed/);
 
   await c.using(two).update();
-  assert.match(c.state().current, /^1\.1\.0-/);
-  assert.match(c.state().previous.version, /^1\.0\.0-/);
+  assert.match(c.state().current, /^1\.0\.0-beta\.1-[0-9a-f]{10}$/);
+  assert.match(c.state().previous.version, /^1\.0\.0-[0-9a-f]{10}$/);
   assert.equal(c.db(count), 1, 'the data is still there');
   c.db((d) => d.prepare("INSERT INTO notes VALUES ('newer')").run());
   await c.using(two).update();
   assert.match(c.said.at(-1), /already installed/);
 
   await c.using(two).back();
-  assert.match(c.state().current, /^1\.0\.0-/);
+  assert.match(c.state().current, /^1\.0\.0-[0-9a-f]{10}$/);
   assert.equal(c.state().previous, null);
   assert.equal(c.db(count), 1);
   await assert.rejects(c.using(two).back(), /no earlier version/);
