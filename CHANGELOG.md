@@ -2,15 +2,10 @@
 
 The newest changes are at the top. Before you update, read [Updating](README.md#updating).
 
-## Not released yet
+## 1.0.0-beta.1
 
-### New
-
-- **Your own colors:** choose the accent, "on and good", background, cards and text under **Settings**, for the dark and the light look separately.
-  All text stays readable, dashboards and the twin keep their own colors, and warnings, alarms and the emergency stop stay yellow and red.
-  The choice is kept on each device.
-
-## 1.0.0
+Not released yet. This is a test version on the way to 1.0.0, and it still grows: what is added goes into this list.
+A copy that calls itself 1.0.0 is an earlier state of it, and updates in the usual way.
 
 The app grew from a simulated twin into a hub that can look after real systems: it has limits, an emergency stop,
 schedules, long-term history and backups. Updating keeps everything from 0.1.0: projects, history, sign-in, trusted
@@ -47,6 +42,8 @@ devices, controllers and AI connections.
 - **Claude and ChatGPT** can each connect with a sign-in that you approve.
 - **Going online:** a guide, and a check of the hub's address that says what is wrong and how to fix it.
 - **Device drivers** for common sensors and relays, and a client for ESP32 and Pico W boards.
+- **Devices on your network:** Zigbee2MQTT, ESPHome, Tasmota and others are found through an MQTT server. Only tested with simulated devices.
+  See [DEVICES.md](hardware/DEVICES.md#devices-on-your-network).
 - **Start with the computer:** an installer for Windows and for Linux with systemd. It also updates the hub, puts the version
   before back if the new one does not start, and can undo the last update. Try it with `--dry-run` first.
 - **Install it as an app.** It then opens without the hub and shows the last known readings with their age. This needs
@@ -60,6 +57,9 @@ devices, controllers and AI connections.
 - **The 3D view** draws more smoothly, rests when nothing moves or nobody sees it, has a lighter model for slow devices, and starts again by itself when
   the browser stops it.
 - A much smaller first download, a log without secrets, and a health check.
+- **Your own colors:** choose the accent, "on and good", background, cards and text under **Settings**, for the dark and the light look separately.
+  All text stays readable, dashboards and the twin keep their own colors, and warnings, alarms and the emergency stop stay yellow and red.
+  The choice is kept on each device.
 
 ### Safer
 
