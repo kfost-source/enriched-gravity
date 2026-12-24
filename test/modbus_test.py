@@ -371,6 +371,16 @@ class Running(Case):
         self.assertEqual([p[1] for p in d["points"] if p[0].endswith("meter.power")], ["Meter power", "Meter 2 power"])
         got = source.made(d).fetch(self.bus(device))
         self.assertEqual((got["2.meter.power"][2], got["3.meter.power"][2]), (100, 200))
+        still, bus = source.made(d), self.bus(device)
+        still.fetch(bus)
+        at = 40002 + 68 + 52
+        for change in (lambda: device.units.update({1: sunspec(common("Sunny", "Roof 5", "S1"), inverter(), *two[2:])}), lambda: setattr(device, "refuse", lambda address, count: 6 if address == at + 68 + 107 else 0)):
+            change()
+            for _ in range(3):
+                with contextlib.suppress(OSError):
+                    self.assertEqual(still.fetch(bus, {"2.meter.power"}), {}, "also over a connection that stays")
+            device.units[1], device.refuse = sunspec(common("Sunny", "Roof 5", "S1"), inverter(), *two), None
+            self.assertEqual(still.fetch(bus, {"2.meter.power"})["2.meter.power"][2], 100)
         device.units[1] = sunspec(common("Sunny", "Roof 5", "S1"), inverter(), *two[2:])
         got = source.made(d).fetch(self.bus(device))
         self.assertFalse([k for k in got if "meter" in k])
@@ -559,6 +569,23 @@ class Questions(Case):
         source.add(devices, dict(d, points=[point(i) for i in range(500, 1500)]))
         source.check_settings({"devices": devices})
 
+    def test_registers_that_only_answer_alone(self):
+        device = self.device({1: {0: 1, 1: 2, 2: 3}}, most=1)
+        points = [{"key": "k%d" % i, "label": "K", "unit": "", "function": 3, "register": i, "format": "uint16", "swapped": False, "factor": 1} for i in range(3)]
+        got = source.made({"unit": 1, "type": "own", "points": points}).fetch(self.bus(device))
+        self.assertEqual([v[2] for v in got.values()], [1, 2, 3])
+
+    def test_the_first_look_keeps_what_it_saw(self):
+        device = self.device({1: sunspec(*HOUSE)})
+        at, seen = 40002 + 68 + 52 + 68, []
+
+        def busy(address, count):
+            seen.extend([1] if address == at else [])
+            return 6 if seen else 0
+        device.refuse = busy
+        found, _ = source.look(("127.0.0.1", device.port, 1))
+        self.assertEqual([d["name"] for d in found], ["Sunny Roof 5"])
+
     def test_a_mistyped_address(self):
         self.assertIsNone(self.set_up("192.168.1..20", "no", ""))
 
@@ -579,7 +606,7 @@ class Questions(Case):
 
     def test_addresses(self):
         self.assertEqual([source.place_from(a) for a in ("10.0.0.2", "roof.local:1502", "10.0.0.2:502/126", "10.0.0.2/3", "[fd12::1]:502")], [("10.0.0.2", None), ("roof.local", 1502), ("10.0.0.2", 502, 126), ("10.0.0.2", None, 3), ("fd12::1", 502)])
-        for wrong in ("http://10.0.0.2", "a b", "10.0.0.2:0", "10.0.0.2:70000", "10.0.0.2/256", "fd12::1"):
+        for wrong in ("http://10.0.0.2", "a b", "10.0.0.2:0", "10.0.0.2:70000", "10.0.0.2/256", "fd12::1", "10.0.0.2\u200b"):
             self.assertRaises(ValueError, source.place_from, wrong)
 
     def test_settings_with_mistakes(self):

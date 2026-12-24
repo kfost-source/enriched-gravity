@@ -128,14 +128,19 @@ class SunSpec(Parted):
         super().__init__()
         self.settings, self.unit, self.count, self.blocks, self.missing, self.when = settings, settings["unit"], None, [], False, 0
         self.points = {key: (label, unit) for key, label, unit in settings["points"]}
+        # Equal parts without a serial number: only their order tells them apart, so it is looked at in each round.
+        parts = settings["parts"]
+        self.twins = any(same_part(a, b) for i, a in enumerate(parts) for b in parts[:i])
 
     def recognise(self, bus):
         """Find each model again: an update may have moved them, and another device may have this address now."""
         found, complete = eg_sunspec.parts(bus, self.unit)
-        if not complete and self.blocks and bus.count == self.count:
+        if not complete and self.blocks and bus.count == self.count and not self.twins:
             self.missing, self.when = True, clock()
             return  # what was found over this connection still holds: read() checks whose it is
         found, blocks, wanted = found or [], [], self.settings["parts"]
+        if not complete:  # one of the twins may be the part that is not seen
+            found = [f for f in found if sum(same_part(f, p) for p in wanted) < 2]
         self.missing = not complete
         for i, part in enumerate(wanted, 1):
             same = [f for f in found if same_part(f, part)]
@@ -177,11 +182,11 @@ class SunSpec(Parted):
 
     def fetch(self, bus, wanted=None, first=()):
         bus.open()
-        if bus.count != self.count or wanted is None or (self.missing and clock() - self.when > FIND_AGAIN):
+        if bus.count != self.count or wanted is None or self.twins or (self.missing and clock() - self.when > FIND_AGAIN):
             try:
                 self.recognise(bus)
             except Refused:  # busy, perhaps
-                if bus.count != self.count:
+                if bus.count != self.count or self.twins:
                     raise  # else what was found over this connection still holds
         return self.pieces(bus, [p for p in self.blocks if wanted is None or self.has(p, wanted)], self.read, first)
 
@@ -193,7 +198,7 @@ class Listed(Parted):
         super().__init__()
         self.unit, self.count = settings["unit"], None
         kind = TYPES.get(settings["type"], {})
-        self.is_it, self.pause, self.single = kind.get("is_it"), kind.get("pause", 0), kind.get("single", False)
+        self.is_it, self.pause, self.single = kind.get("is_it"), kind.get("pause", 0), kind.get("single", not kind)  # the owner has tried each register alone
         if kind:
             self.list = [{"key": key, "label": label, "unit": unit, "register": register, "format": form, "tens": tens, "function": kind["function"], "swapped": kind.get("swapped", False)}
                          for key, label, unit, register, form, tens in kind["points"]]
@@ -433,7 +438,10 @@ def look(place):
             found, complete = eg_sunspec.parts(bus, number_)
             if not complete:
                 time.sleep(1)  # busy, perhaps
-                found, _ = max(((found, complete), eg_sunspec.parts(bus, number_)), key=lambda f: sum(len(p["blocks"]) for p in f[0] or []))
+                try:
+                    found = max(found, eg_sunspec.parts(bus, number_)[0] or [], key=lambda f: sum(len(p["blocks"]) for p in f))
+                except (OSError, ValueError):
+                    pass  # then what was seen first has to do
         except Refused:
             continue  # a gateway without a device of this number, for one
         except (OSError, ValueError):
@@ -495,7 +503,7 @@ def try_out(d):
 def place_from(answer):
     """HOST, HOST:PORT, and perhaps a device number: 192.168.1.20:502/3"""
     m = re.fullmatch(r"(\[[0-9A-Fa-f:.%\w]+\]|[^\s:/\[\]]{1,200})(?::(\d{1,5}))?(?:/(\d{1,3}))?", answer)
-    if not m or (m[2] and not 0 < int(m[2]) < 65536) or (m[3] and int(m[3]) > 255):
+    if not m or not plain(answer, 300) or (m[2] and not 0 < int(m[2]) < 65536) or (m[3] and int(m[3]) > 255):
         raise ValueError("An address such as 192.168.1.20 or 192.168.1.20:502.")
     return (m[1].strip("[]"), int(m[2]) if m[2] else None) + ((int(m[3]),) if m[3] else ())
 

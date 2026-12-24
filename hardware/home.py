@@ -268,6 +268,8 @@ def set_up(folder):
     settings = {"mqtt": server, "share": False}
     for source in SOURCES:
         settings[source.KEY] = source.set_up(folder, ask, None)
+        if settings[source.KEY] is not None:
+            source.check_settings(settings[source.KEY])  # before it is kept
     ask_to_share(settings)
     if switches:
         print("\n%d switches were found too. For safety, those are approved on this computer: see DEVICES.md, \"The program at home\"." % len(switches))
