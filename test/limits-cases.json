@@ -84,6 +84,23 @@
     { "name": "without a safe value, off is the value closest to 0", "limits": { "motor": { "maxOnSec": 60 } }, "steps": [
       { "at": 0, "send": { "motor": -100, "drain": -90, "lamp": 80, "vent": 40 }, "expect": { "motor": null } },
       { "at": 61, "expect": { "motor": 0, "drain": null, "lamp": null, "vent": null } },
-      { "at": 62, "stop": true, "expect": { "motor": 0, "drain": -20, "lamp": 20, "vent": 0, "pump": 0 } } ] }
+      { "at": 62, "stop": true, "expect": { "motor": 0, "drain": -20, "lamp": 20, "vent": 0, "pump": 0 } } ] },
+    { "name": "a very low command that is reported counts as running", "follow": false, "limits": { "vent": { "maxOnSec": 60, "restSec": 100 } }, "steps": [
+      { "at": 0, "send": { "vent": 1 }, "set": { "vent": 1 } }, { "at": 1 },
+      { "at": 58, "expect": { "vent": null } },
+      { "at": 62, "expect": { "vent": 0 } },
+      { "at": 63, "refused": { "vent": true } } ] },
+    { "name": "a very low command that is reported uses up the day", "follow": false, "limits": { "vent": { "maxDailySec": 100 } }, "steps": [
+      { "at": 0, "send": { "vent": 1 }, "set": { "vent": 1 } }, { "at": 1 }, { "at": 90, "expect": { "vent": null } },
+      { "at": 110, "expect": { "vent": 0 } } ] },
+    { "name": "a very low command stops for a condition", "follow": false, "limits": { "vent": { "interlocks": [{ "sensor": "level", "block": "below", "at": 10, "clear": 15 }] } }, "steps": [
+      { "at": 0, "set": { "level": 50, "vent": 0.5 }, "send": { "vent": 0.5 } }, { "at": 40, "expect": { "vent": null } },
+      { "at": 45, "set": { "level": 5 }, "expect": { "vent": 0 } } ] },
+    { "name": "a very low command that is not carried out does not use up the day", "follow": false, "limits": { "vent": { "maxDailySec": 100 } }, "steps": [
+      { "at": 0, "send": { "vent": 1 }, "set": { "vent": 0 } }, { "at": 1 },
+      { "at": 40 }, { "at": 200, "expect": { "vent": null } } ] },
+    { "name": "what a device reads at rest does not count once it was told to stop", "follow": false, "limits": { "vent": { "maxOnSec": 60 } }, "steps": [
+      { "at": 0, "send": { "vent": 1 }, "set": { "vent": 1 } }, { "at": 20, "send": { "vent": 0 }, "set": { "vent": 0.3 } },
+      { "at": 21 }, { "at": 500, "expect": { "vent": null }, "refused": { "vent": false } } ] }
   ]
 }
