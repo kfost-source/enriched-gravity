@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { Hub, NodeClient } from './support/hub.js';
+import { Hub, NodeClient, endWith } from './support/hub.js';
 
 const sha256 = (x) => crypto.createHash('sha256').update(x).digest('hex');
 
@@ -97,7 +97,7 @@ eg_node.FAIL_SAFE_AFTER = 1000
 sys.exit(eg_node.main())`;
   const client = spawn(python, ['-c', rig, path.join(import.meta.dirname, '..', 'hardware'), '--interval', '0.5', '--limits-file', path.join(hub.dataDir, 'node.limits.json')],
     { env: { ...process.env, EG_URL: hub.origin, EG_NODE_ID: node.id, EG_NODE_KEY: node.key }, stdio: ['ignore', 'pipe', 'pipe'] });
-  t.after(() => client.kill());
+  endWith(t, client);
   let out = '';
   for (const stream of [client.stdout, client.stderr]) stream.on('data', (d) => (out += d));
   const until = async (what) => {
