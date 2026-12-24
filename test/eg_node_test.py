@@ -1169,6 +1169,7 @@ class FromTheHub(unittest.TestCase):
         self.rig([[]] * 9, {0: {"limits": signed(hub_set(limits)), "day": right}, 3: {"day": old}, 6: {"limits": signed(hub_set({}, revision=6)), "day": old}}).run()
         self.assertEqual(json.loads(json.loads(self.saved())["kept"])["back"]["pump"][0], "2026-03-10")
 
+    @mock.patch.object(eg_node, "SLEEPS", mock.Mock(true_age=lambda age: age))  # only one of the two clocks is pretended here
     def test_an_old_reading_does_not_release_an_output(self):
         for reading, sent, allowed in ((50, 50, True), ((50, 0), 50, True), ((50, 30.7), [50, 30], True), ((50, 61), [50, 61], False), ((50, None), [50, None], False)):
             rig = self.rig([[], [command("c1")], []], {0: {"limits": signed(hub_set({"pump": {"interlocks": [LOW]}}))}}, read=lambda _rig, r=reading: {"level": lambda: r}).run()
@@ -1176,6 +1177,31 @@ class FromTheHub(unittest.TestCase):
             with self.subTest(reading):
                 self.assertEqual(rig.values[-1]["level"], sent)
                 self.assertEqual(rig.applied, [("pump", 1)] if allowed else [])
+
+    def test_after_a_sleep_nobody_knows_how_old_a_reading_is(self):
+        mono, wall = [1000.0], [1_700_000_000.0]
+        with mock.patch.object(eg_node.time, "monotonic", lambda: mono[0]), mock.patch.object(eg_node.time, "time", lambda: wall[0]), mock.patch.object(eg_node, "SLEEPS", eg_node.Sleeps()):
+            def passed(seconds, asleep=0, still=True):
+                mono[0] += seconds + (0 if still else asleep)
+                wall[0] += seconds + asleep
+
+            def sent(*ages):
+                return [eg_node.with_age(5, age) for age in ages]
+
+            for _ in range(5000):  # clocks that differ a little are no sleep
+                passed(1, 0.01)
+                self.assertEqual(sent(1, 70), [5, [5, 70]])
+            passed(1, asleep=7200)  # Linux and macOS
+            self.assertEqual(sent(0, 1, 75), [5, [5, None], [5, None]], "one that is measured now is from now")
+            passed(30)
+            self.assertEqual(sent(1, 29, 31, None), [5, [5, 29], [5, None], [5, None]], "what came since then has its age")
+            passed(1, asleep=7200, still=False)  # Windows counts it by itself
+            self.assertEqual(sent(1, 7230), [5, [5, 7230]])
+            wall[0] -= 86400  # the time of day was set back
+            self.assertEqual(sent(7230), [[5, 7230]])
+            self.assertEqual(sent(eg_node.MAX_AGE, eg_node.MAX_AGE + 1), [[5, None], [5, None]])
+            passed(40 * 86400)
+            self.assertEqual(sent(eg_node.MAX_AGE, eg_node.MAX_AGE + 1), [[5, 2_592_000], [5, None]])
 
     def test_an_age_must_be_a_number_of_seconds(self):
         for age in (-1, float("nan"), "5"):

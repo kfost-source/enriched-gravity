@@ -126,6 +126,7 @@ def fail_safe():
 # Protocol (see hardware/README.md). You should not need to edit below here.
 # --------------------------------------------------------------------------- #
 
+MAX_AGE = 30 * 86400  # seconds. The hub takes no larger age, so an older reading has an unknown one
 AGENT = "enriched-gravity-node/1"  # some web hosts turn away Python's own name
 
 
@@ -133,14 +134,36 @@ class NodeError(Exception):
     pass
 
 
+class Sleeps:
+    """Notices that the computer was asleep. On Linux and macOS, time.monotonic() stands still meanwhile, so a reading
+    from hours ago would look new. The time of day goes on, and is ahead afterwards."""
+
+    def __init__(self):
+        self.ahead, self.woke = time.time() - time.monotonic(), None
+
+    def true_age(self, age):
+        """The age, or None if the computer may have slept since: then nobody knows how old the reading is.
+        Setting the clock forward looks the same."""
+        now = time.monotonic()
+        ahead = time.time() - now
+        if ahead - self.ahead > 2:
+            self.woke = now
+        self.ahead = ahead
+        if age is None:
+            return None
+        if not usable(age) or age < 0:
+            raise ValueError("the age of the reading is not a number of seconds")
+        return None if age > MAX_AGE or (self.woke is not None and now - age < self.woke) else age
+
+
+SLEEPS = Sleeps()
+
+
 def with_age(value, age):
     """How a reading goes to the hub: alone while it is new, otherwise [value, whole seconds], or [value, null]
     if nobody knows how old it is."""
-    if age is None:
-        return [value, None]
-    if not usable(age) or age < 0:
-        raise ValueError("the age of the reading is not a number of seconds")
-    return value if age < 2 else [value, int(min(age, 9_999_999))]
+    age = SLEEPS.true_age(age)
+    return [value, None] if age is None else value if age < 2 else [value, int(age)]
 
 
 class Node:
@@ -1254,6 +1277,7 @@ class Controller:
                 if callable(value):
                     value = self.read_one(key, value)
                 value, age = value if isinstance(value, tuple) else (value, 0)
+                age = SLEEPS.true_age(age)
                 if not isinstance(key, str) or not usable(value):
                     raise ValueError("the reading is not a finite number or True/False")
                 values[key] = with_age(value, age)

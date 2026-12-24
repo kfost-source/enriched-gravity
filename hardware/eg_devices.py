@@ -382,6 +382,7 @@ class Device:
         self.outputs = {k: p["safe"] for k, p in self.points.items() if p["kind"] == "actuator"}
         self.io = DeviceIO(io, self.id, item["declaration"], taken)
         self.handle = None
+        self.age = 0          # of what read() gave last, in seconds. None: nobody knows
         self.busy = []        # what is being done right now; more than one after a hang
         self.safe_count = 0   # so that a command can tell that safe() ran in the meantime
 
@@ -401,14 +402,12 @@ class Device:
         return self.handle
 
     def read(self):
-        """(the driver's readings, how many seconds old they are). None for the age: nobody knows."""
-        def read():
-            handle = self.open()
-            if self.io.heard:
-                self.io.heard.begin()
-            got = handle.read()
-            return got, self.io.heard.age() if self.io.heard else 0
-        return self.doing("reading", read)
+        heard = self.open() and self.io.heard
+        if heard:
+            heard.begin()
+        got = self.doing("reading", self.handle.read)
+        self.age = heard.age() if heard else 0
+        return got
 
     def state(self):
         """What the outputs are doing, checked."""
@@ -496,9 +495,9 @@ class Devices:
                     seen[device.id] = device.read()
                 except Exception as e:
                     seen[device.id] = e
-            if isinstance(seen[device.id], Exception):
-                raise seen[device.id]
-            got, age = seen[device.id]
+            got, age = seen[device.id], device.age
+            if isinstance(got, Exception):
+                raise got
             value = got.get(point) if isinstance(got, dict) else None
             if value is None:
                 raise DeviceError("%s: no reading for \"%s\"" % (device.id, point))
