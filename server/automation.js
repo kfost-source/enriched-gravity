@@ -17,6 +17,7 @@ const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const MANUAL_MS = 30 * 60_000;
 const RESEND_MS = 10_000;
 const LOG_ROWS = 500;
+const LONGEST_DAY = 25 * 3600; // seconds. Controllers refuse more, and a few places have a day of 26 hours
 const MAX_AHEAD = 365 * 86_400_000; // a controller that reports a later revision is broken, and must not push it out of reach
 
 const q = {
@@ -156,8 +157,8 @@ function limitsFor(project, held) {
     renumber(a, { revision: Math.max(held + 1, now()) });
     set = { ...set, revision: a.revision };
   }
-  const { date, sec } = a.clock(now());
-  return { set: held < set.revision ? set : null, day: { date, left: 86_400 - sec } };
+  const t = now();
+  return { set: held < set.revision ? set : null, day: { date: a.clock(t).date, left: Math.min(LONGEST_DAY, Math.ceil(a.clock.day(t).left / 1000)) } };
 }
 
 /* ---------- running ---------- */
@@ -236,14 +237,14 @@ function look(project, a) {
   const t = uptime(), elapsed = t - a.last;
   a.last = t;
   const on = !!a.enabled && !whyNot(project, a);
-  const readings = readingsOf(project), at = a.clock(now());
+  const readings = readingsOf(project), date = now(), at = a.clock(date);
   let wishes = {};
   try {
     wishes = dosing.run(project, { elapsed, stop: a.stop, readings, usable: a.usable, outs: a.state.outs, manual: a.state.manual, doc: a.doc }) || {};
   } catch (e) {
     log.error('dosing_failed', `Dosing of project ${project.id} failed, so nothing is dosed.`, { error: e }); // limits and the stop go on
   }
-  const r = step(a.doc, project.channels, a.state, { elapsed, at, today: at.sec * 1000, readings, stop: a.stop, programsOn: on, targets: on ? targetsOf(project, a.doc) : {}, wishes });
+  const r = step(a.doc, project.channels, a.state, { elapsed, at, today: a.clock.day(date).since, readings, stop: a.stop, programsOn: on, targets: on ? targetsOf(project, a.doc) : {}, wishes });
   a.usable = r.usable;
   return { t, readings, r };
 }
