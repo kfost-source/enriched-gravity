@@ -34,6 +34,7 @@ from eg_mqtt import Mqtt, check_settings  # noqa: E402
 from eg_sources import SOURCES  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+LONGEST_NAME = 120
 MOST_FOUND = 200           # sensors offered to the hub
 FOUND_BYTES = 20 * 1024    # a whole message may have 32 KiB
 AGAIN_SECONDS = 10         # before an unanswered list is sent again
@@ -104,7 +105,8 @@ class Home:
         self.finder, self.mqtt, self.lock = Finder(), None, threading.Lock()
         self.offered, self.confirmed, self.sent_at, self.turn = {}, None, None, True
         self.found, self.told, self.started = [], False, time.monotonic()
-        self.looked, self.picked, self.readings, self.left_out = 0, [], {}, {}
+        self.looked, self.picked, self.readings, self.left_out = 0, None, {}, {}  # picked: None until the hub has said it
+        self.readable, self.rest, self.troubles = {}, [], {}
         self.sources, self.lists = {}, {"": []}  # of the modules in eg_sources.py, by their KEY; "" is MQTT
 
     def feed(self, topic, payload):
@@ -115,37 +117,53 @@ class Home:
         """What can be offered now, by name."""
         with self.lock:
             heard = self.finder.fresh()
-        news = heard is not None
-        for key, source in self.sources.items():
-            news = self.look_at(key, source) or news
-        try:
-            if heard is not None:
-                self.lists[""] = self.finder.results(heard)  # without the lock, so that messages go on arriving
-            if news:
-                self.offer([f for found in self.lists.values() for f in found])
-        except Exception:
+        news = heard is not None and self.look_at("", lambda: self.finder.results(heard))  # without the lock, so that messages go on arriving
+        if heard is not None and not news:
             self.finder.news = True  # look at it again
-            raise
+        for key, source in self.sources.items():
+            news = self.look_at(key, source.results) or news
+        if news:
+            self.offer([f for found in self.lists.values() for f in found])
 
-    def look_at(self, key, source):
-        """One source that fails doesn't hide what the others have found."""
+    def look_at(self, key, results):
+        """Is there a new list? A source that fails doesn't hide what the others have found."""
+        kept, problem = None, None
         try:
-            found = source.results()
+            found = results()
             if found is None:
                 return False
-            self.lists[key] = [dict(f, source=key) for f in found if "problem" in f or f["name"].startswith(key + ":")]
-            return True
+            kept = [] if key else found
+            for f in found if key else ():
+                try:
+                    kept.append(self.checked(key, f))
+                except Exception as e:
+                    problem = problem or str(e) or type(e).__name__
+            self.lists[key] = kept
         except Exception as e:
-            self.log("[home] %s: %s" % (key, clean(str(e) or type(e).__name__)[:200]))
-            return False
+            problem = str(e) or type(e).__name__
+        problem = problem and clean(problem)[:200]
+        if problem != self.troubles.get(key):
+            self.troubles[key] = problem
+            self.log("[home] %s: %s" % (key or "MQTT", problem or "works again"))
+        return kept is not None
+
+    @staticmethod
+    def checked(key, f):
+        """What a source found, if it keeps to eg_sources.py."""
+        if "problem" not in f:
+            if not all(isinstance(f.get(k), str) for k in ("name", "label", "unit")) or f.get("type") not in ("number", "boolean") or f.get("output") is not False:
+                raise ValueError("a sensor is not described in full: %s" % f.get("name"))
+            if not f["name"].startswith(key + ":") or len(f["name"]) > LONGEST_NAME:
+                raise ValueError("a sensor has a wrong name: %s" % f["name"])
+        return dict(f, source=key)
 
     def offer(self, found):
-        """Make the list for the hub. Picked ones go first, so that none of them is cut off. Then the sources take turns, so that
+        """Make the list for the hub. Picked ones go first, and are read also if they don't fit. Then the sources take turns, so that
         a large one leaves room for the others, and what one doesn't need goes to them."""
-        self.found, picked = found, set(self.picked)
+        self.found, picked = found, set(self.picked or ())
         good, count = [], {}
         for f in found:
-            if "problem" not in f and not f["output"] and len(f["name"]) <= 120:
+            if "problem" not in f and not f["output"] and len(f["name"]) <= LONGEST_NAME:
                 source, turn = f.get("source", ""), 0
                 if f["name"] not in picked:
                     turn = count[source] = count.get(source, 0) + 1
@@ -157,16 +175,19 @@ class Home:
             if len(offered) == MOST_FOUND or size > FOUND_BYTES:
                 break
             offered[f["name"]] = f
-        self.tell_left_out([f for f in good if f["name"] not in offered])
         # A reading is made anew if the device now describes it in another way.
-        self.readings = {name: r for name, r in self.readings.items() if offered.get(name) == self.offered.get(name) and name in offered}
-        self.offered = offered
+        readable = {f["name"]: f for f in good if f["name"] in offered or f["name"] in picked}
+        self.readings = {name: r for name, r in self.readings.items() if name in readable and readable[name] == self.readable.get(name)}
+        self.offered, self.readable, self.rest = offered, readable, [f for f in good if f["name"] not in readable]
+        self.tell_left_out()
 
-    def tell_left_out(self, rest):
+    def tell_left_out(self):
         """Say what didn't fit and how to get it, for each source, and again only if it became more."""
-        more = dict({source.KEY: source.MORE for source in SOURCES}, **{"": MQTT_MORE})
-        for key in sorted({f.get("source", "") for f in rest}):
-            labels = [clean(f["label"]) for f in rest if f.get("source", "") == key]
+        if self.picked is None:
+            return  # what the hub is about to name goes first
+        more = dict({source.KEY: getattr(source, "MORE", "") for source in SOURCES}, **{"": MQTT_MORE})
+        for key in sorted({f.get("source", "") for f in self.rest}):
+            labels = [clean(f["label"]) for f in self.rest if f.get("source", "") == key]
             if len(labels) > self.left_out.get(key, 0):
                 self.left_out[key] = len(labels)
                 self.log("[home] the list for the hub is full. Left out from %s: %s%s. %s" % (
@@ -178,7 +199,7 @@ class Home:
 
     def value(self, name):
         """What is sent for this name: the reading, or [reading, its age] if it is not from just now."""
-        f = self.offered[name]
+        f = self.readable[name]
         if f.get("source"):
             value, age = self.sources[f["source"]].value(name)
             if f["type"] == "boolean" and not isinstance(value, bool):
@@ -211,12 +232,17 @@ class Home:
             self.sent_at = now
             self.told = True
             return {"found": listed}  # without readings, or the message could be too long
-        for name in self.picked:
-            if name in self.offered:
+        size = 0
+        for name in self.picked or ():
+            if name in self.readable:
                 try:
-                    readings[name] = self.value(name)
+                    value = self.value(name)
                 except Exception:  # a device can send anything
-                    pass  # left out, so the hub shows it as not reporting
+                    continue  # left out, so the hub shows it as not reporting
+                size += len(json.dumps([name, value])) + 2
+                if size > FOUND_BYTES:
+                    break
+                readings[name] = value
         return {"readings": readings}  # also when it is empty: the hub then answers with what was picked
 
     def incoming(self, reply, sent):
@@ -229,11 +255,14 @@ class Home:
             self.confirmed = None
         picked = reply.get("picked")
         if isinstance(picked, list):
-            picked = [name for name in picked[:MOST_FOUND] if isinstance(name, str) and len(name) <= 120]
-            new = [name for name in picked if name not in self.picked]
+            picked = [name for name in picked[:MOST_FOUND] if isinstance(name, str) and len(name) <= LONGEST_NAME]
+            new = [name for name in picked if name not in (self.picked or ())]
+            first = self.picked is None
             self.picked = picked
             if any(name not in self.offered for name in new):
                 self.offer(self.found)  # after a restart, it may have been cut off
+            elif first:
+                self.tell_left_out()
             if new:
                 self.log("[home] now sending: %s" % ", ".join(clean(name) for name in new))
 

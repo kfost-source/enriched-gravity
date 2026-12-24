@@ -60,8 +60,11 @@ class Sources(unittest.TestCase):
     def test_sources_share_the_list(self):
         many = {k: Pretend(**{"%s:%03d" % (k, i): (i, 0) for i in range(n)}) for k, n in (("a", 300), ("b", 20), ("modbus", 300))}
         it = self.made(**many)
-        it.picked = ["modbus:299", "modbus:298"]
+        self.names(it)
+        self.assertEqual(self.log, [], "the hub has not said yet what comes first")
+        it.incoming({"picked": ["modbus:299", "modbus:298"]}, {})
         names = self.names(it)
+        self.log = [line for line in self.log if "now sending" not in line]
         self.assertEqual({k: sum(n.startswith(k + ":") for n in names) for k in many}, {"a": 89, "b": 20, "modbus": 91}, "what b doesn't need goes to the others")
         self.assertEqual(set(names[:2]), set(it.picked), "what was picked is never left out")
         self.assertEqual(len(self.log), 2, "one line for each source that didn't fit")
@@ -69,6 +72,44 @@ class Sources(unittest.TestCase):
         self.assertNotIn("devices.json", "".join(self.log))
         it.offer(it.found)
         self.assertEqual(len(self.log), 2, "said once")
+
+    def test_what_was_picked_is_read_also_if_the_list_is_full(self):
+        label = "\u0416" * 60
+        many = Pretend(**{"a:%03d" % i: (i, 0) for i in range(80)})
+        it = self.made(a=many)
+        results = many.results
+        many.results = lambda: [dict(f, label=label) for f in results() or []] or None
+        self.assertLess(len(self.names(it)), 80)
+        it.incoming({"picked": ["a:%03d" % i for i in range(80)]}, {})
+        it.confirmed, it.turn = [it.public(f) for f in it.offered.values()], True
+        self.assertEqual(len(it.outgoing()["readings"]), 80)
+        self.assertFalse(it.rest)
+        long = ["a:" + "\u0416" * 115 + "%03d" % i for i in range(80)]
+        many.values, many.news = {name: (1, 0) for name in long}, True
+        it.incoming({"picked": long}, {})
+        self.names(it)
+        it.confirmed, it.turn = [it.public(f) for f in it.offered.values()], True
+        self.assertLess(len(json.dumps(it.outgoing())), 21 * 1024, "and a message never gets too long for the hub")
+
+    def test_what_is_not_described_in_full_is_left_out(self):
+        good, odd = Pretend(**{"good:x": (1, 0)}), unittest.mock.Mock()
+        whole = {"name": "odd:x", "label": "x", "unit": "W", "type": "number", "output": False}
+        for wrong in ({k: v for k, v in whole.items() if k != "output"}, dict(whole, output=True), dict(whole, unit=None), dict(whole, type="text"), dict(whole, name="odd:" + "x" * 120), 5):
+            good.news, odd.results.return_value = True, [wrong, dict(whole, name="odd:y")]
+            it = self.made(odd=odd, good=good)
+            self.assertEqual(self.names(it), ["odd:y", "good:x"])
+            self.names(it)
+            self.assertEqual(len(self.log), 1, "said once")
+
+    def test_a_problem_is_said_once(self):
+        odd = unittest.mock.Mock(results=unittest.mock.Mock(side_effect=RuntimeError("broken")))
+        it = self.made(odd=odd)
+        for _ in range(3):
+            it.look()
+        odd.results.side_effect, odd.results.return_value = None, []
+        for _ in range(3):
+            it.look()
+        self.assertEqual(self.log, ["[home] odd: broken", "[home] odd: works again"])
 
     def test_one_source_may_fill_the_list(self):
         self.assertEqual(len(self.names(self.made(a=Pretend(**{"a:%d" % i: (i, 0) for i in range(300)})))), 200)
@@ -80,8 +121,10 @@ class Sources(unittest.TestCase):
     def test_an_error_in_one_list_hides_no_source(self):
         it = self.made(good=Pretend(**{"good:x": (1, 0)}))
         it.finder.news, it.finder.results = True, unittest.mock.Mock(side_effect=RuntimeError)
-        self.assertRaises(RuntimeError, it.look)
-        self.assertEqual([f["name"] for f in it.lists["good"]], ["good:x"])
+        for _ in range(3):
+            self.assertEqual(self.names(it), ["good:x"])
+        self.assertTrue(it.finder.news, "it is looked at again")
+        self.assertEqual(self.log, ["[home] MQTT: RuntimeError"])
 
     def test_questions(self):
         source = types.SimpleNamespace(KEY="new", TITLE="New things", check_settings=lambda v: None, set_up=lambda folder, ask, old: {"was": old})
