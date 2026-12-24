@@ -18,6 +18,10 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 - **Your own colors:** choose the accent, "on and good", background, cards and text under **Settings**, for the dark and the light look separately.
   All text stays readable, dashboards and the twin keep their own colors, and warnings, alarms and the emergency stop stay yellow and red.
   The choice is kept on each device.
+- **Dosing a tank:** pH and nutrients in small amounts with waiting times, limits per hour and per day, and a stop at anything that doesn't fit. It is an optional
+  part, runs in Simulation only, and has only been tested with a simulated tank. See [docs/dosing.md](docs/dosing.md). The database is upgraded for it (version 7);
+  a copy is saved first.
+- **Controllers keep the most per day also when the hub's date jumps,** as the hub does. Update `eg_node.py` or `eg_limits.py` on them.
 
 ### Better
 

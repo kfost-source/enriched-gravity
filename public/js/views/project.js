@@ -18,6 +18,7 @@ const MAIN = [
 const MORE = [
   ['history', 'chart', 'History', 'Hourly and daily values, up to five years back.'],
   ['automation', 'bolt', 'Automation', 'Schedules, rules and limits for the outputs.'],
+  ['dosing', 'drop', 'Dosing', 'pH and nutrient pumps on a tank, in Simulation only.'], // only in a project that uses it
   ['guide', 'list', 'Build guide', 'The steps and parts to build it.'],
   ['hardware', 'chip', 'Hardware', 'Controllers, and simulation or live hardware.'],
   ['ai', 'spark', 'AI', 'The brief your AI agent reads, and its design.'],
@@ -96,14 +97,15 @@ export function projectView(main, id, firstTab, known, saved = null) {
    * "off" may then be sent.
    */
   const press = () => ({ source: project.sim ? 'simulation' : 'live hardware', ...(clocks.length ? { pressed: pressTime() } : {}) });
-  const command = async (key, value, pressed) => {
+  const command = async (key, value, pressed, sure) => {
     try {
-      const r = await api.post(`${path}/commands`, { channel: key, value, ...pressed });
+      const r = await api.post(`${path}/commands`, { channel: key, value, ...pressed, ...sure });
       // Only "off" is accepted for the other source. Say where it really went.
       if (r.source === pressed.source) return r;
       load(true);
       return { ...r, elsewhere: r.source };
     } catch (e) {
+      if (e.code === 'over_day_amount') return (await import('../dosing/ask.js')).askAndSend(e, () => command(key, value, { ...press(), source: pressed.source }, { overDay: pressed.pressed }));
       if (e.code === 'offline') lost();
       if (e.code === 'too_late') newStream(); // this page may have the time wrong, such as after the computer slept
       if (e.code === 'source_changed' || e.code === 'source_missing') load(true);
@@ -200,6 +202,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   tabsEl.append(...MAIN.map(link), ...(saved ? [] : [dropdown(moreButton, moreList).el]));
   function drawTabs() {
     for (const a of tabsEl.querySelectorAll('a')) {
+      if (a.dataset.tab === 'dosing') a.classList.toggle('hidden', !project?.dosing && tab !== 'dosing');
       const on = a.dataset.tab === tab;
       a.classList.toggle('active', on);
       if (on) a.setAttribute('aria-current', 'page');
@@ -590,6 +593,16 @@ export function projectView(main, id, firstTab, known, saved = null) {
     return { onValues: readings, onSync: readings, onAutomation: refresh, onDesign: refresh, onSource: refresh, onBack: refresh, destroy() { gone = true; inner?.destroy(); } };
   }
 
+  /* ================= Dosing (loaded when first opened) ================= */
+  function dosingTab() {
+    let inner = null, gone = false;
+    import('./dosing.js').then((m) => (gone ? null : m.dosingTab(body, () => project, values)))
+      .then((c) => { inner = c; if (gone) c?.destroy?.(); })
+      .catch((e) => gone || toast(e.message, 'bad'));
+    const readings = () => inner?.onValues(), refresh = () => inner?.refresh();
+    return { onValues: readings, onSync: readings, onDosing: refresh, onAutomation: refresh, onDesign: refresh, onSource: refresh, onBack: refresh, destroy() { gone = true; inner?.destroy(); } };
+  }
+
   /* ================= Build guide ================= */
   function guideTab() {
     const g = project.guide;
@@ -814,7 +827,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     return { onDesign() { aiSwitch.setAttribute('aria-checked', String(!!project.aiControl)); form.check(); } };
   }
 
-  const VIEWS = { twin: twinTab, dashboard: dashboardTab, history: historyTab, plants: plantsTab, automation: automationTab, guide: guideTab, hardware: hardwareTab, ai: aiTab, settings: settingsTab };
+  const VIEWS = { twin: twinTab, dashboard: dashboardTab, history: historyTab, plants: plantsTab, automation: automationTab, dosing: dosingTab, guide: guideTab, hardware: hardwareTab, ai: aiTab, settings: settingsTab };
 
   /* ----- first load, and every refresh ----- */
   const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online, n.refusedLimits]), linkList: (project.linkList || []).map((l) => [l.id, l.name, l.online, l.channels]) });
@@ -932,6 +945,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     on('alerts', () => window.dispatchEvent(new Event('eg:alerts')));
     on('command', (c) => ctl?.onCommand?.(c));
     on('machine', () => ctl?.onMachine?.());
+    on('dosing', (d) => { ctl?.onDosing?.(); if (d.has !== project.dosing) load(true); });
     on('automation', (d) => { estop.set(d.stop); ctl?.onAutomation?.(); });
     es.onerror = () => {
       if (!alive) return;
