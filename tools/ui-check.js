@@ -22,6 +22,8 @@ import { fullChartChecks } from './lib/chart-check.js';
 import { wordsChecks } from './lib/words-check.js';
 import { connectChecks } from './lib/connect-check.js';
 import { lateChecks } from './lib/late-check.js';
+import { sourceChecks } from './lib/source-check.js';
+import { LEFTOVER, signInChecks } from './lib/signin-check.js';
 import { twinChecks } from './lib/twin-check.js';
 import { colorChecks } from './lib/colors-check.js';
 
@@ -344,6 +346,7 @@ try {
         assert.equal(await page.eval('document.documentElement.dataset.theme'), theme);
         const wide = await page.eval('document.documentElement.scrollWidth - innerWidth');
         assert.ok(wide <= 0, `scrolls sideways by ${wide} px`);
+        assert.equal(await page.eval(LEFTOVER), null, 'a missing value is printed');
         if (size === 'phone') {
           assert.equal(await page.eval(`[...document.querySelectorAll('.nav.primary a')].filter((a) => a.getBoundingClientRect().height < 44 || !a.innerText.trim()).length`), 0, 'small or unlabelled navigation');
         }
@@ -356,7 +359,7 @@ try {
   await accessChecks({ fx, furnished, check, axe: opt.axe });
 
   // Each has its own hub, and all spend most of their time waiting.
-  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots, opt.axe), wordsChecks(fx, check, opt.shots), lateChecks(fx, check), connectChecks(fx, check, opt.shots, opt.axe)]);
+  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots, opt.axe), wordsChecks(fx, check, opt.shots), lateChecks(fx, check), connectChecks(fx, check, opt.shots, opt.axe), sourceChecks(fx, check, opt.shots, opt.axe), signInChecks(fx, check, opt.shots, opt.axe)]);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);
@@ -579,7 +582,7 @@ try {
     await page.until(`document.querySelector('.linkbar:not(.hidden)')`);
     await hub.start();
     await page.until(`document.querySelector('.linkbar.hidden') && document.querySelector('${LINE}')`, 'recovery', 20_000);
-    await page.until(`document.querySelector('.marks .mark.ok')`);
+    await page.until(`document.querySelector('.marks .dot.pulse')`);
   });
   await page.close();
 } catch (e) {
