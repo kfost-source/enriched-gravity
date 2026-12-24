@@ -20,7 +20,7 @@ is in the [README](../README.md#project-layout), and the security rules are in
   almost any message, and the owner picks which ones become sensors. A link can never reach an output.
 - **A controller** (`hardware/`) calls the hub every few seconds. The hub never calls a controller, so
   nothing on the network your equipment uses has to be reachable. `devices.py` runs drivers that you approved on the
-  controller, `micropython/` does the same on small boards, and `home.py` offers sensors found over MQTT, over Modbus and in your Wi-Fi to a hub somewhere else (`eg_sources.py` is where more kinds plug in). The hub never sends code. See
+  controller, `micropython/` does the same on small boards, and `home.py` offers sensors found over MQTT, over Modbus, in your Wi-Fi and in Home Assistant to a hub somewhere else (`eg_sources.py` is where more kinds plug in). The hub never sends code. See
   [DEVICES.md](../hardware/DEVICES.md).
 
 ## The way of a request

@@ -112,10 +112,12 @@ class Thermometer:
 
 
 class NetworkIO:
-    """For devices on the network only: this runs on any computer. `mqtt` is a connection from eg_mqtt.py, `web` a Wifi from eg_wifi.py."""
+    """For devices on the network only: this runs on any computer. `mqtt` is a connection from eg_mqtt.py,
+    `homeassistant` the Switches of eg_homeassistant.py, `web` a Wifi from eg_wifi.py."""
 
-    def __init__(self, mqtt=None, web=None):
-        self.topics, self.web, self.sleep = mqtt, web, time.sleep
+    def __init__(self, mqtt=None, homeassistant=None, web=None):
+        self.topics, self.switches, self.sleep = mqtt, homeassistant, time.sleep
+        self.web = web
 
     @staticmethod
     def clock_ms():
@@ -129,10 +131,28 @@ class NetworkIO:
     def wifi(self, claim):
         return eg_wifi.Claimed(self.web, claim)
 
+    def homeassistant(self, entity):
+        if not self.switches:
+            raise OSError("devices.json does not say where Home Assistant is: \"io\": {\"homeassistant\": {\"url\": \"…\", \"token_file\": \"…\"}}")
+        return Entity(self.switches, entity)
+
+
+class Entity:
+    """One thing in Home Assistant, for one device."""
+
+    def __init__(self, switches, entity):
+        self._switches, self._entity = switches, entity
+
+    def state(self, seconds):
+        return self._switches.state(self._entity, seconds)
+
+    def turn(self, on, seconds):
+        self._switches.turn(self._entity, on, seconds)
+
 
 class LinuxIO(NetworkIO):
-    def __init__(self, gpiochip="/dev/gpiochip0", i2c_bus=1, mqtt=None, web=None, **other):
-        super().__init__(mqtt, web)
+    def __init__(self, gpiochip="/dev/gpiochip0", i2c_bus=1, mqtt=None, homeassistant=None, web=None, **other):
+        super().__init__(mqtt, homeassistant, web)
         if fcntl is None:
             raise OSError("real devices need Linux; try --fake here")
         if other:

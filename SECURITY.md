@@ -440,7 +440,7 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   Python modules that a driver uses are not noticed; `approve` names them. No driver is
   confined, so read it before you test or approve it: see [hardware/DEVICES.md](hardware/DEVICES.md).
 
-- **The program at home** (`hardware/home.py`) offers the hub the names of sensors that it finds over MQTT, in your Wi-Fi and over Modbus, only after a yes on that
+- **The program at home** (`hardware/home.py`) offers the hub the names of sensors that it finds over MQTT, in your Wi-Fi, over Modbus and in Home Assistant, only after a yes on that
   computer, and sends readings only for the names that the owner added in the app. Whoever controls the hub could therefore read any sensor that was
   offered. They can't reach an output this way: outputs need `devices.json` and its approval on that computer. The pairing code goes only to the
   address that was typed, over HTTPS, and follows no redirect.
@@ -453,6 +453,11 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   pretends to be the device. Answers have a size and time limit, and no redirect is followed. Passwords stay in `wifi-passwords.json` on that computer. First-generation
   Shelly and Tasmota devices get theirs without encryption, so whoever is on that network can read it. A Shelly says who it is first; a Tasmota with a password can't,
   so another device at its address could get that password once.
+- **Home Assistant.** Its access token stays in a file of its own on the computer at home, readable by that user only. It is never printed and never goes to the hub.
+  The program sends it only to the address that was typed, follows no redirect, uses no proxy, and without HTTPS connects only to addresses on a private
+  network; whoever is on that network can then read the token. The token can do whatever its user can in Home Assistant, so make one for a user without
+  administrator rights. The hub can't reach anything there: it gets the names of sensors after a yes, and readings of those that were picked. Switches need
+  `devices.json` and its approval, and whoever controls Home Assistant can switch them past every limit here.
 - **Modbus** has no password and no encryption. The program at home connects only to addresses on a private network, only after a yes, and can only
   read: it has no code that writes to a device. But once Modbus is switched on in a device, everybody on that network can read it, and often
   change its settings. Where the device offers it, allow reading only, or only the address of the computer that runs the program. Never open its port

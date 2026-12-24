@@ -25,6 +25,14 @@ test('MQTT: the connection, and finding devices (simulated)', { skip }, (t) => {
   t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
 });
 
+for (const part of ['Readings', 'Trust', 'Switching']) {
+  test(`Home Assistant: ${part.toLowerCase()} (simulated)`, { skip }, (t) => {
+    const run = spawnSync(python, [path.join(import.meta.dirname, 'homeassistant_test.py'), part], { encoding: 'utf8', timeout: 120_000 });
+    assert.equal(run.status, 0, run.stderr || String(run.error));
+    t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
+  });
+}
+
 test('the program at home takes sensors from other sources too (simulated)', { skip }, (t) => {
   const run = spawnSync(python, [path.join(import.meta.dirname, 'sources_test.py')], { encoding: 'utf8', timeout: 120_000 });
   assert.equal(run.status, 0, run.stderr || String(run.error));

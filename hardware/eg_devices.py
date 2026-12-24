@@ -9,7 +9,7 @@ import hashlib
 import json
 
 INTERFACE = 1
-ACCESS = ("gpio", "pulses", "i2c", "onewire", "mqtt", "wifi")
+ACCESS = ("gpio", "pulses", "i2c", "onewire", "mqtt", "wifi", "homeassistant")
 LETTERS = "abcdefghijklmnopqrstuvwxyz"
 MAX_SEC = 86400
 ALWAYS_ALLOWED = ("math", "struct", "binascii", "json")  # modules every driver may import
@@ -189,10 +189,10 @@ def check_devices(config, declaration_of):
         raise DeviceError("devices.json: \"interface\" must be %d" % INTERFACE)
     if not isinstance(config["devices"], list) or not 0 < len(config["devices"]) <= 40:
         raise DeviceError("devices.json: list 1 to 40 devices")
-    io = fields(config.get("io", {}), "devices.json: io", (), ("gpiochip", "i2c_bus", "scl", "sda", "onewire_pin", "mqtt"))
+    io = fields(config.get("io", {}), "devices.json: io", (), ("gpiochip", "i2c_bus", "scl", "sda", "onewire_pin", "mqtt", "homeassistant"))
     for key, value in io.items():
-        if key == "mqtt":
-            continue  # devices.py checks it: a board has no MQTT
+        if key in ("mqtt", "homeassistant"):
+            continue  # devices.py checks it: a board has neither
         if key == "gpiochip":
             if not isinstance(value, str) or value[:13] != "/dev/gpiochip" or not value[13:].isdigit():
                 raise DeviceError("io.gpiochip must look like /dev/gpiochip0")
@@ -377,6 +377,12 @@ class DeviceIO:
         if self.asked is None:
             self.asked = self._io.wifi(lambda what: self._claim("wifi", what))
         return self.asked
+
+    def homeassistant(self, entity):
+        self._claim("homeassistant", entity)
+        if not hasattr(self._io, "homeassistant"):
+            raise DeviceError("%s: Home Assistant can be used from a computer, not from this board" % self._owner)
+        return self._io.homeassistant(entity)
 
     def onewire(self, serial):
         self._claim("onewire", "1-Wire serial " + serial)
