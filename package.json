@@ -19,6 +19,7 @@
     "backup": "node --disable-warning=ExperimentalWarning tools/backup.js backup",
     "restore": "node --disable-warning=ExperimentalWarning tools/backup.js restore",
     "service": "node --disable-warning=ExperimentalWarning tools/service.js",
+    "check:update": "node --disable-warning=ExperimentalWarning test/real/update.js",
     "check:private": "node tools/check-private-data.js"
   }
 }

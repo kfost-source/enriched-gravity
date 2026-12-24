@@ -170,6 +170,37 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  update:
+    name: Updating and going back
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the older versions are needed too
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - name: From an early state of 1.0.0
+        run: npm run -s check:update -- 84a0ab82a7bea6bc4f614d8c32a0eb1cc59ee686 | tee "$RUNNER_TEMP/first.txt"
+      - name: From the main branch as it was before this change
+        if: always()
+        env:
+          BEFORE: ${{ github.ref == 'refs/heads/main' && github.event.before || 'origin/main' }}
+        run: |
+          git cat-file -e "$BEFORE^{commit}" || BEFORE=origin/main # a first push, or one that replaced commits
+          npm run -s check:update -- "$BEFORE" | tee "$RUNNER_TEMP/second.txt"
+      - name: Put the results on the results page
+        if: always()
+        run: |
+          show() { { head -c 4000; cat > /dev/null; } | sed 's/%/%25/g' | awk -v kind="$1" 'NR == 1 { printf "::%s::", kind } { printf "%s%%0A", $0 } END { if (NR) print "" }'; }
+          cd "$RUNNER_TEMP" && { grep -hE '^(YES|note)' first.txt second.txt || true; } | show notice
+          { grep -hE '^(NO:|PROBLEM|It could)' first.txt second.txt || true; } | show error
+
   speed:
     name: Size, start-up and memory (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
