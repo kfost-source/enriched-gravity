@@ -99,6 +99,8 @@ devices, controllers and AI connections.
 - If the hub's date suddenly jumps ahead, old history is not deleted at first. After a jump of two weeks or more, the hub asks you
   under **Alerts**. When you update, it compares the date with your last reading. After weeks with the hub off it may ask you once, although the date is right.
 - In the hub, a daily limit does not start again because the hub's date was wrong for a while and is then set right. Sign-ins, codes and connections end in time even if the clock is set back.
+- Outputs that run at a very low value count as running, for limits, conditions, running time and the emergency stop. Update `eg_node.py` or
+  `eg_limits.py` on your controllers for it, too.
 - A project page also shows a controller, a design or a safe value that arrived just while the page was opening.
 - Simulated and live readings are kept apart everywhere.
 - While AI control is on, or the project uses live hardware, agents cannot change the limits, name, unit or step of an output. Each
