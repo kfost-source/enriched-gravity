@@ -3,8 +3,8 @@
 // connected, what schedules can do, and that the hub is out of reach. Has its own hub.
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { Hub, OWNER } from './hub.js';
+import { openDatabase } from './database.js';
 
 const HOUR = 3_600_000;
 
@@ -45,7 +45,7 @@ export async function wordsChecks(fx, check, shots) {
       await picture('machine-automation');
     });
     await check('history opens on the readings there are, and a chosen period stays', async () => {
-      const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+      const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
       const add = db.prepare('INSERT OR REPLACE INTO hourly (project, channel, simulated, hour, n, ms, avg, min, max) VALUES (?, ?, 1, ?, 60, 3600000, 50, 40, 60)');
       const key = tank.channelDefs.find((c) => c.kind === 'sensor').key, now = Math.floor(Date.now() / HOUR) * HOUR;
       for (let i = 1; i <= 20; i++) add.run(tank.id, key, now - i * HOUR);
@@ -82,6 +82,40 @@ export async function wordsChecks(fx, check, shots) {
       await paste(JSON.stringify({ channels: tank.channelDefs, scene: tank.scene }));
       await page.until(`document.querySelector('main .notice.ok:not(.hidden) a[href$="/dashboard"]')`, 'the way to the dashboard');
       await open(`#/p/${project.id}/twin`, `document.querySelector('.twin')`);
+    });
+    await check('a sensor and an output can be added by hand', async () => {
+      const { project } = await hub.call('POST', '/api/projects', { name: 'By hand', tier: 2 });
+      await open(`#/p/${project.id}/dashboard`, says('Nothing to show yet'));
+      const fill = (label, value) => page.eval(`(() => { const f = [...document.querySelectorAll('.modal label.field')].find((x) => x.firstChild.textContent.startsWith('${label}')).querySelector('input, select'); f.value = '${value}'; f.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
+      await page.click('[data-add="sensor"]');
+      await page.until(`document.querySelector('.modal')`);
+      await page.click('.modal .btn.primary');
+      await page.until(says('Give it a name', '.modal'));
+      for (const [label, value] of [['Name', 'Tank level'], ['Unit', '%'], ['Usual value', 60], ['Warn below', 20]]) await fill(label, value);
+      assert.equal(await page.eval(`document.querySelector('.modal .mono').value`), 'tank_level');
+      await picture('add-sensor');
+      await page.click('.modal .btn.primary');
+      await page.until(`!document.querySelector('.modal') && /\\d/.test(document.querySelector('.widget[data-key="tank_level"] .val')?.innerText)`, 'the new sensor with a value');
+      await page.until(`document.activeElement?.dataset.add === 'sensor'`, 'the keyboard back on the button');
+      await page.click('[data-add="actuator"]');
+      await page.until(`document.querySelector('.modal')`);
+      await fill('Name', 'Tank level');
+      assert.equal(await page.eval(`document.querySelector('.modal .mono').value`), 'tank_level_2', 'a key in use is not offered');
+      await fill('Name', 'Heater');
+      await page.click('.modal .seg [data-v="number"]');
+      await fill('Lowest', 20);
+      await page.until(says('It starts at 20', '.modal'));
+      await picture('add-output');
+      // An AI changes the design meanwhile: said, and the second press works.
+      await hub.call('PUT', `/api/projects/${project.id}/design`, { guide: { steps: [] } });
+      await page.click('.modal .btn.primary');
+      await page.until(says('changed meanwhile', '.modal'));
+      await new Promise((r) => setTimeout(r, 500));
+      await page.click('.modal .btn.primary');
+      await page.until(`!document.querySelector('.modal') && document.querySelector('.widget[data-key="heater"] .val')?.innerText.startsWith('20')`, 'the new output at its lowest value');
+      await picture('added-by-hand');
+      await open(`${M}/dashboard`, `document.querySelector('.widget')`);
+      assert.equal(await page.eval(`!!document.querySelector('[data-add]')`), false, 'a machine brings its own devices');
     });
     await check('the dashboard says why a limit holds an output back', async () => {
       const pump = tank.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean');

@@ -37,7 +37,8 @@ const picture = (name, context) => opt.failed && fx && Promise.race([fx.pictures
   .catch((e) => console.log(`      No picture: ${e.message}`));
 const LIMIT_MS = 150_000; // the slowest check waits up to two minutes for the app to recover
 const running = new Set();
-let finished = 'the start';
+let finished = 'the start', over = false;
+const never = new Promise(() => {});
 async function check(name, fn) {
   const used = new Set(), from = Date.now();
   let timer;
@@ -46,6 +47,7 @@ async function check(name, fn) {
     await Promise.race([lastUsed.run(used, fn), new Promise((_, no) => { timer = setTimeout(() => no(new Error('No end after 150 seconds.')), LIMIT_MS); })]);
     console.log(`ok    ${name}`);
   } catch (e) {
+    if (over) await never; // the time is up, and only the clean-up goes on
     failed++;
     console.log(`FAIL  ${name}\n      ${says(e).split('\n').slice(0, 6).join('\n      ')}`);
     const refused = asked.filter((x) => x.status === 429 && x.at >= from).map((x) => x.url);
@@ -60,7 +62,7 @@ async function check(name, fn) {
 
 // A step between two checks can hang as well. Then this says where, instead of leaving no result at all.
 const whole = setTimeout(async () => {
-  failed++;
+  over = true;
   console.log(`FAIL  not done after ${minutes} minutes\n      ${running.size ? `Still running: ${[...running].join('; ')}` : 'No check was running.'}\n      The last one that ended: ${finished}`);
   await picture('not done');
   // Every check has hubs of its own. What does not end by itself is ended, so that nothing goes on after this.
@@ -290,10 +292,16 @@ try {
       assert.equal(await page.eval(`document.querySelector('main').innerText.includes('changed somewhere else')`), false);
       assert.equal(await page.eval(`document.querySelector('textarea').value`), 'saved words');
     });
-    await check('a refused data source change is not shown as done', async () => {
+    await check('the Hardware tab does not move after it has appeared', async () => {
+      const where = `Math.round(document.querySelector('main .seg')?.getBoundingClientRect().y + scrollY)`;
+      await page.eval(`(() => { const o = new MutationObserver(() => { if (!document.querySelector('main .seg')) return; o.disconnect(); window.__first = ${where}; }); o.observe(document.querySelector('main'), { childList: true, subtree: true }); return 1; })()`);
       await page.click('.tabs .more');
       await page.click('.tabs a[data-tab="hardware"]');
-      await page.until(`document.querySelector('main .seg')`);
+      await page.until(`document.querySelector('main .seg') && document.querySelector('.card.connect')`);
+      await wait(500);
+      assert.equal(await page.eval(where), await page.eval('window.__first'));
+    });
+    await check('a refused data source change is not shown as done', async () => {
       await page.eval(`(() => { window.__fetch = fetch; window.fetch = (u, o) => (o?.method === 'PATCH' ? Promise.reject(new TypeError('blocked')) : __fetch(u, o)); return 1; })()`);
       await page.click('main .seg button[data-v="sim"]');
       await page.until(`document.querySelector('main .seg button[data-v="live"]').getAttribute('aria-pressed') === 'true' && document.querySelector('.toast.bad, .toast')?.innerText.includes('Not changed')`);
@@ -575,6 +583,8 @@ try {
   });
   await page.close();
 } catch (e) {
+  if (over) await never;
+  over = true; // the checks that are still running lose their browser below, and that is no news
   console.log(`FAIL  stopped early\n      ${says(e)}`);
   await picture('stopped');
   throw e;

@@ -11,7 +11,7 @@ import { log } from './log.js';
 import { col, audit, dispensable, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
-import { applyDesign } from './projects.js';
+import { addChannels, keyInUse, keyUsedOnce } from './channels.js';
 import { broadcast, ingest, ingestOld, isNews, linkView, setLinks } from './telemetry.js';
 
 const now = S.now;
@@ -177,7 +177,7 @@ export function registerLinks(route) {
     const link = linkOf(ctx), p = projectOf(link.projectId);
     const { add = [], remove = [] } = ctx.body;
     if (!Array.isArray(add) || !Array.isArray(remove) || add.length + remove.length > MAX_FIELDS) throw new HttpError(400, 'bad_value');
-    const channels = [...p.channels], keys = new Set(channels.map((c) => c.key)), goes = new Map();
+    const added = [], keys = new Set(), goes = new Map();
     for (const a of add) {
       const f = link.fields.find((x) => x.name === a?.name);
       if (!f) throw new HttpError(400, 'unknown_reading', 'That reading has not arrived on this link.');
@@ -192,17 +192,16 @@ export function registerLinks(route) {
       }
       const base = suggest(f), c = { ...base, key: undefined, kind: 'sensor', group: link.name.slice(0, 40) };
       for (const k of ['label', 'unit', 'min', 'max']) if (a[k] !== undefined && (f.type !== 'boolean' || k === 'label')) c[k] = a[k];
-      // A free key, however alike the names are.
+      // A free key, however alike the names are, and not one from before: the history of a removed sensor stays its own.
       let key = base.key;
-      for (let n = 2; keys.has(key); n++) key = `${base.key.slice(0, 36)}_${n}`;
+      for (let n = 2; keys.has(key) || keyInUse(p, key) || keyUsedOnce(p, key); n++) key = `${base.key.slice(0, 36)}_${n}`;
       keys.add((c.key = key));
-      channels.push(c);
+      added.push(c);
       goes.set(f.name, key);
     }
-    if (channels.length > p.channels.length) applyDesign(p, { channels }, 'owner', ctx.ip); // checks every field
     const taken = new Set(goes.values());
     const without = (f) => { const { channel: _, ...rest } = f; return rest; };
-    transaction(() => {
+    const write = () => {
       // One sensor, one origin: whatever brought it before no longer does.
       for (const l of allOf(p.id)) {
         const fields = l.fields.map((f) => {
@@ -212,7 +211,9 @@ export function registerLinks(route) {
         if (fields.some((f, i) => f !== l.fields[i])) col.links.update(l.id, { fields });
       }
       if (goes.size || remove.length) audit('owner', 'link_readings', `${p.name}: "${link.name}", ${goes.size} added, ${remove.length} removed`, ctx.ip);
-    });
+    };
+    if (added.length) addChannels(p, added, ctx.ip, write); // checks every field
+    else transaction(write);
     // Show what is known at once, with its own time: some devices speak only a few times a day.
     if (!p.sim?.enabled) for (const f of link.fields) if (goes.has(f.name) && f.t) ingest(p, { [f.channel]: f.value }, {}, f.t);
     broadcast(p.id, 'nodes', {});

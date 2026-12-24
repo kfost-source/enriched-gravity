@@ -7,6 +7,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Hub, Browser, NodeClient, MINUTE, HOUR, DAY } from './support/hub.js';
 import { createV010, PASSWORD, totp } from './fixtures/v0.1.0.js';
+import { openDatabase } from '../tools/lib/database.js';
 
 const SUDO = ['POST', '/api/ai/pairing', { open: false }];
 const signedIn = async (browser) => (await browser.call('GET', '/api/security')).status === 200;
@@ -54,7 +55,7 @@ test('a date that is far ahead for a while deletes no history', async (t) => {
   const node = await NodeClient.add(hub, owner, id);
   await node.sync({ values: { tank_level: 50 } });
   const readings = () => {
-    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { readOnly: true });
+    const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'), { readOnly: true });
     try {
       return db.prepare("SELECT COUNT(*) AS n FROM samples WHERE channel = 'tank_level'").get().n;
     } finally {

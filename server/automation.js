@@ -431,6 +431,12 @@ function mayRun(a, c, old) {
   const v = Number(old.v), x = a.acked[c.key];
   return !same(c, v, safeOf(a.doc, c)) && !settledAt(a, c, v) && !(x?.safe && !(old.t > x.t));
 }
+/** Whether anything is still kept about a sensor or output with this key, which is not in the design now. Also what waits for the other data source. */
+export function remembersOutput(project, key) {
+  const a = of(project), { outs, parked, real, held, kept } = a.state;
+  if (a.doc.programs.some((p) => p.output === key || p.sensor === key) || dosing.remembers(project, key)) return true;
+  return Object.hasOwn(outs, key) || Object.hasOwn(parked, key) || Object.hasOwn(kept, key) || Object.values(real).some((x) => x.key === key) || !!held.live?.channels?.[key] || Object.hasOwn(a.doc.limits, key) || Object.hasOwn(a.doc.sensors, key);
+}
 function runs(a, key, node, unsure = false) {
   const x = a.state.real[nameOf(key, node)];
   if (x && (!x.unsure || unsure)) return;
