@@ -156,6 +156,19 @@ export async function wordsChecks(fx, check, shots) {
       await page.eval(`(document.querySelector('.widget[data-key="${pump.key}"]').scrollIntoView({ block: 'center' }), 1)`);
       await picture('dashboard-held-back');
     });
+    await check('the preview tells times in the zone of the project, and names it', async () => {
+      const pump = tank.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean'), url = `/api/projects/${tank.id}/automation`;
+      const a = await hub.call('GET', url);
+      const programs = [{ id: 'early', name: 'Early', on: true, output: pump.key, value: 1, type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '06:00', to: '06:01' }];
+      await hub.call('PUT', url, { base: a.base, doc: { ...a.doc, timeZone: 'Asia/Tokyo', limits: {}, programs } });
+      await open(`${T}/automation`, says('Run a preview'));
+      await page.eval(`([...document.querySelectorAll('main button')].find((b) => b.innerText.includes('Run a preview')).id = 'preview', 1)`);
+      await page.click('#preview');
+      await page.until(`document.querySelector('.lanes')`, 'the preview', 20_000);
+      assert.match(await text(), /Times are in the time zone of the project, Asia\/Tokyo/);
+      assert.match(await page.eval(`document.querySelector('.lane[aria-label^="${pump.label}"]').getAttribute('aria-label')`), /First: \D*0?6:00/);
+      await picture('preview-zone');
+    });
     await check('a new password is asked for twice', async () => {
       await open('#/security', `document.querySelector('.table')`);
       await page.eval(`([...document.querySelectorAll('main button')].find((b) => b.innerText.trim() === 'Change password').id = 'change', 1)`);
