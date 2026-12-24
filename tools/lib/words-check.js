@@ -3,8 +3,8 @@
 // connected, what schedules can do, and that the hub is out of reach. Has its own hub.
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { Hub, OWNER } from './hub.js';
+import { openDatabase } from './database.js';
 
 const HOUR = 3_600_000;
 
@@ -45,7 +45,7 @@ export async function wordsChecks(fx, check, shots) {
       await picture('machine-automation');
     });
     await check('history opens on the readings there are, and a chosen period stays', async () => {
-      const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+      const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
       const add = db.prepare('INSERT OR REPLACE INTO hourly (project, channel, simulated, hour, n, ms, avg, min, max) VALUES (?, ?, 1, ?, 60, 3600000, 50, 40, 60)');
       const key = tank.channelDefs.find((c) => c.kind === 'sensor').key, now = Math.floor(Date.now() / HOUR) * HOUR;
       for (let i = 1; i <= 20; i++) add.run(tank.id, key, now - i * HOUR);
