@@ -220,6 +220,24 @@ test('limits hold for an output that runs very slowly, until its controller conf
   assert.equal(await command('motor', 1), 200, 'the break is over');
 });
 
+test('an output that was running and then slows down to almost "off" still counts after a power cut', async (t) => {
+  const { hub, owner, base, add, command, sync } = await setUp(t);
+  await add(motor);
+  await sync({ motor: 0 });
+  const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
+  await owner.stepUp();
+  assert.equal((await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, limits: { motor: { maxOnSec: 60, restSec: 60 } } } })).status, 200);
+  for (const v of [40, 1]) {
+    assert.equal(await command('motor', v), 200);
+    const [on] = (await sync({ motor: v })).commands;
+    if (v === 1) await hub.cutOff(); // the reply went out, and nothing else was written down
+    else await sync({ motor: v }, { acks: [on.id] });
+  }
+  await owner.refresh();
+  await toldIn(sync, 20, 1, hub);
+  assert.match(String(await command('motor', 1)), /takes a break|only just/);
+});
+
 test('an output that ran slowly at one controller is not taken for running at the next one', async (t) => {
   const { hub, owner, base, node, add, command, sync } = await setUp(t), all = { command, sync };
   const other = await NodeClient.add(hub, owner, base.split('/').pop(), 'Second');
