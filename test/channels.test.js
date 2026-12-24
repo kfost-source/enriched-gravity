@@ -134,6 +134,22 @@ test('what an earlier output left for the other data source, or a schedule, is n
   assert.throws(() => add(third, level), { code: 'key_used' });
 });
 
+test('the "off" of an earlier output and the equipment of an earlier sensor stay their own', () => {
+  const { id } = create(), motor = { key: 'motor', label: 'Motor', kind: 'actuator', type: 'number', min: 20, max: 80, step: 1 };
+  live(id, false);
+  col.projects.update(id, { hadController: true });
+  add(id, motor);
+  design(id, []);
+  assert.throws(() => add(id, { ...motor, min: 0, max: 100 }), { code: 'key_used' }, 'its "off" was 20');
+
+  const other = create().id;
+  add(other, level);
+  col.links.put('l1', { id: 'l1', projectId: other, name: 'Station', connector: 'web', fields: [{ name: 'level', type: 'number', channel: 'tank_level' }] });
+  design(other, []);
+  assert.throws(() => add(other, level), { code: 'key_used' }, 'its equipment would go on into the new one');
+  assert.equal(add(create().id, level).key, 'tank_level', 'other projects have their own keys');
+});
+
 test('no output is added during an emergency stop, but a sensor is', () => {
   const { id } = create();
   add(id, pump);

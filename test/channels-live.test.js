@@ -55,6 +55,122 @@ test('it is changed and removed only once the controller says that it is off', a
   assert.deepEqual((await sync({ motor: 0 })).commands, []);
 });
 
+/** Runs the motor at `value`, confirmed and reported. */
+async function runAt({ command, sync }, value) {
+  assert.equal(await command('motor', value), 200);
+  const { commands } = await sync({ motor: 0 });
+  await sync({ motor: value }, { acks: commands.map((c) => c.id) });
+  await sync({ motor: value });
+}
+
+test('an output that was told to run as slowly as 1 % of its range runs', async (t) => {
+  for (const [max, value] of [[100, 1], [100, 0.5], [3000, 30]]) await t.test(`${value} of ${max}`, async (t) => {
+    const all = await setUp(t), { hub, owner, base, add, edit, remove, command, sync } = all;
+    await add({ ...motor, max, step: 0.5 });
+    await runAt(all, value);
+    const refused = async (when) => assert.deepEqual([await remove('motor'), await edit('motor', { max: max / 2 })], ['output_not_off', 'output_not_off'], when);
+    await refused('running');
+    await hub.restart();
+    await owner.refresh();
+    await refused('after a restart');
+    await sync({ motor: value });
+    await refused('and reported again');
+    await command('motor', 0);
+    const [off] = (await sync({ motor: value })).commands;
+    assert.deepEqual([off.channel, off.value], ['motor', 0]);
+    await sync({ motor: value });
+    await refused('told to stop, but not confirmed');
+    await sync({ motor: value }, { acks: [off.id] });
+    await sync({ motor: value });
+    assert.equal(await remove('motor'), 200, 'it confirmed "off" and reports what it reads at rest');
+    assert.equal((await owner.call('GET', base)).status, 200);
+  });
+});
+
+test('one that runs that slowly is stopped by an emergency stop and by leaving live hardware', async (t) => {
+  for (const how of ['stop', 'simulation', 'both']) await t.test(how, async (t) => {
+    const all = await setUp(t), { owner, base, add, remove, sync } = all;
+    await add(motor);
+    await runAt(all, 1);
+    if (how !== 'stop') await owner.call('PATCH', base, { sim: true });
+    if (how !== 'simulation') await owner.call('POST', `${base}/stop`, {});
+    for (let i = 0; i < 3; i++) assert.deepEqual((await sync({ motor: 1 })).commands.filter((c) => c.channel === 'motor').map((c) => c.value), [0], `time ${i + 1}: until it confirms it`);
+    if (how !== 'simulation') return;
+    assert.equal(await remove('motor'), 'output_not_off');
+    const [rest] = (await sync({ motor: 1 })).commands;
+    await sync({ motor: 1 }, { acks: [rest.id] });
+    assert.deepEqual((await sync({ motor: 1 })).commands, []);
+    assert.equal(await remove('motor'), 200);
+  });
+});
+
+test('one that is slow to start is not lost, and neither is one from just before a power cut', async (t) => {
+  for (const cut of [false, true]) await t.test(cut ? 'power cut' : 'slow start', async (t) => {
+    const { hub, owner, base, add, remove, command, sync } = await setUp(t);
+    await add(motor);
+    await sync({ motor: 0 });
+    assert.equal(await command('motor', 1), 200);
+    const [on] = (await sync({ motor: 0 })).commands;
+    if (cut) {
+      await hub.cutOff();
+      await owner.refresh();
+    } else await sync({ motor: 0 }, { acks: [on.id] });
+    await sync({ motor: 0 });
+    await sync({ motor: 1 });
+    await sync({ motor: 1 });
+    assert.equal(await remove('motor'), 'output_not_off');
+    assert.equal((await owner.call('PUT', `${base}/design`, { channels: [{ ...motor, key: 'other' }] })).status, 409);
+    await owner.call('PATCH', base, { sim: true });
+    const [rest] = (await sync({ motor: 1 })).commands;
+    assert.deepEqual([rest?.channel, rest?.value], ['motor', 0]);
+    assert.equal(await remove('motor'), 'output_not_off');
+  });
+});
+
+test('a device that reads a little above 0 at rest counts as off when it was not told to run', async (t) => {
+  const { add, remove, sync } = await setUp(t);
+  await add(motor);
+  await sync({ motor: 0.3 });
+  assert.equal(await remove('motor'), 200);
+});
+
+test('a controller that is ahead of a restored hub has to take over the new settings, too', async (t) => {
+  const { hub, add, edit, command, sync } = await setUp(t);
+  await add(motor);
+  const ahead = hub.now() + 60 * MINUTE;
+  await sync({ motor: 0 }, { limits: 0 });
+  assert.equal(await edit('motor', { max: 50 }), 200);
+  const { limits } = await sync({ motor: 0 }, { limits: ahead }), next = JSON.parse(limits.set).revision;
+  assert.ok(next > ahead);
+  assert.match(String(await command('motor', 10)), /not taken over the new settings/);
+  await sync({ motor: 0 }, { limits: next });
+  assert.equal(await command('motor', 10), 200);
+});
+
+test('an output with limits says how to remove it', async (t) => {
+  const { owner, base, add, remove, command, sync } = await setUp(t);
+  await add({ key: 'pump', label: 'Air pump', kind: 'actuator', type: 'boolean' });
+  await sync({ pump: 1 });
+  const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
+  await owner.stepUp();
+  await sync({ pump: 1 });
+  assert.equal((await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, limits: { pump: { safe: 1 } } } })).status, 200);
+  await sync({ pump: 1 });
+  const { revision } = (await owner.call('GET', base)).data.project;
+  const { data } = await owner.call('POST', `${base}/channels/pump/remove`, { revision });
+  assert.equal(data.error, 'design_conflict');
+  assert.match(data.message, /Air pump has limits of its own\. Open “Limits”.*choose off as its safe value and save\. Then switch it off, and remove it\./);
+  // And that works.
+  const now = (await owner.call('GET', `${base}/automation`)).data;
+  await owner.stepUp();
+  await sync({ pump: 1 });
+  assert.equal((await owner.call('PUT', `${base}/automation`, { base: now.base, doc: { ...now.doc, limits: {} } })).status, 200);
+  await command('pump', 0);
+  const off = (await sync({ pump: 1 })).commands.filter((c) => c.channel === 'pump');
+  await sync({ pump: 0 }, { acks: off.map((c) => c.id) });
+  assert.equal(await remove('pump'), 200);
+});
+
 test('an old report that it is off does not count', async (t) => {
   const { hub, add, remove, sync } = await setUp(t);
   await add(motor);

@@ -152,8 +152,10 @@ function limitsFor(project, held) {
   if (a.broken) return null; // it keeps the last good set
   let set = limitSet(project);
   // The hub was restored from an older backup: what it has now must count as newer than what it sent then.
+  // Outputs that wait for a controller to follow wait for this number then, or one from before the backup would pass for it.
   if (held > set.revision && held < now() + MAX_AHEAD) {
-    renumber(a, { revision: Math.max(held + 1, now()) });
+    const revision = Math.max(held + 1, now()), follow = Object.fromEntries(Object.keys(a.state.follow).map((key) => [key, { revision }]));
+    renumber(a, { revision, state: { ...a.state, follow } });
     set = { ...set, revision: a.revision };
   }
   const { date, sec } = a.clock(now());
@@ -323,7 +325,7 @@ function act(news) {
       offConfirmed(a, c.key);
     }
     // What is owed is said at least once: a report from before does not show that the controller has heard it.
-    if (first ? a.state.outs[c.key].owed || !(fresh && sent === null && same(c, seen.v, o.value)) : asked >= RESEND_MS && !enough) {
+    if (first ? a.state.outs[c.key].owed || !(fresh && sent === null && (a.stop ? seen.v === o.value : same(c, seen.v, o.value))) : asked >= RESEND_MS && !enough) {
       a.asked[c.key] = t;
       try {
         queueCommand(project, c.key, o.value, 'automation');
@@ -415,11 +417,17 @@ let manualMs = MANUAL_MS; // set for the length of one call by the route below
 
 /**
  * Real outputs that run, as far as the hub knows: one entry for each controller and output, saved.
- *   { key, node, unsure, offs, rest }
+ *   { key, node, unsure, on, offs, rest }
  * unsure: it was told to run, but never confirmed it. offs: how often it was told to stop since.
  * rest: what it has to go back to, with the shape the output had, when the project is no longer Live.
  */
 const nameOf = (key, node) => `${node} ${key}`;
+/**
+ * It was given a command to run, and `on` is that command. A report close to "off" does not show that it stopped then, because
+ * it may have been told to run that slowly. Only a confirmed "off" does, or a report of exactly "off" after it was told so:
+ * before that, it may only be slow to start.
+ */
+const wasTold = (x) => !!x && x.on !== undefined;
 const dirty = (a) => (a.savedAt = -Infinity); // save at the next look, not some time later
 function realOf(a, key) {
   for (const [name, x] of Object.entries(a.state.real)) if (!col.nodes.get(x.node)) stopped(a, name); // its controller was deleted
@@ -429,7 +437,7 @@ function realOf(a, key) {
 export function remembersOutput(project, key) {
   const a = of(project), { outs, parked, real, held, kept } = a.state;
   if (a.doc.programs.some((p) => p.output === key || p.sensor === key) || dosing.remembers(project, key)) return true;
-  return Object.hasOwn(outs, key) || Object.hasOwn(kept, key) || Object.hasOwn(parked, key) || Object.values(real).some((x) => x.key === key) || !!held.live?.channels?.[key] || Object.hasOwn(a.doc.limits, key) || Object.hasOwn(a.doc.sensors, key);
+  return Object.hasOwn(outs, key) || Object.hasOwn(parked, key) || Object.hasOwn(kept, key) || Object.values(real).some((x) => x.key === key) || !!held.live?.channels?.[key] || Object.hasOwn(a.doc.limits, key) || Object.hasOwn(a.doc.sensors, key);
 }
 
 const nodesOf = (project) => col.nodes.all().filter((n) => n.projectId === project.id);
@@ -456,7 +464,9 @@ export function whyNotOff(project, c, next = null) {
   if (open) return `The controller has not confirmed “off” for ${c.label} yet. Wait for it. ${gone}`;
   if (!live) return null;
   if (x?.safe && x.value === safe) return null;
-  if (reports(safe)) return null;
+  // A report close to "off" is enough only if it was not told to do just that.
+  const last = x ? x.value : a.state.outs[c.key]?.sent ?? null;
+  if (reports(safe) && (last === null || last === safe || seen.v === safe)) return null;
   if (a.gaveUp[c.key] && !nodes.some((n) => n.channels?.includes(c.key))) return null; // every controller was asked, and none has it
   return `No controller has confirmed that ${c.label} is off. Switch it off${project.channels.some((y) => y.sim?.model === 'machine') ? '' : ', which the gear on its dashboard tile can do as well,'} and wait until it is applied. ${gone}`;
 }
@@ -587,7 +597,9 @@ const guard = {
         Object.assign(a.state.outs[c.key], { ending: true, once: true, ...(forOwner && { owed: true }) });
         a.asked[c.key] = uptime();
       }
-      if (live && (off || wasEnding || a.savedAt === -Infinity)) {
+      // One that runs almost at "off" is known by its command alone, so that has to outlast a power cut.
+      const slow = !off && same(c, value, safeOf(a.doc, c));
+      if (live && (off || slow || wasEnding || a.savedAt === -Infinity)) {
         try {
           if (!a.broken) save(a); // a restart right after the press must neither forget an "off" nor undo an "on"
         } catch {
@@ -604,6 +616,7 @@ const guard = {
     if (value === safeOf(a.doc, c)) return toldOff(a, c.key, node);
     const x = a.state.real[nameOf(c.key, node)];
     if (x) Object.assign(x, { offs: 0, rest: undefined });
+    if (!wasTold(x)) dirty(a);
     runs(a, c.key, node, true);
     a.state.real[nameOf(c.key, node)].on = id;
   },
@@ -613,7 +626,10 @@ const guard = {
     if (safe) {
       stopped(a, nameOf(key, node));
       (a.unheard[key] ||= {})[node] = Infinity; // it has answered, so only the others are asked on
-    } else runs(a, key, node);
+    } else {
+      runs(a, key, node);
+      a.state.real[nameOf(key, node)].on ??= 'confirmed';
+    }
     if (realOf(a, key).some((x) => x.node !== node)) return false;
     a.acked[key] = { value, safe, t: now() };
     return true;
@@ -648,8 +664,14 @@ const guard = {
           }
         } else delete a.near[c.key]; // it runs, so what it did before says nothing about the next time
       }
-      if (same(c, v, safe) || settledAt(a, c, v)) stopped(a, nameOf(c.key, node));
-      else runs(a, c.key, node);
+      const name = nameOf(c.key, node), known = a.state.real[name], sent = a.state.outs[c.key]?.sent ?? null;
+      // Without an entry, its last command counts: the hub may have been cut off before it wrote the entry down.
+      const told = c.type !== 'boolean' && (wasTold(known) || (!known && sent !== null && sent !== safe && !realOf(a, c.key).length));
+      if (told ? v === safe && (!known || known.offs > 0) : same(c, v, safe) || settledAt(a, c, v)) stopped(a, name);
+      else {
+        runs(a, c.key, node);
+        if (told) a.state.real[name].on ??= 'reported';
+      }
     }
   },
   /** The controllers that last ran this output, if they still belong to the project. */
@@ -721,7 +743,7 @@ const guard = {
       if (acks.includes(x.on)) x.unsure = false; // it did switch on, just before the project left Live
       const v = values[key];
       // A report counts once it was told to rest: one from before may be older than an "on" that is still on its way.
-      if (acks.includes(id(key)) || (x.offs > 0 && isReading(v) && same(rest, Number(v), rest.value))) {
+      if (acks.includes(id(key)) || (x.offs > 0 && isReading(v) && (wasTold(x) ? Number(v) === rest.value : same(rest, Number(v), rest.value)))) {
         stopped(a, nameOf(key, node));
         restConfirmed(project, a, key);
       } else {
