@@ -63,15 +63,16 @@ export async function lateChecks(fx, check) {
     await check('late connection: the first controller shows, although it came before the connection', async () => {
       const p = await hub.project('Late controller');
       await hub.call('PATCH', `/api/projects/${p.id}`, { sim: false });
-      const mark = `document.querySelector('.marks a.mark')`, page = await open(p, 'hardware', says('nothing is measured or switched until you add one'));
-      await page.click('main .btn.primary');
+      const mark = `document.querySelector('.marks a.mark')`, page = await open(p, 'hardware', says('Without one, no output of this project can be switched'));
+      await page.until(`document.querySelector('.connect .choice:nth-child(3)')`);
+      await page.click('.connect .choice:nth-child(3)');
       await page.until(`document.querySelector('.modal input')`);
       await page.eval(type('.modal input', 'Half a na'));
       const report = await hub.controller(p), send = () => report({}).catch(() => {});
       await report({});
       timers.push(setInterval(send, 3000));
       await wait(500);
-      assert.match(await page.eval(`${mark}.innerText`), /no controller yet/, 'the page heard of it in another way, so this check proves nothing');
+      assert.match(await page.eval(`${mark}.innerText`), /nothing connected yet/, 'the page heard of it in another way, so this check proves nothing');
       await go(page, `/1 of 1 online/.test(${mark}.innerText)`, 2);
       assert.match(await page.eval(`${mark}.className`), /\bok\b/);
       assert.equal(await page.eval(`${says('Pretend controller')} && document.querySelector('.modal input').value`), 'Half a na', 'the open window or what was typed is gone');

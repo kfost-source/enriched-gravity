@@ -1,0 +1,61 @@
+{
+  "interface": 1,
+  "name": "mqtt_sensor",
+  "version": "1.0.0",
+  "title": "Any number that a device sends over MQTT",
+  "license": "AGPL-3.0-or-later",
+  "summary": "For Zigbee2MQTT, ESPHome, Tasmota, Shelly and anything else that sends to an MQTT server.",
+  "uses": [
+    "mqtt"
+  ],
+  "points": {
+    "value": {
+      "kind": "sensor",
+      "type": "number",
+      "label": "Reading",
+      "min": -1000000000,
+      "max": 1000000000
+    }
+  },
+  "settings": {
+    "value": {
+      "type": "text",
+      "help": "Where the reading is: TOPIC, or TOPIC#PATH for a value inside JSON"
+    },
+    "online": {
+      "type": "text",
+      "default": "",
+      "help": "How the device says that it is there: TOPIC=VALUE or TOPIC#PATH=VALUE"
+    },
+    "online_too": {
+      "type": "text",
+      "default": "",
+      "help": "A second one that must hold as well, such as the program between the radio and MQTT"
+    },
+    "stale_after": {
+      "type": "integer",
+      "min": 0,
+      "max": 604800,
+      "default": 0,
+      "help": "A reading older than this many seconds does not count. 0: no limit, and then \"online\" is needed"
+    },
+    "factor": {
+      "type": "number",
+      "min": -1000000.0,
+      "max": 1000000.0,
+      "default": 1,
+      "help": "The reading is multiplied by this"
+    },
+    "offset": {
+      "type": "number",
+      "min": -1000000.0,
+      "max": 1000000.0,
+      "default": 0,
+      "help": "and then this is added"
+    }
+  },
+  "example": {
+    "value": "home/tank#temperature",
+    "online": "home/tank/status=online"
+  }
+}

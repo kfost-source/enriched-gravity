@@ -9,6 +9,7 @@ import { HttpError } from './security.js';
 import { broadcast, commandWaits, dropOff, latest, noPressBefore, simulatedValue, queueCommand, setOutputGuard, simulate } from './telemetry.js';
 import { SAVE_MS, endLater, endManual, hardwareView, newState, noteSent, oweOff, oweRest, refusal, resumeOwed, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
 import { uptime } from './clock.js';
+import * as dosing from './dosing-hub.js';
 import { EMPTY, Refused, channelPrint, checkSaved, designConflict, loosened, otherSafe, validateAutomation } from './automation-format.js';
 
 const now = S.now;
@@ -55,7 +56,7 @@ function of(project) {
     }
     a = {
       project: project.id, enabled: null, offReason: null, stop: false, previewed: null, setPrint: '', revision: 0, broken: false, ...saved,
-      clock: wallClock(saved.doc.timeZone), last: uptime(), outputs: {}, faults: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, rested: {}, savedAt: 0, rows: 0, unsaved: false, offs: [], failed: null,
+      clock: wallClock(saved.doc.timeZone), last: uptime(), outputs: {}, faults: {}, usable: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, rested: {}, savedAt: 0, rows: 0, unsaved: false, offs: [], failed: null,
     };
     loaded.set(project.id, a);
     // Saved before anything runs: cut off again within seconds, the next start must not take this for an ordinary stop.
@@ -228,7 +229,7 @@ function whyNot(project, a) {
 }
 
 const warn = (what, e) => log.warn('automation_problem', `automation: ${what}: ${e.message}`);
-const isActive = (a) => a.stop || a.enabled || Object.keys(a.doc.limits).length > 0 || Object.values(a.state.outs).some((o) => o.ending || o.by) || Object.keys(a.state.real).length > 0;
+const isActive = (project, a) => a.stop || dosing.isPresent(project) || a.enabled || Object.keys(a.doc.limits).length > 0 || Object.values(a.state.outs).some((o) => o.ending || o.by) || Object.keys(a.state.real).length > 0;
 
 /** Bring counters, timers and decisions up to this moment. */
 function look(project, a) {
@@ -236,7 +237,15 @@ function look(project, a) {
   a.last = t;
   const on = !!a.enabled && !whyNot(project, a);
   const readings = readingsOf(project), at = a.clock(now());
-  return { t, readings, r: step(a.doc, project.channels, a.state, { elapsed, at, today: at.sec * 1000, readings, stop: a.stop, programsOn: on, targets: on ? targetsOf(project, a.doc) : {} }) };
+  let wishes = {};
+  try {
+    wishes = dosing.run(project, { elapsed, stop: a.stop, readings, usable: a.usable, outs: a.state.outs, manual: a.state.manual, doc: a.doc }) || {};
+  } catch (e) {
+    log.error('dosing_failed', `Dosing of project ${project.id} failed, so nothing is dosed.`, { error: e }); // limits and the stop go on
+  }
+  const r = step(a.doc, project.channels, a.state, { elapsed, at, today: at.sec * 1000, readings, stop: a.stop, programsOn: on, targets: on ? targetsOf(project, a.doc) : {}, wishes });
+  a.usable = r.usable;
+  return { t, readings, r };
 }
 
 const runningOf = (state) => Object.keys(state.outs).filter((k) => state.outs[k].running).join();
@@ -247,8 +256,24 @@ function tick(project) {
   try {
     act(news);
   } finally {
-    write([news]);
+    writeAll([news], project.id);
   }
+}
+
+/** Saved after the commands. A dose begins only once it is written down, so its pump runs after that. */
+function writeAll(list, only) {
+  write(list);
+  const { started } = dosing.flush({ only, starts: true });
+  if (!started.size) return;
+  const again = list.filter((x) => started.has(x.project.id)).map(({ project, a }) => ({ project, a, notes: [] }));
+  for (const news of again) {
+    try {
+      act(news);
+    } catch (e) {
+      warn('could not begin a dose', e);
+    }
+  }
+  write(again);
 }
 
 /** Switches what has to be switched, and leaves in `news` what is to be written down: { due, t, notes }. */
@@ -258,10 +283,10 @@ function act(news) {
   if (why) {
     Object.assign(a, { enabled: null, offReason: why, unsaved: true });
     a.offs.push(why);
-    endManual(a.state);
     broadcast(project.id, 'automation', { stop: a.stop });
   }
-  if (!isActive(a)) {
+  if (!a.enabled) endManual(a.state, (key) => programmed(project, a, key)); // dosing ran it and is off now, so nobody would mind its timer
+  if (!isActive(project, a)) {
     a.last = uptime();
     a.outputs = {};
     if (a.savedAt === -Infinity) Object.assign(news, { due: true, t: a.last }); // which outputs have stopped
@@ -367,7 +392,7 @@ export function saveRunningTimes() {
     const project = col.projects.get(a.project);
     if (a.broken || !project) continue; // broken: stays as it is until the owner decides
     try {
-      if (isActive(a)) look(project, a); // the time since the last look, which can have been a long sleep
+      if (isActive(project, a)) look(project, a); // the time since the last look, which can have been a long sleep
       a.state.closed = true; // nothing is missing
     } catch (e) {
       warn('could not count the last seconds', e); // the others are saved all the same
@@ -375,17 +400,17 @@ export function saveRunningTimes() {
     list.push({ project, a, due: true, t: uptime(), notes: [] });
   }
   write(list);
-  const lost = list.find(({ a }) => a.unsaved);
-  if (lost) throw lost.a.failed;
+  const { error } = dosing.flush(), lost = list.find(({ a }) => a.unsaved);
+  if (lost || error) throw lost?.a.failed ?? error;
 }
 
 function switchOff(project, a, reason, actor, ip = '') {
   change(a, { enabled: null, offReason: reason }, () => audit(actor, 'automation_off', `${project.name}: ${reason}`, ip));
-  endManual(a.state);
+  endManual(a.state, (key) => programmed(project, a, key));
   broadcast(project.id, 'automation', { stop: a.stop });
 }
 
-const programmed = (project, a, key) => !!a.enabled && !!project.sim?.enabled && a.doc.programs.some((p) => p.on && p.output === key);
+const programmed = (project, a, key) => dosing.runsOutput(project, key) || !!a.enabled && !!project.sim?.enabled && a.doc.programs.some((p) => p.on && p.output === key);
 let manualMs = MANUAL_MS; // set for the length of one call by the route below
 
 /**
@@ -403,7 +428,7 @@ function realOf(a, key) {
 /** Whether anything is still kept about a sensor or output with this key, which is not in the design now. Also what waits for the other data source. */
 export function remembersOutput(project, key) {
   const a = of(project), { outs, parked, real, held, kept } = a.state;
-  if (a.doc.programs.some((p) => p.output === key || p.sensor === key)) return true;
+  if (a.doc.programs.some((p) => p.output === key || p.sensor === key) || dosing.remembers(project, key)) return true;
   return Object.hasOwn(outs, key) || Object.hasOwn(kept, key) || Object.hasOwn(parked, key) || Object.values(real).some((x) => x.key === key) || !!held.live?.channels?.[key] || Object.hasOwn(a.doc.limits, key) || Object.hasOwn(a.doc.sensors, key);
 }
 
@@ -543,12 +568,14 @@ const guard = {
     delete a.gaveUp[c.key];
     delete a.unheard[c.key];
     // Count up to this moment and again from it, so that short pulses between two rounds count too.
-    const count = isActive(a);
+    const count = isActive(project, a);
     if (count) look(project, a);
     else a.last = uptime(); // or a report from just before this counts as one from after it
     noteSent(a.state, c.key, value);
     if (programmed(project, a, c.key)) {
-      setManual(a.state, c.key, value, manualMs);
+      const held = a.state.manual[c.key], isAgent = actor !== 'owner';
+      // An agent that says the same as the owner must not shorten what the owner asked for.
+      if (!isAgent || held?.value !== value || !(held.left >= manualMs)) setManual(a.state, c.key, value, manualMs, isAgent && (held?.value !== value || held.by) ? 'agent' : undefined);
       broadcast(project.id, 'automation', { stop: a.stop });
     } else {
       const wasEnding = a.state.outs[c.key]?.ending, live = !project.sim?.enabled, off = value === safeOf(a.doc, c);
@@ -569,6 +596,7 @@ const guard = {
       }
     }
     if (count) look(project, a);
+    if (value !== safeOf(a.doc, c)) dosing.byHand(project, c.key);
   },
   /** A controller was given this command. */
   delivered(project, c, value, node, id) {
@@ -639,6 +667,7 @@ const guard = {
         warn('could not save that it is off', e);
       }
     }
+    dosing.settle(project);
     const { real, parked, outs, follow, kept, held } = a.state;
     for (const o of Object.values(outs)) Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
     a.state = { ...newState(), real, follow, kept, outs: parked, parked: outs };
@@ -654,7 +683,7 @@ const guard = {
         oweRest(a.state, c.key); // from here on the design counts again, and nobody has set this output since
       }
     }
-    Object.assign(a, { asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, rested: {}, outputs: {}, faults: {}, last: uptime() });
+    Object.assign(a, { asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, rested: {}, outputs: {}, faults: {}, usable: {}, last: uptime() });
     look(project, a); // a limit that was used up holds from the first command on
     try {
       // What was changed in Simulation has to reach the controllers before it runs.
@@ -670,6 +699,7 @@ const guard = {
       a.unsaved = true;
       warn('could not save the switch of source', e);
     }
+    dosing.flush();
   },
   /**
    * What real outputs are told outside the normal commands: to go back to rest, on every sync until their
@@ -719,6 +749,10 @@ const guard = {
     return out;
   },
   stopped: (project) => of(project).stop,
+  /** AI connections never run a dosing pump. */
+  forPeople: (project, key) => dosing.usesOutput(project, key),
+  overDay: (project, c) => dosing.overDay(project, c, Math.min(of(project).doc.limits[c.key]?.maxOnSec ?? Infinity, manualMs / 1000)),
+  simulated: dosing.simulateTank,
 };
 setOutputGuard(guard);
 
@@ -727,6 +761,8 @@ const isKept = (a, key) => {
   const L = a.doc.limits[key], k = a.state.kept[key];
   return !!L && !!k && k.safe === L.safe && Object.keys(L).length === 1;
 };
+/** Did the owner set limits for this output? */
+export const hasLimits = (project, key) => !!of(project).doc.limits[key] && !isKept(of(project), key);
 const MAX_UNKNOWN = 300;
 /** Can hardware know this output? One that only ever was in Simulation, it cannot. */
 const isKnown = (project, a, kept, key) =>
@@ -828,8 +864,9 @@ function runAll() {
       log.error('automation_failed', 'automation error.', { error: e });
     }
   }
-  write(list); // after the commands of every project, not only of its own
+  writeAll(list); // after the commands of every project, not only of its own
   if (loaded.size > all.length) for (const id of loaded.keys()) if (!col.projects.get(id)) loaded.delete(id);
+  dosing.forgetDeleted();
 }
 
 export function startAutomation() {
@@ -946,6 +983,14 @@ async function preview(project, doc, { set = {}, silent = null } = {}) {
 /* ---------- routes ---------- */
 
 export function registerAutomation(route) {
+  dosing.registerDosing(route, {
+    docOf: (project) => of(project).doc,
+    stopped: (project) => of(project).stop,
+    look(project) {
+      tick(project);
+      broadcast(project.id, 'automation', { stop: of(project).stop });
+    },
+  });
   const get = (ctx) => col.projects.get(ctx.params.id) || (() => { throw new HttpError(404, 'not_found'); })();
   const checked = (project, input) => {
     try {
@@ -978,6 +1023,8 @@ export function registerAutomation(route) {
     if (a.broken) throw unreadable();
     if (ctx.body.base !== docPrint(a.doc)) throw new HttpError(409, 'automation_changed', 'The automation was changed in another window. Load it again, then make your change.');
     const doc = checked(project, ctx.body.doc);
+    const taken = doc.programs.find((p) => dosing.usesOutput(project, p.output));
+    if (taken) throw new HttpError(400, 'bad_automation', `"${taken.name}" uses "${taken.output}", which is a dosing pump. Only the dosing plan may run it.`);
     if (a.stop && otherSafe(a.doc, doc, project.channels).length) throw new HttpError(409, 'stopped', 'Release the emergency stop before you change a safe value.');
     const moved = otherSafe(a.doc, doc, project.channels);
     if (!project.sim?.enabled) for (const key of moved) {
@@ -1001,7 +1048,7 @@ export function registerAutomation(route) {
       for (const key of moved) followNewSettings(project, key);
     });
     a.state.locks = {}; // numbered by place in the list, so they start over
-    if (!a.enabled) endManual(a.state);
+    if (!a.enabled) endManual(a.state, (key) => programmed(project, a, key));
     for (const id of Object.keys(a.state.rules)) if (!doc.programs.some((p) => p.id === id)) delete a.state.rules[id];
     tick(project);
     broadcast(project.id, 'automation', { stop: of(project).stop });
@@ -1061,13 +1108,13 @@ export function registerAutomation(route) {
   route('POST', '/api/projects/:id/automation/manual', { auth: 'session' }, (ctx) => {
     const project = get(ctx), a = of(project);
     const { channel, value, minutes } = ctx.body;
-    if (typeof channel !== 'string' || !programmed(project, a, channel)) throw new HttpError(409, 'not_automatic', 'No schedule or rule is running this output.');
+    if (typeof channel !== 'string' || !programmed(project, a, channel)) throw new HttpError(409, 'not_automatic', 'No schedule, rule or dosing plan is running this output.');
     if (value === undefined) delete a.state.manual[channel];
     else {
       if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) throw new HttpError(400, 'bad_minutes', 'Choose from 1 minute to 24 hours.');
       manualMs = minutes * 60_000;
       try {
-        queueCommand(project, channel, value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source });
+        queueCommand(project, channel, value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source, overDay: ctx.body.overDay });
       } finally {
         manualMs = MANUAL_MS;
       }

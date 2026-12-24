@@ -211,6 +211,25 @@ is exactly the kind of feature that had to change. Instead:
   control off, for a redesign. Switching it back on needs an authenticator code and accepts the limits as they are
   then, so the app lists them first.
 
+## Equipment that sends readings
+
+- A **secret address** (`/api/in/…`) holds 256 random bits and belongs to one project. The hub stores only its SHA-256 hash and shows the address once.
+  Making, renewing and removing one needs a fresh authenticator code, and the old one stops working at once.
+- Whoever has the address can send readings to it, true or false ones, and nothing more. It cannot read anything, add a sensor or reach an
+  output. The owner picks which readings are shown. **So do not let a rule switch anything dangerous because of such a reading alone.**
+- Names and values are treated as outside text: cleaned, cut, and at most 200 for each link. A link takes 300 messages a minute of up to 64 KB. Requests with
+  a wrong address use an allowance of their own, so they cannot lock the owner out.
+- The hub's own log never holds the address. The Caddy set up by `deploy/` leaves addresses out of its log as well. If you use another
+  proxy, see to that yourself.
+- A **pairing code** for a program at the equipment has 12 characters, works once, for 10 minutes, and is kept only in memory. Each address on the
+  internet has 10 tries, and after 100 wrong ones altogether all codes end. The program then gets a key like any controller.
+- Such a program tells the hub the names of the sensors it found, never their readings, until the owner picks some. It cannot offer an output.
+
+### In a container
+
+- The hub runs as an ordinary user, without extra rights, and can write only to its data. Only Caddy can be reached from outside.
+- Who can control Docker on that server can read everything of the hub. So can its provider, in principle.
+
 ## Plant tracking (optional)
 
 - Batches and the grow log are reachable only by the signed-in owner on a trusted device
@@ -314,6 +333,26 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - **AI connections** have no tool for it.
 - **The app cannot stop the machine.** Its page says so. While the emergency stop of the project is on, no request is passed on.
 
+## Dosing
+
+Small pumps that keep the pH and EC of a tank in range, in Simulation only. [docs/dosing.md](docs/dosing.md) has the rules.
+
+| Route (under `/api/projects/:id`) | Needs |
+|---|---|
+| `GET dosing`, `POST dosing/preview`, `POST dosing/off` | signed-in owner |
+| `PUT dosing`, `POST dosing/on`, `POST dosing/continue`, `POST dosing/calibrations` | signed-in owner and an authenticator code |
+
+- **It has no way of its own to an output.** It only wishes for a pump to run, and that wish is treated like one of a schedule: the emergency
+  stop, limits, conditions and the owner's hand come first.
+- **Refused without limits.** Every pump needs a longest run, a longest time per day and conditions on the mixer and the level. If one of
+  them, or a channel that it uses, changes afterwards, dosing switches itself off until the next preview. The page sets these limits, and lists every limit that would get weaker before it saves. No output has both a dosing plan and a schedule or rule.
+- **It can only be switched on** after a preview of exactly this plan and these limits. It is off after a restored backup, a press of the emergency stop or a
+  change to live hardware, and what was given in the last 24 hours still counts.
+- **The state is saved before a pump is told to run.** If that fails, there is no dose. When nobody knows how much was given, the most it could be is counted.
+- **AI connections** can read the plan, the state and the log with `get_dosing`. They cannot change the plan, switch it on, continue after a stop, or command
+  a pump of the plan, also not where the owner allows AI control. They may switch one off, but never shorten an "off" of the owner.
+- **A new design is no command.** Simulated outputs keep their value when the channels change, and a dosing pump always starts off. An agent cannot change what an output with limits, a dosing pump or the mixer starts with.
+
 ## Automation
 
 Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md) has the exact meaning of each.
@@ -397,6 +436,15 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   `devices.py test` runs a driver's code on a fake device without an approval. Changes to other
   Python modules that a driver uses are not noticed; `approve` names them. No driver is
   confined, so read it before you test or approve it: see [hardware/DEVICES.md](hardware/DEVICES.md).
+
+- **The program at home** (`hardware/home.py`) offers the hub the names of sensors that it finds over MQTT, only after a yes on that
+  computer, and sends readings only for the names that the owner added in the app. Whoever controls the hub could therefore read any sensor that was
+  offered. They can't reach an output this way: outputs need `devices.json` and its approval on that computer. The pairing code goes only to the
+  address that was typed, over HTTPS, and follows no redirect.
+- **MQTT.** What devices send is treated as data from outside: descriptions are read, never run, and what is not fully understood is not
+  used. Without TLS, the client connects only to addresses on a private network; whoever is on that network can then read the password
+  and the messages. Whoever can write to the MQTT server can send false readings and switch its devices past every limit here. A limit
+  on an MQTT switch also ends with the network, so the device needs one of its own.
 
 ## Before you go online
 

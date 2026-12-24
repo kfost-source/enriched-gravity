@@ -412,6 +412,64 @@ class Rig:
         return ok
 
 
+PLUG = {"id": "plug", "driver": "mqtt_switch", "settings": {"state": "plug", "command": "plug/set", "online": "plug/status=online"}, "channels": {"on": "plug_on"}, "limits": {"on": {"maxOnSec": 60}}}
+
+
+class OnTheNetwork(unittest.TestCase):
+    """A switch behind MQTT, with the real controller. Commands can get lost or come late."""
+
+    def rig(self):
+        rig = Rig(PLUG)
+        self.fake, self.sent = rig.fakes["plug"], []
+        self.deaf(rig)
+        return rig
+
+    def deaf(self, rig):
+        rig.io.listeners["plug/set"] = self.sent.append
+
+    def hears(self, rig):
+        rig.io.listeners["plug/set"] = lambda text: (self.sent.append(text), self.fake.obey(text))
+
+    def test_a_late_on_does_not_stay(self):
+        rig = self.rig()
+        self.assertFalse(rig.cycle(("plug_on", 1)))
+        self.assertFalse(rig.controller.is_safe, "the old report proves nothing while an ON may be on its way")
+        rig.io.sleep(61)
+        rig.controller.make_safe("test")
+        self.assertTrue(rig.controller.is_safe, "after a minute without a new report, the old one counts again")
+        self.hears(rig)
+        self.fake.set("on", True)  # the ON arrives at last
+        self.sent.clear()
+        self.assertFalse(rig.cycle())
+        self.assertNotIn("plug_on", rig.values[-1])
+        self.assertEqual((self.sent[0], self.fake.get("on")), ("OFF", False))
+        self.assertTrue(rig.cycle())
+        self.assertEqual(rig.values[-1], {"plug_on": False})
+
+    def test_its_own_button_is_undone_also_while_it_is_faulty_already(self):
+        rig = self.rig()
+        self.hears(rig)
+        rig.io.topics.deliver("plug/status", b"offline", True)
+        self.assertFalse(rig.cycle())
+        self.assertFalse(rig.cycle())
+        rig.io.topics.deliver("plug/status", b"online", True)
+        self.fake.set("on", True)
+        rig.cycle()
+        self.assertFalse(self.fake.get("on"))
+
+    def test_a_device_that_switches_itself_off_is_no_fault(self):
+        rig = self.rig()
+        self.hears(rig)
+        self.assertTrue(rig.cycle(("plug_on", 1)))
+        self.fake.set("on", False)
+        self.assertTrue(rig.cycle())
+        self.assertEqual(rig.values[-1], {"plug_on": False})
+
+    def test_a_device_that_repeats_nothing(self):
+        rig = self.rig()
+        self.assertTrue(rig.cycle(("plug_on", 0)), "it is off already and says nothing new")
+
+
 class Running(unittest.TestCase):
     def test_readings_and_commands(self):
         rig = Rig(RELAY, FAN, PH, AIR)

@@ -1,0 +1,14 @@
+# Caddy gets the certificate for this name by itself and renews it.
+{
+	# Addresses can hold a secret (equipment sends its readings to one), so they stay out of the log.
+	log {
+		format filter {
+			request>uri delete
+			request>headers delete
+		}
+	}
+}
+
+{$EG_DOMAIN} {
+	reverse_proxy hub:8787
+}

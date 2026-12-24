@@ -168,10 +168,10 @@ export async function wordsChecks(fx, check, shots) {
     await check('live hardware is only green while a controller is online', async () => {
       await open(`${T}/hardware`, says('until then the project runs in simulation'));
       await hub.call('PATCH', `/api/projects/${live.id}`, { sim: false });
-      await open(`${L}/hardware`, says('nothing is measured or switched until you add one'));
+      await open(`${L}/hardware`, says('Without one, no output of this project can be switched'));
       assert.doesNotMatch(await text(), /runs in simulation/);
       let [words, look] = await mark();
-      assert.match(words, /no controller yet/);
+      assert.match(words, /nothing connected yet/);
       assert.match(look, /warn/);
       const report = await hub.controller(live), send = () => report({ [live.channelDefs[0].key]: 50 }).catch(() => {});
       await send();
@@ -181,7 +181,7 @@ export async function wordsChecks(fx, check, shots) {
       assert.match(look, /\bok\b/);
     });
     await check('every page says that the hub is out of reach, and a last count is not shown as if it were current', async () => {
-      await open('#/', says('1 of 1 controllers online'));
+      await open('#/', says('1 of 1 online'));
       await open(`${L}/hardware`, `/1 of 1 online/.test(${source}?.innerText)`);
       await hub.stop();
       await page.until(`/not known/.test(${source}.innerText)`, 'the count to go');
@@ -198,7 +198,7 @@ export async function wordsChecks(fx, check, shots) {
       assert.doesNotMatch(await text(), /1 of 1/);
       await picture('overview-link-lost');
       await hub.start();
-      await page.until(`!${bar} && ${says('1 of 1 controllers online')}`, 'recovery', 20_000);
+      await page.until(`!${bar} && ${says('1 of 1 online')}`, 'recovery', 20_000);
     });
     await check('a restore says how to finish it, and that it worked', async () => {
       const PHRASE = 'copper lantern river maple';

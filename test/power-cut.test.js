@@ -11,9 +11,9 @@ import { Browser, Hub, MINUTE, NodeClient, PASSWORD, tempDir, removeDir } from '
 
 async function setUp(t) {
   const dir = tempDir(), file = path.join(dir, 'commits');
-  t.after(() => removeDir(dir));
   fs.writeFileSync(file, '');
   const { hub, owner } = await Hub.claimed(t, { TEST_COMMITS: file });
+  t.after(() => removeDir(dir)); // after the hub has stopped, because it writes into this folder until then
   const { id } = await owner.project();
   const read = () => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   /** What `act` changed, one entry for each commit: { waits, text }. */
@@ -57,8 +57,8 @@ test('what is confirmed about outputs waits for the disk', async (t) => {
   let node;
   await holds('a new controller', /node_created/, async () => { node = await NodeClient.add(hub, owner, id); });
   // The next number of the limits, which a controller gets, whoever asks for it first.
-  const channels = structuredClone(TANK.channels);
-  Object.assign(channels.find((c) => c.key === 'refill'), { label: 'Refill pump' });
+  await hub.live(2); // the number for the change to live hardware is saved by now, so the design needs one of its own
+  const channels = [...structuredClone(TANK.channels), { ...structuredClone(TANK.channels.find((c) => c.key === 'refill')), key: 'spare', label: 'Spare pump' }];
   await holds('a design that changes the limits', /INTO automation /, async () => {
     assert.equal((await owner.call('PUT', `${base}/design`, { ...TANK, channels })).status, 200);
     await hub.live(2);
