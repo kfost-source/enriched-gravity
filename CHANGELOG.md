@@ -15,6 +15,8 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 - **Download the programs for controllers** from the hub itself.
 - Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
   one stays away.
+- **Long dashboards:** from 13 sensors and controls on, a search and the choice between cards and one line each. An output that nobody has confirmed
+  lately says so, and old readings stand out as much as warnings in the compact view.
 - **Your own colors:** choose the accent, "on and good", background, cards and text under **Settings**, for the dark and the light look separately.
   All text stays readable, dashboards and the twin keep their own colors, and warnings, alarms and the emergency stop stay yellow and red.
   The choice is kept on each device.

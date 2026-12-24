@@ -550,12 +550,31 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .widget.stale .val, .widget.stale .val small { color: var(--faint); }
 .widget.stale .gauge path.fg, .widget.stale .sparkline .line { stroke: var(--faint); }
 .widget .state { font-size: 12px; color: var(--faint); min-height: 18px; }
+.widget .state.age:empty { display: none; }
 .widget.warn .state { color: var(--amber); font-weight: 600; }
 .widget .body { display: flex; align-items: center; gap: 14px; }
 .widget .num:empty { display: none; }
 .levelbar { width: 26px; height: 74px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--well); position: relative; overflow: hidden; flex: none; }
 .levelbar i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--hmi-water); transition: height 0.6s; }
 .widget.warn .levelbar i { background: var(--amber); }
+
+/* A long dashboard: a search, and one line for each sensor instead of a card. */
+.board-tools { gap: 10px; } .board-tools > .input { flex: 1 1 150px; max-width: 260px; } .board-tools > .seg { margin-left: auto; }
+.board > :first-child > .mt-lg { margin-top: 18px; }
+.compact .widgets { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px; }
+.compact .widget { flex-flow: row wrap; align-items: center; gap: 2px 12px; min-height: 48px; padding: 6px 12px; border-radius: 10px; }
+.compact .widget .head { flex: 1 1 120px; min-width: 0; flex-direction: row-reverse; justify-content: flex-end; }
+.compact .widget .head span:not(.dot) { font-size: 13px; line-height: 1.25; color: var(--text-2); white-space: normal; overflow-wrap: anywhere; }
+.compact .widget .body { display: contents; }
+.compact .widget .gauge, .compact .widget .levelbar, .compact .widget .range-text { display: none; }
+.compact .widget .val { order: 2; font-size: 17px; } .compact .widget .val small { font-size: 12px; margin-left: 3px; }
+.compact .widget .spark-btn { order: 1; width: 64px; flex: none; margin: 0; } .compact .widget svg.sparkline { height: 24px; }
+.compact .widget > .switch, .compact .widget .body > button { order: 3; }
+.compact .widget .state { order: 4; flex: 1 0 100%; min-height: 0; } .compact .widget .state:empty, .compact .widget.sensor:not(.warn, .stale) .state { display: none; }
+.compact .widget .range, .compact .widget > .row { order: 3; flex: 1 0 100%; margin: 6px 0; }
+
+/* An old value is as easy to spot here as a warning. */
+.compact .widget.stale { border: 1px dashed var(--line-3); } .compact .widget.stale .state { color: var(--text-2); font-weight: 600; }
 
 /* ---------- control screen of the dosing machine (js/ndm3.js) ---------- */
 .hmi { display: grid; gap: 16px; container: hmi / inline-size; }

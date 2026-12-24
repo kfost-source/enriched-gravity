@@ -11,6 +11,7 @@ import { noteReadings } from '../offline.js';
 import { dropdown } from '../popup.js';
 import { connected } from '../connected.js';
 
+const MANY = 12; // from here on, a dashboard has a search and a compact view
 const MAIN = [
   ['twin', 'cube', 'Twin', 'The 3D model with its live values.'],
   ['dashboard', 'gauge', 'Dashboard', 'Live readings, charts and controls.'],
@@ -70,6 +71,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   // Nothing is ever kept to be sent later: a press either reaches the hub now or is refused.
   let locked = !!saved;
+  let boardFind = ''; // what is searched for on the dashboard; it stays when the tab is drawn anew
   let losses = 0; // counted here, because a press can outlive the card it was made on
   /** How long a sensor may say nothing. The hub knows it for equipment that speaks only now and then. */
   const quietFor = (key) => (!project?.sim && project?.quiet?.[key]) || 0;
@@ -468,29 +470,61 @@ export function projectView(main, id, firstTab, known, saved = null) {
     drawNoData();
     body.append(noData);
     const channels = JSON.stringify(project.channelDefs);
+    const tools = project.channelDefs.length > MANY ? boardTools() : null;
     return {
-      ...channelWidgets(project.channelDefs),
+      ...channelWidgets(project.channelDefs, tools),
       onDesign: () => { if (JSON.stringify(project.channelDefs) !== channels) drawTab(); else drawNoData(); },
       onNodes: drawNoData,
       onSource: drawTab,
     };
   }
 
+  /** Above a long dashboard: a search, and the choice between cards and one line for each sensor. */
+  function boardTools() {
+    const parts = []; // { el, heading, words }
+    const count = h('span.small.muted', { role: 'status' }), none = h('p.muted.mt-lg.hidden', 'Nothing here has that name.');
+    const find = h('input.input', { type: 'search', placeholder: 'Find by name', 'aria-label': 'Find a sensor or control by name', value: boardFind, on: { input: () => filter() } });
+    const board = h('div.board');
+    const compact = () => (window.egBoard.get() === 'auto' ? project.channelDefs.length > MANY * 2 : window.egBoard.get() === 'compact');
+    const views = segmented([['cards', 'Cards'], ['compact', 'Compact']], '', (v) => window.egBoard.set(v));
+    views.setAttribute('aria-label', 'How to show them');
+    const look = () => { board.classList.toggle('compact', compact()); views.set(compact() ? 'compact' : 'cards'); };
+    function filter() {
+      boardFind = find.value;
+      const words = boardFind.toLowerCase().split(/\s+/).filter(Boolean), inSight = new Set();
+      let n = 0;
+      for (const p of parts) {
+        const on = words.every((w) => p.words.includes(w));
+        p.el.classList.toggle('hidden', !on);
+        if (on) { n++; inSight.add(p.section); }
+      }
+      for (const { section } of parts) section.classList.toggle('hidden', !inSight.has(section));
+      count.textContent = words.length ? `${n} of ${parts.length}` : '';
+      none.classList.toggle('hidden', n > 0);
+    }
+    look();
+    window.addEventListener('eg:board', look);
+    body.append(h('div.row.wrap.board-tools', find, count, views), none, board);
+    return { board, add: (el, section, c) => parts.push({ el, section, words: `${c.label} ${c.key} ${c.group ?? ''}`.toLowerCase() }), filter, destroy: () => window.removeEventListener('eg:board', look) };
+  }
+
   /** A widget for each of these sensors and outputs, by group, and what keeps them up to date. */
-  function channelWidgets(defs) {
+  function channelWidgets(defs, tools = null) {
     const widgets = new Map();
     const groups = new Map();
     for (const c of defs) (groups.get(c.group) || groups.set(c.group, []).get(c.group)).push(c);
     for (const [group, chans] of groups) {
-      const grid = h('div.widgets');
+      const grid = h('div.widgets'), section = h('div', h('h2.mt-lg', group), h('div.mt', grid));
       for (const c of chans) {
         const w = widget(c);
         widgets.set(c.key, w);
         if (values[c.key] !== undefined) w.update(values[c.key], times[c.key]);
         grid.append(w.el);
+        tools?.add(w.el, section, c);
       }
-      body.append(h('h2.mt-lg', group), h('div.mt', grid));
+      (tools?.board || body).append(section);
     }
+    tools?.filter();
     let open = true;
     /** A few at a time: quick on a slow connection without crowding out commands. */
     const loadHistory = (background) => {
@@ -523,7 +557,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
           expired: off ? 'The controller never confirmed this. Check at the equipment that it is off.' : 'Not confirmed: cancelled, or the controller did not check in or did not carry it out' }[c.status];
         if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' && text !== OWN_SAFE ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired');
       },
-      destroy: () => (open = false),
+      destroy() { open = false; tools?.destroy(); },
     };
   }
 
