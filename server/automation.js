@@ -187,8 +187,15 @@ function settledAt(a, c, v) {
   return off <= range / 20 && off <= Math.abs((x.settled ?? x.value) - x.value) + range / 100;
 }
 
-/** Outputs that were told to run almost at "off", until a controller confirms "off": meanwhile a report close to it means that they run. */
-const slowOnes = (project, a) => (project.sim?.enabled ? [] : realOf(a).filter((x) => x.slow).map((x) => x.key));
+/**
+ * Outputs that were told to run almost at "off", until their controller confirms "off": meanwhile a report close to it means
+ * that they run. Not if another controller reports the output now, because its reports say nothing about the one from before.
+ */
+const slowOnes = (project, a) => (project.sim?.enabled ? [] : realOf(a).filter((x) => {
+  if (!x.slow) return false;
+  const now = nodesOf(project).filter((n) => n.channels?.includes(x.key));
+  return !now.length || now.some((n) => n.id === x.node);
+}).map((x) => x.key));
 
 function readingsOf(project) {
   const t = now(), a = of(project), { acked } = a;

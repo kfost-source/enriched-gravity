@@ -220,6 +220,30 @@ test('limits hold for an output that runs very slowly, until its controller conf
   assert.equal(await command('motor', 1), 200, 'the break is over');
 });
 
+test('an output that ran slowly at one controller is not taken for running at the next one', async (t) => {
+  const { hub, owner, base, node, add, command, sync } = await setUp(t), all = { command, sync };
+  const other = await NodeClient.add(hub, owner, base.split('/').pop(), 'Second');
+  await add(motor);
+  await sync({ motor: 0 });
+  await runAt(all, 1);
+  await other.sync({ values: { motor: 0.3 } });
+  await command('motor', 0);
+  for (let i = 0; i < 3; i++) {
+    const { commands } = (await other.sync({ values: { motor: 0.3 } })).data;
+    await other.sync({ values: { motor: 0.3 }, acks: commands.map((c) => c.id) });
+    await node.sync({ values: {} });
+  }
+  const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
+  await owner.stepUp();
+  assert.equal((await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, limits: { motor: { maxOnSec: 60, restSec: 60 } } } })).status, 200);
+  for (let i = 0; i < 20; i++) {
+    await other.sync({ values: { motor: 0.3 } });
+    await node.sync({ values: {} });
+    await hub.live(10);
+  }
+  assert.equal(await command('motor', 40), 200);
+});
+
 test('an emergency stop in Simulation reaches what somebody runs very slowly at the device', async (t) => {
   const { owner, base, add, sync } = await setUp(t);
   await add(motor);
