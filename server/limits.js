@@ -48,6 +48,8 @@ export function safeOf(doc, c) {
 }
 /** Only for what hardware reports, never for what is commanded: within 1 % of its range counts as the same. */
 export const same = (c, a, b) => (c.type === 'boolean' ? !!a === !!b : Math.abs(a - b) <= (c.max - c.min) / 100);
+/** For an output that may have been told to run that slowly: nothing but "off" itself is off. */
+export const exactly = (c, a, b) => (c.type === 'boolean' ? !!a === !!b : Number(a) === b);
 
 /** A person, an agent or a program set this output. */
 export function noteSent(state, key, value) {
@@ -149,9 +151,10 @@ function ruled(p, byKey, state, usable, readings, targets) {
  * { value, by, reason, name }: `by` is stop, limit, manual, program or idle.
  * @param input { elapsed: ms since the last call, at: wallClock(zone)(now), readings: {key: {v, age}},
  *   stop, programsOn, targets: {batch: {measure: [low, high]}}, today: ms since midnight, the most that can count for the new day,
- *   wishes: {output: {value, name}} of dosing: each counts like one more program for its output }
+ *   wishes: {output: {value, name}} of dosing: each counts like one more program for its output,
+ *   slow: outputs that were told to run within 1 % of "off", and have not confirmed an "off" since }
  */
-export function step(doc, channels, state, { elapsed, at, readings, stop = false, programsOn = false, targets = {}, today = Infinity, wishes = {} }) {
+export function step(doc, channels, state, { elapsed, at, readings, stop = false, programsOn = false, targets = {}, today = Infinity, wishes = {}, slow = [] }) {
   const byKey = new Map(channels.map((c) => [c.key, c]));
   const dt = Math.max(0, elapsed);
   const usable = sensorState(doc, byKey, state, readings, dt);
@@ -166,7 +169,8 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     // How long it has been running, by what was sent or what the hardware reports.
     const r = readings[key], fresh = r && r.age >= 0 && r.age <= REPORT_MS;
     o.sentAge += dt;
-    const sentOn = o.sent !== null && o.sent !== safe, saidOn = !!r && !same(c, r.v, safe);
+    const sentOn = o.sent !== null && o.sent !== safe, isSlow = slow.includes(key) || (sentOn && same(c, o.sent, safe));
+    const saidOn = !!r && !(isSlow ? exactly : same)(c, r.v, safe);
     const running = saidOn || (sentOn && (!fresh || r.age >= o.sentAge || o.sentAge < TRUST_SENT_MS));
     // `back`: the day that this output's time was counted for, before the date went back by more than two days. Either that day
     // was wrong, or the date is wrong now, as after a power cut on a computer without a battery for its clock. So until the date

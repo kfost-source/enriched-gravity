@@ -187,6 +187,105 @@ test('giving up on the controller from before does not end an "off" for the one 
   assert.ok(told.length > 0 && told.every((v) => v === 0), 'it is still told to stop');
 });
 
+/** What the motor is told in each of these syncs. */
+const toldIn = async (sync, times, v, hub) => {
+  const out = [];
+  for (let i = 0; i < times; i++) {
+    out.push((await sync({ motor: v })).commands.filter((c) => c.channel === 'motor').map((c) => c.value));
+    if (hub) await hub.live(10);
+  }
+  return out;
+};
+
+test('limits hold for an output that runs very slowly, until its controller confirms "off"', async (t) => {
+  const { hub, owner, base, add, command, sync } = await setUp(t);
+  await add(motor);
+  await sync({ motor: 0 });
+  const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
+  await owner.stepUp();
+  await sync({ motor: 0 });
+  assert.equal((await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, limits: { motor: { maxOnSec: 60, restSec: 60 } } } })).status, 200);
+  await sync({ motor: 0 });
+  assert.equal(await command('motor', 1), 200);
+  const [on] = (await sync({ motor: 0 })).commands;
+  await sync({ motor: 1 }, { acks: [on.id] });
+  assert.deepEqual((await toldIn(sync, 5, 1, hub)).flat(), [], 'it may run for a minute');
+  const later = await toldIn(sync, 20, 1, hub);
+  assert.ok(later.slice(2).every(([v]) => v === 0), 'then it is told to stop until that is confirmed');
+  assert.match(String(await command('motor', 1)), /takes a break|only just/);
+  const [off] = (await sync({ motor: 1 })).commands;
+  await sync({ motor: 0.3 }, { acks: [off.id] });
+  await toldIn(sync, 8, 0.3, hub);
+  assert.deepEqual((await toldIn(sync, 5, 0.3, hub)).flat(), [], 'what it reads at rest is no running time');
+  assert.equal(await command('motor', 1), 200, 'the break is over');
+});
+
+test('an output that ran slowly at one controller is not taken for running at the next one', async (t) => {
+  const { hub, owner, base, node, add, command, sync } = await setUp(t), all = { command, sync };
+  const other = await NodeClient.add(hub, owner, base.split('/').pop(), 'Second');
+  await add(motor);
+  await sync({ motor: 0 });
+  await runAt(all, 1);
+  await other.sync({ values: { motor: 0.3 } });
+  await command('motor', 0);
+  for (let i = 0; i < 3; i++) {
+    const { commands } = (await other.sync({ values: { motor: 0.3 } })).data;
+    await other.sync({ values: { motor: 0.3 }, acks: commands.map((c) => c.id) });
+    await node.sync({ values: {} });
+  }
+  const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
+  await owner.stepUp();
+  assert.equal((await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, limits: { motor: { maxOnSec: 60, restSec: 60 } } } })).status, 200);
+  for (let i = 0; i < 20; i++) {
+    await other.sync({ values: { motor: 0.3 } });
+    await node.sync({ values: {} });
+    await hub.live(10);
+  }
+  assert.equal(await command('motor', 40), 200);
+});
+
+test('an emergency stop in Simulation reaches what somebody runs very slowly at the device', async (t) => {
+  const { owner, base, add, sync } = await setUp(t);
+  await add(motor);
+  await sync({ motor: 0 });
+  await owner.call('PATCH', base, { sim: true });
+  assert.equal((await owner.call('POST', `${base}/stop`, {})).status, 200);
+  assert.deepEqual(await toldIn(sync, 3, 1), [[0], [0], [0]]);
+  const [off] = (await sync({ motor: 1 })).commands.filter((c) => c.channel === 'motor');
+  await sync({ motor: 0.3 }, { acks: [off.id] });
+  assert.deepEqual(await toldIn(sync, 2, 0.3), [[], []], 'confirmed');
+  assert.deepEqual(await toldIn(sync, 1, 5), [[0]], 'started again');
+  assert.deepEqual(await toldIn(sync, 1, 1), [[0]]);
+});
+
+test('an "off" that waited when the project left Live is done only when it is confirmed or reported exactly', async (t) => {
+  const { owner, base, add, remove, command, sync } = await setUp(t);
+  await add(motor);
+  await sync({ motor: 0 });
+  await command('motor', 0);
+  await owner.call('PATCH', base, { sim: true });
+  assert.deepEqual(await toldIn(sync, 3, 1), [[0], [0], [0]]);
+  assert.equal(await remove('motor'), 'output_not_off');
+  const [off] = (await sync({ motor: 1 })).commands;
+  await sync({ motor: 0.3 }, { acks: [off.id] });
+  assert.equal(await remove('motor'), 200);
+});
+
+test('one old report of 0 after "off" is not taken for the answer', async (t) => {
+  for (const how of ['Simulation', 'Live']) await t.test(how, async (t) => {
+    const all = await setUp(t), { hub, owner, base, add, remove, command, sync } = all;
+    await add(motor);
+    await runAt(all, 1);
+    if (how === 'Simulation') await owner.call('PATCH', base, { sim: true });
+    else await command('motor', 0);
+    await sync({ motor: 1 }); // this reply gets lost
+    await sync({ motor: 0 });
+    await hub.live(400);
+    assert.ok((await toldIn(sync, 6, 1, hub)).flat().length > 1, 'still told to stop');
+    assert.equal(await remove('motor'), 'output_not_off');
+  });
+});
+
 test('a device that reads a little above 0 at rest counts as off when it was not told to run', async (t) => {
   const { add, remove, sync } = await setUp(t);
   await add(motor);
@@ -290,6 +389,8 @@ test('in Simulation, an "off" that real hardware has not confirmed keeps the out
   assert.equal(await remove('motor'), 'output_not_off');
   await sync({ motor: 0 });
   assert.equal(await remove('motor'), 'output_not_off', 'only now it is told to rest');
+  await sync({ motor: 0 });
+  assert.equal(await remove('motor'), 'output_not_off', 'that reply can have got lost');
   await sync({ motor: 0 });
   assert.equal(await remove('motor'), 200);
 });
@@ -396,6 +497,7 @@ test('in Simulation, a report from before the last "on" took effect does not con
   const again = (await sync({ motor: 40 }, { acks: [on.id] })).commands;
   assert.deepEqual(again.map((c) => [c.channel, c.value]), [['motor', 0]]);
   assert.equal(await remove('motor'), 'output_not_off');
+  await sync({ motor: 0 });
   await sync({ motor: 0 });
   assert.equal(await remove('motor'), 200);
 });
