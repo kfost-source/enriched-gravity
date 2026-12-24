@@ -533,7 +533,8 @@ function toldOff(a, key, node) {
   // `zero`: it said by itself that the output is off, and nothing about it since. Another controller may have it now.
   if ((!x.unsure && !x.zero) || x.offs < MAX_OFFS || col.nodes.get(node)?.channels?.includes(key)) return;
   stopped(a, nameOf(key, node));
-  a.gaveUp[key] = true;
+  // Only this one is given up. Another that runs or reports the output is asked on.
+  if (!realOf(a, key).length && !col.nodes.all().some((n) => n.projectId === a.project && n.channels?.includes(key))) a.gaveUp[key] = true;
 }
 /** Decide what outputs that run go back to, by the settings that hold now. Nothing tried out in Simulation later changes it. */
 function toRest(project, a) {
@@ -648,7 +649,9 @@ const guard = {
       (a.unheard[key] ||= {})[node] = Infinity; // it has answered, so only the others are asked on
     } else {
       runs(a, key, node);
-      a.state.real[nameOf(key, node)].on ??= 'confirmed';
+      const x = a.state.real[nameOf(key, node)];
+      x.on ??= 'confirmed';
+      delete x.zero; // what it reported in the same reply is from before
     }
     if (realOf(a, key).some((x) => x.node !== node)) return false;
     a.acked[key] = { value, safe, t: now() };
@@ -762,6 +765,7 @@ const guard = {
       }
       if (acks.includes(x.on)) x.unsure = false; // it did switch on, just before the project left Live
       const v = values[key];
+      if (isReading(v) && Number(v) !== rest.value) delete x.zero;
       // A report counts once it was told to rest: one from before may be older than an "on" that is still on its way.
       if (acks.includes(id(key)) || (x.offs > 0 && isReading(v) && (wasTold(x) ? Number(v) === rest.value : same(rest, Number(v), rest.value)))) {
         stopped(a, nameOf(key, node));
