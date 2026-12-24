@@ -7,6 +7,7 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateChannels } from './schema.js';
 import { checkDesign, offWouldMove, programsWith, remembersOutput, saveDesign, whyNotOff } from './automation.js';
+import { keepBefore } from './design-history.js';
 import { inPlan } from './dosing-hub.js';
 import { restValue } from './limits.js';
 import { broadcast, commandWaits, forgetReading, restSimulated } from './telemetry.js';
@@ -112,7 +113,7 @@ export const keyInUse = (p, key) => p.channels.some((c) => c.key === key);
 /** Whether an earlier sensor or output had this key: its readings, its running time and an "off" that still waits stay its own. */
 export const keyUsedOnce = (p, key) => !!known.get({ p: p.id, k: key }).n || remembersOutput(p, key) || commandWaits(p.id, key);
 
-/** Adds these to the project, in a transaction together with what `more` writes. */
+/** Adds these to the project, in a transaction together with what `more` writes. Returns the number of the change, for "Undo". */
 export function addChannels(p, added, ip, more) {
   if (p.channels.length + added.length > 80) refuse(409, 'too_many_channels', 'A project holds up to 80 sensors and outputs.');
   let channels;
@@ -122,13 +123,17 @@ export function addChannels(p, added, ip, more) {
     if (e instanceof Invalid) refuse(400, 'invalid_design', e.message.replace(/^channels\[\d+\]\.?/, ''));
     throw e;
   }
+  const what = `${added.map(named).join(', ')} added`;
+  let change;
   saveDesign(p, checkDesign(p, channels, 'owner'), () => {
+    change = keepBefore(p, { channels }, { ts: S.now(), how: 'hand', what });
     col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
-    audit('owner', 'design_updated', `${p.name}: ${added.map(named).join(', ')} added`, ip);
+    audit('owner', 'design_updated', `${p.name}: ${what}`, ip);
     more?.();
   });
   // The simulator goes on as it is, and gives the new ones their first value by itself.
   broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
+  return change;
 }
 
 export function registerChannels(route) {
@@ -147,11 +152,14 @@ export function registerChannels(route) {
     if (why) refuse(409, 'output_not_off', why);
   };
   const save = (p, channels, detail, ip) => {
+    let change;
     saveDesign(p, checkDesign(p, channels, 'owner'), () => {
+      change = keepBefore(p, { channels }, { ts: S.now(), how: 'hand', what: detail });
       col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
       audit('owner', 'design_updated', `${p.name}: ${detail}`, ip);
     });
     broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
+    return change;
   };
 
   route('PATCH', '/api/projects/:id/channels/:key', { auth: 'session' }, (ctx) => {
@@ -169,9 +177,9 @@ export function registerChannels(route) {
     if (range) mustBeOff(p, old);
     const moves = range && offWouldMove(p, old, c);
     if (moves) refuse(409, 'off_would_move', moves);
-    save(p, channels, `${named(c)} changed`, ctx.ip);
+    const change = save(p, channels, `${named(c)} changed`, ctx.ip);
     if (range && p.sim?.enabled) restSimulated(p, c);
-    return { project: view(p) };
+    return { project: view(p), change };
   });
 
   route('POST', '/api/projects/:id/channels/:key/remove', { auth: 'session' }, (ctx) => {
@@ -183,9 +191,9 @@ export function registerChannels(route) {
     const from = p.channels.filter((c) => SOURCES.some((f) => c.sim?.[f] === old.key)).map((c) => c.label);
     if (from.length) refuse(409, 'channel_used', `In Simulation, these are worked out from ${old.label}: ${from.join(', ')}. Remove them first, or ask your AI to change them.`);
     const channels = p.channels.filter((c) => c !== old);
-    save(p, channels, `${named(old)} removed`, ctx.ip);
+    const change = save(p, channels, `${named(old)} removed`, ctx.ip);
     forgetReading(p.id, old.key);
-    return { project: view(p) };
+    return { project: view(p), change };
   });
 
   route('POST', '/api/projects/:id/channels', { auth: 'session' }, (ctx) => {
@@ -197,7 +205,7 @@ export function registerChannels(route) {
     const c = channelFrom(channel);
     if (keyInUse(p, c.key)) refuse(409, 'key_used', `The key "${c.key}" is in use already. Choose another one.`);
     if (keyUsedOnce(p, c.key)) refuse(409, 'key_used', `The key "${c.key}" belonged to an earlier sensor or output, and its history is kept. Choose another one.`);
-    addChannels(p, [c], ctx.ip);
-    return { project: view(p), key: c.key };
+    const change = addChannels(p, [c], ctx.ip);
+    return { project: view(p), key: c.key, change };
   });
 }
