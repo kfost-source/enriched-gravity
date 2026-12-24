@@ -92,6 +92,9 @@ The hub shows the first line with its own address and a one-time code. The progr
 It only connects outward, so your router needs no open port. To answer the questions again, delete `home.json` in that folder.
 To add or remove devices with Modbus only, start it once with `--add modbus`. For Home Assistant, that is `--add homeassistant`.
 
+The list for the hub has room for 200 sensors. Those you added always stay in it, and the kinds of devices share the rest. If something didn't fit, the
+program says what, and how to get it.
+
 **Switches** need your approval on this computer. The hub can't add one. Write `devices.json` into the same folder, approve it, and start
 the program again:
 
@@ -117,7 +120,8 @@ Whatever [Home Assistant](https://www.home-assistant.io/) already knows can go o
 it like a password. You can delete it in the same place where you made it. The program sends it only to the address you gave. Plain `http://` works only
 on your own network, where others on that network could read it. With `https://`, the certificate must be valid, or add `"ca_file"` in `home.json`.
 
-**What is offered:** sensors with a number (`sensor`) and on/off sensors (`binary_sensor`), at most 200. Batteries, signal strength and the like come last. Texts are left out.
+**What is offered:** sensors with a number (`sensor`) and on/off sensors (`binary_sensor`). Batteries, signal strength and the like come last, and texts are left out.
+If there are more than fit in the list, disable those you don't need in Home Assistant, or let it send single ones to a secret address (**Connect equipment** on the Hardware tab).
 
 **How old a reading is:** the program asks every 5 seconds, and sends along when Home Assistant last heard from the device. So an age is only as
 right as what Home Assistant reports. Two things to know:

@@ -57,6 +57,26 @@ class Sources(unittest.TestCase):
         good.values, good.news = {}, True
         self.assertEqual(self.names(it), [])
 
+    def test_sources_share_the_list(self):
+        many = {k: Pretend(**{"%s:%03d" % (k, i): (i, 0) for i in range(n)}) for k, n in (("a", 300), ("b", 20), ("modbus", 300))}
+        it = self.made(**many)
+        it.picked = ["modbus:299", "modbus:298"]
+        names = self.names(it)
+        self.assertEqual({k: sum(n.startswith(k + ":") for n in names) for k in many}, {"a": 89, "b": 20, "modbus": 91}, "what b doesn't need goes to the others")
+        self.assertEqual(set(names[:2]), set(it.picked), "what was picked is never left out")
+        self.assertEqual(len(self.log), 2, "one line for each source that didn't fit")
+        self.assertIn("Left out from modbus: modbus:089, modbus:090, modbus:091 and 206 more. To make room, start this program once with --add modbus", self.log[1])
+        self.assertNotIn("devices.json", "".join(self.log))
+        it.offer(it.found)
+        self.assertEqual(len(self.log), 2, "said once")
+
+    def test_one_source_may_fill_the_list(self):
+        self.assertEqual(len(self.names(self.made(a=Pretend(**{"a:%d" % i: (i, 0) for i in range(300)})))), 200)
+
+    def test_every_source_says_how_to_get_more(self):
+        for source in home.SOURCES:
+            self.assertGreater(len(source.MORE), 20, source.KEY)
+
     def test_an_error_in_one_list_hides_no_source(self):
         it = self.made(good=Pretend(**{"good:x": (1, 0)}))
         it.finder.news, it.finder.results = True, unittest.mock.Mock(side_effect=RuntimeError)

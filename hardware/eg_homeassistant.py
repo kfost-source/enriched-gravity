@@ -25,6 +25,7 @@ from eg_topics import as_number
 
 KEY = "homeassistant"
 TITLE = "the sensors that Home Assistant knows"
+MORE = "Those that you don't need can be disabled in Home Assistant, in the settings of each entity. Or let it send single ones to a secret address: see Connect equipment on the Hardware tab"
 TOKEN_FILE = "homeassistant-token.txt"
 LOOK_LIMIT = 20            # seconds for one look, all of it
 SWITCH_PAUSE = 10          # like REFUSED_SECONDS, for switches: they may have to go off
