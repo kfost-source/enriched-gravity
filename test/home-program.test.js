@@ -37,7 +37,7 @@ test('from the download to a live reading (pretend MQTT server and solar inverte
     assert.fail(`not seen: ${what}\n${stop.map((p) => p.said).join('\n---\n')}`);
   };
 
-  const home = start([path.join(import.meta.dirname, 'support', 'mqtt_home.py')]);
+  const home = start([path.join(import.meta.dirname, 'support', 'mqtt_home.py'), 'quiet']);
   const roof = start([path.join(import.meta.dirname, 'support', 'modbus_home.py')]);
   const port = parseInt(await until('the MQTT server', () => home.said.includes('\n') && home.said), 10);
   const roofPort = parseInt(await until('the inverter', () => roof.said.includes('\n') && roof.said), 10);
@@ -56,13 +56,19 @@ test('from the download to a live reading (pretend MQTT server and solar inverte
   program.stdin.end();
 
   const link = await until('the list', async () => (await owner.call('GET', `/api/projects/${id}/links`)).data.links.find((l) => l.fields.length > 1));
-  const [water, ...sun] = link.fields.map((f) => [f.name, f.suggest.label, f.unit]);
-  assert.deepEqual(water, ['zigbee2mqtt/water#temperature', 'Water temp', '°C']);
-  assert.ok(sun.length === 15 && sun.every(([name]) => name.startsWith('modbus:sunny_roof_5/')), `the switch is not offered: ${JSON.stringify(sun)}`);
+  const names = (own) => link.fields.filter((f) => f.name.startsWith('modbus:') === own).map((f) => [f.name, f.suggest.label, f.unit]), sun = names(true);
+  assert.deepEqual(names(false).sort(), [['zigbee2mqtt/cellar#temperature', 'Cellar temp', '°C'], ['zigbee2mqtt/water#temperature', 'Water temp', '°C']], 'the switch is not offered');
+  assert.ok(sun.length === 15 && sun.every(([name]) => name.startsWith('modbus:sunny_roof_5/')), JSON.stringify(sun));
   assert.deepEqual(sun[0], ['modbus:sunny_roof_5/1.ac.power', 'Sunny Roof 5 Inverter power', 'W']);
-  assert.ok(link.fields.every((f) => (f.value ?? null) === null), 'no reading before the owner picks it');
-  assert.equal((await owner.call('POST', `/api/links/${link.id}/fields`, { add: [{ name: water[0] }, { name: sun[0][0] }] })).status, 200);
-  for (const reading of [19.5, 432.1]) await until(`the reading ${reading}`, async () => Object.values((await owner.call('GET', `/api/projects/${id}`)).data.project.values).some((v) => v.v === reading));
+  for (const f of link.fields) assert.equal(f.value ?? null, null, 'no reading before the owner picks it');
+  assert.equal((await owner.call('POST', `/api/links/${link.id}/fields`, { add: [...names(false), sun[0]].map(([name]) => ({ name })) })).status, 200);
+  const values = async () => Object.values((await owner.call('GET', `/api/projects/${id}`)).data.project.values);
+  for (const reading of [19.5, 432.1]) {
+    const it = await until(`the reading ${reading}`, async () => (await values()).find((v) => v.v === reading && v.t !== null));
+    assert.ok(Math.abs(Date.now() - it.t) < 10_000, `it is from now: ${Date.now() - it.t} ms`);
+  }
+  const cellar = await until('the old message', async () => (await values()).find((v) => v.v === 8));
+  assert.equal(cellar.t, null, 'nobody knows its age');
   assert.doesNotMatch(program.said, /sync failed|Traceback/);
   assert.doesNotMatch(roof.said, /WRITE/, 'an inverter is only read');
   assert.doesNotMatch(home.said, /refill\/set/, 'nothing was switched');

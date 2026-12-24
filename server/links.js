@@ -12,7 +12,7 @@ import { col, audit, dispensable, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { applyDesign } from './projects.js';
-import { broadcast, ingest, linkView, setLinks } from './telemetry.js';
+import { broadcast, ingest, ingestOld, isNews, linkView, setLinks } from './telemetry.js';
 
 const now = S.now;
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
@@ -46,7 +46,7 @@ function view(link) {
 
 /** Take in one message. Returns how many readings reached the project. */
 function receive(link, project, found) {
-  const t = now(), byName = new Map(link.fields.map((f) => [f.name, f])), values = {};
+  const t = now(), byName = new Map(link.fields.map((f) => [f.name, f])), values = {}, old = {};
   let news = false;
   for (const [name, r] of found) {
     let f = byName.get(name);
@@ -56,17 +56,20 @@ function receive(link, project, found) {
       byName.set(name, f);
       news = true;
     }
-    if (f.t && t > f.t) f.gap = f.gap ? f.gap * 0.7 + Math.min(t - f.t, f.gap * 10) * 0.3 : t - f.t;
+    const at = r.t === undefined ? t : r.t, sensor = f.channel && sensorOf(project, f.channel); // when it was measured; null: nobody knows
+    if (sensor && at !== t) old[f.channel] = { v: r.value, t: at };
+    if (at !== t && !isNews(f.value === undefined ? null : { v: f.value, t: f.t ?? null }, { v: r.value, t: at })) continue;
+    if (f.t && at > f.t) f.gap = f.gap ? f.gap * 0.7 + Math.min(at - f.t, f.gap * 10) * 0.3 : at - f.t;
     if (r.type !== f.type && !f.channel) f.type = r.type;
     for (const k of ['unit', 'label']) if (r[k] && r[k] !== f[k]) { f[k] = r[k]; news = true; }
     f.value = r.value;
-    f.t = t;
-    if (f.channel && sensorOf(project, f.channel)) values[f.channel] = r.value;
+    f.t = at;
+    if (sensor && at === t) values[f.channel] = r.value;
   }
   const back = !link.node && !linkView(link).online;
   link.lastSeen = t;
   // Simulation and live readings never mix. The names are still remembered, so that everything can be set up first.
-  const accepted = project.sim?.enabled || !Object.keys(values).length ? 0 : ingest(project, values);
+  const accepted = project.sim?.enabled ? 0 : (Object.keys(values).length && ingest(project, values, {}, t, !!link.node)) + ingestOld(project, old);
   if (news || back || !(t - (link.saved || 0) < MINUTE)) {
     link.saved = t;
     try {
@@ -102,11 +105,20 @@ function fromNode(node, project, body) {
   }
   if (!link) return { picked: [], find: true };
   const picked = link.fields.filter((f) => f.channel && sensorOf(project, f.channel));
-  const said = readings(body.readings), mine = new Map(picked.filter((f) => said.has(f.name)).map((f) => [f.name, said.get(f.name)]));
+  const said = readings(body.readings, now()), mine = new Map(picked.filter((f) => said.has(f.name)).map((f) => [f.name, said.get(f.name)]));
   if (mine.size) receive(link, project, mine);
   return { picked: picked.map((f) => f.name) };
 }
 setLinks({ quietAfter, fromNode });
+
+/**
+ * Links go together with their controller or project. A version of the hub from before links, started on the same data,
+ * leaves them behind, and nobody could remove them afterwards.
+ */
+export function startLinks() {
+  const left = col.links.all().filter((l) => !col.projects.get(l.projectId) || (l.node && !col.nodes.get(l.node)));
+  if (left.length) transaction(() => left.forEach((l) => col.links.del(l.id)));
+}
 
 export function registerLinks(route) {
   const projectOf = (id) => {

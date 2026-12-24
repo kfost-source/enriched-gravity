@@ -268,7 +268,7 @@ export function connectSection(host, app) {
     });
     list.append(h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Equipment'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'On the dashboard'), h('th', h('span.sr-only', 'Actions')))),
       h('tbody', links.map((l) => h('tr', h('td', l.name),
-        h('td', app.lost() ? h('span.chip.warn', h('span.dot'), 'Not known') : l.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), l.lastSeen || l.node ? 'Offline' : 'Nothing yet')),
+        h('td', app.lost() ? h('span.chip.warn', h('span.dot'), 'Not known') : l.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : !l.node && l.address === false ? h('span.chip.warn', { 'data-tip': 'Its old address ended before a backup was restored. Make a new one, and give it to the equipment.' }, h('span.dot'), 'Needs a new address') : h('span.chip', h('span.dot'), l.lastSeen || l.node ? 'Offline' : 'Nothing yet')),
         h('td', ago(l.lastSeen)), h('td.small', l.channels.length ? l.channels.map((k) => app.project().channelDefs.find((c) => c.key === k)?.label ?? k).join(', ') : '–'),
         h('td', h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: open(l.id) } }, icon('plus', 14), 'Readings'),
           l.node ? null : h('button.btn.sm', { type: 'button', on: { click: () => renew(l) } }, icon('key', 14), 'New address'),

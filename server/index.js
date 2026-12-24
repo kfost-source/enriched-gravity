@@ -30,7 +30,7 @@ import { registerMcp } from './mcp.js';
 import { registerOAuth } from './oauth.js';
 import { registerAi } from './ai.js';
 import { registerOnline } from './online.js';
-import { registerLinks } from './links.js';
+import { registerLinks, startLinks } from './links.js';
 import { registerHardwareFiles } from './hardware-files.js';
 
 /* ---------- routes ---------- */
@@ -293,6 +293,7 @@ server.listen(cfg.port, cfg.host, () => {
   log.info('listening', `v${cfg.version} listening on ${cfg.host}:${cfg.port}, serving ${cfg.origin}`);
   if (!cfg.secure) log.info('plain_http', 'loopback development mode (plain HTTP). Use HTTPS for anything reachable from a network.');
   initSetup();
+  startLinks();
   startTelemetry();
   startAutomation();
   startHistory();

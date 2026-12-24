@@ -29,7 +29,7 @@ set in the hub, and remembers the hub's emergency stop.
 ## Set it up
 
 1. Install a current MicroPython on the board, and on your computer its tool `mpremote`.
-2. In the hub: project → **Hardware** → **Add node**. Save the three lines as `node.env` and add your Wi-Fi:
+2. In the hub: project → **Hardware** → **Add controller**. Save the three lines as `node.env` and add your Wi-Fi:
 
    ```
    WIFI_SSID=your network
