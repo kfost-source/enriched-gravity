@@ -28,7 +28,7 @@ export async function connectChecks(fx, check, shots, axe) {
       await check(`${size}: connect equipment with a secret address`, async () => {
         await page.goto(`${hub.origin}/#/p/${project.id}/dashboard`);
         await press('.blank a', 'Connect equipment');
-        await press('.connect .choice', 'It can use the internet');
+        await press('.connect .choice', 'It sends them itself');
         await page.until(`document.querySelector('.kinds')`);
         await look('kinds');
         await press('.kinds .choice', 'Shelly');
@@ -49,7 +49,7 @@ export async function connectChecks(fx, check, shots, axe) {
       });
       await check(`${size}: connect a program with a code`, async () => {
         await page.eval(`(location.hash = '#/p/${project.id}/hardware', 1)`);
-        await press('.connect .choice', 'It is on a network of its own');
+        await press('.connect .choice', 'A program fetches them');
         await page.until(`document.querySelector('.steps .codeblock')`);
         await look('code');
         const [, , address, code] = (await page.eval(`document.querySelector('.steps .codeblock').innerText`)).trim().split(/\s+/);
@@ -57,9 +57,20 @@ export async function connectChecks(fx, check, shots, axe) {
         const node = await post(`${hub.origin}/api/node/v1/pair`, { code, name: 'Shed computer' });
         assert.ok(node.key);
         const sync = hub.node(node.node, node.key);
-        await sync({ values: {}, found: [{ name: 'tank/level', label: 'Tank level', unit: '%', type: 'number' }] });
+        const rooms = Array.from({ length: 14 }, (_, i) => ({ name: `room/${i + 1}`, label: `Room ${i + 1}`, unit: '°C', type: 'number' }));
+        await sync({ values: {}, found: [...rooms, { name: 'tank/level', label: 'Tank level', unit: '%', type: 'number' }] });
         await press('.modal button', 'Choose what to show');
-        await press('.found input');
+        const picked = `document.querySelector('.modal .actions .primary').innerText`;
+        await press('.found-head .all input');
+        await page.until(`${picked} === 'Add 15 to the dashboard'`, 'all of them picked');
+        await look('found-all');
+        await press('.found-head .all input');
+        await page.until(`${picked} === 'Add to the dashboard'`, 'none of them picked');
+        // A long list can be searched, and "pick all" then means what is in sight.
+        await page.eval(`(() => { const e = document.querySelector('.found-head [type=search]'); e.value = 'LEVEL'; e.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
+        await press('.found-head .all input');
+        await press('.found li:not(.hidden) button', 'Change');
+        await page.until(`document.querySelector('.found .form:not(.hidden) input').value === 'Tank level'`, 'the details of the picked one');
         await look('found');
         await press('.modal .btn.primary', 'Add 1 to the dashboard');
         await page.until(`document.querySelectorAll('.widget').length === 2`);
@@ -67,7 +78,7 @@ export async function connectChecks(fx, check, shots, axe) {
         assert.deepEqual(reply.picked, ['tank/level']);
         await page.until(`${widgets}.includes('Tank level 63.0%')`, 'the reading of the program');
         await page.eval(`(location.hash = '#/p/${project.id}/hardware', 1)`);
-        await page.until(`document.querySelectorAll('.connect tbody tr').length === 2`);
+        await page.until(`document.querySelectorAll('.linked > li').length === 2`);
         await look('list');
       });
       await page.close();

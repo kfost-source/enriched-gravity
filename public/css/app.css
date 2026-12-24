@@ -652,7 +652,7 @@ svg.mimic { width: 100%; height: auto; font-family: var(--sans); font-variant-nu
 @keyframes shimmer { to { background-position: -200% 0, 0 0; } }
 .skeleton { pointer-events: none; }
 .blank { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 36px 20px; text-align: center; color: var(--muted); }
-.blank .icon { color: var(--faint); margin-bottom: 4px; }
+.blank > .icon { color: var(--faint); margin-bottom: 4px; }
 .blank h2 { color: var(--text); }
 .blank p { max-width: 46em; }
 .blank .btn { margin-top: 8px; }
@@ -672,7 +672,7 @@ svg.mimic { width: 100%; height: auto; font-family: var(--sans); font-variant-nu
 .sparkline .area, .chart .area { fill: var(--series); fill-opacity: 0.1; }
 .sparkline .limit, .chart .limit { fill: none; stroke: var(--amber); stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
 .spark-btn { display: block; width: 100%; margin-top: auto; padding: 0; border: 0; background: none; cursor: pointer; text-align: left; }
-.spark-btn .range-text { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 11.5px; color: var(--faint); }
+.spark-btn .range-text { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; margin-top: 4px; font-size: 11.5px; color: var(--faint); }
 .spark-btn:hover .range-text { color: var(--text); }
 .chart { position: relative; height: min(46vh, 340px); min-height: 220px; }
 .chart > svg { display: block; width: 100%; height: 100%; outline-offset: 2px; touch-action: pan-y; }

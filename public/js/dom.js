@@ -82,6 +82,7 @@ const ICONS = {
   auto: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18M12 7h5.5M12 11h8.5M12 15h7.5',
   chart: 'M4 4v16h16M8 15l4-5 3 3 5-7',
   down: 'M6 9.5l6 6 6-6',
+  save: 'M12 4v11M7 10.5l5 5 5-5M5 20h14',
   menuFull: 'M3 5h18v14H3zM10 5v14M5.500 9h2M5.500 12h2M5.500 15h2',
   menuIcons: 'M3 5h18v14H3zM7 5v14M5 9h.01M5 12h.01M5 15h.01',
   menuTabs: 'M3 5h18v14H3zM3 10h18M9 5v5M15 5v5',

@@ -621,15 +621,15 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const source = segmented([['sim', 'Simulation'], ['live', 'Live hardware']], project.sim ? 'sim' : 'live', setSource);
     const addNode = () => {
       const name = h('input.input', { maxlength: 60, placeholder: 'e.g. Main controller (ESP32)' });
-      modal({ title: 'Add a hardware node', body: field('Name', name, 'One node per controller board.'), actions: [{ label: 'Cancel' }, { label: 'Create key', kind: 'primary', run: async (close) => {
+      modal({ title: 'Add a controller', body: field('Name', name, 'One for each board.'), actions: [{ label: 'Cancel' }, { label: 'Create key', kind: 'primary', run: async (close) => {
         try {
           const r = await api.post(`/api/projects/${id}/nodes`, { name: name.value });
           close();
           const env = `EG_URL=${session.state.origin}\nEG_NODE_ID=${r.node.id}\nEG_NODE_KEY=${r.key}\n`;
-          modal({ title: 'Node key (shown once)', wide: true, body: h('div.col.gap-lg',
+          modal({ title: 'Controller key (shown once)', wide: true, body: h('div.col.gap-lg',
             h('div.notice.warn', icon('key'), h('span', 'Copy this now and put it only on the controller. The hub keeps it encrypted and will not show it again. Never paste it into a chat.')),
             h('div', h('span.eyebrow', 'Save as node.env next to eg_node.py (chmod 600)'), h('pre.codeblock.mt', env)),
-            h('button.btn', { type: 'button', on: { click: () => copyText(env, 'Node settings copied') } }, icon('copy', 15), 'Copy settings'),
+            h('button.btn', { type: 'button', on: { click: () => copyText(env, 'Settings copied') } }, icon('copy', 15), 'Copy settings'),
             h('div', h('span.eyebrow', 'Then, on the controller'), h('pre.codeblock.mt', 'python3 eg_node.py --env node.env --simulate   # test the link with simulated readings\npython3 eg_node.py --env node.env              # real sensors: fill in read_sensors()'))),
             actions: [{ label: 'I saved it', kind: 'primary' }] });
           await reload();
@@ -640,7 +640,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       } }] });
     };
     const removeNode = async (n) => {
-      if (!(await confirmDialog('Remove this node?', `"${n.name}" will no longer be able to send data or receive commands.`, 'Remove'))) return;
+      if (!(await confirmDialog('Remove this controller?', `“${n.name}” can no longer send readings or receive commands. The sensors and their history stay in the project.`, 'Remove'))) return;
       try {
         await api.del(`/api/nodes/${n.id}`);
         await reload();
@@ -651,7 +651,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     };
     const equipment = h('div');
     let links = null, gone = false;
-    import('./connect.js').then((m) => { if (gone) return; links = m.connectSection(equipment, { path, project: () => project, reload, addNode, lost: () => linkLost }); }).catch((e) => gone || toast(e.message, 'bad'));
+    import('./connect.js').then((m) => { if (gone) return; links = m.connectSection(equipment, { path, project: () => project, reload, addNode, removeNode, lost: () => linkLost }); }).catch((e) => gone || toast(e.message, 'bad'));
     body.append(
       equipment,
       h('div.split.mt',
@@ -661,21 +661,21 @@ export function projectView(main, id, firstTab, known, saved = null) {
             ? 'The hub is running the simulation models defined for each channel, so the twin and dashboard behave like the real system before you build it. Commands act on the simulation.'
             : 'The dashboard shows what your equipment reports, and commands are queued for them. Simulation is off.'),
           h('p.hint.mt', 'The two never mix: while simulating, readings from equipment are ignored and no commands are sent to hardware.')),
-        h('section.card', h('span.eyebrow', 'How nodes connect'), h('h2', { style: { margin: '6px 0 10px' } }, 'Outbound only, signed both ways'),
+        h('section.card', h('span.eyebrow', 'How controllers connect'), h('h2', { style: { margin: '6px 0 10px' } }, 'Outbound only, signed both ways'),
           h('ul.muted', { style: { margin: 0, 'padding-left': '18px' } },
             h('li', 'Your controller calls the hub over HTTPS every few seconds. Nothing listens on the network your equipment uses, so there are no ports to open.'),
             h('li', 'Every request is signed with the node key (HMAC-SHA256) with a timestamp and nonce, so it cannot be forged or replayed.'),
             h('li', 'Commands ride back in the signed reply, are limited to each channel’s range, and expire after 30 seconds if not delivered.'),
             h('li', h('span', 'Reference client: '), h('code', 'hardware/eg_node.py'), h('span', ' (Python standard library only). Protocol: '), h('code', 'hardware/README.md'), '.')))),
       h('section.card.mt',
-        h('div.row.between', h('div', h('span.eyebrow', 'Nodes'), h('h2', { style: { 'margin-top': '6px' } }, 'Controllers in this project')), h('button.btn', { type: 'button', on: { click: addNode } }, icon('plus', 16), 'Add node')),
+        h('div.row.between', h('div', h('span.eyebrow', 'Controllers'), h('h2', { style: { 'margin-top': '6px' } }, 'Boards and programs with a key of their own')), h('button.btn', { type: 'button', on: { click: addNode } }, icon('plus', 16), 'Add controller')),
         project.nodeList.length
           ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th', h('span.sr-only', 'Actions')))),
             h('tbody', project.nodeList.map((n) => h('tr', h('td', n.name, h('div.small.faint.mono', n.id)),
               h('td', linkLost ? h('span.chip.warn', h('span.dot'), 'Not known') : n.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), 'Offline'), refusedLimits(n)),
               h('td', ago(n.lastSeen)), h('td.small', n.channels.length ? n.channels.join(', ') : '–'),
               h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => removeNode(n) } }, icon('trash', 14), 'Remove')))))))
-          : h('p.muted.mt', 'No nodes yet. ', project.sim ? 'Add one when your controller is ready; until then the project runs in simulation.' : 'Without one, no output of this project can be switched. To try the project without a controller, choose Simulation above.')));
+          : h('p.muted.mt', 'None yet. ', project.sim ? 'Add one when your controller is ready; until then the project runs in simulation.' : 'Without one, no output of this project can be switched. To try the project without a controller, choose Simulation above.')));
     return { onDesign: drawTab, onNodes: drawTab, onLink: drawTab, destroy() { gone = true; links?.destroy(); } };
   }
 
@@ -896,6 +896,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       }
       for (const k of Object.keys(v)) { values[k] = v[k]; times[k] = t; if (chart?.key === k) chart.add(t, v[k]); }
       lastData = t;
+      if (!liveDot.classList.contains('pulse')) drawLive(); // the first one is said at once
       ctl?.onValues?.(v, t);
     });
     const refresh = (then) => async () => { try { const before = project.revision; await reload(true); if (!alive) return; then(project.revision !== before); ctl?.onTick?.(hubNow()); } catch { if (alive) tryAgainSoon(); } };

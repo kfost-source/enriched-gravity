@@ -200,15 +200,15 @@ pasted back as JSON on the same tab and goes through the same validation.
 
 The **Hardware** tab of a project offers three ways. The hub lists the readings that arrive, and you pick what goes on the dashboard:
 
-- **Equipment that can use the internet** (Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, scripts, webhooks) sends its readings to a
+- **It sends them itself:** Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, scripts and webhooks send their readings to a
   secret address. The app shows the steps for each. It only ever brings readings in. [What it understands](docs/hosting.md#what-a-secret-address-understands).
-- **Equipment on a network of its own** is found by a program on a computer there, which is paired with a one-time code.
-- **A controller of your own** can switch outputs, too. The rest of this section is about those.
+- **A program fetches them:** it runs on a computer near the equipment, finds devices that use MQTT, and is paired with a one-time code.
+- **My own controller board:** it can switch outputs, too. The rest of this section is about those.
 
 Controllers never accept inbound connections. A node makes one signed HTTPS request every few
 seconds, carrying readings up and bringing commands back.
 
-1. **Hardware** tab → **Add node**. The key is shown once: save it as `node.env` on the controller.
+1. **Hardware** tab → **Add controller**. The key is shown once: save it as `node.env` on the controller.
 2. Test the link with simulated readings for your project's channels:
 
    ```bash

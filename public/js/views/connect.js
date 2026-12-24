@@ -10,8 +10,10 @@ const styled = new Promise((done) => {
 });
 const LOOK_MS = 2000; // how often an open dialog asks whether something has arrived
 
-const copyRow = (text) => h('div.row.top', h('pre.codeblock.grow', { tabindex: 0 }, text), h('button.btn.sm', { type: 'button', 'aria-label': 'Copy', on: { click: () => copyText(text) } }, icon('copy', 14)));
+const copyRow = (text) => h('div.row.top', h('pre.codeblock.grow', { tabindex: 0, class: /\s/.test(text) ? '' : 'one-word' }, text), h('button.btn.sm', { type: 'button', 'aria-label': 'Copy', on: { click: () => copyText(text) } }, icon('copy', 14)));
 const steps = (items) => h('ol.steps', items.map((x) => (Array.isArray(x) ? h('li', x[0], ...x.slice(1).map((text) => h('div.mt', copyRow(text)))) : h('li', x))));
+/** What a dialog waits for, and what to press next, stay in sight at its lower edge, however long it is. */
+const footOf = (m) => { m.card.classList.add('pinned'); return m.card.querySelector('.actions'); };
 const cancelled = (e) => { if (e.code !== 'cancelled') toast(e.message, 'bad'); };
 /** Repeat `look` until it returns true or the dialog is closed. A lost connection is no reason to stop. */
 function watch(look) {
@@ -29,18 +31,18 @@ function watch(look) {
 }
 const waiting = (text) => h('div.notice.waiting', { role: 'status' }, h('span.dot.pulse'), h('span', text));
 
-/** What a hub's address means for equipment that is somewhere else. */
-function reachNote() {
+/** What a hub's address means for equipment that is somewhere else. `local`: what still works on the hub's own computer. */
+function reachNote(local = '') {
   const { hostname } = new URL(session.state.origin);
   const own = ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
   if (!own && !/\.(local|lan|home|internal|test)$|^(10|127|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(hostname)) return null;
   return h('div.notice.warn', icon('alert'), h('span', own
-    ? 'This hub only answers on its own computer (localhost), so other equipment cannot reach it yet. '
+    ? `This hub only answers on its own computer (localhost), so nothing else can reach it yet. ${local}`
     : `This hub’s address (${hostname}) only works inside your own network, so equipment elsewhere cannot reach it. `, h('a.in-text', { href: '#/online' }, 'How to go online')));
 }
 
 /**
- * @param app { path, project(), reload(), addNode(), lost() }: the open project, and what the page can do with it
+ * @param app { path, project(), reload(), addNode(), removeNode(node), lost() }: the open project, and what the page can do with it
  */
 export function connectSection(host, app) {
   let alive = true;
@@ -55,16 +57,32 @@ export function connectSection(host, app) {
   function readingsDialog(link) {
     const project = app.project(), sensors = project.channelDefs.filter((c) => c.kind === 'sensor');
     const chosen = new Map(), known = new Set(); // name -> what the owner typed
-    const list = h('ul.found'), error = h('p.error', { role: 'alert' });
+    const empty = !project.channelDefs.length; // then there is no simulation to keep
+    const list = h('ul.found'), error = h('p.error', { role: 'alert' }), rows = new Map(); // name -> { li, tick }, of those that can be picked
     const live = h('input', { type: 'checkbox', checked: true });
     const add = h('button.btn.primary', { type: 'button' });
     const none = h('p.muted', { role: 'status' }, 'Nothing has arrived yet. This list fills by itself.');
+    const all = h('input', { type: 'checkbox', on: { change: () => { const on = all.checked; for (const { tick } of inSight()) if (tick.checked !== on) tick.click(); } } }), allText = h('b');
+    const find = h('input.input', { type: 'search', placeholder: 'Find a reading', 'aria-label': 'Find a reading', on: { input: () => {
+      const want = find.value.trim().toLowerCase();
+      for (const li of list.children) li.classList.toggle('hidden', !li.dataset.words.includes(want));
+      count();
+    } } });
+    const head = h('div.row.wrap.found-head', h('label.check.all.grow', all, allText), find);
+    const inSight = () => [...rows.values()].filter(({ li }) => !li.classList.contains('hidden'));
     const count = () => {
+      const seen = inSight(), ticked = seen.filter(({ tick }) => tick.checked).length;
+      all.checked = !!seen.length && ticked === seen.length;
+      all.indeterminate = ticked > 0 && ticked < seen.length;
+      all.disabled = !seen.length;
+      allText.textContent = seen.length < rows.size ? `Pick these ${seen.length}` : `Pick all ${rows.size}`;
+      head.classList.toggle('hidden', rows.size < 2);
+      find.classList.toggle('hidden', known.size <= 12);
       add.textContent = chosen.size ? `Add ${chosen.size} to the dashboard` : 'Add to the dashboard';
       add.disabled = !chosen.size;
     };
     const shows = new Map(); // name -> the element with the value, so that a new one does not redraw what is being typed
-    const text = (f) => (f.value === null ? 'Value shown once added' : f.type === 'boolean' ? (f.value ? 'On' : 'Off') : withUnit({ ...f.suggest, unit: f.unit || f.suggest.unit }, f.value));
+    const text = (f) => (f.value === null ? (f.type === 'boolean' ? 'On or off' : f.suggest.unit) : f.type === 'boolean' ? (f.value ? 'On' : 'Off') : withUnit({ ...f.suggest, unit: f.unit || f.suggest.unit }, f.value));
 
     function row(f) {
       const value = h('span.value.muted', text(f));
@@ -80,9 +98,10 @@ export function connectSection(host, app) {
             cancelled(e);
           }
         }) } }, 'Stop');
-        return h('li', h('div.row', name, value, h('span.chip.ok', icon('check', 13), c ? c.label : 'On the dashboard'), stop));
+        return h('li', h('div.row', name, value, h('span.chip.ok', icon('check', 13), c && c.label !== f.suggest.label ? `Shown as ${c.label}` : 'On the dashboard'), stop));
       }
       const s = f.suggest, form = h('div.form.hidden'), tick = h('input', { type: 'checkbox' });
+      const change = h('button.btn.sm.unseen', { type: 'button', 'aria-expanded': 'false', 'aria-label': `Change ${s.label}`, on: { click: () => change.setAttribute('aria-expanded', String(!form.classList.toggle('hidden'))) } }, 'Change');
       const label = h('input.input', { maxlength: 60, value: s.label }), unit = h('input.input', { maxlength: 12, value: s.unit ?? '' });
       const low = h('input.input', { type: 'number', step: 'any', value: s.min ?? 0 }), high = h('input.input', { type: 'number', step: 'any', value: s.max ?? 1 });
       const fits = sensors.filter((c) => (c.type === 'boolean') === (f.type === 'boolean'));
@@ -92,21 +111,30 @@ export function connectSection(host, app) {
       form.append(...[where, ...own].filter(Boolean));
       const said = () => (to ? { name: f.name, to } : { name: f.name, label: label.value, ...(f.type === 'boolean' ? {} : { unit: unit.value, min: Number(low.value), max: Number(high.value) }) });
       tick.addEventListener('change', () => {
-        form.classList.toggle('hidden', !tick.checked);
+        change.classList.toggle('unseen', !tick.checked); // it keeps its place, so that nothing moves
+        if (!tick.checked) { form.classList.add('hidden'); change.setAttribute('aria-expanded', 'false'); }
         if (tick.checked) chosen.set(f.name, said);
         else chosen.delete(f.name);
         count();
       });
-      return h('li', h('label.check', tick, name, value), form);
+      const li = h('li', h('div.row', h('label.check.grow', tick, name, value), change), form);
+      rows.set(f.name, { li, tick });
+      return li;
     }
 
     /** Only what is new is added, unless something was put on the dashboard or taken off it. */
-    function draw(next, all) {
+    function draw(next, anew) {
       link = next;
-      if (all) { clear(list); known.clear(); chosen.clear(); shows.clear(); }
+      if (anew) { clear(list); known.clear(); chosen.clear(); shows.clear(); rows.clear(); find.value = ''; }
       for (const f of link.fields) {
         if (known.has(f.name)) shows.get(f.name).textContent = text(f);
-        else { known.add(f.name); list.append(row(f)); }
+        else {
+          const li = row(f);
+          li.dataset.words = `${f.suggest.label} ${f.name}`.toLowerCase();
+          li.classList.toggle('hidden', !li.dataset.words.includes(find.value.trim().toLowerCase()));
+          known.add(f.name);
+          list.append(li);
+        }
       }
       none.classList.toggle('hidden', !!link.fields.length);
       count();
@@ -116,7 +144,7 @@ export function connectSection(host, app) {
     add.addEventListener('click', busy(async () => {
       error.textContent = '';
       try {
-        if (app.project().sim && live.checked) await api.patch(path, { sim: false });
+        if (app.project().sim && (empty || live.checked)) await api.patch(path, { sim: false });
         const n = chosen.size;
         await api.post(`/api/links/${link.id}/fields`, { add: [...chosen.values()].map((said) => said()) });
         await changed();
@@ -130,12 +158,15 @@ export function connectSection(host, app) {
     const m = modal({
       title: `Readings from ${link.name}`, wide: true,
       body: h('div.col.gap-lg',
-        h('p.muted', 'Tick what you want to see. Each one becomes a sensor with its own live value, chart and history.'), none, list,
+        h('p.muted', 'Tick what you want to see. Each one becomes a sensor with its own live value, chart and history.', link.node ? ' Only the names have arrived so far. Readings are sent for what you pick, and for nothing else.' : ''), none, head, list,
         link.full ? h('p.hint', 'This equipment sends more readings than the hub lists. Only the first 200 are shown.') : null,
-        project.sim ? h('label.check', live, h('span', h('b', 'Show live hardware from now on'), h('div.small.muted', 'This project runs on the built-in simulation. Live readings stay hidden until it is switched over. Nothing that was simulated is mixed in.'))) : null,
-        error, h('div', add)),
+        project.sim && !empty ? h('label.check', live, h('span', h('b', 'Show live hardware from now on'), h('div.small.muted', 'This project runs on the built-in simulation. Live readings stay hidden until it is switched over. Nothing that was simulated is mixed in.'))) : null),
       actions: [{ label: 'Close' }], onClose: () => stop(),
     });
+    const foot = footOf(m);
+    foot.prepend(error);
+    foot.append(add);
+    if (link.fields.length === 1 && rows.size) inSight()[0].tick.click(); // there is nothing to choose from
     const stop = watch(async () => { const l = await linkOf(link.id); if (l) draw(l); return !l; });
   }
 
@@ -146,10 +177,11 @@ export function connectSection(host, app) {
     const m = modal({
       title: `Connect ${link.name}`, wide: true,
       body: h('div.col.gap-lg', reachNote(),
-        h('div.notice.warn', icon('key'), h('span', 'The address below is a secret: whoever has it can send readings here, and nothing else. It is shown only now. If it gets lost, make a new one on the Hardware tab.')),
-        steps(recipe.steps(url)), recipe.note ? h('p.hint', recipe.note) : null, news),
+        steps(recipe.steps(url)), recipe.note ? h('p.hint', recipe.note) : null,
+        h('div.notice', icon('key'), h('span', 'The address is a secret and is shown only now. Whoever has it can send readings here, and nothing else. If it gets lost, make a new one on the Hardware tab.'))),
       actions: [{ label: 'Close' }], onClose: () => stop(),
     });
+    footOf(m).prepend(news);
     const stop = watch(async () => {
       const l = await linkOf(link.id);
       if (!l) return true;
@@ -164,16 +196,17 @@ export function connectSection(host, app) {
 
   function newAddress() {
     let recipe = RECIPES.at(-1);
-    const name = h('input.input', { maxlength: 60, placeholder: 'Such as Pump station' });
+    const name = h('input.input', { maxlength: 60 });
+    const called = () => (recipe.id === 'other' ? 'Equipment' : recipe.name);
     const kinds = h('div.choices.kinds', { role: 'group', 'aria-label': 'What do you want to connect?' }, RECIPES.map((r) => h('button.choice', { type: 'button', 'data-id': r.id, 'aria-pressed': 'false', on: { click: () => pick(r) } }, h('b', r.name), h('span', r.about))));
-    const pick = (r) => { recipe = r; for (const b of kinds.children) b.setAttribute('aria-pressed', String(b.dataset.id === r.id)); };
+    const pick = (r) => { recipe = r; name.placeholder = called(); for (const b of kinds.children) b.setAttribute('aria-pressed', String(b.dataset.id === r.id)); };
     pick(recipe);
     modal({
       title: 'What do you want to connect?', wide: true,
-      body: h('div.col.gap-lg', kinds, field('Name', name, 'How you want to call it here.')),
+      body: h('div.col.gap-lg', kinds, field('Name', name, 'Your own name for it, such as Pump station. You can leave this empty.')),
       actions: [{ label: 'Cancel' }, { label: 'Make its address', kind: 'primary', run: async (close) => {
         try {
-          const r = await api.post(`${path}/links`, { name: name.value.trim() || (recipe.id === 'other' ? 'Equipment' : recipe.name), connector: recipe.id });
+          const r = await api.post(`${path}/links`, { name: name.value.trim() || called(), connector: recipe.id });
           close();
           addressDialog(r.link, r.secret, recipe);
           await changed();
@@ -213,25 +246,26 @@ export function connectSection(host, app) {
       return cancelled(e);
     }
     const until = performance.now() + r.seconds * 1000, before = new Set(app.project().nodeList.map((n) => n.id));
-    const news = h('div', waiting('Waiting for the program to call. This updates by itself.')), left = h('span.num');
+    const left = h('span.num'), news = h('div', waiting(h('span', 'Waiting for the program. Time left for the code: ', left)));
+    const both = (name, line) => h('div.mt', h('span.eyebrow', name), copyRow(line));
     const tick = () => { const s = Math.max(0, Math.round((until - performance.now()) / 1000)); left.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
     tick();
     const clock = setInterval(tick, 1000);
     let node = null;
     const m = modal({
       title: 'Connect a program at your equipment', wide: true,
-      body: h('div.col.gap-lg', reachNote(),
+      body: h('div.col.gap-lg', reachNote('The program works on that computer. For any other one, first see: '),
         steps([
           h('span', 'Choose a computer near the equipment that stays on, such as a Raspberry Pi. It needs Python 3.8 or newer, and nothing else.'),
-          h('span', 'Get the program and unpack it there: ', h('div.mt', h('a.btn.sm', { href: '/api/hardware.zip', download: '' }, icon('down', 14), 'Download the program'))),
-          ['In a terminal, go into the unpacked folder “enriched-gravity” and run this line. On Mac and Linux:', `python3 hardware/home.py ${session.state.origin} ${r.code}`],
-          ['On Windows:', `py hardware\\home.py ${session.state.origin} ${r.code}`],
-          'The program asks for the address of your MQTT server, shows what it finds, and sends the names only after your yes.',
-          'Later, the same line without the address and the code starts it again.',
+          h('span', 'Get the program and unpack it there: ', h('div.mt', h('a.btn.sm', { href: '/api/hardware.zip', download: '' }, icon('save', 14), 'Download the program'))),
+          h('div', 'In a terminal, go into the unpacked folder “enriched-gravity” and run this line. The code in it works once.',
+            both('Mac and Linux', `python3 hardware/home.py ${session.state.origin} ${r.code}`), both('Windows', `py hardware\\home.py ${session.state.origin} ${r.code}`)),
+          'The program asks for the address of your MQTT server and shows what it finds. After your yes it sends the names, and you choose here.',
         ]),
-        h('p.hint', 'The code works once. Time left: ', left), news),
+        h('p.hint', 'To start the program again later, run the same line without the address and the code.')),
       actions: [{ label: 'Close' }], onClose: () => { stop(); clearInterval(clock); },
     });
+    footOf(m).prepend(news);
     const stop = watch(async () => {
       if (!node) {
         node = (await api.get(path, { background: true })).project.nodeList.find((n) => !before.has(n.id));
@@ -266,22 +300,27 @@ export function connectSection(host, app) {
         cancelled(e);
       }
     });
-    list.append(h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Equipment'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'On the dashboard'), h('th', h('span.sr-only', 'Actions')))),
-      h('tbody', links.map((l) => h('tr', h('td', l.name),
-        h('td', app.lost() ? h('span.chip.warn', h('span.dot'), 'Not known') : l.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), l.lastSeen || l.node ? 'Offline' : 'Nothing yet')),
-        h('td', ago(l.lastSeen)), h('td.small', l.channels.length ? l.channels.map((k) => app.project().channelDefs.find((c) => c.key === k)?.label ?? k).join(', ') : '–'),
-        h('td', h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: open(l.id) } }, icon('plus', 14), 'Readings'),
-          l.node ? null : h('button.btn.sm', { type: 'button', on: { click: () => renew(l) } }, icon('key', 14), 'New address'),
-          l.node ? null : h('button.btn.sm.danger', { type: 'button', on: { click: () => remove(l) } }, icon('trash', 14), 'Remove')))))))));
+    const names = (l) => {
+      const shown = l.channels.map((k) => app.project().channelDefs.find((c) => c.key === k)?.label ?? k);
+      return shown.length > 6 ? `${shown.slice(0, 5).join(', ')} and ${shown.length - 5} more` : shown.join(', ');
+    };
+    list.append(h('ul.linked', links.map((l) => h('li',
+      h('div.grow', h('div.row.wrap', h('b', l.name),
+        app.lost() ? h('span.chip.warn', h('span.dot'), 'Not known') : l.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), l.lastSeen || l.node ? 'Offline' : 'Nothing yet'),
+        l.lastSeen ? h('span.small.muted', `Last seen ${ago(l.lastSeen)}`) : null),
+      h('p.small.muted', l.channels.length ? `On the dashboard: ${names(l)}` : 'Nothing of it is on the dashboard yet.')),
+      h('div.row.wrap', h('button.btn.sm', { type: 'button', class: l.channels.length ? '' : 'primary', on: { click: open(l.id) } }, icon('list', 14), l.channels.length ? 'Readings' : 'Choose what to show'),
+        l.node ? null : h('button.btn.sm', { type: 'button', on: { click: () => renew(l) } }, icon('key', 14), 'New address'),
+        h('button.btn.sm.danger', { type: 'button', on: { click: () => (l.node ? app.removeNode(app.project().nodeList.find((n) => n.id === l.node)) : remove(l)) } }, icon('trash', 14), 'Remove'))))));
   }
   styled.then(() => {
     if (!alive) return;
-    host.append(h('section.card.connect', h('span.eyebrow', 'Connect equipment'), h('h2', { style: { margin: '6px 0 14px' } }, 'Where do the readings come from?'),
+    const more = !!app.project().linkList?.length;
+    host.append(h('section.card.connect', h('span.eyebrow', 'Connect equipment'), h('h2', more ? 'Your equipment' : 'How do the readings get here?'), list, more ? h('h3', 'Connect more') : null,
       h('div.choices',
-        way('wave', 'It can use the internet', 'Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, a script, or any service with webhooks.', 'Gets a secret address to send to', newAddress),
-        way('device', 'It is on a network of its own', 'A program near the equipment finds Zigbee2MQTT, ESPHome, Tasmota and other devices that use MQTT, and passes on the readings you pick. No ports to open.', 'Pairs with a code', pairDialog),
-        way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The only way to switch outputs.', 'Gets a signing key', app.addNode)),
-      list));
+        way('wave', 'It sends them itself', 'Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, a script, or any service with webhooks.', 'You get a secret address for it', newAddress),
+        way('device', 'A program fetches them', 'For Zigbee2MQTT, ESPHome, Tasmota and others that use MQTT. It runs on a computer near them and finds them. No ports to open.', 'You get a one-time code', pairDialog),
+        way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The only way to switch outputs.', 'You get a key for it', app.addNode))));
     draw();
   });
   return { destroy() { alive = false; } };
