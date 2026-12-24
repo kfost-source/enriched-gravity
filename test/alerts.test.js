@@ -130,7 +130,21 @@ test('an on/off sensor on a link says once that it is open, and once that it is 
   assert.deepEqual(r.open(), ['high door']);
   say(0);
   assert.deepEqual(r.open(), []);
+  // Found by a controller that goes away right after: nobody knows whether it stayed open.
+  col.nodes.put(r.node, { id: r.node, projectId: r.id, name: 'Box', lastSeen: clock - HOUR, channels: [] });
+  col.links.get(`l${r.id}`).node = r.node;
+  say(1);
+  assert.ok(!r.open().includes('high door'));
   col.links.del(`l${r.id}`);
+  r.done();
+});
+
+test('limits of on/off sensors that an older version saved mean what they say', () => {
+  const door = (key, more) => sensor(key, { type: 'boolean', min: 0, max: 1, unit: '', ...more });
+  const r = rig([door('at_one', { warnHigh: 1 }), door('range', { warnLow: 0, warnHigh: 1 }), door('nameless', { warnHigh: 0.5, labels: ['Dry', ''] })]);
+  r.run(15, { at_one: 1, range: 1, nameless: 1 });
+  assert.deepEqual(r.open(), ['high at_one', 'high nameless']);
+  assert.equal(r.rows()[1].detail, 'On');
   r.done();
 });
 

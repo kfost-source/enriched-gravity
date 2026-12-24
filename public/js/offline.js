@@ -79,7 +79,7 @@ export async function updateApp(version) {
 
 const KEEP = 'eg-keep-readings'; // 'no' when the owner switched this off on this device
 const PROJECT = ['id', 'name', 'tier', 'tierName', 'sim', 'nodes', 'nodesOnline', 'links', 'linksOnline'];
-const CHANNEL = ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'precision', 'widget', 'group', 'warnLow', 'warnHigh', 'warnAfterSec'];
+const CHANNEL = ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'precision', 'widget', 'group', 'warnLow', 'warnHigh'];
 const some = (from, keys) => Object.fromEntries(keys.filter((k) => from[k] !== undefined).map((k) => [k, from[k]]));
 /** Everything that is ever saved about a project. Not here: description, brief, settings, guide, controllers, plants. */
 const pick = (p) => ({ ...some(p, PROJECT), scene: p.scene, channelDefs: p.channelDefs.map((c) => some(c, CHANNEL)), values: some(p.values, p.channelDefs.map((c) => c.key)) });

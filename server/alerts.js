@@ -7,6 +7,7 @@ import { log } from './log.js';
 import { col, db, dispensable } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
+import { warnStates } from './schema.js';
 import { latest, broadcast, linksOf, nodeView, quietOf } from './telemetry.js';
 import { automationState } from './automation.js';
 import { JUST_STOPPED } from './limits.js';
@@ -53,20 +54,24 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
   const ahead = (x) => x > t + 5 * SECOND;
   const here = [...nodes, ...links].map((n) => ({ ...n, online: n.online && !ahead(n.lastSeen) }));
   const online = here.some((n) => n.online);
-  for (const c of project.channels) {
-    if (c.kind !== 'sensor') continue;
+  for (const saved of project.channels) {
+    if (saved.kind !== 'sensor') continue;
+    const warns = saved.type === 'boolean' ? warnStates(saved) : null; // saved by an older version, its limits can be any number
+    const c = warns ? { ...saved, warnLow: warns.low ? 0.5 : undefined, warnHigh: warns.high ? 0.5 : undefined } : saved;
     const silent = (live && quiet[c.key]) || SILENT; // equipment on a link may speak only now and then
     const r = readings[c.key], recent = !!r && !ahead(r.t) && t - r.t <= silent;
     const onOff = c.type === 'boolean';
     const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, onOff, at: r?.t };
     // `whole`: the owner named a time, and it has to pass without a break. `once`: it speaks only when it changes.
-    const state = onOff ? { hold: (c.warnAfterSec ?? 0) * SECOND || HOLD_SWITCH, whole: !!c.warnAfterSec, once: live && !!quiet[c.key] } : {};
-    const named = (v) => (onOff ? { detail: c.labels?.[v] ?? (v ? 'On' : 'Off') } : {});
+    const state = onOff ? { hold: (c.warnAfterSec ?? 0) * SECOND || HOLD_SWITCH, whole: c.warnAfterSec * SECOND > HOLD_SWITCH, once: live && !!quiet[c.key] } : {};
+    const named = (v) => (onOff ? { detail: c.labels?.[v] || (v ? 'On' : 'Off') } : {});
     const v = r?.v, span = c.max - c.min;
     // To end, a value has to be back inside by a margin: 2% of the scale, or less in a narrow band.
     const band = c.warnLow !== undefined && c.warnHigh !== undefined ? c.warnHigh - c.warnLow : span;
     const margin = onOff ? 0 : Math.max(0, Math.min(span * 0.02, band * 0.25));
-    const judge = (bad, ok) => (!recent ? 'unknown' : bad ? 'bad' : ok ? 'ok' : 'between');
+    // A switch behind a controller may be quiet for a day. While that controller is away, it may have changed unheard.
+    const unheard = onOff && here.some((n) => n.node && !n.online && n.channels.includes(c.key));
+    const judge = (bad, ok) => (!recent || unheard ? 'unknown' : bad ? 'bad' : ok ? 'ok' : 'between');
     if (c.warnLow !== undefined) out.push({ ...about, ...state, ...named(0), kind: 'low', value: v, bound: c.warnLow, state: judge(v < c.warnLow, v >= Math.min(c.warnLow + margin, c.max)) });
     if (c.warnHigh !== undefined) out.push({ ...about, ...state, ...named(1), kind: 'high', value: v, bound: c.warnHigh, state: judge(v > c.warnHigh, v <= Math.max(c.warnHigh - margin, c.min)) });
     // A reading at the very end of the scale is often a broken or saturated sensor. Zero and percentages

@@ -2,7 +2,7 @@
 // Add, change or remove a sensor or an output by hand. Loaded when first used.
 import { h, field, icon, modal, segmented, select, toast } from '../dom.js';
 import { api } from '../api.js';
-import { safeValue, span, stateName } from '../widgets.js';
+import { safeValue, span, stateName, warnsIn } from '../widgets.js';
 
 const UNITS = ['%', '°C', '°F', 'W', 'V', 'A', 'L', 'L/min', 'bar', 'kPa', 'Pa', 'rpm', 'm/s', 'mm', 'cm', 'g', 'kg', 'ppm', 'pH', 'mS/cm', 'lx', 'dB'];
 let lists = 0;
@@ -69,12 +69,12 @@ export function channelForm(kind, { project, reload, done, old, off }) {
     sensor ? row(field('Warn below (optional)', warnLow), field('Warn above (optional)', warnHigh)) : null);
   const usualField = h('div'), usualHint = 'Shown in Simulation, a little up and down, until a controller sends real readings.';
   // On or off: a limit of one half warns in one of the two states.
-  const both = old?.warnLow !== undefined && old?.warnHigh !== undefined, name01 = [0, 1].map((v) => (old?.labels ? stateName(old, v) : v ? 'On' : 'Off'));
-  const warnWhen = select([['', 'No warning'], ['1', name01[1]], ['0', name01[0]], ...(both ? [['01', 'Either']] : [])], '');
+  const warned = old?.type === 'boolean' ? warnsIn(old).join('') : '', name01 = [0, 1].map((v) => (old?.labels ? stateName(old, v) : v ? 'On' : 'Off'));
+  const warnWhen = select([['', 'No warning'], ['1', name01[1]], ['0', name01[0]], ...(warned === '01' ? [['01', 'Either']] : [])], '');
   const waits = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 28800, 43200, 86400];
   if (old?.warnAfterSec && !waits.includes(old.warnAfterSec)) waits.push(old.warnAfterSec);
-  const warnAfter = select(waits.sort((a, b) => a - b).map((s) => [String(s), span(s)]), '10');
-  const afterField = field('For at least', warnAfter, 'Without a break. A door may stand open for a moment.');
+  const warnAfter = select(waits.sort((a, b) => a - b).map((s) => [String(s), s === 10 ? 'A moment (10 seconds)' : span(s)]), '10');
+  const afterField = field('For at least', warnAfter, 'A longer time has to pass without a break, so that a door may stand open for a while.');
   const onOff = row(field('Warn when it is', warnWhen), afterField);
   const drawAfter = () => afterField.classList.toggle('hidden', !warnWhen.value);
   let ownUsual = !!old;
@@ -116,6 +116,9 @@ export function channelForm(kind, { project, reload, done, old, off }) {
     // Only what was changed here, so that a change made elsewhere meanwhile stays.
     const now = old && inputs();
     const news = old && Object.fromEntries(Object.keys(now).filter((k) => now[k] !== shown[k] && (k in channel || k === 'group')).map((k) => [k, channel[k] ?? null]));
+    // The state and its time are one choice, so they go together.
+    const parts = ['warnLow', 'warnHigh', 'warnAfterSec'];
+    if (old && type === 'boolean' && parts.some((k) => k in news)) for (const k of parts) news[k] = channel[k];
     if (old && !Object.keys(news).length) return close();
     busy = true;
     try {
@@ -144,7 +147,7 @@ export function channelForm(kind, { project, reload, done, old, off }) {
     const put = (el, v) => { el.value = v ?? ''; };
     for (const [el, v] of [[name, old.label], [unit, old.unit], [min, old.min], [max, old.max], [step, old.step], [group, old.group], [warnLow, old.warnLow], [warnHigh, old.warnHigh], [usual, old.sim?.base ?? old.sim?.value]]) put(el, v);
     usualOn.value = old.sim?.value ? '1' : '0';
-    if (type === 'boolean') warnWhen.value = both ? '01' : old.warnHigh !== undefined && old.warnHigh < 1 ? '1' : old.warnLow > 0 ? '0' : '';
+    warnWhen.value = warned;
     warnAfter.value = String(old.warnAfterSec ?? 10);
     key.value = old.key;
     ownKey = true;

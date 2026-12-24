@@ -26,15 +26,21 @@ function gauge(ch) {
 }
 
 /** How an on/off sensor calls this state, inside a sentence. */
-export const stateName = (ch, v) => (ch.labels ? `“${ch.labels[v]}”` : v ? 'on' : 'off');
+export const stateName = (ch, v) => (ch.labels?.[v] ? `“${ch.labels[v]}”` : v ? 'on' : 'off');
 /** A length of time in words. */
 export const span = (sec) => (sec % 3600 === 0 ? `${sec / 3600} hour${sec === 3600 ? '' : 's'}` : sec % 60 === 0 ? `${sec / 60} minute${sec === 60 ? '' : 's'}` : `${sec} seconds`);
+
+/** The states an on/off sensor warns in, 0 and 1: the same rule as `warnStates` in server/schema.js. */
+export function warnsIn({ warnLow: lo, warnHigh: hi }) {
+  const both = lo !== undefined && hi !== undefined;
+  return [(both ? lo > 0 : lo !== undefined) && 0, (both ? hi < 1 : hi !== undefined) && 1].filter((v) => v !== false);
+}
 
 /** The range a sensor should stay in, in words. */
 function limitText(ch) {
   const { warnLow: lo, warnHigh: hi, unit = '' } = ch;
   if (ch.type === 'boolean') {
-    const states = [lo !== undefined && 0, hi !== undefined && 1].filter((v) => v !== false).map((v) => stateName(ch, v));
+    const states = warnsIn(ch).map((v) => stateName(ch, v));
     return states.length ? `Warns when it is ${states.join(' or ')}${ch.warnAfterSec ? ` for ${span(ch.warnAfterSec)}` : ''}` : '';
   }
   if (lo !== undefined && hi !== undefined) return `Should stay between ${lo} and ${hi} ${unit}`.trim();
@@ -163,7 +169,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
       if (ch.type === 'boolean') control.setAttribute('aria-checked', String(!!v));
       else control.value = v;
     }
-    const low = ch.warnLow !== undefined && v < ch.warnLow, warn = low || (ch.warnHigh !== undefined && v > ch.warnHigh);
+    const low = ch.warnLow !== undefined && v < ch.warnLow, warn = ch.kind === 'sensor' && ch.type === 'boolean' ? warnsIn(ch).includes(v ? 1 : 0) : low || (ch.warnHigh !== undefined && v > ch.warnHigh);
     card.classList.toggle('warn', warn);
     if (ch.kind === 'sensor' && !stale) state.textContent = warn && ch.type === 'number' ? (low ? `Too low: under ${ch.warnLow} ${ch.unit}` : `Too high: over ${ch.warnHigh} ${ch.unit}`) : limitText(ch);
   }

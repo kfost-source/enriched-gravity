@@ -253,6 +253,8 @@ test('an on/off sensor warns in the state that is chosen, by hand and in a desig
   assert.deepEqual([leak.warnHigh, leak.warnAfterSec], [0.5, 30]);
   design(id, JSON.parse(JSON.stringify(col.projects.get(id).channels)));
   assert.deepEqual(get('leak'), leak);
+  design(id, [{ key: 'a', label: 'A', kind: 'sensor', type: 'boolean', warnLow: 0, warnHigh: 1 }, { ...pump, warnHigh: 1 }]);
+  assert.deepEqual([get('a').warnLow, get('a').warnHigh, get('pump').warnHigh], [undefined, undefined, 1], 'a range is no warning, and an output has none');
   assert.throws(() => design(id, [{ key: 'x', label: 'X', kind: 'sensor', warnHigh: 5, warnAfterSec: 30 }]), { status: 400 });
 });
 

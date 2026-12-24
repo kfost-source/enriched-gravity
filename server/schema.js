@@ -202,6 +202,15 @@ const SIM_FIELDS = {
 };
 const BIG = 1e9;
 
+/**
+ * The states in which an on/off sensor warns: { low: while off, high: while on }. A limit that stands alone names
+ * its state whatever its number is. Of two, only those count that a reading can cross, so 0 and 1 is just a range.
+ */
+export function warnStates({ warnLow, warnHigh }) {
+  const low = warnLow != null, high = warnHigh != null;
+  return low && high ? { low: warnLow > 0, high: warnHigh < 1 } : { low, high };
+}
+
 export function validateChannels(input) {
   const keys = new Set();
   const out = arr(input, 'channels', 80).map((raw, i) => {
@@ -233,7 +242,10 @@ export function validateChannels(input) {
     if (c.warnHigh != null) ch.warnHigh = num(c.warnHigh, `${w}.warnHigh`, -BIG, BIG);
     // On or off: one half lies between them, so a limit there means "while it is on" or "while it is off",
     // also for a version of the hub that knows nothing more about it.
-    if (type === 'boolean') for (const k of ['warnLow', 'warnHigh']) if (ch[k] !== undefined) ch[k] = 0.5;
+    if (kind === 'sensor' && type === 'boolean') {
+      const { low, high } = warnStates(ch);
+      for (const [k, warns] of [['warnLow', low], ['warnHigh', high]]) if (warns) ch[k] = 0.5; else delete ch[k];
+    }
     if (c.warnAfterSec != null) {
       if (kind !== 'sensor' || type !== 'boolean') fail(`${w}.warnAfterSec`, 'is for on/off sensors');
       if (ch.warnLow === undefined && ch.warnHigh === undefined) fail(`${w}.warnAfterSec`, 'needs warnHigh (warn while it is on) or warnLow (warn while it is off)');

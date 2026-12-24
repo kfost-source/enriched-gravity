@@ -113,6 +113,7 @@ export async function sourceChecks(fx, check, shots, axe) {
         await press('[data-edit="door"]');
         await page.until(`document.querySelector('.modal .field select')?.value === '1'`);
         await set('For at least', '600');
+        assert.ok(!(await page.eval(`document.querySelector('.modal').innerText`)).includes('undefined'));
         await press('.modal .btn.primary', 'Save');
         await says('Warns when it is on for 10 minutes', '.widget[data-key="door"]');
       });
