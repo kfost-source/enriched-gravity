@@ -167,14 +167,15 @@ All of this is written from the makers' documentation and was tested with preten
 - **Passwords** are asked for once and stay in `wifi-passwords.json` in the same folder. They are in no log and never go to the hub. The newer Shelly
   devices never send or get the password itself. The first Shelly generation and Tasmota get it without encryption, so somebody in your network could read it.
   A Tasmota with a password doesn't say who it is without it, so the program asks for that one each time it looks for devices.
-  If the address of such a Tasmota now belongs to another one with a password, that one gets the password once. Then the program stops sending it until you start it again.
+  If the address of such a Tasmota now belongs to another one with a password, that one gets the password once, and then at most
+  once an hour. Until the right one is back and that hour is over, or you start the program again, the plug can't be switched from here.
 - **Devices that run on a battery** sleep and can't be asked. Let them report by themselves: over MQTT, or to an address from **Connect equipment** in the app.
 - **A reading that a device only passes on**, such as one from a Bluetooth thermometer or a gas meter, counts with its own age if the device gives that. If not, its age is
   shown as unknown, and the drivers `wifi_sensor` and `wifi_contact` refuse it. They also refuse readings older than `stale_after`, normally an hour.
 
 **When the program or the network is gone,** a plug must not stay on. So each "on" tells a Shelly or a Tasmota to go off by itself after 120 seconds
 (`back_after`), and the program says it again every half a minute while it runs. If you have set a time in the device itself, such as auto off or
-`PulseTime`, that one counts instead and is not changed; the program says so once. After an "off", a device whose own timer would switch it on again (auto on) counts as a fault. HomeWizard and older Tasmota versions have no such timer: they stay on.
+`PulseTime`, that one counts instead and is not changed; the program says so once. A device whose own timer would end the safe state, such as auto on, counts as a fault. HomeWizard and older Tasmota versions have no such timer: they stay on.
 Shelly's documentation doesn't say whether saying it again starts the time anew. If it doesn't, the plug goes off after 120 seconds.
 Try it before you rely on it: switch the plug on, pull the network cable or stop the program with `kill -9`, and wait.
 As with MQTT, a switch that somebody else turns on is switched back, and nothing that is dangerous when it stays on belongs on such a plug.

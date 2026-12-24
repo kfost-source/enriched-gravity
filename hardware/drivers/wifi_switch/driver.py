@@ -18,6 +18,7 @@ class Driver:
         safe, ask = on == self.settings["safe_on"], self.plug.device.asking()
         self.wanted, self.confirmed = on, None
         self.turns += 1
+        turn = self.turns
         self.switching.append(on)  # a list, because two threads can be here after a hang
         try:
             self.plug.look(ask)  # is it still this device?
@@ -32,12 +33,13 @@ class Driver:
                 self.io.sleep(0.1)
             else:
                 raise OSError("the device did not switch")
-            if safe and timer:
-                raise OSError("a timer in the device will switch it %s again. Turn that off in the device (auto on, or PowerOnState 5)" % ("off" if on else "on"))
+            if safe and (timer or (on and self.plug.ends(on, ask))):
+                raise OSError("a timer in the device will switch it %s again. Turn that off in the device (auto on, auto off, PulseTime or PowerOnState 5)" % ("off" if on else "on"))
         finally:
             self.switching.pop()
             self.turns += 1
-        self.confirmed = (self.turns, on, looked)
+        if self.turns == turn + 1:  # no other command in the meantime
+            self.confirmed = (turn + 1, on, looked)
 
     def write(self, point, value):
         if point != "on":
@@ -47,7 +49,7 @@ class Driver:
     def now(self):
         """Is it on? Never from a look that a command has overtaken."""
         confirmed, self.confirmed = self.confirmed, None
-        if confirmed and confirmed[0] == self.turns and self.io.clock_ms() - confirmed[2] < 2000:
+        if confirmed and confirmed[0] == self.turns and not self.switching and self.io.clock_ms() - confirmed[2] < 2000:
             return confirmed[1]  # the look that confirmed a command also answers the question right after it, once
         for _ in range(3):
             before = self.turns
@@ -65,6 +67,7 @@ class Driver:
         elif self.wanted == safe:
             # Nobody here counts how long it runs, so it goes back.
             self.switch(safe)
+            self.confirmed = None
             raise OSError("something else switched the device, so it was switched back")
         elif self.timed and self.io.clock_ms() - self.renewed > self.settings["back_after"] * 250:
             self.renew(on)
@@ -73,8 +76,9 @@ class Driver:
     def renew(self, on):
         now = self.io.clock_ms()
         try:
-            self.timed = self.plug.again(on, self.settings["back_after"], self.plug.device.asking())
-            self.renewed = now
+            timed = self.plug.again(on, self.settings["back_after"], self.plug.device.asking())
+            if timed is not None:
+                self.timed, self.renewed = timed, now
         except OSError:
             pass  # tried again at the next look, and until then the device keeps its time
         if self.wanted != on:  # safe() came in between, and must have the last word

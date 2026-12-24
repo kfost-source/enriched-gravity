@@ -30,6 +30,8 @@ WANTED_SECONDS = 900   # after that, nobody does
 GONE_SECONDS = 30      # an answer older than this counts no longer
 MOST_WAIT = 60         # between tries with a device that does not answer
 PASSWORDS = "wifi-passwords.json"
+STRANGER_SECONDS = 3600  # before a password is tried again where it was refused or got to another device
+STRANGERS = {}           # (kind, address, id): when that was. For all connections of this program
 
 
 def clock():
@@ -109,7 +111,7 @@ class Device:
 
     def __init__(self, kind, address, number, login=None, fetch=fetch, clock=clock):
         self.kind, self.address, self.id, self.login = KINDS[kind], address, number, login
-        self.fetch, self.clock, self.challenge, self.stranger = fetch, clock, None, False
+        self.fetch, self.clock, self.challenge, self.name = fetch, clock, None, (kind, address, number)
 
     def ask(self, path, method="GET", body=None, login=True, end=None):
         """The JSON it answers with. The password never goes into an address or an error."""
@@ -168,10 +170,10 @@ class Device:
                 self.before_password(ask)
             data = (getattr(self.kind, "look_outputs", self.kind.look) if outputs else self.kind.look)(ask)
             if data["id"] != self.id:
-                self.stranger = True
+                STRANGERS[self.name] = self.clock()
                 raise OSError("another device has the address %s now" % self.address)
         except Locked:
-            self.stranger = True
+            STRANGERS[self.name] = self.clock()
             raise
         except ODD:
             raise OSError("it gives no proper answer")
@@ -179,12 +181,12 @@ class Device:
 
     def before_password(self, ask):
         """These get the password as it is, so first they say who they are. A Tasmota with a password tells that only afterwards.
-        So one that turned out to be another gets no password again until this program is started anew."""
+        So where it was refused or turned out to be another, it is sent once an hour at most."""
         about = self.kind.find(ask)
         if not about or about["id"] not in (None, self.id):
             raise OSError("another device has the address %s now" % self.address)
-        if about["id"] is None and self.stranger:
-            raise OSError("it did not accept the password, or was another device. Put that right, then start this program again")
+        if about["id"] is None and self.clock() - STRANGERS.get(self.name, -STRANGER_SECONDS) < STRANGER_SECONDS:
+            raise OSError("it did not accept the password, or was another device. Put that right and start this program again, or wait an hour")
 
 
 class Reading:
@@ -284,12 +286,21 @@ class Output:
             self.log("[wifi] %s, switch %d: %s" % (self.device.address, self.number, "its own time limit counts" if own else "it can't go back by itself, so it stays as it is if this program or the network fails"))
         return timed
 
-    def again(self, on, seconds, ask):
-        """Says the same once more, so that the time starts anew. Returns whether that time still holds: not if its owner
-        has set one in the device meanwhile, or if it has been switched by somebody else."""
+    def ends(self, on, ask):
+        """Does the device itself end this state after a time?"""
         try:
-            if self.device.kind.limited(ask, self.number, on) or self.look(ask)[0] != on:
+            return self.device.kind.limited(ask, self.number, on)
+        except ODD:
+            raise OSError("it gives no proper answer")
+
+    def again(self, on, seconds, ask):
+        """Says the same once more, so that the time starts anew. Returns whether that time holds: not if its owner has set
+        one in the device meanwhile. None: nothing was said, because somebody else has switched it."""
+        try:
+            if self.device.kind.limited(ask, self.number, on):
                 return False
+            if self.look(ask)[0] != on:
+                return None
             return self.device.kind.switch(ask, self.number, on, seconds)
         except ODD:
             raise OSError("it gives no proper answer")

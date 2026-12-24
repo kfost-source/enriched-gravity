@@ -28,6 +28,9 @@ DRIVERS = os.path.join(HERE, "..", "hardware", "drivers")
 
 
 class Base(unittest.TestCase):
+    def setUp(self):
+        eg_wifi.STRANGERS.clear()
+
     def there(self, device):
         self.addCleanup(device.close)
         return device
@@ -165,7 +168,7 @@ class Asking(Base):
         web.basic, device = "other", self.device("tasmota", web, ("admin", "s3cret"))
         for _ in range(3):
             self.assertRaises(OSError, device.look)
-        self.assertEqual(len([h for _, h in web.sent if "Authorization" in h]), 1, "once and never again")
+        self.assertEqual(len([h for _, h in web.sent if "Authorization" in h]), 1, "once")
 
     def test_a_challenge_is_used_again_until_it_wears_out(self):
         shelly = self.there(pretend.Shelly())
@@ -359,6 +362,21 @@ class Switching(Base):
             plug.state()
         self.assertEqual((late, web.on), ([True], False))
 
+    def test_a_refused_password_is_not_sent_at_every_try(self):
+        """A driver that could not start is made anew at each try to make it safe."""
+        web = self.there(pretend.Tasmota())
+        web.basic, now = "other", [eg_wifi.clock()]
+        wifi = eg_wifi.Wifi(background=False, clock=lambda: now[0])
+        wifi.logins = {"2c3ae8010203": ("admin", "s3cret")}
+        with open(os.path.join(DRIVERS, "wifi_switch", "driver.py"), "rb") as fh:
+            driver = eg_devices.driver_class("wifi_switch", fh.read())
+        settings = {"kind": "tasmota", "address": web.address, "device": "2c3ae8010203", "number": 1, "back_after": 120, "safe_on": False}
+        for more, expected in ((0, 1), (3500, 1), (200, 2)):
+            now[0] += more
+            for _ in range(3):
+                self.assertRaises(OSError, driver, settings, Box(wifi))
+            self.assertEqual(len([h for _, h in web.sent if "Authorization" in h]), expected)
+
     def test_its_button_while_it_is_told_again(self):
         web = self.there(pretend.Shelly())
         plug = self.plug(web)
@@ -372,7 +390,12 @@ class Switching(Base):
             return limited(*args)
         with unittest.mock.patch.object(kind, "limited", pressed):
             plug.state()
-        self.assertEqual((web.on, plug.state()), (False, {"on": False}))
+        self.assertEqual((web.on, plug.timed), (False, True))
+        web.on, web.back_at = True, None  # and pressed again: from now on it has its time once more
+        plug.state()
+        self.assertTrue(web.back_at)
+        web.on = False
+        self.assertEqual(plug.state(), {"on": False})
 
     def test_safe_state_on(self):
         web = self.there(pretend.Shelly())
@@ -382,6 +405,9 @@ class Switching(Base):
         self.assertEqual(self.sets(web), ["id=0&on=true", "id=0&on=false&toggle_after=120"])
         web.back_at = 1
         self.assertEqual(plug.state(), {"on": True})
+        tasmota = self.there(pretend.Tasmota())
+        tasmota.pulse = 150  # it would not stay on
+        self.assertRaisesRegex(OSError, "PulseTime", self.plug, tasmota, "tasmota", 1, safe_on=True)
 
     def test_tasmota(self):
         web = self.there(pretend.Tasmota())
