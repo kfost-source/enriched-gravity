@@ -30,8 +30,11 @@ test('a small board gets them from a real hub and keeps them without it (ordinar
   const url = `/api/projects/${id}/automation`;
   const { doc, base } = (await owner.call('GET', url)).data;
   assert.equal((await owner.call('PUT', url, { base, doc: { ...doc, limits: { refill: { maxOnSec: 3, restSec: 3 } } } })).status, 200);
-  const dir = tempDir();
-  t.after(() => removeDir(dir));
+  const dir = tempDir(), boards = [];
+  t.after(async () => {
+    for (const b of boards) await b.cut(); // first: a running board writes into the folder
+    removeDir(dir);
+  });
   const env = cleanEnv({ EG_URL: hub.origin, EG_NODE_ID: node.id, EG_NODE_KEY: key, LIMITS_FILE: path.join(dir, 'limits'), FAIL_SAFE_AFTER: '1000', PYTHONUNBUFFERED: '1' });
 
   const start = () => {
@@ -46,7 +49,7 @@ test('a small board gets them from a real hub and keeps them without it (ordinar
       },
     };
     for (const s of [run.stdout, run.stderr]) s.on('data', (c) => (board.log += c));
-    t.after(board.cut);
+    boards.push(board);
     return board;
   };
   const press = () => owner.call('POST', `/api/projects/${id}/commands`, { channel: 'refill', value: true, source: 'live hardware' });
