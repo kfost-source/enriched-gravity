@@ -538,6 +538,24 @@ class Looking(Base):
         self.assertLessEqual(most[0], find.AT_ONCE)
         self.assertNotIn("\x1b", said.getvalue())
 
+    def test_a_yes_without_a_network_is_asked_again(self):
+        def ask(question, check):
+            self.assertRaisesRegex(ValueError, "not known", check, "yes")
+            return check("no")
+        with unittest.mock.patch.object(find, "own_network", lambda: None), contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(find.search(self.folder(), ask))
+
+    def test_a_damaged_passwords_file_stops_only_wifi(self):
+        folder, said = self.folder(), []
+        with open(os.path.join(folder, "wifi-passwords.json"), "w", encoding="utf-8") as fh:
+            fh.write("{")
+        point = {"label": "Power", "unit": "W", "type": "number"}
+        got = source.start({"devices": [{"kind": "shelly", "address": "127.0.0.1", "id": "x", "name": "Plug", "points": {"power": point}}]}, folder, said.append)
+        self.addCleanup(got.close)
+        self.assertIn("not in order", said[0])
+        self.assertEqual(len(got.results()), 1)
+        self.assertRaisesRegex(ValueError, "not in order", got.value, "wifi:x/power")
+
     def test_other_things_in_the_network(self):
         class Router(pretend.Web):
             basic = "x"

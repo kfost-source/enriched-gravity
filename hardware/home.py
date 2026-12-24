@@ -6,7 +6,7 @@
     python3 hardware/home.py                           # from then on
 
 It only connects outward, so nothing has to be opened in your router. It finds sensors through your
-MQTT server and, if you agree, tells the hub their names. You then add the ones you want in the app, and
+MQTT server, in your Wi-Fi and over Modbus and, if you agree, tells the hub their names. You then add the ones you want in the app, and
 only their readings are sent. The hub cannot add an output: switches need devices.json and your approval on
 this computer. See DEVICES.md, "The program at home".
 """

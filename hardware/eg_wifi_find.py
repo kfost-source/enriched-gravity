@@ -144,13 +144,19 @@ def addresses(answer):
 def search(folder, ask, answer=None):
     """Ask where to look, look, and print what is there. Returns the devices, or None if the owner doesn't want this."""
     network = own_network()
+
+    def possible(typed):
+        where = addresses(typed)
+        if where == "y" and not network:
+            raise ValueError("This computer's network is not known. Type the addresses of the devices.")
+        return where
     if answer is None:
         print("\nWi-Fi plugs, meters and sensors that answer in your own network, without a server: Shelly, Tasmota, HomeWizard, AirGradient, Awair.")
         if network:
             print("To find them, this computer tries each address in %s once." % network)
-            answer = ask("Look for them now? (yes, no, or their addresses): ", addresses)
+            answer = ask("Look for them now? (yes, no, or their addresses): ", possible)
         else:
-            answer = ask("Their addresses, such as 192.168.1.20 (empty if you have none): ", addresses)
+            answer = ask("Their addresses, such as 192.168.1.20 (empty if you have none): ", possible)
     if answer == "n":
         return None
     if answer == "y":

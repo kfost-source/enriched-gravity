@@ -420,7 +420,7 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   Python modules that a driver uses are not noticed; `approve` names them. No driver is
   confined, so read it before you test or approve it: see [hardware/DEVICES.md](hardware/DEVICES.md).
 
-- **The program at home** (`hardware/home.py`) offers the hub the names of sensors that it finds over MQTT, only after a yes on that
+- **The program at home** (`hardware/home.py`) offers the hub the names of sensors that it finds over MQTT, in your Wi-Fi and over Modbus, only after a yes on that
   computer, and sends readings only for the names that the owner added in the app. Whoever controls the hub could therefore read any sensor that was
   offered. They can't reach an output this way: outputs need `devices.json` and its approval on that computer. The pairing code goes only to the
   address that was typed, over HTTPS, and follows no redirect.

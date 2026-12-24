@@ -21,7 +21,7 @@ def check_settings(settings):
     except (KeyError, TypeError, AttributeError):
         good = False
     if not good:
-        raise ValueError("the part \"wifi\" of home.json is not in order. Start with --add wifi to look for the devices again")
+        raise ValueError("the part \"wifi\" of home.json is not in order. Delete home.json to answer the questions again")
 
 
 def set_up(folder, ask, old):
@@ -42,7 +42,10 @@ def set_up(folder, ask, old):
 class Source:
     def __init__(self, settings, folder, log):
         self.wifi, self.told, self.readings, self.found = Wifi(folder, log), False, {}, []
-        self.wifi.passwords()  # a file that is not in order stops the start, with the reason
+        try:
+            self.wifi.passwords()
+        except (OSError, ValueError) as e:  # these devices have no readings then, but everything else goes on
+            log("[wifi] No Wi-Fi device is read: %s" % e)
         for d in settings["devices"]:
             for key, p in d["points"].items():
                 name = "%s:%s/%s" % (KEY, d["id"], key)
