@@ -76,7 +76,7 @@ function sensorState(doc, byKey, state, readings, dt) {
   for (const [key, c] of byKey) {
     const s = doc.sensors[key] || {}, r = readings[key];
     const min = s.min ?? c.min, max = s.max ?? c.max;
-    const why = !r ? 'has not sent a reading' : r.age < 0 || r.age > (s.maxAgeSec ?? 60) * 1000 ? 'has stopped sending readings' : r.v < min || r.v > max ? 'sends readings that cannot be right' : null;
+    const why = !r ? 'has not sent a reading' : r.age === Infinity ? 'sends a reading of unknown age' : r.age < 0 || r.age > (s.maxAgeSec ?? 60) * 1000 ? 'has stopped sending readings' : r.v < min || r.v > max ? 'sends readings that cannot be right' : null;
     const known = state.sensors[key];
     if (why) state.sensors[key] = { bad: true, wait: SETTLE_MS };
     else if (!known) state.sensors[key] = { bad: false, wait: 0 };

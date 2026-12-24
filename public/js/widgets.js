@@ -161,7 +161,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
   function freshness(now) {
     if (off) nameOff();
     const old = saved || !lastT || now - lastT > Math.max(STALE_MS, to.quiet?.() || 0);
-    if (old && (saved || ch.kind === 'sensor')) state.textContent = lastT ? `Last reading ${ago(lastT)}` : 'No reading yet';
+    if (old && (saved || ch.kind === 'sensor')) state.textContent = lastT ? `Last reading ${ago(lastT)}` : last === null ? 'No reading yet' : 'Age unknown';
     if (old === stale) return;
     stale = old;
     card.classList.toggle('stale', old);
@@ -178,7 +178,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
       freshness(hubNow());
       show(v);
       if (stale) freshness(hubNow());
-      spark?.add(t, v);
+      if (t) spark?.add(t, v); // null: nobody knows how old it is
     },
     history(points) {
       spark?.history(points);

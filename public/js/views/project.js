@@ -59,7 +59,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   const values = {}, times = {};
   let ctl = null, alive = true, lastData = 0;
   const merge = (obj) => {
-    for (const [k, x] of Object.entries(obj)) if (!(times[k] > x.t)) { values[k] = x.v; times[k] = x.t; }
+    for (const [k, x] of Object.entries(obj)) if (!(times[k] > (x.t ?? x.since))) { values[k] = x.v; times[k] = x.t; }
     lastData = Math.max(lastData, ...Object.values(times));
   };
   if (project) merge(project.values);
@@ -114,7 +114,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   };
   /** Pass on readings that came with an answer instead of the live stream, each with its own time. */
   const sync = () => {
-    if (chart && values[chart.key] !== undefined) chart.add(times[chart.key], values[chart.key]);
+    if (chart && values[chart.key] !== undefined && times[chart.key]) chart.add(times[chart.key], values[chart.key]);
     ctl?.onSync?.();
   };
   let asked = 0, got = 0;
@@ -383,7 +383,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     return {
       onSync() {
         twin?.setValues(values, isFresh());
-        for (const w of selWidgets) if (times[w.key] > w.time) w.update(values[w.key], times[w.key]);
+        for (const w of selWidgets) if (times[w.key] !== undefined && times[w.key] !== w.time) w.update(values[w.key], times[w.key]);
       },
       onValues(v, t) {
         twin?.setValues(values, true);
@@ -512,7 +512,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     return {
       onLock: () => widgets.forEach((w) => w.lock(locked)),
       onBack: () => loadHistory(true),
-      onSync: () => { for (const [k, w] of widgets) if (times[k] > w.time) w.update(values[k], times[k]); },
+      onSync: () => { for (const [k, w] of widgets) if (times[k] !== undefined && times[k] !== w.time) w.update(values[k], times[k]); },
       onTick: (now) => widgets.forEach((w) => w.tick(now)),
       onValues(v, t) {
         for (const [k, val] of Object.entries(v)) widgets.get(k)?.update(val, t);
@@ -897,7 +897,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       // Catch up on anything that changed while the connection was down, or before it was there: the project was read first.
       if (missed || JSON.stringify(d.facts) !== JSON.stringify(facts(project))) load(true);
     });
-    on('telemetry', ({ t, clock: hubSays, sim, v }) => {
+    on('telemetry', ({ t, clock: hubSays, sim, v, old }) => { // old: from before, or t is null because nobody knows
       hearClock({ clock: hubSays });
       if (sim !== project.sim) {
         // The first readings of a new source arrive before this page knows about the switch.
@@ -907,8 +907,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
         behind = true;
         return;
       }
-      for (const k of Object.keys(v)) { values[k] = v[k]; times[k] = t; if (chart?.key === k) chart.add(t, v[k]); }
-      lastData = t;
+      for (const k of Object.keys(v)) { values[k] = v[k]; times[k] = t; if (chart?.key === k && t) chart.add(t, v[k]); }
+      lastData = old ? Math.max(lastData, t) : t;
       ctl?.onValues?.(v, t);
     });
     const refresh = (then) => async () => { try { const before = project.revision; await reload(true); if (!alive) return; then(project.revision !== before); ctl?.onTick?.(hubNow()); } catch { if (alive) tryAgainSoon(); } };

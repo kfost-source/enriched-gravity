@@ -186,7 +186,7 @@ function settledAt(a, c, v) {
 
 function readingsOf(project) {
   const t = now(), a = of(project), { acked } = a;
-  const out = Object.fromEntries(Object.entries(latest(project.id)).map(([k, r]) => [k, { v: r.v, age: t - r.t }]));
+  const out = Object.fromEntries(Object.entries(latest(project.id)).map(([k, r]) => [k, { v: r.v, age: r.t === null ? Infinity : t - r.t }]));
   // A controller that confirmed "off" knows better than its last report from before that.
   for (const [k, x] of Object.entries(acked)) {
     if (!x.safe || !out[k]) continue;
@@ -424,6 +424,12 @@ function realOf(a, key) {
   for (const [name, x] of Object.entries(a.state.real)) if (!col.nodes.get(x.node)) stopped(a, name); // its controller was deleted
   return Object.values(a.state.real).filter((x) => key === undefined || x.key === key);
 }
+/** A report from before cannot show that an output has stopped. It may well be running, unless its "off" was confirmed since. */
+function mayRun(a, c, old) {
+  if (!old || !isReading(old.v)) return false;
+  const v = Number(old.v), x = a.acked[c.key];
+  return !same(c, v, safeOf(a.doc, c)) && !settledAt(a, c, v) && !(x?.safe && !(old.t > x.t));
+}
 function runs(a, key, node, unsure = false) {
   const x = a.state.real[nameOf(key, node)];
   if (x && (!x.unsure || unsure)) return;
@@ -540,9 +546,13 @@ const guard = {
   owed: (project, key) => !project.sim?.enabled && !!of(project).state.outs[key]?.owed,
   /** The settings are lost, and with them what is safe. A controller that knows better goes by its own safe values. */
   unreadable: (project) => of(project).broken,
-  /** Readings of live hardware that were just accepted, before this sync's commands. */
-  reported(project, values, node) {
+  /**
+   * Readings of live hardware that were just accepted, before this sync's commands.
+   * @param old those that are not from now: { key: { v, t } }
+   */
+  reported(project, values, node, old = {}) {
     const a = of(project);
+    for (const c of project.channels) if (c.kind === 'actuator' && mayRun(a, c, old[c.key])) runs(a, c.key, node);
     for (const c of project.channels) {
       const v = values[c.key];
       if (c.kind !== 'actuator' || v === undefined) continue;
@@ -613,7 +623,7 @@ const guard = {
    * What real outputs are told outside the normal commands: to go back to rest, on every sync until their
    * controller reports or confirms it. In Simulation this is the only thing hardware is ever told.
    */
-  rest(project, values, acks, node) {
+  rest(project, values, acks, node, old = {}) {
     const a = of(project), out = [], id = (key) => `rest:${node}:${key}`;
     // As with any "off", only a controller that keeps the limits is told the real age.
     const aged = Number.isFinite(col.nodes.get(node)?.limits);
@@ -638,7 +648,7 @@ const guard = {
     if (a.stop && project.sim?.enabled) {
       const live = forHardware(project, a);
       for (const c of live ? Object.values(live.channels) : project.channels) {
-        const v = values[c.key], safe = live ? safeOf(live, c) : 0; // never Live: nobody has said yet what is safe, but off
+        const v = values[c.key] ?? old[c.key]?.v, safe = live ? safeOf(live, c) : 0; // never Live: nobody has said yet what is safe, but off
         if (c.kind === 'actuator' && isReading(v) && !same(c, Number(v), safe) && !out.some((x) => x.channel === c.key)) tell(c.key, safe);
       }
     }
