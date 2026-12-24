@@ -124,12 +124,13 @@ on your own network, where others on that network could read it. With `https://`
 If there are more than fit in the list, disable those you don't need in Home Assistant, or let it send single ones to a secret address (**Connect equipment** on the Hardware tab).
 
 **How old a reading is:** the program asks every 5 seconds, and sends along when Home Assistant last heard from the device. So an age is only as
-right as what Home Assistant reports. Two things to know:
+right as what Home Assistant reports. Three things to know:
 
 - Some integrations tell Home Assistant only about changes. A door that nobody opens for a day then has a reading that is a day old.
 - After a start, Home Assistant repeats old states from its memory, and they look new. So the age counts as unknown for whatever was
   reported in the first 10 minutes, until the device reports again. It is also unknown after a device was away, until it has reported twice.
   If it was away so briefly that the program could not see it, the reading counts as old as the one before.
+- After this computer slept or its clock was set forward, the age counts as unknown until the device reports again.
 
 "Unavailable" and "unknown" are never a reading.
 
