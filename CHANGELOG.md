@@ -75,6 +75,7 @@ devices, controllers and AI connections.
   The choice is kept on each device.
 - **Clearer where people got stuck:** restoring a backup, a new password, an empty project, a design that cannot be imported, and an output that is held back
   now say what is going on and what to do next.
+- **Simulation shows ordinary values** for sensors picked from equipment: a room at 21 °C and a leak sensor that is dry, not the middle of the range.
 - **Settings** end with the version of the app and a link to what changed in it.
 
 ### Safer

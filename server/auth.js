@@ -274,7 +274,7 @@ export function registerAuth(route) {
     if (owner()) throw new HttpError(403, 'setup_closed', 'This instance already has an owner.');
     if (!S.rateLimit(`setup:${ctx.ip}`, 12, 15 * 60_000)) throw new HttpError(429, 'rate_limited', 'Too many attempts. Wait 15 minutes.');
     if (!setupToken || !S.safeEqual(normSetupToken(ctx.body.setupToken), setupToken)) {
-      throw new HttpError(403, 'bad_setup_token', 'That setup token is not correct. Copy the whole line from data/setup-token.txt on the server (capitals and dashes do not matter).');
+      throw new HttpError(403, 'bad_setup_token', 'That setup token is not correct. Copy all of it from the window where you started the hub, or from setup-token.txt in its data folder (capitals and dashes do not matter).');
     }
   };
 
