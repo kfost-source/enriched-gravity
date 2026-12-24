@@ -133,6 +133,7 @@ addresses on your own network. On Linux and Mac, the password file must be reada
 `online` (a topic and the word that means "here") or `stale_after` (the longest age in seconds). Otherwise it is refused.
 The program tells the hub how old each reading is, and counts from the moment the message came. The server's kept messages have no date, so nobody knows the
 age of a reading that is only there because the server had kept it: after a start of this program, that holds until the device sends again.
+If the MQTT server itself stands still for a moment, a message that waited in it can look new for up to about 10 seconds.
 
 For a condition in the hub, such as "no pump while the tank is low", a reading may be 60 seconds old, and an hour if you allow that. A sensor that reports less
 often, or only when something changes, does not fit such a condition: the output would stay off.

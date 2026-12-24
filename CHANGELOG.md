@@ -15,8 +15,9 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 - **Download the programs for controllers** from the hub itself.
 - Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
   one stays away.
-- **The true age of a reading.** A program at home says how old a reading is, for example after the connection was down. The dashboard, history, alerts and
-  limits go by that age. When nobody knows it, the value is shown with "Age unknown", and nothing is switched because of it.
+- **The true age of a reading.** The program at home and the controllers say how old a reading is, also after a restart, a lost connection or a sleep of the
+  computer. The dashboard, history, alerts and limits go by that age. When nobody knows it, the value is shown with "Age unknown", and nothing is switched
+  because of it. An MQTT server that stands still is noticed after 10 seconds. Update the programs from `hardware/` together with the hub.
 - **Your own colors:** choose the accent, "on and good", background, cards and text under **Settings**, for the dark and the light look separately.
   All text stays readable, dashboards and the twin keep their own colors, and warnings, alarms and the emergency stop stay yellow and red.
   The choice is kept on each device.
