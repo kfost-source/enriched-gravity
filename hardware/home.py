@@ -147,6 +147,11 @@ class Home:
             raise ValueError("not a possible reading")
         return number
 
+    def report(self, name):
+        """The value as the hub gets it."""
+        value = self.value(name)
+        return eg_node.with_age(value, self.readings[name].source.age)
+
     # -- called by eg_node.Node for each message and each signed reply ------- #
 
     def outgoing(self):
@@ -169,7 +174,7 @@ class Home:
         for name in self.picked:
             if name in self.offered:
                 try:
-                    readings[name] = self.value(name)
+                    readings[name] = self.report(name)
                 except Exception:  # a device can send anything
                     pass  # left out, so the hub shows it as not reporting
         return {"readings": readings}  # also when it is empty: the hub then answers with what was picked

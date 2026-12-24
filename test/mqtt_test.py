@@ -512,7 +512,7 @@ class AtHome(unittest.TestCase):
         first = next(s for s in SigningHub.syncs if "found" in s)
         self.assertEqual([f["name"] for f in first["found"]], ["air", "door"])
         self.assertNotIn("readings", first)
-        self.assertEqual([s["readings"] for s in SigningHub.syncs if s.get("readings")][0], {"air": 20.5})
+        self.assertEqual([s["readings"] for s in SigningHub.syncs if s.get("readings")][0], {"air": [20.5, None]}, "the server had kept it")
         self.assertFalse(any("door" in s.get("readings", {}) for s in SigningHub.syncs))
 
     def made(self, share=True):
@@ -547,6 +547,42 @@ class AtHome(unittest.TestCase):
         for odd in ({"picked": {}}, {"picked": "door"}, {"find": 1}):
             it.incoming(odd, {})
         self.assertEqual(it.picked, ["door"])
+
+    def test_every_reading_goes_with_its_age(self):
+        it, now = self.made(), [1_000_000]
+        it.mqtt.clock_ms = lambda: now[0]
+        it.mqtt.deliver("air", b'{"t": 20.5}')
+        it.incoming({"picked": ["air#t"]}, it.outgoing())
+        it.outgoing()
+        for later, sent in ((1900, 20.5), (100, [20.5, 2]), (73_000, [20.5, 75])):
+            now[0] += later
+            self.assertEqual(it.outgoing(), {"readings": {"air#t": sent}})
+        it.mqtt.forget()  # the connection was lost
+        self.assertEqual(it.outgoing(), {"readings": {}})
+        it.mqtt.deliver("air/online", b"online", True)
+        it.mqtt.deliver("air", b'{"t": 20.5}', True)
+        self.assertEqual(it.outgoing(), {"readings": {"air#t": [20.5, 75]}}, "the kept one is not newer")
+        it.mqtt.forget()
+        it.mqtt.deliver("air/online", b"online", True)
+        it.mqtt.deliver("air", b'{"t": 21.5}', True)
+        self.assertEqual(it.outgoing(), {"readings": {"air#t": [21.5, None]}}, "nobody knows when it came")
+        it.mqtt.deliver("air", b'{"t": 21.5}')
+        self.assertEqual(it.outgoing(), {"readings": {"air#t": 21.5}})
+
+    def test_a_kept_message_does_not_begin_the_time_again(self):
+        now = [0]
+        topics = eg_topics.Topics(lambda: now[0])
+        reading = topics.reading("t", ["bridge=online"], 100)
+        for _ in range(3):
+            topics.deliver("bridge", b"online", True)
+            topics.deliver("t", b"5", True)
+            self.assertEqual((reading.get(), reading.source.age), ("5", None))
+            now[0] += 40_000
+            topics.forget()
+        topics.deliver("bridge", b"online", True)
+        topics.deliver("t", b"5", True)
+        with self.assertRaisesRegex(OSError, "120 seconds"):
+            reading.get()
 
     def test_no_message_can_break_the_link(self):
         it = self.made()

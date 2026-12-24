@@ -1169,6 +1169,19 @@ class FromTheHub(unittest.TestCase):
         self.rig([[]] * 9, {0: {"limits": signed(hub_set(limits)), "day": right}, 3: {"day": old}, 6: {"limits": signed(hub_set({}, revision=6)), "day": old}}).run()
         self.assertEqual(json.loads(json.loads(self.saved())["kept"])["back"]["pump"][0], "2026-03-10")
 
+    def test_an_old_reading_does_not_release_an_output(self):
+        for reading, sent, allowed in ((50, 50, True), ((50, 0), 50, True), ((50, 30.7), [50, 30], True), ((50, 61), [50, 61], False), ((50, None), [50, None], False)):
+            rig = self.rig([[], [command("c1")], []], {0: {"limits": signed(hub_set({"pump": {"interlocks": [LOW]}}))}}, read=lambda _rig, r=reading: {"level": lambda: r}).run()
+            os.remove(self.file)
+            with self.subTest(reading):
+                self.assertEqual(rig.values[-1]["level"], sent)
+                self.assertEqual(rig.applied, [("pump", 1)] if allowed else [])
+
+    def test_an_age_must_be_a_number_of_seconds(self):
+        for age in (-1, float("nan"), "5"):
+            rig = Rig(hub=[[]] * 2, read=lambda _rig, a=age: {"level": (50, a)}).run()
+            self.assertEqual(rig.values, [{}, {}], age)
+
     def test_time_used_without_a_date_counts_for_the_first_one(self):
         hub = eg_node.HubLimits(eg_node.check_set(hub_set({"pump": {"maxDailySec": 20}})))
         hub.sent("pump", 1)

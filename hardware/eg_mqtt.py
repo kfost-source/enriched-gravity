@@ -226,7 +226,7 @@ class Mqtt(Topics):
                 told = self.problem
             finally:
                 self.ready.clear()
-                self.messages.clear()
+                self.forget()
                 if self.sock:
                     self.drop(self.sock)
             self.closing.wait(pause)

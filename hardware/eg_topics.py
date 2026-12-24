@@ -51,6 +51,7 @@ class Source:
     def __init__(self, topics, where):
         self.topics = topics
         self.topic, _, self.path = where.partition("#")
+        self.age = 0  # of what get() gave last, in seconds. None: nobody knows
         topics.subscribe(topic_ok(self.topic))
 
     def count(self):
@@ -58,11 +59,12 @@ class Source:
         return self.topics.counts.get(self.topic, 0)
 
     def get(self):
-        """(value, its age in seconds, was it an old message that the server had kept)."""
+        """(value, seconds since it came, was it an old message that the server had kept)."""
         message = self.topics.last(self.topic)
         if message is None:
             raise OSError("no message on %s yet" % self.topic)
         payload, at, kept = message
+        self.age = None if kept else (self.topics.clock_ms() - at) / 1000
         return pick(payload, self.path), (self.topics.clock_ms() - at) / 1000, kept
 
     def text(self):
@@ -104,10 +106,19 @@ class Topics:
     """What drivers see. `claim` makes sure that no two devices share a command topic."""
 
     def __init__(self, clock_ms):
-        self.clock_ms, self.messages, self.counts = clock_ms, {}, {}
+        self.clock_ms, self.messages, self.counts, self.before = clock_ms, {}, {}, {}
+
+    def forget(self):
+        """The connection is gone: nothing counts until it comes again."""
+        self.before.update(self.messages)
+        self.messages.clear()
 
     def deliver(self, topic, payload, kept=False):
-        self.messages[topic] = (payload, self.clock_ms(), kept)
+        before = self.messages.get(topic) or self.before.get(topic)
+        if kept and before and before[0] == payload:
+            self.messages[topic] = before  # the same one again: it has not become newer
+        else:
+            self.messages[topic] = (payload, self.clock_ms(), kept)
         self.counts[topic] = self.counts.get(topic, 0) + 1
 
     def last(self, topic):
@@ -139,8 +150,26 @@ class Claimed:
     """The topics for one device."""
 
     def __init__(self, topics, claim):
-        self.source, self.reading, self.online = topics.source, topics.reading, topics.online
-        self._topics, self._claim = topics, claim
+        self.online = topics.online
+        self._topics, self._claim, self._used = topics, claim, []
+
+    def source(self, where):
+        self._used.append(self._topics.source(where))
+        return self._used[-1]
+
+    def reading(self, where, online, stale_after):
+        reading = self._topics.reading(where, online, stale_after)
+        self._used.append(reading.source)
+        return reading
+
+    def begin(self):
+        for source in self._used:
+            source.age = 0
+
+    def age(self):
+        """Of the oldest value that was used since begin(), in seconds. None: nobody knows."""
+        ages = [source.age for source in self._used]
+        return None if None in ages else max(ages, default=0)
 
     def publish(self, topic, payload):
         self._claim(topic_ok(topic))

@@ -94,6 +94,9 @@ def read_sensors():
 
         return {"tank_level": read_ultrasonic_percent, "valve_open": lambda: valve.position}
 
+    If a reading is not from now, give its age in seconds with it, as (value, age). (value, None)
+    means that nobody knows how old it is.
+
     A sensor that raises an error or hangs is logged and left out, and fail_safe() runs once
     when the fault appears. While any sensor is broken, outputs only accept their safe value.
     """
@@ -128,6 +131,16 @@ AGENT = "enriched-gravity-node/1"  # some web hosts turn away Python's own name
 
 class NodeError(Exception):
     pass
+
+
+def with_age(value, age):
+    """How a reading goes to the hub: alone while it is new, otherwise [value, whole seconds], or [value, null]
+    if nobody knows how old it is."""
+    if age is None:
+        return [value, None]
+    if not usable(age) or age < 0:
+        raise ValueError("the age of the reading is not a number of seconds")
+    return value if age < 2 else [value, int(min(age, 9_999_999))]
 
 
 class Node:
@@ -1240,12 +1253,13 @@ class Controller:
             try:
                 if callable(value):
                     value = self.read_one(key, value)
+                value, age = value if isinstance(value, tuple) else (value, 0)
                 if not isinstance(key, str) or not usable(value):
                     raise ValueError("the reading is not a finite number or True/False")
-                values[key] = value
+                values[key] = with_age(value, age)
                 self.mine.add(key)
                 self.others.discard(key)
-                self.readings[key] = (value, time.monotonic())
+                self.readings[key] = (value, time.monotonic() - (math.inf if age is None else age))  # counts as too old
             except Exception as e:
                 self.readings.pop(key, None)
                 fault(str(key), e)

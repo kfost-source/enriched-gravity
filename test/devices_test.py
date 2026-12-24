@@ -680,5 +680,31 @@ class LinuxAccess(unittest.TestCase):
             self.assertRaises(ValueError, self.linux.onewire, serial)
 
 
+
+class Ages(unittest.TestCase):
+    def test_the_age_comes_with_the_reading(self):
+        io = FakeIO()
+        items = [{"id": "tank", "settings": {"value": "tank", "online": "tank/online=yes", "online_too": "", "stale_after": 0, "factor": 1, "offset": 0}, "channels": {"value": "tank"},
+                  "driver": network_driver("mqtt_sensor"), "declaration": {"name": "mqtt_sensor", "uses": ["mqtt"]},
+                  "points": {"value": {"kind": "sensor", "type": "number", "min": -1e9, "max": 1e9}}}]
+        read = eg_devices.Devices(items, io).read
+        io.topics.deliver("tank/online", b"yes")
+        io.topics.deliver("tank", b"5")
+        self.assertRaises(OSError, lambda: eg_devices.Devices(items, FakeIO()).read()["tank"]())
+        self.assertEqual(read()["tank"](), 5)
+        io.sleep(75)
+        self.assertEqual(read()["tank"](), (5, 75))
+        io.topics.deliver("tank", b"6", True)
+        self.assertEqual(read()["tank"](), (6, None))
+
+
+def network_driver(name):
+    path = os.path.join(DRIVERS, name, "driver.py")
+    space = {}
+    with open(path, encoding="utf-8") as fh:
+        exec(compile(fh.read(), path, "exec"), space)
+    return space["Driver"]
+
+
 if __name__ == "__main__":
     unittest.main()

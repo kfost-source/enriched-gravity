@@ -143,7 +143,8 @@ class Bench:
                 raise AssertionError("%s takes %.1f s, and may take 5" % (what, took / 1000))
 
     def read(self, point):
-        return self.timed("a reading", self.devices.read()[point])
+        got = self.timed("a reading", self.devices.read()[point])
+        return got[0] if isinstance(got, tuple) else got
 
     def apply(self, point, value):
         self.timed("a command", lambda: self.devices.apply(point, value))

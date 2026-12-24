@@ -128,6 +128,11 @@ addresses on your own network. On Linux and Mac, the password file must be reada
 
 **When a reading counts.** An MQTT server repeats old messages, so a value alone doesn't show that a device is still there. Each sensor needs
 `online` (a topic and the word that means "here") or `stale_after` (the longest age in seconds). Otherwise it is refused.
+The program tells the hub how old each reading is, and counts from the moment the message came. The server's kept messages have no date, so nobody knows the
+age of a reading that is only there because the server had kept it: after a start of this program, that holds until the device sends again.
+
+For a condition in the hub, such as "no pump while the tank is low", a reading may be 60 seconds old, and an hour if you allow that. A sensor that reports less
+often, or only when something changes, does not fit such a condition: the output would stay off.
 A switch always needs `online`, and counts as switched only when the device itself reports it. If it is switched on by its own button, by
 another program or by a command that arrives late, it is switched back, because nobody here would count how long it runs. That also puts
 the other outputs of this computer in their safe state for a moment. It can take as long as one round with the hub: a few seconds, or

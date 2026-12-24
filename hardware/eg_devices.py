@@ -332,6 +332,7 @@ class DeviceIO:
         self._io, self._owner, self._uses, self._taken = io, owner, declaration["uses"], taken
         self._group = "driver " + declaration["name"] if declaration.get("shares_address") else owner
         self.sleep, self.clock_ms = io.sleep, io.clock_ms
+        self.heard = None  # what it uses of MQTT
 
     def _need(self, access):
         if access not in self._uses:
@@ -364,7 +365,8 @@ class DeviceIO:
         self._need("mqtt")
         if not hasattr(self._io, "mqtt"):
             raise DeviceError("%s: MQTT works on a computer, not on this board" % self._owner)
-        return self._io.mqtt(lambda topic: self._claim("mqtt", "MQTT topic " + topic))
+        self.heard = self._io.mqtt(lambda topic: self._claim("mqtt", "MQTT topic " + topic))
+        return self.heard
 
     def onewire(self, serial):
         self._claim("onewire", "1-Wire serial " + serial)
@@ -399,7 +401,14 @@ class Device:
         return self.handle
 
     def read(self):
-        return self.doing("reading", lambda: self.open().read())
+        """(the driver's readings, how many seconds old they are). None for the age: nobody knows."""
+        def read():
+            handle = self.open()
+            if self.io.heard:
+                self.io.heard.begin()
+            got = handle.read()
+            return got, self.io.heard.age() if self.io.heard else 0
+        return self.doing("reading", read)
 
     def state(self):
         """What the outputs are doing, checked."""
@@ -471,7 +480,8 @@ class Devices:
         return out
 
     def read(self):
-        """{channel: function}. Points of one device share one reading for this round."""
+        """{channel: function}. Points of one device share one reading for this round. A function gives the value, or
+        (value, age in seconds) for one that came over the network a while ago."""
         seen = {}
         return {c: self._reader(d, p, seen) for c, (d, p) in self.by_channel.items()}
 
@@ -486,15 +496,15 @@ class Devices:
                     seen[device.id] = device.read()
                 except Exception as e:
                     seen[device.id] = e
-            got = seen[device.id]
-            if isinstance(got, Exception):
-                raise got
+            if isinstance(seen[device.id], Exception):
+                raise seen[device.id]
+            got, age = seen[device.id]
             value = got.get(point) if isinstance(got, dict) else None
             if value is None:
                 raise DeviceError("%s: no reading for \"%s\"" % (device.id, point))
             if not fits(value, spec):
                 raise DeviceError("%s: %r is not a possible reading for \"%s\"" % (device.id, value, point))
-            return value
+            return value if age is not None and age < 2 else (value, age)
 
         return read
 
