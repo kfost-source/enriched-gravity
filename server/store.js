@@ -9,7 +9,7 @@ import { withoutRestore } from './backup.js';
 import { BackupError } from './backup-file.js';
 import { cfg, masterKey, masterKeyIsFixed } from './config.js';
 import { log } from './log.js';
-import { migrate, UpgradeError } from './migrations.js';
+import { BUSY_EXIT, migrate, UpgradeError } from './migrations.js';
 import { markLastUsed, noticeOlderCopy, patiently } from './older-copy.js';
 
 const file = path.join(cfg.dataDir, 'enriched-gravity.db');
@@ -41,7 +41,7 @@ function open() {
   } catch (e) {
     if (!(e instanceof UpgradeError || e instanceof BackupError)) throw e;
     log.error('cannot_start', e.message);
-    process.exit(1);
+    process.exit((e.cause?.errcode & 0xff) === 5 ? BUSY_EXIT : 1); // 5: SQLITE_BUSY
   }
 }
 

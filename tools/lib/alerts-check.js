@@ -9,14 +9,14 @@ import { Hub } from './hub.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const KINDS = ['low', 'high', 'end', 'silent', 'offline', 'stop', 'limited', 'unprotected', 'dosing', 'off'];
+const KINDS = ['low', 'high', 'end', 'silent', 'offline', 'stop', 'limited', 'unprotected', 'dosing', 'off', 'pump'];
 const STATES = [{}, { acked: -1 }, { snoozed: 1 }, { acked: -1, snoozed: 1 }, { recovering: true }, { simulated: true }];
 
 /** The page is given these alerts in place of the hub's. axe-core then looks at them all. */
 async function everyAlert(fx, hub, project, check, source) {
   const t = Date.now(), at = (hours) => (hours ? t + hours * 3_600_000 : null);
   const one = { project: project.id, projectName: project.name, label: 'pH', value: 7.24, bound: 6.5, unit: 'pH', opened: at(-2), acked: null, snoozed: null, detail: null, recovering: false, simulated: false };
-  const all = KINDS.flatMap((kind) => STATES.map((s) => ({ ...one, ...s, kind, value: ['silent', 'offline'].includes(kind) ? at(-3) : 7.24, detail: kind === 'limited' ? 'its longest run is over' : ['stop', 'dosing', 'off'].includes(kind) ? 'The hub restarted during a dose of pH down. Look at the tank and the pumps before you press Continue.' : null, acked: at(s.acked), snoozed: at(s.snoozed) })))
+  const all = KINDS.flatMap((kind) => STATES.map((s) => ({ ...one, ...s, kind, value: ['silent', 'offline'].includes(kind) ? at(-3) : 7.24, detail: kind === 'limited' ? 'its longest run is over' : ['stop', 'dosing', 'off', 'pump'].includes(kind) ? 'The hub restarted during a dose of pH down. Look at the tank and the pumps before you press Continue.' : null, acked: at(s.acked), snoozed: at(s.snoozed) })))
     .map((a, i) => ({ id: i + 1, ...a }));
   all.push({ ...one, id: 'date', project: null, projectName: 'Hub', kind: 'date', value: t, bound: at(-1500) });
   const quiet = all.filter((a) => a.snoozed);

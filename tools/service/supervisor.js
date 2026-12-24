@@ -25,6 +25,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { DAMAGED, isLasting, keepAutomationSafe, keepStops } from '../../server/automation-restore.js';
 import { keepDosed } from '../../server/dosing-restore.js';
+import { BUSY_EXIT } from '../../server/migrations.js';
 import { forgetLastUsed } from '../../server/older-copy.js';
 
 const DB = 'enriched-gravity.db';
@@ -457,6 +458,7 @@ export async function supervise({ app, data, settings, write, timing, stopped })
     if (!mine.trial) {
       mine.trial = { id: change.id, before: databaseCopies(data) };
       delete mine.notice;
+      delete mine.waits;
       save();
     }
     const { trial } = mine;
@@ -470,18 +472,27 @@ export async function supervise({ app, data, settings, write, timing, stopped })
           swapDatabase(data, mine, save, path.join('backups', copy.file), 'aside');
         }
         await free(readOwn());
-        for (let tries = 1; !ending; tries++) {
+        for (let tries = 1; !ending; ) {
           say(`trying version ${change.to}`);
           start(change.to);
           problem = await hub.trial(timing);
           // Right after the computer started, an address or a disk may not be ready yet.
-          if (!problem || !hub.ended || tries === 3) break;
+          if (!problem || !hub.ended) break;
+          // The version is not at fault, so it is not undone for this, however long it takes.
+          if ((await hub.gone) === BUSY_EXIT) {
+            if (!mine.waits) {
+              mine.waits = 'Another program is using the database, most likely one that copies the data, or a hub that somebody started by hand. Stop it. Then the new version starts by itself.';
+              tell();
+            }
+            say(mine.waits);
+          } else if (tries++ === 3) break;
           await Promise.race([over, sleep(3 * timing.second)]);
         }
       } catch (e) {
         if (e instanceof Unfinished) throw e;
         problem = e.message;
       }
+      delete mine.waits; // saved with what comes next
       if (ending) return; // not a verdict: it is tried again at the next start
       if (problem) {
         say(`version ${change.to} does not work: ${problem}`);
@@ -546,6 +557,7 @@ export async function supervise({ app, data, settings, write, timing, stopped })
       say('an earlier change was given up before it was decided');
       undo(mine.trial);
       delete mine.trial;
+      delete mine.waits;
       save();
     }
     if (change && mine.done?.id !== change.id) await tryOut(change);

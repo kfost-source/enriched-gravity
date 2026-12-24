@@ -100,6 +100,9 @@ overdue.
 
 Whenever it stops during a dose, the longest time that `maxOnSec` could allow is counted as given, not only the dose.
 
+A pump that runs although it should be off raises the most urgent alert, also while dosing is switched off or the emergency stop is on. It stays until the pump
+has been off for a minute, and if dosing stopped because of it, until the owner continues.
+
 While it is stopped, an alert says why and what to look at. It counts in the menu although dosing only runs in Simulation. A wait that
 ends by itself, such as for mixing or for a fresh reading, raises none. Neither does a wait for a calibration, for a range, for fresh water
 or for a pump that the plan does not have: only the Dosing tab shows those.

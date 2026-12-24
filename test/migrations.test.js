@@ -11,7 +11,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { migrate, MIGRATIONS, UpgradeError } from '../server/migrations.js';
+import { BUSY_EXIT, migrate, MIGRATIONS, UpgradeError } from '../server/migrations.js';
 import { createV010, PASSWORD, totp } from './fixtures/v0.1.0.js';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -189,7 +189,7 @@ test('nothing is upgraded while another copy of the app has the database open', 
   const other = new DatabaseSync(dbFile(dir));
   other.prepare('SELECT COUNT(*) FROM docs').get();
   const app = await startApp(dir);
-  assert.equal(app.child.exitCode, 1);
+  assert.equal(app.child.exitCode, BUSY_EXIT, 'so that an installer knows that this version is not at fault');
   assert.match(app.output, /Another program is using this database/);
   other.exec("INSERT INTO docs VALUES ('meta', 'late', '{}')"); // the running copy carries on
   assert.equal(version(other), 0);

@@ -180,6 +180,25 @@ test('a version that stops once while it starts, as after a restore at that mome
   assert.equal(s.report().done.result, 'ok');
 });
 
+test('another program that holds the database is no reason to undo an update', async (t) => {
+  const s = await setUp(t);
+  await install(s);
+  // As server/store.js ends when it has waited long enough.
+  s.add('two', { schema: 2 });
+  const index = s.at('app/versions/two/server/index.js');
+  fs.writeFileSync(index, `import fs from 'node:fs';\nif (fs.existsSync(${JSON.stringify(s.at('held'))})) process.exit(75);\nawait import('./real.js');`);
+  fs.writeFileSync(s.at('app/versions/two/server/real.js'), app({ schema: 2 }));
+  fs.writeFileSync(s.at('held'), '');
+  s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'two' } });
+  const log = await s.runUntil(/(trying version two[^]*){6}/);
+  assert.match(log, /Another program is using the database/);
+  assert.doesNotMatch(log, /does not work|is back/);
+  assert.deepEqual([s.report().done.id, s.report().waits.slice(0, 15)], ['c1', 'Another program'], 'no verdict yet');
+  fs.rmSync(s.at('held'));
+  await s.runUntil(/version two works/);
+  assert.deepEqual([s.report().done.result, s.report().waits, s.notes()], ['ok', undefined, { schema: 2, notes: ['from before'] }]);
+});
+
 test('a version that never answers is undone too, and the next start does not try it again', async (t) => {
   const s = await setUp(t);
   await install(s);

@@ -434,7 +434,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     }
     if (!alive) await takeBack(state, `The service did not start. Its log may say why: ${sys.logHint}`);
     if (act.dry) return say('  would wait until it works, and put the version before back if it does not');
-    if (!(await wait(() => report().done?.id === id, patience))) fail(`There is no verdict yet. The service goes on trying. Look at its log: ${sys.logHint}`);
+    if (!(await wait(() => report().done?.id === id, patience))) fail(`There is no verdict yet. The service goes on trying.${typeof report().waits === 'string' ? ` ${plain(report().waits)}` : ''} Look at its log: ${sys.logHint}`);
     const { done } = report();
     if (done.result !== 'ok') await takeBack(state, [done.reason].flat().map(plain).join('\n  '));
     const now = readState();

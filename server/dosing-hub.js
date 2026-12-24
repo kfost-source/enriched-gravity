@@ -7,7 +7,7 @@ import { audit, col, db, transaction } from './store.js';
 import * as S from './security.js';
 import { uptime } from './clock.js';
 import { HttpError } from './security.js';
-import { BY_OWNER, PlanError, checkPlan, decide, isPlan, newDosing, pumpsOf, usedOf } from './dosing.js';
+import { BY_OWNER, PlanError, checkPlan, decide, isLoose, isPlan, newDosing, pumpsOf, runsOn, usedOf } from './dosing.js';
 import { Tank, tankFor } from './dosing-sim.js';
 import { newState, noteSent, step, wallClock } from './limits.js';
 import { broadcast, latest } from './telemetry.js';
@@ -279,10 +279,18 @@ export const hasDosing = (project) => !!of(project).plan || of(project).broken;
 export function waitsForOwner(project) {
   const d = of(project);
   if (!project.sim?.enabled) return [];
+  // First of all, and also while dosing is off, has no plan any more or cannot be read: a pump that nobody stops.
+  const plan = countedPlan(d), why = d.state?.phase === 'stopped' ? d.state.why : null, now = d.status?.loose ?? [];
+  const isStopped = !!d.plan && !d.broken && !!plan && isLoose(why, pumpsOf(plan).map((p) => p.output)); // until the owner continues
+  const texts = [isStopped ? why : null, ...now.filter((k) => !isStopped || !isLoose(why, [k])).map(runsOn)].filter(Boolean);
+  const loose = texts.length ? [{ kind: 'pump', subject: 'dosing', label: 'A dosing pump', detail: `${texts.join(' ')}${isStopped ? ' Nothing is dosed until you press Continue on the Dosing tab. First check the tank: nobody knows how much went in.' : ''}` }] : [];
+  return [...loose, ...othersThatWait(d, isStopped)];
+}
+function othersThatWait(d, isTold) {
   if (d.broken) return [{ kind: 'off', subject: 'plan', label: NAME, detail: 'The saved dosing plan cannot be read, so nothing is dosed. On the Dosing tab, make a new plan or delete this one, or restore a backup.' }];
   if (!d.plan) return [];
   if (!d.enabled) return isHubsReason(d.offReason) ? [{ kind: 'off', subject: 'dosing', label: NAME, detail: `${d.offReason} Look at the plan and the tank, then preview dosing and switch it on again on the Dosing tab.` }] : [];
-  return d.state?.phase === 'stopped' ? [{ kind: 'dosing', subject: 'dosing', label: NAME, detail: `${d.state.why} Nothing is dosed until you press Continue on the Dosing tab. First check that every pump is off, that the tank is mixed, and that pH and EC read what you expect.` }] : [];
+  return d.state?.phase === 'stopped' && !isTold ? [{ kind: 'dosing', subject: 'dosing', label: NAME, detail: `${d.state.why} Nothing is dosed until you press Continue on the Dosing tab. First check that every pump is off, that the tank is mixed, and that pH and EC read what you expect.` }] : [];
 }
 /** What to tell the owner before a run by hand that can give more than the amount for 24 hours, or null. @param sec the longest it may run */
 export function overDay(project, c, sec) {

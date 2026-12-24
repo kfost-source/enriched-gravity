@@ -481,6 +481,49 @@ test('the emergency stop raises an alert at once, and releasing it ends the aler
   await until('stop', false);
 });
 
+test('a dosing pump that nobody stops is an alert, whatever dosing is switched to', async () => {
+  Date.now = () => clock;
+  const { run, waitsForOwner } = await import('../server/dosing-hub.js');
+  const pump = (output) => ({ output, mlPerSec: 0.5, doseMl: 5, dailyMl: 60 });
+  const plan = { version: 1, sensors: { ph: 'ph', ec: 'ec', level: 'level' }, mixer: 'mixer', batch: 'b', litres: 100, acid: pump('acid'), base: pump('base'), feeds: [pump('feed')], mixSec: 120, steadySec: 30, oppositeSec: 14_400, maxDoses: 10, calibrateDays: 30 };
+  const act = (key) => ({ key, label: key, kind: 'actuator', type: 'boolean', unit: '', min: 0, max: 1 });
+  const p = rig([sensor('ph'), sensor('ec'), sensor('level'), act('mixer'), act('acid'), act('base'), act('feed')], true), other = rig([sensor('ph')], true);
+  const doc = { ...EMPTY, limits: {} };
+  let stop = false;
+  const go = (seconds, on = {}) => {
+    for (let i = 0; i < seconds; i++) {
+      clock += SECOND;
+      const readings = Object.fromEntries(Object.entries({ ph: 6, ec: 1.5, level: 80, mixer: 1, acid: 0, base: 0, feed: 0, ...on }).map(([k, v]) => [k, { v, age: 500 }]));
+      run(p.project, { elapsed: SECOND, stop, byHub: false, readings, usable: Object.fromEntries(Object.keys(readings).map((k) => [k, { ok: true }])), outs: {}, manual: {}, doc });
+      watch((x) => (x.id === p.id ? { stop, limited: [], unprotected: [], waiting: waitsForOwner(x) } : null));
+    }
+  };
+  const pumps = () => db.prepare("SELECT * FROM alerts WHERE project = ? AND kind = 'pump' AND cleared IS NULL").all(p.id);
+  db.prepare("INSERT INTO dosing (project, plan, state, enabled, off_reason) VALUES (?, ?, ?, NULL, 'You switched it off.')").run(p.id, JSON.stringify(plan), '{"phase":"x"}');
+  // What is saved is no state yet, so dosing is stopped already, for another reason, and off. Nothing of that waits for the owner.
+  go(5);
+  assert.deepEqual(p.open(), []);
+  go(40, { acid: 1 });
+  assert.match(pumps()[0].detail, /"acid" runs although it should be off\. Cut its power/);
+  assert.deepEqual(p.open(), ['pump dosing']);
+  stop = true;
+  go(20, { acid: 1 });
+  assert.deepEqual(p.open(), ['pump dosing', 'stop project'].sort(), 'a stop does not hide it');
+  stop = false;
+  go(5, { acid: 0 });
+  go(5, { acid: 1 });
+  go(20, { acid: 0 });
+  assert.equal(pumps().length, 1, 'a relay that chatters is one alert');
+  go(65);
+  assert.deepEqual(p.open(), []);
+  // And one that begins during the emergency stop.
+  stop = true;
+  go(40, { base: 1 });
+  assert.equal(pumps().length, 1);
+  p.done();
+  other.done();
+});
+
 test('reading, acknowledging and snoozing over the network', async (t) => {
   Date.now = real; // the hub runs on real time
   const { hub, owner } = await Hub.claimed(t);
