@@ -6,9 +6,10 @@ import { lived } from './lived.js';
 import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
 import { designFor, TIERS } from './templates.js';
-import { checkDesign, checkSource, saveDesign } from './automation.js';
+import { checkDesign, checkSource, hasLimits, saveDesign } from './automation.js';
 import { outputFacts } from './automation-format.js';
-import { latest, broadcast, deleteProjectData, forgetProject, resetSim, switchSource, nodeView, safeUnknown, safeValues } from './telemetry.js';
+import { hasDosing, reliesOn } from './dosing-hub.js';
+import { latest, broadcast, deleteProjectData, forgetProject, redesignSim, switchSource, linksOf, nodeView, quietOf, safeUnknown, safeValues } from './telemetry.js';
 import { hubClock } from './clock.js';
 
 const now = S.now;
@@ -64,7 +65,7 @@ export function validateSettings(input, base = {}) {
 }
 
 export function summary(p) {
-  const nodes = col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView);
+  const nodes = col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView), links = linksOf(p.id).filter((l) => !l.node); // what a controller found counts with the controller
   return {
     id: p.id,
     name: p.name,
@@ -78,6 +79,8 @@ export function summary(p) {
     objects: p.scene.objects.length,
     nodes: nodes.length,
     nodesOnline: nodes.filter((n) => n.online).length,
+    links: links.length,
+    linksOnline: links.filter((l) => l.online).length,
     guideDone: p.guide.steps.filter((s) => s.done).length,
     guideSteps: p.guide.steps.length,
   };
@@ -94,10 +97,13 @@ export function view(p) {
     scene: p.scene,
     channelDefs: p.channels,
     safe: safeValues(p),
+    dosing: hasDosing(p),
     safeUnknown: safeUnknown(p),
     plantRecords: !!hasPlants.get(p.id, p.id).n,
     guide: p.guide,
     nodeList: col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView),
+    linkList: linksOf(p.id),
+    quiet: quietOf(p.id),
     values: latest(p.id),
   };
 }
@@ -148,19 +154,34 @@ export function applyDesign(p, design, actor, ip = '') {
       throw new HttpError(403, 'output_limits', `While AI control is on, or the project uses live hardware, a connection cannot add or remove outputs or change their name, type, unit, min, max, step or precision: ${keys.join(', ')}. Ask the owner to make this change, or to switch the project to Simulation, with AI control off, while you redesign.`);
     }
   }
+  const kept = [];
+  if (next.channels && actor !== 'owner') {
+    // What an output starts with in Simulation would switch it at the next start of the hub.
+    for (const c of next.channels) {
+      const old = p.channels.find((x) => x.key === c.key && x.kind === 'actuator');
+      if (!old || c.kind !== 'actuator' || !(hasLimits(p, c.key) || reliesOn(p, c.key))) continue;
+      if (JSON.stringify([c.initial, c.sim]) !== JSON.stringify([old.initial, old.sim])) kept.push(c.key);
+      for (const k of ['initial', 'sim']) {
+        if (old[k] === undefined) delete c[k];
+        else c[k] = old[k];
+      }
+    }
+  }
   const offs = next.channels && checkDesign(p, next.channels, actor);
   if (!changed.length) throw new HttpError(400, 'invalid_design', 'Nothing to update: send scene, channels or guide.');
   const missing = unboundKeys(next.scene ?? p.scene, next.channels ?? p.channels);
   if (missing.length) warnings = [`The scene binds to channels that are not defined: ${missing.join(', ')}`];
   if (offs?.stays.length) warnings.push(`“Off” stays as it was: ${offs.stays.join(', ')}. The owner can change it on the Automation tab.`);
+  const before = p.channels;
   next.revision = p.revision + 1;
+  if (kept.length) warnings.push(`These outputs have limits or belong to dosing, so the value they start with was not changed: ${kept.join(', ')}. Only the owner can change it.`);
   next.updated = now();
   if (actor !== 'owner') next.designedBy = actor;
   saveDesign(p, offs, () => {
     col.projects.update(p.id, next);
     audit(actor, 'design_updated', `${p.name}: ${changed.join(', ')}`, ip);
   });
-  if (next.channels) resetSim(p.id, { machines: true });
+  if (next.channels) redesignSim(p, before);
   broadcast(p.id, 'design', { revision: p.revision, by: actor });
   return { revision: p.revision, updated: changed, warnings };
 }

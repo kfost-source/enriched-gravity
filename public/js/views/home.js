@@ -2,18 +2,20 @@
 // Overview: every project at a glance, the "+" widget, and the AI connection card.
 import { h, clear, icon, ago, busy, toast } from '../dom.js';
 import { api, session, remembered, hubLost } from '../api.js';
+import { connected } from '../connected.js';
 import { TAGLINE, MACHINE } from '../catalog.js';
 
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 function projectCard(p) {
+  const { all, online } = connected(p);
   const source = p.sim
     ? h('span.chip.aqua', h('span.dot'), 'Simulation')
     : hubLost()
       ? h('span.chip.warn', h('span.dot'), 'Hardware not known')
-    : p.nodesOnline
-      ? h('span.chip.ok', h('span.dot.pulse'), `Live · ${p.nodesOnline} of ${p.nodes} controllers online`)
-      : h('span.chip.warn', h('span.dot'), p.nodes ? 'Hardware offline' : 'No hardware yet');
+    : online
+      ? h('span.chip.ok', h('span.dot.pulse'), `Live · ${online} of ${all} online`)
+      : h('span.chip.warn', h('span.dot'), all ? 'Hardware offline' : 'No hardware yet');
   const pct = p.guideSteps ? Math.round((p.guideDone / p.guideSteps) * 100) : 0;
   return h('a.card.pcard', { href: `#/p/${p.id}` },
     h('div.row.between', h('span.eyebrow', p.tierName), icon('arrow', 16)),
@@ -30,7 +32,7 @@ export function homeView(main, projects) {
     const value = h('span', '–'), unit = h('small');
     return { el: h('div.card.flat.stat', h('span.round', icon(ic, 20)), h('div.grow', h('span.label', label), h('div.value', value, unit))), set(v, u = '') { value.textContent = String(v); unit.textContent = u; } };
   };
-  const st = { projects: stat('Projects', 'cube'), nodes: stat('Controllers online', 'chip'), sim: stat('In simulation', 'wave'), ai: stat('AI connections', 'spark') };
+  const st = { projects: stat('Projects', 'cube'), nodes: stat('Equipment online', 'chip'), sim: stat('In simulation', 'wave'), ai: stat('AI connections', 'spark') };
   const grid = h('section.grid.mt');
   const addTitle = h('h3');
   const add = h('a.card.pcard.add', { href: '#/new' },
@@ -50,10 +52,10 @@ export function homeView(main, projects) {
 
   /** Only cards whose content changed are replaced; the rest stay as they are. */
   function draw(list) {
-    const nodes = list.reduce((n, p) => n + p.nodes, 0);
+    const nodes = list.reduce((n, p) => n + connected(p).all, 0);
     st.projects.set(list.length);
     if (hubLost() && nodes) st.nodes.set('–', 'not known');
-    else st.nodes.set(list.reduce((n, p) => n + p.nodesOnline, 0), nodes ? `of ${nodes}` : '');
+    else st.nodes.set(list.reduce((n, p) => n + connected(p).online, 0), nodes ? `of ${nodes}` : '');
     st.sim.set(list.filter((p) => p.sim).length);
     machine.classList.toggle('hidden', list.some((p) => p.name === MACHINE.name));
     addTitle.textContent = list.length ? 'New project' : 'Create your first project';

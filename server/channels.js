@@ -63,6 +63,30 @@ function channelFrom(input) {
   }
 }
 
+export const keyInUse = (p, key) => p.channels.some((c) => c.key === key);
+/** Whether an earlier sensor or output had this key: its readings, its running time and an "off" that still waits stay its own. */
+export const keyUsedOnce = (p, key) => !!known.get({ p: p.id, k: key }).n || remembersOutput(p, key) || commandWaits(p.id, key);
+
+/** Adds these to the project, in a transaction together with what `more` writes. */
+export function addChannels(p, added, ip, more) {
+  if (p.channels.length + added.length > 80) refuse(409, 'too_many_channels', 'A project holds up to 80 sensors and outputs.');
+  let channels;
+  try {
+    channels = validateChannels([...p.channels, ...added]);
+  } catch (e) {
+    if (e instanceof Invalid) refuse(400, 'invalid_design', e.message.replace(/^channels\[\d+\]\.?/, ''));
+    throw e;
+  }
+  checkDesign(p, channels, 'owner');
+  transaction(() => {
+    col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
+    audit('owner', 'design_updated', `${p.name}: ${added.map((c) => `${c.kind === 'sensor' ? 'sensor' : 'output'} "${c.label}" (${c.key})`).join(', ')} added`, ip);
+    more?.();
+  });
+  // The simulator goes on as it is, and gives the new ones their first value by itself.
+  broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
+}
+
 export function registerChannels(route) {
   route('POST', '/api/projects/:id/channels', { auth: 'session' }, (ctx) => {
     const p = col.projects.get(ctx.params.id);
@@ -71,18 +95,9 @@ export function registerChannels(route) {
     const { revision, channel } = ctx.body;
     if (revision !== p.revision) refuse(409, 'design_changed', 'The project was changed meanwhile, in another window or by an AI. Look at it again, then add this once more.');
     const c = channelFrom(channel);
-    if (p.channels.length >= 80) refuse(409, 'too_many_channels', 'A project holds up to 80 sensors and outputs.');
-    if (p.channels.some((x) => x.key === c.key)) refuse(409, 'key_used', `The key "${c.key}" is in use already. Choose another one.`);
-    // Its readings, its running time and an "off" that still waits belong to the one from before.
-    if (known.get({ p: p.id, k: c.key }).n || remembersOutput(p, c.key) || commandWaits(p.id, c.key)) refuse(409, 'key_used', `The key "${c.key}" belonged to an earlier sensor or output, and its history is kept. Choose another one.`);
-    const channels = [...p.channels, c];
-    checkDesign(p, channels, 'owner');
-    transaction(() => {
-      col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
-      audit('owner', 'design_updated', `${p.name}: ${c.kind === 'sensor' ? 'sensor' : 'output'} "${c.label}" (${c.key}) added`, ctx.ip);
-    });
-    // The simulator goes on as it is, and gives the new one its first value by itself.
-    broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
+    if (keyInUse(p, c.key)) refuse(409, 'key_used', `The key "${c.key}" is in use already. Choose another one.`);
+    if (keyUsedOnce(p, c.key)) refuse(409, 'key_used', `The key "${c.key}" belonged to an earlier sensor or output, and its history is kept. Choose another one.`);
+    addChannels(p, [c], ctx.ip);
     return { project: view(p), key: c.key };
   });
 }

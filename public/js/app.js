@@ -4,6 +4,7 @@ import { h, clear, icon, toast, errorState, busy, skipTo } from './dom.js';
 import { api, session, forgetAll, setUnattended, hubLost } from './api.js';
 import { tellRestored } from './restored.js';
 import { updateApp, savedCopy, eraseCopy, keepCopy } from './offline.js';
+import { connected } from './connected.js';
 import { homeView } from './views/home.js';
 import { alertsView, needsAttention, words } from './views/alerts.js';
 import { projectView, tabName } from './views/project.js';
@@ -103,11 +104,11 @@ function drawProjectNav() {
   projectsTitle.classList.toggle('hidden', !projects.length);
   const here = location.hash.split('?')[0] || '#/';
   const mark = (a, on) => { a.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); };
-  const sig = JSON.stringify(projects.map((p) => [p.id, p.name, p.sim, !!p.nodesOnline]).concat(hubLost()));
+  const sig = JSON.stringify(projects.map((p) => [p.id, p.name, p.sim, !!connected(p).online]).concat(hubLost()));
   if (projectNavEl.dataset.sig !== sig) {
     projectNavEl.dataset.sig = sig;
-    clear(projectNavEl).append(...projects.map((p) => h('a', { href: `#/p/${p.id}`, 'data-tip': `Open ${p.name}. ${p.sim ? 'It runs in simulation.' : hubLost() ? 'The hub cannot be reached, so the state of its hardware is not known.' : p.nodesOnline ? 'Its hardware is online.' : 'Its hardware is offline.'}` },
-      icon('cube', 18), h('span.dot', { style: { color: p.sim ? 'var(--muted)' : p.nodesOnline && !hubLost() ? 'var(--good)' : 'var(--faint)' } }), h('span.name', p.name))));
+    clear(projectNavEl).append(...projects.map((p) => h('a', { href: `#/p/${p.id}`, 'data-tip': `Open ${p.name}. ${p.sim ? 'It runs in simulation.' : hubLost() ? 'The hub cannot be reached, so the state of its hardware is not known.' : connected(p).online ? 'Its hardware is online.' : 'Its hardware is offline.'}` },
+      icon('cube', 18), h('span.dot', { style: { color: p.sim ? 'var(--muted)' : connected(p).online && !hubLost() ? 'var(--good)' : 'var(--faint)' } }), h('span.name', p.name))));
   }
   document.documentElement.style.setProperty('--tabs', NAV.length + projects.length); // for tabs of equal width
   for (const a of projectNavEl.children) mark(a, here === a.hash || here.startsWith(`${a.hash}/`));

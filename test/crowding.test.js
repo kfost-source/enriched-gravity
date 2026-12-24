@@ -2,19 +2,11 @@
 // Nobody can use up what the owner needs, and nothing finishes for somebody who may no longer ask.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Hub, Browser, NodeClient, DAY, MINUTE, PASSWORD } from './support/hub.js';
+import { Hub, Browser, NodeClient, DAY, MINUTE, PASSWORD, begin } from './support/hub.js';
 
 const from = (i) => ({ 'X-Forwarded-For': `203.0.113.${i % 250}` });
-/** A request whose body is finished later, by calling the result's `end`. */
-function begin(hub, url, headers, body, first = 1) {
-  const req = http.request({ host: '127.0.0.1', port: hub.port, method: 'POST', path: url, agent: false, headers: { Host: new URL(hub.origin).host, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), ...headers } });
-  const status = new Promise((resolve, reject) => req.on('response', (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject));
-  req.write(body.slice(0, first));
-  return { req, status, end: () => (req.end(body.slice(first)), status) };
-}
 
 test('strangers cannot lock the owner out, and cannot borrow the allowance of a trusted browser', async (t) => {
   const { hub, owner } = await Hub.claimed(t, { EG_TRUST_PROXY: '1' });
