@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Tells the owner about alerts outside the app: through ntfy, or a webhook. Off until the owner sets it up.
+// Where to send is in the database, with its secrets sealed. What was told is in the file data/notified instead: that
+// way it is still known after an update that was undone, or when somebody puts an older database in place, and nothing
+// is sent twice. It is not part of a backup.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { message, waits } from '../public/js/alert-words.js';
+import { alsoShow, openAlerts } from './alerts.js';
+import { cfg } from './config.js';
+import { uptime } from './clock.js';
+import { log } from './log.js';
+import { NotSent, checkAddress, confirmAddress, post } from './notify-send.js';
+import { replaceFile } from './older-copy.js';
+import * as S from './security.js';
+import { HttpError } from './security.js';
+import { audit, col, transaction } from './store.js';
+
+const now = S.now;
+const MINUTE = 60_000, HOUR = 3_600_000;
+const MOST = 3; // destinations
+const BUNDLE = MINUTE; // what comes within a minute is one message
+const PER_HOUR = 20;
+const RETRY = [MINUTE, 5 * MINUTE, 30 * MINUTE]; // then every hour
+const GIVE_UP = 24 * HOUR;
+const FAILING = 3; // tries in a row, then there is an alert in the app
+const SETTLE = 10 * MINUTE; // after a start, until everything that is still wrong has been noticed again
+const REMIND = [0, 60, 360, 1440]; // minutes
+const FILE = 'notified';
+
+/* ---------- what was told ---------- */
+
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+function read() {
+  try {
+    const d = JSON.parse(fs.readFileSync(path.join(cfg.dataDir, FILE), 'utf8'));
+    if (isObject(d) && isObject(d.told) && Array.isArray(d.off) && Object.values(d.told).every((x) => isObject(x) && Object.values(x).every((y) => isObject(y) && Number.isFinite(y.at)))) return d;
+    log.warn('notified_unreadable', 'The hub cannot tell which alerts it has sent, so some may be sent again.');
+  } catch (error) {
+    if (error.code !== 'ENOENT') log.warn('notified_unreadable', 'The hub cannot tell which alerts it has sent, so some may be sent again.', { error });
+  }
+  return { told: {}, off: [] };
+}
+/** told: { destination: { key of an alert: { at, detail, quiet } } }. off: destinations that the owner switched off or removed */
+const known = read();
+let unsaved = false;
+function save() {
+  try {
+    replaceFile(cfg.dataDir, FILE, JSON.stringify(known));
+    unsaved = false;
+  } catch (error) {
+    if (!unsaved) log.warn('notified_not_saved', 'The hub could not write down which alerts it has sent.', { error });
+    unsaved = true;
+  }
+}
+/** The same problem has the same key, also in another copy of the database. */
+const keyOf = (a) => `${a.project ?? ''} ${a.kind} ${a.subject} ${Number(a.simulated)}`;
+/** These say with their detail what stopped. If that changes, it is news. */
+const reasonOf = (a) => (['stop', 'dosing', 'off'].includes(a.kind) ? a.detail || null : null);
+const isNews = (a, t) => (!a.simulated || waits(a)) && !a.acked && !(a.snoozed > t);
+/** The hub itself pressed the emergency stop. That does not wait for others. */
+const isUrgent = (a) => a.kind === 'stop' && !!a.detail;
+
+/* ---------- when to send ---------- */
+
+const working = new Map(); // destination -> what only matters now
+const BOOT = uptime();
+function of(d) {
+  let w = working.get(d.id);
+  if (!w) working.set(d.id, (w = { first: new Map(), tried: new Set(), seen: new Map(), over: new Map(), sent: [], busy: false, fails: 0, next: 0, tryAt: -Infinity, last: null }));
+  return w;
+}
+const secretOf = (d) => JSON.parse(S.unseal(d.secret, `notify:${d.id}`));
+
+async function deliver(d, groups, last) {
+  const { href, topic, token } = secretOf(d), when = (t) => ago(t);
+  const { title, text } = groups ? message(groups, { detail: d.detail, named: d.named, when, last }) : { title: 'Enriched Gravity', text: 'This is a test. Messages from your hub arrive here.' };
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const body = d.type === 'ntfy' ? { topic, title, message: text, ...(groups?.due.some(isUrgent) ? { priority: 4 } : {}) }
+    : { app: 'Enriched Gravity', type: !groups ? 'test' : groups.due.length ? 'alert' : groups.open.length ? 'reminder' : 'over', title, text };
+  await post({ href, lan: d.lan, headers }, body);
+}
+function ago(t) {
+  const min = Math.round((now() - t) / MINUTE);
+  if (min < 0 || min > 2880) return `on ${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  return min < 1 ? 'less than a minute ago' : min < 90 ? `${min} min ago` : `${Math.round(min / 60)} hours ago`;
+}
+
+function consider(d, open, t, up) {
+  const w = of(d), told = (known.told[d.id] ??= {}), there = new Map(open.map((a) => [keyOf(a), a]));
+  let changed = false;
+  for (const [key, x] of Object.entries(told)) {
+    if (x.at > t) x.at = t; // the clock was set back
+    if (there.has(key)) continue;
+    const seen = w.seen.get(key);
+    if (!seen && up - BOOT < SETTLE) continue; // not noticed again yet
+    if (seen && d.over && !x.quiet) w.over.set(key, { a: seen, up });
+    delete told[key];
+    changed = true;
+  }
+  for (const [key, a] of there) {
+    w.seen.set(key, a);
+    w.over.delete(key); // it is back
+  }
+  for (const key of w.seen.keys()) if (!there.has(key)) w.seen.delete(key);
+  const news = [...there].filter(([, a]) => isNews(a, t));
+  const due = news.filter(([key, a]) => !told[key] || (reasonOf(a) && reasonOf(a) !== told[key].detail));
+  const again = d.remind ? news.filter(([key, a]) => !due.some(([k]) => k === key) && t - told[key].at >= d.remind * MINUTE) : [];
+  for (const key of w.first.keys()) if (!due.some(([k]) => k === key)) w.first.delete(key);
+  for (const [key] of due) if (!w.first.has(key)) w.first.set(key, up);
+  if (changed) save();
+  if (w.busy || !(due.length || again.length || w.over.size)) return;
+
+  const id = ([key, a]) => `${key} ${reasonOf(a)}`;
+  const urgent = due.some((x) => isUrgent(x[1]) && !w.tried.has(id(x)));
+  const waited = again.length > 0 || due.some(([key]) => up - w.first.get(key) >= BUNDLE) || [...w.over.values()].some((x) => up - x.up >= BUNDLE);
+  if (!urgent && !waited) return;
+  // While it fails, only something new is tried before the time.
+  const isNew = due.some((x) => !w.tried.has(id(x))) && up - w.tryAt >= MINUTE;
+  if (up < w.next && !urgent && !isNew) return;
+  w.sent = w.sent.filter((x) => up - x < HOUR);
+  if (w.sent.length >= PER_HOUR) return;
+
+  const over = new Map(w.over);
+  for (const x of due) w.tried.add(id(x));
+  w.busy = true;
+  w.tryAt = up;
+  deliver(d, { due: due.map((x) => x[1]), open: again.map((x) => x[1]), over: [...over.values()].map((x) => x.a) }, w.sent.length === PER_HOUR - 1).then(() => {
+    w.sent.push(up);
+    result(d, w, null);
+    settle(d, w, [...due, ...again], over);
+  }, (e) => {
+    result(d, w, e);
+    const old = (since) => uptime() - since >= GIVE_UP; // nobody needs that any more
+    settle(d, w, due.filter(([key]) => old(w.first.get(key) ?? up)), new Map([...over].filter(([, x]) => old(x.up))));
+  }).finally(() => (w.busy = false));
+}
+/** These do not need to be sent any more. */
+function settle(d, w, alerts, over) {
+  if (!(alerts.length || over.size) || working.get(d.id) !== w) return; // or switched off meanwhile
+  const told = (known.told[d.id] ??= {});
+  for (const [key, a] of alerts) {
+    told[key] = { at: now(), detail: reasonOf(a) };
+    w.tried.delete(`${key} ${reasonOf(a)}`);
+  }
+  for (const [key, x] of over) if (w.over.get(key) === x) w.over.delete(key);
+  save();
+}
+function result(d, w, error) {
+  const code = error ? (error instanceof NotSent ? error.code : 'failed') : null;
+  w.last = { at: now(), code };
+  if (!error) return void Object.assign(w, { fails: 0, next: 0 });
+  w.next = uptime() + (RETRY[w.fails] ?? HOUR);
+  w.fails++;
+  // Only where to, never the whole address: it can be a secret.
+  if (w.fails === 1) log.warn('message_not_sent', `A message to ${d.host} could not be sent (${code}). It is tried again.`, code === 'failed' ? { error } : undefined);
+}
+
+export function tick() {
+  const on = col.notify.all().filter((d) => d.enabled);
+  if (!on.length) return;
+  const open = openAlerts(), t = now(), up = uptime();
+  for (const d of on) {
+    try {
+      consider(d, open, t, up);
+    } catch (error) {
+      log.error('messages_failed', 'Messages outside the app could not be worked out.', { error });
+    }
+  }
+}
+
+export function startNotify() {
+  // The owner switched it off in a database that is not used any more. That still counts.
+  for (const d of col.notify.all()) if (d.enabled && known.off.includes(d.id)) col.notify.update(d.id, { enabled: false, why: null });
+  setInterval(tick, 1000).unref();
+}
+
+/* ---------- routes ---------- */
+
+const view = (d) => {
+  const w = working.get(d.id);
+  return {
+    id: d.id, type: d.type, host: d.host, lan: !!d.lan, plain: d.plain, token: d.token, detail: d.detail, named: d.named, over: d.over, remind: d.remind,
+    enabled: d.enabled, why: d.enabled ? null : d.why, last: w?.last ?? null, failing: d.enabled && (w?.fails ?? 0) >= FAILING,
+  };
+};
+function options(b) {
+  if (![0, 1, 2].includes(b.detail) || typeof b.named !== 'boolean' || typeof b.over !== 'boolean' || !REMIND.includes(b.remind)) throw new HttpError(400, 'bad_value');
+  return { detail: b.detail, named: b.named, over: b.over, remind: b.remind };
+}
+const SAY = {
+  blocked: 'The hub never sends messages to this address. It leads to this computer itself, to the hub, or to a range that is not for servers.',
+  plain: 'On the internet, messages only go to addresses that begin with https://',
+  unreached: 'This name leads nowhere. Check the address, and that the hub is online.',
+};
+
+export function registerNotify(route) {
+  alsoShow(() => col.notify.all().filter((d) => view(d).failing).map((d) => ({
+    id: `notify-${d.id}`, project: null, projectName: 'Hub', kind: 'notify', subject: d.id, label: d.host, simulated: false, value: null, bound: null, unit: '',
+    opened: of(d).last.at, acked: null, snoozed: null, detail: null, recovering: false,
+  })));
+  const get = (ctx) => col.notify.get(ctx.params.id) || (() => { throw new HttpError(404, 'not_found'); })();
+  const say = (d) => `${d.type === 'ntfy' ? 'ntfy' : 'webhook'} ${d.host}`;
+  /** Off for good, also if an older database comes back. */
+  const remember = (id) => {
+    delete known.told[id];
+    known.off = [...known.off.filter((x) => x !== id), id].slice(-50);
+    working.delete(id);
+    save();
+  };
+
+  route('GET', '/api/notify', { auth: 'session' }, () => ({ destinations: col.notify.all().sort((a, b) => a.created - b.created).map(view), most: MOST }));
+
+  route('POST', '/api/notify', { auth: 'sudo' }, async (ctx) => {
+    const { type, token } = ctx.body, chosen = options(ctx.body);
+    if (!['ntfy', 'webhook'].includes(type)) throw new HttpError(400, 'bad_value');
+    if (token !== undefined && !/^[\x21-\x7e]{1,300}$/.test(token)) throw new HttpError(400, 'bad_token', 'The token can only have letters, digits and signs, without spaces.');
+    const href = checkAddress(ctx.body.address, type), url = new URL(href);
+    let { topic } = ctx.body;
+    if (type === 'ntfy') {
+      if (topic !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(topic)) throw new HttpError(400, 'bad_topic', 'A topic can have up to 64 letters, digits, - and _.');
+      topic ??= `eg-${Array.from(crypto.randomBytes(24), (x) => 'abcdefghijkmnpqrstuvwxyz23456789'[x % 32]).join('')}`; // on a server that anybody can use, this is all that keeps others from reading along
+    }
+    const full = () => {
+      if (col.notify.all().length >= MOST) throw new HttpError(409, 'too_many', `There can be ${MOST} at most. Remove one first.`);
+    };
+    full();
+    if (!S.rateLimit('notify-address', 10, MINUTE)) throw new HttpError(429, 'rate_limited', 'Too many tries. Wait a minute.');
+    let lan;
+    try {
+      lan = await confirmAddress(href, ctx.body.lan === true);
+    } catch (e) {
+      if (!(e instanceof NotSent)) throw e;
+      if (e.code === 'private') throw new HttpError(409, 'private_address', `This address is in your own network (${e.addresses.join(', ')}).`);
+      throw new HttpError(400, 'bad_address', SAY[e.code] || SAY.unreached);
+    }
+    full(); // again: another window may have added one meanwhile
+    const id = S.rid(9), d = {
+      id, type, host: url.host, plain: url.protocol === 'http:', lan, token: !!token, ...chosen, enabled: false, why: null, created: now(),
+      secret: S.seal(JSON.stringify({ href, topic: type === 'ntfy' ? topic : undefined, token }), `notify:${id}`),
+    };
+    transaction(() => {
+      col.notify.put(id, d);
+      audit('owner', 'messages_added', say(d) + (lan ? ` (in the own network: ${lan.join(', ')})` : ''), ctx.ip);
+    });
+    return { destination: view(d), topic: type === 'ntfy' ? topic : undefined }; // the topic is shown once
+  });
+
+  route('PUT', '/api/notify/:id', { auth: 'sudo' }, (ctx) => {
+    const d = get(ctx), chosen = options(ctx.body);
+    transaction(() => {
+      col.notify.update(d.id, chosen);
+      audit('owner', 'messages_changed', `${say(d)}: ${['no details', 'what it is', 'with readings'][d.detail]}`, ctx.ip);
+    });
+    return { destination: view(d) };
+  });
+
+  route('POST', '/api/notify/:id/test', { auth: 'sudo', emptyOk: true }, async (ctx) => {
+    const d = get(ctx);
+    if (!S.rateLimit('notify-test', 5, MINUTE)) throw new HttpError(429, 'rate_limited', 'Five tests a minute at most. Wait a little.');
+    audit('owner', 'messages_test', say(d), ctx.ip);
+    let error = null;
+    try {
+      await deliver(d, null);
+    } catch (e) {
+      error = e;
+    }
+    if (!col.notify.get(d.id)) throw new HttpError(404, 'not_found');
+    const w = of(d);
+    if (error && !(error instanceof NotSent)) log.error('message_test_failed', 'A test message could not be made.', { error });
+    w.last = { at: now(), code: error ? (error instanceof NotSent ? error.code : 'failed') : null };
+    if (!error) Object.assign(w, { fails: 0, next: 0 }); // it works again
+    return { destination: view(d) };
+  });
+
+  route('POST', '/api/notify/:id/on', { auth: 'sudo', emptyOk: true }, (ctx) => {
+    const d = get(ctx);
+    if (!d.enabled) {
+      transaction(() => {
+        col.notify.update(d.id, { enabled: true, why: null });
+        audit('owner', 'messages_on', say(d), ctx.ip);
+      });
+      // What is open already is on the page in front of the owner.
+      const last = working.get(d.id)?.last;
+      working.delete(d.id);
+      of(d).last = last ?? null;
+      known.told[d.id] = Object.fromEntries(openAlerts().map((a) => [keyOf(a), { at: now(), detail: reasonOf(a), quiet: true }]));
+      known.off = known.off.filter((x) => x !== d.id);
+      save();
+    }
+    return { destination: view(d) };
+  });
+
+  route('POST', '/api/notify/:id/off', { auth: 'session', emptyOk: true }, (ctx) => {
+    const d = get(ctx);
+    if (d.enabled) {
+      transaction(() => {
+        col.notify.update(d.id, { enabled: false, why: null });
+        audit('owner', 'messages_off', say(d), ctx.ip);
+      });
+      remember(d.id);
+    }
+    return { destination: view(d) };
+  });
+
+  route('DELETE', '/api/notify/:id', { auth: 'sudo', emptyOk: true }, (ctx) => {
+    const d = get(ctx);
+    transaction(() => {
+      col.notify.del(d.id);
+      audit('owner', 'messages_removed', say(d), ctx.ip);
+    });
+    remember(d.id);
+    return { ok: true };
+  });
+}

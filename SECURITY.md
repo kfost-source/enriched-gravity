@@ -356,6 +356,22 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
   a pump of the plan, also not where the owner allows AI control. They may switch one off, but never shorten an "off" of the owner.
 - **A new design is no command.** Simulated outputs keep their value when the channels change, and a dosing pump always starts off. An agent cannot change what an output with limits, a dosing pump or the mixer starts with.
 
+## Messages outside the app
+
+- **Off until the owner sets it up.** Adding, changing, testing, switching on and removing a place needs an authenticator code and is in the audit
+  log. Switching off needs only the sign-in. AI connections and controllers have no way to read or change any of it.
+- **What leaves the hub:** by default, that something needs attention and the names of the projects. The kind of alert, and readings, only if the owner
+  chooses them. Never a link, the hub's address, or a key other than the topic or token of that server itself. The server sees the
+  internet address that the message comes from. The public ntfy.sh can read what is sent there, and so can anybody who knows the topic.
+- **Not a way into the network.** The hub looks a name up once, checks every address it leads to, and connects to exactly those. An address in a private
+  network works only after the owner has confirmed it, and stops working when the name leads elsewhere. This computer itself, link-local
+  addresses and the hub are always refused. On the internet, only HTTPS with a valid certificate. No redirect is followed, and the page never
+  shows an answer: only delivered, refused or not reached.
+- **Topic, address and token** are encrypted like other secrets, and not shown again. They are part of a backup; after a restore every place is off until the owner
+  switches it on.
+- **No flood:** each alert once, 20 messages an hour at most for each place. What was sent is written down in the file `notified` in the data folder, so that an update that is undone, or an older copy
+  of the database, does not send it again.
+
 ## Automation
 
 Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md) has the exact meaning of each.

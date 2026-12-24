@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// "Outside the app", on the Alerts page: where the hub sends messages, and what is in them. Loaded with that page only.
+import { h, clear, icon, ago, busy, confirmDialog, copyText, errorState, field, modal, segmented, select, toast } from '../dom.js';
+import { api } from '../api.js';
+import { message } from '../alert-words.js';
+
+const LAST = {
+  refused: 'The server refused it. Check the address, the topic and the token.',
+  unreached: 'The server was not reached, or its certificate is not right.',
+  blocked: 'The address leads to a place where the hub never sends messages.',
+  private: 'The name now leads into your own network, which you have not confirmed. Remove it and add it again.',
+  changed: 'The name leads to another computer than the one you confirmed. If that is right, remove it and add it again.',
+  plain: 'On the internet, messages only go to https:// addresses.',
+  failed: 'The hub could not make the message. Remove it and add it again.',
+};
+const DETAIL = [['0', 'Only that something needs attention'], ['1', 'Also what it is'], ['2', 'Also readings and reasons']];
+const REMIND = [['0', 'Never'], ['60', 'Every hour'], ['360', 'Every 6 hours'], ['1440', 'Every day']];
+const EXAMPLE = { due: [{ kind: 'high', project: 'x', projectName: 'Pump station', subject: 't', label: 'Tank temperature', value: 31.2, bound: 28, unit: '°C', simulated: false }] };
+const failed = (e) => { if (e.code !== 'cancelled' && e.code !== 'unauthenticated') toast(e.message, 'bad'); };
+const say = (text, state) => h('span.chip', { class: state }, text);
+const example = (o) => h('div.codeblock', { style: { 'white-space': 'pre-wrap' } }, message(EXAMPLE, o).text);
+
+/** The four choices about what is sent, with an example that follows them. */
+function choices(o) {
+  const shown = h('div', example(o)), draw = () => clear(shown).append(example(o));
+  const box = (key, label, hint) => h('label.check', h('input', { type: 'checkbox', checked: o[key], on: { change: (e) => { o[key] = e.target.checked; draw(); } } }), h('span', label, hint ? h('div.small.muted', hint) : null));
+  return h('div.col.gap-lg',
+    field('What the message says', select(DETAIL, String(o.detail), (v) => { o.detail = Number(v); draw(); })),
+    box('named', 'Name the project', 'Otherwise it only says “in a project”.'),
+    h('div.field', h('span', 'Such a message reads'), shown),
+    field('Remind me while an alert is open', select(REMIND, String(o.remind), (v) => (o.remind = Number(v))), 'Only until you acknowledge or snooze it.'),
+    box('over', 'Also tell me when an alert is over'));
+}
+
+export function outsideSection(host) {
+  let alive = true, state = null;
+  const list = h('div.col');
+  const change = (fn, done) => busy(async () => {
+    try {
+      await fn();
+      if (done) toast(done, 'ok');
+      await load();
+    } catch (e) {
+      failed(e);
+    }
+  });
+
+  async function load() {
+    try {
+      state = await api.get('/api/notify', { background: true });
+      if (alive) draw();
+    } catch (e) {
+      if (alive && !state && e.code !== 'unauthenticated') clear(list).append(errorState(e, load));
+    }
+  }
+  function card(d) {
+    const kind = d.type === 'ntfy' ? 'ntfy' : 'Webhook';
+    const last = d.last && (d.last.code ? h('p.small', icon('alert', 13), ' ', LAST[d.last.code] || LAST.failed, ' (', ago(d.last.at), ')') : h('p.small.muted', 'Last message delivered ', ago(d.last.at), '.'));
+    return h('article.card.flat', { 'data-id': d.id },
+      h('div.row.between.wrap.top',
+        h('div.grow', h('h3', `${kind}: ${d.host}`), h('div.row.wrap.mt', d.enabled ? say('On', 'ok') : say('Off'), d.lan ? say('In your network') : null, d.plain ? say('Not encrypted', 'warn') : null, d.failing ? say('Not arriving', 'warn') : null)),
+        h('div.row.wrap',
+          h('button.btn.sm', { type: 'button', on: { click: change(async () => {
+            const r = (await api.post(`/api/notify/${d.id}/test`)).destination.last;
+            toast(r.code ? LAST[r.code] || LAST.failed : 'Delivered to the server. It should arrive in a moment.', r.code ? 'bad' : 'ok');
+          }) } }, 'Send a test'),
+          d.enabled ? h('button.btn.sm', { type: 'button', on: { click: change(() => api.post(`/api/notify/${d.id}/off`), 'Switched off') } }, 'Switch off')
+            : h('button.btn.sm.primary', { type: 'button', on: { click: () => switchOn(d) } }, 'Switch on'),
+          h('button.btn.sm', { type: 'button', on: { click: () => edit(d) } }, 'Change'),
+          h('button.btn.sm.danger', { type: 'button', on: { click: async () => { if (await confirmDialog('Remove this?', `The hub forgets ${d.host} with its topic, address and token.`, 'Remove')) await api.del(`/api/notify/${d.id}`).then(load).catch(failed); } } }, 'Remove'))),
+      d.why === 'restored' ? h('p.small.mt', 'It is off because a backup was restored. Switch it on again if this hub should send messages.') : null,
+      h('p.small.muted.mt', `${DETAIL[d.detail][1]}. ${d.remind ? `Reminder: ${REMIND.find(([m]) => Number(m) === d.remind)[1].toLowerCase()}.` : 'No reminders.'}`), last);
+  }
+  function draw() {
+    const held = list.contains(document.activeElement) ? [document.activeElement.closest('[data-id]')?.dataset.id, document.activeElement.textContent] : null;
+    const full = state.destinations.length >= state.most;
+    clear(list).append(...state.destinations.map(card), h('div.row.wrap',
+      h('button.btn', { type: 'button', disabled: full, on: { click: () => add('ntfy') } }, icon('plus', 15), 'To my phone (ntfy)'),
+      h('button.btn', { type: 'button', disabled: full, on: { click: () => add('webhook') } }, icon('plus', 15), 'To a webhook'),
+      full ? h('span.hint', `${state.most} at most.`) : null));
+    if (held) [...list.querySelectorAll('button')].find((b) => b.closest('[data-id]')?.dataset.id === held[0] && b.textContent === held[1])?.focus({ preventScroll: true });
+  }
+
+  function switchOn(d) {
+    modal({
+      title: 'Switch on messages?', wide: true,
+      body: h('div.col.gap-lg',
+        h('p', 'For a new alert, the hub sends a message like this to ', h('b.mono', d.host), d.type === 'ntfy' ? ', together with the topic' : '', d.token ? ' and your token' : '', ':'), example(d),
+        d.host === 'ntfy.sh' ? h('div.notice.warn', icon('alert'), h('span', 'ntfy.sh is a public server. Whoever runs it can read these messages, and so can anybody who knows the topic.')) : null,
+        d.plain ? h('div.notice.warn', icon('alert'), h('span', 'This address is not encrypted. Others in your network could read the messages and the token.')) : null,
+        h('p.muted', 'Like any visitor, the hub also shows that server its internet address. Alerts that are open already are not sent.')),
+      actions: [{ label: 'Cancel' }, { label: 'Switch on', kind: 'primary', run: async (close) => {
+        try {
+          await api.post(`/api/notify/${d.id}/on`);
+          close();
+          toast('Switched on', 'ok');
+          await load();
+        } catch (e) {
+          failed(e);
+        }
+      } }],
+    });
+  }
+  const chosen = ({ detail, named, over, remind }) => ({ detail, named, over, remind });
+  function edit(d) {
+    const o = chosen(d);
+    modal({ title: `Messages to ${d.host}`, wide: true, body: h('div.col.gap-lg', choices(o), h('p.hint', 'To change the address or the token, remove it and add it again.')),
+      actions: [{ label: 'Cancel' }, { label: 'Save', kind: 'primary', run: async (close) => {
+        try {
+          await api.put(`/api/notify/${d.id}`, o);
+          close();
+          toast('Saved', 'ok');
+          await load();
+        } catch (e) {
+          failed(e);
+        }
+      } }] });
+  }
+
+  function add(type) {
+    const o = { detail: 0, named: true, over: false, remind: 0 }, ntfy = type === 'ntfy';
+    let own = !ntfy, sending = false;
+    const address = h('input.input', { maxlength: 1000, inputmode: 'url', placeholder: ntfy ? 'https://ntfy.example.org' : 'https://example.org/hook', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
+    const token = h('input.input', { type: 'password', maxlength: 300, autocomplete: 'off' }), error = h('p.error', { role: 'alert' });
+    const where = h('div.col.gap-lg');
+    const drawWhere = () => clear(where).append(...(own ? [
+      field(ntfy ? 'Address of your ntfy server' : 'Address', address, ntfy ? null : 'The hub sends a small JSON message there: app, type, title and text. The address is kept encrypted and not shown again.'),
+      field('Token (optional)', token, 'Sent as “Authorization: Bearer”. It is kept encrypted and not shown again.'),
+    ] : [h('div.notice.warn', icon('alert'), h('span', h('b', 'ntfy.sh is a public server. '), 'Whoever runs it can read your messages, and keeps them for a while. Anybody who knows the topic can read them too, so the hub makes up a long random one. An ntfy server of your own keeps them with you.'))]));
+    drawWhere();
+    modal({
+      title: ntfy ? 'Messages to your phone' : 'Messages to a webhook', wide: true,
+      body: h('div.col.gap-lg',
+        ntfy ? h('p.muted', h('a.in-text', { href: 'https://ntfy.sh', target: '_blank', rel: 'noreferrer' }, 'ntfy'), ' is a free, open source app for Android and iPhone that shows messages sent to a topic.') : h('p.muted', 'For your own program or home automation that can be called at an address.'),
+        ntfy ? segmented([['public', 'ntfy.sh'], ['own', 'My own server']], 'public', (v) => { own = v === 'own'; drawWhere(); }) : null,
+        where, choices(o), error),
+      actions: [{ label: 'Cancel' }, { label: 'Add', kind: 'primary', run: async (close) => {
+        if (sending) return;
+        sending = true;
+        error.textContent = '';
+        const body = { type, address: own ? address.value.trim() : 'https://ntfy.sh', ...(own && token.value ? { token: token.value.trim() } : {}), ...o };
+        try {
+          let r;
+          try {
+            r = await api.post('/api/notify', body);
+          } catch (e) {
+            if (e.code !== 'private_address') throw e;
+            if (!(await confirmDialog('Is this your own server?', `${e.message} Only go on if you know this computer. The hub will send its messages to exactly this address, and nowhere else in your network.`, 'Yes, it is mine', 'primary'))) return;
+            r = await api.post('/api/notify', { ...body, lan: true });
+          }
+          close();
+          if (alive) await load();
+          if (r.topic) subscribe(r, own);
+          else toast('Added. Send a test, then switch it on.', 'ok');
+        } catch (e) {
+          if (e.code !== 'cancelled') error.textContent = e.message;
+        } finally {
+          sending = false;
+        }
+      } }],
+    });
+  }
+  function subscribe({ destination: d, topic }, own) {
+    const server = `${d.plain ? 'http' : 'https'}://${d.host}`;
+    const copy = (text) => h('div.row.top', h('pre.codeblock.grow', { tabindex: 0 }, text), h('button.btn.sm', { type: 'button', 'aria-label': 'Copy', on: { click: () => copyText(text) } }, icon('copy', 14)));
+    modal({
+      title: 'Now on your phone', wide: true,
+      body: h('div.col.gap-lg',
+        h('div.notice.warn', icon('key'), h('span', 'The topic works like a password: whoever knows it can read your messages. It is shown only now.')),
+        h('ol', { style: { margin: 0, 'padding-left': '20px', display: 'grid', gap: '12px' } },
+          h('li', 'Install the ntfy app.'),
+          h('li', 'In the app, add a subscription with this topic:', h('div.mt', copy(topic))),
+          own ? h('li', 'Choose “use another server” there and enter:', h('div.mt', copy(server))) : null,
+          h('li', 'Come back here, press “Send a test”, and then “Switch on”.')),
+        own ? h('p.hint', 'For messages without delay on an iPhone, your server needs the setting “upstream-base-url”. The ntfy documentation explains what it passes on.') : null),
+      actions: [{ label: 'I have it', kind: 'primary' }],
+    });
+  }
+
+  clear(host).append(h('h2.mt-lg', 'Outside the app'),
+    h('section.card.mt', h('div.col.gap-lg',
+      h('p.muted', 'The hub can tell you about a new alert while the app is closed. Nothing is sent until you add a place here and switch it on. Alerts of a simulation are only sent when something waits for you.'),
+      h('div.notice.warn', icon('alert'), h('span', h('b', 'No message is not a sign that all is well. '), 'When the hub, its power or its internet connection is down, it cannot send anything. A message can also come late or get lost. Use an alarm of its own for anything that must not fail.')),
+      list)));
+  load();
+  return { load, destroy: () => (alive = false) };
+}

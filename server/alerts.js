@@ -2,7 +2,7 @@
 // Alerts: what is wrong right now, and what was. Once a second the latest readings are compared with
 // each project's own limits. A problem must last a while before it counts, and must be clearly over
 // before it ends, so a value that hovers around a limit does not raise the same alert again and again.
-// This only watches: it never sends a command, and it reaches nobody outside the app.
+// This only watches: it never sends a command. notify.js tells the owner outside the app, if they want that.
 import { log } from './log.js';
 import { col, db, dispensable } from './store.js';
 import * as S from './security.js';
@@ -289,8 +289,13 @@ function dateAlert() {
   return d ? [{ id: 'date', project: null, projectName: 'Hub', kind: 'date', subject: 'hub', label: 'Date', simulated: false, value: minute, bound: d.last, unit: '', opened: minute, acked: null, snoozed: null, detail: null, recovering: false }] : [];
 }
 
+/** All that is open now, for messages outside the app. */
+export const openAlerts = () => [...dateAlert(), ...[...open.values()].map(view)];
+const more = []; // others that have something to say about the hub itself
+export const alsoShow = (fn) => more.push(fn);
+
 export function registerAlerts(route) {
-  route('GET', '/api/alerts', { auth: 'session' }, () => ({ open: [...dateAlert(), ...[...open.values()].sort((a, b) => b.id - a.id).map(view)] }));
+  route('GET', '/api/alerts', { auth: 'session' }, () => ({ open: [...more.flatMap((fn) => fn()), ...dateAlert(), ...[...open.values()].sort((a, b) => b.id - a.id).map(view)] }));
 
   route('GET', '/api/alerts/history', { auth: 'session' }, (ctx) => {
     const before = Number(ctx.query.get('before')) || Number.MAX_SAFE_INTEGER;

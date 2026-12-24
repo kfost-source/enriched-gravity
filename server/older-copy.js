@@ -77,31 +77,35 @@ function markFile(db, dataDir) {
   atOnce(db, () => {
     // Not before anything in the database, also if the date of this computer was wrong, or is now.
     const time = Math.max(Date.now(), lastTime(db));
-    const file = fileOf(dataDir), fd = fs.openSync(`${file}.new`, 'w', 0o600);
-    try {
-      fs.writeSync(fd, `${inDatabase(db).now} ${time}\n`);
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-    if (process.getuid?.() === 0) { // started with "sudo" once: the hub has to be able to read it later, too
-      try {
-        const { uid, gid } = fs.statSync(dataDir);
-        fs.lchownSync(`${file}.new`, uid, gid);
-      } catch {
-        /* some containers and network disks do not allow it, not even to root */
-      }
-    }
-    for (let tries = 0; ; tries++) {
-      try {
-        fs.renameSync(`${file}.new`, file);
-        return syncDir(dataDir); // otherwise a power cut after the next mark can bring back the file from before this one
-      } catch (e) {
-        if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || tries >= 5) throw e;
-        pause(20); // on Windows a virus scanner may hold it for a moment
-      }
-    }
+    replaceFile(dataDir, 'last-used', `${inDatabase(db).now} ${time}\n`);
   });
+}
+/** Write a file of the data folder whole, or leave the one that is there. */
+export function replaceFile(dataDir, name, text) {
+  const file = path.join(dataDir, name), fd = fs.openSync(`${file}.new`, 'w', 0o600);
+  try {
+    fs.writeSync(fd, text);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (process.getuid?.() === 0) { // started with "sudo" once: the hub has to be able to read it later, too
+    try {
+      const { uid, gid } = fs.statSync(dataDir);
+      fs.lchownSync(`${file}.new`, uid, gid);
+    } catch {
+      /* some containers and network disks do not allow it, not even to root */
+    }
+  }
+  for (let tries = 0; ; tries++) {
+    try {
+      fs.renameSync(`${file}.new`, file);
+      return syncDir(dataDir); // otherwise a power cut after the next mark can bring back the file from before this one
+    } catch (e) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || tries >= 5) throw e;
+      pause(20); // on Windows a virus scanner may hold it for a moment
+    }
+  }
 }
 
 /** Keep finished work through a power cut. Folders cannot be opened for this on Windows. */
