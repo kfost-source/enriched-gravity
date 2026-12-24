@@ -89,12 +89,46 @@ class Sources(unittest.TestCase):
         it.incoming({"picked": long}, {})
         self.names(it)
         it.confirmed, it.turn = [it.public(f) for f in it.offered.values()], True
-        self.assertLess(len(json.dumps(it.outgoing())), 21 * 1024, "and a message never gets too long for the hub")
+        sent = [it.outgoing()["readings"] for _ in range(5)]
+        self.assertLess(max(len(json.dumps(r)) for r in sent), 21 * 1024, "and a message never gets too long for the hub")
+        self.assertEqual({name for r in sent for name in r}, set(long), "so they take turns")
+
+    def test_a_long_label_leaves_room_for_the_others(self):
+        bad, good = Pretend(**{"bad:x": (1, 0)}), Pretend(**{"good:x": (1, 0)})
+        results = bad.results
+        bad.results = lambda: [dict(f, label="x" * 25_000, unit="y" * 25_000) for f in results() or []] or None
+        it = self.made(bad=bad, good=good)
+        self.assertEqual(self.names(it), ["bad:x", "good:x"])
+        self.assertEqual((len(it.offered["bad:x"]["label"]), len(it.offered["bad:x"]["unit"])), (60, 12))
+
+    def test_only_numbers_count_as_numbers(self):
+        it = self.made(a=Pretend(**{"a:x": (1, 0)}))
+        self.names(it)
+        for wrong in (True, "5", b"7", None):
+            it.sources["a"].values["a:x"] = (wrong, 0)
+            self.assertRaises(ValueError, it.value, "a:x")
+
+    def test_one_that_does_not_start_stops_no_other(self):
+        closed = []
+        def start(settings, folder, log):
+            if settings == "bad":
+                raise RuntimeError("broken")
+            return types.SimpleNamespace(close=lambda: closed.append(settings))
+        sources = [types.SimpleNamespace(KEY=k, TITLE=k, MORE="", check_settings=lambda v: None, start=start) for k in ("one", "two")]
+        with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.multiple(home, SOURCES=sources), unittest.mock.patch.object(home.eg_node, "main", return_value=0) as main, \
+                unittest.mock.patch.multiple(home.eg_node, read_sensors=None, apply_command=None, fail_safe=None, log=lambda line: self.log.append(line)), \
+                unittest.mock.patch.object(home.eg_node.Node, "extra", None), unittest.mock.patch.object(sys, "argv", ["home.py"]), contextlib.redirect_stdout(io.StringIO()):
+            self.log = []
+            for name, text in (("node.env", ""), ("home.json", json.dumps({"mqtt": None, "share": True, "one": "bad", "two": "good"}))):
+                with open(os.path.join(folder, name), "w", encoding="utf-8") as fh:
+                    fh.write(text)
+            home.start(types.SimpleNamespace(folder=folder, hub=None, code=None, add=None, interval=2.0))
+        self.assertEqual((main.call_count, closed, self.log), (1, ["good"], ["[home] one did not start: broken"]))
 
     def test_what_is_not_described_in_full_is_left_out(self):
         good, odd = Pretend(**{"good:x": (1, 0)}), unittest.mock.Mock()
         whole = {"name": "odd:x", "label": "x", "unit": "W", "type": "number", "output": False}
-        for wrong in ({k: v for k, v in whole.items() if k != "output"}, dict(whole, output=True), dict(whole, unit=None), dict(whole, type="text"), dict(whole, name="odd:" + "x" * 120), 5):
+        for wrong in ({k: v for k, v in whole.items() if k != "output"}, dict(whole, output=True), dict(whole, unit=None), dict(whole, type="text"), dict(whole, name="odd:" + "x" * 120), dict(whole, name="odd:" + "\U0001F600" * 60), dict(whole, name="odd:x "), dict(whole, name="odd:\u200bx"), 5):
             good.news, odd.results.return_value = True, [wrong, dict(whole, name="odd:y")]
             it = self.made(odd=odd, good=good)
             self.assertEqual(self.names(it), ["odd:y", "good:x"])
@@ -109,7 +143,12 @@ class Sources(unittest.TestCase):
         odd.results.side_effect, odd.results.return_value = None, []
         for _ in range(3):
             it.look()
-        self.assertEqual(self.log, ["[home] odd: broken", "[home] odd: works again"])
+        odd.results.return_value = None
+        odd.results.side_effect = RuntimeError("broken")
+        it.look()
+        odd.results.side_effect = None
+        it.look()
+        self.assertEqual(self.log, ["[home] odd: broken", "[home] odd works again"] * 2)
 
     def test_one_source_may_fill_the_list(self):
         self.assertEqual(len(self.names(self.made(a=Pretend(**{"a:%d" % i: (i, 0) for i in range(300)})))), 200)

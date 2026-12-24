@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import devices as approved  # noqa: E402
 import eg_node  # noqa: E402
-from eg_devices import DeviceError, clean  # noqa: E402
+from eg_devices import DeviceError, clean, hidden  # noqa: E402
 from eg_find import TOPICS, Finder  # noqa: E402
 from eg_mqtt import Mqtt, check_settings  # noqa: E402
 from eg_sources import SOURCES  # noqa: E402
@@ -106,7 +106,8 @@ class Home:
         self.offered, self.confirmed, self.sent_at, self.turn = {}, None, None, True
         self.found, self.told, self.started = [], False, time.monotonic()
         self.looked, self.picked, self.readings, self.left_out = 0, None, {}, {}  # picked: None until the hub has said it
-        self.readable, self.rest, self.troubles = {}, [], {}
+        self.readable, self.rest, self.first = {}, [], 0  # first: whose reading goes first into the next message
+        self.failing, self.odd = set(), {}  # sources whose list failed the last time, and what was wrong with their sensors
         self.sources, self.lists = {}, {"": []}  # of the modules in eg_sources.py, by their KEY; "" is MQTT
 
     def feed(self, topic, payload):
@@ -127,35 +128,34 @@ class Home:
 
     def look_at(self, key, results):
         """Is there a new list? A source that fails doesn't hide what the others have found."""
-        kept, problem = None, None
         try:
             found = results()
-            if found is None:
-                return False
-            kept = [] if key else found
-            for f in found if key else ():
-                try:
-                    kept.append(self.checked(key, f))
-                except Exception as e:
-                    problem = problem or str(e) or type(e).__name__
-            self.lists[key] = kept
+            if found is not None:
+                self.lists[key] = [f for f in (self.checked(key, f) for f in found) if f] if key else found
         except Exception as e:
-            problem = str(e) or type(e).__name__
-        problem = problem and clean(problem)[:200]
-        if problem != self.troubles.get(key):
-            self.troubles[key] = problem
-            self.log("[home] %s: %s" % (key or "MQTT", problem or "works again"))
-        return kept is not None
+            if key not in self.failing:
+                self.failing.add(key)
+                self.log("[home] %s: %s" % (key or "MQTT", clean(str(e) or type(e).__name__)[:200]))
+            return False
+        if key in self.failing:
+            self.failing.remove(key)
+            self.log("[home] %s works again" % (key or "MQTT"))
+        return found is not None
 
-    @staticmethod
-    def checked(key, f):
-        """What a source found, if it keeps to eg_sources.py."""
-        if "problem" not in f:
-            if not all(isinstance(f.get(k), str) for k in ("name", "label", "unit")) or f.get("type") not in ("number", "boolean") or f.get("output") is not False:
-                raise ValueError("a sensor is not described in full: %s" % f.get("name"))
-            if not f["name"].startswith(key + ":") or len(f["name"]) > LONGEST_NAME:
-                raise ValueError("a sensor has a wrong name: %s" % f["name"])
-        return dict(f, source=key)
+    def checked(self, key, f):
+        """What a source found, or None if it does not keep to eg_sources.py."""
+        if isinstance(f, dict) and "problem" in f:
+            return dict(f, source=key)
+        if not isinstance(f, dict) or not all(isinstance(f.get(k), str) for k in ("name", "label", "unit")) or f.get("type") not in ("number", "boolean") or f.get("output") is not False:
+            problem = "a sensor that is not described in full"
+        elif not f["name"].startswith(key + ":") or len(f["name"].encode("utf-16-le", "replace")) > 2 * LONGEST_NAME or f["name"] != f["name"].strip() or any(hidden(c) for c in f["name"]):
+            problem = "a sensor with a name that the hub does not take"
+        else:
+            return dict(f, source=key, label=f["label"][:60], unit=f["unit"][:12])
+        if problem not in self.odd.setdefault(key, set()):
+            self.odd[key].add(problem)
+            self.log("[home] %s: left out %s: %s" % (key, problem, clean(str(f))[:200]))
+        return None
 
     def offer(self, found):
         """Make the list for the hub. Picked ones go first, and are read also if they don't fit. Then the sources take turns, so that
@@ -202,6 +202,8 @@ class Home:
         f = self.readable[name]
         if f.get("source"):
             value, age = self.sources[f["source"]].value(name)
+            if f["type"] == "number" and (isinstance(value, bool) or not isinstance(value, (int, float))):
+                raise ValueError("not a number")
             if f["type"] == "boolean" and not isinstance(value, bool):
                 raise ValueError("neither on nor off")
         else:
@@ -232,8 +234,11 @@ class Home:
             self.sent_at = now
             self.told = True
             return {"found": listed}  # without readings, or the message could be too long
-        size = 0
-        for name in self.picked or ():
+        picked, size = self.picked or [], 0
+        first = self.first if self.first < len(picked) else 0
+        self.first = 0
+        for i in list(range(first, len(picked))) + list(range(first)):
+            name = picked[i]
             if name in self.readable:
                 try:
                     value = self.value(name)
@@ -241,6 +246,7 @@ class Home:
                     continue  # left out, so the hub shows it as not reporting
                 size += len(json.dumps([name, value])) + 2
                 if size > FOUND_BYTES:
+                    self.first = i  # the others have their turn in the next message
                     break
                 readings[name] = value
         return {"readings": readings}  # also when it is empty: the hub then answers with what was picked
@@ -399,7 +405,10 @@ def start(args):
     if home.share:
         for source in SOURCES:
             if settings.get(source.KEY) is not None:
-                home.sources[source.KEY] = source.start(settings[source.KEY], folder, eg_node.log)
+                try:
+                    home.sources[source.KEY] = source.start(settings[source.KEY], folder, eg_node.log)
+                except Exception as e:  # the others go on
+                    eg_node.log("[home] %s did not start: %s" % (source.KEY, clean(str(e) or type(e).__name__)[:200]))
     if settings.get("mqtt"):
         home.mqtt = Mqtt(settings["mqtt"], folder, eg_node.log, home.feed)
         if home.share:
@@ -418,7 +427,14 @@ def start(args):
     eg_node.Node.extra = home
     print("Running. Leave this window open; Ctrl+C stops it.", flush=True)
     sys.argv = [sys.argv[0], "--env", env, "--interval", str(args.interval)]
-    return eg_node.main()
+    try:
+        return eg_node.main()  # it has made the outputs safe when it ends
+    finally:
+        for source in home.sources.values():
+            try:
+                source.close()
+            except Exception:
+                pass  # the others are closed too
 
 
 def no_output(channel, value):

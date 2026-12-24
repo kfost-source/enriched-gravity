@@ -55,7 +55,7 @@ test('from the download to a live reading (pretend MQTT server and solar inverte
   }
   program.stdin.end();
 
-  const link = await until('the list', async () => (await owner.call('GET', `/api/projects/${id}/links`)).data.links.find((l) => l.fields.length > 1));
+  const link = await until('the list', async () => (await owner.call('GET', `/api/projects/${id}/links`)).data.links.find((l) => l.fields.length >= 17));
   const names = (own) => link.fields.filter((f) => f.name.startsWith('modbus:') === own).map((f) => [f.name, f.suggest.label, f.unit]), sun = names(true);
   assert.deepEqual(names(false).sort(), [['zigbee2mqtt/cellar#temperature', 'Cellar temp', '°C'], ['zigbee2mqtt/water#temperature', 'Water temp', '°C']], 'the switch is not offered');
   assert.ok(sun.length === 15 && sun.every(([name]) => name.startsWith('modbus:sunny_roof_5/')), JSON.stringify(sun));
