@@ -502,7 +502,10 @@ class Source:
             flaps = before.flaps + 1
             if flaps < ENOUGH_FLAPS:
                 real, since, known = before.real, before.since, ok and before.known
-        self.before[name] = Report(word, changed, said, real, since, known, flaps)
+        if known:
+            since = min(since, at - max(0, their_time - real))  # how old it was already
+        first = name in self.returned and self.returned[name] in (None, said)  # after it was away
+        self.before[name] = Report(word, changed, said, real, since, known and not first, flaps)
         if name in self.returned:
             if self.returned[name] is None or self.returned[name] == said:
                 self.returned[name] = said

@@ -295,6 +295,13 @@ class Readings(WithPretend):
         self.assertEqual([look(29480, 185, 29479, 29479), look(29485, 190, 29479, 29479)], [28811, 28816], "twice")
         self.assertEqual(look(29490, 195, 29489, 29489, "6"), 1)
         self.assertEqual([look(29500 + 5 * i, 205 + 5 * i, 29500 + 5 * i, 29500 + 5 * i, "6") for i in range(5)], [11, 16, 0, 0, 0], "to and fro")
+        source.before.clear()
+        self.assertEqual([look(5000, 0, 1400, 1400), look(3205, 5, 1400, 1400)], [3600, 3605], "its clock went back by half an hour")
+        self.assertEqual(look(3310, 110, 3309, 3309), 3710, "and the device was away for a moment")
+        source.before.clear()
+        self.assertEqual([look(5000, 0, 4999, 4999, "unavailable"), look(5005, 5, 5004, 5004), look(5010, 10, 5009, 5009), look(5015, 15, 5009, 5009)], [None] * 4,
+                         "away, from memory, and away again for a moment")
+        self.assertEqual(look(5020, 20, 5009, 5019), 1)
 
     def test_after_sleep_everything_is_looked_at_again(self):
         self.tank()
