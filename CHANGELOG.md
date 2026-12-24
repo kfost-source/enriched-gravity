@@ -82,6 +82,7 @@ devices, controllers and AI connections.
 - **A new project needs only a name.** What an AI needs to design it is folded away, and the brief states only what you said. Whatever you have not decided is
   shown as "Not decided", also to the AI, which then asks you. Projects from before keep their settings.
 - **Backups** are near the top of the Security page and linked from the Settings. Recovery codes can be saved as a file.
+- **Simulation shows ordinary values** for sensors picked from equipment: a room at 21 °C and a leak sensor that is dry, not the middle of the range.
 - **Settings** end with the version of the app and a link to what changed in it.
 
 ### Safer

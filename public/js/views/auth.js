@@ -65,7 +65,7 @@ function setupPanel(done) {
     const pw = input({ type: 'password', autocomplete: 'new-password', required: true, minlength: 12 });
     const pw2 = input({ type: 'password', autocomplete: 'new-password', required: true });
     const btn = h('button.btn.primary.block', { type: 'submit' }, 'Continue');
-    clear(panel).append(h('span.eyebrow', 'First-run setup · 1 of 3'), h('h2.mt', 'Claim this instance'), steps(1),
+    clear(panel).append(h('span.eyebrow', 'First-run setup · 1 of 3'), h('h2.mt', 'Make this hub yours'), steps(1),
       h('form.col.gap-lg', { on: { submit: run(btn, async () => {
         if (pw.value.length < 12) throw new Error('Use at least 12 characters for the password.');
         if (pw.value !== pw2.value) throw new Error('The two passwords do not match.');
@@ -73,7 +73,7 @@ function setupPanel(done) {
         const r = await api.post('/api/setup/begin', { setupToken, username: user.value.trim(), password: pw.value });
         step2(r, user.value.trim());
       }) } },
-        field('Setup token', token, 'Proves you control the server. Copy it from data/setup-token.txt (also printed in the server console).'),
+        field('Setup token', token, 'It proves that the hub is yours. The window where you started the hub shows it, and it is also in the file setup-token.txt in the hub\'s data folder.'),
         field('Username', user),
         field('Password', pw, 'At least 12 characters. A long passphrase works well.'),
         field('Repeat password', pw2),
@@ -92,7 +92,7 @@ function setupPanel(done) {
         const out = await api.post('/api/setup/complete', { setupToken, code: code.value.trim(), deviceName: name.value });
         step3(out.recoveryCodes);
       }) } },
-        h('p.muted', 'Sign-in always needs a 6-digit code from an authenticator app (any TOTP app works, including free and open-source ones). Scan the code with the app, or add the key by hand.'),
+        h('p.muted', 'Sign-in always needs a 6-digit code from an authenticator app on your phone. If you have none yet: Ente Auth (Android and iPhone) and Aegis (Android) are free and open source, and any other app for TOTP codes works too. Scan the code with the app. If you are doing this on the phone itself, press Open in authenticator app, or copy the key.'),
         h('div.enrol',
           qrFigure(r.otpauth),
           h('div.col',

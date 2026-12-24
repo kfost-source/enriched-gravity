@@ -293,7 +293,7 @@ server.on('clientError', (_e, socket) => socket.destroy());
 
 server.listen(cfg.port, cfg.host, () => {
   log.info('listening', `v${cfg.version} listening on ${cfg.host}:${cfg.port}, serving ${cfg.origin}`);
-  if (!cfg.secure) log.info('plain_http', 'loopback development mode (plain HTTP). Use HTTPS for anything reachable from a network.');
+  if (!cfg.secure) log.info('plain_http', 'Only this computer can open the app, which is the normal start. "Going online" in README.md says how to reach it from elsewhere.');
   initSetup();
   startTelemetry();
   startAutomation();
