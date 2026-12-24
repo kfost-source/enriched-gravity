@@ -427,9 +427,9 @@ function realOf(a, key) {
 }
 /** Whether anything is still kept about a sensor or output with this key, which is not in the design now. Also what waits for the other data source. */
 export function remembersOutput(project, key) {
-  const a = of(project), { outs, parked, real, held } = a.state;
+  const a = of(project), { outs, parked, real, held, kept } = a.state;
   if (a.doc.programs.some((p) => p.output === key || p.sensor === key) || dosing.remembers(project, key)) return true;
-  return Object.hasOwn(outs, key) || Object.hasOwn(parked, key) || Object.values(real).some((x) => x.key === key) || !!held.live?.channels?.[key] || Object.hasOwn(a.doc.limits, key) || Object.hasOwn(a.doc.sensors, key);
+  return Object.hasOwn(outs, key) || Object.hasOwn(parked, key) || Object.hasOwn(kept, key) || Object.values(real).some((x) => x.key === key) || !!held.live?.channels?.[key] || Object.hasOwn(a.doc.limits, key) || Object.hasOwn(a.doc.sensors, key);
 }
 function runs(a, key, node, unsure = false) {
   const x = a.state.real[nameOf(key, node)];

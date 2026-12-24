@@ -2,11 +2,11 @@
 // A sensor or output that the owner adds by hand, without an AI connection and without JSON. Only a
 // signed-in browser gets here. A design replaces the whole list of channels; this adds one to the
 // list as it is now, so two open pages or an AI at work cannot overwrite each other.
-import { col, db, audit, transaction } from './store.js';
+import { col, db, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateChannels } from './schema.js';
-import { checkDesign, remembersOutput } from './automation.js';
+import { checkDesign, remembersOutput, saveDesign } from './automation.js';
 import { restValue } from './limits.js';
 import { broadcast, commandWaits } from './telemetry.js';
 import { view } from './projects.js';
@@ -64,8 +64,10 @@ function channelFrom(input) {
 }
 
 export const keyInUse = (p, key) => p.channels.some((c) => c.key === key);
-/** Whether an earlier sensor or output had this key: its readings, its running time and an "off" that still waits stay its own. */
-export const keyUsedOnce = (p, key) => !!known.get({ p: p.id, k: key }).n || remembersOutput(p, key) || commandWaits(p.id, key);
+/** Equipment whose reading once went to a sensor with this key would go on into the new one. */
+const fedByLink = (p, key) => col.links.all().some((l) => l.projectId === p.id && l.fields.some((f) => f.channel === key));
+/** Whether an earlier sensor or output had this key: its readings, its running time, its "off" and one that still waits stay its own. */
+export const keyUsedOnce = (p, key) => !!known.get({ p: p.id, k: key }).n || remembersOutput(p, key) || commandWaits(p.id, key) || fedByLink(p, key);
 
 /** Adds these to the project, in a transaction together with what `more` writes. */
 export function addChannels(p, added, ip, more) {
@@ -77,8 +79,8 @@ export function addChannels(p, added, ip, more) {
     if (e instanceof Invalid) refuse(400, 'invalid_design', e.message.replace(/^channels\[\d+\]\.?/, ''));
     throw e;
   }
-  checkDesign(p, channels, 'owner');
-  transaction(() => {
+  const offs = checkDesign(p, channels, 'owner');
+  saveDesign(p, offs, () => {
     col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
     audit('owner', 'design_updated', `${p.name}: ${added.map((c) => `${c.kind === 'sensor' ? 'sensor' : 'output'} "${c.label}" (${c.key})`).join(', ')} added`, ip);
     more?.();
