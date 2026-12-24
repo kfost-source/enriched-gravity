@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 import unittest
-import unittest.mock
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "hardware"))
@@ -220,6 +220,36 @@ class Connection(unittest.TestCase):
         broker.send("home/air", "21")
         self.assertTrue(until(lambda: source.get()[0] == "21"))
         self.assertEqual(len([x for x in self.log if "no connection" in x]), 1, self.log)
+
+    def test_after_the_computer_was_asleep_no_message_passes_for_a_new_one(self):
+        for clocks in (("time",), ("time", "monotonic")):  # Linux and macOS, and a program that was frozen
+            with self.subTest(clocks):
+                gone = [0]
+                clock = {name: (lambda name=name: getattr(time, name)() + gone[0]) if name in clocks else getattr(time, name) for name in ("time", "monotonic")}
+                with mock.patch.object(eg_mqtt, "time", mock.Mock(wraps=time, **clock)):
+                    broker = self.broker()
+                    client = self.client(broker)
+                    client.wait(5)
+                    source, other = client.source("home/air"), client.source("home/door")
+                    self.assertTrue(until(lambda: len(broker.clients[0][1]) == 2))
+                    broker.send("home/air", "20", keep=True)
+                    broker.send("home/door", "shut")
+                    self.assertTrue(until(other.get))
+                    take, held = client.receive, threading.Event()
+
+                    def slow(sock, first):  # it falls asleep while the message is on its way
+                        got = take(sock, first)
+                        if b"21" in got[1] and not held.is_set():
+                            held.set()
+                            gone[0] = 7200
+                        return got
+
+                    client.receive = slow
+                    broker.send("home/air", "21", keep=True)
+                    self.assertTrue(until(lambda: held.is_set() and client.last("home/air")))
+                    self.assertEqual(source.text(), "21")
+                    self.assertIsNone(source.age)
+                    self.assertRaises(OSError, other.get)
 
     def test_a_server_that_goes_silent_counts_as_gone(self):
         broker = self.broker()
@@ -463,7 +493,7 @@ class AtHome(unittest.TestCase):
         Hub.replies[:] = [(200, {}, {"node": "n_1", "key": "k-2", "url": "https://elsewhere.example"})]
         self.assertEqual(home.pair(url + "/", "ABC", "den"), "EG_URL=%s\nEG_NODE_ID=n_1\nEG_NODE_KEY=k-2\n" % url)
         self.assertEqual(Hub.asked, [("/api/node/v1/pair", {"code": "ABC", "name": "den"})])
-        with unittest.mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:9", "no_proxy": ""}):
+        with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:9", "no_proxy": ""}):
             Hub.replies[:] = [(200, {}, {"node": "n", "key": "k"})]
             home.pair(url, "ABC", "den")
         for reply, why in (((307, {"Location": url + "/other"}, {}), "another address"), ((403, {}, {}), "did not accept"), ((429, {}, {}), "Wait"),
@@ -591,7 +621,7 @@ class AtHome(unittest.TestCase):
             it.mqtt.deliver("air", payload)
             self.assertEqual(it.outgoing(), {"readings": {"door": True}}, payload[:20])
         node = home.eg_node.Node("http://127.0.0.1:1", "n", "k")
-        node.extra = unittest.mock.Mock(outgoing=unittest.mock.Mock(side_effect=RecursionError("x")))
+        node.extra = mock.Mock(outgoing=mock.Mock(side_effect=RecursionError("x")))
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(home.eg_node.NodeError, "cannot reach"):
             node.sync({})
 

@@ -365,7 +365,8 @@ class DeviceIO:
         self._need("mqtt")
         if not hasattr(self._io, "mqtt"):
             raise DeviceError("%s: MQTT works on a computer, not on this board" % self._owner)
-        self.heard = self._io.mqtt(lambda topic: self._claim("mqtt", "MQTT topic " + topic))
+        if self.heard is None:  # one for the device, however often the driver asks
+            self.heard = self._io.mqtt(lambda topic: self._claim("mqtt", "MQTT topic " + topic))
         return self.heard
 
     def onewire(self, serial):

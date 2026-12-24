@@ -19,6 +19,7 @@ from eg_topics import Topics, topic_ok
 KEEP_ALIVE = 30           # seconds between signs of life
 LARGEST = 256 * 1024      # a longer message is thrown away
 SEND_SECONDS = 3
+PAUSE_SECONDS = 5          # a wait for a message ends after 1. Much more means that this program stood still
 REFUSALS = {1: "it does not know MQTT 3.1.1", 2: "it does not accept the client's name", 3: "it is not available", 4: "wrong user name or password", 5: "not allowed"}
 
 
@@ -235,7 +236,7 @@ class Mqtt(Topics):
     def listen(self, sock):
         heard = asked = time.monotonic()
         while not self.closing.is_set():
-            now = time.monotonic()
+            now, date = time.monotonic(), time.time()  # one of them goes on while the computer sleeps
             if now - asked >= KEEP_ALIVE / 2:
                 self.send(sock, packet(0xC0, b""))
                 asked = now
@@ -249,6 +250,9 @@ class Mqtt(Topics):
                 raise OSError("the MQTT server closed the connection")
             kind, body = self.receive(sock, first[0])
             heard = time.monotonic()
+            if max(heard - now, time.time() - date) > PAUSE_SECONDS:
+                # Nobody knows how long this message has waited. After a new connection, the server says which ones are old.
+                raise OSError("this computer was asleep or paused")
             if kind == 0x90 and len(body) == 3 and body[2] == 0x80:
                 self.say("[mqtt] the server does not let this user read %s" % self.asked.get(struct.unpack(">H", body[:2])[0]))
             if kind & 0xF0 == 0x30 and body:

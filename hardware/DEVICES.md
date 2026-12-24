@@ -114,6 +114,8 @@ what it found, and writes `devices.json` for what you choose. It is a list to ch
 | Anything else that describes itself for Home Assistant | Nothing more, if it uses simple descriptions |
 | Any other device that uses MQTT | Fill in the drivers `mqtt_sensor`, `mqtt_contact` and `mqtt_switch` by hand. This works for Shelly, for example |
 
+Some programs send values that they had remembered once more when they start. Those look new, and MQTT gives no way to tell.
+
 What `find` can't use, it lists with the reason. It knows sensors, on/off sensors and switches, not yet lights, heating or covers.
 All of this was tested with a pretend MQTT server and pretend devices only.
 
@@ -210,7 +212,7 @@ microcontroller:
 | `io.pulses(pin, pull)` | A pulse counter: `.count()` is the total since it was opened |
 | `io.i2c(address)` | A device on the I2C bus: `.write(data)`, `.read(length)` |
 | `io.onewire(serial)` | A 1-Wire thermometer: `.celsius()` |
-| `io.mqtt()` | MQTT messages, on a computer only: `.reading(where, online, stale_after)`, `.source(where)`, `.online(rule)`, `.publish(topic, text)`. A topic for commands belongs to one device |
+| `io.mqtt()` | MQTT messages, on a computer only: `.reading(where, online, stale_after)`, `.source(where)`, `.online(rule)`, `.publish(topic, text)`. A topic for commands belongs to one device. Ask for the value in every `read()`: the oldest value used there gives all points of the device their age |
 | `io.sleep(seconds)` | Waits. Do not use another clock or timer |
 | `io.clock_ms()` | Milliseconds since some moment; it only goes forward |
 

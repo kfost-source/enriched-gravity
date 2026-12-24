@@ -698,6 +698,36 @@ class Ages(unittest.TestCase):
         self.assertEqual(read()["tank"](), (6, None))
 
 
+    def test_a_driver_cannot_lose_the_age(self):
+        class AsksTwice:
+            def __init__(self, settings, io):
+                self.one, self.two = io.mqtt().source("one"), io.mqtt().source("two")
+
+            def read(self):
+                return {"value": float(self.one.text()) + float(self.two.text())}
+
+        class Keeps:
+            def __init__(self, settings, io):
+                self.source, self.count, self.value = io.mqtt().source("one"), 0, None
+
+            def read(self):
+                if self.source.count() != self.count:
+                    self.count, self.value = self.source.count(), float(self.source.text())
+                return {"value": self.value}
+
+        for driver, later in ((AsksTwice, 3600), (Keeps, None)):
+            with self.subTest(driver.__name__):
+                io = FakeIO()
+                read = eg_devices.Devices([{"id": "x", "settings": {}, "channels": {"value": "x"}, "driver": driver, "declaration": {"name": "x", "uses": ["mqtt"]},
+                                            "points": {"value": {"kind": "sensor", "type": "number", "min": 0, "max": 9}}}], io).read
+                io.topics.deliver("one", b"5")
+                io.topics.deliver("two", b"0")
+                self.assertEqual(read()["x"](), 5)
+                io.sleep(3600)
+                io.topics.deliver("two", b"0")
+                self.assertEqual(read()["x"](), (5, later))
+
+
 def network_driver(name):
     path = os.path.join(DRIVERS, name, "driver.py")
     space = {}

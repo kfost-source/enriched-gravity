@@ -1169,6 +1169,13 @@ class FromTheHub(unittest.TestCase):
         self.rig([[]] * 9, {0: {"limits": signed(hub_set(limits)), "day": right}, 3: {"day": old}, 6: {"limits": signed(hub_set({}, revision=6)), "day": old}}).run()
         self.assertEqual(json.loads(json.loads(self.saved())["kept"])["back"]["pump"][0], "2026-03-10")
 
+    def test_readings_from_before_a_sleep_are_not_sent_after_it(self):
+        node = eg_node.Node("http://localhost:1", "n", "k" * 43)
+        for passed, asleep, sent in ((5, 0, True), (59, 1, True), (0, 7200, False), (7200, 0, False)):
+            with self.subTest((passed, asleep)), mock.patch.object(eg_node.urllib.request, "urlopen", side_effect=OSError("asked the hub")):
+                node.measuring = time.monotonic() - passed, time.time() - passed - asleep
+                self.assertRaisesRegex(eg_node.NodeError, "asked the hub" if sent else "asleep", node.sync, {"ph": 6})
+
     @mock.patch.object(eg_node, "SLEEPS", mock.Mock(true_age=lambda age: age))  # only one of the two clocks is pretended here
     def test_an_old_reading_does_not_release_an_output(self):
         for reading, sent, allowed in ((50, 50, True), ((50, 0), 50, True), ((50, 30.7), [50, 30], True), ((50, 61), [50, 61], False), ((50, None), [50, None], False)):

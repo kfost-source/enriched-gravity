@@ -52,6 +52,7 @@ class Source:
         self.topics = topics
         self.topic, _, self.path = where.partition("#")
         self.age = 0  # of what get() gave last, in seconds. None: nobody knows
+        self.used = False
         topics.subscribe(topic_ok(self.topic))
 
     def count(self):
@@ -64,6 +65,7 @@ class Source:
         if message is None:
             raise OSError("no message on %s yet" % self.topic)
         payload, at, kept = message
+        self.used = True
         self.age = None if kept else (self.topics.clock_ms() - at) / 1000
         return pick(payload, self.path), (self.topics.clock_ms() - at) / 1000, kept
 
@@ -164,12 +166,13 @@ class Claimed:
 
     def begin(self):
         for source in self._used:
-            source.age = 0
+            source.age, source.used = 0, False
 
     def age(self):
-        """Of the oldest value that was used since begin(), in seconds. None: nobody knows."""
-        ages = [source.age for source in self._used]
-        return None if None in ages else max(ages, default=0)
+        """Of the oldest value that was used since begin(), in seconds. None: nobody knows. That is also the answer if
+        nothing was used, because then the driver gave something that it had kept."""
+        ages = [source.age for source in self._used if source.used]
+        return None if None in ages or (self._used and not ages) else max(ages, default=0)
 
     def publish(self, topic, payload):
         self._claim(topic_ok(topic))
