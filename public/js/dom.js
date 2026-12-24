@@ -60,6 +60,7 @@ const ICONS = {
   check: 'M5 12.5l4.5 4.5L19 7',
   x: 'M6 6l12 12M18 6L6 18',
   copy: 'M9 9h10v11H9zM5 15V4h10',
+  share: 'M12 15V4M8 8l4-4 4 4M5 12v8h14v-8',
   alert: 'M12 4l9 16H3zM12 10v5M12 17.5v.5',
   lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
   device: 'M4 5h16v11H4zM2 19h20',

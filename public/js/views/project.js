@@ -55,9 +55,10 @@ const afterPaint = () => new Promise((r) => { requestAnimationFrame(() => reques
  */
 export function projectView(main, id, firstTab, known, saved = null) {
   const path = `/api/projects/${id}`;
-  const valid = (t) => (TABS.some(([x]) => x === t) ? t : 'twin');
-  let tab = valid(firstTab);
+  // Without a model there is nothing to see on the Twin tab, so such a project opens with its dashboard.
+  const valid = (t) => (TABS.some(([x]) => x === t) ? t : (project ? project.scene.objects.length : known?.objects) === 0 ? 'dashboard' : 'twin');
   let project = saved || remembered(path)?.project || null;
+  let wanted = firstTab, tab = valid(wanted);
   const values = {}, times = {};
   let ctl = null, alive = true, lastData = 0;
   const merge = (obj) => {
@@ -136,8 +137,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
     if (mine < got) return true; // a later answer is already on screen
     got = mine;
     behind = false;
-    const switched = project && next.sim !== project.sim;
+    const switched = project && next.sim !== project.sim, first = !project;
     project = next;
+    if (first) tab = valid(wanted);
     if (switched) {
       // Simulated values must not stay on screen as live readings, or the other way round.
       for (const k of Object.keys(values)) { delete values[k]; delete times[k]; }
@@ -764,12 +766,13 @@ export function projectView(main, id, firstTab, known, saved = null) {
             ? 'The hub is running the simulation models defined for each channel, so the twin and dashboard behave like the real system before you build it. Commands act on the simulation.'
             : 'The dashboard shows what your equipment reports, and commands are queued for them. Simulation is off.'),
           h('p.hint.mt', 'The two never mix: while simulating, readings from equipment are ignored and no commands are sent to hardware.')),
-        h('section.card', h('span.eyebrow', 'How controllers connect'), h('h2', { style: { margin: '6px 0 10px' } }, 'They call the hub, and every message is signed'),
-          h('ul.muted', { style: { margin: 0, 'padding-left': '18px' } },
-            h('li', 'Your controller calls the hub over HTTPS every few seconds. Nothing listens on the network your equipment uses, so there are no ports to open.'),
+        h('section.card', h('span.eyebrow', 'How controllers connect'), h('h2', { style: { margin: '6px 0 10px' } }, 'They call the hub, never the other way round'),
+          h('p.muted', 'Nothing listens on the network your equipment uses, so there are no ports to open. Every message is signed, and a command that arrives too late is dropped.'),
+          h('details.data', h('summary', 'How it works in detail'), h('ul.muted', { style: { margin: '10px 0 0', 'padding-left': '18px' } },
+            h('li', 'Your controller calls the hub over HTTPS every few seconds.'),
             h('li', 'Every request is signed with the key of the controller (HMAC-SHA256) with a timestamp and nonce, so it cannot be forged or replayed.'),
             h('li', 'Commands ride back in the signed reply, are limited to each channel’s range, and expire after 30 seconds if not delivered.'),
-            h('li', h('span', 'Reference client: '), h('code', 'hardware/eg_node.py'), h('span', ' (Python standard library only). Protocol: '), h('code', 'hardware/README.md'), '.')))),
+            h('li', h('span', 'Reference client: '), h('code', 'hardware/eg_node.py'), h('span', ' (Python standard library only). Protocol: '), h('code', 'hardware/README.md'), '.'))))),
       h('section.card.mt',
         h('div.row.between', h('div', h('span.eyebrow', 'Controllers'), h('h2', { style: { 'margin-top': '6px' } }, 'In this project')), h('button.btn', { type: 'button', on: { click: addNode } }, icon('plus', 16), 'Add controller')),
         project.nodeList.length
@@ -1052,8 +1055,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
   return {
     key: `p/${id}`,
     setTab(next) {
-      if (!alive || valid(next) === tab) return;
-      tab = valid(next);
+      if (!alive || valid(next) === tab) return void (wanted = next);
+      tab = valid(wanted = next);
       window.scrollTo(0, 0);
       drawTabs();
       drawHead();

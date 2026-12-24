@@ -80,39 +80,33 @@ const grows = (s) => s.growMethod !== 'none';
 const label = (key, value) => OPTIONS[key][1].find(([v]) => v === value)?.[1] || value;
 
 /** The prompt handed to the AI agent. Written from the owner's point of view, addressed to the agent. */
-const lowerFirst = (x) => x.charAt(0).toLowerCase() + x.slice(1);
-
+/**
+ * Only what the owner said stands in it as said. `d.said` holds the names of the settings that were chosen;
+ * the rest is listed as open, because the project keeps an ordinary value for each of them.
+ */
 export function composeBrief(d) {
-  const t = TIERS[d.tier];
-  const s = d.settings;
+  const t = TIERS[d.tier], s = d.settings, said = (key) => d.said.has(key);
   const on = (group) => Object.entries(FLAGS[group][1]).filter(([k]) => s[group]?.[k]).map(([, text]) => `- ${text}`);
-  const lines = [
-    `PROJECT: ${d.name || 'Untitled project'}`,
-    `SCALE: ${d.tier} of 6 — ${t.name}. ${t.blurb}`,
-    '',
-    'WHAT I WANT',
-    d.description?.trim() || '(Describe what you want this system to do for you.)',
-    '',
-    'SITE AND SYSTEM',
-    `- Location: ${label('environment', s.environment)}${s.footprint ? `, footprint ${s.footprint}` : ''}${s.climate ? `, climate: ${s.climate}` : ''}`,
-    ...(grows(s) ? [`- Growing method: ${label('growMethod', s.growMethod)}${s.crops ? `; crops: ${s.crops}` : ''}`] : []),
-    `- Power: ${label('power', s.power)}; water: ${label('water', s.water)}`,
-    `- Controller: ${label('controller', s.controller)} over ${label('connectivity', s.connectivity)}`,
-    `- Hardware budget: about ${s.budget} ${s.currency}; units: ${s.units}; my experience: ${label('skill', s.skill)}`,
-    '',
-    'TWIN AND DASHBOARD',
-    `- ${label('viz', s.viz)}, ${label('vizDetail', s.vizDetail).toLowerCase()} detail`,
-    `- Dashboard: ${label('dashboard', s.dashboard).toLowerCase()}; automation: ${lowerFirst(label('automation', s.automation))}`,
-    '',
-    'PRINCIPLES (non-negotiable unless I say so)',
-    ...on('repair'),
-    ...on('safety'),
-  ];
-  if (d.sparks?.length) lines.push('', 'IDEAS I WANT TO EXPLORE', ...d.sparks.map((x) => `- ${x}`));
+  const lines = [`PROJECT: ${d.name.trim() || 'Untitled project'}`];
+  if (said('tier')) lines.push(`SCALE: ${d.tier} of 6, ${t.name}. ${t.blurb}`);
+  lines.push('', 'WHAT I WANT', d.description.trim() || 'I have not written this down yet. Ask me.');
+  const part = (title, rows) => { if (rows.some(Boolean)) lines.push('', title, ...rows.filter(Boolean)); };
+  const pick = (key, text = OPTIONS[key][0]) => said(key) && `- ${text}: ${label(key, s[key])}`;
+  part('SITE AND SYSTEM', [
+    pick('environment'), s.footprint && `- Space available: ${s.footprint}`, s.climate && `- Climate or room conditions: ${s.climate}`,
+    grows(s) && `- Growing method: ${label('growMethod', s.growMethod)}${s.crops ? `; crops: ${s.crops}` : ''}`,
+    pick('power'), pick('water'), pick('controller'), pick('connectivity'),
+    said('budget') && `- Hardware budget: about ${s.budget} ${s.currency}`, pick('units'), pick('skill', 'My experience')]);
+  part('TWIN AND DASHBOARD', [pick('viz'), pick('vizDetail'), pick('dashboard'), pick('automation')]);
+  // The app suggests these. They count as the owner's own only once the owner has gone through them.
+  part(said('principles') ? 'PRINCIPLES (non-negotiable unless I say so)' : 'USUAL PRINCIPLES (suggested by the app; ask me before you leave one out)', [...on('repair'), ...on('safety')]);
+  if (d.sparks.length) lines.push('', 'IDEAS I WANT TO EXPLORE', ...d.sparks.map((x) => `- ${x}`));
+  const open = [['tier', 'how big it should be'], ['environment', 'where it lives'], ['power', 'power'], ['water', 'water source'], ['controller', 'controller'], ['connectivity', 'connectivity'], ['budget', 'budget'], ['units', 'units'], ['skill', 'my experience']].filter(([key]) => !said(key)).map(([, text]) => text);
+  if (open.length) lines.push('', 'NOT DECIDED YET', `I have not said: ${open.join(', ')}. The settings of the project hold ordinary values for these, not my choice. Ask me about those that matter.`);
   lines.push(
     '',
     'WHAT I NEED FROM YOU',
-    '1. Read get_design_guide and this project with get_project.',
+    '1. Read get_design_guide and this project with get_project. If equipment is connected already, build on its readings.',
     '2. Ask me the few questions that most change the design, and tell me honestly if my scale, budget and experience do not fit together.',
     '3. Propose the system in plain language first. Once I agree, define the channels (with simulation models), build the digital twin scene, and write the step-by-step build guide with a parts list.',
     '4. Then walk me through connecting the real hardware, one step at a time.',
@@ -120,20 +114,29 @@ export function composeBrief(d) {
   return lines.join('\n');
 }
 
-/** Settings editor shared by project creation and the project Settings tab. */
-export function settingsForm(settings, onChange, groups = ['site', 'hardware', 'twin', 'principles']) {
-  const s = settings;
-  const changed = () => onChange?.(s);
-  const pick = (key) => field(OPTIONS[key][0], select(OPTIONS[key][1], s[key], (v) => { s[key] = v; changed(); }));
+/**
+ * Settings editor shared by project creation and the project Settings tab.
+ * @param said for a new project: a Set that gets the name of each setting that is chosen. Until then a setting reads "Not decided".
+ */
+export function settingsForm(settings, onChange, said = null) {
+  const s = settings, usual = { ...settings };
+  const changed = () => onChange?.();
+  const say = (key, on = true) => { if (on) said?.add(key); else said?.delete(key); };
+  const pick = (key) => {
+    const options = OPTIONS[key][1].filter(([v]) => !said || v !== 'undecided');
+    return field(OPTIONS[key][0], select(said ? [['', 'Not decided'], ...options] : options, said ? '' : s[key], (v) => { s[key] = v || usual[key]; say(key, !!v); changed(); }));
+  };
   const text = (key, labelText, placeholder, max) => field(labelText, h('input.input', { value: s[key] || '', placeholder, maxlength: max, on: { input: (e) => { s[key] = e.target.value; changed(); } } }));
   const flags = (group) => h('div.col', h('span.eyebrow', FLAGS[group][0]), Object.entries(FLAGS[group][1]).map(([k, labelText]) =>
-    h('label.check', h('input', { type: 'checkbox', checked: !!s[group][k], on: { change: (e) => { s[group][k] = e.target.checked; changed(); } } }), h('span', labelText))));
+    h('label.check', h('input', { type: 'checkbox', checked: !!s[group][k], on: { change: (e) => { s[group][k] = e.target.checked; say('principles'); changed(); } } }), h('span', labelText))));
   const out = {};
+  const budget = h('input.input.num', { type: 'number', min: 0, max: 10000000, step: 10, value: said ? '' : s.budget, placeholder: 'Not decided', on: { input: () => { s.budget = budget.value === '' ? usual.budget : Math.max(0, Number(budget.value) || 0); say('budget', budget.value !== ''); changed(); } } });
   // Turning it off hides the two fields; what was chosen comes back if it is turned on again before saving.
   let method = grows(s) ? s.growMethod : 'soil';
+  const growPick = () => field(OPTIONS.growMethod[0], select(OPTIONS.growMethod[1], s.growMethod, (v) => { s.growMethod = v; changed(); }));
   const plantFields = h('div.form-grid');
   const drawPlantFields = () => {
-    clear(plantFields).append(...(grows(s) ? [pick('growMethod'), text('crops', 'What you grow', 'Basil, lettuce, strawberries…', 200)] : []));
+    clear(plantFields).append(...(grows(s) ? [growPick(), text('crops', 'What you grow', 'Basil, lettuce, strawberries…', 200)] : []));
     plantFields.classList.toggle('hidden', !grows(s));
   };
   const growing = h('label.check', h('input', { type: 'checkbox', checked: grows(s), on: { change: (e) => {
@@ -145,11 +148,10 @@ export function settingsForm(settings, onChange, groups = ['site', 'hardware', '
   drawPlantFields();
   out.site = h('div.col.gap-lg', h('div.form-grid', pick('environment'), text('footprint', 'Space available', '120 × 50 cm shelf', 120), text('climate', 'Climate / room conditions', 'Unheated garage, 5–30 °C', 120), pick('power'), pick('water')), growing, plantFields);
   out.hardware = h('div.form-grid', pick('controller'), pick('connectivity'), pick('skill'), pick('units'),
-    field('Hardware budget', h('input.input.num', { type: 'number', min: 0, max: 10000000, step: 10, value: s.budget, on: { input: (e) => { s.budget = Math.max(0, Number(e.target.value) || 0); changed(); } } })),
+    field('Hardware budget', budget),
     field('Currency', h('input.input', { value: s.currency, maxlength: 3, on: { input: (e) => { s.currency = e.target.value.toUpperCase(); changed(); } } }), 'Three-letter code'));
   out.twin = h('div.form-grid', pick('viz'), pick('vizDetail'), pick('dashboard'), pick('automation'),
     field('Keep history for (days)', h('input.input.num', { type: 'number', min: 1, max: 365, value: s.retentionDays, on: { input: (e) => { s.retentionDays = Math.min(365, Math.max(1, Number(e.target.value) || 30)); changed(); } } })));
   out.principles = h('div.split', flags('repair'), flags('safety'));
-  out.refreshBudget = () => { out.hardware.querySelector('input[type=number]').value = s.budget; };
-  return Object.fromEntries(Object.entries(out).filter(([k]) => groups.includes(k) || k === 'refreshBudget'));
+  return out;
 }

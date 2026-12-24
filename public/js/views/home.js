@@ -34,9 +34,9 @@ export function homeView(main, projects) {
   };
   const st = { projects: stat('Projects', 'cube'), nodes: stat('Equipment online', 'chip'), sim: stat('In simulation', 'wave'), ai: stat('AI connections', 'spark') };
   const grid = h('section.grid.mt');
-  const addTitle = h('h3');
+  const addTitle = h('h3'), addText = h('p.small', { style: { 'margin-top': '4px' } });
   const add = h('a.card.pcard.add', { href: '#/new' },
-    h('span.plus', icon('plus', 26)), h('div', addTitle, h('p.small', { style: { 'margin-top': '4px' } }, 'From one valve on a tank to an off-grid home.')));
+    h('span.plus', icon('plus', 26)), h('div', addTitle, addText));
   const machine = h('button.card.pcard.ready', { type: 'button', on: { click: busy(openMachine) } },
     h('span.eyebrow', 'Ready to open'), h('div', h('h2', MACHINE.name), h('p.desc', { style: { 'margin-top': '6px' } }, `${MACHINE.description} Detailed 3D model, live flow and build guide.`)), h('span.open', 'Open', icon('arrow', 16)));
   async function openMachine() {
@@ -58,7 +58,8 @@ export function homeView(main, projects) {
     else st.nodes.set(list.reduce((n, p) => n + connected(p).online, 0), nodes ? `of ${nodes}` : '');
     st.sim.set(list.filter((p) => p.sim).length);
     machine.classList.toggle('hidden', list.some((p) => p.name === MACHINE.name));
-    addTitle.textContent = list.length ? 'New project' : 'Create your first project';
+    addTitle.textContent = list.length ? 'New project' : 'Start here: create a project';
+    addText.textContent = list.length ? 'From one valve on a tank to an off-grid home.' : 'Give it a name, then connect your equipment to it. Equipment, dashboards and schedules each belong to a project.';
     const order = list.map((p) => {
       const sig = JSON.stringify([p, ago(p.updated), hubLost()]), old = cards.get(p.id);
       if (old?.sig === sig) return old.el;
@@ -72,7 +73,7 @@ export function homeView(main, projects) {
       return el;
     });
     for (const id of [...cards.keys()]) if (!list.some((p) => p.id === id)) { cards.get(id).el.remove(); cards.delete(id); }
-    order.push(machine, add);
+    order.push(...(list.length ? [machine, add] : [add, machine]));
     order.forEach((el, i) => { if (grid.children[i] !== el) grid.insertBefore(el, grid.children[i] || null); });
   }
 

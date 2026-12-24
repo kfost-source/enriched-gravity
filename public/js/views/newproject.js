@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Project creation: pick a scale, describe the idea, set the constraints, and
-// shape the brief that your AI agent will design from.
-import { h, clear, icon, field, toast, copyText, money, segmented, busy } from '../dom.js';
+// Project creation: a name is enough. What else is said here, folded away until it is wanted, goes into the
+// brief that your AI agent designs from.
+import { h, clear, icon, field, toast, copyText, money, segmented } from '../dom.js';
 import { api } from '../api.js';
 import { TIERS, METERS, SPARKS, DEFAULT_SETTINGS, composeBrief, settingsForm } from '../catalog.js';
 
@@ -13,50 +13,51 @@ const midBudget = (t) => {
 
 export function newProjectView(main) {
   let assistant = { available: false };
-  const draft = { name: '', description: '', tier: 2, sparks: [], settings: structuredClone(DEFAULT_SETTINGS) };
-  draft.settings.budget = midBudget(TIERS[draft.tier]);
-  let budgetTouched = false;
+  const draft = { name: '', description: '', tier: 2, sparks: [], settings: structuredClone(DEFAULT_SETTINGS), said: new Set() };
   let briefTouched = false;
 
+  const marks = []; // [element, text()]: what each folded part holds so far
+
   /* ----- brief (live prompt) ----- */
-  const brief = h('textarea.input.mono', { rows: 22, spellcheck: 'false', 'aria-label': 'Project brief for your AI', on: { input: () => { briefTouched = true; resetBtn.classList.remove('hidden'); } } });
-  const resetBtn = h('button.btn.sm.hidden', { type: 'button', on: { click: () => { briefTouched = false; resetBtn.classList.add('hidden'); sync(); } } }, icon('refresh', 14), 'Regenerate from settings');
+  const brief = h('textarea.input.mono', { rows: 22, spellcheck: 'false', 'aria-label': 'Project brief for your AI', on: { input: () => { briefTouched = true; resetBtn.classList.remove('hidden'); sync(); } } });
+  const resetBtn = h('button.btn.sm.hidden', { type: 'button', on: { click: () => { briefTouched = false; resetBtn.classList.add('hidden'); sync(); } } }, icon('refresh', 14), 'Write it again from my choices');
   const sync = () => {
     if (!briefTouched) brief.value = composeBrief(draft);
+    for (const [el, text] of marks) el.textContent = text();
   };
 
   /* ----- scale ----- */
   const detail = h('div.tier-detail');
   const ticks = h('div.scale-ticks');
-  const range = h('input', { type: 'range', min: 1, max: 6, step: 1, value: draft.tier, 'aria-label': 'Project scale', on: { input: (e) => setTier(Number(e.target.value)) } });
+  const range = h('input', { type: 'range', min: 1, max: 6, step: 1, value: draft.tier, 'aria-label': 'Project scale', 'aria-valuetext': 'Not decided', on: { input: (e) => setTier(Number(e.target.value)) } });
+  const drawTicks = (n) => clear(ticks).append(...TIERS.slice(1).map((x, i) => h('button', { type: 'button', class: i + 1 === n ? 'on' : '', on: { click: () => setTier(i + 1) } }, x.short)));
+  drawTicks(0);
   function setTier(n) {
     draft.tier = n;
+    draft.said.add('tier');
     range.value = n;
     const t = TIERS[n];
-    if (!budgetTouched) {
-      draft.settings.budget = midBudget(t);
-      forms.refreshBudget();
-    }
-    clear(ticks).append(...TIERS.slice(1).map((x, i) => h('button', { type: 'button', class: i + 1 === n ? 'on' : '', on: { click: () => setTier(i + 1) } }, x.short)));
+    range.setAttribute('aria-valuetext', t.name);
+    if (!draft.said.has('budget')) draft.settings.budget = midBudget(t);
+    drawTicks(n);
     clear(detail).append(
       h('div.col',
         h('span.eyebrow', `Scale ${n} of 6`), h('h2', t.name), h('p.muted', t.blurb),
         h('ul.muted', { style: { margin: '4px 0 0', 'padding-left': '18px' } }, t.includes.map((x) => h('li', x)))),
       h('div.col',
         h('div', h('span.eyebrow', 'Typical hardware cost'), h('div.price', `${money(t.low)} – ${money(t.high)}${n === 6 ? '+' : ''}`),
-          h('p.hint', 'A rough guide, not a quote. The software is free; set your own budget below.')),
+          h('p.hint', 'A rough guide, not a quote. The software is free; say what you want to spend under “Hardware and budget”.')),
         h('dl.kv', { style: { margin: 0 } }, h('dt', 'Build time'), h('dd', t.time), h('dt', 'Live channels'), h('dd', t.channels)),
         h('div.col', { style: { gap: '7px' } }, METERS.map((m, i) => h('div.meter', h('span', m), h('div.progress', h('i', { style: { width: `${(t.meters[i] / 6) * 100}%` } })))))));
     sync();
   }
 
   /* ----- settings ----- */
-  const forms = settingsForm(draft.settings, sync);
-  forms.hardware.querySelector('input[type=number]').addEventListener('input', () => (budgetTouched = true));
+  const forms = settingsForm(draft.settings, sync, draft.said);
 
   /* ----- idea ----- */
   const name = h('input.input', { maxlength: 80, required: true, placeholder: 'e.g. Workshop air control', on: { input: (e) => { draft.name = e.target.value; sync(); } } });
-  const vision = h('textarea.input', { rows: 4, maxlength: 600, placeholder: 'What should this system do for you? What would make it feel finished?', on: { input: (e) => { draft.description = e.target.value; sync(); } } });
+  const vision = h('textarea.input', { rows: 3, maxlength: 600, placeholder: 'e.g. Keep the air dry, and tell me when the filter is due.', on: { input: (e) => { draft.description = e.target.value; sync(); } } });
   const sparks = h('div.col.gap-lg', SPARKS.map(([group, ideas]) => h('div.col', h('span.eyebrow', group), h('div.sparks', ideas.map((idea) =>
     h('button.spark', { type: 'button', 'aria-pressed': 'false', on: { click: (e) => {
       const on = e.currentTarget.getAttribute('aria-pressed') !== 'true';
@@ -72,7 +73,7 @@ export function newProjectView(main) {
         h('p.muted', 'Two ways to think this through with Claude or ChatGPT, at no extra cost:'),
         h('div.notice', icon('spark'), h('div', h('b', 'Use your own AI app. '), 'Connect it on the AI connection page, create the project, then tell it: “Open my newest Enriched Gravity project and help me design it.” It reads this brief directly.')),
         h('div.notice', icon('copy'), h('div', h('b', 'Or copy the brief '), 'into any Claude or ChatGPT conversation and paste its answer back later.')),
-        h('p.hint', 'In-app brainstorming appears here once you set it up on the server (see README → “In-app brainstorming”).'));
+        h('p.hint', 'You can also chat right here once that is set up on the server (see README → “In-app brainstorming”).'));
     }
     let who = assistant.providers[0];
     let history = [];
@@ -99,7 +100,7 @@ export function newProjectView(main) {
         waiting.textContent = r.reply;
         const m = /(?:^|\n)BRIEF:\s*\n([\s\S]+)$/.exec(r.reply);
         if (m && chat === history) {
-          log.append(h('button.btn.sm', { type: 'button', on: { click: () => { brief.value = m[1].trim(); briefTouched = true; resetBtn.classList.remove('hidden'); toast('Brief updated from the chat', 'ok'); } } }, icon('check', 14), 'Use this brief'));
+          log.append(h('button.btn.sm', { type: 'button', on: { click: () => { brief.value = m[1].trim(); briefTouched = true; resetBtn.classList.remove('hidden'); sync(); toast('Brief updated from the chat', 'ok'); } } }, icon('check', 14), 'Use this brief'));
         }
       } catch (e) {
         chat.pop();
@@ -138,42 +139,59 @@ export function newProjectView(main) {
 
   /* ----- create ----- */
   const err = h('p.error', { role: 'alert' });
-  const create = h('button.btn.primary', { type: 'button' }, icon('cube', 16), 'Create project');
-  create.addEventListener('click', busy(async () => {
+  let creating = false;
+  const create = async (tab) => {
+    if (creating) return;
     err.textContent = '';
     if (!draft.name.trim()) {
       err.textContent = 'Give the project a name.';
       name.focus();
       return;
     }
+    creating = true;
+    for (const b of buttons) b.disabled = true;
     try {
       const { project } = await api.post('/api/projects', { name: draft.name, description: draft.description, tier: draft.tier, settings: draft.settings, brief: brief.value });
       window.dispatchEvent(new Event('eg:projects-changed'));
       toast('Project created', 'ok');
-      location.hash = `#/p/${project.id}`;
+      location.hash = `#/p/${project.id}/${tab}`;
     } catch (e) {
       err.textContent = e.message;
+      creating = false;
+      for (const b of buttons) b.disabled = false;
     }
-  }));
+  };
+  const buttons = [
+    h('button.btn', { type: 'button', on: { click: () => create('hardware') } }, icon('chip', 16), h('span', 'Create and connect', h('span.wide-only', ' equipment'))),
+    h('button.btn.primary', { type: 'button', on: { click: () => create('dashboard') } }, icon('plus', 16), 'Create project')];
+  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); create('dashboard'); } });
 
-  const section = (n, title, sub, ...body) => h('section.card.mt', h('span.eyebrow', `Step ${n}`), h('h2', { style: { 'margin-top': '6px' } }, title), sub ? h('p.muted', { style: { margin: '4px 0 16px' } }, sub) : null, ...body);
+  const chosen = (...keys) => { const n = keys.filter((k) => draft.said.has(k)).length; return n ? `${n} chosen` : ''; };
+  const part = (title, about, text, ...body) => {
+    const mark = h('span.small.muted');
+    marks.push([mark, text]);
+    return h('details.card.part', h('summary', icon('down', 16), h('h3', title), mark), h('div.part-body', about ? h('p.muted', about) : null, body));
+  };
 
   main.append(
-    h('header.page-head', h('div', h('span.crumb', 'New project'), h('h1', 'What do you want to build?'),
-      h('p', 'Set the ambition, describe the idea, and the hub writes a brief for your AI. Your AI then models it as a live digital twin that you refine together.'))),
-    h('section.card.scale', h('span.eyebrow', 'Step 1'), h('h2', { style: { margin: '6px 0 18px' } }, 'How big is the idea?'), range, ticks, detail),
-    section(2, 'Describe it', null, h('div.col.gap-lg', field('Project name', name), field('Your vision', vision), h('div', h('h3', 'Creative sparks'), h('p.muted.small', { style: { margin: '2px 0 12px' } }, 'Tap anything that excites you. Each one is added to the brief as an idea to explore.'), sparks))),
-    section(3, 'Site and system', 'Where it lives and what it runs on.', forms.site),
-    section(4, 'Hardware and budget', 'Everything defaults to free, open tools and hardware.', forms.hardware),
-    section(5, 'Twin and dashboard', 'How rich the interactive model and controls should be.', forms.twin),
-    section(6, 'Principles', 'These go into the brief as requirements.', forms.principles),
-    h('div.two.mt',
-      h('section.card', h('div.row.between.wrap', h('div', h('span.eyebrow', 'Step 7'), h('h2', { style: { 'margin-top': '6px' } }, 'Brief for your AI')),
-        h('div.row', resetBtn, h('button.btn.sm', { type: 'button', on: { click: () => copyText(brief.value, 'Brief copied') } }, icon('copy', 14), 'Copy'))),
-        h('p.muted', { style: { margin: '4px 0 12px' } }, 'Written live from your choices. Edit it freely: this is what the AI agent reads.'), brief),
-      h('section.card', h('span.eyebrow', 'Think it through'), h('h2', { style: { margin: '6px 0 12px' } }, 'Brainstorm with AI'), thinking)),
-    h('div.row.between.wrap.mt-lg', err, h('div.row', h('a.btn.ghost', { href: '#/' }, 'Cancel'), create)));
+    h('header.page-head', h('div', h('span.crumb', 'New project'), h('h1', 'What is it called?'),
+      h('p', 'A name is all it needs. Everything else can wait and be changed later.'))),
+    h('section.card', h('div.col.gap-lg', field('Name', name), field('What should it do for you? (optional)', vision))),
+    h('h2.mt-lg', 'For your AI'),
+    h('p.muted.parts-about', 'Only if you want an AI to design the system. What you say here goes into the brief that it reads. It will ask you about the rest.'),
+    h('div.parts',
+      part('How big is the idea?', 'Tap a size. It gives your AI a feeling for the effort.', () => (draft.said.has('tier') ? TIERS[draft.tier].name : ''), h('div.scale', range, ticks, detail)),
+      part('Ideas to explore', 'Tap anything that excites you.', () => (draft.sparks.length ? `${draft.sparks.length} chosen` : ''), sparks),
+      part('Site and system', 'Where it lives and what it runs on.', () => chosen('environment', 'power', 'water'), forms.site),
+      part('Hardware and budget', 'Free, open tools and hardware come first.', () => chosen('controller', 'connectivity', 'skill', 'units', 'budget'), forms.hardware),
+      part('Twin and dashboard', 'How rich the interactive model and controls should be.', () => chosen('viz', 'vizDetail', 'dashboard', 'automation'), forms.twin),
+      part('Principles', 'Your AI keeps to these. Untick what does not fit.', () => (draft.said.has('principles') ? 'Your choice' : 'Suggested by the app'), forms.principles),
+      part('Read or change the brief', 'Written from what you say here. You can edit it freely.', () => (briefTouched ? 'Edited by you' : ''),
+        h('div.row', h('button.btn.sm', { type: 'button', on: { click: () => copyText(brief.value, 'Brief copied') } }, icon('copy', 14), 'Copy'), resetBtn), brief),
+      part('Think it through with an AI', null, () => '', thinking)),
+    h('div.create-bar', err, h('a.btn.ghost', { href: '#/' }, 'Cancel'), buttons));
 
-  setTier(draft.tier);
+  sync();
+  name.focus({ preventScroll: true });
   return {};
 }

@@ -66,7 +66,7 @@ export async function wordsChecks(fx, check, shots) {
     });
     await check('a new project says what to do, and a pasted design where it went', async () => {
       const { project } = await hub.call('POST', '/api/projects', { name: 'Empty', tier: 2 });
-      await open(`#/p/${project.id}`, says('Nothing here yet'));
+      await open(`#/p/${project.id}/twin`, says('Nothing here yet'));
       assert.equal(await page.eval(`!!document.querySelector('.twin')`), false);
       await picture('project-empty');
       assert.deepEqual(await page.eval(`[...document.querySelectorAll('main .blank .btn')].map((b) => b.innerText.trim())`), ['Connect equipment', 'Add sensor', 'Add output', 'Go to the AI tab']);

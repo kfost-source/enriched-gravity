@@ -163,7 +163,7 @@ async function route() {
   if (a === 'p' && c === 'plants' && d === 'history') return location.replace(`#/p/${b}/history`); // its address until it got a tab of its own
   drawProjectNav();
   // Another tab of the open project: swap the tab, keep the live connection.
-  if (a === 'p' && b && current?.key === `p/${b}`) return current.setTab(c || 'twin');
+  if (a === 'p' && b && current?.key === `p/${b}`) return current.setTab(c);
 
   const mine = ++visit;
   leave();
@@ -178,7 +178,7 @@ async function route() {
   try {
     let next = null;
     if (!a) next = homeView(page, projects);
-    else if (a === 'p' && b) next = projectView(page, b, c || 'twin', projects.find((p) => p.id === b));
+    else if (a === 'p' && b) next = projectView(page, b, c, projects.find((p) => p.id === b));
     else if (a === 'alerts') { next = alertsView(page, refreshAlerts); next.onAlerts(alerts); refreshAlerts().catch(() => {}); }
     else if (a === 'new') next = await open(later.newproject, 'newProjectView');
     else if (a === 'ai') next = await open(later.ai, 'aiView');

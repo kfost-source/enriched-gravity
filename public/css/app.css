@@ -490,6 +490,12 @@ button.brand:hover { color: var(--text-2); }
 .tier-detail { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 22px; margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); }
 .tier-detail .price { font-weight: 650; font-size: 28px; }
 .meter { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted); }
+/* A new project: a name, and the rest folded away. What to press next stays in sight at the lower edge. */
+.parts { display: grid; gap: 8px; } .parts-about { margin: 4px 0 14px; max-width: 62em; }
+.part { padding: 0; } .part > summary { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 8px 18px; border-radius: inherit; cursor: pointer; list-style: none; } .part > summary::-webkit-details-marker { display: none; }
+.part > summary .icon { flex: none; color: var(--muted); transform: rotate(-90deg); transition: transform 0.15s; } .part[open] > summary .icon { transform: none; } .part > summary > .small { margin-left: auto; text-align: right; }
+.part-body { padding: 4px 18px 18px; display: grid; gap: 14px; } .part .scale { padding: 6px 0 0; } .part .tier-detail:empty { display: none; }
+.create-bar { position: sticky; bottom: calc(var(--below) - 24px); z-index: 5; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 20px; padding: 12px 0; border-top: 1px solid var(--line); background: var(--bg); } .create-bar > .error { flex: 1 1 100%; } .create-bar > .error:empty { display: none; }
 .sparks { display: flex; flex-wrap: wrap; gap: 8px; }
 .spark { border: 1px solid var(--line-2); background: var(--well); color: var(--muted); border-radius: 99px; padding: 6px 12px; font-size: 12.5px; cursor: pointer; transition: all 0.15s; }
 .spark:hover { color: var(--text); border-color: var(--line-3); }
@@ -539,8 +545,9 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 /* ---------- dashboard widgets ---------- */
 .widgets { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
 .widget { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; min-height: 132px; position: relative; }
-.widget .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.widget .head span { font-size: 12.5px; color: var(--muted); font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.widget .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.widget .head span { font-size: 12.5px; color: var(--muted); font-weight: 550; } .widget .head .dot { flex: none; margin-top: 5px; }
+.widget .head span:not(.dot) { line-height: 1.35; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; } /* the end of a name often tells most */
 .widget .val { font-weight: 600; font-variant-numeric: tabular-nums; font-size: 28px; line-height: 1.1; }
 .widget.words .val { font-size: 19px; line-height: 1.3; }
 .widget .val small { font-size: 13px; color: var(--muted); margin-left: 5px; }
@@ -563,8 +570,8 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .board > :first-child > .mt-lg { margin-top: 18px; }
 .compact .widgets { align-items: start; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px; }
 .compact .widget { flex-flow: row wrap; align-items: center; gap: 2px 12px; min-height: 48px; padding: 6px 12px; border-radius: 10px; }
-.compact .widget .head { flex: 1 1 96px; min-width: 0; flex-direction: row-reverse; justify-content: flex-end; }
-.compact .widget .head span:not(.dot) { font-size: 13px; line-height: 1.25; color: var(--text-2); white-space: normal; overflow-wrap: anywhere; }
+.compact .widget .head { flex: 1 1 96px; min-width: 0; align-items: center; flex-direction: row-reverse; justify-content: flex-end; }
+.compact .widget .head .dot { margin-top: 0; } .compact .widget .head span:not(.dot) { font-size: 13px; line-height: 1.25; color: var(--text-2); white-space: normal; overflow-wrap: anywhere; }
 .compact .widget .body { display: contents; }
 .compact .widget .gauge, .compact .widget .levelbar, .compact .widget .range-text { display: none; }
 .compact .widget .val { order: 2; font-size: 17px; } .compact .widget .val small { font-size: 12px; margin-left: 3px; }
@@ -764,6 +771,7 @@ details.data summary { cursor: pointer; color: var(--muted); }
   .levelbar { height: 60px; }
   .chart-stats { grid-template-columns: 1fr 1fr; }
   .scale-ticks { font-size: 10.5px; }
+  .create-bar > .btn { flex: 1 1 0; padding: 0 8px; white-space: nowrap; } .create-bar > .ghost, .create-bar .icon, .wide-only { display: none; }
 
   .overlay { padding: 0; place-items: end stretch; }
   .modal { width: 100% !important; max-height: 92vh; border-radius: var(--radius) var(--radius) 0 0; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }

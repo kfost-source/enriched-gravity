@@ -11,7 +11,12 @@ await new Promise((done) => {
 });
 const LOOK_MS = 2000; // how often an open dialog asks whether something has arrived
 
-const copyRow = (text) => h('div.row.top', h('pre.codeblock.grow', { tabindex: 0, class: /\s/.test(text) ? '' : 'one-word' }, text), h('button.btn.sm', { type: 'button', 'aria-label': 'Copy', on: { click: () => copyText(text) } }, icon('copy', 14)));
+/** @param whole a part of the text that must not break across lines, because someone may type it by hand */
+const copyRow = (text, whole = '') => {
+  const [before, after] = whole ? text.split(whole) : [];
+  return h('div.row.top', h('pre.codeblock.grow', { tabindex: 0, class: /\s/.test(text) ? '' : 'one-word' }, whole ? [before, h('b.whole', whole), after] : text), h('button.btn.sm', { type: 'button', 'aria-label': 'Copy', on: { click: () => copyText(text) } }, icon('copy', 14)),
+    whole && navigator.share ? h('button.btn.sm', { type: 'button', on: { click: () => navigator.share({ text }).catch(() => {}) } }, icon('share', 14), 'Send') : null);
+};
 const steps = (items) => h('ol.steps', items.map((x) => (Array.isArray(x) ? h('li', x[0], ...x.slice(1).map((text) => h('div.mt', copyRow(text)))) : h('li', x))));
 /** What a dialog waits for, and what to press next, stay in sight at its lower edge, however long it is. */
 const footOf = (m) => { m.card.classList.add('pinned'); return m.card.querySelector('.actions'); };
@@ -278,7 +283,7 @@ export function connectSection(host, app) {
     }
     const until = performance.now() + r.seconds * 1000, before = new Set(app.project().nodeList.map((n) => n.id));
     const left = h('span.num'), news = h('div', waiting(h('span', 'Waiting for the program. Time left for the code: ', left)));
-    const both = (name, line) => h('div.mt', h('span.eyebrow', name), copyRow(line));
+    const both = (name, line) => h('div.mt', h('span.eyebrow', name), copyRow(line, r.code));
     const tick = () => { const s = Math.max(0, Math.round((until - performance.now()) / 1000)); left.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
     tick();
     const clock = setInterval(tick, 1000);
