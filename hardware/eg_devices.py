@@ -416,12 +416,17 @@ class Device:
 
     def read(self):
         self.open()
-        used = [n for n in (self.io.heard, self.io.asked) if n]
-        for n in used:
-            n.begin()
-        got = self.doing("reading", self.handle.read)
-        ages = [n.age() for n in used]
-        self.age = None if None in ages else max(ages, default=0)
+
+        def used():
+            return [n for n in (self.io.heard, self.io.asked) if n]
+
+        def ask():  # a call that is refused, because an earlier one is stuck, must not touch the ages of that one
+            for n in used():
+                n.begin()
+            got = self.handle.read()
+            ages = [n.age() for n in used()]  # also what the driver asked for only now
+            return got, None if None in ages else max(ages, default=0)
+        got, self.age = self.doing("reading", ask)
         return got
 
     def state(self):

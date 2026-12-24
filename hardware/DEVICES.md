@@ -291,7 +291,7 @@ microcontroller:
 | `io.i2c(address)` | A device on the I2C bus: `.write(data)`, `.read(length)` |
 | `io.onewire(serial)` | A 1-Wire thermometer: `.celsius()` |
 | `io.mqtt()` | MQTT messages, on a computer only: `.reading(where, online, stale_after)`, `.source(where)`, `.online(rule)`, `.publish(topic, text)`. A topic for commands belongs to one device. Ask for the value in every `read()`: the oldest value used there gives all points of the device their age |
-| `io.wifi()` | Wi-Fi devices that need no server, on a computer only: `.reading(kind, address, device, point, stale_after)`, `.output(kind, address, device, number)`. A switch belongs to one device. Ask for the value in every `read()` here too, because of its age |
+| `io.wifi()` | Wi-Fi devices that need no server, on a computer only: `.reading(kind, address, device, point, stale_after)`, `.output(kind, address, device, number)`. A switch belongs to one device. Make the reading once, in `__init__`, and ask it for its value in every `read()`, because of the age |
 | `io.sleep(seconds)` | Waits. Do not use another clock or timer |
 | `io.clock_ms()` | Milliseconds since some moment; it only goes forward |
 

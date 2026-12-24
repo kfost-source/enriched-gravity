@@ -752,6 +752,46 @@ class Ages(unittest.TestCase):
         io.sleep(3600)
         self.assertEqual(read.read()["x"](), (5, 3600))
 
+    def test_a_driver_that_asks_late_or_hangs_keeps_the_age(self):
+        def device(driver):
+            io = FakeIO()
+            for topic in ("one", "two"):
+                io.topics.deliver(topic, b"5")
+                io.sleep(3600)
+            io.topics.deliver("two", b"6")
+            return eg_devices.Devices([{"id": "x", "settings": {}, "channels": {"value": "x"}, "driver": driver, "declaration": {"name": "x", "uses": ["mqtt"]},
+                                        "points": {"value": {"kind": "sensor", "type": "number", "min": 0, "max": 99}}}], io).devices[0]
+
+        class Late:
+            def __init__(self, settings, io):
+                self.io = io
+
+            def read(self):
+                return {"value": float(self.io.mqtt().source("one").text())}
+
+        late = device(Late)
+        self.assertEqual((late.read(), late.age), ({"value": 5}, 7200))
+        entered, go = threading.Event(), threading.Event()
+
+        class Hangs:
+            def __init__(self, settings, io):
+                self.one, self.two = io.mqtt().source("one"), io.mqtt().source("two")
+
+            def read(self):
+                old = float(self.one.text())
+                entered.set()
+                go.wait(10)
+                return {"value": old + float(self.two.text())}
+
+        hangs = device(Hangs)
+        first = threading.Thread(target=hangs.read)
+        first.start()
+        entered.wait(10)
+        self.assertRaisesRegex(eg_devices.DeviceError, "still stuck", hangs.read)
+        go.set()
+        first.join()
+        self.assertEqual(hangs.age, 7200)
+
     def test_a_driver_cannot_lose_the_age(self):
         class AsksTwice:
             def __init__(self, settings, io):
