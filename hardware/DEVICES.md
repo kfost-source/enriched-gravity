@@ -122,7 +122,7 @@ on your own network, where others on that network could read it. With `https://`
 
 - Some integrations tell Home Assistant only about changes. A door that nobody opens for a day then has a reading that is a day old.
 - After a start, Home Assistant repeats old states from its memory, and they look new. So the age counts as unknown for whatever was
-  reported in the first 10 minutes, until the device reports again. It is also unknown for the first report after a device was away.
+  reported in the first 10 minutes, until the device reports again. It is also unknown after a device was away, until it has reported twice.
 
 "Unavailable" and "unknown" are never a reading.
 
@@ -250,7 +250,7 @@ microcontroller:
 | `io.i2c(address)` | A device on the I2C bus: `.write(data)`, `.read(length)` |
 | `io.onewire(serial)` | A 1-Wire thermometer: `.celsius()` |
 | `io.mqtt()` | MQTT messages, on a computer only: `.reading(where, online, stale_after)`, `.source(where)`, `.online(rule)`, `.publish(topic, text)`. A topic for commands belongs to one device |
-| `io.homeassistant(entity)` | One switch, light or fan in Home Assistant, on a computer only: `.state()` is its state and when it was reported, `.turn(on)` |
+| `io.homeassistant(entity)` | One switch, light or fan in Home Assistant, on a computer only: `.state(seconds)` is its state and when it was reported, `.turn(on, seconds)`. Both end after that many seconds |
 | `io.sleep(seconds)` | Waits. Do not use another clock or timer |
 | `io.clock_ms()` | Milliseconds since some moment; it only goes forward |
 

@@ -35,6 +35,7 @@ class Pretend:
     def __init__(self):
         self.token, self.states, self.asked, self.calls, self.running = TOKEN, {}, [], [], "RUNNING"
         self.obeys, self.slow, self.instead, self.ahead, self.late, self.dated = True, 0, None, 0, 0, True
+        self.trickle, self.ends = None, False
         self.set("zone.home", "0", age=30 * DAY)
         outer = self
 
@@ -50,6 +51,8 @@ class Pretend:
                     self.send_header("Content-Length", str(len(raw)))
                 else:
                     self.close_connection = True
+                if outer.ends:
+                    self.send_header("Connection", "close")
                 self.end_headers()
                 with contextlib.suppress(OSError):
                     self.wfile.write(raw)
@@ -63,6 +66,14 @@ class Pretend:
 
             def handle_one(self):
                 outer.asked.append((self.command, self.path))
+                self.close_connection = self.close_connection or outer.ends
+                if outer.trickle is not None:
+                    self.close_connection = True
+                    with contextlib.suppress(OSError):
+                        for i in range(400):
+                            self.wfile.write(outer.trickle if not i else b"x")
+                            time.sleep(0.1)
+                    return None
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 if self.headers["Authorization"] != "Bearer " + outer.token:
                     return self.answer(401, {"message": "401: Unauthorized"})
@@ -96,8 +107,11 @@ class Pretend:
         self.url = "http://127.0.0.1:%d" % self.server.server_port
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
+    def stamp(self, age):
+        return datetime.datetime.fromtimestamp(time.time() + self.ahead - age, datetime.timezone.utc).isoformat()
+
     def set(self, entity, state, age=0, **attributes):
-        at = datetime.datetime.fromtimestamp(time.time() + self.ahead - age, datetime.timezone.utc).isoformat()
+        at = self.stamp(age)
         self.states[entity] = {"entity_id": entity, "state": state, "attributes": attributes or self.states.get(entity, {}).get("attributes", {}),
                                "last_changed": at, "last_reported": at, "last_updated": at, "context": {}}
 
@@ -127,6 +141,7 @@ class WithPretend(unittest.TestCase):
         self.settings = {"url": self.there.url, "token_file": ha.TOKEN_FILE}
         self.patch(ha, "ROUND_SECONDS", 0.1)
         self.patch(ha, "LOOK_SECONDS", 0.3)
+        self.patch(ha, "SILENT_SECONDS", 1)
 
     def patch(self, where, name, value):
         patch = unittest.mock.patch.object(where, name, value)
@@ -203,12 +218,12 @@ class Readings(WithPretend):
         self.tank()
         source = self.ready()
         name = "homeassistant:sensor.tank"
-        state, age, at, clock = source.heard[name]
+        begin = source.heard[name][:3]
         source.closing.set()
-        time.sleep(0.4)
-        source.heard[name] = (state, 5, at - 20, clock - 20)
+        time.sleep(0.6)
+        source.heard[name] = begin + (5, time.monotonic() - 20, time.time() - 20)
         self.assertGreaterEqual(source.value(name)[1], 25)
-        source.heard[name] = (state, 5, time.monotonic(), time.time() - 100)
+        source.heard[name] = begin + (5, time.monotonic(), time.time() - 100)
         self.assertTrue(self.fails(source, name), "the computer has slept")
 
     def test_what_comes_from_its_memory_has_no_age(self):
@@ -222,7 +237,15 @@ class Readings(WithPretend):
 
     def test_the_first_state_after_being_away_has_no_age(self):
         self.tank()
-        source, name = self.ready(), "homeassistant:sensor.tank"
+        self.comes_back(self.ready())
+
+    def test_the_same_when_all_are_asked_for_at_once(self):
+        self.tank()
+        self.patch(ha, "SINGLE", 0)
+        self.comes_back(self.ready())
+
+    def comes_back(self, source):
+        name = "homeassistant:sensor.tank"
         self.assertIsNotNone(source.value(name)[1])
         for away in ("unavailable", None):
             if away:
@@ -234,8 +257,37 @@ class Readings(WithPretend):
             self.assertTrue(until(lambda: source.value(name)[0] == 5))
             time.sleep(0.5)
             self.assertIsNone(source.value(name)[1])
-            self.tank("5")
+            self.there.states["sensor.tank"]["last_reported"] = self.there.stamp(0)
             self.assertTrue(until(lambda: source.value(name)[1] is not None))
+        self.tank("5")  # away and back between two looks: the same state, but "changed" again
+        time.sleep(0.5)
+        self.assertEqual(source.value(name), (5, None))
+
+    def test_after_sleep_everything_is_looked_at_again(self):
+        self.tank()
+        self.patch(ha, "LOOK_SECONDS", 60)
+        source, name = self.ready(), "homeassistant:sensor.tank"
+        self.assertIsNotNone(source.value(name)[1])
+        self.there.set("zone.home", "0", age=60)  # Home Assistant started anew meanwhile
+        source.listed = (source.listed[0], source.listed[1] - 100)  # only one of the clocks went on
+        self.assertTrue(until(lambda: source.value(name)[1] is None))
+
+    def test_answers_that_trickle_in_end(self):
+        self.tank()
+        self.patch(ha, "LOOK_LIMIT", 1)
+        source, name = self.ready(), "homeassistant:sensor.tank"
+        self.there.trickle = b'HTTP/1.1 200 OK\r\nContent-Length: 9000\r\n\r\n'
+        self.assertTrue(until(lambda: self.fails(source, name) and "too long to answer" in source.problem))
+        self.there.trickle = None
+        self.assertTrue(until(lambda: source.value(name)[0] == 19.5))
+
+    def test_a_server_that_ends_the_connection_after_each_answer(self):
+        self.tank()
+        self.there.ends = True
+        source = self.ready()
+        self.assertEqual(source.value("homeassistant:sensor.tank")[0], 19.5)
+        self.tank("20")
+        self.assertTrue(until(lambda: source.value("homeassistant:sensor.tank")[0] == 20))
 
     def test_while_it_starts_nothing_counts(self):
         self.tank()
@@ -258,6 +310,12 @@ class Readings(WithPretend):
         self.assertTrue(until(lambda: source.value(name)[1] is None))
         self.there.ahead += DAY
         self.assertTrue(until(lambda: source.value(name)[1] is not None))
+        self.tank("20")
+        self.assertTrue(until(lambda: source.value(name) == (20, None) or source.value(name)[0] == 20 and source.value(name)[1] < 3))
+        first = time.monotonic()
+        self.there.ahead -= 2  # a small step back, and the old report must not be new again
+        time.sleep(1.5)
+        self.assertGreaterEqual(source.value(name)[1], time.monotonic() - first - 0.5)
         self.there.dated = False
         self.assertTrue(until(lambda: source.value(name)[1] is None))
         self.there.dated = True
@@ -288,7 +346,7 @@ class Readings(WithPretend):
         source, name = self.ready(), "homeassistant:sensor.tank"
         for instead in ((500, {}), (200, b"[" * 100_000), (200, b"<html>"), (200, []), (200, b"\xff"), (404, {}), (200, b"{}", [("Content-Length", "50")]), (200, b"[1]", [("Transfer-Encoding", "chunked")])):
             self.there.instead = instead
-            with self.subTest(instead[:1]):
+            with self.subTest(str(instead)[:60]):
                 self.assertTrue(until(lambda: self.fails(source, name)))
                 self.there.instead = None
                 self.assertTrue(until(lambda: source.value(name)[0] == 19.5))
@@ -339,9 +397,10 @@ class Trust(WithPretend):
         self.assertEqual(self.there.asked, [])
 
     def test_a_connection_that_ends_is_not_made_again_unseen(self):
-        with ha.Server(self.settings, self.folder).connection() as connection:
+        with ha.Server(self.settings, self.folder).connection(5) as connection:
             connection.http.close()
-            self.assertRaises(OSError, connection.ask, "/api/config")
+            self.patch(ha, "at_home", lambda address: False)
+            self.assertRaisesRegex(OSError, "https", connection.ask, "/api/config")
         self.assertEqual(self.there.asked, [])
 
     def test_settings_with_mistakes(self):
@@ -387,6 +446,13 @@ class Trust(WithPretend):
             self.assertEqual(fh.read().strip(), TOKEN)
         if os.name == "posix":
             self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        # A mistake later on leaves what works alone.
+        answers = "127.0.0.1:%d\n%s/\n\n" % (closed, self.there.url.replace("127.0.0.1", "localhost"))
+        with unittest.mock.patch("sys.stdin", io.StringIO(answers)), unittest.mock.patch.object(ha.getpass, "getpass", lambda text: "wrong"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ha.set_up(self.folder, home.ask, self.settings), self.settings)
+        self.assertEqual(ha.Server(self.settings, self.folder).token, TOKEN)
+        with unittest.mock.patch("sys.stdin", io.StringIO(self.there.url + "\n")), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ha.set_up(self.folder, home.ask, self.settings), self.settings, "the token that is there still works")
         with unittest.mock.patch("sys.stdin", io.StringIO("\n")), contextlib.redirect_stdout(io.StringIO()):
             self.assertIsNone(ha.set_up(self.folder, home.ask, None))
 
@@ -429,7 +495,48 @@ class Switching(WithPretend):
         self.there.slow, self.there.obeys = 6, False
         begun = time.monotonic()
         self.assertRaises(OSError, pump.write, "on", True)
-        self.assertLess(time.monotonic() - begun, 5)
+        self.assertLess(time.monotonic() - begun, 8)
+
+    def test_answers_that_trickle_in_do_not_keep_it_on(self):
+        pump = self.pump()
+        pump.write("on", True)
+        for start in (b"HTTP/1.1 200 OK\r\nContent-Length: 9000\r\n\r\n", b"HTTP/1.1 200 OK\r\nX: ", b""):
+            self.there.trickle = start
+            begun = time.monotonic()
+            self.assertRaises(OSError, pump.safe)
+            self.assertLess(time.monotonic() - begun, 8)
+        self.there.trickle = None
+        pump.safe()
+        self.assertEqual(self.there.states["switch.pump"]["state"], "off")
+
+    def test_a_refusal_does_not_keep_it_on(self):
+        pump = self.pump()
+        pump.write("on", True)
+        self.there.instead = (401, {})
+        self.assertRaisesRegex(OSError, "does not allow", pump.safe)
+        self.there.instead = None
+        pump.safe()
+        self.assertEqual(self.there.states["switch.pump"]["state"], "off")
+
+    def test_a_name_that_is_slow_to_look_up(self):
+        real, wait = socket.getaddrinfo, threading.Event()
+        self.addCleanup(wait.set)
+        self.patch(ha.socket, "getaddrinfo", lambda *args: (wait.wait(20), real(*args))[1])
+        switches = ha.Switches(self.settings, self.folder)
+        begun = time.monotonic()
+        self.assertRaisesRegex(OSError, "not found", switches.state, "switch.pump", 0.3)
+        self.assertLess(time.monotonic() - begun, 3)
+        wait.set()
+        self.assertEqual(switches.state("switch.pump")[0], "off")
+
+    def test_one_connection_is_used_again_and_a_dead_one_is_replaced(self):
+        switches = ha.Switches(self.settings, self.folder)
+        for _ in range(3):
+            switches.state("switch.pump", 3)
+        self.assertEqual([path for _, path in self.there.asked].count("/api/config"), 1)
+        socket.socket.shutdown(switches.idle[0].http.sock, socket.SHUT_RDWR)
+        self.assertEqual(switches.state("switch.pump", 3)[0], "off")
+        self.assertEqual([path for _, path in self.there.asked].count("/api/config"), 2, "it may have started anew")
 
     def test_switched_on_by_somebody_else(self):
         pump = self.pump()
@@ -445,6 +552,8 @@ class Switching(WithPretend):
         self.there.set("switch.pump", "off", assumed_state=True)
         self.assertRaisesRegex(OSError, "assumes", pump.state)
         self.there.set("switch.pump", "off", friendly_name="Pump")
+        self.there.ends = True  # a start ends every connection
+        pump.state()
         self.there.running = "STARTING"
         self.assertRaisesRegex(OSError, "starting", pump.state)
         self.there.running = "RUNNING"

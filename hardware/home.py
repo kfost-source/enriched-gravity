@@ -350,7 +350,10 @@ def start(args):
     if home.share:
         for source in SOURCES:
             if settings.get(source.KEY) is not None:
-                home.sources[source.KEY] = source.start(settings[source.KEY], folder, eg_node.log)
+                try:
+                    home.sources[source.KEY] = source.start(settings[source.KEY], folder, eg_node.log)
+                except (OSError, ValueError) as e:  # the outputs and the other sources go on
+                    eg_node.log("[home] %s: %s" % (source.KEY, clean(e)))
     if settings.get("mqtt"):
         home.mqtt = Mqtt(settings["mqtt"], folder, eg_node.log, home.feed)
         if home.share:

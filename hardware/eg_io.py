@@ -138,11 +138,11 @@ class Entity:
     def __init__(self, switches, entity):
         self._switches, self._entity = switches, entity
 
-    def state(self):
-        return self._switches.state(self._entity)
+    def state(self, seconds):
+        return self._switches.state(self._entity, seconds)
 
-    def turn(self, on):
-        self._switches.turn(self._entity, on)
+    def turn(self, on, seconds):
+        self._switches.turn(self._entity, on, seconds)
 
 
 class LinuxIO(NetworkIO):

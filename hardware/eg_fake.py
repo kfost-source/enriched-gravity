@@ -93,11 +93,11 @@ class FakeEntity:
     def __init__(self, io, entity):
         self.io, self.entity, self.reports = io, entity, 0
 
-    def state(self):
+    def state(self, seconds):
         self.io.touch()
         return self.io.entities.get(self.entity, "unavailable"), self.reports
 
-    def turn(self, on):
+    def turn(self, on, seconds):
         self.io.touch()
         if self.entity in self.io.entities:
             self.io.entities[self.entity], self.reports = "on" if on else "off", self.reports + 1

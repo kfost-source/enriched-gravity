@@ -25,13 +25,15 @@ from eg_topics import as_number
 KEY = "homeassistant"
 TITLE = "the sensors that Home Assistant knows"
 TOKEN_FILE = "homeassistant-token.txt"
-SECONDS = 3                # for connecting, and for an answer
-LIST_SECONDS = 15          # for the whole list
-LARGEST = 32 * 1024 * 1024  # bytes in an answer
+LOOK_LIMIT = 20            # seconds for one look, all of it
+SWITCH_PAUSE = 10          # like REFUSED_SECONDS, for switches: they may have to go off
+SILENT_SECONDS = 8         # longer than this, it says nothing at all
+LARGEST = 8 * 1024 * 1024  # bytes in an answer
 ROUND_SECONDS = 5          # between looks at the sensors that were picked
 LOOK_SECONDS = 60          # between looks at everything there is
 WANTED_SECONDS = 60        # a sensor that was not asked for in this time was given up
 GONE_SECONDS = 30          # without an answer from Home Assistant, a reading counts for this long
+MOST_KEPT = 10_000         # names of what is gone
 SINGLE = 20                # with more sensors than this, one request for all is less work
 MEMORY_SECONDS = 600       # after its start, Home Assistant repeats old states from its memory as if they were new
 REFUSED_SECONDS = 300      # it can lock out an address that tries a wrong token too often
@@ -55,7 +57,7 @@ def check_settings(value):
 
 def place(url):
     """(with TLS?, host, port) of an address without anything behind it."""
-    wrong = ValueError("homeassistant.url must look like http://192.168.1.10:8123 or https://home.example.org")
+    wrong = ValueError("homeassistant.url must look like http://192.168.1.10:8123 or https://YOUR-ADDRESS")
     try:
         parts = urllib.parse.urlsplit(url)
         host, port = parts.hostname, parts.port
@@ -91,13 +93,23 @@ def moment(text):
         return None
 
 
-class Server:
-    """Asks Home Assistant. Each `with server.connection()` is a connection of its own, so nothing here waits for a lock."""
+class Gone(OSError):
+    """The connection ended before there was an answer."""
 
-    def __init__(self, settings, folder=".", token=True):
-        self.settings, self.refused, self.token = check_settings(settings), None, self.read_token(settings, folder) if token else None
+
+class WrongToken(OSError):
+    pass
+
+
+class Server:
+    """An address and its token. `pause` is how long it asks nothing after a refusal."""
+
+    def __init__(self, settings, folder=".", token=None, pause=REFUSED_SECONDS):
+        self.settings, self.refused, self.pause = check_settings(settings), None, pause
+        self.token = self.read_token(settings, folder) if token is None else token
         self.secure, self.host, self.port = place(self.settings["url"])
         self.tls = ssl.create_default_context(cafile=os.path.join(folder, self.settings["ca_file"]) if "ca_file" in self.settings else None) if self.secure else None
+        self.known, self.looking = None, None
 
     @staticmethod
     def read_token(settings, folder):
@@ -110,39 +122,113 @@ class Server:
             raise ValueError("%s can be read by others: chmod 600 it" % path)
         return token
 
-    def connection(self):
-        if self.refused is not None and time.monotonic() - self.refused < REFUSED_SECONDS:
-            raise OSError("Home Assistant does not accept the access token")
-        return Connection(self)
+    def addresses(self, seconds):
+        """Looking up a name has no time limit of its own. A late answer is there for the next try."""
+        known, looking = self.known, self.looking
+        if known:
+            return known
+        if not looking or not looking.is_alive():
+            looking = self.looking = threading.Thread(target=self.look_up, daemon=True)
+            looking.start()
+        looking.join(max(0, seconds))
+        if not self.known:
+            raise OSError("%s is not found on the network" % self.host)
+        return self.known
+
+    def look_up(self):
+        try:
+            found = [f[4] for f in socket.getaddrinfo(self.host, self.port, 0, socket.SOCK_STREAM)][:4]
+            # A link-local address is only complete with its interface.
+            self.known = [(a[0] + "%%%d" % a[3] if len(a) == 4 and a[3] and "%" not in a[0] else a[0], a[1]) for a in found]
+        except (OSError, UnicodeError):
+            pass
+
+    def connection(self, seconds):
+        """Open, for one use that takes no longer than this."""
+        if self.refused is not None and time.monotonic() - self.refused < self.pause:
+            raise WrongToken("Home Assistant does not accept the access token")
+        connection = Connection(self)
+        connection.limit(seconds)
+        try:
+            connection.open()
+        except BaseException:
+            connection.close()
+            raise
+        return connection
 
 
 class Connection:
+    """One use at a time, with one time limit for all of it, however slowly the answers trickle in."""
+
     def __init__(self, server):
-        self.server = server
-        kind = {"context": server.tls} if server.secure else {}
-        self.http = (http.client.HTTPSConnection if server.secure else http.client.HTTPConnection)(server.host, server.port, timeout=SECONDS, **kind)
-        self.http.auto_open = 0  # a new connection could lead somewhere else, and is not checked below
-        try:
-            self.http.connect()
-            if not server.secure and not at_home(self.http.sock.getpeername()[0]):
-                raise OSError("%s is not on your own network, so it needs https" % server.host)
-        except BaseException:
-            self.http.close()
-            raise
+        self.server, self.end, self.late, self.timer = server, 0, False, None
+        self.http = (http.client.HTTPSConnection if server.secure else http.client.HTTPConnection)(server.host, server.port)
+        self.http.auto_open = 0  # only open() makes a connection, because it looks where that leads
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
+        self.close()
+
+    def limit(self, seconds):
+        self.late = False
+        self.end = time.monotonic() + seconds
+        self.timer = threading.Timer(seconds, self.stop)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def rest(self):
+        """Ready for another use?"""
+        self.timer.cancel()
+        return not self.late and self.http.sock is not None
+
+    def stop(self):
+        self.late, sock = True, self.http.sock
+        try:
+            if sock:
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)  # whoever waits for it gets an error at once
+        except OSError:
+            pass
+
+    def close(self):
+        self.timer.cancel()
         self.http.close()
 
-    def ask(self, path, body=None, seconds=SECONDS):
+    def left(self):
+        left = self.end - time.monotonic()
+        if left <= 0 or self.late:
+            raise socket.timeout("Home Assistant takes too long to answer")
+        return left
+
+    def open(self):
+        server, problem = self.server, None
+        for address in server.addresses(self.left()):
+            if not server.secure and not at_home(address[0]):
+                problem = OSError("%s is not on your own network, so it needs https" % server.host)
+                continue
+            try:
+                self.http.sock = sock = socket.create_connection(address, timeout=self.left())
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                if server.secure:
+                    self.http.sock = sock = server.tls.wrap_socket(sock, server_hostname=server.host, do_handshake_on_connect=False)
+                    self.left()
+                    sock.do_handshake()
+                self.left()  # the limit may have passed before there was anything to stop
+                return
+            except OSError as e:
+                self.http.close()
+                problem = e
+        server.known = None  # it may have moved
+        self.left()
+        raise problem or OSError("cannot reach Home Assistant")
+
+    def ask(self, path, body=None):
         """(status, the answer, Home Assistant's own time or None). No error here holds what was sent."""
-        end = time.monotonic() + seconds
+        if self.http.sock is None:
+            self.open()  # some servers end the connection after each answer
         try:
-            if self.http.sock is None:
-                raise OSError("Home Assistant closed the connection")
-            self.http.sock.settimeout(seconds)
+            self.http.sock.settimeout(min(SILENT_SECONDS, self.left()))
             self.http.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body).encode(),
                               {"Authorization": "Bearer " + self.server.token, "Content-Type": "application/json", "User-Agent": "enriched-gravity"})
             response = self.http.getresponse()
@@ -153,15 +239,22 @@ class Connection:
                     break
                 size += len(data)
                 raw.append(data)
-                if size > LARGEST or time.monotonic() > end:
-                    raise OSError("Home Assistant's answer is too long, or takes too long")
+                self.left()
+                if size > LARGEST:
+                    raise OSError("Home Assistant's answer is too long")
             if response.length:
-                raise OSError("Home Assistant's answer was cut off")
-        except http.client.HTTPException:
-            raise OSError("this is not Home Assistant, or it broke off")
+                raise Gone("Home Assistant's answer was cut off")
+        except (http.client.HTTPException, OSError, ValueError, AttributeError) as e:  # the last two: it was closed meanwhile
+            self.http.close()
+            self.left()
+            if isinstance(e, (ConnectionError, http.client.NotConnected)):
+                raise Gone("Home Assistant closed the connection")
+            raise e if type(e) in (OSError, Gone, socket.timeout) else OSError("this is not Home Assistant, or it broke off")
         if response.status in (401, 403):
+            if path != "/api/config":  # everybody may see that one, so only there it is about the token
+                raise OSError("Home Assistant does not allow this user to do that")
             self.server.refused = time.monotonic()
-            raise OSError("Home Assistant does not accept the access token" if response.status == 401 else "Home Assistant has shut this computer out")
+            raise WrongToken("Home Assistant does not accept the access token" if response.status == 401 else "Home Assistant has shut this computer out")
         self.server.refused = None
         if response.status in (301, 302, 303, 307, 308):
             raise OSError("Home Assistant is at another address")
@@ -184,7 +277,7 @@ class Connection:
             raise OSError("Home Assistant is still starting")
 
     def states(self):
-        status, states, at = self.ask("/api/states", seconds=LIST_SECONDS)
+        status, states, at = self.ask("/api/states")
         if status != 200 or not isinstance(states, list):
             raise OSError("Home Assistant did not send its list (HTTP %d)" % status)
         return [s for s in states if isinstance(s, dict)], at
@@ -226,13 +319,24 @@ def describe(state):
 
 
 def reading(state, kind):
-    """A number, or on or off. Never a guess."""
+    """A number, or on or off, or None. Never a guess."""
     word = state.get("state")
-    if kind == "number":
+    if not isinstance(word, str) or len(word) > 255:  # Home Assistant has none that is longer
+        return None
+    if kind == "boolean":
+        return {"on": True, "off": False}.get(word)
+    try:
         return as_number(word)
-    if word not in ("on", "off"):
-        raise ValueError("neither on nor off")
-    return word == "on"
+    except ValueError:
+        return None
+
+
+def name_of(state):
+    return "%s:%s" % (KEY, state.get("entity_id"))
+
+
+def is_away(state):
+    return state.get("state") in ("unavailable", "unknown")
 
 
 def found_in(states):
@@ -261,6 +365,7 @@ class Source:
         self.server, self.log, self.problem = Server(settings, folder), log, "Home Assistant has not answered yet"
         self.found, self.given, self.offered = None, None, {}
         self.heard, self.wanted, self.listed, self.known_from = {}, {}, None, None
+        self.before = {}    # name -> (state, when it last changed, when it was reported, when this program first saw that report)
         self.returned = {}  # those that were away: None, or when the first report after that was made
         self.closing, self.hurry = threading.Event(), threading.Event()
         threading.Thread(target=self.run, name=KEY, daemon=True).start()
@@ -281,15 +386,16 @@ class Source:
         f, heard = self.offered[name], self.heard.get(name)
         if heard is None:
             raise OSError(self.problem or "not asked yet")
-        state, age, at, clock = heard
+        kind, unit, value, age, at, clock = heard
         # The larger one: one of the two clocks stops while the computer sleeps, the other can be set.
         since = max(time.monotonic() - at, time.time() - clock)
         if since > GONE_SECONDS:
             raise OSError(self.problem or "Home Assistant has not answered for %d seconds" % since)
-        now = describe(state)
-        if not now or (now["type"], now["unit"]) != (f["type"], f["unit"]):
+        if (kind, unit) != (f["type"], f["unit"]):
             raise ValueError("it has another unit now")  # until the hub has been told
-        return reading(state, f["type"]), None if age is None else age + since
+        if value is None:
+            raise ValueError("not a reading")
+        return value, None if age is None else age + since
 
     def close(self):
         self.closing.set()
@@ -322,52 +428,75 @@ class Source:
             pass  # nobody is reading
 
     def round(self):
-        now = time.monotonic()
+        now, clock = time.monotonic(), time.time()
         wanted = [name for name, at in list(self.wanted.items()) if now - at < WANTED_SECONDS]
-        with self.server.connection() as connection:
+        # By both clocks: one of them stops while the computer sleeps.
+        due = self.listed is None or max(now - self.listed[0], abs(clock - self.listed[1])) >= LOOK_SECONDS or len(wanted) > SINGLE
+        with self.server.connection(LOOK_LIMIT) as connection:
             connection.running()
-            if self.listed is None or now - self.listed >= LOOK_SECONDS or len(wanted) > SINGLE:
-                at, clock = time.monotonic(), time.time()
-                states, their_time = connection.states()
-                # Home Assistant makes all its states anew when it starts, and many of them never change again.
-                times = [t for t in (moment(s.get("last_changed")) for s in states) if t is not None]
-                self.known_from = min(times) + MEMORY_SECONDS if times else None
-                found = [f for f in self.with_those_away(found_in(states), states) if not f["output"]]
-                self.heard = {f["name"]: self.hear(s, their_time, at, clock) for f, s in ((describe(s), s) for s in states) if f and not f["output"]}
-                self.found, self.listed = found, now
+            if due:
+                self.take_all(*connection.states(), now, clock)
+                self.listed = now, clock
                 return
             for name in wanted:
                 at, clock = time.monotonic(), time.time()
                 state, their_time = connection.state(name[len(KEY) + 1:])
-                if state is None:
-                    self.heard.pop(name, None)
+                f = describe(state) if state else None
+                if not state or is_away(state):
                     self.returned[name] = None
+                if f:
+                    self.heard[name] = self.hear(f, state, their_time, at, clock)
                 else:
-                    self.heard[name] = self.hear(state, their_time, at, clock)
+                    self.heard.pop(name, None)
+
+    def take_all(self, states, their_time, at, clock):
+        # Home Assistant makes all its states anew when it starts, and many of them never change again.
+        times = [t for t in (moment(s.get("last_changed")) for s in states) if t is not None]
+        self.known_from = min(times) + MEMORY_SECONDS if times else None
+        here = {name_of(s) for s in states if not is_away(s)}
+        for name in list(self.before):
+            if name not in here:
+                self.returned[name] = None
+        self.found = [f for f in self.with_those_away(found_in(states), states) if not f["output"]]
+        known = {f["name"] for f in self.found}
+        self.heard = {f["name"]: self.hear(f, s, their_time, at, clock) for f, s in ((describe(s), s) for s in states) if f and f["name"] in known}
+        for kept in (self.before, self.returned):
+            if len(kept) > MOST_KEPT:
+                for name in set(kept) - known - set(self.wanted):
+                    del kept[name]
 
     def with_those_away(self, found, states):
         """While a device is away, Home Assistant may leave out what it is. So what was known stays."""
-        away = {"%s:%s" % (KEY, s.get("entity_id")) for s in states if s.get("state") in ("unavailable", "unknown")}
+        away = {name_of(s) for s in states if is_away(s)}
         known = {f["name"]: f for f in self.found or () if f["name"] in away}
         now = {f["name"]: known.get(f["name"], f) for f in found}
         return sorted({**known, **now}.values(), key=order)
 
-    def hear(self, state, their_time, at, clock):
-        """(state, its age when it was asked for or None, and when that was, by two clocks). All by Home Assistant's own time."""
-        said, name = reported(state), "%s:%s" % (KEY, state.get("entity_id"))
-        # When a device or its integration comes back, the first state may be an old one from memory, with a new time.
-        if state.get("state") in ("unavailable", "unknown"):
+    def hear(self, f, state, their_time, at, clock):
+        """(type, unit, value or None, its age when it was asked for or None, and when that was, by two clocks). Ages go by Home Assistant's own time."""
+        said, name, word, changed = reported(state), f["name"], state.get("state"), state.get("last_changed")
+        value = reading(state, f["type"])
+        entry = lambda age: (f["type"], f["unit"], value, age, at, clock)
+        if is_away(state):
             self.returned[name] = None
-        elif name in self.returned:
-            if self.returned[name] in (None, said):
-                self.returned[name], said = said, None
-            else:
-                del self.returned[name]
+            return entry(None)
+        if value is None:
+            return entry(None)
+        # When a device or its integration comes back, the first state may be an old one from memory, with a new time.
+        # That also shows when the same state has "changed" again, however short the time away was.
+        before = self.before.get(name)
+        if before and before[0] == word and before[1] != changed:
+            self.returned[name] = None
+        first = before[3] if before and before[2] == said else at
+        self.before[name] = word, changed, said, first
+        if name in self.returned:
+            if self.returned[name] is None or self.returned[name] == said:
+                self.returned[name] = said
+                return entry(None)
+            del self.returned[name]
         if None in (said, their_time, self.known_from) or said < self.known_from or said > their_time + 5:
-            age = None
-        else:
-            age = max(0, their_time - said)
-        return state, age, at, clock
+            return entry(None)
+        return entry(max(0, their_time - said, at - first))  # the last one, because its clock can go back
 
 
 def start(settings, folder, log):
@@ -375,39 +504,73 @@ def start(settings, folder, log):
 
 
 class Switches:
-    """What the driver homeassistant_switch uses, through eg_io.py."""
+    """What the driver homeassistant_switch uses, through eg_io.py. Each call ends after `seconds`."""
 
     def __init__(self, settings, folder="."):
-        self.server = Server(settings, folder)
+        self.server, self.idle = Server(settings, folder, pause=SWITCH_PAUSE), []
 
-    def state(self, entity):
+    def use(self, seconds, what):
+        """what(connection), through one that is open already if there is one. No lock: each is taken by one thread only."""
+        end = time.monotonic() + seconds
+        try:
+            connection = self.idle.pop()
+        except IndexError:
+            connection = None
+        if connection:
+            try:
+                connection.limit(seconds)
+                return self.used(connection, what)
+            except Gone:
+                pass  # nobody had used it for a while, or Home Assistant has started anew
+        connection = self.server.connection(max(0.05, end - time.monotonic()))
+        try:
+            connection.running()  # that stays true as long as the connection does
+        except BaseException:
+            connection.close()
+            raise
+        return self.used(connection, what)
+
+    def used(self, connection, what):
+        done = False
+        try:
+            answer = what(connection)
+            done = connection.rest() and len(self.idle) < 4
+            return answer
+        finally:
+            if done:
+                self.idle.append(connection)
+            else:
+                connection.close()
+
+    def state(self, entity, seconds=3):
         """(its state as a word, when it was reported)."""
-        with self.server.connection() as connection:
-            connection.running()
-            state, _ = connection.state(entity)
+        state, _ = self.use(seconds, lambda connection: connection.state(entity))
         if state is None:
             raise OSError("Home Assistant does not know %s" % entity)
-        if (state.get("attributes") or {}).get("assumed_state"):
+        about = state.get("attributes")
+        if isinstance(about, dict) and about.get("assumed_state"):
             raise OSError("Home Assistant only assumes the state of %s" % entity)
-        return str(state.get("state")), reported(state)
+        return str(state.get("state"))[:40], reported(state)
 
-    def turn(self, entity, on):
+    def turn(self, entity, on, seconds=3):
         if not ENTITY.fullmatch(entity) or entity.split(".")[0] not in SWITCHES:
             raise ValueError("not something that can be switched")
-        with self.server.connection() as connection:
+
+        def send(connection):
             try:
-                status, _, _ = connection.ask("/api/services/%s/turn_%s" % (entity.split(".")[0], "on" if on else "off"), {"entity_id": entity})
+                return connection.ask("/api/services/%s/turn_%s" % (entity.split(".")[0], "on" if on else "off"), {"entity_id": entity})[0]
             except socket.timeout:
-                return  # it answers when the device is done, and may still be at it. The driver looks at the state in any case
+                return 200  # it answers when the device is done, and may still be at it. The driver looks at the state in any case
+        status = self.use(seconds, send)
         if status != 200:
             raise OSError("Home Assistant did not switch %s (HTTP %d)" % (entity, status))
 
 
 # -- the questions, for home.py and devices.py ------------------------------ #
 
-def look(settings, folder):
+def look(settings, folder, token=None):
     """What Home Assistant has now, for a list on the screen."""
-    with Server(settings, folder).connection() as connection:
+    with Server(settings, folder, token).connection(LOOK_LIMIT) as connection:
         connection.running()
         return found_in(connection.states()[0])
 
@@ -427,30 +590,36 @@ def a_token(answer):
     return answer
 
 
+def look_with_token(settings, folder, path):
+    """Asks for a token, and keeps it only once it has worked."""
+    Server(settings, folder, "none").connection(5).close()  # is anything there?
+    print("It needs an access token. In Home Assistant, open your profile (your name, at the bottom left), then Security,\n"
+          "and make one under \"Long-lived access tokens\". Better: do that as a user of its own who is no administrator.")
+    token = a_token(getpass.getpass("Access token (it is not shown): ").strip())
+    found = look(settings, folder, token)
+    save_token(path, token)
+    return found
+
+
 def set_up(folder, ask, old):
-    path = os.path.join(folder, TOKEN_FILE)
     while True:
         url = ask("\nAddress of your Home Assistant, such as homeassistant.local (empty if you have none): ", lambda answer: address_from(answer) if answer else None)
         if url is None:
             return old
-        settings = {"url": url, "token_file": TOKEN_FILE}
-        if old and old["url"] == url:
-            settings = dict(old)
-        elif os.path.exists(path):
-            os.unlink(path)  # it belongs to another address
+        settings, found = {"url": url, "token_file": TOKEN_FILE}, None
         try:
-            if not os.path.exists(os.path.join(folder, settings["token_file"])):
-                Server(settings, folder, token=False).connection().http.close()  # is anything there?
-                print("It needs an access token. In Home Assistant, open your profile (your name, at the bottom left), then Security,\n"
-                      "and make one under \"Long-lived access tokens\". Better: do that as a user of its own who is no administrator.")
-                save_token(path, a_token(getpass.getpass("Access token (it is not shown): ").strip()))
-            found = look(settings, folder)
+            if old and old["url"] == url:
+                settings = dict(old)
+                try:
+                    found = look(settings, folder)
+                except (WrongToken, FileNotFoundError, ValueError) as e:
+                    print("  %s" % clean(e))
+            if found is None:
+                found = look_with_token(settings, folder, os.path.join(folder, settings["token_file"]))
         except EOFError:
             raise DeviceError("no answer, so nothing was written")
         except (OSError, ValueError) as e:
             print("  That did not work: %s" % clean(e))
-            if "access token" in str(e) and os.path.exists(path):
-                os.unlink(path)
             continue
         sensors = [f for f in found if not f["output"] and "problem" not in f]
         for f in sensors[:40]:
