@@ -11,14 +11,14 @@ import net from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { explain } from '../server/address.js';
-import { Hub, removeDir, tempDir } from './support/hub.js';
+import { Hub, removeDir, tempDir, atEnd } from './support/hub.js';
 
 const NAME = 'hub.example.org';
 const noOpenssl = spawnSync('openssl', ['version']).status === 0 ? false : 'openssl is needed to make a certificate';
 
 function certificate(t, name = NAME, days = '30') {
   const dir = tempDir();
-  t.after(() => removeDir(dir));
+  atEnd(t, () => removeDir(dir));
   const [key, cert] = ['key.pem', 'cert.pem'].map((f) => path.join(dir, f));
   const r = spawnSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', days, '-subj', `/CN=${name}`, '-addext', `subjectAltName=DNS:${name}`, '-keyout', key, '-out', cert], { env: { ...process.env, MSYS2_ARG_CONV_EXCL: '*' } });
   assert.equal(r.status, 0, String(r.stderr));
@@ -46,7 +46,7 @@ async function setup(t, { front = (req, res, pass) => pass(), trust = true, name
     for (const s of open) s.destroy();
     return new Promise((r) => server.close(r));
   };
-  t.after(close);
+  atEnd(t, close);
   await new Promise((r) => server.listen(0, '127.0.0.1', r)); // first, so that the hub gets another port
   const env = {
     EG_ORIGIN: `https://${NAME}:${server.address().port}`,

@@ -10,6 +10,7 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 import { authenticateBearer } from './oauth.js';
 import { connectionLabel } from './agents.js';
+import { dosingView } from './dosing-hub.js';
 import { DESIGN_GUIDE } from './schema.js';
 import { applyDesign, summary, view } from './projects.js';
 import { history, latest, queueCommand, sourceName } from './telemetry.js';
@@ -106,6 +107,15 @@ const TOOLS = [
       }
       return out;
     },
+  },
+  {
+    name: 'get_dosing',
+    title: 'Read the dosing plan and log',
+    annotations: READ,
+    scope: 'read',
+    description: 'For projects that dose pH and nutrients into a tank: the plan, what dosing does now and why, the amounts of the last 24 hours, calibrations and the newest log entries. Read only: only the owner can change the plan, start dosing or run a dosing pump. It runs in Simulation only. plan is null when the project does not use dosing.',
+    inputSchema: { type: 'object', properties: { project_id: pid }, required: ['project_id'], additionalProperties: false },
+    run: (a) => dosingView(project(a), { log: 30 }),
   },
   {
     name: 'send_command',

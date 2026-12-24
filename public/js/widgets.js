@@ -47,7 +47,7 @@ function limitText(ch) {
  */
 export function createWidget(ch, to, onOpen, saved = false) {
   const valueEl = h('span', '–'), unit = h('small', ch.type === 'boolean' ? '' : ch.unit);
-  const state = h('div.state');
+  const state = h('div.state'), why = h('p.small.muted.why.hidden');
   const dot = h('span.dot', { role: 'img', 'aria-label': 'No reading yet', style: { color: 'var(--faint)' } });
   const card = h('div.card.flat.widget.stale', { class: ch.labels ? 'words' : '', 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label), dot));
   let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, off = null, target = null, pendingUntil = 0;
@@ -120,7 +120,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
       card.append(h('div.val', valueEl, unit), range, h('div.row.between.wrap', off, h('div.row', target, apply)));
       nameOff();
     }
-    card.append(state);
+    card.append(state, why);
   }
 
   function offNow() { return to.off?.() ?? safeValue(ch); }
@@ -191,6 +191,11 @@ export function createWidget(ch, to, onOpen, saved = false) {
       refused = !!failed;
       state.textContent = text;
       if (failed) putBack();
+    },
+    /** Why an output is as it is, when that is not the owner's doing. */
+    why(text = '') {
+      why.textContent = text;
+      why.classList.toggle('hidden', !text);
     },
     /** While the hub is out of reach a control cannot be used, and a setting not yet applied is dropped. */
     lock(on) {

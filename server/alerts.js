@@ -194,7 +194,7 @@ function watchProject(p, w, t, dt, save, auto) {
       changed = true;
     }
     if (row?.dirty && save) {
-      q.update.run(row.value, row.bound, row.id);
+      dispensable(() => q.update.run(row.value, row.bound, row.id));
       row.dirty = false;
     }
     if (!lasted || (!row && x.hold === 0 && !x.atOnce && t < quietUntil)) continue;

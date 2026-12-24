@@ -11,8 +11,8 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { agentForRedirects, connectionLabel } from '../server/agents.js';
+import { openDatabase } from '../tools/lib/database.js';
 
 const PORT = 11000 + (process.pid % 3000) * 3; // three in a row, below the ports systems hand out themselves, and above 10080, which fetch refuses
 const ORIGIN = `http://localhost:${PORT}`;
@@ -183,7 +183,7 @@ for (const [agent, name, uri] of [['claude', 'Claude', CLAUDE_CB], ['chatgpt', '
     const init = (await rpc(tokens.access_token, 'initialize', { protocolVersion: '2025-06-18' })).data.result;
     assert.equal(init.protocolVersion, '2025-06-18');
     const { tools } = (await rpc(tokens.access_token, 'tools/list')).data.result;
-    assert.deepEqual(tools.map((t) => t.name).sort(), ['get_design_guide', 'get_project', 'get_telemetry', 'list_projects', 'set_build_guide', 'set_channels', 'set_scene']);
+    assert.deepEqual(tools.map((t) => t.name).sort(), ['get_design_guide', 'get_dosing', 'get_project', 'get_telemetry', 'list_projects', 'set_build_guide', 'set_channels', 'set_scene']);
     for (const t of tools) {
       const reads = !t.name.startsWith('set_');
       assert.equal(t.annotations.readOnlyHint, reads, t.name);
@@ -347,7 +347,7 @@ test('connections made by version 0.1.0 keep working, get honest labels and end 
   const stop = async () => { const exited = once(hub.child, 'exit'); hub.child.kill(); await exited; };
   await stop();
   const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
-  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
   const put = (col, doc) => db.prepare('INSERT INTO docs (col, id, data) VALUES (?, ?, ?)').run(col, doc.id, JSON.stringify(doc));
   const later = Date.now() + 3_600_000;
   const old = Date.now() - 100 * 86_400_000;

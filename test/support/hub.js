@@ -53,6 +53,40 @@ function totp(secretB32, at) {
   return String((d.readUInt32BE(d[19] & 15) & 0x7fffffff) % 1e6).padStart(6, '0');
 }
 
+const steps = new WeakMap();
+/** Do this when test `t` ends, and before what was set up earlier. Unlike with `t.after`, a step that fails, as deleting
+ *  a folder can on Windows, does not skip the others. A program that is never ended would keep the whole run waiting. */
+export function atEnd(t, step) {
+  if (!steps.has(t)) {
+    const all = [];
+    steps.set(t, all);
+    t.after(async () => {
+      const errors = [];
+      while (all.length) {
+        try {
+          await all.pop()();
+        } catch (e) {
+          errors.push(e);
+        }
+      }
+      if (errors.length) throw errors[0];
+    });
+  }
+  steps.get(t).push(step);
+}
+/** End this program at once when test `t` ends. */
+export function endWith(t, program) {
+  atEnd(t, () => end(program, 'SIGKILL'));
+  return program;
+}
+
+async function end(program, signal) {
+  if (program?.exitCode !== null || program.signalCode !== null) return;
+  const gone = once(program, 'exit');
+  program.kill(signal);
+  await gone;
+}
+
 export class Hub {
   /** Start a hub that is stopped, and its data deleted, when test `t` ends. */
   static async start(t, env = {}) {
@@ -60,7 +94,7 @@ export class Hub {
     hub.env = env;
     hub.offset = 0;
     hub.date = 0; // how far only the date is ahead
-    t.after(async () => {
+    atEnd(t, async () => {
       await hub.stop();
       removeDir(hub.dataDir);
     });
@@ -107,11 +141,7 @@ export class Hub {
   }
 
   async stop(signal) {
-    if (this.proc?.exitCode === null && this.proc.signalCode === null) {
-      const gone = once(this.proc, 'exit');
-      this.proc.kill(signal);
-      await gone;
-    }
+    await end(this.proc, signal);
   }
 
   /** End the hub at once, as a power cut does, and start it again. Its stopwatch starts at zero, and the date goes on.
@@ -323,7 +353,7 @@ export class Browser {
         resolve(stream);
       });
       req.on('error', reject);
-      t.after(() => req.destroy());
+      atEnd(t, () => req.destroy());
     });
   }
 }

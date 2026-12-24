@@ -5,9 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { Hub, NodeClient, SECOND } from './support/hub.js';
 import { confirmRestore, createBackup, prepareRestore, undoRestore } from '../server/backup.js';
+import { openDatabase } from '../tools/lib/database.js';
 
 const passphrase = 'purple tractor seventeen lamps';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -44,7 +44,7 @@ async function setUp(t, { sim = true } = {}) {
   return { hub, owner, base, get, put, post, backup, restore, signIn };
 }
 const inDatabase = (hub, fn) => {
-  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
   try {
     return fn(db);
   } finally {
@@ -94,7 +94,7 @@ test('an emergency stop stays on, whether it is in the backup, in the current da
 test('an emergency stop survives a backup from before there was automation, and unreadable settings', async (t) => {
   const { hub, get, post, backup, restore } = await setUp(t);
   await hub.restart(async () => {
-    inDatabase(hub, (db) => db.exec('DROP TRIGGER project_deleted_automation; DROP TABLE automation; DROP TABLE automation_log; DROP TRIGGER project_deleted_alerts; DROP TABLE alerts; PRAGMA user_version = 4'));
+    inDatabase(hub, (db) => db.exec('DROP TRIGGER project_deleted_dosing; DROP TABLE dosing; DROP TABLE dosing_log; DROP TABLE calibrations; DROP TRIGGER project_deleted_alerts; DROP TABLE alerts; DROP TRIGGER project_deleted_automation; DROP TABLE automation; DROP TABLE automation_log; PRAGMA user_version = 4'));
     await backup();
   });
   await post('stop');

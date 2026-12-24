@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { cleanEnv, Hub, NodeClient, ROOT, MINUTE } from './support/hub.js';
+import { cleanEnv, Hub, NodeClient, ROOT, MINUTE, endWith } from './support/hub.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const motor = (more) => ({ key: 'motor', label: 'Motor', kind: 'actuator', type: 'number', min: 0, max: 100, step: 1, ...more });
@@ -239,7 +239,7 @@ test('eg_node.py switches nothing on by itself when a design changes (simulated)
     const { hub, owner, id, owned } = await setUp(t, { sim: false, connected: false, first: motor({ min: from }) });
     const node = await NodeClient.add(hub, owner, id), rest = Math.max(from, 0);
     const run = spawn(python, [path.join(ROOT, 'test/support/motor_run.py')], { env: cleanEnv({ EG_URL: hub.origin, EG_NODE_ID: node.id, EG_NODE_KEY: node.key, LIMITS_FILE: path.join(hub.dataDir, 'limits.json'), MOTOR_REST: String(rest) }) });
-    t.after(() => run.kill());
+    endWith(t, run);
     let said = '';
     for (const s of [run.stdout, run.stderr]) s.on('data', (d) => (said += d));
     for (let i = 0; i < 200 && !/limits are in force/.test(said); i++) await wait(50);
@@ -253,4 +253,14 @@ test('eg_node.py switches nothing on by itself when a design changes (simulated)
     run.kill();
     await hub.stop();
   }
+});
+
+test('a connection that may change a range may also change the value the output starts with', async (t) => {
+  const { owned, byAgent, project, safe } = await setUp(t, { first: motor({ min: 20, initial: 80 }) });
+  assert.equal(await byAgent(motor({ min: 0, initial: 80 })), '');
+  assert.equal(await safe(), 20, 'the hub has written it down');
+  assert.equal(await byAgent(motor({ min: 10, max: 50, initial: 30 })), '');
+  const { channelDefs } = await project();
+  assert.equal(channelDefs[0].initial, 30);
+  assert.equal(await owned(...channelDefs), 200, 'what was saved can be sent again');
 });

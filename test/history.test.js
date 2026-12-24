@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { createV010 } from './fixtures/v0.1.0.js';
+import { openDatabase } from '../tools/lib/database.js';
 
 const root = path.resolve(import.meta.dirname, '..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-history-'));
@@ -18,7 +18,7 @@ const thisHour = Math.floor(Date.now() / HOUR) * HOUR;
 let server, origin, csrf, old;
 
 const withDb = (fn) => {
-  const db = new DatabaseSync(path.join(dir, 'enriched-gravity.db'), { timeout: 5000 });
+  const db = openDatabase(path.join(dir, 'enriched-gravity.db'));
   try {
     return fn(db);
   } finally {

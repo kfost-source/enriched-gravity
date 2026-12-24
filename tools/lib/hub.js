@@ -8,10 +8,10 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { NDM3_START, NDM3_UNLINKED, readNdm3 } from '../../server/machines/ndm3.js';
 import { createNdm3 } from '../../server/machines/ndm3-sim.js';
 import { STATION } from './designs.js';
+import { openDatabase } from './database.js';
 
 export const ROOT = path.resolve(import.meta.dirname, '../..');
 /** The name the owner of a test hub signs in with. */
@@ -121,7 +121,7 @@ export class Hub {
       if (v) this.cookies[k] = v;
     }
     const data = JSON.parse(text);
-    if (res.statusCode !== 200) throw new Error(`${method} ${url}: ${res.statusCode} ${data.message || data.error}`);
+    if (res.statusCode >= 300) throw new Error(`${method} ${url}: ${res.statusCode} ${data.message || data.error}`);
     return data;
   }
   get cookieHeader() {
@@ -131,7 +131,8 @@ export class Hub {
   /** Create the owner and return the signed-in state. */
   async claim() {
     const setupToken = fs.readFileSync(path.join(this.dataDir, 'setup-token.txt'), 'utf8').trim();
-    const r = await this.call('POST', '/api/setup/begin', { setupToken, username: OWNER, password: crypto.randomBytes(18).toString('base64url') });
+    this.password = crypto.randomBytes(18).toString('base64url');
+    const r = await this.call('POST', '/api/setup/begin', { setupToken, username: OWNER, password: this.password });
     this.secret = r.totpSecret;
     await this.call('POST', '/api/setup/complete', { setupToken, code: totp(this.secret), deviceName: 'This computer' });
     this.confirmed = Date.now();
@@ -165,6 +166,9 @@ export class Hub {
     };
   }
 
+  /** What the owner's authenticator app shows now. */
+  code() { return totp(this.secret); }
+
   /** Answer the hub's "confirm it is you" check with a real authenticator code. */
   async confirm() {
     await this.call('POST', '/api/auth/stepup', { code: totp(this.secret) });
@@ -173,7 +177,7 @@ export class Hub {
 
   /** Simulated past readings for a project's sensors, ending near their current values. */
   fillHistory(project, { minutes = 30, everySec = 10 } = {}) {
-    const db = new DatabaseSync(path.join(this.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+    const db = openDatabase(path.join(this.dataDir, 'enriched-gravity.db'));
     const add = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
     const end = Date.now() - 1000;
     db.exec('BEGIN');
