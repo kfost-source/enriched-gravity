@@ -174,3 +174,101 @@ test('an old report cannot show that an output has stopped, but may show that it
   assert.deepEqual(await told({ refill: [true, null] }), [['refill', 0]]);
   assert.deepEqual(await told({ refill: [false, 45] }), []);
 });
+
+/** A pump that reports with an age, under a limit of two minutes. `at(state, ms)`: since when it says so. */
+async function pump(t, limits = { maxOnSec: 120, minOffSec: 10 }) {
+  const all = await setUp(t), { hub, owner, id, say } = all, sent = [];
+  const { base, doc } = (await owner.call('GET', `/api/projects/${id}/automation`)).data;
+  assert.equal((await owner.call('PUT', `/api/projects/${id}/automation`, { base, doc: { ...doc, limits: { refill: limits } } })).status, 200);
+  await hub.advance(HOUR);
+  const pump = {
+    ...all, sent,
+    command: async (value) => { const r = await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'refill', value, source: 'live hardware' }); return r.data.message ?? 'ok'; },
+    /** Goes on for so many seconds with what `reading` gives at each second. It confirms every command, whatever the pump does. */
+    async run(seconds, reading, stopAt = () => false) {
+      let acks = pump.acks || [];
+      for (let i = 0; i < seconds; i += 5) {
+        const { commands } = await say({ values: { refill: reading() }, acks });
+        acks = commands.map((c) => c.id);
+        sent.push(...commands.map((c) => c.value));
+        if (stopAt(commands)) break;
+        await hub.live(5);
+      }
+      pump.acks = acks;
+    },
+    since: (value, at) => () => { const age = Math.floor((hub.now() - at) / 1000); return age < 2 ? value : [value, age]; },
+  };
+  return pump;
+}
+
+test('a pump that is switched on at the device is stopped by its limit, also if its report is old', async (t) => {
+  for (const unknown of [false, true]) {
+    await t.test(unknown ? 'nobody knows how old' : 'with its age', async (t) => {
+      const { hub, command, run, since, sent } = await pump(t);
+      await run(20, () => false);
+      assert.equal(await command(0), 'ok'); // confirmed once
+      await run(20, () => false);
+      assert.ok(sent.includes(0));
+      sent.length = 0;
+      const on = since(true, hub.now());
+      await run(100, unknown ? () => [true, null] : on);
+      assert.deepEqual(sent, [], 'not yet');
+      await run(60, unknown ? () => [true, null] : on, (list) => list.length);
+      assert.deepEqual(sent, [0], 'after two minutes');
+    });
+  }
+});
+
+test('a pump that has stopped by itself does not go on counting while its report gets older', async (t) => {
+  const { hub, command, run, since, sent, owner, id } = await pump(t, { maxOnSec: 120 });
+  await run(10, () => false);
+  assert.equal(await command(1), 'ok');
+  await run(10, () => false, (list) => list.length);
+  await run(35, since(true, hub.now()));
+  await run(600, since(false, hub.now()));
+  assert.deepEqual(sent, [1], 'nothing had to be stopped');
+  const { outputs } = (await owner.call('GET', `/api/projects/${id}/automation`)).data;
+  assert.ok(outputs.refill.todayMs < 60_000, `it ran for half a minute, not ${outputs.refill.todayMs / 1000} s`);
+  assert.equal(await command(1), 'ok');
+});
+
+test('an old "off" does not hide a pump that was switched on since', async (t) => {
+  for (const [name, later] of [['from before the command', -20 * SECOND], ['from just before the controller carried it out', SECOND]]) {
+    await t.test(name, async (t) => {
+      const { hub, command, run, since, sent } = await pump(t);
+      await run(20, () => false);
+      const off = since(false, hub.now() + later);
+      assert.equal(await command(1), 'ok');
+      await run(100, off); // it confirms, but says nothing new
+      assert.deepEqual(sent, [1]);
+      await run(60, off, (list) => list.some((c) => c.value === 0));
+      assert.deepEqual(sent, [1, 0], 'it may well be running');
+    });
+  }
+});
+
+test('only an "off" from now, or one that was confirmed, ends the running time of an output', async (t) => {
+  const { hub, command, run, since, sent } = await pump(t, { maxOnSec: 30 });
+  const forms = { now: () => (value) => () => value, '20 s ago': () => (value) => since(value, hub.now() - 20 * SECOND), '5 min ago': () => (value) => since(value, hub.now() - 5 * MINUTE), unknown: () => (value) => () => [value, null] };
+  for (const [on, isOn] of Object.entries(forms)) for (const [off, isOff] of Object.entries(forms)) {
+    const what = `on: ${on}, off: ${off}`;
+    // It was switched off by the owner, and that was long ago.
+    await command(0);
+    await run(15, () => false);
+    await hub.advance(10 * MINUTE);
+    await run(5, () => false);
+    await hub.advance(6 * MINUTE);
+    sent.length = 0;
+    await run(10, isOn()(true));
+    const says = isOff()(false);
+    if (off === 'now') {
+      await run(60, says);
+      assert.deepEqual(sent, [], what);
+      continue;
+    }
+    await run(60, says, (list) => list.length);
+    assert.deepEqual(sent, [0], what);
+    await run(60, says);
+    assert.deepEqual(sent, [0], `${what}: confirmed, so it is not told again`);
+  }
+});

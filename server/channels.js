@@ -8,7 +8,7 @@ import { HttpError } from './security.js';
 import { Invalid, validateChannels } from './schema.js';
 import { checkDesign, remembersOutput, saveDesign } from './automation.js';
 import { restValue } from './limits.js';
-import { broadcast, commandWaits } from './telemetry.js';
+import { arrivals, broadcast, commandWaits } from './telemetry.js';
 import { view } from './projects.js';
 
 const FIELDS = ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'usual'];
@@ -66,8 +66,8 @@ function channelFrom(input) {
 export const keyInUse = (p, key) => p.channels.some((c) => c.key === key);
 /** Equipment whose reading once went to a sensor with this key would go on into the new one. */
 const fedByLink = (p, key) => col.links.all().some((l) => l.projectId === p.id && l.fields.some((f) => f.channel === key));
-/** Whether an earlier sensor or output had this key: its readings, its running time, its "off" and one that still waits stay its own. */
-export const keyUsedOnce = (p, key) => !!known.get({ p: p.id, k: key }).n || remembersOutput(p, key) || commandWaits(p.id, key) || fedByLink(p, key);
+/** Whether an earlier sensor or output had this key: its readings, also one that is not in the history, its running time, its "off" and one that still waits stay its own. */
+export const keyUsedOnce = (p, key) => !!known.get({ p: p.id, k: key }).n || remembersOutput(p, key) || commandWaits(p.id, key) || fedByLink(p, key) || Object.hasOwn(arrivals(p.id), key);
 
 /** Adds these to the project, in a transaction together with what `more` writes. */
 export function addChannels(p, added, ip, more) {

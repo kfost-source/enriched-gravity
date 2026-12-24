@@ -117,7 +117,12 @@ setLinks({ quietAfter, fromNode });
  */
 export function startLinks() {
   const left = col.links.all().filter((l) => !col.projects.get(l.projectId) || (l.node && !col.nodes.get(l.node)));
-  if (left.length) transaction(() => left.forEach((l) => col.links.del(l.id)));
+  if (!left.length) return;
+  try {
+    transaction(() => left.forEach((l) => col.links.del(l.id)));
+  } catch (e) {
+    log.warn('links_not_removed', 'Links of a controller or project that is gone could not be removed. The next start tries again.', { error: e }); // the hub starts all the same
+  }
 }
 
 export function registerLinks(route) {

@@ -334,7 +334,10 @@ test('links whose controller or project was removed by a version that knew no li
   await hub.restart(() => {
     inData("DELETE FROM docs WHERE col = 'nodes' AND id = ?", nodes[1].id);
     inData("DELETE FROM docs WHERE col = 'projects' AND id = ?", gone);
+    inData("CREATE TRIGGER full BEFORE DELETE ON docs WHEN OLD.col = 'links' BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
   });
+  assert.deepEqual(await names(), ['Goes', 'Stays', 'Weather station'], 'the hub starts all the same');
+  await hub.restart(() => { inData('DROP TRIGGER full'); });
   assert.deepEqual(await names(), ['Stays', 'Weather station']);
   assert.equal(inData("SELECT id FROM docs WHERE col = 'links' AND id = ?", left.link.id).length, 0);
   assert.equal((await send(hub, left.secret, { a: 1 })).status, 404);

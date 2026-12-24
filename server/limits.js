@@ -147,7 +147,7 @@ function ruled(p, byKey, state, usable, readings, targets) {
 /**
  * One moment. Changes `state` and returns, for every output it has an opinion about,
  * { value, by, reason, name }: `by` is stop, limit, manual, program or idle.
- * @param input { elapsed: ms since the last call, at: wallClock(zone)(now), readings: {key: {v, age}},
+ * @param input { elapsed: ms since the last call, at: wallClock(zone)(now), readings: {key: {v, age, heard, runs}} (the last two only of real hardware, see automation.js),
  *   stop, programsOn, targets: {batch: {measure: [low, high]}}, today: ms since midnight, the most that can count for the new day,
  *   wishes: {output: {value, name}} of dosing: each counts like one more program for its output }
  */
@@ -164,9 +164,9 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     const programs = programsOn ? doc.programs.filter((p) => p.on && p.output === key) : [], wish = wishes[key], isProgrammed = programs.length > 0 || !!wish;
 
     // How long it has been running, by what was sent or what the hardware reports.
-    const r = readings[key], fresh = r && r.age >= 0 && r.age <= REPORT_MS;
+    const r = readings[key], fresh = r && r.age >= 0 && Math.min(r.age, r.heard ?? r.age) <= REPORT_MS; // an old report that still arrives still holds
     o.sentAge += dt;
-    const sentOn = o.sent !== null && o.sent !== safe, saidOn = !!r && !same(c, r.v, safe);
+    const sentOn = o.sent !== null && o.sent !== safe, saidOn = !!r && (!!r.runs || !same(c, r.v, safe));
     const running = saidOn || (sentOn && (!fresh || r.age >= o.sentAge || o.sentAge < TRUST_SENT_MS));
     // `back`: the day that this output's time was counted for, before the date went back by more than two days. Either that day
     // was wrong, or the date is wrong now, as after a power cut on a computer without a battery for its clock. So until the date

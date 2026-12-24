@@ -255,6 +255,15 @@ test('an address for readings that was removed or renewed since the backup does 
   undoRestore(dir, kept);
   assert.equal(JSON.stringify(query(dir, "SELECT * FROM docs WHERE col = 'links' ORDER BY id")), today, 'an undo brings back those that are newer than the backup');
 
+  // One that was there when the data was put in place, and was removed after that, stays ended. It does not matter which way.
+  const later = await again();
+  exec(dir, "DELETE FROM docs WHERE col = 'links' AND id = 'same'");
+  const back = path.basename(undoRestore(dir, later));
+  assert.deepEqual(hashes(), { new: 'now', renewed: 'now', same: undefined });
+  exec(dir, "DELETE FROM docs WHERE col = 'links' AND id = 'renewed'");
+  undoRestore(dir, back);
+  assert.deepEqual(hashes(), { other: 'then', removed: undefined, renewed: undefined });
+
   // On another computer, all of them work.
   const fresh = folder(t);
   createV010(fresh);

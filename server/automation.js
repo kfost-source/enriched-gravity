@@ -6,7 +6,7 @@ import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { lived } from './lived.js';
 import { HttpError } from './security.js';
-import { broadcast, latest, noPressBefore, queueCommand, setOutputGuard, simulate } from './telemetry.js';
+import { arrivals, broadcast, latest, noPressBefore, queueCommand, setOutputGuard, simulate } from './telemetry.js';
 import { SAVE_MS, endLater, endManual, hardwareView, newState, noteSent, oweOff, oweRest, refusal, resumeOwed, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
 import { uptime } from './clock.js';
 import * as dosing from './dosing-hub.js';
@@ -185,15 +185,20 @@ function settledAt(a, c, v) {
   return off <= range / 20 && off <= Math.abs((x.settled ?? x.value) - x.value) + range / 100;
 }
 
+/**
+ * What is known now: { key: { v, age, heard, runs } }, in ms. heard: since it last arrived. A program at the equipment repeats a
+ * reading for as long as it holds, so an old one that still arrives is as good as when it was measured.
+ * runs: it was on, and neither an "off" from that moment nor a confirmed one has come since. An "off" from before shows nothing.
+ */
 function readingsOf(project) {
-  const t = now(), a = of(project), { acked } = a;
-  const out = Object.fromEntries(Object.entries(latest(project.id)).map(([k, r]) => [k, { v: r.v, age: r.t === null ? Infinity : t - r.t }]));
-  // A controller that confirmed "off" knows better than its last report from before that.
-  for (const [k, x] of Object.entries(acked)) {
-    if (!x.safe || !out[k]) continue;
-    const c = project.channels.find((y) => y.key === k);
-    if (t - x.t < out[k].age) out[k] = { v: x.value, age: t - x.t };
-    else if (c && settledAt(a, c, out[k].v)) out[k].v = x.value;
+  const t = now(), a = of(project), out = {};
+  for (const [k, r] of Object.entries(arrivals(project.id))) {
+    const x = a.acked[k], c = project.channels.find((y) => y.key === k), age = r.t === null ? Infinity : t - r.t, real = mayRun(project, a, k);
+    out[k] = { v: r.v, age, heard: t - r.heard, runs: real && r.heard !== r.t };
+    // A controller that confirmed "off" knows better than its last report from before that.
+    if (!x?.safe || real) continue;
+    if (t - x.t < age) out[k] = { v: x.value, age: t - x.t };
+    else if (c && settledAt(a, c, r.v)) out[k].v = x.value;
   }
   return out;
 }
@@ -311,11 +316,11 @@ function act(news) {
     const first = sent !== o.value;
     // Said again until the hardware reports it. An output that is never reported needs a confirmation instead.
     const since = seen && seen.age <= a.state.outs[c.key].sentAge + 50; // reported after it was told
-    // The last report may come from one of two controllers, while the other one still runs the output.
-    const elsewhere = !project.sim?.enabled && o.value === safeOf(a.doc, c) && realOf(a, c.key).length > 0;
+    // The last report may be from before, or come from one of two controllers while the other one still runs the output.
+    const elsewhere = o.value === safeOf(a.doc, c) && mayRun(project, a, c.key);
     // What the owner switched off is confirmed once every controller that was told has said so.
     const confirmed = a.acked[c.key]?.value === o.value && !a.state.outs[c.key].owed;
-    const done = fresh ? same(c, seen.v, o.value) && (since || a.stop) && !elsewhere : confirmed && !a.stop;
+    const done = fresh ? same(c, seen.v, o.value) && (since || a.stop) && !elsewhere : confirmed && !a.stop && !elsewhere;
     // An "off" from a person ends with a confirmation, whatever is reported after it. One from a limit goes by the reports.
     const enough = done || (o.by === 'idle' && ((a.state.outs[c.key].once && confirmed) || a.gaveUp[c.key]));
     if (enough && !first && o.by === 'idle' && !programmed(project, a, c.key)) {
@@ -323,7 +328,7 @@ function act(news) {
       offConfirmed(a, c.key);
     }
     // What is owed is said at least once: a report from before does not show that the controller has heard it.
-    if (first ? a.state.outs[c.key].owed || !(fresh && sent === null && same(c, seen.v, o.value)) : asked >= RESEND_MS && !enough) {
+    if (first ? a.state.outs[c.key].owed || !(fresh && sent === null && same(c, seen.v, o.value) && !elsewhere) : asked >= RESEND_MS && !enough) {
       a.asked[c.key] = t;
       try {
         queueCommand(project, c.key, o.value, 'automation');
@@ -425,11 +430,16 @@ function realOf(a, key) {
   for (const [name, x] of Object.entries(a.state.real)) if (!col.nodes.get(x.node)) stopped(a, name); // its controller was deleted
   return Object.values(a.state.real).filter((x) => key === undefined || x.key === key);
 }
-/** A report from before cannot show that an output has stopped. It may well be running, unless its "off" was confirmed since. */
-function mayRun(a, c, old) {
+/** Real hardware may be running this output, as far as anybody knows. */
+const mayRun = (project, a, key) => !project.sim?.enabled && realOf(a, key).length > 0;
+/**
+ * A report from before cannot show that an output has stopped. It may show that it runs, unless its "off" was confirmed since.
+ * If nobody knows its age, it is at least newer than the other value that it took the place of.
+ */
+function ranThen(project, a, c, old) {
   if (!old || !isReading(old.v)) return false;
-  const v = Number(old.v), x = a.acked[c.key];
-  return !same(c, v, safeOf(a.doc, c)) && !settledAt(a, c, v) && !(x?.safe && !(old.t > x.t));
+  const v = Number(old.v), x = a.acked[c.key], r = arrivals(project.id)[c.key], t = old.t ?? r?.t ?? r?.since;
+  return !same(c, v, safeOf(a.doc, c)) && !settledAt(a, c, v) && !(x?.safe && !(t > x.t));
 }
 /** Whether anything is still kept about a sensor or output with this key, which is not in the design now. Also what waits for the other data source. */
 export function remembersOutput(project, key) {
@@ -559,7 +569,7 @@ const guard = {
    */
   reported(project, values, node, old = {}) {
     const a = of(project);
-    for (const c of project.channels) if (c.kind === 'actuator' && mayRun(a, c, old[c.key])) runs(a, c.key, node);
+    for (const c of project.channels) if (c.kind === 'actuator' && ranThen(project, a, c, old[c.key])) runs(a, c.key, node);
     for (const c of project.channels) {
       const v = values[c.key];
       if (c.kind !== 'actuator' || v === undefined) continue;
