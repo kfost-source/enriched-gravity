@@ -31,7 +31,7 @@ export async function freePort() {
   throw new Error('No free port found.');
 }
 
-function totp(secret) {
+export function totp(secret) {
   let bits = '';
   for (const ch of secret) bits += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(ch).toString(2).padStart(5, '0');
   const msg = Buffer.alloc(8);
@@ -148,11 +148,17 @@ export class Hub {
   async controller(project) {
     await this.call('PATCH', `/api/projects/${project.id}`, { sim: false });
     const { node, key } = await this.call('POST', `/api/projects/${project.id}/nodes`, { name: 'Pretend controller' });
-    return async (values) => {
-      const body = JSON.stringify({ values }), ts = Date.now(), nonce = crypto.randomBytes(12).toString('base64url');
-      const sig = crypto.createHmac('sha256', key).update(`v1:${node.id}:${ts}:${nonce}:${crypto.createHash('sha256').update(body).digest('hex')}`).digest('hex');
+    const send = this.node(node.id, key);
+    return (values) => send({ values });
+  }
+
+  /** What a controller with this key sends: `await send({ values, found })`, which gives the hub's reply. */
+  node(id, key) {
+    return async (said) => {
+      const body = JSON.stringify(said), ts = Date.now(), nonce = crypto.randomBytes(12).toString('base64url');
+      const sig = crypto.createHmac('sha256', key).update(`v1:${id}:${ts}:${nonce}:${crypto.createHash('sha256').update(body).digest('hex')}`).digest('hex');
       const { status, text } = await new Promise((resolve, reject) => {
-        http.request({ host: '127.0.0.1', port: this.port, method: 'POST', path: '/api/node/v1/sync', agent: false, headers: { Host: new URL(this.origin).host, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'X-EG-Node': node.id, 'X-EG-Timestamp': String(ts), 'X-EG-Nonce': nonce, 'X-EG-Signature': sig } }, (r) => { const parts = []; r.on('data', (c) => parts.push(c)).on('error', reject).on('end', () => resolve({ status: r.statusCode, text: Buffer.concat(parts).toString('utf8') })); }).on('error', reject).end(body);
+        http.request({ host: '127.0.0.1', port: this.port, method: 'POST', path: '/api/node/v1/sync', agent: false, headers: { Host: new URL(this.origin).host, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'X-EG-Node': id, 'X-EG-Timestamp': String(ts), 'X-EG-Nonce': nonce, 'X-EG-Signature': sig } }, (r) => { const parts = []; r.on('data', (c) => parts.push(c)).on('error', reject).on('end', () => resolve({ status: r.statusCode, text: Buffer.concat(parts).toString('utf8') })); }).on('error', reject).end(body);
       });
       if (status !== 200) throw new Error(`The pretend controller was refused: ${status}`);
       return JSON.parse(text);

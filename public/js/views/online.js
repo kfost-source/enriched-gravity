@@ -56,7 +56,7 @@ export async function onlineView(main) {
   const wrap = h('div', h('div.col.gap-lg', skeletonCards(3)));
   main.append(
     h('header.page-head', h('div', h('a.crumb', { href: '#/ai', 'data-tip': 'Back to AI connection.' }, 'AI connection', h('span', ' / Going online')), h('h1', 'Give this hub a public address'),
-      h('p', 'Claude and ChatGPT on the web connect from the internet, so they need one. This page explains the ways and checks the result. It changes nothing by itself.'))),
+      h('p', 'With one, your dashboard opens from anywhere, and Claude, ChatGPT and equipment elsewhere can connect. This page explains the ways and checks the result. It changes nothing by itself.'))),
     wrap);
   const d = await api.get('/api/online');
 
@@ -76,7 +76,7 @@ export async function onlineView(main) {
     d.control.length ? h('div.notice.warn.mt', icon('alert'), h('span', `These connections hold Control now: ${d.control.join(', ')}. If you do not need that yet, revoke them on the `, h('a.in-text', { href: '#/ai' }, 'AI connection'), ' page first.')) : null);
 
   /* ----- the ways ----- */
-  let way = 'caddy';
+  let way = 'server';
   const name = h('input.input', { maxlength: 253, placeholder: 'hub.example.org', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
   const steps = h('div.mt-lg');
   const PRIVATE = /\.(local|localhost|lan|home|corp|internal|test|fritz\.box)$/;
@@ -94,6 +94,18 @@ export async function onlineView(main) {
     h('p.muted', 'Afterwards, give each controller the new address (a small MicroPython board also needs the certificate file its guide describes), and connect AI apps again. Controllers at home then depend on your router leading back to its own public address. Some do not, so test this before you rely on it.'));
   const signIn = h('span', h('b', 'Have a recovery code ready.'), ' At the new address your browser counts as a new device, and the old address no longer works to approve it. Sign in with your password and a recovery code instead of the authenticator code. If you have none left, make new ones under ', h('a.in-text', { href: '#/security' }, 'Security'), ' first.');
   const ways = {
+    server: (host) => [
+      h('p.muted', 'The hub runs on a server on the internet, so the dashboard opens from anywhere, also when the internet at home is down. Your equipment calls it from where it is, and nothing at home has to be opened.'),
+      h('p.muted', h('b', 'Cost: '), 'a small rented server usually costs a monthly fee, and a name of your own a yearly one. The software is free.'),
+      list('ol', [
+        'Rent a Linux server with 1 GB of memory or more, and point your name to its public address.',
+        'Let ports 80 and 443 through in the provider’s firewall.',
+        h('span', 'On the server, install Git and ', link('https://docs.docker.com/engine/install/', 'Docker'), '.'),
+        h('div.col', h('p', 'Then run these three lines there:'), copyRow('git clone https://github.com/kfost-source/enriched-gravity.git'), copyRow('cd enriched-gravity'), copyRow(`sh deploy/setup.sh ${host}`),
+          h('p.muted', 'The last one starts the hub with its own certificate, and shows the address and a setup token.')),
+        h('span', 'Open the address and create your account with the token. To take this hub’s projects and history with you, move it over instead: ', link('https://github.com/kfost-source/enriched-gravity/blob/main/docs/hosting.md#move-a-hub-that-you-already-have', 'the steps'), '.'),
+      ]),
+    ],
     caddy: (host) => [
       h('p.muted', 'Visitors come straight to your own computer, and nobody in between can read along. You need a name, and a router you can set up. ', link('https://caddyserver.com/docs/', 'Caddy'), ' is open source and gets the certificate by itself, free of charge.'),
       h('p.muted', h('b', 'Cost: '), 'a name of your own usually costs a yearly fee. Some routers include a free one, often called dynamic DNS.'),
@@ -131,10 +143,10 @@ export async function onlineView(main) {
   };
   name.addEventListener('input', drawWay);
   drawWay();
-  const how = h('section.card.mt', h('span.eyebrow', 'How'), h('h2', { style: { margin: '6px 0 14px' } }, 'Two ways'),
-    segmented([['caddy', 'Your own router and name'], ['funnel', 'Without touching the router']], way, (v) => { way = v; drawWay(); }),
+  const how = h('section.card.mt', h('span.eyebrow', 'How'), h('h2', { style: { margin: '6px 0 14px' } }, 'Three ways'),
+    segmented([['server', 'On a web server'], ['caddy', 'Your own router and name'], ['funnel', 'Without touching the router']], way, (v) => { way = v; drawWay(); }),
     h('div.mt', field('The address you will use', name, 'Only used to fill in the commands below. It is not sent anywhere.')), steps,
-    h('p.hint.mt', 'To go offline again, stop Caddy or Funnel, close the ports in the router, and start the hub in a new terminal window with only npm start. The old window still remembers the public address. If the hub runs as a service, take the two lines out of its settings file and restart it instead.'));
+    h('p.hint.mt', 'To go offline again with one of the other two ways, stop Caddy or Funnel, close the ports in the router, and start the hub in a new terminal window with only npm start. The old window still remembers the public address. If the hub runs as a service, take the two lines out of its settings file and restart it instead.'));
 
   /* ----- the check ----- */
   const result = h('div.col.gap-lg.mt', { 'aria-live': 'polite' });
