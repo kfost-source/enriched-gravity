@@ -7,7 +7,7 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateChannels, validateGuide, validateScene } from './schema.js';
 import { checkDesign, offWouldMove, programsWith, saveDesign, whyNotOff } from './automation.js';
-import { fromMachine } from './channels.js';
+import { fromMachine, mustHaveNoLimits } from './channels.js';
 import { before, changesOf, keepBefore, wasOther } from './design-history.js';
 import { inPlan } from './dosing-hub.js';
 import { view } from './projects.js';
@@ -73,6 +73,7 @@ function plan(p, id) {
     if (inPlan(p, c.key)) refuse(409, 'channel_used', `${c.label} is used by the dosing plan. Change or delete the plan on the Dosing tab first.`);
     const used = programsWith(p, c.key);
     if (used.length) refuse(409, 'channel_used', `${c.label} is used on the Automation tab, by: ${used.join(', ')}. Change or delete that first.`);
+    mustHaveNoLimits(p, c, 'try again');
     removed.push(c);
   }
   return { said: then.how === 'back' ? 'Undid going back' : `Went back to before: ${then.what}`, what: then.what, channels, scene, guide, added, changed, removed, rest, checked: checkDesign(p, channels, 'owner') };

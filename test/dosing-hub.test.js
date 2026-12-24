@@ -9,7 +9,8 @@ import { carryDosing, keepDosed, pauseDosing } from '../server/dosing-restore.js
 import { newDosing } from '../server/dosing.js';
 import { migrate } from '../server/migrations.js';
 import { confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
-import { Hub, DAY, HOUR, MINUTE, removeDir, tempDir } from './support/hub.js';
+import { Hub, DAY, HOUR, MINUTE, removeDir, tempDir, atEnd } from './support/hub.js';
+import { openDatabase } from '../tools/lib/database.js';
 
 const sensor = (key, max, base) => ({ key, label: key, kind: 'sensor', type: 'number', unit: '', min: 0, max, sim: { model: 'constant', value: base } });
 const output = (key, initial = 0) => ({ key, label: key, kind: 'actuator', type: 'boolean', unit: '', min: 0, max: 1, initial });
@@ -131,7 +132,7 @@ test('the emergency stop, a person and a limit end a dose at once', async (t) =>
 
 test('a dose is on the disk before its pump runs, and an "off" waits for nothing', async (t) => {
   const dir = tempDir(), file = path.join(dir, 'commits');
-  t.after(() => removeDir(dir));
+  atEnd(t, () => removeDir(dir)); // after the hub, which writes into it, has stopped
   fs.writeFileSync(file, '');
   const { hub, owner, P, ok, post, command, phase, until } = await setUp(t, { env: { TEST_COMMITS: file } });
   /** The changes saved during `act`, one text for each commit. */
@@ -174,7 +175,7 @@ test('a run by hand is on the disk before the pump runs, also when the log canno
     await hub.live(75);
     const { ml } = (await get()).used.base;
     if (!log) {
-      const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+      const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
       db.exec("CREATE TRIGGER no_log BEFORE INSERT ON dosing_log BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
       db.close();
     }
@@ -186,7 +187,7 @@ test('a run by hand is on the disk before the pump runs, also when the log canno
 
 test('doses in several projects begin after every "off", with one wait for the disk', async (t) => {
   const dir = tempDir(), file = path.join(dir, 'commits');
-  t.after(() => removeDir(dir));
+  atEnd(t, () => removeDir(dir)); // after the hub, which writes into it, has stopped
   fs.writeFileSync(file, '');
   const { hub, owner, id, plan, ok, phase } = await setUp(t, { on: false, env: { TEST_COMMITS: file } });
   const ids = [id];
@@ -330,7 +331,7 @@ test('a computer that sleeps during a dose stops dosing, and the most is counted
 
 /** The saved state of dosing, as a hub that starts now would find it. */
 const savedState = (hub, id) => {
-  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { readOnly: true });
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'), { readOnly: true });
   try {
     return JSON.parse(db.prepare('SELECT state FROM dosing WHERE project = ?').get(id).state);
   } finally {
@@ -560,7 +561,7 @@ test('the preview knows the other channels, and says when a pump was not tried',
 });
 
 const inDatabase = (hub, fn) => {
-  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
   try {
     return fn(db);
   } finally {
