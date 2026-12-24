@@ -6,13 +6,21 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
 
 ### New
 
+- **The hub on a web server.** `sh deploy/setup.sh hub.example.org` starts it in a container with its own HTTPS certificate, so the dashboard
+  opens from anywhere. See [docs/hosting.md](docs/hosting.md).
+- **Connect equipment**, on the Hardware tab: a secret address for anything that can call one, with steps for Home Assistant, Shelly, ESPHome, LoRaWAN,
+  Node-RED, Python and more. The readings that arrive are listed, and you pick which ones go on the dashboard.
+- **A program at home** (`hardware/home.py`) finds Zigbee2MQTT, ESPHome, Tasmota and other devices that use MQTT, and passes on the readings you
+  pick to a hub somewhere else. It is paired with a one-time code instead of a copied key.
+- **Download the programs for controllers** from the hub itself.
+- Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
+  one stays away.
 - **Your own colors:** choose the accent, "on and good", background, cards and text under **Settings**, for the dark and the light look separately.
   All text stays readable, dashboards and the twin keep their own colors, and warnings, alarms and the emergency stop stay yellow and red.
   The choice is kept on each device.
 - **Dosing a tank:** pH and nutrients in small amounts with waiting times, limits per hour and per day, and a stop at anything that doesn't fit. It is an optional
   part, runs in Simulation only, and has only been tested with a simulated tank. See [docs/dosing.md](docs/dosing.md). The database is upgraded for it (version 7);
   a copy is saved first.
-- **Devices on your network:** Zigbee2MQTT, ESPHome, Tasmota and others are found through an MQTT server. See [DEVICES.md](hardware/DEVICES.md#devices-on-your-network).
 - **Controllers keep the most per day also when the hub's date jumps,** as the hub does. Update `eg_node.py` or `eg_limits.py` on them.
 
 ## 1.0.0

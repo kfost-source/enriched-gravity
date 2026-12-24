@@ -216,6 +216,20 @@ jobs:
         if: runner.os == 'Windows' && hashFiles('test/real/service.js') != ''
         run: node test/real/service.js --yes-change-this-computer
 
+  hosting:
+    name: On a web server, in containers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - name: Start it with HTTPS, use it and remove it
+        run: node --disable-warning=ExperimentalWarning tools/check-hosting.js
+
   private-data:
     name: No private data or secrets
     runs-on: ubuntu-latest

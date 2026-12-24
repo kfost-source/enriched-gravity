@@ -20,6 +20,7 @@ import { offlineChecks } from './lib/offline-check.js';
 import { alertChecks } from './lib/alerts-check.js';
 import { fullChartChecks } from './lib/chart-check.js';
 import { wordsChecks } from './lib/words-check.js';
+import { connectChecks } from './lib/connect-check.js';
 import { lateChecks } from './lib/late-check.js';
 import { twinChecks } from './lib/twin-check.js';
 import { colorChecks } from './lib/colors-check.js';
@@ -78,7 +79,7 @@ async function furnish(hub) {
   const screens = [
     ['overview', '#/', '.pcard:not(.add)'], ['twin', P, '.twin-label.placed'], ['dashboard', `${P}/dashboard`, '.widget:not(.stale) .sparkline .line[d]'],
     ['history', `${P}/history`, '.chart .line[d]'],
-    ['automation', `${P}/automation`, 'main section.card h2 + .chip'], ['guide', `${P}/guide`, '.step'], ['plants', `${P}/plants`, '.btn.primary'], ['dosing', `${P}/dosing`, '.btn.primary'], ['hardware', `${P}/hardware`, '.split'], ['project-ai', `${P}/ai`, 'textarea'], ['settings', `${P}/settings`, '.form-grid'],
+    ['automation', `${P}/automation`, 'main section.card h2 + .chip'], ['guide', `${P}/guide`, '.step'], ['plants', `${P}/plants`, '.btn.primary'], ['dosing', `${P}/dosing`, '.btn.primary'], ['hardware', `${P}/hardware`, '.connect tbody tr'], ['project-ai', `${P}/ai`, 'textarea'], ['settings', `${P}/settings`, '.form-grid'],
     ['new-project', '#/new', '.scale'], ['ai', '#/ai', '.split'], ['online', '#/online', '.split'], ['security', '#/security', '.table'], ['alerts', '#/alerts', '.alert, .blank'], ['app-settings', '#/settings', '.appearance'],
     ['machine', `#/p/${machine.id}/dashboard`, 'svg.mimic'], ['machine-twin', `#/p/${machine.id}`, '.twin-label.placed'],
   ];
@@ -86,6 +87,9 @@ async function furnish(hub) {
   // Live hardware, played by a pretend controller that reports only when told to.
   const live = await hub.project('Workshop air', { description: 'On live hardware.' });
   const report = await hub.controller(live);
+  // Equipment that sends readings, for the list on the Hardware tab.
+  const { secret } = await hub.call('POST', `/api/projects/${rack.id}/links`, { name: 'Compressor', connector: 'python' });
+  await fetch(`${hub.origin}/api/in/${secret}?pressure=6.5`);
   const written = await hub.project('Water tank', { description: 'For trying the forms.' });
   await hub.call('PATCH', `/api/projects/${written.id}`, { sim: false });
   return { hub, rack, machine, live, report, written, screens };
@@ -330,7 +334,7 @@ try {
   await accessChecks({ fx, furnished, check, axe: opt.axe });
 
   // Each has its own hub, and all spend most of their time waiting.
-  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots, opt.axe), wordsChecks(fx, check, opt.shots), lateChecks(fx, check)]);
+  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots, opt.axe), wordsChecks(fx, check, opt.shots), lateChecks(fx, check), connectChecks(fx, check, opt.shots, opt.axe)]);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);
