@@ -5,9 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { TANK } from '../tools/lib/designs.js';
 import { Browser, Hub, MINUTE, NodeClient, PASSWORD, tempDir, removeDir } from './support/hub.js';
+import { openDatabase } from '../tools/lib/database.js';
 
 async function setUp(t) {
   const dir = tempDir(), file = path.join(dir, 'commits');
@@ -133,7 +133,7 @@ test('with several projects, every output is switched off before the first wait 
 test('a stop is saved although its line in the log cannot be, and a failure is on record once', async (t) => {
   const { hub, owner, base } = await setUp(t);
   const sql = (text) => {
-    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+    const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
     db.exec(text);
     db.close();
   };

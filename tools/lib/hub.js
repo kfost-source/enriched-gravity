@@ -8,10 +8,10 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { NDM3_START, NDM3_UNLINKED, readNdm3 } from '../../server/machines/ndm3.js';
 import { createNdm3 } from '../../server/machines/ndm3-sim.js';
 import { STATION } from './designs.js';
+import { openDatabase } from './database.js';
 
 export const ROOT = path.resolve(import.meta.dirname, '../..');
 /** The name the owner of a test hub signs in with. */
@@ -173,7 +173,7 @@ export class Hub {
 
   /** Simulated past readings for a project's sensors, ending near their current values. */
   fillHistory(project, { minutes = 30, everySec = 10 } = {}) {
-    const db = new DatabaseSync(path.join(this.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+    const db = openDatabase(path.join(this.dataDir, 'enriched-gravity.db'));
     const add = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
     const end = Date.now() - 1000;
     db.exec('BEGIN');
