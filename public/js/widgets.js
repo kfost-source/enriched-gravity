@@ -161,7 +161,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
   function freshness(now) {
     if (off) nameOff();
     const old = saved || !lastT || now - lastT > Math.max(STALE_MS, to.quiet?.() || 0);
-    if (old && (saved || ch.kind === 'sensor')) state.textContent = lastT ? `Last reading ${ago(lastT)}` : last === null ? 'No reading yet' : 'Age unknown';
+    if (old && (saved || ch.kind === 'sensor')) state.textContent = lastT ? `Last reading ${ago(lastT)}` : last === null ? 'No reading yet' : 'Age not known yet: waiting for the next message';
     if (old === stale) return;
     stale = old;
     card.classList.toggle('stale', old);

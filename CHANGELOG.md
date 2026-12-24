@@ -54,8 +54,8 @@ devices, controllers and AI connections.
 - Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
   one stays away.
 - **The true age of a reading.** The program at home and the controllers say how old a reading is, also after a restart, a lost connection or a sleep of the
-  computer. The dashboard, history, alerts and limits go by that age. When nobody knows it, the value is shown with "Age unknown", and nothing is switched
-  because of it. An MQTT server that stands still is noticed after 10 seconds. Update the programs from `hardware/` together with the hub.
+  computer. The dashboard, history, alerts and limits go by that age. When nobody knows it, as with a value from before the program was
+  started, the dashboard says that it waits for the next message, and nothing is switched because of it. An MQTT server that stands still is noticed after 10 seconds. Update the programs from `hardware/` together with the hub.
 - **Dosing a tank:** pH and nutrients in small amounts with waiting times, limits per hour and per day, and a stop at anything that doesn't fit. It is an optional
   part, runs in Simulation only, and has only been tested with a simulated tank. See [docs/dosing.md](docs/dosing.md). The database is upgraded for it (version 7);
   a copy is saved first.
