@@ -7,10 +7,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { keepStops, pauseAutomation } from './automation-restore.js';
+import { syncDir } from './backup.js';
 import { keepDosed } from './dosing-restore.js';
 import { UpgradeError } from './migrations.js';
 
 const fileOf = (dataDir) => path.join(dataDir, 'last-used');
+const BUSY = 5, TRIES = 6; // with the 5 seconds that store.js lets SQLite wait, half a minute
 const isMark = (v) => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
 
 /** The mark in the file, and when it was written. Nothing if there is none, or something else. */
@@ -70,9 +72,18 @@ function markFile(db, dataDir) {
     } finally {
       fs.closeSync(fd);
     }
+    if (process.getuid?.() === 0) { // started with "sudo" once: the hub has to be able to read it later, too
+      try {
+        const { uid, gid } = fs.statSync(dataDir);
+        fs.lchownSync(`${file}.new`, uid, gid);
+      } catch {
+        /* some containers and network disks do not allow it, not even to root */
+      }
+    }
     for (let tries = 0; ; tries++) {
       try {
-        return fs.renameSync(`${file}.new`, file);
+        fs.renameSync(`${file}.new`, file);
+        return syncDir(dataDir); // otherwise a power cut after the next mark can bring back the file from before this one
       } catch (e) {
         if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || tries >= 5) throw e;
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); // on Windows a virus scanner may hold it for a moment
@@ -87,11 +98,11 @@ export const forgetLastUsed = (dataDir) => fs.rmSync(fileOf(dataDir), { force: t
 /**
  * At the start, before anything is read from the database. In an older copy, all outputs are stopped, and schedules,
  * rules and dosing are off until the owner says otherwise.
- * @returns {{ older: boolean, error?: Error }} error: the mark could not be read or written
+ * @returns {{ older: boolean, error?: Error, unknown?: boolean }} error: the mark could not be read or written. unknown: so nobody can tell whether it is an older copy
  */
 export function noticeOlderCopy(db, dataDir) {
-  let older = false;
-  try {
+  let older = false, isKnown = false;
+  for (let tries = 1; ; tries++) try {
     // Read while nobody else can write: a hub that is just stopping writes a mark, too.
     atOnce(db, () => {
       const { known, time } = inFile(dataDir), { now, before } = inDatabase(db);
@@ -100,11 +111,14 @@ export function noticeOlderCopy(db, dataDir) {
         // there what goes on. Without projects there is nothing to stop: somebody has begun again.
         older = !(lastTime(db) > time) && !!db.prepare("SELECT 1 FROM docs WHERE col = 'projects'").get();
       }
+      isKnown = true;
       if (!older) mark(db, known);
     });
+    break;
   } catch (error) {
-    if (!older) return { older: false, error }; // nothing has changed, so the next start can tell
-    throw error;
+    if ((error.errcode & 0xff) === BUSY && tries < TRIES) continue; // another program, such as one that copies the data, will be done soon
+    if (older) throw error;
+    return { older, error, unknown: !isKnown }; // nothing has changed, so the next start can tell
   }
   if (older) {
     try {

@@ -32,9 +32,10 @@ function open() {
       // FULL: whatever the hub has saved is on the disk before it goes on, so a power cut does not take it back. See dispensable().
       db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;'); // fullfsync: only macOS knows it, and only waits with it
       db.prepare('SELECT count(*) FROM docs').get(); // from the first read on, a restore sees that the hub is running
-      const { older, error } = noticeOlderCopy(db, cfg.dataDir);
+      const { older, error, unknown } = noticeOlderCopy(db, cfg.dataDir);
       if (older) log.warn('older_copy', 'This database is an older copy, not the one that was used last. Nobody can tell what was stopped since, so the emergency stop is on in every project with outputs, and schedules, rules and dosing are off. Look at your hardware before you release it.');
-      if (error) notMarked(error);
+      if (unknown) log.error('older_copy_unknown', `The hub could not check whether this database is an older copy that somebody put in place: ${error.message}\nIf you did that, press the emergency stop in every project now. Otherwise nothing is wrong with your data. ${path.join(cfg.dataDir, 'last-used')} has to be a file that the hub can read. If it is not, stop the hub and delete it.`, { error });
+      else if (error) notMarked(error);
       return db;
     });
   } catch (e) {

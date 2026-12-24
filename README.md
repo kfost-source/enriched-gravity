@@ -453,9 +453,13 @@ stop the app, move `enriched-gravity.db`, `enriched-gravity.db-wal` and `enriche
 out of `data/`, copy the backup to `data/enriched-gravity.db`, and start the older version.
 Anything recorded since the upgrade is not in that copy, and **neither is an emergency stop that you pressed since then.**
 Version 1.0.0-beta.1 and later notice an older copy when they start: the emergency stop is then on in every project with outputs, and
-schedules, rules and dosing are off. Look at your hardware, then release it on the Automation tab. It is not noticed if you put the whole `data/` folder back, because everything in it
-is equally old. Earlier versions notice nothing, and go on with the schedules from then. In both cases, switch off the power of the outputs first, start the hub, press the
-emergency stop again, and only then switch the power on.
+schedules, rules and dosing are off. Look at your hardware, then release it on the Automation tab. It is not noticed if you put the whole `data/`
+folder back, because everything in it is equally old, nor if the copy was made since the hub last started and the hub was then cut off
+instead of stopped. Earlier versions notice nothing, and go on with the schedules from then. In all these cases, switch off the power of
+the outputs first, start the hub, press the emergency stop again, and only then switch the power on. After going back by hand, also look
+through the devices on the Security page and the connections on the AI connection page: what you ended since the copy was made works
+again. In one rare case the hub stops everything although nothing is wrong: when the date was once far ahead, and you ran an earlier
+version on an older copy in between.
 
 ## In-app brainstorming (optional)
 

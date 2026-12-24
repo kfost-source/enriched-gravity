@@ -82,10 +82,13 @@ test('an earlier version went on with the older copy for a while: the update aft
   const db = new DatabaseSync(file('now.db'));
   db.exec("DELETE FROM docs WHERE id = 'lastUsed'"); // it knows no marks, but saves the time
   const clock = JSON.parse(db.prepare("SELECT data FROM docs WHERE id = 'clock'").get().data);
-  await hub.restart(() => {});
-  db.prepare("UPDATE docs SET data = ? WHERE id = 'clock'").run(JSON.stringify({ ...clock, seen: hub.now() + 1 }));
-  db.close();
-  await hub.restart(() => put(file('now.db')));
+  await hub.restart(() => {
+    // A proper stop writes a mark with the time, so only now is it known what is later.
+    const last = Number(fs.readFileSync(file('last-used'), 'utf8').split(' ')[1]);
+    db.prepare("UPDATE docs SET data = ? WHERE id = 'clock'").run(JSON.stringify({ ...clock, seen: last + 1 }));
+    db.close();
+    put(file('now.db'));
+  });
   await same('the update');
 });
 
@@ -124,6 +127,40 @@ test('starts, power cuts and files that cannot be written are no reason to stop 
     await hub.boot();
     await same(`the file is ${text}`);
   }
+});
+
+test('a database that another program holds at the start is still checked, and a mark that cannot be read is said clearly', async (t) => {
+  const { hub, get, put, copy, file } = await setUp(t);
+  copy('now.db');
+  await hub.restart(() => {});
+  await hub.stop();
+  put(file('now.db'));
+  const other = new DatabaseSync(file(NAMES[0]));
+  other.exec('PRAGMA journal_mode = WAL; BEGIN IMMEDIATE');
+  const boot = hub.boot();
+  await new Promise((r) => setTimeout(r, 8000)); // longer than the hub waits for anything else
+  other.exec('ROLLBACK');
+  other.close();
+  await boot;
+  assert.match(hub.log, OLDER);
+  assert.equal((await get()).stop, true);
+
+  await hub.stop();
+  fs.rmSync(file('last-used'));
+  fs.mkdirSync(file('last-used'));
+  await hub.boot();
+  assert.match(hub.log, /could not check whether this database is an older copy.*\n?.*press the emergency stop/);
+  assert.doesNotMatch(hub.log, /could not write down which/);
+  await hub.stop();
+  fs.rmdirSync(file('last-used'));
+  await hub.boot();
+  assert.doesNotMatch(hub.log, /could not/);
+});
+
+test('the mark belongs to the owner of the folder, also after a start with sudo', { skip: process.getuid?.() !== 0 && 'only root can give files away' }, async (t) => {
+  const { hub, file } = await setUp(t);
+  await hub.restart(() => fs.chownSync(hub.dataDir, 1234, 1234));
+  assert.deepEqual([fs.statSync(file('last-used')).uid, fs.statSync(file('last-used')).gid], [1234, 1234]);
 });
 
 test('a restored backup is no older copy by hand, and neither is a new beginning', async (t) => {
