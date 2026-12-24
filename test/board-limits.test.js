@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Hub, NodeClient, cleanEnv, removeDir, tempDir } from './support/hub.js';
+import { Hub, NodeClient, cleanEnv, removeDir, tempDir, atEnd, endWith } from './support/hub.js';
 import { randomCases } from './support/random-limits.js';
 
 const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys; sys.exit(sys.version_info < (3, 8))']).status === 0);
@@ -30,15 +30,13 @@ test('a small board gets them from a real hub and keeps them without it (ordinar
   const url = `/api/projects/${id}/automation`;
   const { doc, base } = (await owner.call('GET', url)).data;
   assert.equal((await owner.call('PUT', url, { base, doc: { ...doc, limits: { refill: { maxOnSec: 3, restSec: 3 } } } })).status, 200);
-  const dir = tempDir(), boards = [];
-  t.after(async () => {
-    for (const b of boards) await b.cut(); // first: a running board writes into the folder
-    removeDir(dir);
-  });
+  const dir = tempDir();
+  atEnd(t, () => removeDir(dir));
   const env = cleanEnv({ EG_URL: hub.origin, EG_NODE_ID: node.id, EG_NODE_KEY: key, LIMITS_FILE: path.join(dir, 'limits'), FAIL_SAFE_AFTER: '1000', PYTHONUNBUFFERED: '1' });
 
   const start = () => {
     const run = spawn(python, [path.join(import.meta.dirname, 'support', 'board_run.py')], { env, windowsHide: true }), gone = once(run, 'exit');
+    endWith(t, run);
     const board = {
       log: '',
       cut: () => (run.kill('SIGKILL'), gone),
@@ -49,7 +47,6 @@ test('a small board gets them from a real hub and keeps them without it (ordinar
       },
     };
     for (const s of [run.stdout, run.stderr]) s.on('data', (c) => (board.log += c));
-    boards.push(board);
     return board;
   };
   const press = () => owner.call('POST', `/api/projects/${id}/commands`, { channel: 'refill', value: true, source: 'live hardware' });

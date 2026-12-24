@@ -187,8 +187,10 @@ export function limitsDialog({ output: c, limits: L = {}, channels, save, zone }
     ],
     save: () => {
       const maxOnSec = maxOn.get(), s = safe.get();
-      const next = { maxOnSec, restSec: maxOnSec === undefined ? undefined : rest.get(), maxDailySec: daily.get(), minOnSec: minOn.get(), minOffSec: minOff.get(), safe: s === safeDefault && L.safe === undefined ? undefined : s, interlocks: locks.length ? locks.map((x) => x.get()) : undefined };
+      // The ordinary "off" need not be written down. It stays where it was, unless it would be the only thing left.
+      const next = { maxOnSec, restSec: maxOnSec === undefined ? undefined : rest.get(), maxDailySec: daily.get(), minOnSec: minOn.get(), minOffSec: minOff.get(), safe: s === safeDefault && L.safe !== s ? undefined : s, interlocks: locks.length ? locks.map((x) => x.get()) : undefined };
       const set = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined));
+      if (s === safeDefault && Object.keys(set).length === 1) delete set.safe;
       return save(Object.keys(set).length ? set : null);
     },
   });

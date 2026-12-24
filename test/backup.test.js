@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { Hub, NodeClient, PASSWORD, ROOT, cleanEnv, freePort, tempDir, removeDir, MINUTE } from './support/hub.js';
+import { Hub, NodeClient, PASSWORD, ROOT, cleanEnv, freePort, tempDir, removeDir, MINUTE, atEnd, endWith } from './support/hub.js';
 import { createV010 } from './fixtures/v0.1.0.js';
 import { COST, readBackupFile, readHeader, writeBackupFile } from '../server/backup-file.js';
 import { cancelRestore, confirmRestore, createBackup, finishRestore, prepareRestore, readyRestore, removalsEnded, removeLeftovers, restoreNow, undoRestore, withoutRestore } from '../server/backup.js';
@@ -20,7 +20,7 @@ const N = 1024; // quick to compute; the hub uses a slow one
 const DB = 'enriched-gravity.db';
 const folder = (t) => {
   const dir = tempDir();
-  t.after(() => removeDir(dir));
+  atEnd(t, () => removeDir(dir));
   return dir;
 };
 const LOCK = 'restore.lock'; // empty, and stays once it is there
@@ -336,7 +336,7 @@ test('a cancelled restore is deleted at the next start of the hub if this one di
   const before = snapshot(dir);
   await restoreAtNextStart({ dataDir: dir, file: await backupOf(from, path.join(from, 'b.egbackup')), passphrase: PASS });
   const awake = setInterval(() => {}, 1000); // nothing else keeps this process going while the deletion is held up
-  t.after(() => clearInterval(awake));
+  atEnd(t, () => clearInterval(awake));
   const rm = fs.promises.rm;
   let release;
   const held = new Promise((r) => { release = r; });
@@ -563,6 +563,7 @@ test('from the app: while a restore is being cancelled no other one begins, and 
 const cli = (args, env) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'tools/backup.js'), ...args], { env: cleanEnv({ EG_BACKUP_PASSPHRASE: PASS, EG_SCRYPT_N: String(N), ...env }), cwd: env.EG_DATA_DIR, encoding: 'utf8', timeout: 60_000 });
 
 test('from the command line: back up a running hub, and restore it on another computer', async (t) => {
+  const computer = folder(t); // before the hub, so that it is deleted after the hub has stopped
   const s = await inUse(t);
   const { hub } = s;
   const usb = folder(t);
@@ -582,12 +583,12 @@ test('from the command line: back up a running hub, and restore it on another co
 
   await hub.stop();
   const other = hub.dataDir;
-  hub.dataDir = path.join(folder(t), 'data'); // the new computer: no data folder yet
+  hub.dataDir = path.join(computer, 'data'); // the new computer: no data folder yet
   fs.mkdirSync(hub.dataDir);
   const restored = cli(['restore', file], { EG_DATA_DIR: hub.dataDir });
   assert.equal(restored.status, 0, restored.stderr);
   if (process.platform !== 'win32') for (const f of ['master.key', DB]) assert.equal(fs.statSync(path.join(hub.dataDir, f)).mode & 0o777, 0o600);
-  t.after(() => removeDir(other));
+  atEnd(t, () => removeDir(other));
   await hub.boot();
   await assertRestored(s);
   assert.equal(cli(['restore', '--undo'], { EG_DATA_DIR: hub.dataDir }).status, 1, 'there was nothing before');
@@ -748,7 +749,7 @@ test('the command line changes nothing without a yes, whatever happens at the qu
   const before = query(hub.dataDir, 'SELECT * FROM docs ORDER BY col, id');
   // The program believes it is in a terminal, and is asked for a yes.
   const start = () => {
-    const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', "process.stdin.isTTY = true; process.argv.splice(1, 0, 'x'); await import('./tools/backup.js')", 'restore', file], { cwd: ROOT, env: cleanEnv({ EG_BACKUP_PASSPHRASE: PASS, EG_DATA_DIR: hub.dataDir }) });
+    const p = endWith(t, spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', "process.stdin.isTTY = true; process.argv.splice(1, 0, 'x'); await import('./tools/backup.js')", 'restore', file], { cwd: ROOT, env: cleanEnv({ EG_BACKUP_PASSPHRASE: PASS, EG_DATA_DIR: hub.dataDir }) }));
     let text = '';
     const asked = new Promise((resolve) => {
       for (const s of [p.stdout, p.stderr]) s.on('data', (c) => /\[y\/N\]/.test(text += c) && resolve());
