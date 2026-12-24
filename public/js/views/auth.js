@@ -117,6 +117,7 @@ function setupPanel(done) {
 }
 
 function pendingPanel(info, done) {
+  const panel = h('div');
   const status = h('p.muted.small', 'Waiting for approval…');
   const timer = setInterval(async () => {
     try {
@@ -133,26 +134,33 @@ function pendingPanel(info, done) {
       /* keep waiting */
     }
   }, 3000);
-  return h('div.col.gap-lg',
+  const instead = () => {
+    clearInterval(timer);
+    clear(panel).append(loginPanel(done, info));
+  };
+  panel.append(h('div.col.gap-lg',
     h('span.eyebrow', 'New device'), h('h2', 'Approve this device'),
     h('p.muted', 'Your password and code were correct, but this device is not on your trusted list yet. On a device that is already signed in, open Security → Devices and enter this code:'),
     h('div.bigcode', info.approvalCode),
     status,
-    h('p.hint', 'No trusted device at hand? Reload and sign in with a recovery code instead of the authenticator code: that approves this device directly.'));
+    h('div', h('p.hint', 'No trusted device at hand? One of your recovery codes approves this device directly.'),
+      h('button.btn.mt', { type: 'button', on: { click: instead } }, 'Use a recovery code'))));
+  return panel;
 }
 
 /** Whoever restores a backup comes here next, and the sign-in may be an older one. */
 function restoring() {
-  return chosenRestore() && h('div.notice.mt', { role: 'status' }, icon('refresh'), h('div', h('b', 'You are restoring a backup.'),
+  return chosenRestore() === null ? '' : h('div.notice.mt', { role: 'status' }, icon('refresh'), h('div', h('b', 'You are restoring a backup.'),
     h('div.small.muted', 'Once the hub has restarted, sign in with the password and the authenticator you had when it was made. A browser that the backup does not know needs a recovery code from then instead of the authenticator code.')));
 }
 
-function loginPanel(done) {
+/** @param waiting the request of this device, when its owner uses a recovery code instead of waiting for the approval */
+function loginPanel(done, waiting) {
   const panel = h('div');
   const err = h('p.error', { role: 'alert' });
   const user = input({ autocomplete: 'username', required: true, maxlength: 80 });
   const pw = input({ type: 'password', autocomplete: 'current-password', required: true, maxlength: 256 });
-  const code = h('input.input', { autocomplete: 'one-time-code', required: true, maxlength: 20, placeholder: '6-digit code or recovery code' });
+  const code = h('input.input', { autocomplete: waiting ? 'off' : 'one-time-code', required: true, maxlength: 20, placeholder: waiting ? 'One of the codes from the setup' : '6-digit code or recovery code' });
   const name = input({ maxlength: 60, placeholder: 'Only needed on a new device' });
   const btn = h('button.btn.primary.block', { type: 'submit' }, icon('lock', 16), 'Sign in');
   const submit = async (e) => {
@@ -169,9 +177,15 @@ function loginPanel(done) {
     }
     btn.disabled = false;
   };
-  panel.append(h('span.eyebrow', 'Private instance'), h('h2.mt', 'Sign in'), restoring(),
+  const back = () => {
+    const again = pendingPanel(waiting, done);
+    clear(panel).append(again);
+    again.querySelector('button').focus();
+  };
+  panel.append(h('span.eyebrow', waiting ? 'New device' : 'Private instance'), h('h2.mt', waiting ? 'Sign in with a recovery code' : 'Sign in'), restoring(),
     h('form.col.gap-lg.mt-lg', { on: { submit } },
-      field('Username', user), field('Password', pw), field('Authenticator code', code), field('Device name (optional)', name), err, btn),
+      field('Username', user), field('Password', pw), waiting ? field('Recovery code', code, 'It works once, and approves this device.') : field('Authenticator code', code),
+      waiting ? '' : field('Device name (optional)', name), err, btn, waiting ? h('button.btn.block', { type: 'button', on: { click: back } }, 'Back to the approval code') : ''),
     h('p.hint.mt', 'Only the owner of this instance can sign in, and only from devices the owner has approved.'));
   setTimeout(() => user.focus());
   return panel;

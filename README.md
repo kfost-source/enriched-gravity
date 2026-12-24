@@ -559,6 +559,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
              alerts.test.js (when alerts open and end)
              machine.test.js (the Nutrient Dosing Machine: model, control screen and simulator agree)
              ai-connections.test.js (Claude and ChatGPT sign-in, limits, labels)
+             real/update.js (updates from one version to another and goes back, for real)
 ```
 
 ## Honest limits

@@ -379,7 +379,7 @@ export function registerAuth(route) {
     } else if (method === 'recovery') {
       // A single-use recovery code is the owner's break-glass: it also enrols this device.
       if (device) {
-        device = bindDevice(ctx, { ...device, status: 'trusted', approvalCode: null, expires: null });
+        device = bindDevice(ctx, { ...device, status: 'trusted', approvalCode: null, expires: null, preauthUntil: null });
       } else device = newDevice(ctx, ctx.body.deviceName, 'trusted');
       audit('owner', 'device_trusted', `"${device.name}" enrolled with a recovery code`, ctx.ip);
     } else {

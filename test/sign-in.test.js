@@ -118,6 +118,30 @@ test('a new device: approval expires, wrong codes run out, revoked stays out', a
   assert.equal((await phone.signIn(await hub.code())).data.status, 'device_pending', 'it has to be approved again');
 });
 
+test('a device that waits for approval may use a recovery code instead, and its request ends', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const phone = new Browser(hub);
+  const devices = async () => (await owner.call('GET', '/api/security')).data.devices;
+  const { approvalCode } = (await phone.signIn(await hub.code())).data, { id } = (await devices()).find((d) => d.status === 'pending');
+  assert.equal((await phone.signIn('aaaa-bbbb-cccc')).status, 401);
+  assert.equal((await phone.signIn(hub.recovery[0], { password: 'not the password 1' })).status, 401);
+  assert.equal((await phone.call('GET', '/api/auth/device-status')).data.status, 'pending', 'wrong ones change nothing');
+  assert.equal((await phone.signIn(hub.recovery[0])).data.status, 'ok', 'a wrong password did not use the code up');
+  assert.deepEqual((await devices()).map((d) => d.status), ['trusted', 'trusted'], 'the same device, not one more');
+  await owner.stepUp();
+  assert.equal((await owner.call('POST', `/api/devices/${id}/approve`, { code: approvalCode })).status, 404, 'nothing is waiting any more');
+  await phone.refresh();
+  await phone.call('POST', '/api/auth/logout', {});
+  assert.equal((await phone.call('POST', '/api/auth/continue', {})).status, 401, 'signed out, it needs a password again');
+  assert.equal((await phone.signIn(hub.recovery[0])).status, 401, 'the code is used up');
+
+  const other = new Browser(hub);
+  await other.signIn(await hub.code());
+  let tries = 0;
+  while ((await other.signIn('aaaa-bbbb-cccc')).status === 401) assert.ok(++tries < 10, 'guessing goes on');
+  assert.equal((await other.signIn(hub.recovery[1])).status, 429, 'waiting gives no more tries than signing in does');
+});
+
 test('new recovery codes replace the old ones, and each works once', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const fresh = (await owner.call('POST', '/api/auth/recovery-codes', {})).data.recoveryCodes;

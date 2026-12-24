@@ -22,6 +22,7 @@ import { fullChartChecks } from './lib/chart-check.js';
 import { wordsChecks } from './lib/words-check.js';
 import { connectChecks } from './lib/connect-check.js';
 import { lateChecks } from './lib/late-check.js';
+import { LEFTOVER, signInChecks } from './lib/signin-check.js';
 import { twinChecks } from './lib/twin-check.js';
 import { colorChecks } from './lib/colors-check.js';
 
@@ -37,7 +38,8 @@ const picture = (name, context) => opt.failed && fx && Promise.race([fx.pictures
   .catch((e) => console.log(`      No picture: ${e.message}`));
 const LIMIT_MS = 150_000; // the slowest check waits up to two minutes for the app to recover
 const running = new Set();
-let finished = 'the start';
+let finished = 'the start', over = false;
+const never = new Promise(() => {});
 async function check(name, fn) {
   const used = new Set(), from = Date.now();
   let timer;
@@ -46,6 +48,7 @@ async function check(name, fn) {
     await Promise.race([lastUsed.run(used, fn), new Promise((_, no) => { timer = setTimeout(() => no(new Error('No end after 150 seconds.')), LIMIT_MS); })]);
     console.log(`ok    ${name}`);
   } catch (e) {
+    if (over) await never; // the time is up, and only the clean-up goes on
     failed++;
     console.log(`FAIL  ${name}\n      ${says(e).split('\n').slice(0, 6).join('\n      ')}`);
     const refused = asked.filter((x) => x.status === 429 && x.at >= from).map((x) => x.url);
@@ -60,7 +63,7 @@ async function check(name, fn) {
 
 // A step between two checks can hang as well. Then this says where, instead of leaving no result at all.
 const whole = setTimeout(async () => {
-  failed++;
+  over = true;
   console.log(`FAIL  not done after ${minutes} minutes\n      ${running.size ? `Still running: ${[...running].join('; ')}` : 'No check was running.'}\n      The last one that ended: ${finished}`);
   await picture('not done');
   // Every check has hubs of its own. What does not end by itself is ended, so that nothing goes on after this.
@@ -336,6 +339,7 @@ try {
         assert.equal(await page.eval('document.documentElement.dataset.theme'), theme);
         const wide = await page.eval('document.documentElement.scrollWidth - innerWidth');
         assert.ok(wide <= 0, `scrolls sideways by ${wide} px`);
+        assert.equal(await page.eval(LEFTOVER), null, 'a missing value is printed');
         if (size === 'phone') {
           assert.equal(await page.eval(`[...document.querySelectorAll('.nav.primary a')].filter((a) => a.getBoundingClientRect().height < 44 || !a.innerText.trim()).length`), 0, 'small or unlabelled navigation');
         }
@@ -348,7 +352,7 @@ try {
   await accessChecks({ fx, furnished, check, axe: opt.axe });
 
   // Each has its own hub, and all spend most of their time waiting.
-  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots, opt.axe), wordsChecks(fx, check, opt.shots), lateChecks(fx, check), connectChecks(fx, check, opt.shots, opt.axe)]);
+  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots, opt.axe), wordsChecks(fx, check, opt.shots), lateChecks(fx, check), connectChecks(fx, check, opt.shots, opt.axe), signInChecks(fx, check, opt.shots, opt.axe)]);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);
@@ -575,6 +579,8 @@ try {
   });
   await page.close();
 } catch (e) {
+  if (over) await never;
+  over = true; // the checks that are still running lose their browser below, and that is no news
   console.log(`FAIL  stopped early\n      ${says(e)}`);
   await picture('stopped');
   throw e;

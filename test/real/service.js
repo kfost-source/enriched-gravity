@@ -11,8 +11,8 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { Hub } from '../support/hub.js';
+import { openDatabase } from '../../tools/lib/database.js';
 
 if (!process.argv.includes('--yes-change-this-computer') || process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted') {
   console.error('This installs and deletes a hub on this computer, so it only runs on GitHub\'s throwaway machines.');
@@ -60,7 +60,7 @@ async function healthy(wanted = true, seconds = 30) {
   assert.fail(`the hub is ${wanted ? 'not' : 'still'} running`);
 }
 const inDatabase = (fn) => {
-  const db = new DatabaseSync(path.join(layout.data, 'enriched-gravity.db'), { timeout: 10_000 }); // the hub may be writing
+  const db = openDatabase(path.join(layout.data, 'enriched-gravity.db'), { wait: 10_000 }); // the hub may be writing
   try {
     return fn(db);
   } finally {
@@ -78,7 +78,8 @@ try {
 setTimeout(async () => {
   // As if the owner had pressed the emergency stop of this project while this version was tried.
   const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(process.env.EG_DATA_DIR + '/enriched-gravity.db', { timeout: 5000 });
+  const db = new DatabaseSync(process.env.EG_DATA_DIR + '/enriched-gravity.db');
+  db.exec('PRAGMA busy_timeout = 5000');
   db.exec("INSERT OR REPLACE INTO automation SELECT d.id, a.doc, a.state, NULL, 'pressed', 1, NULL, '', a.revision + 1 FROM docs d, automation a WHERE d.col = 'projects' AND json_extract(d.data, '$.name') = 'Second'");
   db.close();
   throw new Error('broken on purpose');
