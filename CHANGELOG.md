@@ -33,7 +33,7 @@ devices, controllers and AI connections.
 
 - **Limits for each output:** longest run and break, most per day, and conditions such as no pump while the tank is low.
   `eg_node.py` and the client for small boards also keep them without the hub.
-- **Emergency stop** on the pages of every project with outputs, always in sight. Releasing it needs a code from your authenticator app.
+- **Emergency stop** on the pages of every project with outputs, always in sight and within reach, also while a dialog is open. Releasing it needs a code from your authenticator app.
 - **An "Off" button** next to every slider. It sends exactly the safe value of that output.
 - **Alerts in the app** for readings out of range, silent sensors, offline controllers, limits that stepped in and the emergency stop,
   and for dosing, schedules and rules that the hub stopped and that wait for you.

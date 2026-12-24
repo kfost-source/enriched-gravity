@@ -197,7 +197,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     clear(marks);
     if (!p) return;
     const by = p.designedBy?.startsWith('ai:') ? `Designed with ${p.designedBy.slice(3)}` : null; // a project's own design needs no label
-    estop?.el.classList.toggle('hidden', !!p.channelDefs && !p.channelDefs.some((c) => c.kind === 'actuator')); // nothing here that it could stop
+    estop?.show(!p.channelDefs || p.channelDefs.some((c) => c.kind === 'actuator')); // nothing here that it could stop
     if (!saved) {
       head.append(estop.el);
       estop.follow();
