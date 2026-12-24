@@ -161,19 +161,21 @@ export async function copyText(text, what = 'Copied') {
   }
 }
 
-/** Two ways to keep recovery codes: copy them, or save them as a file that can be printed. */
+/** Two ways to keep recovery codes: copy them, or save them as a file that can be printed. The file says what it is, for whoever finds it later. */
 export function keepCodes(codes) {
   const text = codes.join('\n');
   const save = () => {
-    const url = URL.createObjectURL(new Blob([`Recovery codes for the hub at ${location.origin}\nEach one works once, in place of the authenticator code.\n\n${text}\n`], { type: 'text/plain' }));
+    const url = URL.createObjectURL(new Blob([[`Recovery codes for Enriched Gravity at ${location.origin}`, `Made on ${dateTime(Date.now())}`, '',
+      'Keep this secret. Together with the password, any one of these codes opens the account.', 'It stands in for the code from the authenticator app and also approves a new device.', 'Each code works once. Making new codes on the Security page ends all of these.', '', ...codes, ''].join('\r\n')], { type: 'text/plain' }));
     const a = h('a', { href: url, download: 'recovery-codes.txt' });
     document.body.append(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   };
-  return h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: () => copyText(text, 'Recovery codes copied') } }, icon('copy', 14), 'Copy all'),
-    h('button.btn.sm', { type: 'button', on: { click: save } }, icon('save', 14), 'Save as a file'));
+  return h('div.col', h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: () => copyText(text, 'Recovery codes copied') } }, icon('copy', 14), 'Copy all'),
+    h('button.btn.sm', { type: 'button', on: { click: save } }, icon('save', 14), 'Save as a file')),
+    h('p.hint', 'Print the file, or move it to a password manager or a USB stick. Do not leave it in the downloads folder: together with your password, a code opens this account.'));
 }
 
 /* ---------- loading, empty and error states ---------- */

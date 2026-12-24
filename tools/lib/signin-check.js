@@ -17,6 +17,7 @@ export async function signInChecks(fx, check, shots, axe) {
   const hub = await Hub.create(), source = axe && fs.readFileSync(axe, 'utf8');
   try {
     await hub.start();
+    await setupCheck(fx, check, shots, source);
     await hub.claim();
     let last = Math.floor(hub.confirmed / 30_000);
     /** Each code works once, and the hub accepts the next one a little early. */
@@ -66,5 +67,50 @@ export async function signInChecks(fx, check, shots, axe) {
     }
   } finally {
     await hub.destroy();
+  }
+}
+
+/** The three steps of the first setup, each time on an empty hub. */
+async function setupCheck(fx, check, shots, source) {
+  for (const [size, width, height] of [['small desktop', 1024, 768], ['phone', 375, 812]]) {
+    const hub = await Hub.create();
+    try {
+      await hub.start();
+      await check(`${size}: each step of the setup begins at its heading, and the recovery codes can be saved`, async () => {
+        const page = await fx.page({ width, height, preload: () => {
+          const make = URL.createObjectURL.bind(URL);
+          URL.createObjectURL = (blob) => { blob.text().then((t) => { window.saved = t; }); return make(blob); };
+          HTMLAnchorElement.prototype.click = function () { window.savedAs = this.download; };
+        } });
+        const fill = (values) => page.eval(`(() => { const all = document.querySelectorAll('.gate-panel input'); ${JSON.stringify(values)}.forEach((v, i) => (all[i].value = v)); document.querySelector('.gate-panel [type=submit]').click(); return 1; })()`);
+        const step = async (title, name) => {
+          await page.until(`document.querySelector('.gate-panel h2')?.innerText === ${JSON.stringify(title)}`, title);
+          assert.ok(await page.eval(`(() => { const r = document.querySelector('.gate-panel h2').getBoundingClientRect(); return r.top >= 0 && r.bottom < innerHeight; })()`), `${title}: the heading is in sight`);
+          assert.deepEqual(await page.eval(`(() => { const edge = document.querySelector('.gate-panel > div').getBoundingClientRect().right + 1; return [...document.querySelectorAll('.gate-panel :is(.btn, .input, .secret, .qr, .codes span)')].filter((e) => e.getBoundingClientRect().right > edge).map((e) => e.innerText); })()`), [], 'nothing sticks out');
+          if (shots) await page.screenshot(path.join(shots, `${size.replace(' ', '-')}-setup-${name}.png`));
+          if (source) await axeCheck(page, source);
+        };
+        await page.goto(hub.origin);
+        await page.until(`document.querySelector('.gate-panel input')`);
+        const token = fs.readFileSync(path.join(hub.dataDir, 'setup-token.txt'), 'utf8').trim(), password = 'copper lantern river maple';
+        await fill([token, OWNER, password, password]);
+        await step('Add your authenticator', 'authenticator');
+        await fill([totp((await page.eval(`document.querySelector('.secret').innerText`)).replace(/\s/g, ''))]);
+        await step('Save your recovery codes', 'codes');
+        const codes = await page.eval(`[...document.querySelectorAll('.codes span')].map((e) => e.innerText)`);
+        assert.match(await page.eval(`document.querySelector('.gate-panel').innerText`), /Do not leave it in the downloads folder/);
+        await page.eval(`([...document.querySelectorAll('.gate-panel button')].find((b) => b.innerText.includes('Save as a file')).click(), 1)`);
+        await page.until('window.saved');
+        assert.equal(await page.eval('window.savedAs'), 'recovery-codes.txt');
+        const file = await page.eval('window.saved');
+        assert.ok(codes.length > 5 && codes.every((c) => file.includes(c)));
+        assert.match(file, /^Recovery codes for Enriched Gravity at http[^]*Keep this secret[^]*opens the account/);
+        await page.eval(`(document.querySelector('.gate-panel [type=checkbox]').click(), document.querySelector('.gate-panel .primary').click(), 1)`);
+        await page.until(`document.querySelector('.pcard.add')`, 'the Overview');
+        await page.close();
+      });
+    } finally {
+      await hub.destroy();
+    }
   }
 }

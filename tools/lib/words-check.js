@@ -228,7 +228,7 @@ export async function wordsChecks(fx, check, shots) {
       await picture('restore-ready');
       await hub.stop();
       await hub.start();
-      await page.until(`${says('You are restoring a backup')} && document.querySelector('form')`, 'the sign-in page', 30_000);
+      await page.until(`${says('You chose to go back to a backup')} && document.querySelector('form')`, 'the sign-in page', 30_000);
       assert.doesNotMatch(await text('body'), /20\d\d/, 'nobody who is not signed in learns when');
       await picture('restore-sign-in');
       // A code works once, so the one from the last half minute may be refused.
