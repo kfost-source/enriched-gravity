@@ -87,6 +87,35 @@ test('from the first message to a live sensor on the dashboard', async (t) => {
   assert.equal((await send(hub, secret, { 'outside.temperature': 23 })).data.accepted, 1);
 });
 
+test('a picked reading never takes over the history of a removed sensor, and the simulator goes on', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const { id } = (await owner.call('POST', '/api/projects', { name: 'Roof', tier: 1 })).data.project;
+  const { link, secret } = await make(owner, id), base = `/api/projects/${id}`;
+  const pick = async (...add) => { const r = await owner.call('POST', `/api/links/${link.id}/fields`, { add }); assert.equal(r.status, 200, r.text); };
+  const keys = async () => (await owner.call('GET', base)).data.project.channelDefs.map((c) => c.key);
+  const points = async (key) => (await owner.call('GET', `${base}/history?channel=${key}`)).data.points.map((p) => p[1]);
+  await owner.call('PATCH', base, { sim: false });
+  await send(hub, secret, { temperature: 33, other: { temperature: 3 } });
+  await pick({ name: 'temperature' });
+  assert.deepEqual(await keys(), ['temperature']);
+  assert.deepEqual(await points('temperature'), [33]);
+
+  const pump = { key: 'pump', label: 'Pump', kind: 'actuator', type: 'boolean' };
+  assert.equal((await owner.call('PUT', `${base}/design`, { channels: [pump] })).status, 200);
+  await send(hub, secret, { temperature: 10 });
+  await pick({ name: 'temperature' });
+  assert.deepEqual(await keys(), ['pump', 'temperature_2'], 'also for the same reading');
+  assert.deepEqual(await points('temperature_2'), [10], 'it begins with its own readings');
+
+  await owner.call('PATCH', base, { sim: true });
+  assert.equal((await owner.call('POST', `${base}/commands`, { channel: 'pump', value: 1, source: 'simulation' })).status, 200);
+  const value = async () => (await owner.call('GET', base)).data.project.values.pump?.v;
+  for (let i = 0; i < 40 && (await value()) !== 1; i++) await new Promise((r) => setTimeout(r, 100));
+  await pick({ name: 'other.temperature' });
+  await new Promise((r) => setTimeout(r, 2500));
+  assert.equal(await value(), 1, 'the simulated pump still runs');
+});
+
 test('a link cannot reach an output, another project, or a sensor it was not given', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const p = await owner.project(), other = await owner.project();

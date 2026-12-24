@@ -252,6 +252,20 @@ try {
     });
     await page.close();
   }
+  async function aboutCheck() {
+    await check('Settings end with the version, and a link to the notes for it that exist', async () => {
+      const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+      const page = await fx.page({ cookies: hub.cookies });
+      await page.goto(`${hub.origin}/#/settings`);
+      await page.until(`document.querySelector('.about')`);
+      const [last, said, link, address] = await page.eval(`(() => { const e = document.querySelector('.about'), a = e.querySelector('a'); return [!e.nextElementSibling, e.querySelector('dd').innerText, a.innerText, a.href]; })()`);
+      assert.deepEqual([last, said, link], [true, version, `What changed in version ${version}`]);
+      const [file, heading] = address.replace('https://github.com/kfost-source/enriched-gravity/blob/main/', '').split('#');
+      const headings = fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').match(/^#+ .+$/gm).map((x) => x.replace(/^#+ /, '').toLowerCase().replace(/[^\w -]/g, '').replace(/ /g, '-')); // as GitHub makes them
+      assert.ok(headings.includes(heading), `${file} has no heading #${heading}`);
+      await page.close();
+    });
+  }
   async function formChecks() {
     const page = await fx.page({ cookies: hub.cookies });
     const guide = written.guide.steps[0].id;
@@ -277,10 +291,16 @@ try {
       assert.equal(await page.eval(`document.querySelector('main').innerText.includes('changed somewhere else')`), false);
       assert.equal(await page.eval(`document.querySelector('textarea').value`), 'saved words');
     });
-    await check('a refused data source change is not shown as done', async () => {
+    await check('the Hardware tab does not move after it has appeared', async () => {
+      const where = `Math.round(document.querySelector('main .seg')?.getBoundingClientRect().y + scrollY)`;
+      await page.eval(`(() => { const o = new MutationObserver(() => { if (!document.querySelector('main .seg')) return; o.disconnect(); window.__first = ${where}; }); o.observe(document.querySelector('main'), { childList: true, subtree: true }); return 1; })()`);
       await page.click('.tabs .more');
       await page.click('.tabs a[data-tab="hardware"]');
-      await page.until(`document.querySelector('main .seg')`);
+      await page.until(`document.querySelector('main .seg') && document.querySelector('.card.connect')`);
+      await wait(500);
+      assert.equal(await page.eval(where), await page.eval('window.__first'));
+    });
+    await check('a refused data source change is not shown as done', async () => {
       await page.eval(`(() => { window.__fetch = fetch; window.fetch = (u, o) => (o?.method === 'PATCH' ? Promise.reject(new TypeError('blocked')) : __fetch(u, o)); return 1; })()`);
       await page.click('main .seg button[data-v="sim"]');
       await page.until(`document.querySelector('main .seg button[data-v="live"]').getAttribute('aria-pressed') === 'true' && document.querySelector('.toast.bad, .toast')?.innerText.includes('Not changed')`);
@@ -313,7 +333,7 @@ try {
     await page.close();
   }
 
-  await Promise.all([liveChecks(), formChecks(), chartChecks(), twinChecks(fx, hub, machine, check), colorChecks(fx, hub, SCREENS, check), ...[['desktop', 1280, 800], ['phone', 390, 844]].flatMap(([size, width, height]) => ['dark', 'light'].map(async (theme) => {
+  await Promise.all([liveChecks(), aboutCheck(), formChecks(), chartChecks(), twinChecks(fx, hub, machine, check), colorChecks(fx, hub, SCREENS, check), ...[['desktop', 1280, 800], ['phone', 390, 844]].flatMap(([size, width, height]) => ['dark', 'light'].map(async (theme) => {
     const page = await fx.page({ width, height, cookies: hub.cookies, preload: `() => { try { localStorage.setItem('eg-theme', '${theme}'); } catch {} }` });
     await page.goto(`${hub.origin}/`);
     for (const [name, hash, ready] of SCREENS) {
@@ -527,7 +547,7 @@ try {
     await page.eval(`location.hash = '#/p/p_missing'`);
     await page.until(`document.querySelector('main').innerText.includes('does not exist')`);
   });
-  const errors = fx.events.filter((e) => e.params.level === 'error').map((e) => e.params.text);
+  const errors = await fx.errors();
   await check('no errors in the browser console', () => assert.deepEqual(errors.filter((t) => !/p_missing/.test(t)), []));
 
   await check('no test hub is asked close to the 600 requests a minute that it allows', () => {

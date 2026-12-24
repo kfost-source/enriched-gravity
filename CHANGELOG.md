@@ -24,6 +24,13 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
   part, runs in Simulation only, and has only been tested with a simulated tank. See [docs/dosing.md](docs/dosing.md). The database is upgraded for it (version 7);
   a copy is saved first.
 - **Controllers keep the most per day also when the hub's date jumps,** as the hub does. Update `eg_node.py` or `eg_limits.py` on them.
+- **Add a sensor or an output by hand** on the dashboard, without an AI connection and without JSON.
+
+### Improved
+
+- **Clearer where people got stuck:** restoring a backup, a new password, an empty project, a design that cannot be imported, and an output that is held back
+  now say what is going on and what to do next.
+- **Settings** end with the version of the app and a link to what changed in it.
 
 ## 1.0.0
 

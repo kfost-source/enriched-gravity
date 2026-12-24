@@ -230,6 +230,7 @@ export function noPressBefore(project) {
   for (const c of project.channels) if (c.kind === 'actuator') offs[c.key] = hubClock();
 }
 const waiting = (x) => x.status === 'pending' || x.status === 'sent';
+export const commandWaits = (pid, key) => (commands.get(pid) || []).some((c) => c.channel === key && waiting(c));
 
 export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source, overDay } = {}) {
   const c = project.channels.find((x) => x.key === channelKey);

@@ -8,11 +8,12 @@ import crypto from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { Hub, NodeClient, PASSWORD, ROOT, cleanEnv, tempDir, removeDir, MINUTE } from './support/hub.js';
+import { Hub, NodeClient, PASSWORD, ROOT, cleanEnv, freePort, tempDir, removeDir, MINUTE } from './support/hub.js';
 import { createV010 } from './fixtures/v0.1.0.js';
 import { COST, readBackupFile, readHeader, writeBackupFile } from '../server/backup-file.js';
-import { cancelRestore, confirmRestore, createBackup, finishRestore, prepareRestore, readyRestore, removalsEnded, removeLeftovers, undoRestore } from '../server/backup.js';
+import { cancelRestore, confirmRestore, createBackup, finishRestore, prepareRestore, readyRestore, removalsEnded, removeLeftovers, restoreNow, undoRestore, withoutRestore } from '../server/backup.js';
 
 const PASS = 'purple tractor seventeen lamps';
 const N = 1024; // quick to compute; the hub uses a slow one
@@ -22,9 +23,10 @@ const folder = (t) => {
   t.after(() => removeDir(dir));
   return dir;
 };
-const list = (dir) => fs.readdirSync(dir).sort();
-/** Every file in a folder with its content. */
-const snapshot = (dir) => Object.fromEntries(fs.readdirSync(dir, { recursive: true }).sort().filter((f) => fs.statSync(path.join(dir, f)).isFile()).map((f) => [f.replaceAll('\\', '/'), crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, f))).digest('hex')]));
+const LOCK = 'restore.lock'; // empty, and stays once it is there
+const list = (dir) => fs.readdirSync(dir).filter((f) => f !== LOCK).sort();
+/** Every file in a folder with its content, except the empty lock. */
+const snapshot = (dir) => Object.fromEntries(fs.readdirSync(dir, { recursive: true }).sort().filter((f) => f !== LOCK && fs.statSync(path.join(dir, f)).isFile()).map((f) => [f.replaceAll('\\', '/'), crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, f))).digest('hex')]));
 const query = (dir, sql) => {
   const db = new DatabaseSync(path.join(dir, DB));
   try {
@@ -604,6 +606,137 @@ test('from the command line: back up a running hub, and restore it on another co
   await hub.boot();
   await s.owner.signIn(await hub.code());
   assert.deepEqual((await s.owner.call('GET', '/api/projects')).data.projects.map((p) => p.name).sort(), ['Rack', 'Since then']);
+});
+
+test('the command line only says "Restored" when it is true, also when a hub starts at the same moment', async (t) => {
+  const from = folder(t), dir = folder(t), out = path.join(folder(t), 'other.txt');
+  createV010(from);
+  createV010(dir);
+  const file = await backupOf(from, path.join(from, 'b.egbackup'));
+  exec(dir, "UPDATE docs SET data = json_set(data, '$.mark', 'current') WHERE id = 'owner'");
+  const mark = (where) => JSON.parse(query(where, "SELECT data FROM docs WHERE id = 'owner'")[0].data).mark;
+  // As soon as the backup is ready to be put in place, something else happens.
+  const meanwhile = (code) => ({ NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(`import fs from 'node:fs'; import { spawn } from 'node:child_process';
+    const { renameSync } = fs; fs.renameSync = (a, b) => { renameSync(a, b); if (b.endsWith('restore-ready')) { fs.renameSync = renameSync; delete process.env.NODE_OPTIONS; ${code} } };`)}` });
+
+  const ready = JSON.stringify(path.join(dir, 'restore-ready'));
+  const gone = cli(['restore', file], { EG_DATA_DIR: dir, ...meanwhile(`fs.rmSync(${ready}, { recursive: true, maxRetries: 20, retryDelay: 100 });`) });
+  assert.equal(gone.status, 1);
+  assert.match(gone.stderr, /was not restored.*Another program removed it/);
+  assert.doesNotMatch(gone.stdout, /Restored|Start the hub/);
+  assert.equal(mark(dir), 'current');
+  assert.deepEqual(list(dir).filter((f) => f.includes('restore')), []);
+
+  // What a hub does first when it starts. It has to wait, and finds nothing left to do.
+  const hub = `import fs from 'node:fs'; import { finishRestore } from ${JSON.stringify(pathToFileURL(path.join(ROOT, 'server/backup.js')).href)}; let r; try { r = finishRestore(${JSON.stringify(dir)}); } catch (e) { r = e.message; } fs.writeFileSync(${JSON.stringify(out)}, String(r));`;
+  const args = JSON.stringify(['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', hub]);
+  const done = cli(['restore', file], { EG_DATA_DIR: dir, ...meanwhile(`spawn(process.execPath, ${args}, { stdio: 'ignore', detached: true, windowsHide: true }).unref(); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);`) });
+  assert.equal(done.status, 0, done.stderr);
+  for (let i = 0; i < 200 && !(fs.existsSync(out) && fs.readFileSync(out, 'utf8')); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(fs.readFileSync(out, 'utf8'), 'null');
+  const kept = list(dir).filter((f) => f.startsWith('before-restore-'));
+  assert.equal(kept.length, 1);
+  assert.match(done.stdout, /Restored into/);
+  assert.ok(done.stdout.includes(kept[0]), 'it says where the data from before is');
+  assert.deepEqual([mark(dir), mark(path.join(dir, kept[0]))], [undefined, 'current']);
+});
+
+test('restoring from the command line takes the place of a restore that is waiting, but not of an interrupted one', async (t) => {
+  const [a, b, dir] = [folder(t), folder(t), folder(t)];
+  for (const d of [a, b, dir]) createV010(d);
+  const name = (d, value) => exec(d, `UPDATE docs SET data = json_set(data, '$.mark', '${value}') WHERE id = 'owner'`);
+  const mark = () => JSON.parse(query(dir, "SELECT data FROM docs WHERE id = 'owner'")[0].data).mark;
+  name(a, 'a');
+  name(b, 'b');
+  await restoreAtNextStart({ dataDir: dir, file: await backupOf(a, path.join(a, 'a.egbackup')), passphrase: PASS });
+  const file = await backupOf(b, path.join(b, 'b.egbackup'));
+  assert.equal(cli(['restore', file], { EG_DATA_DIR: dir }).status, 0);
+  assert.equal(mark(), 'b');
+  assert.equal(finishRestore(dir), null, 'the one that was waiting does not come later');
+  await removeLeftovers(dir, { hubStarted: true });
+  assert.deepEqual(list(dir).filter((f) => f.startsWith('restore')), []);
+
+  // Whoever cleans up at that moment leaves everything alone, also what looks cancelled.
+  const lockFile = path.join(dir, LOCK), lock = new DatabaseSync(lockFile);
+  lock.exec('BEGIN EXCLUSIVE');
+  fs.mkdirSync(path.join(dir, 'restore-ready'));
+  await removeLeftovers(dir, { hubStarted: true });
+  assert.ok(fs.existsSync(path.join(dir, 'restore-ready')));
+  const next = new DatabaseSync(lockFile);
+  assert.throws(() => next.exec('BEGIN EXCLUSIVE'), /locked/, 'who comes next still has to wait');
+  next.close();
+  lock.close();
+  await removeLeftovers(dir, { hubStarted: true });
+  assert.deepEqual(list(dir).filter((f) => f.startsWith('restore')), []);
+  assert.equal(fs.statSync(lockFile).size, 0, 'it is still there, because somebody may be waiting for it');
+
+  // What it says is also true when it cannot restore, and one that was waiting is gone.
+  await restoreAtNextStart({ dataDir: dir, file, passphrase: PASS });
+  let prepared = await prepareRestore({ dataDir: dir, file, passphrase: PASS });
+  t.mock.method(fs, 'renameSync', ((real) => (from, to) => {
+    if (path.basename(from) === DB) throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' });
+    return real(from, to);
+  })(fs.renameSync));
+  assert.throws(() => restoreNow(dir, prepared), /nothing else was changed.*EXDEV\. The restore that was waiting before is cancelled\./);
+  t.mock.restoreAll();
+  assert.equal(readyRestore(dir), null);
+  await restoreAtNextStart({ dataDir: dir, file, passphrase: PASS });
+  prepared = await prepareRestore({ dataDir: dir, file, passphrase: PASS });
+  t.mock.method(fs, 'rmSync', () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); });
+  assert.throws(() => restoreNow(dir, prepared), (e) => /was not restored.*still waiting/.test(e.message) && !/cancelled/.test(e.message));
+  t.mock.restoreAll();
+  assert.ok(readyRestore(dir));
+  await cancelRestore(dir);
+  fs.writeFileSync(lockFile, 'not a lock '.repeat(100));
+  assert.throws(() => restoreNow(dir, prepared), /restore\.lock cannot be locked.*delete that file/);
+  fs.rmSync(lockFile);
+
+  const other = path.join(dir, 'restore-out-20260101T000000Z');
+  fs.mkdirSync(other);
+  assert.throws(() => restoreNow(dir, prepared), /was not restored.*interrupted/);
+  assert.ok(fs.existsSync(path.join(prepared.folder, DB)) && fs.existsSync(other));
+});
+
+test('a hub does not run on data that a restore put in place while it was starting', async (t) => {
+  // As soon as the hub has read its key, a restore puts other data there. It has another key.
+  const other = folder(t);
+  createV010(other);
+  fs.writeFileSync(path.join(other, 'master.key'), `${'cd'.repeat(32)}\n`);
+  const port = String(await freePort());
+  const boot = (dir, env = {}) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', `data:text/javascript,${encodeURIComponent(`import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+    const { readFileSync } = fs, dir = ${JSON.stringify(dir)}, from = ${JSON.stringify(other)};
+    fs.readFileSync = (file, ...more) => { const out = readFileSync(file, ...more); if (String(file).endsWith('master.key')) { fs.readFileSync = readFileSync; for (const f of ['enriched-gravity.db', 'enriched-gravity.db-wal', 'enriched-gravity.db-shm', 'master.key']) { fs.rmSync(dir + '/' + f, { force: true }); if (fs.existsSync(from + '/' + f)) fs.copyFileSync(from + '/' + f, dir + '/' + f); } } return out; };
+    syncBuiltinESMExports();`)}`, path.join(ROOT, 'server/index.js')], { env: cleanEnv({ EG_DATA_DIR: dir, EG_PORT: port, ...env }), encoding: 'utf8', timeout: 30_000 });
+
+  const { hub } = await Hub.claimed(t);
+  await hub.stop();
+  const run = boot(hub.dataDir);
+  assert.equal(run.status, 1, run.stderr);
+  assert.match(run.stdout + run.stderr, /Other data was put in place while the hub was starting/);
+  assert.doesNotMatch(run.stdout + run.stderr, /listening/);
+  assert.deepEqual(snapshot(hub.dataDir), snapshot(other), 'it did not write anything');
+  await hub.boot(); // starting it once more is all it takes
+  assert.equal((await hub.request('GET', '/api/state')).status, 200);
+  // The same key, written by hand in another way.
+  await hub.restart(() => fs.writeFileSync(path.join(hub.dataDir, 'master.key'), `${'CD'.repeat(32)} my key\r\n`));
+  await hub.stop();
+
+  // Interrupted in the middle: the hub must not begin an empty database there.
+  const half = folder(t);
+  assert.equal(withoutRestore(half, null, () => 'done'), 'done');
+  fs.writeFileSync(path.join(half, LOCK), 'not a lock '.repeat(100)); // no reason not to start
+  assert.equal(withoutRestore(half, null, () => 'done'), 'done');
+  fs.rmSync(path.join(half, LOCK));
+  fs.mkdirSync(path.join(half, 'restore-out-20260101T000000Z'));
+  assert.throws(() => withoutRestore(half, null, () => assert.fail('not reached')), /Other data was put in place/);
+});
+
+test('a hub with a key of its own from outside starts as before', async (t) => {
+  const hub = await Hub.start(t, { EG_MASTER_KEY: 'ab'.repeat(32) });
+  await hub.restart();
+  assert.equal(fs.existsSync(path.join(hub.dataDir, 'master.key')), false);
+  fs.writeFileSync(path.join(hub.dataDir, 'master.key'), `${'cd'.repeat(32)}\n`); // an old one that was left there
+  await hub.restart();
 });
 
 test('the command line changes nothing without a yes, whatever happens at the question', async (t) => {

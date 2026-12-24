@@ -571,6 +571,7 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .compact .widget .spark-btn { order: 1; width: 64px; flex: none; margin: 0; } .compact .widget svg.sparkline { height: 24px; }
 .compact .widget > .switch, .compact .widget .body > button { order: 3; }
 .compact .widget .state { order: 4; flex: 1 0 100%; min-height: 0; } .compact .widget .state:empty, .compact .widget.sensor:not(.warn, .stale) .state { display: none; }
+.compact .widget .why { order: 5; flex: 1 0 100%; margin: 0; }
 .compact .widget .range, .compact .widget > .row { order: 3; flex: 1 0 100%; margin: 6px 0; }
 
 /* An old value is as easy to spot here as a warning. */

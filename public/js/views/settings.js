@@ -5,8 +5,11 @@ import { session } from '../api.js';
 import { MENUS } from '../popup.js';
 import { colorChoices } from './colors.js';
 
-/** Colours and menu. Also shown on a project's Settings page. */
-export function appearanceCard(cls = '') {
+/** The notes for one version. On GitHub a heading such as "1.0.0" has the address "#100". */
+const notesFor = (version) => `https://github.com/kfost-source/enriched-gravity/blob/main/CHANGELOG.md#${version.replace(/[^\w-]/g, '')}`;
+
+/** Colours and menu. */
+function appearanceCard() {
   const menus = h('div.choices', { role: 'group', 'aria-label': 'Menu' }, MENUS.map(([key, ic, label, text]) =>
     h('button.choice', { type: 'button', 'data-menu-mode': key, on: { click: () => window.egMenu.set(key) } }, icon(ic, 30), h('b', label), h('span', text))));
   const colours = segmented([['dark', 'Dark'], ['light', 'Light'], ['auto', 'Same as this device']], window.egTheme.get(), (v) => window.egTheme.set(v));
@@ -20,7 +23,7 @@ export function appearanceCard(cls = '') {
   };
   draw();
   window.addEventListener('eg:menu', draw);
-  return h('section.card.appearance', { class: cls }, h('h2', 'Appearance'), h('p.muted', 'Kept on this device. It applies to the whole app.'),
+  return h('section.card.appearance', h('h2', 'Appearance'), h('p.muted', 'Kept on this device. It applies to the whole app.'),
     h('h3', 'Dark or light'), colours, colorChoices(),
     h('div.menu-choice', h('h3', 'Menu'), menus),
     h('h3', 'Logo'), logo, h('p.muted.small', 'The name “Enriched Gravity” in the menu. Without it, the menu moves into its place.'));
@@ -34,6 +37,9 @@ export function settingsView(main) {
     h('section.card.mt', h('h2', 'This sign-in'),
       h('dl.kv.left.mt', h('dt', 'Signed in as'), h('dd', st.username), h('dt', 'Device'), h('dd', st.device.name),
         h('dt', 'Connection'), h('dd', st.secure ? 'Encrypted (HTTPS)' : 'This computer only (HTTP)')),
-      h('p.mt', h('a', { href: '#/security' }, 'Devices, sign-ins and backups are on the Security page'))));
+      h('p.mt', h('a', { href: '#/security' }, 'Devices, sign-ins and backups are on the Security page'))),
+    h('section.card.mt.about', h('h2', 'About'),
+      h('dl.kv.left.mt', h('dt', 'Version'), h('dd', st.version)),
+      h('p.mt', h('a.in-text', { href: notesFor(st.version), target: '_blank', rel: 'noopener noreferrer' }, `What changed in version ${st.version}`), ' (opens on GitHub)')));
   return {};
 }
