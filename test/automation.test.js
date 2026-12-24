@@ -2,9 +2,9 @@
 // Schedules, rules, limits and the emergency stop in a running hub, with simulated hardware.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { Hub, NodeClient, MINUTE, HOUR, SECOND } from './support/hub.js';
+import { openDatabase } from '../tools/lib/database.js';
 
 const ALL_DAY = { type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00' };
 const refill = (extra) => ({ id: 'refill', name: 'Refill the tank', on: true, output: 'refill', value: 1, ...ALL_DAY, ...extra });
@@ -90,7 +90,7 @@ test('limits hold for the owner and for agents, and outlast a restart', async (t
   await hub.advance(5 * MINUTE);
   await until(async () => (await get()).outputs.refill.todayMs > 4 * MINUTE, 'time is counted');
   const saved = () => {
-    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { readOnly: true });
+    const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'), { readOnly: true });
     try {
       return JSON.parse(db.prepare('SELECT state FROM automation').get().state).outs.refill.run > 4 * MINUTE;
     } finally {
@@ -194,7 +194,7 @@ test('only the signed-in owner reaches it, and a deleted project leaves nothing 
   await owner.stepUp();
   await owner.call('DELETE', `/api/projects/${id}`, {});
   await hub.stop();
-  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
   assert.deepEqual(['automation', 'automation_log'].map((x) => db.prepare(`SELECT COUNT(*) AS n FROM ${x}`).get().n), [0, 0]);
   db.close();
 });
