@@ -188,7 +188,7 @@ function tryWrite(fn) {
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 /** automation.js checks every command here, and once more just before it is delivered. */
-let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, offConfirmed: () => {}, owed: () => false, unreadable: () => false, safeOf: (_project, c) => restValue(c), stopped: () => false };
+let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, offConfirmed: () => {}, owed: () => false, unreadable: () => false, safeOf: (_project, c) => restValue(c), stopped: () => false, forPeople: () => false, overDay: () => null, simulated: () => {} };
 export const setOutputGuard = (g) => (guard = g);
 /** The settings cannot be read, so only the controllers know what is safe for real hardware. */
 export const safeUnknown = (project) => !project.sim?.enabled && guard.unreadable(project);
@@ -231,7 +231,7 @@ export function noPressBefore(project) {
 }
 const waiting = (x) => x.status === 'pending' || x.status === 'sent';
 
-export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source } = {}) {
+export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source, overDay } = {}) {
   const c = project.channels.find((x) => x.key === channelKey);
   if (!c) throw new HttpError(404, 'unknown_channel', `No channel called "${channelKey}".`);
   if (c.kind !== 'actuator') throw new HttpError(400, 'not_an_actuator', `"${channelKey}" is a sensor and cannot be commanded.`);
@@ -249,10 +249,15 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (blocked) throw new HttpError(409, 'output_blocked', `${c.label} may not run now: ${blocked}.`);
   const offs = timesOf(lastOffs, project.id), presses = timesOf(lastPresses, project.id);
   const created = isOff ? hubClock() : pressTime(pressed, offs[c.key], presses[c.key]);
+  // Not a refusal: the page asks, and sends it again if the owner still wants it, with the time of the press that it asked about.
+  const over = actor === 'owner' && !isOff && guard.overDay(project, c);
+  if (over && !Number.isFinite(overDay)) throw new HttpError(409, 'over_day_amount', over);
+  if (over && overDay <= Math.max(offs[c.key] ?? 0, STARTED)) throw new HttpError(409, 'overtaken', 'An "off" reached the hub while the page asked, so it stays off. Press again to change it.');
   const byAgent = actor.startsWith('ai:');
   sweepCommands();
   const ofOwner = project.sim?.enabled ? null : commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.forOwner);
   if (byAgent && !isOff) {
+    if (guard.forPeople(project, c.key)) throw new HttpError(403, 'dosing_pump', `${c.label} is a dosing pump. Only the dosing plan and the owner can run it.`);
     if (ofOwner || guard.owed(project, c.key)) {
       throw new HttpError(409, 'owner_command_waiting', 'The owner has just set this output, and the controller has not confirmed it yet. Look at the new value before you change it.');
     }
@@ -298,6 +303,7 @@ function stillAllowed(project, cmd) {
   if (c.type === 'boolean' && cmd.value !== 0 && cmd.value !== 1) return false;
   if (cmd.tokenId && !col.tokens.get(cmd.tokenId)) return false;
   if (guard.refuse(project, c, cmd.value)) return false;
+  if (cmd.by.startsWith('ai:') && guard.forPeople(project, cmd.channel)) return false;
   return project.aiControl || !cmd.by.startsWith('ai:');
 }
 
@@ -364,7 +370,7 @@ function simOf(project) {
   for (const c of project.channels) {
     if (st.vals[c.key] !== undefined || c.sim?.model === 'machine') continue; // only the machine knows its values
     const s = c.sim || {};
-    if (c.kind === 'actuator' && guard.stopped(project)) st.vals[c.key] = guard.safeOf(project, c);
+    if (c.kind === 'actuator' && (guard.stopped(project) || guard.forPeople(project, c.key))) st.vals[c.key] = guard.safeOf(project, c);
     else st.vals[c.key] = c.initial ?? s.initial ?? s.value ?? s.base ?? s.offset ?? (c.type === 'boolean' ? 0 : (c.min + c.max) / 2);
   }
   return st;
@@ -380,6 +386,7 @@ function simStep(project, dt) {
   const st = simOf(project);
   for (const k of Object.keys(st.vals)) if (!project.channels.some((c) => c.key === k)) delete st.vals[k];
   simulate(project.channels, st.vals, { t: (now() - st.t0) / 1000, dt, machines: (st.machines ||= {}) });
+  guard.simulated(project, st.vals, dt);
   ingest(project, st.vals);
 }
 
@@ -431,11 +438,22 @@ function trySimStep(project, dt) {
   }
 }
 
-/** @param machines keep the simulated machines as they are: another list of channels only shows them differently */
-export function resetSim(pid, { machines = false } = {}) {
-  const kept = machines && sim.get(pid)?.machines;
+function resetSim(pid) {
   sim.delete(pid);
-  if (kept) sim.set(pid, { vals: {}, t0: now(), machines: kept });
+}
+/**
+ * Another list of channels: sensors begin again. Machines and outputs stay as they are, because a new design is no
+ * command. Otherwise an agent could switch an output with `initial`, past every limit.
+ */
+export function redesignSim(project, before) {
+  const was = sim.get(project.id);
+  if (!was) return;
+  const st = { vals: {}, t0: now(), machines: was.machines };
+  for (const c of project.channels) {
+    const old = c.kind === 'actuator' && before.find((x) => x.key === c.key && x.kind === c.kind && x.type === c.type && x.min === c.min && x.max === c.max);
+    if (old && was.vals[c.key] !== undefined) st.vals[c.key] = was.vals[c.key];
+  }
+  sim.set(project.id, st);
 }
 
 /* ---------- hardware nodes ---------- */
@@ -555,7 +573,7 @@ export function registerTelemetry(route) {
       const c = p.channels.find((x) => x.key === ctx.body.channel && x.kind === 'actuator');
       if (!c || !guard.isSafe(p, c, Number(ctx.body.value))) throw new HttpError(429, 'rate_limited', 'Too many requests.');
     }
-    return queueCommand(p, S.plain(ctx.body.channel), ctx.body.value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source });
+    return queueCommand(p, S.plain(ctx.body.channel), ctx.body.value, 'owner', ctx.ip, null, { pressed: ctx.body.pressed, source: ctx.body.source, overDay: ctx.body.overDay });
   });
 
   const addNode = (p, name, ip) => {
