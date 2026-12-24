@@ -14,29 +14,29 @@ NOTHING = {"int16": -0x8000, "uint16": 0xFFFF, "int32": -0x80000000, "uint32": 0
 
 
 def phases(label, unit, places, form, scale=None):
-    return [("%s_l%d" % (label.lower(), i), "%s L%d" % (label, i), unit, place, form, scale, 0) for i, place in enumerate(places, 1)]
+    return [("%s_l%d" % (label, i), "%s L%d" % (label, i), unit, place, form, scale, 0) for i, place in enumerate(places, 1)]
 
 
 # key, label, unit, its place in the model, form, the place of its scale factor, and a shift by tens (Wh to kWh is -3)
-WHOLE = [("power", "Power", "W", 14, "int16", 15, 0), ("energy", "Energy produced", "kWh", 24, "acc32", 26, -3), ("dc_power", "DC power", "W", 31, "int16", 32, 0),
-         ("dc_voltage", "DC voltage", "V", 29, "uint16", 30, 0), ("dc_current", "DC current", "A", 27, "uint16", 28, 0)] + phases("Voltage", "V", (10, 11, 12), "uint16", 13) \
-    + [("current", "Current", "A", 2, "uint16", 6, 0)] + phases("Current", "A", (3, 4, 5), "uint16", 6) + [("frequency", "Frequency", "Hz", 16, "uint16", 17, 0), ("temperature", "Temperature", "°C", 33, "int16", 37, 0)]
-FLOAT = [("power", "Power", "W", 22, "float32", None, 0), ("energy", "Energy produced", "kWh", 32, "float32", None, -3), ("dc_power", "DC power", "W", 38, "float32", None, 0),
-         ("dc_voltage", "DC voltage", "V", 36, "float32", None, 0), ("dc_current", "DC current", "A", 34, "float32", None, 0)] + phases("Voltage", "V", (16, 18, 20), "float32") \
-    + [("current", "Current", "A", 2, "float32", None, 0)] + phases("Current", "A", (4, 6, 8), "float32") + [("frequency", "Frequency", "Hz", 24, "float32", None, 0), ("temperature", "Temperature", "°C", 40, "float32", None, 0)]
-NEWER = [("power", "Power", "W", 10, "int16", 116, 0), ("energy", "Energy produced", "kWh", 19, "uint64", 120, -3), ("energy_taken", "Energy taken", "kWh", 23, "uint64", 120, -3)] \
-    + phases("Voltage", "V", (47, 70, 93), "uint16", 114) + [("current", "Current", "A", 14, "int16", 113, 0)] + phases("Current", "A", (45, 68, 91), "int16", 113) \
-    + [("frequency", "Frequency", "Hz", 17, "uint32", 115, 0), ("temperature", "Temperature", "°C", 36, "int16", 122, 0)]
-METER = [("power", "Power", "W", 18, "int16", 22, 0)] + phases("Power", "W", (19, 20, 21), "int16", 22) \
-    + [("imported", "Energy imported", "kWh", 46, "acc32", 54, -3), ("exported", "Energy exported", "kWh", 38, "acc32", 54, -3)] + phases("Voltage", "V", (8, 9, 10), "int16", 15) \
-    + [("current", "Current", "A", 2, "int16", 6, 0)] + phases("Current", "A", (3, 4, 5), "int16", 6) + [("frequency", "Frequency", "Hz", 16, "int16", 17, 0)]
-FLOAT_METER = [("power", "Power", "W", 28, "float32", None, 0)] + phases("Power", "W", (30, 32, 34), "float32") \
-    + [("imported", "Energy imported", "kWh", 68, "float32", None, -3), ("exported", "Energy exported", "kWh", 60, "float32", None, -3)] + phases("Voltage", "V", (12, 14, 16), "float32") \
-    + [("current", "Current", "A", 2, "float32", None, 0)] + phases("Current", "A", (4, 6, 8), "float32") + [("frequency", "Frequency", "Hz", 26, "float32", None, 0)]
-BATTERY = [("charge", "Battery charge", "%", 11, "uint16", 56, 0), ("health", "Battery health", "%", 13, "uint16", 58, 0), ("power", "Battery power", "W", 47, "int16", 63, 0),
-           ("voltage", "Battery voltage", "V", 34, "uint16", 59, 0), ("current", "Battery current", "A", 44, "int16", 61, 0)]
-CAPACITY = [("charge", "Battery charge", "%", 4, "uint16", 8, 0), ("health", "Battery health", "%", 5, "uint16", 8, 0), ("left", "Battery energy left", "kWh", 3, "uint16", 7, -3)]
-STORAGE = [("charge", "Battery charge", "%", 8, "uint16", 22, 0), ("voltage", "Battery voltage", "V", 10, "uint16", 24, 0)]
+WHOLE = [("power", "power", "W", 14, "int16", 15, 0), ("energy", "energy produced", "kWh", 24, "acc32", 26, -3), ("dc_power", "DC power", "W", 31, "int16", 32, 0),
+         ("dc_voltage", "DC voltage", "V", 29, "uint16", 30, 0), ("dc_current", "DC current", "A", 27, "uint16", 28, 0)] + phases("voltage", "V", (10, 11, 12), "uint16", 13) \
+    + [("current", "current", "A", 2, "uint16", 6, 0)] + phases("current", "A", (3, 4, 5), "uint16", 6) + [("frequency", "frequency", "Hz", 16, "uint16", 17, 0), ("temperature", "temperature", "°C", 33, "int16", 37, 0)]
+FLOAT = [("power", "power", "W", 22, "float32", None, 0), ("energy", "energy produced", "kWh", 32, "float32", None, -3), ("dc_power", "DC power", "W", 38, "float32", None, 0),
+         ("dc_voltage", "DC voltage", "V", 36, "float32", None, 0), ("dc_current", "DC current", "A", 34, "float32", None, 0)] + phases("voltage", "V", (16, 18, 20), "float32") \
+    + [("current", "current", "A", 2, "float32", None, 0)] + phases("current", "A", (4, 6, 8), "float32") + [("frequency", "frequency", "Hz", 24, "float32", None, 0), ("temperature", "temperature", "°C", 40, "float32", None, 0)]
+NEWER = [("power", "power", "W", 10, "int16", 116, 0), ("energy", "energy produced", "kWh", 19, "uint64", 120, -3), ("energy_taken", "energy taken", "kWh", 23, "uint64", 120, -3)] \
+    + phases("voltage", "V", (47, 70, 93), "uint16", 114) + [("current", "current", "A", 14, "int16", 113, 0)] + phases("current", "A", (45, 68, 91), "int16", 113) \
+    + [("frequency", "frequency", "Hz", 17, "uint32", 115, 0), ("temperature", "temperature", "°C", 36, "int16", 122, 0)]
+METER = [("power", "power", "W", 18, "int16", 22, 0)] + phases("power", "W", (19, 20, 21), "int16", 22) \
+    + [("imported", "energy imported", "kWh", 46, "acc32", 54, -3), ("exported", "energy exported", "kWh", 38, "acc32", 54, -3)] + phases("voltage", "V", (8, 9, 10), "int16", 15) \
+    + [("current", "current", "A", 2, "int16", 6, 0)] + phases("current", "A", (3, 4, 5), "int16", 6) + [("frequency", "frequency", "Hz", 16, "int16", 17, 0)]
+FLOAT_METER = [("power", "power", "W", 28, "float32", None, 0)] + phases("power", "W", (30, 32, 34), "float32") \
+    + [("imported", "energy imported", "kWh", 68, "float32", None, -3), ("exported", "energy exported", "kWh", 60, "float32", None, -3)] + phases("voltage", "V", (12, 14, 16), "float32") \
+    + [("current", "current", "A", 2, "float32", None, 0)] + phases("current", "A", (4, 6, 8), "float32") + [("frequency", "frequency", "Hz", 26, "float32", None, 0)]
+BATTERY = [("charge", "charge", "%", 11, "uint16", 56, 0), ("health", "health", "%", 13, "uint16", 58, 0), ("power", "power", "W", 47, "int16", 63, 0),
+           ("voltage", "voltage", "V", 34, "uint16", 59, 0), ("current", "current", "A", 44, "int16", 61, 0)]
+CAPACITY = [("charge", "charge", "%", 4, "uint16", 8, 0), ("health", "health", "%", 5, "uint16", 8, 0), ("left", "energy left", "kWh", 3, "uint16", 7, -3)]
+STORAGE = [("charge", "charge", "%", 8, "uint16", 22, 0), ("voltage", "voltage", "V", 10, "uint16", 24, 0)]
 # The same for each DC input: key, label, unit, place in its part, form, scale factor in the model, shift
 INPUTS = [("power", "power", "W", 11, "uint16", 4, 0), ("voltage", "voltage", "V", 10, "uint16", 3, 0), ("current", "current", "A", 9, "uint16", 2, 0), ("energy", "energy", "kWh", 12, "acc32", 5, -3)]
 PORTS = [("power", "power", "W", 12, "int16", 17, 0), ("voltage", "voltage", "V", 11, "uint16", 16, 0), ("current", "current", "A", 10, "int16", 15, 0), ("energy", "energy", "kWh", 13, "uint64", 18, -3)]
@@ -44,6 +44,9 @@ REPEATED = {160: (INPUTS, 8, 10, 20, 1), 714: (PORTS, 4, 20, 25, 2)}  # readings
 # If a device has several models for the same thing, the first one here is read.
 KINDS = (("ac", {111: FLOAT, 112: FLOAT, 113: FLOAT, 101: WHOLE, 102: WHOLE, 103: WHOLE, 701: NEWER}), ("meter", {211: FLOAT_METER, 212: FLOAT_METER, 213: FLOAT_METER, 214: FLOAT_METER, 201: METER, 202: METER, 203: METER, 204: METER}),
          ("battery", {802: BATTERY, 713: CAPACITY, 124: STORAGE}), ("dc", {160: INPUTS, 714: PORTS}))
+
+
+TITLES = {"ac": "Inverter ", "meter": "Meter ", "battery": "Battery "}
 
 
 def word(data, place):
@@ -70,7 +73,9 @@ def chain(bus, unit):
     while len(out) < MOST_MODELS and at < 65534:
         try:
             head = bus.read(unit, HOLDING, at, 2)
-        except Refused:
+        except Refused as e:
+            if e.later:
+                raise
             break  # some end without the closing mark
         model, length = word(head, 0), word(head, 1)
         if model == 0xFFFF or not length or at + 2 + length > 65536:
@@ -129,6 +134,7 @@ def value(data, place, form, scale, tens):
 def read_block(bus, unit, block):
     """The readings of one model: {key: (label, unit, value)}. Those that the device doesn't have are left out."""
     kind, model, at, length = block
+    title = TITLES.get(kind.rstrip("0123456789"), "")
     repeated = REPEATED.get(model)
     points = dict(KINDS)[kind.rstrip("0123456789")][model]
     if repeated:
@@ -145,7 +151,7 @@ def read_block(bus, unit, block):
         for key, label, unit_, place, form, scale, tens in points:
             got = value(data, place, form, scale, tens)
             if got is not None:
-                out["%s.%s" % (kind, key)] = (label, unit_, got)
+                out["%s.%s" % (kind, key)] = (title + label, unit_, got)
         return out
     points, count, first, size, name = repeated
     if wanted > MOST:  # read in pieces, so the scale factors at its beginning may no longer belong to the end
@@ -154,9 +160,9 @@ def read_block(bus, unit, block):
             raise OSError("its scale changed while it was read")
     for i in range(min(word(data, count), 40, (2 + length - first) // size)):
         base = first + i * size
-        title = words(data, base + name, 8)[:16]
+        called = words(data, base + name, 8)[:16]
         for key, label, unit_, place, form, scale, tens in points:
             got = value(data, base + place, form, scale, tens)
             if got is not None:
-                out["%s.%d_%s" % (kind, i + 1, key)] = ("%s %s" % ("Input %d%s" % (i + 1, " (%s)" % title if title else ""), label), unit_, got)
+                out["%s.%d_%s" % (kind, i + 1, key)] = ("%s %s" % ("Input %d%s" % (i + 1, " (%s)" % called if called else ""), label), unit_, got)
     return out

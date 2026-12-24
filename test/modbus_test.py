@@ -126,7 +126,7 @@ class Describing(Case):
                                "2.meter.power": -1500, "2.meter.imported": 25, "2.meter.exported": 7, "2.meter.voltage_l1": 230.1, "2.meter.voltage_l2": 230.2, "2.meter.voltage_l3": 230.3,
                                "2.meter.current": 6.5, "2.meter.frequency": 50})
         self.assertEqual((d["name"], [p["serial"] for p in d["parts"]]), ("Sunny Roof 5", ["S1", "S2"]))
-        self.assertIn(["1.ac.energy", "Energy produced", "kWh"], d["points"])
+        self.assertIn(["1.ac.energy", "Inverter energy produced", "kWh"], d["points"])
 
     def test_at_each_of_the_three_places(self):
         for base in (0, 40000, 50000):
@@ -325,13 +325,54 @@ class Running(Case):
         self.assertTrue(until(lambda: "behind the gateway" in (it.devices["dead"][1].problem or "")))
         self.assertEqual(device.connections, 1, "one connection for both")
 
+    def test_one_faulty_part_takes_no_other_with_it(self):
+        battery = model(802, 62, r11=[80], r56=[0])
+        registers = sunspec(common("Sunny", "Roof 5", "S1"), battery, inverter())
+        device = self.device({1: registers})
+        d = self.found(device)
+        self.soon(EVERY=0.05, LOOK_EVERY=0.1, LONGEST_PAUSE=0.1)
+        for code in (4, 6, 11):
+            with self.subTest(code):
+                place = 40002 + 68
+                device.refuse = lambda address, count: code if address == place and count > 2 else 0
+                got = source.made(d)
+                bus = self.bus(device)
+                for wanted, first in ((None, {"1.ac.power"}), ({"1.ac.power", "1.battery.charge"}, ())) * 2:
+                    if (wanted is None) or code == 4 or got.bad:
+                        self.assertEqual(got.fetch(bus, wanted, first)["1.ac.power"][2], 432.1)
+                device.refuse = None
+                self.assertEqual(got.fetch(bus)["1.battery.charge"][2], 80)
+
+    def test_a_missing_part_is_looked_for_again(self):
+        device = self.device({1: sunspec(*HOUSE)})
+        d = self.found(device)
+        got, bus = source.made(d), self.bus(device)
+        device.refuse = lambda address, count: 6 if address > 40100 else 0  # busy
+        self.assertRaises(eg_modbus.Refused, got.fetch, bus)
+        device.refuse, device.units[1] = None, sunspec(*HOUSE[:2])
+        self.assertEqual(got.fetch(bus, {"1.ac.power"})["1.ac.power"][2], 432.1)
+        device.units[1] = sunspec(*HOUSE)
+        with unittest.mock.patch.object(source, "FIND_AGAIN", 0):
+            self.assertEqual(got.fetch(bus, {"2.meter.power"})["2.meter.power"][2], -1500)
+
+    def test_equal_parts_without_serial_numbers_are_never_mixed_up(self):
+        two = [common("A", "Meter", ""), meter(power=100), common("A", "Meter", ""), meter(power=200)]
+        device = self.device({1: sunspec(common("Sunny", "Roof 5", "S1"), inverter(), *two)})
+        d = self.found(device)
+        self.assertEqual([p[1] for p in d["points"] if p[0].endswith("meter.power")], ["Meter power", "Meter 2 power"])
+        got = source.made(d).fetch(self.bus(device))
+        self.assertEqual((got["2.meter.power"][2], got["3.meter.power"][2]), (100, 200))
+        device.units[1] = sunspec(common("Sunny", "Roof 5", "S1"), inverter(), *two[2:])
+        got = source.made(d).fetch(self.bus(device))
+        self.assertFalse([k for k in got if "meter" in k])
+
     def test_in_the_program_at_home(self):
         device = self.device({1: sunspec(*HOUSE)})
         it = home.Home(True, lambda line: None)
         self.soon(EVERY=0.05)
         it.sources["modbus"] = self.running(self.found(device))
         out = it.outgoing()
-        self.assertEqual(next(f for f in out["found"] if f["name"].endswith("ac.power")), {"name": "modbus:roof/1.ac.power", "label": "Sunny Roof 5 Power", "unit": "W", "type": "number"})
+        self.assertEqual(next(f for f in out["found"] if f["name"].endswith("ac.power")), {"name": "modbus:roof/1.ac.power", "label": "Sunny Roof 5 Inverter power", "unit": "W", "type": "number"})
         it.incoming({"picked": ["modbus:roof/1.ac.power"]}, out)
         self.assertTrue(until(lambda: it.outgoing().get("readings") == {"modbus:roof/1.ac.power": 432.1}))
 
@@ -369,7 +410,7 @@ class Questions(Case):
         with unittest.mock.patch.object(source, "own_network", lambda: "192.168.1"), unittest.mock.patch.object(source, "scan", lambda n: [("127.0.0.1", device.port)]):
             settings = self.set_up("yes", "")
         self.assertEqual([(d["id"], d["type"], len(d["points"])) for d in settings["devices"]], [("sunny_roof_5", "sunspec", 15)])
-        self.assertIn("Power: 432.1 W", self.said.getvalue())
+        self.assertIn("Inverter power: 432.1 W", self.said.getvalue())
         device.close()
         # The same device at a new address keeps its name; another one of the same kind gets its own.
         moved = self.device({1: sunspec(*HOUSE)})
@@ -397,6 +438,34 @@ class Questions(Case):
         self.assertEqual([(d["type"], d["unit"], d["name"]) for d in settings["devices"]], [("eastron_sdm630", 4, "Eastron SDM630 power meter")])
         self.assertIn("Power: 100 W", self.said.getvalue())
 
+    def test_two_of_a_kind_behind_a_gateway(self):
+        def em24(watts):
+            words = {i: 0 for i in range(0x60)}
+            words.update({0x0B: 1648, 0x28: watts * 10})
+            return words
+        sdm = {i: 0 for i in range(0x160)}
+        device = self.device({1: em24(10), 3: em24(30), 4: sdm, 5: sdm}, functions=(3, 4))
+        at, number_ = "127.0.0.1:%d/" % device.port, str(1 + list(eg_modbus_types.TYPES).index("eastron_sdm630"))
+        settings = self.set_up(at + "3", at + "1", at + "4", number_, "yes", at + "5", number_, "yes", "")
+        self.assertEqual([(d["unit"], d["type"]) for d in settings["devices"]], [(3, "gavazzi_em24"), (1, "gavazzi_em24"), (4, "eastron_sdm630"), (5, "eastron_sdm630")])
+        self.assertIn("Power: 30 W", self.said.getvalue())
+        self.assertEqual(len(self.set_up("", at + "3", "", old=settings)["devices"]), 4, "again, it is the same one")
+
+    def test_which_device_is_the_same(self):
+        both, alone = sunspec(*HOUSE), sunspec(*HOUSE[2:])
+        device = self.device({1: both, 2: alone, 3: sunspec(common("A", "B", ""), inverter())})
+        at = "127.0.0.1:%d/" % device.port
+        settings = self.set_up(at + "1", at + "2", at + "3", at + "3", "")
+        self.assertEqual([d["unit"] for d in settings["devices"]], [1, 2, 3])
+
+    def test_a_device_that_never_ends(self):
+        device = self.device({1: sunspec(*[common("A", "B", "C")] * 200)})
+        device.spoil = lambda data: time.sleep(0.05) or data
+        started = time.monotonic()
+        with unittest.mock.patch.object(source, "LOOK_SECONDS", 1):
+            source.look(("127.0.0.1", device.port))
+        self.assertLess(time.monotonic() - started, 3)
+
     def test_registers_by_hand(self):
         device = self.device({1: {100: 0, 101: 215}})
         settings = self.set_up("127.0.0.1:%d/1" % device.port, str(len(eg_modbus_types.TYPES) + 1), "Boiler", "Water temperature", "holding", "words", "int32 swapped", "100", "0.1", "°C", "no",
@@ -413,7 +482,8 @@ class Questions(Case):
         device = self.device({1: sunspec(*HOUSE)})
         good = self.found(device)
         source.check_settings({"devices": [good]})
-        for change in ({"id": "A"}, {"id": 5}, {"port": 0}, {"port": True}, {"unit": 256}, {"host": ""}, {"host": "a\n"}, {"name": None}, {"type": "x"}, {"type": []}, {"parts": []}, {"parts": [1]}, {"points": [["1.ac.x", "\x1b", ""]]}, {"points": [["x", "X", ""]]}, {"points": None}):
+        for change in ({"id": "A"}, {"id": 5}, {"port": 0}, {"port": True}, {"unit": 256}, {"host": ""}, {"host": "a\n"}, {"name": None}, {"type": "x"}, {"type": []}, {"parts": []}, {"parts": [1]}, {"points": [["1.ac.x", "\x1b", ""]]}, {"points": [["x", "X", ""]]}, {"points": None}, {"points": [[1.5, "a", "b"]]}, {"points": [good["points"][0]] * 2},
+                       {"type": "own", "points": [{"key": "a", "label": "A", "unit": "", "function": 3, "register": 0, "format": ["int16"], "swapped": False, "factor": 1}]}):
             with self.subTest(change), self.assertRaises(ValueError):
                 source.check_settings({"devices": [dict(good, **change)]})
         for wrong in (None, [], {}, {"devices": 5}, {"devices": [good, good]}, {"devices": [5]}):

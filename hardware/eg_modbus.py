@@ -37,6 +37,7 @@ class Refused(OSError):
     def __init__(self, code):
         super().__init__(REFUSALS.get(code, "it refused with number %d" % code))
         self.no_such = code in (1, 2, 3)  # the device is there, only not this register
+        self.later = code in (5, 6, 10, 11)  # it may well answer the next time
 
 
 def number(raw, form, swapped=False):
@@ -55,18 +56,21 @@ def shifted(value, tens):
 
 
 class Modbus:
-    """One connection. It is made when needed. `count` tells how often, because after a new one, another device may have the address."""
+    """One connection. It is made when needed. `count` tells how often, because after a new one, another device may have the address.
+    `total` is the time for everything together, for a first look at something unknown."""
 
-    def __init__(self, host, port=502, seconds=ANSWER_SECONDS):
+    def __init__(self, host, port=502, seconds=ANSWER_SECONDS, total=None):
         self.host, self.port, self.seconds, self.sock, self.count, self.number = host, port, seconds, None, 0, 0
+        self.end = time.monotonic() + total if total else None
 
     def open(self):
         if self.sock:
             return
-        sock = socket.create_connection((self.host, self.port), timeout=self.seconds)
+        address = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)[0][4]
+        if not at_home(address[0]):
+            raise OSError("%s is not on your own network" % self.host)  # Modbus knows neither passwords nor encryption
+        sock = socket.create_connection(address[:2], timeout=self.seconds)
         try:
-            if not at_home(sock.getpeername()[0]):
-                raise OSError("%s is not on your own network" % self.host)  # Modbus knows neither passwords nor encryption
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         except BaseException:
             sock.close()
@@ -98,6 +102,8 @@ class Modbus:
         """`count` registers from `address` on, counted from 0, as bytes."""
         if function not in (HOLDING, INPUT) or not 0 < count <= MOST or not 0 <= address <= 65536 - count or not 0 <= unit <= 255:
             raise ValueError("not a proper request")
+        if self.end is not None and time.monotonic() > self.end:
+            raise OSError("it takes too long")
         self.open()
         self.number = self.number % 65535 + 1
         try:

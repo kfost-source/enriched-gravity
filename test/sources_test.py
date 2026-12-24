@@ -57,6 +57,12 @@ class Sources(unittest.TestCase):
         good.values, good.news = {}, True
         self.assertEqual(self.names(it), [])
 
+    def test_an_error_in_one_list_hides_no_source(self):
+        it = self.made(good=Pretend(**{"good:x": (1, 0)}))
+        it.finder.news, it.finder.results = True, unittest.mock.Mock(side_effect=RuntimeError)
+        self.assertRaises(RuntimeError, it.look)
+        self.assertEqual([f["name"] for f in it.lists["good"]], ["good:x"])
+
     def test_questions(self):
         source = types.SimpleNamespace(KEY="new", TITLE="New things", check_settings=lambda v: None, set_up=lambda folder, ask, old: {"was": old})
         with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.object(home, "SOURCES", (source,)):
@@ -64,7 +70,7 @@ class Sources(unittest.TestCase):
                 with unittest.mock.patch("sys.stdin", io.StringIO(answers)), contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(home.set_up(folder), expected)
             path = os.path.join(folder, "home.json")
-            for kept, wanted, new in (({}, None, {"was": None}), ({"new": None}, None, None), ({"new": 5}, "new", {"was": 5})):
+            for kept, wanted, new in (({}, "new", {"was": None}), ({"new": None}, "other", None), ({"new": 5}, "new", {"was": 5})):
                 with open(path, "w", encoding="utf-8") as fh:
                     json.dump({"mqtt": None, "share": True, **kept}, fh)
                 settings = home.read_settings(path)

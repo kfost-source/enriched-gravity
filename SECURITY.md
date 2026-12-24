@@ -428,7 +428,8 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
 - **Modbus** has no password and no encryption. The program at home connects only to addresses on a private network, only after a yes, and can only
   read: it has no code that writes to a device. But once Modbus is switched on in a device, everybody on that network can read it, and often
   change its settings. Where the device offers it, allow reading only, or only the address of the computer that runs the program. Never open its port
-  in the router. The names that go to the hub contain maker and model, not serial numbers or addresses.
+  in the router. The names that go to the hub contain the maker, the model and what the device
+  calls its inputs, not its serial number or address.
 
 ## Before you go online
 

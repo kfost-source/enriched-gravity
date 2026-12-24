@@ -53,7 +53,7 @@ test('from the download to a live reading (pretend MQTT server and solar inverte
   const [water, ...sun] = link.fields.map((f) => [f.name, f.suggest.label, f.unit]);
   assert.deepEqual(water, ['zigbee2mqtt/water#temperature', 'Water temp', '°C']);
   assert.ok(sun.length === 15 && sun.every(([name]) => name.startsWith('modbus:sunny_roof_5/')), `the switch is not offered: ${JSON.stringify(sun)}`);
-  assert.deepEqual(sun[0], ['modbus:sunny_roof_5/1.ac.power', 'Sunny Roof 5 Power', 'W']);
+  assert.deepEqual(sun[0], ['modbus:sunny_roof_5/1.ac.power', 'Sunny Roof 5 Inverter power', 'W']);
   assert.ok(link.fields.every((f) => (f.value ?? null) === null), 'no reading before the owner picks it');
   assert.equal((await owner.call('POST', `/api/links/${link.id}/fields`, { add: [{ name: water[0] }, { name: sun[0][0] }] })).status, 200);
   for (const reading of [19.5, 432.1]) await until(`the reading ${reading}`, async () => Object.values((await owner.call('GET', `/api/projects/${id}`)).data.project.values).some((v) => v.v === reading));

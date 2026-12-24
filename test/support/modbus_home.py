@@ -56,7 +56,7 @@ class Modbus:
 
     def __init__(self, units, stranger=None, most=125, functions=(3,)):
         self.units, self.stranger, self.most, self.functions = units, stranger, most, functions
-        self.asked, self.connections, self.others, self.spoil, self.silent = [], 0, [], None, False
+        self.asked, self.connections, self.others, self.spoil, self.refuse, self.silent = [], 0, [], None, None, False
         self.socks = []
         self.server = socket.create_server(("127.0.0.1", 0))
         self.port = self.server.getsockname()[1]
@@ -96,6 +96,8 @@ class Modbus:
             return bytes([function | 0x80, 1])
         address, count = struct.unpack(">HH", pdu[1:])
         self.asked.append((unit, function, address, count))
+        if self.refuse and self.refuse(address, count):
+            return bytes([function | 0x80, self.refuse(address, count)])
         words = [self.units[unit].get(address + i) for i in range(count)]
         if count > self.most or None in words:
             return bytes([function | 0x80, 3 if count > self.most else 2])

@@ -165,7 +165,10 @@ Good to know:
 - Whether + means buying or selling differs between meters, and depends on how yours is built in. Compare it with the meter's display.
 - Fronius meters have a device number of their own (normally 200), which is tried too. For others type it after the address: `192.168.1.20:502/3`.
 - For a KEBA P40 with software older than 1.2.1 don't pick P30: it counts energy in another unit.
-- If the address belongs to another device one day, nothing is read from it. `--add modbus` finds the old one again and keeps its names.
+- If another device gets the address one day, nothing is read from it as long as the program can tell them apart: that works for devices that describe
+  themselves and for the EM24 and SDM120. For all others it can't, so the fixed address matters. For a device that describes itself with a serial number,
+  `--add modbus` finds the new address and its readings keep their names.
+- For registers that you enter, the program can't know which number your device uses for "no value".
 
 The readings are fetched every 5 seconds, only those you picked. Every 10 minutes the program looks at the others, to see what the device has.
 
