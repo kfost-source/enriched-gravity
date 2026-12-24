@@ -710,6 +710,7 @@ test('a hub does not run on data that a restore put in place while it was starti
 
   const { hub } = await Hub.claimed(t);
   await hub.stop();
+  fs.rmSync(path.join(hub.dataDir, 'last-used')); // a restore removes it, too
   const run = boot(hub.dataDir);
   assert.equal(run.status, 1, run.stderr);
   assert.match(run.stdout + run.stderr, /Other data was put in place while the hub was starting/);
@@ -760,7 +761,7 @@ test('the command line changes nothing without a yes, whatever happens at the qu
   no.p.stdin.end('n\n');
   assert.match(await no.ended, /Nothing was changed/);
   assert.deepEqual(query(hub.dataDir, 'SELECT * FROM docs ORDER BY col, id'), before);
-  assert.deepEqual(list(hub.dataDir).filter((f) => !f.startsWith(DB)), ['master.key']);
+  assert.deepEqual(list(hub.dataDir).filter((f) => !f.startsWith(DB)), ['last-used', 'master.key']);
 
   const late = start();
   await late.asked;
@@ -823,6 +824,6 @@ test('nothing in the data folder is unknown to the backup', async (t) => {
   const { hub } = await inUse(t);
   // When this fails: something new is kept in the data folder. Decide in server/backup.js whether a
   // backup has to hold it and a restore has to move it (LIVE, PHOTO and createBackup), then add it here.
-  const known = [DB, `${DB}-shm`, `${DB}-wal`, 'backups', 'master.key', 'photos'];
+  const known = [DB, `${DB}-shm`, `${DB}-wal`, 'backups', 'last-used', 'master.key', 'photos'];
   assert.deepEqual(list(hub.dataDir).filter((f) => !known.includes(f)), []);
 });

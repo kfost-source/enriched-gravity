@@ -77,6 +77,8 @@ devices, controllers and AI connections.
 
 ### Safer
 
+- **An older copy of the database** that somebody puts in place by hand is noticed at the start: the emergency stop is then on in every project with
+  outputs, and schedules, rules and dosing are off, because nobody can tell what was stopped since.
 - The controller client puts outputs in their safe state at start and stop, and when a sensor or a command fails. After
   a power cut it cannot, so the wiring has to be safe by itself.
 - Your "off", also from an emergency stop, is sent again until the controller confirms it, even after a restart of the hub.

@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Somebody can put an older copy of the database in place by hand, for example to go back to an earlier version.
+// It does not know what was stopped since. So each start, each emergency stop and each proper stop writes a new mark into the database, and
+// into a file next to it. If they differ at a start, the database is not the one that this folder was last used with.
+// Restoring a backup and the installer take care of this by themselves, and remove the file.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { keepStops, pauseAutomation } from './automation-restore.js';
+import { keepDosed } from './dosing-restore.js';
+import { UpgradeError } from './migrations.js';
+
+const fileOf = (dataDir) => path.join(dataDir, 'last-used');
+const isMark = (v) => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
+
+/** The mark in the file, and when it was written. Nothing if there is none, or something else. */
+function inFile(dataDir) {
+  try {
+    const [known, time] = fs.readFileSync(fileOf(dataDir), 'utf8').trim().split(' ');
+    return isMark(known) ? { known, time: Number(time) } : { known: null };
+  } catch (e) {
+    if (e.code === 'ENOENT') return { known: null };
+    throw e;
+  }
+}
+function inDatabase(db, id = 'lastUsed') {
+  try {
+    return JSON.parse(db.prepare("SELECT data FROM docs WHERE col = 'meta' AND id = ?").get(id).data) || {};
+  } catch {
+    return {};
+  }
+}
+
+/** The latest time that this database knows of. The hub saves one every minute. For version 0.1.0, which did not, it is the last thing that it wrote down. */
+function lastTime(db) {
+  const { seen } = inDatabase(db, 'clock');
+  if (Number.isFinite(seen)) return seen;
+  return db.prepare('SELECT MAX(t) AS t FROM (SELECT MAX(ts) AS t FROM samples UNION ALL SELECT MAX(ts) FROM audit)').get().t ?? 0;
+}
+
+function atOnce(db, fn) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const out = fn();
+    db.exec('COMMIT');
+    return out;
+  } catch (e) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* SQLite has done it already */
+    }
+    throw e;
+  }
+}
+
+/** The database first. It also keeps the mark that is in the file until then, so a power cut, or a file that cannot be written, is no reason for doubt. */
+const mark = (db, known) =>
+  db.prepare("INSERT INTO docs (col, id, data) VALUES ('meta', 'lastUsed', ?) ON CONFLICT (col, id) DO UPDATE SET data = excluded.data")
+    .run(JSON.stringify({ now: crypto.randomBytes(16).toString('hex'), before: known }));
+function markFile(db, dataDir) {
+  // Nobody else can change the mark in the database meanwhile, also if a second hub starts by mistake.
+  atOnce(db, () => {
+    // Not before anything in the database, also if the date of this computer was wrong, or is now.
+    const time = Math.max(Date.now(), lastTime(db));
+    const file = fileOf(dataDir), fd = fs.openSync(`${file}.new`, 'w', 0o600);
+    try {
+      fs.writeSync(fd, `${inDatabase(db).now} ${time}\n`);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    for (let tries = 0; ; tries++) {
+      try {
+        return fs.renameSync(`${file}.new`, file);
+      } catch (e) {
+        if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || tries >= 5) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); // on Windows a virus scanner may hold it for a moment
+      }
+    }
+  });
+}
+
+/** For a database that takes the place of the current one in a proper way. */
+export const forgetLastUsed = (dataDir) => fs.rmSync(fileOf(dataDir), { force: true, maxRetries: 10, retryDelay: 100 });
+
+/**
+ * At the start, before anything is read from the database. In an older copy, all outputs are stopped, and schedules,
+ * rules and dosing are off until the owner says otherwise.
+ * @returns {{ older: boolean, error?: Error }} error: the mark could not be read or written
+ */
+export function noticeOlderCopy(db, dataDir) {
+  let older = false;
+  try {
+    // Read while nobody else can write: a hub that is just stopping writes a mark, too.
+    atOnce(db, () => {
+      const { known, time } = inFile(dataDir), { now, before } = inDatabase(db);
+      if (known && known !== now && known !== before) {
+        // A version from before there were marks writes none. If it has run on this database since, the owner has decided
+        // there what goes on. Without projects there is nothing to stop: somebody has begun again.
+        older = !(lastTime(db) > time) && !!db.prepare("SELECT 1 FROM docs WHERE col = 'projects'").get();
+      }
+      if (!older) mark(db, known);
+    });
+  } catch (error) {
+    if (!older) return { older: false, error }; // nothing has changed, so the next start can tell
+    throw error;
+  }
+  if (older) {
+    try {
+      stopAll(db, () => mark(db, inFile(dataDir).known));
+    } catch (e) {
+      throw new UpgradeError(`This database is an older copy that somebody put in place, and what it would switch on could not be stopped: ${e.message}\nThe hub does not start like this. Correct that, and start it again.`, { cause: e });
+    }
+  }
+  try {
+    markFile(db, dataDir);
+  } catch (error) {
+    return { older, error };
+  }
+  return { older };
+}
+
+/** After an emergency stop and at a proper stop, so that a copy from before is seen to be older. */
+export function markLastUsed(db, dataDir) {
+  atOnce(db, () => mark(db, inFile(dataDir).known));
+  markFile(db, dataDir);
+}
+
+const REASON = 'An older copy of the data was put in place, so nobody can tell what was stopped since.';
+const nobodyKnows = () => {
+  throw new Error('The database that was used last is not here.');
+};
+/** Cut off in the middle, the next start does it again: the new mark comes last. */
+function stopAll(db, done) {
+  keepDosed(nobodyKnows, db, { undone: false });
+  atOnce(db, () => {
+    pauseAutomation(db);
+    keepStops(nobodyKnows, db);
+    db.prepare('UPDATE automation SET off_reason = ? WHERE stop <> 0').run(REASON);
+    db.prepare("INSERT INTO audit (ts, actor, action, detail, ip) VALUES (?, 'system', 'older_copy', ?, '')").run(Date.now(), 'Outputs are stopped. Schedules, rules and dosing are off.');
+    done();
+  });
+}

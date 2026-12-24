@@ -2,7 +2,7 @@
 // Runs schedules, rules and limits, and the emergency stop. docs/automation.md is the specification,
 // limits.js decides, and every command goes through telemetry.js like one from the owner.
 import { log } from './log.js';
-import { col, db, audit, transaction } from './store.js';
+import { col, db, audit, markDatabase, transaction } from './store.js';
 import * as S from './security.js';
 import { lived } from './lived.js';
 import { HttpError } from './security.js';
@@ -1024,6 +1024,7 @@ export function registerAutomation(route) {
       } catch (e) {
         warn('could not log the emergency stop', e);
       }
+      setImmediate(markDatabase); // a copy of the data from before does not know of this stop
     }
     return view(project);
   });

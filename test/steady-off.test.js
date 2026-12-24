@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cleanEnv, Hub, NodeClient, MINUTE, ROOT, SECOND } from './support/hub.js';
 import { keepStops } from '../server/automation-restore.js';
+import { forgetLastUsed } from '../server/older-copy.js';
 import { confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -371,6 +372,7 @@ test('an "off" pressed while a version was tried is repeated after that version 
       keepStops(() => new DatabaseSync(tried, { readOnly: true }), db);
       assert.equal(state(), once);
       db.close();
+      forgetLastUsed(hub.dataDir);
       fs.renameSync(before, file);
     });
     await wait(1200);

@@ -10,6 +10,7 @@ import { BackupError } from './backup-file.js';
 import { cfg, masterKey, masterKeyIsFixed } from './config.js';
 import { log } from './log.js';
 import { migrate, UpgradeError } from './migrations.js';
+import { markLastUsed, noticeOlderCopy } from './older-copy.js';
 
 const file = path.join(cfg.dataDir, 'enriched-gravity.db');
 export const db = open();
@@ -31,12 +32,27 @@ function open() {
       // FULL: whatever the hub has saved is on the disk before it goes on, so a power cut does not take it back. See dispensable().
       db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;'); // fullfsync: only macOS knows it, and only waits with it
       db.prepare('SELECT count(*) FROM docs').get(); // from the first read on, a restore sees that the hub is running
+      const { older, error } = noticeOlderCopy(db, cfg.dataDir);
+      if (older) log.warn('older_copy', 'This database is an older copy, not the one that was used last. Nobody can tell what was stopped since, so the emergency stop is on in every project with outputs, and schedules, rules and dosing are off. Look at your hardware before you release it.');
+      if (error) notMarked(error);
       return db;
     });
   } catch (e) {
     if (!(e instanceof UpgradeError || e instanceof BackupError)) throw e;
     log.error('cannot_start', e.message);
     process.exit(1);
+  }
+}
+
+function notMarked(error) {
+  log.warn('mark_not_saved', 'The hub could not write down which database it uses, so it may not notice an older copy that somebody puts in place.', { error });
+}
+/** From now on, a copy that was made before is an older one. Not inside a transaction. */
+export function markDatabase() {
+  try {
+    markLastUsed(db, cfg.dataDir);
+  } catch (error) {
+    notMarked(error);
   }
 }
 

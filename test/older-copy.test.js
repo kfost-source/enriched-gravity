@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Somebody puts an older copy of the database in place by hand. Then nothing may switch until the owner has looked.
+// And no ordinary start, crash, restore or full disk may be taken for that.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
+import { Hub, SECOND } from './support/hub.js';
+
+const NAMES = ['', '-wal', '-shm'].map((x) => `enriched-gravity.db${x}`);
+const OLDER = /older copy, not the one that was used last/;
+const program = { id: 'p', name: 'Refill the tank', on: true, output: 'refill', value: 1, type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00' };
+
+/** A project with a schedule that is on, and one that only measures. */
+async function setUp(t) {
+  const { hub, owner } = await Hub.claimed(t);
+  const { id } = await owner.project(), base = `/api/projects/${id}`;
+  const get = async () => (await owner.call('GET', `${base}/automation`)).data;
+  const { base: print, doc } = await get();
+  assert.equal((await owner.call('PUT', `${base}/automation`, { base: print, doc: { ...doc, programs: [program] } })).status, 200);
+  await owner.call('POST', `${base}/automation/preview`);
+  await owner.stepUp();
+  assert.equal((await owner.call('POST', `${base}/automation/on`)).status, 200);
+  const file = (name) => path.join(hub.dataDir, name);
+  const put = (db) => {
+    for (const n of NAMES) fs.rmSync(file(n), { force: true });
+    fs.copyFileSync(db, file(NAMES[0]));
+  };
+  /** As the hub does before an upgrade: whole, in one file. */
+  const copy = (to) => {
+    const db = new DatabaseSync(file(NAMES[0]), { timeout: 5000 });
+    db.prepare('VACUUM INTO ?').run(file(to));
+    db.close();
+  };
+  const same = async (what) => {
+    assert.doesNotMatch(hub.log, OLDER, what);
+    const a = await get();
+    assert.deepEqual([a.enabled, a.stop], [true, false], what);
+  };
+  return { hub, owner, base, get, file, put, copy, same };
+}
+
+test('an older copy that is put in place by hand: outputs are stopped, schedules are off, until the owner says so', async (t) => {
+  const { hub, owner, base, get, put, copy, file } = await setUp(t);
+  copy('before.db');
+  await hub.restart(() => {});
+  assert.equal((await owner.call('POST', `${base}/stop`)).status, 200);
+  await hub.restart(() => put(file('before.db')));
+  assert.match(hub.log, OLDER);
+  const a = await get();
+  assert.deepEqual([a.enabled, a.stop], [false, true]);
+  assert.match(a.offReason, /older copy/);
+  await hub.restart(() => {});
+  assert.doesNotMatch(hub.log, OLDER, 'it is said once');
+  assert.equal((await get()).stop, true, 'and holds');
+  await owner.stepUp();
+  assert.equal((await owner.call('POST', `${base}/stop/release`)).status, 200);
+  await hub.restart(() => {});
+  assert.deepEqual([(await get()).stop, (await get()).enabled], [false, false]);
+});
+
+test('a copy from the same run is noticed too, and one from before there were marks', async (t) => {
+  const { hub, get, put, copy, file } = await setUp(t);
+  copy('now.db');
+  assert.equal(await hub.stopCleanly(), 0);
+  put(file('now.db'));
+  await hub.boot();
+  assert.match(hub.log, OLDER);
+  const db = new DatabaseSync(file('now.db'));
+  db.exec("DELETE FROM docs WHERE id = 'lastUsed'");
+  db.close();
+  await hub.restart(() => put(file('now.db')));
+  assert.match(hub.log, OLDER);
+  assert.equal((await get()).stop, true);
+});
+
+test('an earlier version went on with the older copy for a while: the update after that stops nothing', async (t) => {
+  const { hub, put, copy, file, same } = await setUp(t);
+  copy('now.db');
+  const db = new DatabaseSync(file('now.db'));
+  db.exec("DELETE FROM docs WHERE id = 'lastUsed'"); // it knows no marks, but saves the time
+  const clock = JSON.parse(db.prepare("SELECT data FROM docs WHERE id = 'clock'").get().data);
+  await hub.restart(() => {});
+  db.prepare("UPDATE docs SET data = ? WHERE id = 'clock'").run(JSON.stringify({ ...clock, seen: hub.now() + 1 }));
+  db.close();
+  await hub.restart(() => put(file('now.db')));
+  await same('the update');
+});
+
+test('starts, power cuts and files that cannot be written are no reason to stop anything', async (t) => {
+  const { hub, file, same } = await setUp(t);
+  const mark = () => fs.readFileSync(file('last-used'), 'utf8');
+  for (let i = 0; i < 3; i++) {
+    await hub.restart(() => {});
+    await same('a restart');
+    await hub.cutOff();
+    await same('a power cut');
+  }
+  const early = mark();
+  await hub.cutOff();
+  await hub.stop('SIGKILL');
+  fs.writeFileSync(file('last-used'), early); // the power went after the database had the new mark, and before the file had it
+  await hub.boot();
+  await same('a power cut between the two');
+
+  fs.mkdirSync(file('last-used.new'));
+  const stays = mark();
+  for (let i = 0; i < 3; i++) {
+    await hub.cutOff();
+    assert.match(hub.log, /could not write down which database/);
+    await same('the file cannot be written');
+  }
+  assert.equal(mark(), stays);
+  fs.rmdirSync(file('last-used.new'));
+  await hub.cutOff();
+  await same('it can be written again');
+
+  for (const text of [null, '', 'not a mark']) {
+    await hub.stop('SIGKILL');
+    if (text === null) fs.rmSync(file('last-used'));
+    else fs.writeFileSync(file('last-used'), text);
+    await hub.boot();
+    await same(`the file is ${text}`);
+  }
+});
+
+test('a restored backup is no older copy by hand, and neither is a new beginning', async (t) => {
+  const { hub, owner, get, file } = await setUp(t);
+  const out = file('test.egbackup'), passphrase = 'purple tractor seventeen lamps';
+  await createBackup({ dataDir: hub.dataDir, out, passphrase, app: 'test', N: 1024 });
+  await hub.restart(() => {});
+  hub.offset += 120 * SECOND; // for a new code
+  await confirmRestore(hub.dataDir, await prepareRestore({ dataDir: hub.dataDir, file: out, passphrase }));
+  await hub.restart(() => {});
+  assert.match(hub.log, /a backup was restored/);
+  assert.doesNotMatch(hub.log, OLDER);
+  assert.equal((await owner.signIn(await hub.code())).data.status, 'ok');
+  await owner.refresh();
+  assert.deepEqual([(await get()).stop, (await get()).enabled], [false, false], 'schedules wait, and nothing is stopped');
+  await hub.restart(() => NAMES.forEach((n) => fs.rmSync(file(n), { force: true })));
+  assert.doesNotMatch(hub.log, OLDER);
+});
+
+test('a copy from before an emergency stop is noticed, also when the hub was cut off right after the stop', async (t) => {
+  const { hub, owner, base, get, put, copy, file } = await setUp(t);
+  copy('now.db');
+  const mark = () => fs.readFileSync(file('last-used'), 'utf8'), before = mark();
+  await owner.call('POST', `${base}/stop`);
+  for (let i = 0; i < 100 && mark() === before; i++) await new Promise((r) => setTimeout(r, 20));
+  await hub.stop('SIGKILL');
+  put(file('now.db'));
+  await hub.boot();
+  assert.match(hub.log, OLDER);
+  assert.equal((await get()).stop, true);
+});
+
+test('a date that was wrong once hides no older copy', async (t) => {
+  const { hub, put, copy, file } = await setUp(t);
+  const ahead = (name) => {
+    const db = new DatabaseSync(file(name)), clock = JSON.parse(db.prepare("SELECT data FROM docs WHERE id = 'clock'").get().data);
+    db.prepare("UPDATE docs SET data = ? WHERE id = 'clock'").run(JSON.stringify({ ...clock, seen: clock.seen + 30 * 86_400_000 }));
+    db.close();
+  };
+  await hub.stop('SIGKILL');
+  ahead(NAMES[0]);
+  copy('now.db');
+  const db = new DatabaseSync(file('now.db'));
+  db.exec("DELETE FROM docs WHERE id = 'lastUsed'");
+  db.close();
+  await hub.boot();
+  await hub.restart(() => put(file('now.db')));
+  assert.match(hub.log, OLDER);
+});
+
+test('a full disk does not keep the hub from starting', async (t) => {
+  const { hub, same, file } = await setUp(t);
+  await hub.stop('SIGKILL');
+  const db = new DatabaseSync(file(NAMES[0]));
+  // Stands for a full disk, for this one row: nothing can be written.
+  db.exec("CREATE TRIGGER full_disk BEFORE UPDATE ON docs WHEN NEW.id = 'lastUsed' BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
+  db.close();
+  await hub.boot();
+  assert.match(hub.log, /could not write down which database/);
+  await same('a full disk');
+});
