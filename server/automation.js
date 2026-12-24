@@ -559,13 +559,17 @@ function offConfirmed(a, key) {
   const o = a.state.outs[key];
   if (!o?.owed) return;
   o.owed = false;
+  delete o.given;
   dirty(a);
 }
 /** In Simulation, the real output is where it has to be: the "off" that was open when the project left Live is done. */
 function restConfirmed(project, a, key) {
   if (!project.sim?.enabled || realOf(a, key).length) return;
   const o = a.state.parked[key];
-  if (o?.owed) o.owed = false;
+  if (o?.owed) {
+    o.owed = false;
+    delete o.given;
+  }
   dirty(a);
   dropOff(project.id, key);
 }
@@ -608,7 +612,7 @@ const guard = {
       if (live) for (const x of realOf(a, c.key)) delete x.rest; // set since it came back into the design
       // Said again until it is done: the one reply that carries it can get lost.
       if (live && off) {
-        Object.assign(a.state.outs[c.key], { ending: true, once: true, ...(forOwner && { owed: true }) });
+        Object.assign(a.state.outs[c.key], { ending: true, once: true, ...(forOwner && { owed: true, given: now() }) });
         a.asked[c.key] = uptime();
       }
       // One that runs almost at "off" is known by its command alone, so that has to outlast a power cut.
@@ -729,13 +733,14 @@ const guard = {
     }
     dosing.settle(project);
     const { real, parked, outs, follow, kept, held } = a.state;
-    if (sim) for (const o of Object.values(outs)) if (o.owed) o.given = now() - (o.sent === null ? 0 : o.sentAge); // when the "off" that is still open was given
+    if (sim) for (const o of Object.values(outs)) if (o.owed) o.given ??= now() - (o.sent === null ? 0 : o.sentAge); // when the "off" that is still open was given
     for (const o of Object.values(outs)) Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
     a.state = { ...newState(), real, follow, kept, outs: parked, parked: outs };
     if (sim) {
       a.state.held = { live: hardwareView(a.doc, project.channels) };
       toRest(project, a);
     } else {
+      for (const o of Object.values(a.state.outs)) delete o.given; // it is given again now
       resumeOwed(a.state);
       for (const x of realOf(a)) {
         const c = project.channels.find((y) => y.key === x.key && y.kind === 'actuator');
@@ -770,7 +775,7 @@ const guard = {
     const a = of(project), out = [], id = (key) => `rest:${node}:${key}`;
     // As with any "off", only a controller that keeps the limits is told the real age.
     const aged = Number.isFinite(col.nodes.get(node)?.limits);
-    const tell = (key, value, given = now()) => out.push({ id: id(key), channel: key, value, issued: aged ? given : now(), ...(a.broken && { safe: true }) });
+    const tell = (key, value, given = now()) => out.push({ id: id(key), channel: key, value, issued: aged ? Math.min(given, now()) : now(), ...(a.broken && { safe: true }) });
     for (const x of realOf(a)) {
       const { key, rest } = x;
       if (x.node !== node || !rest) continue;
@@ -800,13 +805,13 @@ const guard = {
       const c = o.owed && a.state.held.live.channels[key], v = values[key];
       if (!c) continue;
       const asked = (a.unheard[key] ||= {}), isMine = isReading(v) || !!col.nodes.get(node)?.channels?.includes(key);
-      if (acks.includes(id(key))) {
-        asked[node] = Infinity;
-        // While nobody reports the output, every controller may be the one that has it. So each has to answer, or to be given up.
-        if (isMine || nodesOf(project).every((n) => !n.lastSeen || asked[n.id] >= MAX_OFFS)) {
-          restConfirmed(project, a, key);
-          continue;
-        }
+      const answers = acks.includes(id(key));
+      if (answers) asked[node] = Infinity;
+      // While nobody reports the output, every controller may be the one that has it. So each has to answer, or to be given up.
+      // Asked at every sync, because the last one that is waited for may be deleted.
+      if (answers && isMine || !isMine && asked[node] === Infinity && nodesOf(project).every((n) => !n.lastSeen || asked[n.id] >= MAX_OFFS)) {
+        restConfirmed(project, a, key);
+        continue;
       }
       if (commandedElsewhere(project, key, node)) continue;
       if (!isReading(v) && asked[node] === Infinity) continue; // it has answered, so only the others are asked on

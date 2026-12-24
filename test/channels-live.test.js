@@ -303,8 +303,13 @@ test('an open "off" that no controller reports waits for each of them, and keeps
   assert.equal(await remove('motor'), 'output_not_off', 'the other one may have it');
   const [b] = await of(other);
   assert.deepEqual([b.channel, b.value], ['motor', 0]);
-  await of(other, { acks: [b.id] });
-  assert.equal(await remove('motor'), 200);
+  await hub.setClock(-60 * MINUTE);
+  const [again] = await of(other);
+  assert.ok(again.issued <= hub.now() + 1000, 'never from the future');
+  await owner.stepUp();
+  assert.equal((await owner.call('DELETE', `/api/nodes/${other.id}`)).status, 200);
+  await of(node);
+  assert.equal(await remove('motor'), 200, 'the one that was waited for is gone');
 });
 
 test('without an open "off", an output that somebody started at the device is left alone in Simulation', async (t) => {
