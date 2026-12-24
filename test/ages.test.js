@@ -272,3 +272,87 @@ test('only an "off" from now, or one that was confirmed, ends the running time o
     assert.deepEqual(sent, [0], `${what}: confirmed, so it is not told again`);
   }
 });
+
+test('an "off" that is a little old is confirmed at once, if nobody wants the output to run', async (t) => {
+  const { hub, command, run, sent, owner, id } = await pump(t, { maxDailySec: 1800 });
+  await run(10, () => true);
+  assert.equal(await command(0), 'ok');
+  await run(10, () => false);
+  await run(5, () => true); // sent before the controller carried out the "off", and late
+  sent.length = 0;
+  await run(HOUR / SECOND, () => [false, 3]);
+  assert.deepEqual(sent, [0], 'once');
+  const today = async () => (await owner.call('GET', `/api/projects/${id}/automation`)).data.outputs.refill.todayMs;
+  assert.ok(await today() < 60_000, `${await today() / 1000} s`);
+
+  // Switched on, and it has not reported yet that it runs. After that, it stops by itself.
+  assert.equal(await command(1), 'ok');
+  sent.length = 0;
+  await run(40, () => [false, 3]);
+  await run(20, () => [true, 3]);
+  assert.deepEqual(sent, [1]);
+  await run(HOUR / SECOND, () => [false, 3]);
+  assert.deepEqual(sent, [1, 0]);
+  assert.ok(await today() < 180_000, `${await today() / 1000} s`);
+  await hub.advance(SECOND);
+});
+
+test('a valve that comes to rest just above "off" is off, also if all of its reports are a little old', async (t) => {
+  const { hub, owner, id, say } = await setUp(t);
+  const valve = { key: 'valve', label: 'Valve', kind: 'actuator', type: 'number', unit: '%', min: 0, max: 100, step: 1 };
+  assert.equal((await owner.call('PUT', `/api/projects/${id}/design`, { channels: [valve] })).status, 200);
+  const automation = async () => (await owner.call('GET', `/api/projects/${id}/automation`)).data, { base, doc } = await automation();
+  assert.equal((await owner.call('PUT', `/api/projects/${id}/automation`, { base, doc: { ...doc, limits: { valve: { maxOnSec: 60, minOffSec: 10 } } } })).status, 200);
+  const sent = [];
+  let acks = [];
+  const run = async (seconds, value) => {
+    for (let i = 0; i < seconds; i += 5) {
+      const { commands } = await say({ values: { valve: [value, 3] }, acks });
+      acks = commands.map((c) => c.id);
+      sent.push(...commands.map((c) => c.value));
+      await hub.live(5);
+    }
+  };
+  const command = async (value) => (await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve', value, source: 'live hardware' })).status;
+  await run(10, 2);
+  assert.equal(await command(50), 200);
+  await run(30, 50);
+  assert.equal(await command(0), 200);
+  await run(60, 2);
+  sent.length = 0;
+  await run(300, 2);
+  assert.deepEqual(sent, []);
+  assert.ok((await automation()).outputs.valve.todayMs < 90_000);
+  assert.equal(await command(50), 200, 'it may run again');
+});
+
+test('an output whose controller was replaced while it ran is off when the new controller has confirmed that', async (t) => {
+  const { hub, owner, id, command, run, since, sent } = await pump(t);
+  await run(10, () => false);
+  assert.equal(await command(1), 'ok');
+  await run(30, () => true);
+  await owner.stepUp();
+  const next = await NodeClient.add(hub, owner, id, 'New program'), state = async () => (await owner.call('GET', `/api/projects/${id}/automation`)).data.outputs.refill;
+  let acks = [];
+  const runNext = async (seconds) => {
+    for (let i = 0; i < seconds; i += 5) {
+      const { status, data } = await next.sync({ values: { refill: [false, 3] }, acks });
+      assert.equal(status, 200);
+      acks = data.commands.map((c) => c.id);
+      await hub.live(5);
+    }
+  };
+  await runNext(240);
+  assert.ok((await state()).refused, 'the one from before may only be offline for a moment');
+  await runNext(120);
+  assert.equal((await state()).refused, null);
+  assert.equal(await command(1), 'ok');
+  assert.equal(await command(0), 'ok');
+  await runNext(20);
+
+  // The old one is back, and still runs it. It is told to stop, and counts until it has.
+  sent.length = 0;
+  const on = since(true, hub.now() - 10 * SECOND);
+  await run(5, on);
+  assert.deepEqual(sent, [0]);
+});

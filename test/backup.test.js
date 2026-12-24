@@ -264,6 +264,23 @@ test('an address for readings that was removed or renewed since the backup does 
   undoRestore(dir, back);
   assert.deepEqual(hashes(), { other: 'then', removed: undefined, renewed: undefined });
 
+  // Also with a backup in between that is from before the link that was removed.
+  const twice = folder(t), old = path.join(twice, 'old.egbackup'), with_ = path.join(twice, 'with.egbackup');
+  createV010(twice);
+  const links = () => query(twice, "SELECT id, data FROM docs WHERE col = 'links' ORDER BY id").map(({ id, data }) => `${id} ${JSON.parse(data).hash}`);
+  const add = (col, id, data) => exec(twice, `INSERT INTO docs VALUES ('${col}', '${id}', '${JSON.stringify({ id, ...data })}')`);
+  const bring = async (which) => { await restoreAtNextStart({ dataDir: twice, file: which, passphrase: PASS }); return path.basename(finishRestore(twice)); };
+  add('projects', 'p', { name: 'Workshop' });
+  await backupOf(twice, old);
+  for (const id of ['gone', 'stays']) add('links', id, { projectId: 'p', name: id, hash: 'then', fields: [] });
+  await backupOf(twice, with_);
+  const first = await bring(with_);
+  exec(twice, "DELETE FROM docs WHERE col = 'links' AND id = 'gone'");
+  await bring(old);
+  assert.deepEqual(links(), []);
+  undoRestore(twice, first);
+  assert.deepEqual(links(), ['gone undefined', 'stays then']);
+
   // On another computer, all of them work.
   const fresh = folder(t);
   createV010(fresh);

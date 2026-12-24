@@ -605,7 +605,9 @@ function carryLinks(current, file, isBackup) {
       if (!link.hash || (!now && !(projects.has(link.projectId) && (isBackup || had.has(id))))) continue;
       put.run(JSON.stringify({ ...link, hash: now?.hash }), id);
     }
-    if (next.size) to.prepare("INSERT INTO docs (col, id, data) VALUES ('meta', 'restored', ?)").run(JSON.stringify({ links: [...next.keys()] }));
+    // One that was removed since the backup before this one stays on the list, or a later "undo" would take it for a newer one.
+    const links = [...new Set([...next.keys(), ...[...had].filter((id) => !today.has(id))])];
+    if (links.length) to.prepare("INSERT INTO docs (col, id, data) VALUES ('meta', 'restored', ?)").run(JSON.stringify({ links }));
     to.exec('COMMIT');
   } catch (e) {
     log.warn('links_not_kept', `The addresses for readings could not be compared (${e.message}). One that you removed or renewed since the backup works again: open Hardware in each project, and make a new address where that matters.`);
