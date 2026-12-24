@@ -513,7 +513,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     }
     look();
     window.addEventListener('eg:board', look);
-    body.append(h('div.row.wrap.board-tools', find, count, addButtons(), views), none, board);
+    body.append(h('div.row.wrap.board-tools', find, count, views, addButtons()), none, board);
     return { board, add: (el, section, c) => parts.push({ el, section, words: `${c.label} ${c.key} ${c.group ?? ''}`.toLowerCase() }), filter, destroy: () => window.removeEventListener('eg:board', look) };
   }
 
