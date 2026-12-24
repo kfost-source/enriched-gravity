@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// A restore ends in a restart and a new sign-in, so nobody is left to say how it went. This browser
+// remembers which backup was chosen (only its time), and tells the owner after signing in again.
+import { h, dateTime, modal } from './dom.js';
+import { api } from './api.js';
+
+const KEY = 'eg-restore', DAY = 86_400_000;
+
+/** `created`: the time of the backup that is ready to be restored, or null when none is. */
+export function noteRestore(created) {
+  try {
+    if (created) localStorage.setItem(KEY, JSON.stringify({ created, noted: Date.now() }));
+    else localStorage.removeItem(KEY);
+  } catch { /* then nothing is said about it later */ }
+}
+
+export function chosenRestore() {
+  try {
+    const { created, noted } = JSON.parse(localStorage.getItem(KEY)) ?? {};
+    return Number.isFinite(created) && Date.now() - noted < DAY ? created : null;
+  } catch {
+    return null;
+  }
+}
+
+/** After signing in: say that the backup is back, if the hub's own log says so. */
+export async function tellRestored() {
+  const created = chosenRestore();
+  if (!created) return;
+  const { audit } = await api.get('/api/security', { background: true });
+  if (!audit.some((a) => a.action === 'backup_restored' && a.detail.includes(new Date(created).toISOString()))) return; // still waiting for the restart
+  noteRestore(null);
+  modal({ title: 'Your backup is back in place', body: h('div.col',
+    h('p', `The hub now has the data of ${dateTime(created)}.`),
+    h('ul.muted', { style: { margin: 0, 'padding-left': '18px' } },
+      h('li', 'Automation is off. Check your limits, run a preview and switch it on yourself.'),
+      h('li', 'AI agents have to be connected again.'),
+      h('li', 'The data from before is kept in a before-restore folder in the data folder.'))),
+  actions: [{ label: 'OK', kind: 'primary' }] });
+}

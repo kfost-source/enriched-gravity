@@ -193,7 +193,7 @@ export async function aiView(main) {
           h('li', 'Every call is recorded in the Security audit trail under the connection’s name.')),
         h('ul.muted', { style: { margin: 0, 'padding-left': '18px' } },
           h('li', 'It cannot run code, load remote content or insert markup here.'),
-          h('li', 'It cannot see passwords, authenticator secrets, device tokens or node keys.'),
+          h('li', 'It cannot see passwords, authenticator secrets, device tokens or the keys of controllers.'),
           h('li', 'It cannot move hardware unless it holds Control and you enabled AI control on that project, and then only within each channel’s limits.'))));
 
     const brainstorm = h('section.card.mt', h('div.row.between.wrap.top', h('div.grow', h('span.eyebrow', 'Optional'), h('h2', { style: { 'margin-top': '6px' } }, 'In-app brainstorming'),
