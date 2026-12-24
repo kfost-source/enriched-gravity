@@ -211,6 +211,25 @@ is exactly the kind of feature that had to change. Instead:
   control off, for a redesign. Switching it back on needs an authenticator code and accepts the limits as they are
   then, so the app lists them first.
 
+## Equipment that sends readings
+
+- A **secret address** (`/api/in/…`) holds 256 random bits and belongs to one project. The hub stores only its SHA-256 hash and shows the address once.
+  Making, renewing and removing one needs a fresh authenticator code, and the old one stops working at once.
+- Whoever has the address can send readings to it, true or false ones, and nothing more. It cannot read anything, add a sensor or reach an
+  output. The owner picks which readings are shown. **So do not let a rule switch anything dangerous because of such a reading alone.**
+- Names and values are treated as outside text: cleaned, cut, and at most 200 for each link. A link takes 300 messages a minute of up to 64 KB. Requests with
+  a wrong address use an allowance of their own, so they cannot lock the owner out.
+- The hub's own log never holds the address. The Caddy set up by `deploy/` leaves addresses out of its log as well. If you use another
+  proxy, see to that yourself.
+- A **pairing code** for a program at the equipment has 12 characters, works once, for 10 minutes, and is kept only in memory. Each address on the
+  internet has 10 tries, and after 100 wrong ones altogether all codes end. The program then gets a key like any controller.
+- Such a program tells the hub the names of the sensors it found, never their readings, until the owner picks some. It cannot offer an output.
+
+### In a container
+
+- The hub runs as an ordinary user, without extra rights, and can write only to its data. Only Caddy can be reached from outside.
+- Who can control Docker on that server can read everything of the hub. So can its provider, in principle.
+
 ## Plant tracking (optional)
 
 - Batches and the grow log are reachable only by the signed-in owner on a trusted device
@@ -269,6 +288,9 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - **A restore** is unpacked and checked beside the current data: only file names the app knows, a whole
   database, a matching key, no newer version. The swap happens before the hub opens anything, and an
   interrupted one is finished by the next start. The old data is kept, never overwritten.
+  One program at a time does this. They agree on it through the empty file `restore.lock` in the data folder, so leave it
+  there. On Windows, every account that restores or runs the hub needs the right to change that file. With the right to
+  read only, two programs would not notice each other.
 - **After a restore**, and after undoing one, all sign-ins and agent connections have ended, so one that was removed since the
   backup cannot return. Devices in both the backup and the data it replaces keep their current state,
   so a revoked one stays revoked (not if the replaced database is too damaged to read; the log of the hub says so then). The device used for a restore in the app stays trusted. Controllers,
@@ -397,6 +419,15 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   `devices.py test` runs a driver's code on a fake device without an approval. Changes to other
   Python modules that a driver uses are not noticed; `approve` names them. No driver is
   confined, so read it before you test or approve it: see [hardware/DEVICES.md](hardware/DEVICES.md).
+
+- **The program at home** (`hardware/home.py`) offers the hub the names of sensors that it finds over MQTT, only after a yes on that
+  computer, and sends readings only for the names that the owner added in the app. Whoever controls the hub could therefore read any sensor that was
+  offered. They can't reach an output this way: outputs need `devices.json` and its approval on that computer. The pairing code goes only to the
+  address that was typed, over HTTPS, and follows no redirect.
+- **MQTT.** What devices send is treated as data from outside: descriptions are read, never run, and what is not fully understood is not
+  used. Without TLS, the client connects only to addresses on a private network; whoever is on that network can then read the password
+  and the messages. Whoever can write to the MQTT server can send false readings and switch its devices past every limit here. A limit
+  on an MQTT switch also ends with the network, so the device needs one of its own.
 
 ## Before you go online
 

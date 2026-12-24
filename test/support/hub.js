@@ -140,6 +140,11 @@ export class Hub {
   now() {
     return Date.now() + this.offset + (this.date || 0);
   }
+  /** A time zone where it is about noon for the hub, for a test that counts "today" and must not meet midnight. */
+  noonZone() {
+    const ahead = 12 - new Date(this.now()).getUTCHours();
+    return `Etc/GMT${ahead > 0 ? '-' : '+'}${Math.abs(ahead)}`; // the signs of these names are the other way round
+  }
   async advance(ms) {
     this.offset += ms;
     const done = once(this.proc, 'message');
@@ -233,6 +238,14 @@ export class Hub {
     await owner.refresh();
     return owner;
   }
+}
+
+/** A request whose body is finished later, by calling the result's `end`. */
+export function begin(hub, url, headers, body, first = 1) {
+  const req = http.request({ host: '127.0.0.1', port: hub.port, method: 'POST', path: url, agent: false, headers: { Host: new URL(hub.origin).host, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), ...headers } });
+  const status = new Promise((resolve, reject) => req.on('response', (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject));
+  req.write(body.slice(0, first));
+  return { req, status, end: () => (req.end(body.slice(first)), status) };
 }
 
 /** A minimal browser: keeps cookies, sends Origin and the anti-CSRF headers. */

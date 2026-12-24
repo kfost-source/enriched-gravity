@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// How to make equipment send its readings to a secret address of the hub (server/links.js). `steps(url)` gives
+// the steps in order; one that is a list has the text first and then what to copy. Nothing here is sent anywhere.
+
+const RHYTHM = 'Send at least every few minutes. The dashboard learns the rhythm and shows when readings stay away.';
+
+export const RECIPES = [
+  {
+    id: 'homeassistant', name: 'Home Assistant', about: 'Anything it already knows',
+    steps: (url) => [
+      ['Add this to configuration.yaml, with your own sensors in place of the two shown. Then restart Home Assistant.', `rest_command:
+  send_to_hub:
+    url: "${url}"
+    method: post
+    content_type: "application/json"
+    payload: >-
+      {"tank_temperature": "{{ states('sensor.tank_temperature') }}",
+       "pump_running": "{{ states('binary_sensor.pump') }}"}`],
+      ['Add this to automations.yaml. It sends the readings every minute.', `- alias: Send readings to the hub
+  triggers:
+    - trigger: time_pattern
+      minutes: "/1"
+  actions:
+    - action: rest_command.send_to_hub`],
+    ],
+  },
+  {
+    id: 'shelly', name: 'Shelly', about: 'Plus, Pro and newer models',
+    steps: (url) => [
+      'Open the device’s own page in a browser, or the Shelly app, and go to Actions.',
+      ['Add an action for a change of temperature that opens this address:', `${url}?temperature=\${ev.tC}`],
+      ['For humidity, add another action with this one:', `${url}?humidity=\${ev.rh}`],
+    ],
+    note: 'Older models cannot fill in readings like this. Connect those through Home Assistant or Node-RED.',
+  },
+  {
+    id: 'esphome', name: 'ESPHome', about: 'ESP32 boards',
+    steps: (url) => [
+      ['Add this to the device’s configuration, with the id of your own sensor in place of my_sensor.', `http_request:
+  verify_ssl: true
+
+interval:
+  - interval: 60s
+    then:
+      - http_request.post:
+          url: "${url}"
+          request_headers:
+            Content-Type: application/json
+          json:
+            temperature: !lambda 'return to_string(id(my_sensor).state);'`],
+      'Install it on the device.',
+    ],
+    note: 'An ESP8266 cannot check the hub’s certificate, so use an ESP32 for this.',
+  },
+  {
+    id: 'lorawan', name: 'LoRaWAN', about: 'The Things Stack, ChirpStack',
+    steps: (url) => [
+      ['The Things Stack: open your application, add a custom webhook with the format JSON, paste this as the base URL, and switch on “Uplink message”. ChirpStack: open your application, add the HTTP integration with JSON, and paste this as the event endpoint URL.', url],
+      'Give the device a payload formatter (codec), so that its messages hold readings and not only raw bytes.',
+    ],
+    note: 'Messages also carry technical values such as signal strength. Pick only what you want to see.',
+  },
+  {
+    id: 'nodered', name: 'Node-RED', about: 'Flows from almost any source',
+    steps: (url) => [
+      ['Put this into a function node after your reading:', `msg.headers = { 'Content-Type': 'application/json' };
+msg.payload = { temperature: msg.payload };
+return msg;`],
+      ['Connect it to an “http request” node with the method POST and this address:', url],
+    ],
+  },
+  {
+    id: 'python', name: 'Python', about: 'Raspberry Pi or any computer',
+    steps: (url) => [
+      ['Save this as send.py, with your own readings in place of the two shown. It needs nothing but Python.', `import json, time, urllib.request
+
+URL = "${url}"
+
+while True:
+    readings = {"temperature": 21.5, "pump_running": True}
+    request = urllib.request.Request(URL, json.dumps(readings).encode(), {"Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(request, timeout=10).close()
+    except OSError as e:
+        print("Not sent:", e)
+    time.sleep(60)`],
+      ['Start it:', 'python3 send.py'],
+    ],
+    note: RHYTHM,
+  },
+  {
+    id: 'terminal', name: 'Command line', about: 'Scripts, routers, servers',
+    steps: (url) => [['Run this in a terminal to try it. Then use it in your own script, with your own readings.', `curl "${url}?temperature=21.5&humidity=40"`]],
+    note: RHYTHM,
+  },
+  {
+    id: 'other', name: 'Anything else', about: 'Whatever can call a web address',
+    steps: (url) => [
+      ['Look for “webhook”, “HTTP push” or “web request” in the settings of your equipment or its service. Paste this address. JSON and forms are both understood.', url],
+      ['If it can only open an address, put the readings at the end:', `${url}?temperature=21.5&humidity=40`],
+    ],
+    note: RHYTHM,
+  },
+];

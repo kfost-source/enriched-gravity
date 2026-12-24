@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { running } from './hub.js';
 
 function findFirefox() {
   const list = [
@@ -58,6 +59,8 @@ export class Firefox {
       env: { ...process.env, MOZ_LAUNCHER_PROCESS: '0', MOZ_CRASHREPORTER_DISABLE: '1' },
     });
     f.exited = new Promise((r) => f.proc.once('exit', r));
+    running.add(f);
+    f.exited.then(() => running.delete(f));
     const info = path.join(f.profile, 'WebDriverBiDiServer.json');
     let port;
     for (let i = 0; i < 300 && !port; i++) {

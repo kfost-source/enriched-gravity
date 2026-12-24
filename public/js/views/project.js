@@ -9,6 +9,7 @@ import { settingsForm } from '../catalog.js';
 import { stopButton } from '../automation/stop.js';
 import { noteReadings } from '../offline.js';
 import { dropdown } from '../popup.js';
+import { connected } from '../connected.js';
 
 const MAIN = [
   ['twin', 'cube', 'Twin', 'The 3D model with its live values.'],
@@ -69,8 +70,11 @@ export function projectView(main, id, firstTab, known, saved = null) {
   // Nothing is ever kept to be sent later: a press either reaches the hub now or is refused.
   let locked = !!saved;
   let losses = 0; // counted here, because a press can outlive the card it was made on
+  /** How long a sensor may say nothing. The hub knows it for equipment that speaks only now and then. */
+  const quietFor = (key) => (!project?.sim && project?.quiet?.[key]) || 0;
+  const isFresh = () => hubNow() - lastData < FRESH_MS || (!project?.sim && Object.entries(project?.quiet || {}).some(([k, ms]) => hubNow() - times[k] < ms));
   const setLocked = (on) => { if (on && !locked) losses++; locked = on || !!saved; ctl?.onLock?.(); };
-  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses, off: () => offValue(c), safeUnknown: () => !!project.safeUnknown }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
+  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses, off: () => offValue(c), safeUnknown: () => !!project.safeUnknown, quiet: () => quietFor(c.key) }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
   // The hub's own clock minus this page's stopwatch, as [when heard, difference]; empty until the hub has
   // said. A message that came late makes the difference too small, so the largest of the last minute counts.
   let clocks = [], lastPress = 0;
@@ -148,15 +152,16 @@ export function projectView(main, id, firstTab, known, saved = null) {
   let linkLost = false, missed = false; // missed: something may have changed while the hub was out of reach
   const sourceText = h('span'), sourceMark = h('a.mark', { href: `#/p/${id}/hardware` }, h('span.dot'), sourceText);
   function drawLive() {
-    const fresh = !linkLost && hubNow() - lastData < FRESH_MS;
+    const fresh = !linkLost && isFresh();
     liveDot.classList.toggle('pulse', fresh);
     liveText.textContent = linkLost ? 'Not connected' : fresh ? 'Receiving data' : lastData ? `Last data ${ago(lastData)}` : 'No data yet';
     liveChip.className = `mark ${fresh ? 'ok' : 'warn'}`;
     const p = project || known;
     if (!p || p.sim || saved) return;
     // The count is the hub's. Without the hub nobody knows it.
-    sourceText.textContent = `Live hardware · ${linkLost ? 'controllers not known' : p.nodes ? `${p.nodesOnline} of ${p.nodes} online` : 'no controller yet'}`;
-    sourceMark.className = `mark ${!linkLost && p.nodesOnline ? 'ok' : 'warn'}`;
+    const { all, online } = connected(p);
+    sourceText.textContent = `Live hardware · ${linkLost ? 'state not known' : all ? `${online} of ${all} online` : 'nothing connected yet'}`;
+    sourceMark.className = `mark ${!linkLost && online ? 'ok' : 'warn'}`;
   }
   function setLink(lost) {
     if (lost) missed = true;
@@ -336,7 +341,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       if (next !== '3d') twin.plane = next;
       twin.setScene(project.scene, project.channelDefs);
       lastExtent = extentKey(project.scene);
-      twin.setValues(values, !saved && hubNow() - lastData < FRESH_MS);
+      twin.setValues(values, !saved && isFresh());
       twin.setLabels(labels);
       twin.setCovers?.(covers);
       if (detailed && side !== '3d') twin.lookFrom?.(side);
@@ -379,7 +384,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
     return {
       onSync() {
-        twin?.setValues(values, hubNow() - lastData < FRESH_MS);
+        twin?.setValues(values, isFresh());
         for (const w of selWidgets) if (times[w.key] > w.time) w.update(values[w.key], times[w.key]);
       },
       onValues(v, t) {
@@ -430,8 +435,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
       onPick: (part) => { picked = part; },
     });
     if (!saved) draw(CHARTS[0][0]);
-    const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but no controller is online. ', h('a.in-text', { href: `#/p/${id}/hardware` }, 'Connect a controller or switch to simulation →')));
-    const age = () => { noData.classList.toggle('hidden', !!saved || !!project.sim || project.nodesOnline > 0); screen.el.classList.toggle('stale', !!saved || hubNow() - lastData > FRESH_MS); };
+    const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but nothing that is connected to it is online. ', h('a.in-text', { href: `#/p/${id}/hardware` }, 'Connect equipment or switch to simulation →')));
+    const age = () => { noData.classList.toggle('hidden', !!saved || !!project.sim || connected(project).online > 0); screen.el.classList.toggle('stale', !!saved || hubNow() - lastData > FRESH_MS); };
     const show = () => { screen.update(values); age(); };
     body.append(noData, screen.el);
     show();
@@ -459,9 +464,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
         return mine;
       }
     }
-    if (!project.channelDefs.length) body.append(h('div.card', blank({ ic: 'gauge', title: 'Nothing to show yet', text: 'This project has no sensors or controls. Ask your AI to add them, or paste a design on the AI tab.', action: h('a.btn', { href: `#/p/${id}/ai` }, 'Go to the AI tab') })));
-    const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but no controller is online. ', h('a.in-text', { href: `#/p/${id}/hardware` }, 'Connect a controller or switch to simulation →')));
-    const drawNoData = () => noData.classList.toggle('hidden', !!saved || !!project.sim || project.nodesOnline > 0);
+    if (!project.channelDefs.length) body.append(h('div.card', blank({ ic: 'gauge', title: 'Nothing to show yet', text: 'Connect equipment and pick the readings you want to see here, or let your AI design the project.', action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, h('a.btn.primary', { href: `#/p/${id}/hardware` }, icon('plus', 16), 'Connect equipment'), h('a.btn', { href: `#/p/${id}/ai` }, 'Go to the AI tab')) })));
+    const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but nothing that is connected to it is online. ', h('a.in-text', { href: `#/p/${id}/hardware` }, 'Connect equipment or switch to simulation →')));
+    const drawNoData = () => noData.classList.toggle('hidden', !!saved || !!project.sim || connected(project).online > 0);
     drawNoData();
     body.append(noData);
     const channels = JSON.stringify(project.channelDefs);
@@ -669,14 +674,18 @@ export function projectView(main, id, firstTab, known, saved = null) {
         toast(e.message, 'bad');
       }
     };
+    const equipment = h('div');
+    let links = null, gone = false;
+    import('./connect.js').then((m) => { if (gone) return; links = m.connectSection(equipment, { path, project: () => project, reload, addNode, lost: () => linkLost }); }).catch((e) => gone || toast(e.message, 'bad'));
     body.append(
-      h('div.split',
+      equipment,
+      h('div.split.mt',
         h('section.card', h('span.eyebrow', 'Data source'), h('h2', { style: { margin: '6px 0 10px' } }, 'Simulation or live hardware'),
           source,
           h('p.muted.mt', project.sim
             ? 'The hub is running the simulation models defined for each channel, so the twin and dashboard behave like the real system before you build it. Commands act on the simulation.'
-            : 'The dashboard shows what your controllers report, and commands are queued for them. Simulation is off.'),
-          h('p.hint.mt', 'The two never mix: while simulating, readings from controllers are ignored and no commands are sent to hardware.')),
+            : 'The dashboard shows what your equipment reports, and commands are queued for them. Simulation is off.'),
+          h('p.hint.mt', 'The two never mix: while simulating, readings from equipment are ignored and no commands are sent to hardware.')),
         h('section.card', h('span.eyebrow', 'How controllers connect'), h('h2', { style: { margin: '6px 0 10px' } }, 'They call the hub, and every message is signed'),
           h('ul.muted', { style: { margin: 0, 'padding-left': '18px' } },
             h('li', 'Your controller calls the hub over HTTPS every few seconds. Nothing listens on the network your equipment uses, so there are no ports to open.'),
@@ -684,15 +693,15 @@ export function projectView(main, id, firstTab, known, saved = null) {
             h('li', 'Commands ride back in the signed reply, are limited to each channel’s range, and expire after 30 seconds if not delivered.'),
             h('li', h('span', 'Reference client: '), h('code', 'hardware/eg_node.py'), h('span', ' (Python standard library only). Protocol: '), h('code', 'hardware/README.md'), '.')))),
       h('section.card.mt',
-        h('div.row.between', h('div', h('span.eyebrow', 'Controllers'), h('h2', { style: { 'margin-top': '6px' } }, 'In this project')), h('button.btn.primary', { type: 'button', on: { click: addNode } }, icon('plus', 16), 'Add controller')),
+        h('div.row.between', h('div', h('span.eyebrow', 'Controllers'), h('h2', { style: { 'margin-top': '6px' } }, 'In this project')), h('button.btn', { type: 'button', on: { click: addNode } }, icon('plus', 16), 'Add controller')),
         project.nodeList.length
           ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th', h('span.sr-only', 'Actions')))),
             h('tbody', project.nodeList.map((n) => h('tr', h('td', n.name, h('div.small.faint.mono', n.id)),
               h('td', linkLost ? h('span.chip.warn', h('span.dot'), 'Not known') : n.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), 'Offline'), refusedLimits(n)),
               h('td', ago(n.lastSeen)), h('td.small', n.channels.length ? n.channels.join(', ') : '–'),
               h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => removeNode(n) } }, icon('trash', 14), 'Remove')))))))
-          : h('p.muted.mt', 'No controller yet. ', project.sim ? 'Add one when your controller is ready; until then the project runs in simulation.' : 'This project uses live hardware, so nothing is measured or switched until you add one. To try the project without a controller, choose Simulation above.')));
-    return { onDesign: drawTab, onNodes: drawTab, onLink: drawTab };
+          : h('p.muted.mt', 'No controller yet. ', project.sim ? 'Add one when your controller is ready; until then the project runs in simulation.' : 'Without one, no output of this project can be switched. To try the project without a controller, choose Simulation above.')));
+    return { onDesign: drawTab, onNodes: drawTab, onLink: drawTab, destroy() { gone = true; links?.destroy(); } };
   }
 
   /* ================= AI ================= */
@@ -808,9 +817,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
   const VIEWS = { twin: twinTab, dashboard: dashboardTab, history: historyTab, plants: plantsTab, automation: automationTab, guide: guideTab, hardware: hardwareTab, ai: aiTab, settings: settingsTab };
 
   /* ----- first load, and every refresh ----- */
-  const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online, n.refusedLimits]) });
+  const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online, n.refusedLimits]), linkList: (project.linkList || []).map((l) => [l.id, l.name, l.online, l.channels]) });
   /** The same list as `facts` in the hub's telemetry.js. */
-  const facts = (p) => [p.revision, p.updated, p.safe, p.safeUnknown, p.nodeList.map((n) => [n.id, n.name, n.online, n.refusedLimits])];
+  const facts = (p) => [p.revision, p.updated, p.safe, p.safeUnknown, p.nodeList.map((n) => [n.id, n.name, n.online, n.refusedLimits]), (p.linkList || []).map((l) => [l.id, l.name, l.online])];
   let es = null, retry = 0, doubt = 0, heard = 0; // heard: when the live stream last said anything
   /** The hub is out of reach: say so, switch the controls off, and start over with a new connection. */
   function lost() {

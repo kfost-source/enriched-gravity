@@ -21,6 +21,10 @@ const WITHOUT_SIGN_IN = [
   'POST /oauth/register open',
   'POST /oauth/token open',
   'POST /api/node/v1/sync open',
+  'POST /api/node/v1/pair open',
+  'GET /api/in/:secret open',
+  'POST /api/in/:secret open',
+  'PUT /api/in/:secret open',
   'GET /api/state public',
   'GET /api/auth/device-status public',
   'POST /api/auth/continue public',
@@ -40,7 +44,11 @@ const NEEDS_FRESH_CODE = [
   'DELETE /api/ai/tokens/:id',
   'POST /api/oauth/decision',
   'POST /api/projects/:id/nodes',
+  'POST /api/projects/:id/pairing',
   'DELETE /api/nodes/:id',
+  'POST /api/projects/:id/links',
+  'POST /api/links/:id/secret',
+  'DELETE /api/links/:id',
   'DELETE /api/projects/:id',
   'POST /api/backups',
   'POST /api/backups/:id/download',
@@ -120,4 +128,15 @@ test('every guarded endpoint, over the wire', async (t) => {
   await t.test('and the owner still gets in', async () => {
     assert.equal((await owner.call('GET', '/api/projects')).status, 200);
   });
+});
+
+test('only the owner and approved connections learn the version of the hub', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.equal((await owner.call('GET', '/api/state')).data.version, version);
+  const stranger = new Browser(hub), hello = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'x', version: '0' } } };
+  for (const [method, path, body] of [['GET', '/'], ['GET', '/api/state'], ['GET', '/api/health'], ['GET', '/api/nothing'], ['GET', '/.well-known/oauth-authorization-server'], ['GET', '/.well-known/oauth-protected-resource'], ['POST', '/mcp', hello]]) {
+    const r = await stranger.call(method, path, body);
+    assert.ok(!JSON.stringify([r.headers, r.text, r.data]).includes(`"${version}"`) && !`${r.text}`.includes(version), `${method} ${path}`);
+  }
 });
