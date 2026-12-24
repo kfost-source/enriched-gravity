@@ -15,6 +15,8 @@ start(settings, folder, log) returns at once, without waiting for a device, an o
 
 A source only reads. Outputs need devices.json and an approval, see DEVICES.md.
 """
-import eg_homeassistant
 
-SOURCES = (eg_homeassistant,)
+import eg_homeassistant
+import eg_modbus_home
+
+SOURCES = (eg_modbus_home, eg_homeassistant)

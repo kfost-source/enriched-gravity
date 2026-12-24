@@ -217,6 +217,7 @@ seconds, carrying readings up and bringing commands back.
 
 3. For common sensors and relays, use a ready driver: see [hardware/DEVICES.md](hardware/DEVICES.md). For Zigbee2MQTT, ESPHome, Tasmota
    and other devices with MQTT, `python3 hardware/devices.py find ADDRESS` [finds them](hardware/DEVICES.md#devices-on-your-network).
+   For solar inverters, batteries and power meters, see [Modbus](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
    For anything else, write a driver, or fill in `read_sensors()`, `apply_command()`, `fail_safe()` and `LIMITS` in
    [hardware/eg_node.py](hardware/eg_node.py) for your wiring, then run it without `--simulate`.
 4. Switch the project to **Live hardware**.

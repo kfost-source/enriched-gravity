@@ -5,8 +5,8 @@ const drivers = ['analog', 'ds18b20', 'ezo_ec', 'ezo_ph', 'flow_pulse', 'homeass
  * devices.json or drivers of their own. test/hardware-files.test.js fails when a new file is missing here.
  */
 export const HARDWARE_FILES = [
-  'DEVICES.md', 'README.md', 'devices.py', 'eg_check.py', 'eg_devices.py', 'eg_fake.py', 'eg_find.py', 'eg_homeassistant.py', 'eg_io.py', 'eg_mqtt.py',
-  'eg_node.py', 'eg_sources.py', 'eg_topics.py', 'home.py',
+  'DEVICES.md', 'README.md', 'devices.py', 'eg_check.py', 'eg_devices.py', 'eg_fake.py', 'eg_find.py', 'eg_homeassistant.py', 'eg_io.py', 'eg_modbus.py', 'eg_modbus_home.py', 'eg_modbus_types.py', 'eg_mqtt.py',
+  'eg_node.py', 'eg_sources.py', 'eg_sunspec.py', 'eg_topics.py', 'home.py',
   'micropython/README.md', 'micropython/eg_board.py', 'micropython/eg_limits.py', 'micropython/main.py',
   ...drivers.flatMap((d) => ['driver.json', 'driver.py', 'fake.py'].map((f) => `drivers/${d}/${f}`)),
 ];

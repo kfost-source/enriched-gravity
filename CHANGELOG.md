@@ -14,6 +14,9 @@ The newest changes are at the top. Before you update, read [Updating](README.md#
   pick to a hub somewhere else. It is paired with a one-time code instead of a copied key.
 - **Home Assistant:** the program at home also offers the sensors that Home Assistant knows, with an access token that never leaves your home. Its switches,
   lights and fans can be used after your approval on that computer. See [the steps](hardware/DEVICES.md#home-assistant).
+- **Solar inverters, batteries, power meters and industrial controllers** that speak Modbus over the network: the program at home finds those that describe
+  themselves (SunSpec), has a list of other meters and car chargers, and takes registers that you enter. It only reads. See
+  [hardware/DEVICES.md](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
 - **Download the programs for controllers** from the hub itself.
 - Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
   one stays away.

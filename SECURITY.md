@@ -433,6 +433,11 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   network; whoever is on that network can then read the token. The token can do whatever its user can in Home Assistant, so make one for a user without
   administrator rights. The hub can't reach anything there: it gets the names of sensors after a yes, and readings of those that were picked. Switches need
   `devices.json` and its approval, and whoever controls Home Assistant can switch them past every limit here.
+- **Modbus** has no password and no encryption. The program at home connects only to addresses on a private network, only after a yes, and can only
+  read: it has no code that writes to a device. But once Modbus is switched on in a device, everybody on that network can read it, and often
+  change its settings. Where the device offers it, allow reading only, or only the address of the computer that runs the program. Never open its port
+  in the router. The names that go to the hub contain the maker, the model and what the device
+  calls its inputs, not its serial number or address.
 
 ## Before you go online
 
