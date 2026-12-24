@@ -20,6 +20,7 @@ const HOLD = MINUTE, HOLD_SWITCH = 10_000; // an on/off sensor (a leak, a door) 
 const HOLD_BACK = 2 * MINUTE; // on a poor connection, one word is not yet "back"
 const LIMIT_BACK = 15 * MINUTE; // an output that keeps running into its limit is one alert
 const GRACE = 3 * MINUTE; // after a start or a sleep, time for controllers to come back
+const WAITING = [['dosing', 'dosing', 'Dosing'], ['off', 'dosing', 'Dosing'], ['off', 'plan', 'Dosing'], ['off', 'schedules', 'Schedules and rules']];
 const KEEP_DAYS = 365, KEEP_EACH = 5000;
 
 const q = {
@@ -28,7 +29,7 @@ const q = {
   history: db.prepare('SELECT * FROM alerts WHERE cleared IS NOT NULL AND id < :before AND (:project IS NULL OR project = :project) ORDER BY id DESC LIMIT :limit'),
   snoozed: db.prepare('SELECT snoozed FROM alerts WHERE project = ? AND kind = ? AND subject = ? AND simulated = ? ORDER BY id DESC LIMIT 1'),
   add: db.prepare('INSERT INTO alerts (project, kind, subject, simulated, label, value, bound, unit, opened, snoozed, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
-  detail: db.prepare('UPDATE alerts SET detail = ? WHERE id = ?'),
+  detail: db.prepare('UPDATE alerts SET detail = ?, acked = ?, snoozed = ? WHERE id = ?'),
   update: db.prepare('UPDATE alerts SET value = ?, bound = ? WHERE id = ?'),
   clear: db.prepare('UPDATE alerts SET cleared = ?, reason = ?, value = ? WHERE id = ?'),
   ack: db.prepare('UPDATE alerts SET acked = ? WHERE id = ?'),
@@ -86,7 +87,12 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
   if (auto) {
     // What automation says about itself. Nothing is worked out a second time here.
     const about = { unit: '', value: null, bound: null, at: t };
-    out.push({ ...about, kind: 'stop', subject: 'project', label: 'Emergency stop', hold: 0, back: 0, atOnce: true, state: auto.stop ? 'bad' : 'ok', detail: auto.unreadable ? 'The saved automation settings cannot be read, so the hub stopped everything.' : null });
+    out.push({ ...about, kind: 'stop', subject: 'project', label: 'Emergency stop', hold: 0, back: 0, atOnce: true, state: auto.stop ? 'bad' : 'ok', detail: auto.unreadable ? 'The saved automation settings cannot be read, so the hub stopped everything.' : auto.stopReason ? `${auto.stopReason} So the hub stopped every output. Look at your hardware before you release the stop.` : null });
+    // What the hub switched off or stopped, and what does not go on by itself. While the emergency stop is on, that is the alert.
+    for (const [kind, subject, label] of WAITING) {
+      const x = auto.waiting?.find((w) => w.kind === kind && w.subject === subject);
+      out.push({ ...about, kind, subject, label, hold: 0, back: 0, atOnce: true, state: auto.stop ? 'unknown' : x ? 'bad' : 'ok', detail: x?.detail ?? null });
+    }
     const limited = new Map(auto.limited.map((x) => [x.key, x.reason]));
     for (const c of project.channels) {
       if (c.kind !== 'actuator') continue;
@@ -188,9 +194,10 @@ function watchProject(p, w, t, dt, save, auto) {
       row.value = x.value;
       row.dirty = true;
     }
-    if (row && x.state === 'bad' && x.detail && x.detail !== row.detail) {
+    if (row && x.state === 'bad' && (x.detail || x.kind === 'stop') && x.detail !== row.detail) {
       row.detail = x.detail;
-      q.detail.run(row.detail, row.id);
+      if (x.atOnce && x.detail) row.acked = row.snoozed = null; // what the owner has seen was something else
+      q.detail.run(row.detail, row.acked, row.snoozed, row.id);
       changed = true;
     }
     if (row?.dirty && save) {
@@ -200,15 +207,15 @@ function watchProject(p, w, t, dt, save, auto) {
     if (!lasted || (!row && x.hold === 0 && !x.atOnce && t < quietUntil)) continue;
     if (row) close(row, t, 'over');
     else {
-      // A snooze lasts as long as promised, even if the problem goes away and comes back.
-      const until = q.snoozed.get(p.id, x.kind, x.subject, simulated(p))?.snoozed;
+      // A snooze lasts as long as promised, even if the problem goes away and comes back. But a new stop is never the old one.
+      const until = x.atOnce ? null : q.snoozed.get(p.id, x.kind, x.subject, simulated(p))?.snoozed;
       const { lastInsertRowid } = q.add.run(p.id, x.kind, x.subject, simulated(p), x.label, x.value, x.bound, x.unit, t, until > t ? until : null, x.detail ?? null);
       open.set(k, q.one.get(lastInsertRowid));
       changed = true;
     }
     w.score.delete(k);
   }
-  const kept = (row) => !auto && ['stop', 'limited', 'unprotected'].includes(row.kind); // not known now is not over
+  const kept = (row) => !auto && ['stop', 'limited', 'unprotected', 'dosing', 'off'].includes(row.kind); // not known now is not over
   for (const [k, row] of open) if (row.project === p.id && !exists.has(k) && !kept(row)) close(row, t, 'removed');
   if (changed) broadcast(p.id, 'alerts', {});
 }

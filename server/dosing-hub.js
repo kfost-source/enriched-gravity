@@ -11,6 +11,7 @@ import { BY_OWNER, PlanError, checkPlan, decide, isPlan, newDosing, pumpsOf, use
 import { Tank, tankFor } from './dosing-sim.js';
 import { newState, noteSent, step, wallClock } from './limits.js';
 import { broadcast, latest } from './telemetry.js';
+import { OFF, isHubsReason } from './automation-format.js';
 
 const now = S.now;
 const SAVE_MS = 10_000; // while a pump runs or liquid mixes; a crash during a dose counts the most it could be
@@ -140,7 +141,7 @@ function heldBy(d, plan, { outs, manual }) {
 
 /**
  * One look, once a second and before each command from a person.
- * @param x { elapsed, stop, readings, usable, outs, manual, doc } usable and outs are those of the last step of limits.js
+ * @param x { elapsed, stop, byHub, readings, usable, outs, manual, doc } usable and outs are those of the last step of limits.js
  * @returns { output: { value: 0 or 1, name } } for every dosing pump, or null while dosing is off
  */
 export function run(project, x) {
@@ -149,7 +150,7 @@ export function run(project, x) {
   if (!project.sim?.enabled) return settle(project);
   if (!plan) return null;
   if (d.enabled) {
-    const why = x.stop ? 'The emergency stop was pressed.' : unfit(plan, project.channels, x.doc)
+    const why = x.stop ? (x.byHub ? 'The hub pressed the emergency stop.' : OFF.stop) : unfit(plan, project.channels, x.doc)
       || (d.previewed !== printOf(plan, project.channels, x.doc.limits) ? 'A channel or limit that it uses was changed. Run a preview again.' : null);
     if (why) switchOff(project, d, why);
   }
@@ -241,7 +242,7 @@ export function flush({ only, starts = false } = {}) {
 export function settle(project) {
   const d = of(project), plan = countedPlan(d);
   if (project.sim?.enabled) return null;
-  if (d.enabled) switchOff(project, d, 'The project was switched to live hardware.');
+  if (d.enabled) switchOff(project, d, OFF.live);
   if (plan && (isDosing(d) || Object.values(d.state?.other || {}).some((o) => o?.ms))) {
     const r = decide(plan, d.state, { elapsed: 0, now: now(), on: false, restarted: 'live', readings: {}, calibrated: {} });
     d.state = r.state;
@@ -274,6 +275,15 @@ export function byHand(project, key) {
 export const reliesOn = (project, key) => usesOutput(project, key) || of(project).plan?.mixer === key;
 /** Does the project use dosing at all? Only then its page is shown. */
 export const hasDosing = (project) => !!of(project).plan || of(project).broken;
+/** What goes on only once the owner has looked: { kind, subject, label, detail }. Dosing that waits and then goes on by itself is not in it. */
+export function waitsForOwner(project) {
+  const d = of(project);
+  if (!project.sim?.enabled) return [];
+  if (d.broken) return [{ kind: 'off', subject: 'plan', label: NAME, detail: 'The saved dosing plan cannot be read, so nothing is dosed. On the Dosing tab, make a new plan or delete this one, or restore a backup.' }];
+  if (!d.plan) return [];
+  if (!d.enabled) return isHubsReason(d.offReason) ? [{ kind: 'off', subject: 'dosing', label: NAME, detail: `${d.offReason} Look at the plan and the tank, then preview dosing and switch it on again on the Dosing tab.` }] : [];
+  return d.state?.phase === 'stopped' ? [{ kind: 'dosing', subject: 'dosing', label: NAME, detail: `${d.state.why} Nothing is dosed until you press Continue on the Dosing tab. First check that every pump is off, that the tank is mixed, and that pH and EC read what you expect.` }] : [];
+}
 /** What to tell the owner before a run by hand that can give more than the amount for 24 hours, or null. @param sec the longest it may run */
 export function overDay(project, c, sec) {
   if (!project.sim?.enabled || !usesOutput(project, c.key)) return null; // amounts count in Simulation only
@@ -385,9 +395,9 @@ export function registerDosing(route, { docOf, stopped, look }) {
     if (ctx.body.base !== S.sha256(JSON.stringify(d.plan))) refuse('dosing_changed', 'The plan was changed in another window. Load it again, then make your change.');
     if (isDosing(d)) refuse('dose_running', 'A dose is being given. Wait until it is over, or switch dosing off first.');
     if (plan !== null) fit(project, plan);
-    if (JSON.stringify(plan) !== JSON.stringify(d.plan)) {
+    if (d.broken || JSON.stringify(plan) !== JSON.stringify(d.plan)) {
       // The state stays: what was given in the last 24 hours counts for the new plan as well.
-      change(d, { plan, broken: false, enabled: false, previewed: null, offReason: d.enabled ? 'The plan was changed. Preview it again, then switch it on.' : null, status: null },
+      change(d, { plan, broken: false, enabled: false, previewed: null, offReason: d.enabled ? OFF.planChanged : null, status: null },
         () => audit('owner', plan ? 'dosing_plan_changed' : 'dosing_plan_deleted', project.name, ctx.ip));
     }
     look(project);
@@ -426,7 +436,7 @@ export function registerDosing(route, { docOf, stopped, look }) {
 
   route('POST', '/api/projects/:id/dosing/off', { auth: 'session', emptyOk: true, urgent: true }, (ctx) => {
     const project = get(ctx), d = of(project);
-    if (d.enabled) switchOff(project, d, 'You switched it off.', 'owner', ctx.ip);
+    if (d.enabled || (d.plan && isHubsReason(d.offReason))) switchOff(project, d, OFF.byOwner, 'owner', ctx.ip); // or it is to stay off
     look(project); // and saved with it
     return view(project);
   });

@@ -16,14 +16,18 @@ export function words(a, over = !!a.recovering) {
     silent: [`${a.label} ${over ? 'was' : 'is'} silent`, `Last reading ${dateTime(a.value)}. Check the sensor and its wiring.`],
     offline: [`${a.subject?.startsWith('l_') ? 'Equipment' : 'Controller'} “${a.label}” ${is} offline`, `Last heard from ${dateTime(a.value)}. Check its power and network.`],
     stop: [over ? 'The emergency stop was pressed' : 'The emergency stop is on', a.detail || 'Every output is told to go to its safe value and stay there until you release the stop.'],
+    dosing: [over ? 'Dosing waited for you' : 'Dosing stopped and waits for you', a.detail || ''],
+    off: [`${a.label} ${over ? (a.subject === 'schedules' ? 'were' : 'was') : a.subject === 'schedules' ? 'are' : 'is'} switched off by the hub`, a.detail || ''],
     limited: [over ? `A limit held back ${a.label}` : `A limit holds back ${a.label}`, a.detail ? `Reason: ${a.detail}.` : ''],
     date: ['The date of the hub may be wrong', `The hub says it is ${dateTime(a.value)}, but its last records are from ${dateTime(a.bound)}. Until you confirm the date, no old history is deleted. If it is wrong, set the clock of the computer the hub runs on.`],
     unprotected: [`Controller “${a.label}” ${over ? 'did' : 'does'} not confirm the limits`, 'It may not enforce them by itself, so they count there only while the hub is connected.'],
   }[a.kind] || [a.label, ''];
 }
 export const isSnoozed = (a) => a.snoozed > hubNow();
-/** Counted on the menu: real, not snoozed, not yet seen. */
-export const needsAttention = (a) => !a.simulated && !a.acked && !isSnoozed(a);
+/** Something that the hub stopped, and that goes on only once the owner has looked. This counts in Simulation, too. */
+const waits = (a) => ['dosing', 'off'].includes(a.kind) || (a.kind === 'stop' && !!a.detail);
+/** Counted on the menu: real or waiting for the owner, not snoozed, not yet seen. */
+export const needsAttention = (a) => (!a.simulated || waits(a)) && !a.acked && !isSnoozed(a);
 
 function lasted(ms) {
   const min = Math.max(1, Math.round(ms / 60_000));
@@ -60,9 +64,9 @@ export function alertsView(main, refresh) {
       icon(a.kind === 'offline' || a.kind === 'silent' ? 'offline' : 'alert'),
       h('div.grow', h('h3', title), h('p', text),
         a.recovering ? h('p.small', 'Better now. The alert ends once this has lasted a little while.') : null,
-        h('p.small.muted', h('a.in-text', { href: `#/p/${a.project}/${a.kind === 'offline' ? 'hardware' : ['stop', 'limited', 'unprotected'].includes(a.kind) ? 'automation' : 'dashboard'}` }, a.projectName), ` · Since ${dateTime(a.opened)} (`, h('span', { 'data-ago': a.opened }, ago(a.opened)), ')'),
+        h('p.small.muted', h('a.in-text', { href: `#/p/${a.project}/${a.kind === 'offline' ? 'hardware' : ['dosing', 'off'].includes(a.kind) && a.subject !== 'schedules' ? 'dosing' : ['stop', 'limited', 'unprotected', 'off'].includes(a.kind) ? 'automation' : 'dashboard'}` }, a.projectName), ` · Since ${dateTime(a.opened)} (`, h('span', { 'data-ago': a.opened }, ago(a.opened)), ')'),
         h('div.row.wrap', a.simulated ? h('span.chip.aqua', 'Simulation') : null, a.acked ? h('span.chip', icon('check', 13), h('span', 'Acknowledged ', h('span', { 'data-ago': a.acked }, ago(a.acked)))) : null, quiet ? h('span.chip', `Snoozed until ${dateTime(a.snoozed)}`) : null)),
-      h('div.alert-acts', a.acked ? null : h('button.btn.sm.primary', { type: 'button', on: { click: act(() => api.post(`/api/alerts/${a.id}/acknowledge`), 'Acknowledged') } }, 'Acknowledge'),
+      h('div.alert-acts', a.kind === 'off' && a.subject !== 'plan' ? h('button.btn.sm', { type: 'button', on: { click: act(() => api.post(`/api/projects/${a.project}/${a.subject === 'dosing' ? 'dosing' : 'automation'}/off`), 'It stays off') } }, 'Leave it off') : null, a.acked ? null : h('button.btn.sm.primary', { type: 'button', on: { click: act(() => api.post(`/api/alerts/${a.id}/acknowledge`), 'Acknowledged') } }, 'Acknowledge'),
         quiet ? h('button.btn.sm', { type: 'button', on: { click: snooze(0, 'Snooze ended') } }, 'End snooze') : pick));
   }
   function draw(open, failed = false) {
@@ -102,7 +106,7 @@ export function alertsView(main, refresh) {
   }
   main.append(
     h('header.page-head', h('div', h('span.eyebrow', 'Alerts'), h('h1', { style: { 'margin-top': '6px' } }, 'What needs attention'),
-      h('p', 'Raised when a reading stays outside its limits, a sensor or controller goes quiet, a limit holds back an output, or the emergency stop is on. They show only here, inside the app: nothing is sent to your phone or email, and an alert never switches anything off.'))),
+      h('p', 'Raised when a reading stays outside its limits, a sensor or controller goes quiet, a limit holds back an output, the emergency stop is on, or something that the hub stopped waits for you. They show only here, inside the app: nothing is sent to your phone or email, and an alert never switches anything off.'))),
     lost, now, later, h('h2.mt-lg', 'History'), h('section.card.mt', past, more));
   loadPast(true);
   return { key: 'alerts', onAlerts: draw, destroy: () => (alive = false) };
