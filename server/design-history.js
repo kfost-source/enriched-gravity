@@ -24,13 +24,23 @@ const q = {
 
 const kindOf = (c) => `${c.kind} ${c.type}`;
 /** What a sensor or output is, as far as its history goes. */
-export const natureOf = (c) => `${kindOf(c)} ${c.unit}`;
+const natureOf = (c) => `${kindOf(c)} ${c.unit}`;
 
-/** Sensors and outputs that this change brings in, or makes into something else: { key: [nature] }. */
+/**
+ * Sensors and outputs that this change brings in, or makes into something else: { key: [nature] }. A new unit has a "~"
+ * before it: it is still the same sensor, so that alone is no reason against going back, unless the key was given anew.
+ */
 function freshIn(before, after) {
-  const was = new Map(before.map((c) => [c.key, kindOf(c)]));
-  return Object.fromEntries(after.filter((c) => was.get(c.key) !== kindOf(c)).map((c) => [c.key, [natureOf(c)]]));
+  const was = new Map(before.map((c) => [c.key, c])), out = {};
+  for (const c of after) {
+    const old = was.get(c.key);
+    if (!old || kindOf(old) !== kindOf(c)) out[c.key] = [natureOf(c)];
+    else if (old.unit !== c.unit) out[c.key] = [`~${natureOf(c)}`];
+  }
+  return out;
 }
+/** Has the key of `c` stood for something else, by what is known of it since? */
+export const wasOther = (natures, c) => !!natures && [...natures].some((n) => n[0] !== '~') && [...natures].some((n) => n.replace('~', '') !== natureOf(c));
 
 /**
  * Keeps what the project is now, before `next` replaces parts of it. Call it in the transaction that saves the change,

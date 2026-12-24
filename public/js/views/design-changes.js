@@ -6,14 +6,17 @@ import { api } from '../api.js';
 const who = (c) => (c.actor === 'owner' ? (c.how === 'design' ? 'You, with an imported design' : 'You') : c.actor.replace(/^ai:/, ''));
 const sentence = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** Says that a change by hand is saved, and offers to take it back while nothing else has changed. @param saved the answer of the hub */
-export function undoToast(text, { project, change }, done) {
+/**
+ * Says that a change by hand is saved, and offers to take it back while nothing else has changed.
+ * @param saved the answer of the hub @param done called after it was undone, if its tab is still open @param tab where that is
+ */
+export function undoToast(text, { project, change }, done, tab = 'dashboard') {
   if (!change) return toast(text, 'ok');
   toast(text, 'ok', { label: 'Undo', run: async () => {
     try {
       await api.post(`/api/projects/${project.id}/changes/${change}/back`, { revision: project.revision });
       toast('Undone', 'ok');
-      if (location.hash.startsWith(`#/p/${project.id}`)) done();
+      if (location.hash === `#/p/${project.id}/${tab}`) done(); // the other pages follow by themselves
     } catch (e) {
       toast(e.code === 'design_changed' ? 'Not undone: the design has changed again since. “Design changes” on the Settings tab has the way back.' : `Not undone. ${e.message}`, 'bad');
     }
@@ -34,12 +37,12 @@ export function changesCard(host, id) {
       const to = await api.get(`${url}/${c.id}`);
       if (to.refused) return void modal({ title: 'This is not possible now', body: h('p.muted.mt', to.refused), actions: [{ label: 'Close', kind: 'primary' }] });
       const say = (label, names) => (names.length ? `${label}: ${names.join(', ')}. ` : '');
-      const text = `${say('Comes back', to.added)}${say('Changes', to.changed)}${say('Goes', to.removed)}${to.scene ? 'The 3D model changes. ' : ''}${to.guide ? 'The build guide changes. ' : ''}`;
+      const text = `${say('Comes back', to.added)}${say('Changes', to.changed)}${say('Goes', to.removed)}${to.order ? 'The order of the sensors and outputs changes. ' : ''}${to.scene ? 'The 3D model changes. ' : ''}${to.guide ? 'The build guide changes. ' : ''}`;
       if (!text) return void toast('The design is the same as before this change already.');
       const ai = to.ai.length ? ` AI control is on, so an AI connection with permission may switch these as they were then: ${to.ai.join(', ')}.` : '';
       if (!(await confirmDialog('Go back to before this change?', `${text}Everything after it is undone as well.${ai} You can undo this in the same list.`, 'Go back'))) return;
-      const saved = await api.post(`${url}/${c.id}/back`, { revision: to.revision });
-      undoToast('The earlier design is back', saved, refresh);
+      const saved = await api.post(`${url}/${c.id}/back`, { revision: to.revision, aiControl: to.aiControl });
+      undoToast('The earlier design is back', saved, refresh, 'settings');
       await refresh();
     } catch (e) {
       toast(e.message, 'bad');
@@ -60,7 +63,7 @@ export function changesCard(host, id) {
     shown = JSON.stringify(changes);
     const older = h('li.small.faint', 'Changes from in between or before are no longer kept.');
     box.replaceChildren(changes.length ? h('ul.plain', changes.flatMap((c) => [
-      h('li.row.between.wrap', h('div.grow', h('div', sentence(c.what)), h('div.small.muted', `${who(c)}, `, h('span', { title: dateTime(c.ts) }, ago(c.ts)))),
+      h('li.row.between.wrap', h('div.grow', h('div', sentence(c.what)), h('div.small.muted', `${who(c)}, `, h('span', { title: dateTime(c.ts), 'data-ago': c.ts }, ago(c.ts)))),
         h('button.btn.sm', { type: 'button', 'aria-label': `Go back to before: ${c.what}`, on: { click: () => goBack(c) } }, 'Go back to before this')),
       c.gone ? older.cloneNode(true) : null])) : h('p.muted', 'No changes yet.'));
   }

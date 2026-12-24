@@ -2,6 +2,7 @@
 // Going back to an earlier design, and "Undo". Runs in this process, with its own temporary database.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -135,6 +136,88 @@ test('in Simulation, an output that runs is not touched, and one that comes back
   queueCommand(col.projects.get(id), 'motor', 0, 'owner');
   back(id, remove(id, 'motor'));
   assert.equal(latest(id).motor.v, 0, 'also when it would start with another value');
+  assert.equal(defOf(id, 'motor').initial, 0, 'nor does the next start of the hub switch it');
+});
+
+test('an earlier design brings back no start value but "off", and always one that fits', () => {
+  for (const [narrow, wide, start, after] of [[{ min: 20 }, { min: 0, max: 10 }, 0, 20], [{ max: 100 }, { max: 200 }, 150, 0]]) {
+    const { id } = create();
+    add(id, { ...motor, ...narrow });
+    const change = edit(id, 'motor', wide);
+    design(id, { channels: [{ ...defOf(id, 'motor'), initial: start }] });
+    automation(id, { limits: { motor: { maxOnSec: 60 } } });
+    queueCommand(col.projects.get(id), 'motor', 0, 'owner');
+    back(id, change);
+    assert.equal(defOf(id, 'motor').initial, after);
+    add(id, pump); // refused if the design as it is saved were not valid
+  }
+});
+
+/** A controller that speaks the signed protocol. */
+const board = (id) => {
+  const { node, key } = call('POST /api/projects/:id/nodes', { id }, { name: 'Board' });
+  let n = 0;
+  return { id: node.id, sync(body) {
+    const raw = Buffer.from(JSON.stringify(body)), time = String(Date.now()), nonce = `nonce_${++n}_${time}`;
+    const sum = crypto.createHash('sha256').update(raw).digest('hex'), signature = crypto.createHmac('sha256', key).update(`v1:${node.id}:${time}:${nonce}:${sum}`).digest('hex');
+    let sent;
+    const said = routes.get('POST /api/node/v1/sync')({ req: { headers: { 'x-eg-node': node.id, 'x-eg-nonce': nonce, 'x-eg-signature': signature, 'x-eg-timestamp': time } }, raw, params: {}, body: {}, res: { writeHead() {}, end(x) { sent = JSON.parse(x); } } });
+    return sent ?? said;
+  } };
+};
+const press = (id, key, value) => queueCommand(col.projects.get(id), key, value, 'owner', '', null, { source: 'live hardware' });
+
+test('an output whose real controller still runs it neither goes nor comes back', () => {
+  const { id } = create();
+  live(id, false);
+  const added = add(id, motor), b = board(id);
+  b.sync({ values: { motor: 0 }, acks: [] });
+  press(id, 'motor', 70);
+  b.sync({ values: { motor: 70 }, acks: b.sync({ values: { motor: 0 }, acks: [] }).commands.map((c) => c.id) });
+  assert.throws(() => back(id, added), { code: 'output_not_off' });
+  live(id, true);
+  ai(id, { channels: [] });
+  const gone = list(id)[0].id;
+  assert.throws(() => back(id, gone), { code: 'output_not_off' });
+  assert.match(ask(id, gone).refused, /has not said yet/);
+  col.nodes.del(b.id);
+  back(id, gone);
+  assert.deepEqual(keys(id), ['motor']);
+});
+
+test('on live hardware, undoing works once the controller confirms "off"', () => {
+  const { id } = create();
+  live(id, false);
+  const b = board(id);
+  b.sync({ values: {}, acks: [] });
+  const added = add(id, motor);
+  b.sync({ values: { motor: 0 }, acks: [] });
+  const wide = edit(id, 'motor', { max: 200 });
+  b.sync({ values: { motor: 0 }, acks: [] });
+  back(id, wide);
+  assert.equal(defOf(id, 'motor').max, 100);
+  b.sync({ values: { motor: 0 }, acks: [] });
+  back(id, remove(id, 'motor'));
+  assert.deepEqual(b.sync({ values: { motor: 0 }, acks: [] }).commands.filter((c) => c.value !== 0), [], 'nothing but "off" is ever sent');
+  back(id, added);
+  assert.deepEqual(keys(id), []);
+});
+
+test('another order alone is a change, too, and is said', () => {
+  const { id } = create();
+  add(id, level);
+  add(id, pump);
+  ai(id, { channels: [...col.projects.get(id).channels].reverse() });
+  const [{ id: change }] = list(id), q = ask(id, change);
+  assert.deepEqual([q.order, q.added, q.changed, q.removed], [true, [], [], []]);
+  back(id, change);
+  assert.deepEqual(keys(id), ['level', 'pump']);
+});
+
+test('the question is asked again if AI control was switched meanwhile', () => {
+  const { id } = create(), a = add(id, level), q = ask(id, a);
+  call('PATCH /api/projects/:id', { id }, { aiControl: true });
+  assert.throws(() => call(`POST ${BACK}/:change/back`, { id, change: String(a) }, { revision: q.revision, aiControl: q.aiControl }), { code: 'design_changed' });
 });
 
 test('on live hardware, an output goes only while its controller confirms "off"', () => {
@@ -181,6 +264,7 @@ test('two histories are never mixed', () => {
   const other = { ...plain, unit: 'bar', max: 10, warnLow: undefined, label: 'Pressure' };
   for (const [name, between] of [
     ['a sensor with another unit is there', (id) => ai(id, { channels: [other] })],
+    ['it came back with the same unit, and got another one later', (id) => { ai(id, { channels: [plain] }); ai(id, { channels: [other] }); }],
     ['it was there, and is gone', (id) => { ai(id, { channels: [other] }); ai(id, { channels: [] }); }],
     ['an output is there', (id) => ai(id, { channels: [{ ...motor, key: 'level' }] })],
     ['nobody can see it in the list any more', (id) => { ai(id, { channels: [other] }); ai(id, { channels: [] }); for (let i = 0; i < KEEP + 3; i++) ai(id, { guide: { steps: [step(`s${i}`)] } }); }],

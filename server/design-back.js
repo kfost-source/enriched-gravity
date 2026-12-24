@@ -6,12 +6,13 @@ import { col, audit } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateChannels, validateGuide, validateScene } from './schema.js';
-import { checkDesign, hasLimits, offWouldMove, programsWith, saveDesign, whyNotOff } from './automation.js';
+import { checkDesign, offWouldMove, programsWith, saveDesign, whyNotOff } from './automation.js';
 import { fromMachine } from './channels.js';
-import { before, changesOf, keepBefore, natureOf } from './design-history.js';
-import { inPlan, reliesOn } from './dosing-hub.js';
+import { before, changesOf, keepBefore, wasOther } from './design-history.js';
+import { inPlan } from './dosing-hub.js';
 import { view } from './projects.js';
-import { broadcast, commandWaits, forgetReading, restSimulated } from './telemetry.js';
+import { restValue } from './limits.js';
+import { broadcast, commandWaits, forgetReading, restSimulated, stillRuns } from './telemetry.js';
 
 const refuse = (status, code, message) => { throw new HttpError(status, code, message); };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -43,22 +44,19 @@ function plan(p, id) {
     if (why) refuse(409, 'output_not_off', why);
   };
   for (const c of channels) {
-    const old = now.get(c.key), natures = then.fresh.get(c.key);
-    if ((old && (old.kind !== c.kind || old.type !== c.type)) || (natures && [...natures].some((n) => n !== natureOf(c)))) {
+    const old = now.get(c.key);
+    if ((old && (old.kind !== c.kind || old.type !== c.type)) || wasOther(then.fresh.get(c.key), c)) {
       refuse(409, 'key_used', `The key "${c.key}" of ${c.label} has stood for something else since then, and its history is kept. The two cannot be mixed.`);
     }
+    // What an output starts with in Simulation would switch it at the next start of the hub, so an earlier design does not
+    // bring back a start that is not "off". One that is in the design now keeps what it has, if that fits.
+    if (isOutput(c) && c.initial !== restValue(c) && !(old && same([old.initial, old.sim], [c.initial, c.sim]))) c.initial = old?.initial >= c.min && old.initial <= c.max ? old.initial : restValue(c);
     if (!old) {
+      if (isOutput(c) && stillRuns(p, c.key)) refuse(409, 'output_not_off', `A controller has not said yet that the real ${c.label} is off. The hub keeps telling it, so try again in a moment. If the controller no longer exists, delete it on the Hardware tab.`);
       if (commandWaits(p.id, c.key)) refuse(409, 'output_not_off', `A command for ${c.label} from before it was removed still waits for its controller. Try again in a moment.`);
       added.push(c);
       if (isOutput(c)) rest.push(c);
       continue;
-    }
-    // What an output starts with in Simulation would switch it at the next start of the hub.
-    if (isOutput(c) && (hasLimits(p, c.key) || reliesOn(p, c.key))) {
-      for (const k of ['initial', 'sim']) {
-        if (old[k] === undefined) delete c[k];
-        else c[k] = old[k];
-      }
     }
     if (same(old, c)) continue;
     changed.push(c);
@@ -99,16 +97,18 @@ export function registerDesignBack(route) {
       if (e instanceof HttpError && e.status === 409) return { revision: p.revision, refused: e.message };
       throw e;
     }
-    const outputs = [...to.added, ...to.changed].filter(isOutput);
+    const next = new Set(to.channels.map((c) => c.key)), outputs = [...to.added, ...to.changed].filter(isOutput);
     return {
-      revision: p.revision, what: to.what, added: to.added.map(label), changed: to.changed.map((c) => (p.channels.find((x) => x.key === c.key).label)), removed: to.removed.map(label),
-      scene: !same(to.scene, p.scene), guide: !same(to.guide, p.guide), ai: p.aiControl ? outputs.map(label) : [],
+      revision: p.revision, aiControl: !!p.aiControl, what: to.what, added: to.added.map(label), changed: to.changed.map((c) => (p.channels.find((x) => x.key === c.key).label)), removed: to.removed.map(label),
+      order: !same(p.channels.filter((c) => next.has(c.key)).map((c) => c.key), to.channels.filter((c) => p.channels.some((x) => x.key === c.key)).map((c) => c.key)), scene: !same(to.scene, p.scene), guide: !same(to.guide, p.guide), ai: p.aiControl ? outputs.map(label) : [],
     };
   });
 
   route('POST', '/api/projects/:id/changes/:change/back', { auth: 'session' }, (ctx) => {
     const p = get(ctx), id = idOf(ctx);
-    if (ctx.body.revision !== p.revision) refuse(409, 'design_changed', 'The project was changed meanwhile, in another window or by an AI. Look at it again, then try once more.');
+    // The question named what an AI could switch again. If that has changed, it has to be asked anew.
+    const other = ctx.body.aiControl !== undefined && ctx.body.aiControl !== !!p.aiControl;
+    if (ctx.body.revision !== p.revision || other) refuse(409, 'design_changed', 'The project was changed meanwhile, in another window or by an AI. Look at it again, then try once more.');
     const { said, channels, scene, guide, removed, rest, checked } = plan(p, id);
     let change;
     saveDesign(p, checked, () => {
