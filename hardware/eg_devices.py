@@ -9,10 +9,10 @@ import hashlib
 import json
 
 INTERFACE = 1
-ACCESS = ("gpio", "pulses", "i2c", "onewire")
+ACCESS = ("gpio", "pulses", "i2c", "onewire", "mqtt")
 LETTERS = "abcdefghijklmnopqrstuvwxyz"
 MAX_SEC = 86400
-ALWAYS_ALLOWED = ("math", "struct", "binascii")  # modules every driver may import
+ALWAYS_ALLOWED = ("math", "struct", "binascii", "json")  # modules every driver may import
 
 
 def hidden(c):
@@ -189,8 +189,10 @@ def check_devices(config, declaration_of):
         raise DeviceError("devices.json: \"interface\" must be %d" % INTERFACE)
     if not isinstance(config["devices"], list) or not 0 < len(config["devices"]) <= 40:
         raise DeviceError("devices.json: list 1 to 40 devices")
-    io = fields(config.get("io", {}), "devices.json: io", (), ("gpiochip", "i2c_bus", "scl", "sda", "onewire_pin"))
+    io = fields(config.get("io", {}), "devices.json: io", (), ("gpiochip", "i2c_bus", "scl", "sda", "onewire_pin", "mqtt"))
     for key, value in io.items():
+        if key == "mqtt":
+            continue  # devices.py checks it: a board has no MQTT
         if key == "gpiochip":
             if not isinstance(value, str) or value[:13] != "/dev/gpiochip" or not value[13:].isdigit():
                 raise DeviceError("io.gpiochip must look like /dev/gpiochip0")
@@ -357,6 +359,12 @@ class DeviceIO:
     def i2c(self, address):
         self._claim("i2c", "I2C address %d" % address, self._group)
         return self._io.i2c(address)
+
+    def mqtt(self):
+        self._need("mqtt")
+        if not hasattr(self._io, "mqtt"):
+            raise DeviceError("%s: MQTT works on a computer, not on this board" % self._owner)
+        return self._io.mqtt(lambda topic: self._claim("mqtt", "MQTT topic " + topic))
 
     def onewire(self, serial):
         self._claim("onewire", "1-Wire serial " + serial)

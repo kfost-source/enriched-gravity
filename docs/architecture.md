@@ -17,7 +17,7 @@ is in the [README](../README.md#project-layout), and the security rules are in
 - **The page** (`public/`) is plain JavaScript modules, sent as they are. There is no build step.
 - **A controller** (`hardware/`) calls the hub every few seconds. The hub never calls a controller, so
   nothing on the network your equipment uses has to be reachable. `devices.py` runs drivers that you approved on the
-  controller, and `micropython/` does the same on small boards. The hub never sends code. See
+  controller, `micropython/` does the same on small boards, and `home.py` offers sensors found over MQTT to a hub somewhere else. The hub never sends code. See
   [DEVICES.md](../hardware/DEVICES.md).
 
 ## The way of a request

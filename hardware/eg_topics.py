@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""MQTT messages as drivers see them. The connection is in eg_mqtt.py, a pretend one in eg_fake.py."""
+import json
+
+
+def as_text(value):
+    """What is compared with the words in the settings. JSON has true, some programs write True."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return value.lower() if value in ("True", "False") else value
+    if isinstance(value, (int, float)):
+        return json.dumps(value)
+    raise ValueError("the message has no single value there")
+
+
+def as_number(value):
+    """A number, or an error: never a guess."""
+    if isinstance(value, str) and value.strip() and all(c in "0123456789+-.eE" for c in value.strip()):
+        value = float(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value - value != 0:
+        raise ValueError("the message has no number there")
+    return value
+
+
+def pick(payload, path):
+    """The part of a message that `path` names: "" for all of it, "a.b.0" for something inside JSON."""
+    text = payload.decode()
+    if not path:
+        return text
+    value = json.loads(text)
+    for part in path.split("."):
+        if isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+        elif isinstance(value, dict) and part in value:
+            value = value[part]
+        else:
+            raise ValueError("the message has no \"%s\"" % path)
+    return value
+
+
+def topic_ok(topic, wildcards=False):
+    if not isinstance(topic, str) or not 0 < len(topic.encode()) <= 65535 or "\0" in topic or (not wildcards and ("+" in topic or "#" in topic)):
+        raise ValueError("%r is not the name of one MQTT topic" % (topic,))
+    return topic
+
+
+class Source:
+    """One value on one topic. `where` is TOPIC, or TOPIC#PATH for a value inside JSON."""
+
+    def __init__(self, topics, where):
+        self.topics = topics
+        self.topic, _, self.path = where.partition("#")
+        topics.subscribe(topic_ok(self.topic))
+
+    def count(self):
+        """How many messages have come. A number that has changed means a new one."""
+        return self.topics.counts.get(self.topic, 0)
+
+    def get(self):
+        """(value, its age in seconds, was it an old message that the server had kept)."""
+        message = self.topics.last(self.topic)
+        if message is None:
+            raise OSError("no message on %s yet" % self.topic)
+        payload, at, kept = message
+        return pick(payload, self.path), (self.topics.clock_ms() - at) / 1000, kept
+
+    def text(self):
+        return as_text(self.get()[0])
+
+
+class Reading:
+    """A value that counts only while the device says that it is there, or while it is recent.
+    `online` is up to two rules, `stale_after` a number of seconds or 0."""
+
+    def __init__(self, topics, where, online, stale_after):
+        online = [rule for rule in online if rule]
+        if not online and not stale_after:
+            raise ValueError("fill in \"online\" or \"stale_after\", or an old reading could pass for a new one")
+        self.source, self.stale_after = Source(topics, where), stale_after
+        self.checks = [topics.online(rule) for rule in online]
+
+    def get(self):
+        for check in self.checks:
+            check()
+        value, age, kept = self.source.get()
+        if kept and not self.checks:
+            raise OSError("only an old message so far, and nobody knows how old")
+        if self.stale_after and age > self.stale_after:
+            raise OSError("no new message for %d seconds" % age)
+        return value
+
+    def number(self):
+        return as_number(self.get())
+
+    def one_of(self, on, off):
+        word = as_text(self.get())
+        if word not in (on, off):
+            raise ValueError("the message says neither on nor off")
+        return word == on
+
+
+class Topics:
+    """What drivers see. `claim` makes sure that no two devices share a command topic."""
+
+    def __init__(self, clock_ms):
+        self.clock_ms, self.messages, self.counts = clock_ms, {}, {}
+
+    def deliver(self, topic, payload, kept=False):
+        self.messages[topic] = (payload, self.clock_ms(), kept)
+        self.counts[topic] = self.counts.get(topic, 0) + 1
+
+    def last(self, topic):
+        return self.messages.get(topic)
+
+    def subscribe(self, topic):
+        pass
+
+    def source(self, where):
+        return Source(self, where)
+
+    def reading(self, where, online, stale_after):
+        return Reading(self, where, online, stale_after)
+
+    def online(self, rule):
+        """A check from TOPIC#PATH=VALUE. It raises an error unless the topic says that the device is there."""
+        where, equals, wanted = rule.rpartition("=")
+        if not equals:
+            raise ValueError("write it as TOPIC=VALUE or TOPIC#PATH=VALUE: %s" % rule)
+        source = Source(self, where)
+
+        def check():
+            if source.text() != as_text(wanted):
+                raise OSError("%s does not say %s" % (source.topic, wanted))
+        return check
+
+
+class Claimed:
+    """The topics for one device."""
+
+    def __init__(self, topics, claim):
+        self.source, self.reading, self.online = topics.source, topics.reading, topics.online
+        self._topics, self._claim = topics, claim
+
+    def publish(self, topic, payload):
+        self._claim(topic_ok(topic))
+        self._topics.publish(topic, payload)
