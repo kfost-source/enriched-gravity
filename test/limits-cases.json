@@ -37,6 +37,17 @@
     { "name": "a clock that goes back neither frees nor counts", "limits": { "pump": { "maxDailySec": 100 } }, "start": "2026-03-10T00:30:00Z", "steps": [
       { "at": 0, "send": { "pump": 1 } }, { "at": 1 }, { "at": 102, "expect": { "pump": 0 } }, { "at": 104 },
       { "at": 110, "clock": "2026-03-09T23:30:00Z", "refused": { "pump": true } }, { "at": 1910, "clock": "2026-03-10T00:00:00Z", "refused": { "pump": true } }, { "at": 88310, "clock": "2026-03-11T00:00:00Z", "refused": { "pump": false } } ] },
+    { "name": "a date that goes far back and is corrected in steps frees nothing, and the next day does", "limits": { "pump": { "maxDailySec": 100 } }, "steps": [
+      { "at": 0, "send": { "pump": 1 } }, { "at": 1 }, { "at": 102, "expect": { "pump": 0 } }, { "at": 104 },
+      { "at": 110, "clock": "2024-06-01T12:00:00Z", "refused": { "pump": true } }, { "at": 120, "clock": "2023-06-01T12:00:00Z", "refused": { "pump": true } },
+      { "at": 130, "clock": "2025-06-01T12:00:00Z", "refused": { "pump": true } }, { "at": 140, "clock": "2026-03-10T12:00:00Z", "refused": { "pump": true } },
+      { "at": 150, "clock": "2026-03-10T12:00:10Z", "refused": { "pump": true } }, { "at": 43400, "clock": "2026-03-11T00:00:01Z", "refused": { "pump": false } } ] },
+    { "name": "a date that is set right only on the next day begins that day", "limits": { "pump": { "maxDailySec": 100 } }, "steps": [
+      { "at": 0, "send": { "pump": 1 } }, { "at": 1 }, { "at": 102, "expect": { "pump": 0 } }, { "at": 104 },
+      { "at": 110, "clock": "2024-06-01T12:00:00Z", "refused": { "pump": true } }, { "at": 120, "clock": "2026-03-11T08:00:00Z", "refused": { "pump": false } } ] },
+    { "name": "24 hours on a date that may be wrong begin a new day", "limits": { "pump": { "maxDailySec": 100 } }, "steps": [
+      { "at": 0, "send": { "pump": 1 } }, { "at": 1 }, { "at": 102, "expect": { "pump": 0 } }, { "at": 104 }, { "at": 110, "clock": "2024-06-01T12:00:00Z", "refused": { "pump": true } },
+      { "at": 86400, "clock": "2024-06-01T12:00:00Z", "refused": { "pump": true } }, { "at": 86520, "clock": "2024-06-01T12:00:00Z", "refused": { "pump": false } } ] },
     { "name": "a clock that jumps ahead does not count as running time", "limits": { "pump": { "maxOnSec": 100 } }, "steps": [
       { "at": 0, "send": { "pump": 1 } }, { "at": 1 }, { "at": 10, "clock": "2026-03-10T15:00:00Z", "expect": { "pump": null } }, { "at": 102, "expect": { "pump": 0 } } ] },
     { "name": "a short pause does not start the longest run over", "limits": { "pump": { "maxOnSec": 100, "restSec": 50 } }, "steps": [

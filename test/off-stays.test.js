@@ -254,3 +254,13 @@ test('eg_node.py switches nothing on by itself when a design changes (simulated)
     await hub.stop();
   }
 });
+
+test('a connection that may change a range may also change the value the output starts with', async (t) => {
+  const { owned, byAgent, project, safe } = await setUp(t, { first: motor({ min: 20, initial: 80 }) });
+  assert.equal(await byAgent(motor({ min: 0, initial: 80 })), '');
+  assert.equal(await safe(), 20, 'the hub has written it down');
+  assert.equal(await byAgent(motor({ min: 10, max: 50, initial: 30 })), '');
+  const { channelDefs } = await project();
+  assert.equal(channelDefs[0].initial, 30);
+  assert.equal(await owned(...channelDefs), 200, 'what was saved can be sent again');
+});

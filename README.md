@@ -570,7 +570,6 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
 - Passkeys (WebAuthn) as a second factor
 - Trying the device drivers and the MicroPython client on real hardware
 - Schedules and rules for live hardware
-- pH and nutrient dosing with its own protection
 
 ## License
 
