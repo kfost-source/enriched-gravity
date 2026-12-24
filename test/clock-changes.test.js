@@ -86,6 +86,10 @@ for (const [what, zone, day, p, want] of [
   ['ends in a skipped last hour of the day', 'America/Godthab', '2026-03-28', { from: '06:00', to: '23:50' }, ['06:00 1020']],
   ['begins in a skipped last hour of the day', 'America/Godthab', '2026-03-29', { from: '23:30', to: '00:15' }, ['00:00 15', '23:30 45']],
   ['in a skipped last hour of the day', 'America/Godthab', '2026-03-29', { from: '23:15', to: '23:45' }, ['00:00 30', '23:15 30']],
+  ['one pulse a day, all day, before a longer day', 'Europe/Berlin', '2026-10-24', { days: [6], from: '06:00', to: '06:00', everySec: 86_400, forSec: 600 }, ['06:00 10']],
+  ['one pulse a day, all day, no second one at its end', 'Europe/Berlin', '2026-10-25', { days: [6], from: '06:00', to: '06:00', everySec: 86_400, forSec: 600 }, []],
+  ['one pulse a day, on across the repeated hour', 'Europe/Berlin', '2026-10-25', { from: '01:00', to: '04:00', everySec: 10_800, forSec: 600 }, ['01:00 10']],
+  ['pulses, on across the repeated hour', 'Europe/Berlin', '2026-10-25', { from: '01:00', to: '05:00', everySec: 3600, forSec: 600 }, ['01:00 10', '02:00 10', '02:00 10', '03:00 10']],
   ['one pulse a day, in the repeated hour', 'Europe/Berlin', '2026-10-25', { from: '02:15', to: '02:15', everySec: 86_400, forSec: 600 }, ['02:15 10']],
 ]) test(`a schedule, ${what}: ${zone}`, () => assert.deepEqual(onDay(zone, day, p), want));
 
@@ -106,6 +110,19 @@ test('any schedule: once a day, and the pauses between pulses are never shorter 
       assert.ok(n <= longest, `${name} ${every}/${on}: not longer`);
       if (k) assert.ok(t - got[k - 1][0] >= Math.min(least, every * MIN), `${name} ${every}/${on}: ${wall(zone, got[k - 1][0])}, ${wall(zone, t)}`);
     }
+  }
+});
+
+test('pulses, seldom or often, also across midnight: never more than on any other day, and only a shorter day has fewer', () => {
+  let seed = 11;
+  const random = (n) => (seed = (seed * 48_271) % 2_147_483_647) % n, text = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  for (const [zone, days] of Object.entries(DAYS)) for (const day of days) for (let i = 0; i < 24; i++) {
+    const from = random(96) * 15, long = i % 3 ? 15 + random(96) * 15 : 1440, every = i % 2 ? 20 + random(1421) : [1440, 720, 180, long][random(4)];
+    const weekday = new Date(Date.parse(day) - random(2) * 24 * HOUR).getUTCDay() || 7; // one time only: on the day itself, or on the evening before
+    const p = { days: [weekday], from: text(from), to: text((from + long) % 1440), everySec: every * 60, forSec: 60 };
+    const usual = runs('UTC', day, p).length, got = runs(zone, day, p).length, date = wallClock(zone);
+    const shorter = [0, 1].some((k) => { const d = date.day(date(Date.parse(day) + 12 * HOUR).first(-k, 43_200)); return d.since + d.left < 24 * HOUR; });
+    assert.ok(got <= usual && got >= usual - (shorter ? Math.ceil(60 / every) : 0), `${zone} ${day} ${JSON.stringify(p)}: ${got} instead of ${usual}`);
   }
 });
 

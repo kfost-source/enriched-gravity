@@ -146,8 +146,9 @@ Common fields: `id` (`a-z`, `0-9`, `-`, `_`, up to 40 characters), `name` (up to
   the first `forSec` of each `everySec`, counted from `from`.
 
 When the clocks change, a schedule follows the clock on the wall: a start in the hour that is skipped happens right
-after it, and one in the hour that is repeated happens only the first time. With `everySec`, nothing is made up for, and
-a day of 23 hours can have one run less, so that two runs never follow each other too closely. The limits hold as always.
+after it, and one in the hour that is repeated happens only the first time. With `everySec`, there are never more
+runs than on any other day, so a window that lasts an hour longer ends without one. Nothing is made up for either: a day of
+23 hours can have fewer runs, so that two never follow each other too closely. The limits hold as always.
 
 **A rule** (`"type": "rule"`) wants its output to run while a sensor asks for it. The space between
 `start` and `stop` is the dead band. It keeps an output from switching all the time.

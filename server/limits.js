@@ -171,10 +171,10 @@ export function scheduled(p, at) {
     const since = (at.now - start) / 1000;
     if (since < 0 || since >= length) continue;
     if (!p.everySec) return true;
-    // On a day of 23 hours, a last one that would come too close to the next day's first one is left out.
+    // Never more of them than on any other day, also when the window is an hour longer: it may be a dose. On a day of 23 hours, a last one that would come too close to the next day's first one is left out.
     const n = Math.floor(since / p.everySec), most = Math.floor((planned - 1) / p.everySec);
     const least = Math.min(p.everySec, DAY_SEC - most * p.everySec), toNext = p.days.includes(((at.weekday - back + 7) % 7) + 1) ? (at.first(1 - back, from) - start) / 1000 : Infinity;
-    if (since - n * p.everySec < p.forSec && (n === 0 || n * p.everySec + least <= toNext)) return true;
+    if (since - n * p.everySec < p.forSec && n <= most && (n === 0 || n * p.everySec + least <= toNext)) return true;
   }
   return false;
 }
