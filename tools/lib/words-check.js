@@ -69,7 +69,8 @@ export async function wordsChecks(fx, check, shots) {
       await open(`#/p/${project.id}`, says('Nothing here yet'));
       assert.equal(await page.eval(`!!document.querySelector('.twin')`), false);
       await picture('project-empty');
-      await page.click('main .blank a.btn');
+      assert.deepEqual(await page.eval(`[...document.querySelectorAll('main .blank .btn')].map((b) => b.innerText.trim())`), ['Connect equipment', 'Add sensor', 'Add output', 'Go to the AI tab']);
+      await page.click('main .blank a.btn[href$="/ai"]');
       await page.until(`location.hash.endsWith('/ai') && document.querySelectorAll('main textarea').length === 2`);
       const paste = async (value) => {
         await page.eval(`(() => { const t = document.querySelectorAll('main textarea')[1]; t.value = ${JSON.stringify(value)}; const b = [...document.querySelectorAll('main button')].find((x) => x.innerText.trim() === 'Validate and apply'); b.id = 'apply'; return 1; })()`);

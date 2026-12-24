@@ -190,7 +190,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     }
     if (isMachine(p)) head.append(h('span.small.faint.at-machine', { 'data-tip': 'The machine decides and doses by itself. The app shows it and can only pass on requests.' }, icon('alert', 14), 'This app cannot stop the machine. Use its red button.'));
     const source = p.sim ? 'Simulation' : 'Live hardware';
-    const about = { class: p.sim ? 'sim' : '', 'data-tip': p.sim ? 'The hub calculates the readings itself. No hardware is connected.' : 'Readings and commands go to and from your own controllers.' };
+    const about = { class: p.sim ? 'sim' : '', 'data-tip': p.sim ? 'The hub calculates the readings itself. No hardware is connected.' : 'Readings come from your own equipment, and commands go to your own controllers.' };
     marks.append(...[h('span.mark.plain', { 'data-tip': `The size of this project.${by ? ` ${by}.` : ''}` }, p.tierName), saved ? h('span.mark', about, h('span.dot'), source) : sourceMark, project && !saved ? liveChip : null].filter(Boolean));
     sourceText.textContent = source;
     sourceMark.className = `mark ${about.class}`;
@@ -275,7 +275,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   function twinTab() {
     if (!project.scene.objects.length && !saved) {
       body.append(h('div.card', blank({ ic: 'cube', ...(project.channelDefs.length ? { title: 'No model yet', text: 'The sensors and controls are on the Dashboard. Ask your AI to draw the parts, or paste a design on the AI tab.' }
-        : { title: 'Nothing here yet', text: 'Describe the project to your AI, and its model, dashboard and build guide appear here. Or add sensors and outputs one by one.' }), action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, h('a.btn.primary', { href: `#/p/${id}/ai` }, 'Go to the AI tab'), project.channelDefs.length ? null : addButtons()) })));
+        : { title: 'Nothing here yet', text: 'Connect equipment and pick its readings, add sensors and outputs one by one, or describe the project to your AI, which can also draw the model that appears here.' }), action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, project.channelDefs.length ? null : [h('a.btn.primary', { href: `#/p/${id}/hardware` }, icon('plus', 16), 'Connect equipment'), addButtons()], h('a.btn', { class: project.channelDefs.length ? 'primary' : '', href: `#/p/${id}/ai` }, 'Go to the AI tab')) })));
       return { onDesign: () => { if (project.scene.objects.length) drawTab(); } };
     }
     const host = h('div.twin');
