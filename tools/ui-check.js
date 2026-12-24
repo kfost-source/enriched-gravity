@@ -251,6 +251,20 @@ try {
     });
     await page.close();
   }
+  async function aboutCheck() {
+    await check('Settings end with the version, and a link to the notes for it that exist', async () => {
+      const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+      const page = await fx.page({ cookies: hub.cookies });
+      await page.goto(`${hub.origin}/#/settings`);
+      await page.until(`document.querySelector('.about')`);
+      const [last, said, link, address] = await page.eval(`(() => { const e = document.querySelector('.about'), a = e.querySelector('a'); return [!e.nextElementSibling, e.querySelector('dd').innerText, a.innerText, a.href]; })()`);
+      assert.deepEqual([last, said, link], [true, version, `What changed in version ${version}`]);
+      const [file, heading] = address.replace('https://github.com/kfost-source/enriched-gravity/blob/main/', '').split('#');
+      const headings = fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').match(/^#+ .+$/gm).map((x) => x.replace(/^#+ /, '').toLowerCase().replace(/[^\w -]/g, '').replace(/ /g, '-')); // as GitHub makes them
+      assert.ok(headings.includes(heading), `${file} has no heading #${heading}`);
+      await page.close();
+    });
+  }
   async function formChecks() {
     const page = await fx.page({ cookies: hub.cookies });
     const guide = written.guide.steps[0].id;
@@ -318,7 +332,7 @@ try {
     await page.close();
   }
 
-  await Promise.all([liveChecks(), formChecks(), chartChecks(), twinChecks(fx, hub, machine, check), colorChecks(fx, hub, SCREENS, check), ...[['desktop', 1280, 800], ['phone', 390, 844]].flatMap(([size, width, height]) => ['dark', 'light'].map(async (theme) => {
+  await Promise.all([liveChecks(), aboutCheck(), formChecks(), chartChecks(), twinChecks(fx, hub, machine, check), colorChecks(fx, hub, SCREENS, check), ...[['desktop', 1280, 800], ['phone', 390, 844]].flatMap(([size, width, height]) => ['dark', 'light'].map(async (theme) => {
     const page = await fx.page({ width, height, cookies: hub.cookies, preload: `() => { try { localStorage.setItem('eg-theme', '${theme}'); } catch {} }` });
     await page.goto(`${hub.origin}/`);
     for (const [name, hash, ready] of SCREENS) {

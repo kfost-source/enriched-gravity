@@ -669,7 +669,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     if (!waysIn) {
       let gone = false;
       body.append(loadingNote('Loading the ways to connect equipment'));
-      import('./connect.js').then((m) => (waysIn = m), (e) => { waysIn = {}; if (!gone) toast(e.message, 'bad'); }).then(() => gone || drawTab()).finally(() => { if (!waysIn.connectSection) waysIn = null; });
+      import('./connect.js').then((m) => (waysIn = m), (e) => { waysIn = {}; if (!gone) toast(e.message, 'bad'); }).then(() => gone || drawTab()).finally(() => { if (!waysIn?.connectSection) waysIn = null; });
       return { destroy() { gone = true; } };
     }
     const setSource = async (v) => {

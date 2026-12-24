@@ -53,9 +53,6 @@ function totp(secretB32, at) {
   return String((d.readUInt32BE(d[19] & 15) & 0x7fffffff) % 1e6).padStart(6, '0');
 }
 
-/** A time zone in which the day of the hub does not end soon, for tests that count the running time of a day. */
-export const dayZone = (hub) => (new Date(hub.now()).getUTCHours() >= 12 ? 'Asia/Tokyo' : 'UTC');
-
 export class Hub {
   /** Start a hub that is stopped, and its data deleted, when test `t` ends. */
   static async start(t, env = {}) {
@@ -142,6 +139,11 @@ export class Hub {
 
   now() {
     return Date.now() + this.offset + (this.date || 0);
+  }
+  /** A time zone where it is about noon for the hub, for a test that counts "today" and must not meet midnight. */
+  noonZone() {
+    const ahead = 12 - new Date(this.now()).getUTCHours();
+    return `Etc/GMT${ahead > 0 ? '-' : '+'}${Math.abs(ahead)}`; // the signs of these names are the other way round
   }
   async advance(ms) {
     this.offset += ms;
