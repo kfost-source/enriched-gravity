@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
 import { patiently } from '../server/older-copy.js';
@@ -206,10 +208,31 @@ test('a database that stays busy is not used unchecked', () => {
   }), /something else/);
 });
 
-test('the mark belongs to the owner of the folder, also after a start with sudo', { skip: process.getuid?.() !== 0 && 'only root can give files away' }, async (t) => {
+const isRoot = process.getuid?.() === 0;
+// GitHub's machines let a job use sudo. On anyone's own computer, a test does not.
+const mayBecomeRoot = !isRoot && !!process.env.CI && process.platform === 'linux';
+test('the mark belongs to the owner of the folder, also after a start with sudo', { skip: !isRoot && !mayBecomeRoot && 'only root can give files away' }, async (t) => {
+  if (mayBecomeRoot) {
+    const r = spawnSync('sudo', ['-n', process.execPath, '--disable-warning=ExperimentalWarning', '--test', '--test-reporter=tap', '--test-name-pattern=^the mark belongs', fileURLToPath(import.meta.url)], { encoding: 'utf8', timeout: 120_000 });
+    assert.equal(r.status, 0, `${r.error || ''}${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /^ok \d+ - the mark belongs[^#\n]*$/m, 'it really ran');
+    return;
+  }
   const { hub, file } = await setUp(t);
   await hub.restart(() => fs.chownSync(hub.dataDir, 1234, 1234));
   assert.deepEqual([fs.statSync(file('last-used')).uid, fs.statSync(file('last-used')).gid], [1234, 1234]);
+});
+
+test('what a start that failed left behind is replaced, and a link is not followed', { skip: process.platform === 'win32' && 'links need rights there' }, async (t) => {
+  const { hub, file } = await setUp(t);
+  await hub.restart(() => {
+    fs.writeFileSync(file('elsewhere'), 'untouched');
+    fs.symlinkSync(file('elsewhere'), file('last-used.new'));
+  });
+  assert.doesNotMatch(hub.log, OLDER);
+  assert.match(fs.readFileSync(file('last-used'), 'utf8'), /^[0-9a-f]{32} \d+\n$/);
+  assert.equal(fs.lstatSync(file('last-used')).isFile(), true);
+  assert.equal(fs.readFileSync(file('elsewhere'), 'utf8'), 'untouched');
 });
 
 test('a restored backup is no older copy by hand, and neither is a new beginning', async (t) => {

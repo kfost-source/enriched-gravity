@@ -9,7 +9,8 @@ import { carryDosing, keepDosed, pauseDosing } from '../server/dosing-restore.js
 import { newDosing } from '../server/dosing.js';
 import { migrate } from '../server/migrations.js';
 import { confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
-import { Hub, DAY, HOUR, MINUTE, removeDir, tempDir } from './support/hub.js';
+import { Hub, DAY, HOUR, MINUTE, removeDir, tempDir, atEnd } from './support/hub.js';
+import { openDatabase } from '../tools/lib/database.js';
 
 const sensor = (key, max, base) => ({ key, label: key, kind: 'sensor', type: 'number', unit: '', min: 0, max, sim: { model: 'constant', value: base } });
 const output = (key, initial = 0) => ({ key, label: key, kind: 'actuator', type: 'boolean', unit: '', min: 0, max: 1, initial });
@@ -131,15 +132,21 @@ test('the emergency stop, a person and a limit end a dose at once', async (t) =>
 
 test('a dose is on the disk before its pump runs, and an "off" waits for nothing', async (t) => {
   const dir = tempDir(), file = path.join(dir, 'commits');
-  t.after(() => removeDir(dir));
+  atEnd(t, () => removeDir(dir)); // after the hub, which writes into it, has stopped
   fs.writeFileSync(file, '');
   const { hub, owner, P, ok, post, command, phase, until } = await setUp(t, { env: { TEST_COMMITS: file } });
   /** The changes saved during `act`, one text for each commit. */
+  const read = () => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const during = async (act) => {
-    const read = () => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)), before = read().length;
+    const before = read().length;
     await act();
     return read().slice(before).map(({ waits, changes }) => ({ waits, text: changes.map((c) => `${c.sql} ${JSON.stringify(c.values)}`).join('\n') }));
   };
+  /** The hub saves that a pump runs at its next look, a moment after the start. Without waiting for that, it could look like a part of the "off". */
+  const startSaved = () => until(() => {
+    const all = read().flatMap((c) => c.changes), from = all.findLastIndex((c) => /INTO samples/.test(c.sql) && c.values[1] === 'acid' && c.values[3] === 1);
+    return from >= 0 && all.slice(from).some((c) => /UPDATE automation SET state/.test(c.sql) && JSON.parse(c.values[0]).outs.acid.running);
+  }, 'the start is saved');
   // In Simulation an output takes a command at once, and its new reading is the first thing written.
   const told = (list, v) => list.findIndex((c) => new RegExp(`INTO samples .*"acid",\\d+,${v}\\]`, 's').test(c.text));
   const saved = (list, what) => list.findIndex((c) => c.waits && what.test(c.text));
@@ -154,6 +161,7 @@ test('a dose is on the disk before its pump runs, and an "off" waits for nothing
     stop: [async () => ok(await owner.call('POST', `${P}/stop`)), /INTO audit .*"dosing_off"/s],
   };
   for (const [how, [act, what]] of Object.entries(ends)) {
+    await startSaved();
     const list = await during(act), off = told(list, 0), wait = list.findIndex((c) => c.waits);
     assert.ok(off >= 0 && (how === 'over by itself' || wait < 0 || off < wait), `${how}: ${JSON.stringify(list)}`);
     if (what) assert.ok(saved(list, what) > off, `${how}: saved before the answer: ${JSON.stringify(list)}`);
@@ -174,7 +182,7 @@ test('a run by hand is on the disk before the pump runs, also when the log canno
     await hub.live(75);
     const { ml } = (await get()).used.base;
     if (!log) {
-      const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+      const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
       db.exec("CREATE TRIGGER no_log BEFORE INSERT ON dosing_log BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
       db.close();
     }
@@ -186,7 +194,7 @@ test('a run by hand is on the disk before the pump runs, also when the log canno
 
 test('doses in several projects begin after every "off", with one wait for the disk', async (t) => {
   const dir = tempDir(), file = path.join(dir, 'commits');
-  t.after(() => removeDir(dir));
+  atEnd(t, () => removeDir(dir)); // after the hub, which writes into it, has stopped
   fs.writeFileSync(file, '');
   const { hub, owner, id, plan, ok, phase } = await setUp(t, { on: false, env: { TEST_COMMITS: file } });
   const ids = [id];
@@ -330,7 +338,7 @@ test('a computer that sleeps during a dose stops dosing, and the most is counted
 
 /** The saved state of dosing, as a hub that starts now would find it. */
 const savedState = (hub, id) => {
-  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { readOnly: true });
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'), { readOnly: true });
   try {
     return JSON.parse(db.prepare('SELECT state FROM dosing WHERE project = ?').get(id).state);
   } finally {
@@ -560,7 +568,7 @@ test('the preview knows the other channels, and says when a pump was not tried',
 });
 
 const inDatabase = (hub, fn) => {
-  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
   try {
     return fn(db);
   } finally {
@@ -587,6 +595,45 @@ test('a damaged plan stops only dosing: limits, commands and the emergency stop 
   }
   ok(await owner.call('POST', `${P}/stop`));
   assert.equal((await command('light', 1)).data.error, 'output_blocked');
+});
+
+test('what a dosing plan uses is not removed by hand, and only its name can be changed', async (t) => {
+  const { owner, P, ok, put, post } = await setUp(t);
+  const send = async (method, key, body = {}) => {
+    const { revision } = ok(await owner.call('GET', P)).project;
+    return owner.call(method, `${P}/channels/${key}${method === 'POST' ? '/remove' : ''}`, { revision, ...body });
+  };
+  ok(await post('off'));
+  ok(await owner.call('POST', `${P}/commands`, { channel: 'mixer', value: 0, source: 'simulation' }));
+  for (const key of ['ph', 'mixer', 'acid']) {
+    const { status, data } = await send('POST', key);
+    assert.deepEqual([status, data.error], [409, 'channel_used'], key);
+    assert.match(data.message, /dosing plan/);
+  }
+  assert.equal((await send('PATCH', 'ph', { channel: { max: 12 } })).data.error, 'channel_used');
+  ok(await send('PATCH', 'ph', { channel: { label: 'Tank pH' } }));
+  await owner.stepUp();
+  ok(await put(null));
+  ok(await send('PATCH', 'ph', { channel: { max: 12 } }));
+  ok(await send('POST', 'ph'));
+});
+
+test('nothing new takes a name that a dosing plan uses, or used last', async (t) => {
+  const { hub, owner, P, ok, get, put, post } = await setUp(t);
+  const add = async (key) => {
+    const { revision } = ok(await owner.call('GET', P)).project;
+    return owner.call('POST', `${P}/channels`, { revision, channel: { key, label: 'New', kind: 'sensor', type: 'number', unit: '', min: 0, max: 14 } });
+  };
+  ok(await owner.call('PUT', `${P}/design`, { channels: CHANNELS.filter((c) => c.key !== 'ph') }));
+  // Without a single reading of the old sensor, only the plan still knows its name.
+  await hub.restart(() => inDatabase(hub, (db) => { for (const [table, column] of [['samples', 'channel'], ['hourly', 'channel'], ['alerts', 'subject'], ['automation_log', 'output']]) db.prepare(`DELETE FROM ${table} WHERE ${column} = 'ph'`).run(); }));
+  assert.equal((await add('ph')).data.error, 'key_used');
+  ok(await post('off'));
+  await owner.stepUp();
+  ok(await put(null));
+  assert.equal((await get()).plan, null);
+  assert.equal((await add('ph')).data.error, 'key_used', 'its amounts still count');
+  ok(await add('ph_new'));
 });
 
 test('after a restore, the amounts are those of today, or count as used up', async (t) => {
@@ -760,6 +807,16 @@ test('dosing that waits for the owner raises an alert, and dosing that goes on b
   assert.deepEqual(await alertsOf(owner, ['dosing', 'off'], false), []);
 });
 
+test('the alert about a dose that was cut off stays during an emergency stop', async (t) => {
+  const { hub, owner, P, ok, phase } = await setUp(t);
+  await phase('dosing');
+  await hub.cutOff();
+  const [a] = await alertsOf(owner, ['dosing'], true);
+  ok(await owner.call('POST', `${P}/stop`));
+  await seconds(2.5);
+  assert.deepEqual((await alertsOf(owner, ['dosing'], true)).map((x) => x.id), [a.id]);
+});
+
 test('dosing that the hub switched off raises an alert, and dosing that the owner switched off does not', async (t) => {
   const { hub, owner, P, ok, post, automation } = await setUp(t);
   ok(await post('off'));
@@ -814,11 +871,30 @@ test('a snooze is over with the stop it was for, and what the hub stopped or can
   assert.equal((await alertsOf(owner, ['stop'], true))[0].detail, null, 'they can be read again');
   ok(await owner.call('POST', `${P}/stop/release`));
   const [off] = await alertsOf(owner, ['off'], true);
+  ok(await owner.call('POST', `${P}/stop`));
+  await seconds(2.5);
+  assert.deepEqual((await alertsOf(owner, ['off'], true)).map((x) => x.id), [off.id], 'a stop does not settle it');
   assert.deepEqual([off.subject, /hub pressed the emergency stop/.test(off.detail)], ['dosing', true]);
   ok(await post('off'));
-  assert.deepEqual(await alertsOf(owner, ALL, false), [], 'the owner leaves it off');
+  assert.deepEqual(await alertsOf(owner, ['dosing', 'off'], false), [], 'the owner leaves it off, also during a stop');
+  ok(await owner.call('POST', `${P}/stop/release`));
+  assert.deepEqual(await alertsOf(owner, ALL, false), []);
 
-  await edit("UPDATE dosing SET plan = 'x'");
+  const read = (sql) => {
+    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+    const row = db.prepare(sql).get();
+    db.close();
+    return row;
+  };
+  await edit("UPDATE dosing SET plan = 'x', enabled = 1, off_reason = NULL");
+  assert.deepEqual((await alertsOf(owner, ['off'], true)).map((a) => a.subject), ['plan']);
+  await seconds(1);
+  await hub.restart();
+  await seconds(2.5);
+  assert.equal((await get()).broken, true, 'the hub does not write over what it cannot read');
+  const { plan, enabled, off_reason: reason } = read('SELECT plan, enabled, off_reason FROM dosing');
+  assert.deepEqual([plan, enabled], ['x', null]);
+  assert.match(reason, /could not be read for a while/, 'so an alert opens should it be readable again');
   assert.deepEqual((await alertsOf(owner, ['off'], true)).map((a) => a.subject), ['plan']);
   await owner.stepUp();
   ok(await put(null));

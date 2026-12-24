@@ -21,6 +21,8 @@ const NAME = 'Dosing';
 const q = {
   load: db.prepare('SELECT * FROM dosing WHERE project = ?'),
   save: db.prepare('INSERT OR REPLACE INTO dosing (project, plan, state, enabled, off_reason, previewed) VALUES (:project, :plan, :state, :enabled, :offReason, :previewed)'),
+  // A plan that cannot be read stays as it is until the owner has decided. It must not start dosing should it be readable again.
+  saveState: db.prepare('UPDATE dosing SET state = :state, off_reason = CASE WHEN enabled = 1 THEN :why ELSE off_reason END, enabled = NULL WHERE project = :project'),
   log: db.prepare('INSERT INTO dosing_log (project, ts, type, data) VALUES (?, ?, ?, ?)'),
   recent: db.prepare('SELECT ts, type, data FROM dosing_log WHERE project = ? ORDER BY id DESC LIMIT ?'),
   trim: db.prepare('DELETE FROM dosing_log WHERE project = :project AND id <= (SELECT id FROM dosing_log WHERE project = :project ORDER BY id DESC LIMIT 1 OFFSET :keep)'),
@@ -61,7 +63,8 @@ function of(project) {
 }
 
 function save(d) {
-  q.save.run({ project: d.project, plan: JSON.stringify(d.plan), state: JSON.stringify(d.state), enabled: d.enabled ? 1 : null, offReason: d.offReason, previewed: d.previewed });
+  if (d.broken) q.saveState.run({ project: d.project, why: 'The saved plan could not be read for a while.', state: JSON.stringify(d.state) });
+  else q.save.run({ project: d.project, plan: JSON.stringify(d.plan), state: JSON.stringify(d.state), enabled: d.enabled ? 1 : null, offReason: d.offReason, previewed: d.previewed });
   d.savedAt = uptime();
   d.unsaved = false;
 }
@@ -273,6 +276,14 @@ export function byHand(project, key) {
 }
 /** Does dosing rely on this output, as a pump or as the mixer? */
 export const reliesOn = (project, key) => usesOutput(project, key) || of(project).plan?.mixer === key;
+/** Is this sensor or output named in the plan? */
+export const inPlan = (project, key) => named(of(project).plan, key);
+const named = (plan, key) => !!plan && [...Object.values(plan.sensors), plan.mixer, ...pumpsOf(plan).map((p) => p.output)].includes(key);
+/** Or was it in the last one, or are amounts still counted for it? Then nothing new may take its key. */
+export function remembers(project, key) {
+  const d = of(project), { used, other, leaving, dose } = d.state || {};
+  return inPlan(project, key) || named(countedPlan(d), key) || !!used?.some((e) => e.output === key) || Object.hasOwn(other || {}, key) || Object.hasOwn(leaving || {}, key) || dose?.output === key;
+}
 /** Does the project use dosing at all? Only then its page is shown. */
 export const hasDosing = (project) => !!of(project).plan || of(project).broken;
 /** What goes on only once the owner has looked: { kind, subject, label, detail }. Dosing that waits and then goes on by itself is not in it. */

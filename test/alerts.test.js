@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Hub, tempDir, removeDir, MINUTE, HOUR, SECOND } from './support/hub.js';
+import { openDatabase } from '../tools/lib/database.js';
 
 const dir = tempDir();
 for (const k of Object.keys(process.env)) if (k.startsWith('EG_')) delete process.env[k];
@@ -531,7 +532,7 @@ test('reading, acknowledging and snoozing over the network', async (t) => {
   await owner.call('PATCH', `/api/projects/${p.id}`, { sim: false });
   const c = p.channelDefs.find((x) => x.kind === 'sensor' && (x.warnHigh ?? x.warnLow) !== undefined);
   await hub.restart(() => {
-    const d = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+    const d = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
     const add = d.prepare("INSERT INTO alerts (project, kind, subject, simulated, label, value, bound, unit, opened, cleared, reason) VALUES (?, ?, ?, 0, 'Made-up', 9, 8, 'pH', ?, ?, ?)");
     for (let i = 0; i < 60; i++) add.run(p.id, 'high', c.key, hub.now() - HOUR + i, hub.now() - HOUR + i + 1, 'over');
     // The restarted hub has no reading of it, so it can neither end nor repeat.

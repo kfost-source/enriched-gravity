@@ -188,7 +188,7 @@ function tryWrite(fn) {
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 /** automation.js checks every command here, and once more just before it is delivered. */
-let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, offConfirmed: () => {}, owed: () => false, unreadable: () => false, safeOf: (_project, c) => restValue(c), stopped: () => false, forPeople: () => false, overDay: () => null, simulated: () => {} };
+let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, replying: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, offConfirmed: () => {}, owed: () => false, unreadable: () => false, safeOf: (_project, c) => restValue(c), stopped: () => false, forPeople: () => false, overDay: () => null, simulated: () => {} };
 export const setOutputGuard = (g) => (guard = g);
 /** The settings cannot be read, so only the controllers know what is safe for real hardware. */
 export const safeUnknown = (project) => !project.sim?.enabled && guard.unreadable(project);
@@ -200,6 +200,11 @@ const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must 
 // every sync until the controller confirms it. This is when to give up on one that never does.
 const CONFIRM_TTL = 5 * 60_000;
 const commands = new Map(); // projectId -> [cmd]
+
+/** Real hardware has done it already, as it said while the project was in Simulation. */
+export function dropOff(pid, key) {
+  for (const c of commands.get(pid) || []) if (c.channel === key && c.off && waiting(c)) c.status = 'superseded';
+}
 
 /**
  * When a button was pressed, in hubClock() time. The browser works it out from the last time the hub
@@ -230,6 +235,7 @@ export function noPressBefore(project) {
   for (const c of project.channels) if (c.kind === 'actuator') offs[c.key] = hubClock();
 }
 const waiting = (x) => x.status === 'pending' || x.status === 'sent';
+export const commandWaits = (pid, key) => (commands.get(pid) || []).some((c) => c.channel === key && waiting(c));
 
 export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source, overDay } = {}) {
   const c = project.channels.find((x) => x.key === channelKey);
@@ -307,9 +313,10 @@ function stillAllowed(project, cmd) {
   return project.aiControl || !cmd.by.startsWith('ai:');
 }
 
-function expire(pid, c) {
+/** @param why what the controller said, when it refused */
+function expire(pid, c, why) {
   c.status = 'expired';
-  broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by });
+  broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by, ...(why && { why }) });
 }
 
 /** The project now uses its other data source: nothing from the old one may carry over, except an "off" on its way to real hardware. */
@@ -380,6 +387,21 @@ function simOf(project) {
 export function simulatedMachine(project, name) {
   if (!project.sim?.enabled || !project.channels.some((c) => c.sim?.machine === name)) return null;
   return ((simOf(project).machines ||= {})[name] ||= MACHINES[name]());
+}
+
+/** What an output is set to in Simulation. */
+export const simulatedValue = (project, key) => simOf(project).vals[key];
+/** After its range changed, an output that was off is off again, at its new safe value. */
+export function restSimulated(project, c) {
+  simOf(project).vals[c.key] = guard.safeOf(project, c);
+  ingest(project, { [c.key]: simOf(project).vals[c.key] });
+}
+/** Its last reading, once a sensor or output is no longer in the design. */
+export function forgetReading(pid, key) {
+  const L = live.get(pid);
+  if (!L) return;
+  delete L.values[key];
+  delete L.saved[key];
 }
 
 function simStep(project, dt) {
@@ -704,6 +726,12 @@ export function registerTelemetry(route) {
           }
         }
       }
+      // It has just said why it did not. An "off" goes on until it is confirmed.
+      const declined = body.refused && typeof body.refused === 'object' && !Array.isArray(body.refused) ? Object.entries(body.refused).slice(0, 50) : [];
+      for (const [id, why] of declined) {
+        const c = q.find((x) => x.id === id && x.status === 'sent' && !x.off && x.nodes.has(node.id));
+        if (c) expire(project.id, c, S.cleanText(why, 160, 'no reason given'));
+      }
       sweepCommands();
       // Deliver each command to the node that reports that channel (or to the only node). If nobody
       // knows which one that is, an "off" goes to all of them.
@@ -737,6 +765,10 @@ export function registerTelemetry(route) {
         commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: c.off && node.limits === null ? t : t - age, ...(c.off && guard.unreadable(project) && { safe: true }) });
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
+      guard.replying(project, commandsOut.some((x) => {
+        const c = project.channels.find((y) => y.key === x.channel);
+        return !c || guard.isSafe(project, c, x.value);
+      }));
     }
     if (firstContact || t - (node.saved || 0) > 60_000) {
       node.saved = t;

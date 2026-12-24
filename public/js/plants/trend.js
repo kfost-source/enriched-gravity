@@ -12,13 +12,16 @@ const H = 120, TOP = 10, BOTTOM = 10;
  * @param range   [low, high] in display units, or null
  * @param rangeText the same range in words
  * @param format  value => text with unit
+ * @param when    time => text
+ * @param label   what a screen reader says about it
  */
-export function trendChart({ title, points, range, rangeText, format }) {
+export function trendChart({ title, points, range, rangeText, format, when = dateTime, label }) {
   const read = h('span.num.small');
-  const plot = h('div.trend-plot', { tabindex: 0, role: 'img', style: { height: `${H}px` }, 'aria-label': `${title}: ${points.length} readings, latest ${format(points.at(-1)[1])}. The same numbers are in the log below.` });
+  const plot = h('div.trend-plot', { tabindex: 0, role: 'img', style: { height: `${H}px` }, 'aria-label': label ?? `${title}: ${points.length} readings, latest ${format(points.at(-1)[1])}. The same numbers are in the log below.` });
   const showLatest = () => (read.textContent = `Latest ${format(points.at(-1)[1])}`);
   showLatest();
 
+  const day = when === dateTime ? shortDay : when;
   const values = points.map((p) => p[1]).concat(range || []);
   let lo = Math.min(...values), hi = Math.max(...values);
   const room = (hi - lo || 1) * 0.12;
@@ -49,7 +52,7 @@ export function trendChart({ title, points, range, rangeText, format }) {
     marker.setAttribute('cy', y(v));
     guide.setAttribute('visibility', 'visible');
     marker.setAttribute('visibility', 'visible');
-    read.textContent = `${format(v)} · ${dateTime(t)}`;
+    read.textContent = `${format(v)} · ${when(t)}`;
   }
   function leave() {
     picked = -1;
@@ -80,6 +83,6 @@ export function trendChart({ title, points, range, rangeText, format }) {
   watch.observe(plot);
 
   const el = h('figure.trend', h('figcaption.row.between', h('span.small.muted', title), read), plot,
-    h('div.row.between.small.faint', h('span', shortDay(t0)), range ? h('span.trend-key', h('i'), `Target now ${rangeText}`) : null, h('span', shortDay(points.at(-1)[0]))));
+    h('div.row.between.small.faint', h('span', day(t0)), range ? h('span.trend-key', h('i'), `Target now ${rangeText}`) : null, h('span', day(points.at(-1)[0]))));
   return { el, destroy: () => watch.disconnect() };
 }

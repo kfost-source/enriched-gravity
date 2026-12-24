@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Automation tab: schedules, rules and limits, their preview, and what is happening now.
 // Loaded only when the tab is opened.
-import { h, blank, clear, icon, field, select, toast, toggle, confirmDialog, dateTime } from '../dom.js';
+import { h, blank, clear, icon, field, select, toast, toggle, confirmDialog } from '../dom.js';
 import { api } from '../api.js';
-import { amount, countdown, describe, describeLimits, duration } from '../automation/words.js';
+import { amount, countdown, describe, describeLimits, duration, projectClock } from '../automation/words.js';
 import { limitsDialog, manualDialog, ruleDialog, scheduleDialog } from '../automation/forms.js';
 import { drawPreview } from '../automation/preview.js';
 
@@ -13,7 +13,7 @@ const sheets = ['plants', 'automation'].filter((n) => ![...document.querySelecto
 
 const isDosing = (c) => /^(ph|ec|orp|ms\/cm|[µμu]s\/cm)$/i.test(c.unit.trim()) || /^(ph|ec|orp)(_|$)|_(ph|ec|orp)$/.test(c.key);
 
-export async function automationTab(body, getProject, values, onStopChange, press, machine) {
+export async function automationTab(body, getProject, values, onStopChange, press, machine, addOutput) {
   const project = getProject(), base = `/api/projects/${project.id}`;
   const channels = () => getProject().channelDefs;
   const channel = (k) => channels().find((c) => c.key === k);
@@ -42,9 +42,11 @@ export async function automationTab(body, getProject, values, onStopChange, pres
     const next = await api.get(`${base}/automation`, { background: true });
     take(next);
   }
+  /** The zone that times are meant in. Until there is anything that uses one, it is the zone of this device. */
+  const zoneOf = () => (a.doc.programs.length || Object.keys(a.doc.limits).length ? a.doc.timeZone : Intl.DateTimeFormat().resolvedOptions().timeZone);
   /** Save a changed document. Throws, so that a dialog can show the reason. */
   async function save(patch, ok) {
-    const zone = a.doc.programs.length || Object.keys(a.doc.limits).length ? a.doc.timeZone : Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const zone = zoneOf();
     const was = a.enabled;
     try {
       take(await api.put(`${base}/automation`, { base: a.base, doc: { ...a.doc, timeZone: zone, ...patch } }));
@@ -52,7 +54,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
       if (e.code === 'automation_changed') await refresh();
       throw e;
     }
-    toast(was && !a.enabled ? 'Saved. Automation is off until you preview it and switch it on again.' : ok || 'Saved', was && !a.enabled ? '' : 'ok');
+    toast(was && !a.enabled ? 'Saved. Automation is off until you preview it and switch it on again.' : (typeof ok === 'function' ? ok() : ok) || (patch.programs && !a.simulation ? 'Saved. It does not run on live hardware yet.' : 'Saved'), was && !a.enabled ? '' : 'ok');
   }
   const putProgram = (p) => save({ programs: a.doc.programs.some((x) => x.id === p.id) ? a.doc.programs.map((x) => (x.id === p.id ? p : x)) : [...a.doc.programs, p] });
 
@@ -70,7 +72,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
     }
     if (nothing()) {
       return h('section.card', blank(machine ? { ic: 'bolt', title: 'The machine runs by itself', text: 'Its own controller decides when to mix, check and deliver. There is nothing to schedule here.', action: h('a.btn', { href: `#/p/${project.id}/dashboard` }, 'See what it is doing') }
-        : { ic: 'bolt', title: 'Nothing to switch yet', text: 'Schedules, rules and limits are for outputs such as a pump or a fan, and this project has none. Ask your AI to add them, or paste a design on the AI tab.', action: h('a.btn', { href: `#/p/${project.id}/ai` }, 'Go to the AI tab') }));
+        : { ic: 'bolt', title: 'Nothing to switch yet', text: 'Schedules, rules and limits are for outputs such as a pump or a fan, and this project has none. ' + (addOutput ? 'Add one here, or ask your AI to design them.' : 'Ask your AI to design them, or paste a design on the AI tab.'), action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, addOutput ? h('button.btn.primary', { type: 'button', on: { click: addOutput } }, icon('plus', 14), 'Add output') : null, h('a.btn', { href: `#/p/${project.id}/ai` }, 'Go to the AI tab')) }));
     }
     const programs = a.doc.programs.filter((p) => p.on);
     const text = a.enabled ? 'Your schedules and rules are running, in Simulation.'
@@ -102,8 +104,9 @@ export async function automationTab(body, getProject, values, onStopChange, pres
     };
     show();
     chips.push(show);
+    const ran = !L ? '' : a.simulation ? ` · Ran ${duration(o.todayMs / 1000)} today` : o.todayMs ? ` · Counted as on for ${duration(o.todayMs / 1000)} today` : '';
     return h('li.auto-out', h('div.grow', h('div.row.wrap', h('b', c.label), chip), h('div.small', why),
-      h('div.small.faint', a.broken ? 'Limits unknown' : lines.length ? lines.join(' · ') : 'No limits', L ? ` · Ran ${duration(o.todayMs / 1000)} today` : '')),
+      h('div.small.faint', a.broken ? 'Limits unknown' : lines.length ? lines.join(' · ') : 'No limits', ran)),
     h('div.row.wrap', o.manualLeftMs !== null ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: back to automatic`, on: { click: () => run('automation/manual', { channel: c.key }, 'Automatic again') } }, 'Back to automatic')
       : o.automatic ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: set by hand`, on: { click: () => manualDialog({ output: c, current: v, save: async (value, minutes) => {
         const pressed = press();
@@ -116,15 +119,17 @@ export async function automationTab(body, getProject, values, onStopChange, pres
           take(await (await import('../dosing/ask.js')).askAndSend(e, () => send({ ...press(), source: pressed.source, overDay: pressed.pressed })));
         }
       } }) } }, 'By hand') : null,
-    a.broken ? null : h('button.btn.sm', { type: 'button', 'aria-label': `Limits for ${c.label}`, on: { click: () => limitsDialog({ output: c, limits: L, channels: channels(), save: (next) => { const limits = { ...a.doc.limits, [c.key]: next }; if (!next) delete limits[c.key]; return save({ limits }, 'Limits saved. They hold from now on.'); } }) } }, 'Limits')));
+    a.broken ? null : h('button.btn.sm', { type: 'button', 'aria-label': `Limits for ${c.label}`, on: { click: () => limitsDialog({ output: c, limits: L, channels: channels(), zone: projectClock(zoneOf()).name, save: (next) => { const limits = { ...a.doc.limits, [c.key]: next }; if (!next) delete limits[c.key]; return save({ limits }, () => (a.unprotected.length ? `Limits saved in the hub. Not confirmed yet by: ${a.unprotected.join(', ')}` : 'Limits saved. They hold from now on.')); } }) } }, 'Limits')));
   }
 
   function programRow(p) {
     const fault = a.enabled && p.on ? a.faults[p.id] : null;
     const edit = () => (p.type === 'schedule' ? scheduleDialog : ruleDialog)({ program: p, outputs: outputs(), sensors: sensors(), limits: a.doc.limits, batches, save: putProgram });
     const usable = channel(p.output) && (p.type === 'schedule' || channel(p.sensor));
-    return h('li.auto-out', toggle(p.on, (on) => putProgram({ ...p, on }).catch((e) => { say(e); draw(); }), `${p.name} is on`),
-      h('div.grow', h('b', p.name), h('div.small.muted', describe(p, channel, batches)), fault ? h('div.small.warn-text', `Not running: ${fault}`) : null),
+    // The switch means "include it". It is green only while it really runs.
+    const idle = p.on && !a.enabled ? a.simulation ? 'Not running: automation is off.' : 'Not running: schedules and rules do not switch live hardware yet.' : null;
+    return h('li.auto-out', { class: idle ? 'idle' : '' }, toggle(p.on, (on) => putProgram({ ...p, on }).catch((e) => { say(e); draw(); }), `${p.name} is on`),
+      h('div.grow', h('b', p.name), h('div.small.muted', describe(p, channel, batches)), fault ? h('div.small.warn-text', `Not running: ${fault}`) : idle ? h('div.small.faint', idle) : null),
       h('div.row', usable ? h('button.btn.sm.ghost', { type: 'button', 'aria-label': `Edit ${p.name}`, on: { click: edit } }, icon('cog', 15)) : null,
         h('button.btn.sm.ghost', { type: 'button', 'aria-label': `Delete ${p.name}`, on: { click: async () => {
           if (await confirmDialog('Delete this?', `“${p.name}” will be removed.`, 'Delete')) await save({ programs: a.doc.programs.filter((x) => x.id !== p.id) }, 'Deleted').catch(say);
@@ -159,7 +164,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
       h('div.mt', button), result));
     drawn?.destroy();
     drawn = null;
-    if (shown?.print === a.base) drawn = drawPreview(result, shown.r, { channel, programs: a.doc.programs });
+    if (shown?.print === a.base) drawn = drawPreview(result, shown.r, { channel, programs: a.doc.programs, timeZone: a.doc.timeZone });
     previewFor = a.base + a.previewed;
   }
   let drawn = null, previewFor = null;
@@ -177,16 +182,18 @@ export async function automationTab(body, getProject, values, onStopChange, pres
       return;
     }
     clear(now).append(status(), outputs().length ? h('section.card.mt-lg', h('h2', 'Outputs'), h('ul.plain.mt', outputs().map(outputRow))) : h('div.card.mt-lg', h('p.muted', 'This project has no outputs yet.')));
-    const add = (dialog, extra) => dialog({ outputs: outputs(), limits: a.doc.limits, batches, save: putProgram, ...extra });
+    const add = (dialog, extra) => dialog({ outputs: outputs(), limits: a.doc.limits, batches, zone: projectClock(zoneOf()).name, save: putProgram, ...extra });
     clear(list).append(h('section.card.mt-lg', h('div.row.between.wrap', h('h2', 'Schedules and rules'),
       outputs().length && !a.broken ? h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: () => add(scheduleDialog) } }, icon('plus', 14), 'Schedule'),
         sensors().length ? h('button.btn.sm', { type: 'button', on: { click: () => add(ruleDialog, { sensors: sensors() }) } }, icon('plus', 14), 'Rule') : null) : null),
+    !a.simulation ? h('p.small.warn-text.mt', 'These do not switch live hardware yet. You can prepare them here and try them in Simulation, which shows made-up values instead of your real ones.') : null,
     a.doc.programs.length ? h('ul.plain.mt', a.doc.programs.map(programRow)) : h('p.muted.mt', 'A schedule switches something by the clock. A rule follows a sensor.'),
     a.doc.programs.length ? h('p.small.faint.mt', `Times are in the time zone ${a.doc.timeZone.replaceAll('_', ' ')}.`) : null));
     if (previewFor !== a.base + a.previewed) drawPreviewCard();
-    clear(logBox).append(h('section.card.mt-lg', h('h2', 'What happened'), a.log.length ? h('ul.plain.auto-log.mt', a.log.map((x) => {
+    const zone = projectClock(zoneOf(), a.log.length ? a.log.map((x) => x.ts) : undefined);
+    clear(logBox).append(h('section.card.mt-lg', h('h2', 'What happened'), a.log.length && zone.name ? h('p.small.faint', `Times are in the time zone of the project, ${zone.name}.`) : null, a.log.length ? h('ul.plain.auto-log.mt', a.log.map((x) => {
       const c = channel(x.output);
-      return h('li', h('span.num.muted', dateTime(x.ts)), ` ${c?.label ?? x.output}: ${c ? amount(c, x.value) : x.value}`, h('span.muted', ` (${{ program: x.reason, limit: `limit: ${x.reason}`, stop: 'emergency stop', manual: 'by hand', idle: x.reason || 'nothing asks for it' }[x.cause] ?? x.cause})`));
+      return h('li', h('span.num.muted', zone.long(x.ts)), ` ${c?.label ?? x.output}: ${c ? amount(c, x.value) : x.value}`, h('span.muted', ` (${{ program: x.reason, limit: `limit: ${x.reason}`, stop: 'emergency stop', manual: 'by hand', idle: x.reason || 'nothing asks for it' }[x.cause] ?? x.cause})`));
     })) : h('p.muted.mt', 'Every switch made by a schedule, a rule or a limit is listed here.')));
     const canDose = !getProject().dosing && channels().some((c) => c.kind === 'sensor' && /(^|_)ph($|_)/i.test(c.key)) && channels().some((c) => c.kind === 'actuator' && c.type === 'boolean');
     if (canDose) logBox.append(h('p.small.muted.mt', 'Small pumps that keep pH and EC in range have a page of their own: ', h('a.in-text', { href: `#/p/${project.id}/dosing` }, 'Dosing'), '.'));
