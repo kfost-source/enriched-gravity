@@ -148,6 +148,7 @@ export function allowanceOf(ctx) {
   // A controller is limited once its signature is checked. Refusing a wrong one, or saying that the
   // hub is well, costs about as much as sending a file of the app, which is not limited either.
   if (path === '/api/node/v1/sync' || path === '/api/health') return null;
+  if (path.startsWith('/api/in/')) return `ip:links:${ctx.ip}`; // a device gone wild must not use up what its owner needs to sign in
   return `ip:${/^\/(mcp|oauth|\.well-known)(\/|$)/.test(path) ? 'agents' : ''}:${ctx.ip}`;
 }
 

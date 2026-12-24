@@ -14,7 +14,7 @@ export function words(a, over = !!a.recovering) {
     high: [`${a.label} ${is} too high`, worst],
     end: [`${a.label} ${is} at the end of its scale`, `It ${over ? 'read' : 'reads'} ${num(a.value)}${unit(a)}, the end of what this sensor can show. Check the sensor and its wiring.`],
     silent: [`${a.label} ${over ? 'was' : 'is'} silent`, `Last reading ${dateTime(a.value)}. Check the sensor and its wiring.`],
-    offline: [`Controller “${a.label}” ${is} offline`, `Last heard from ${dateTime(a.value)}. Check its power and network.`],
+    offline: [`${a.subject?.startsWith('l_') ? 'Equipment' : 'Controller'} “${a.label}” ${is} offline`, `Last heard from ${dateTime(a.value)}. Check its power and network.`],
     stop: [over ? 'The emergency stop was pressed' : 'The emergency stop is on', a.detail || 'Every output is told to go to its safe value and stay there until you release the stop.'],
     limited: [over ? `A limit held back ${a.label}` : `A limit holds back ${a.label}`, a.detail ? `Reason: ${a.detail}.` : ''],
     date: ['The date of the hub may be wrong', `The hub says it is ${dateTime(a.value)}, but its last records are from ${dateTime(a.bound)}. Until you confirm the date, no old history is deleted. If it is wrong, set the clock of the computer the hub runs on.`],

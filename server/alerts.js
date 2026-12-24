@@ -7,7 +7,7 @@ import { log } from './log.js';
 import { col, db, dispensable } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
-import { latest, broadcast, nodeView } from './telemetry.js';
+import { latest, broadcast, linksOf, nodeView, quietOf } from './telemetry.js';
 import { automationState } from './automation.js';
 import { JUST_STOPPED } from './limits.js';
 import { doubtfulDate, mayClean } from './lived.js';
@@ -46,16 +46,17 @@ const q = {
  * 'bad' (a problem), 'ok' (clearly none), 'between' (too close to call) or 'unknown' (nothing recent
  * to go by). What is not in the list at all does not exist any more.
  */
-export function look(project, readings, nodes, t, lastSeenOf = () => null, auto = null) {
+export function look(project, readings, nodes, t, lastSeenOf = () => null, auto = null, links = [], quiet = {}) {
   const out = [];
   const live = !project.sim?.enabled;
   // A time in the future was written before the clock was set back, so it proves nothing about now.
   const ahead = (x) => x > t + 5 * SECOND;
-  const here = nodes.map((n) => ({ ...n, online: n.online && !ahead(n.lastSeen) }));
+  const here = [...nodes, ...links].map((n) => ({ ...n, online: n.online && !ahead(n.lastSeen) }));
   const online = here.some((n) => n.online);
   for (const c of project.channels) {
     if (c.kind !== 'sensor') continue;
-    const r = readings[c.key], recent = !!r && !ahead(r.t) && t - r.t <= SILENT;
+    const silent = (live && quiet[c.key]) || SILENT; // equipment on a link may speak only now and then
+    const r = readings[c.key], recent = !!r && !ahead(r.t) && t - r.t <= silent;
     const onOff = c.type === 'boolean';
     const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, onOff, at: r?.t };
     const v = r?.v, span = c.max - c.min;
@@ -77,11 +78,11 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
       const seen = r && !ahead(r.t) ? r.t : Math.max(r?.t || 0, lastSeenOf(c.key) || 0);
       // When the controller it came from is away, that is the alert. An old controller that listed the
       // sensor once, before another took over, does not count. (After a restart, its time can be a minute old.)
-      const away = !online || here.some((n) => !n.online && n.channels.includes(c.key) && !(seen > n.lastSeen + SILENT));
-      if (seen) out.push({ ...about, kind: 'silent', hold: 0, back: HOLD_BACK, onOff: false, at: seen, value: Math.min(seen, t), bound: null, unit: '', state: ahead(seen) ? (away ? 'unknown' : 'bad') : t - seen <= FRESH ? 'ok' : away ? 'unknown' : t - seen > SILENT ? 'bad' : 'between' });
+      const away = !online || here.some((n) => !n.online && n.channels.includes(c.key) && !(seen > n.lastSeen + (n.quiet ?? SILENT)));
+      if (seen) out.push({ ...about, kind: 'silent', hold: 0, back: HOLD_BACK, onOff: false, at: seen, value: Math.min(seen, t), bound: null, unit: '', state: ahead(seen) ? (away ? 'unknown' : 'bad') : t - seen <= FRESH ? 'ok' : away ? 'unknown' : t - seen > silent ? 'bad' : 'between' });
     }
   }
-  if (live) for (const n of here) if (n.lastSeen) out.push({ kind: 'offline', subject: n.id, label: n.name, unit: '', hold: 0, back: HOLD_BACK, at: n.lastSeen, value: Math.min(n.lastSeen, t), bound: null, state: n.online ? 'ok' : ahead(n.lastSeen) || t - n.lastSeen > SILENT ? 'bad' : 'between' });
+  if (live) for (const n of here) if (n.lastSeen && !n.node) out.push({ kind: 'offline', subject: n.id, label: n.name, unit: '', hold: 0, back: HOLD_BACK, at: n.lastSeen, value: Math.min(n.lastSeen, t), bound: null, state: n.online ? 'ok' : ahead(n.lastSeen) || t - n.lastSeen > (n.quiet ?? SILENT) ? 'bad' : 'between' });
   if (auto) {
     // What automation says about itself. Nothing is worked out a second time here.
     const about = { unit: '', value: null, bound: null, at: t };
@@ -94,7 +95,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
     }
     // Away is an alert of its own; whether it holds the limits shows once it is back. And when the limits
     // cannot be read, nobody knows what it should confirm.
-    if (live) for (const n of here) out.push({ ...about, kind: 'unprotected', subject: n.id, label: n.name, hold: HOLD, back: HOLD_SWITCH, state: auto.unreadable ? 'unknown' : !auto.unprotected.some((x) => x.id === n.id) ? 'ok' : n.online ? 'bad' : 'unknown' });
+    if (live) for (const n of here.slice(0, nodes.length)) out.push({ ...about, kind: 'unprotected', subject: n.id, label: n.name, hold: HOLD, back: HOLD_SWITCH, state: auto.unreadable ? 'unknown' : !auto.unprotected.some((x) => x.id === n.id) ? 'ok' : n.online ? 'bad' : 'unknown' });
   }
   return out;
 }
@@ -141,7 +142,7 @@ function watchProject(p, w, t, dt, save, auto) {
   };
   const exists = new Set();
   let changed = false;
-  for (const x of look(p, latest(p.id), nodes, t, lastSeenOf, auto)) {
+  for (const x of look(p, latest(p.id), nodes, t, lastSeenOf, auto, linksOf(p.id), quietOf(p.id))) {
     const k = keyOf(p.id, x);
     let row = open.get(k);
     exists.add(k);

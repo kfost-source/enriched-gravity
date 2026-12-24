@@ -160,7 +160,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
   /** Values that have stopped arriving are greyed out, and say how old they are. */
   function freshness(now) {
     if (off) nameOff();
-    const old = saved || !lastT || now - lastT > STALE_MS;
+    const old = saved || !lastT || now - lastT > Math.max(STALE_MS, to.quiet?.() || 0);
     if (old && (saved || ch.kind === 'sensor')) state.textContent = lastT ? `Last reading ${ago(lastT)}` : 'No reading yet';
     if (old === stale) return;
     stale = old;

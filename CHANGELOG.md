@@ -44,6 +44,15 @@ devices, controllers and AI connections.
 - **Device drivers** for common sensors and relays, and a client for ESP32 and Pico W boards.
 - **Devices on your network:** Zigbee2MQTT, ESPHome, Tasmota and others are found through an MQTT server. Only tested with simulated devices.
   See [DEVICES.md](hardware/DEVICES.md#devices-on-your-network).
+- **The hub on a web server.** `sh deploy/setup.sh hub.example.org` starts it in a container with its own HTTPS certificate, so the dashboard
+  opens from anywhere. See [docs/hosting.md](docs/hosting.md).
+- **Connect equipment**, on the Hardware tab: a secret address for anything that can call one, with steps for Home Assistant, Shelly, ESPHome, LoRaWAN,
+  Node-RED, Python and more. The readings that arrive are listed, and you pick which ones go on the dashboard.
+- **A program at home** (`hardware/home.py`) finds Zigbee2MQTT, ESPHome, Tasmota and other devices that use MQTT, and passes on the readings you
+  pick to a hub somewhere else. It is paired with a one-time code instead of a copied key.
+- **Download the programs for controllers** from the hub itself.
+- Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
+  one stays away.
 - **Start with the computer:** an installer for Windows and for Linux with systemd. It also updates the hub, puts the version
   before back if the new one does not start, and can undo the last update. Try it with `--dry-run` first.
 - **Install it as an app.** It then opens without the hub and shows the last known readings with their age. This needs
@@ -60,6 +69,7 @@ devices, controllers and AI connections.
 - **Your own colors:** choose the accent, "on and good", background, cards and text under **Settings**, for the dark and the light look separately.
   All text stays readable, dashboards and the twin keep their own colors, and warnings, alarms and the emergency stop stay yellow and red.
   The choice is kept on each device.
+- **Settings** end with the version of the app and a link to what changed in it.
 
 ### Safer
 

@@ -41,7 +41,7 @@ export async function offlineChecks(fx, check, shots) {
     await check('offline: only the listed fields are saved', async () => {
       const k = await kept(page), text = JSON.stringify(k);
       assert.deepEqual(Object.keys(k).sort(), ['gap', 'projects', 'saved', 'signIn', 'until']);
-      const allowed = ['channelDefs', 'id', 'name', 'nodes', 'nodesOnline', 'scene', 'sim', 'tier', 'tierName', 'values'];
+      const allowed = ['channelDefs', 'id', 'links', 'linksOnline', 'name', 'nodes', 'nodesOnline', 'scene', 'sim', 'tier', 'tierName', 'values'];
       for (const p of k.projects) assert.deepEqual(Object.keys(p).sort(), allowed);
       assert.doesNotMatch(text, /SECRET-/);
       for (const secret of [hub.csrf, OWNER, ...Object.values(hub.cookies)]) assert.ok(!text.includes(secret), 'a secret was saved');
@@ -69,7 +69,7 @@ export async function offlineChecks(fx, check, shots) {
       assert.deepEqual(r, [...Array(6).fill('TypeError'), 1, '/sw.js']);
       // The browser reports each refusal as an error. These, and only these, were asked for.
       await wait(300);
-      const said = fx.events.splice(before).filter((e) => e.params.level === 'error').map((e) => e.params.text);
+      const said = await fx.errors(fx.events.splice(before));
       assert.deepEqual(said.filter((t) => !/Trusted Types policy|injection sink/.test(t)), []);
     });
 

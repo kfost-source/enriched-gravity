@@ -5,29 +5,39 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cfg } from './config.js';
+import { withoutRestore } from './backup.js';
+import { BackupError } from './backup-file.js';
+import { cfg, masterKey, masterKeyIsFixed } from './config.js';
 import { log } from './log.js';
 import { migrate, UpgradeError } from './migrations.js';
 
 const file = path.join(cfg.dataDir, 'enriched-gravity.db');
-export const db = new DatabaseSync(file);
-try {
-  fs.chmodSync(file, 0o600);
-} catch {
-  /* best effort */
-}
+export const db = open();
 
-// Upgrades come first: a database from a newer version must be refused before anything writes to it.
-db.exec('PRAGMA busy_timeout = 5000');
-try {
-  const { from, to, backup } = migrate(db, { backupDir: path.join(cfg.dataDir, 'backups') });
-  if (backup) log.info('upgraded', `database upgraded from version ${from} to ${to}. The previous one is saved as ${backup}`);
-  // FULL: whatever the hub has saved is on the disk before it goes on, so a power cut does not take it back. See dispensable().
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;'); // fullfsync: only macOS knows it, and only waits with it
-} catch (e) {
-  if (!(e instanceof UpgradeError)) throw e;
-  log.error('cannot_start', e.message);
-  process.exit(1);
+function open() {
+  try {
+    // From the key to the open database in one go: otherwise a restore could exchange both in between.
+    return withoutRestore(cfg.dataDir, masterKeyIsFixed ? null : masterKey, () => {
+      const db = new DatabaseSync(file);
+      try {
+        fs.chmodSync(file, 0o600);
+      } catch {
+        /* best effort */
+      }
+      // Upgrades come first: a database from a newer version must be refused before anything writes to it.
+      db.exec('PRAGMA busy_timeout = 5000');
+      const { from, to, backup } = migrate(db, { backupDir: path.join(cfg.dataDir, 'backups') });
+      if (backup) log.info('upgraded', `database upgraded from version ${from} to ${to}. The previous one is saved as ${backup}`);
+      // FULL: whatever the hub has saved is on the disk before it goes on, so a power cut does not take it back. See dispensable().
+      db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;'); // fullfsync: only macOS knows it, and only waits with it
+      db.prepare('SELECT count(*) FROM docs').get(); // from the first read on, a restore sees that the hub is running
+      return db;
+    });
+  } catch (e) {
+    if (!(e instanceof UpgradeError || e instanceof BackupError)) throw e;
+    log.error('cannot_start', e.message);
+    process.exit(1);
+  }
 }
 
 const putStmt = db.prepare('INSERT INTO docs (col, id, data) VALUES (?, ?, ?) ON CONFLICT (col, id) DO UPDATE SET data = excluded.data');
@@ -133,6 +143,7 @@ export const col = {
   oauthClients: new Collection('oauthClients'),
   projects: new Collection('projects'),
   nodes: new Collection('nodes'),
+  links: new Collection('links'),
 };
 
 const auditStmt = db.prepare('INSERT INTO audit (ts, actor, action, detail, ip) VALUES (?, ?, ?, ?, ?)');
