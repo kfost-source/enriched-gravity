@@ -113,7 +113,7 @@ function drawProjectNav() {
   document.documentElement.style.setProperty('--tabs', NAV.length + projects.length); // for tabs of equal width
   for (const a of projectNavEl.children) mark(a, here === a.hash || here.startsWith(`${a.hash}/`));
   mark(flagEl, here === '#/alerts');
-  for (const a of navEl.children) mark(a, a.getAttribute('href') === (here === '#/online' ? '#/ai' : here)); // opened from there
+  for (const a of navEl.children) mark(a, a.getAttribute('href') === (here === '#/online' ? '#/ai' : here.split('/', 2).join('/'))); // going online is opened from there
   // With tabs on top, many projects do not fit: keep the open one in sight.
   const open = projectNavEl.querySelector('.active');
   if (open && projectNavEl.scrollWidth > projectNavEl.clientWidth && open !== shownTab) projectNavEl.scrollLeft = open.offsetLeft - projectNavEl.offsetLeft - Math.min(40, (projectNavEl.clientWidth - open.offsetWidth) / 2);

@@ -22,8 +22,8 @@ export async function firstChecks(fx, check, shots, axe) {
       const brief = () => page.eval(`document.querySelector('textarea.mono').value`);
       const only = async () => (await hub.call('GET', '/api/projects')).projects;
 
+      await page.goto(`${hub.origin}/#/`);
       await check(`${size}: an empty hub says where to start`, async () => {
-        await page.goto(`${hub.origin}/#/`);
         await page.until(`document.querySelector('.pcard.add')`);
         assert.match(await page.eval(`document.querySelector('.grid > :first-child').innerText`), /Start here[^]*connect your equipment/);
         await picture('first-overview');
@@ -84,6 +84,7 @@ export async function firstChecks(fx, check, shots, axe) {
         await page.until(`document.querySelector('a[href="#/security/backups"]')`);
         await page.click('a[href="#/security/backups"]');
         await page.until(`(() => { const r = document.querySelector('#backups h2')?.getBoundingClientRect(); return document.querySelector('#backups .btn.primary') && document.querySelectorAll('.table').length && r.top >= 0 && r.bottom < innerHeight; })()`, 'the backups in sight');
+        assert.equal(await page.eval(`document.querySelector('.nav.primary .active')?.innerText.trim()`), 'Security');
         await page.click('#backups .btn.primary');
         await page.until(`document.querySelectorAll('.modal input').length === 3`);
         await page.eval(`(() => { const [own, one, two] = document.querySelectorAll('.modal input'); own.value = ${JSON.stringify(hub.password)}; one.value = two.value = '${PHRASE}'; two.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return 1; })()`);
