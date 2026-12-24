@@ -11,19 +11,21 @@ import http from 'node:http';
 import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
+import { freePort } from './support/hub.js';
 
-const PORT = 20000 + (process.pid % 10000); // below the ports systems hand out themselves, which other tests may be using
+const PORT = await freePort();
 const ORIGIN = `http://localhost:${PORT}`;
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-test-'));
 const root = path.resolve(import.meta.dirname, '..');
-let server;
+let server, log = '';
 
 before(async () => {
   server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(root, 'server/index.js')], {
     env: { ...process.env, EG_PORT: String(PORT), EG_DATA_DIR: dataDir, EG_SCRYPT_N: '16384', EG_ORIGIN: '' },
-    stdio: 'ignore',
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
-  for (let i = 0; i < 50; i++) {
+  for (const out of [server.stdout, server.stderr]) out.on('data', (c) => (log += c));
+  for (const deadline = Date.now() + 20_000; Date.now() < deadline && server.exitCode === null; ) {
     try {
       await fetch(ORIGIN + '/');
       return;
@@ -31,7 +33,7 @@ before(async () => {
       await new Promise((r) => setTimeout(r, 100));
     }
   }
-  throw new Error('server did not start');
+  throw new Error(`the hub did not start:\n${log}`);
 });
 after(async () => {
   // Wait until the server is really gone: Windows cannot delete a database that is still open.

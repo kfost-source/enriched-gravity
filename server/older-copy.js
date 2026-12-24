@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { STOPPED, stopReason, stoppedBecause } from './automation-format.js';
 import { keepStops, pauseAutomation } from './automation-restore.js';
 import { keepDosed } from './dosing-restore.js';
 import { UpgradeError } from './migrations.js';
@@ -166,7 +167,6 @@ export function markLastUsed(db, dataDir) {
   markFile(db, dataDir);
 }
 
-const REASON = 'An older copy of the data was put in place, so nobody can tell what was stopped since.';
 const nobodyKnows = () => {
   throw new Error('The database that was used last is not here.');
 };
@@ -174,9 +174,14 @@ const nobodyKnows = () => {
 function stopAll(db, done) {
   keepDosed(nobodyKnows, db, { undone: false });
   atOnce(db, () => {
+    const was = new Map(db.prepare('SELECT project, enabled, off_reason, stop FROM automation').all().map((r) => [r.project, r]));
     pauseAutomation(db);
     keepStops(nobodyKnows, db);
-    db.prepare('UPDATE automation SET off_reason = ? WHERE stop <> 0').run(REASON);
+    const put = db.prepare('UPDATE automation SET off_reason = ? WHERE project = ?');
+    for (const { project } of db.prepare('SELECT project FROM automation WHERE stop <> 0').all()) {
+      const row = was.get(project);
+      if (!row?.stop || !stopReason(row.off_reason)) put.run(stoppedBecause(STOPPED.olderCopy, row || {}), project);
+    }
     db.prepare("INSERT INTO audit (ts, actor, action, detail, ip) VALUES (?, 'system', 'older_copy', ?, '')").run(Date.now(), 'Outputs are stopped. Schedules, rules and dosing are off.');
     done();
   });

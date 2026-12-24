@@ -55,13 +55,46 @@ test('an older copy that is put in place by hand: outputs are stopped, schedules
   const a = await get();
   assert.deepEqual([a.enabled, a.stop], [false, true]);
   assert.match(a.offReason, /older copy/);
+  const alerts = async (kind) => {
+    for (let i = 0; ; i++) {
+      const open = (await owner.call('GET', '/api/alerts')).data.open.filter((x) => x.kind === kind);
+      if (open.length || i === 100) return open;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  };
+  assert.match((await alerts('stop'))[0].detail, /older copy.*hub stopped every output.*Look at your hardware/, 'the owner hears why');
   await hub.restart(() => {});
   assert.doesNotMatch(hub.log, OLDER, 'it is said once');
   assert.equal((await get()).stop, true, 'and holds');
   await owner.stepUp();
   assert.equal((await owner.call('POST', `${base}/stop/release`)).status, 200);
+  assert.match((await alerts('off'))[0].detail, /older copy.*switch them on again/, 'and that schedules are still off');
   await hub.restart(() => {});
   assert.deepEqual([(await get()).stop, (await get()).enabled], [false, false]);
+  // A press of the stop is no answer to that.
+  const waits = async () => (await owner.call('GET', '/api/alerts')).data.open.filter((x) => x.kind === 'off').length;
+  assert.equal((await owner.call('POST', `${base}/stop`)).status, 200);
+  assert.match((await get()).offReason, /pressed.*hub had switched off/);
+  await owner.stepUp();
+  assert.equal((await owner.call('POST', `${base}/stop/release`)).status, 200);
+  await new Promise((r) => setTimeout(r, 2500));
+  assert.equal(await waits(), 1);
+  // The owner leaves them off. After another older copy and its release, that is still so.
+  assert.equal((await owner.call('POST', `${base}/automation/off`)).status, 200);
+  assert.equal((await owner.call('POST', `${base}/stop`)).status, 200);
+  const pressed = (await alerts('stop'))[0];
+  assert.equal(pressed.detail, null);
+  assert.equal((await owner.call('POST', `/api/alerts/${pressed.id}/acknowledge`)).status, 200);
+  copy('off.db');
+  await hub.restart(() => {});
+  await hub.restart(() => put(file('off.db')));
+  const again = (await alerts('stop'))[0];
+  assert.match(again.detail, /older copy/);
+  assert.equal(again.acked, null, 'the owner has not seen this one');
+  await owner.stepUp();
+  assert.equal((await owner.call('POST', `${base}/stop/release`)).status, 200);
+  await new Promise((r) => setTimeout(r, 2500));
+  assert.deepEqual((await owner.call('GET', '/api/alerts')).data.open.map((x) => x.kind).filter((k) => ['stop', 'off'].includes(k)), []);
 });
 
 test('a copy from the same run is noticed too, and one from before there were marks', async (t) => {

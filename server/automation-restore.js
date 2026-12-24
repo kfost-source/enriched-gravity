@@ -2,7 +2,7 @@
 // What a restored backup may do to automation: nothing by itself. Settings come from the backup.
 // An emergency stop, running times and what real hardware is doing are facts of today, so they stay.
 import path from 'node:path';
-import { checkSaved } from './automation-format.js';
+import { OFF, STOPPED, checkSaved, isHubsReason, pressedAfter, stopReason, stoppedBecause } from './automation-format.js';
 import { SAVE_MS, endLater, hardwareView, newState, outOf, oweOff, oweRest, resumeOwed, safeOf } from './limits.js';
 import { migrate } from './migrations.js';
 
@@ -127,7 +127,8 @@ export function keepStops(current, next) {
       const project = parse(data), then = unknown ? null : parse(tried.projects.get(id));
       const times = keepTimes(was, unknown ? null : now, project, then), state = unknown ? times : keepOffs({ ...was, state: times }, now, project, then);
       if (stop === was.stop && state === was.state && !(off && was.enabled)) return;
-      const reason = !off || !was.enabled ? was.off_reason : unknown ? 'Nobody can tell what was stopped while another version was tried.' : 'It was off, or stopped, when the other version was given up.';
+      const reason = stop && !was.stop ? (now?.stop ? reasonOfStop(now.off_reason, was) : stoppedBecause(STOPPED.tried, was))
+        : !off || !was.enabled ? was.off_reason : !unknown && isHubsReason(now?.off_reason) ? now.off_reason : OFF.givenUp;
       const { set_print: _, ...values } = { ...was, state, stop, enabled: off ? null : was.enabled, off_reason: reason, revision: Math.max(was.revision, now?.revision ?? 0) };
       save.run(values);
     });
@@ -136,6 +137,13 @@ export function keepStops(current, next) {
     known.unknown ? CANNOT_TELL : null,
     known.damaged ? DAMAGED : null,
   ].filter(Boolean).join(' ') || null;
+}
+/** The stop comes from the version that was tried, and the schedules from before it. */
+function reasonOfStop(reason, was) {
+  const why = stopReason(reason);
+  if (why) return isHubsReason(reason) ? stoppedBecause(why, was) : reason;
+  if (was.enabled) return isHubsReason(reason) ? reason : OFF.givenUp;
+  return pressedAfter(was.off_reason);
 }
 const CANNOT_TELL = 'The newer or tried database cannot be read properly, so nobody can tell whether an emergency stop was on. It is on now in every project with outputs where that is so. Look at your hardware before you release it.';
 export const DAMAGED = 'Part of the database is damaged, so an emergency stop may be lost. Look at your hardware, and press the emergency stop again where you need it. Then restore a backup.';
@@ -235,7 +243,7 @@ function readTried(open, version) {
     // Only a version from before the table can be without it. Otherwise it is damaged, or has another form.
     const isOlder = versionOf(db) < version, has = hasTable(db);
     if (!has && !isOlder) return null;
-    const list = has ? db.prepare('SELECT project, stop, enabled, revision FROM automation').all() : [];
+    const list = has ? db.prepare('SELECT project, stop, enabled, off_reason, revision FROM automation').all() : [];
     if (!list.every((r) => [0, 1].includes(r.stop) && Number.isSafeInteger(r.revision))) return null;
     // One by one: what cannot be read says nothing about the other projects.
     const more = (sql, id) => {
@@ -292,6 +300,9 @@ export function carryAutomation(current, next, file) {
       // A row that cannot be read counts as stopped, here as in the hub.
       const { set_print: _, enabled: __, ...values } = { ...to, stop: row.stop || to.stop || !state ? 1 : 0, revision: Math.max(row.revision, to.revision) };
       if (state) values.state = state;
+      // Who pressed the stop goes with the stop. Whether schedules wait depends on those of the backup.
+      if (row.stop) values.off_reason = stopReason(row.off_reason) ? stoppedBecause(stopReason(row.off_reason), to) : pressedAfter(to.off_reason);
+      else if (values.stop && !to.stop) values.off_reason = stoppedBecause(STOPPED.unreadable, to);
       save.run(values);
     }
     next.exec('COMMIT');

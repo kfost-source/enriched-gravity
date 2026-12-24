@@ -22,7 +22,9 @@ import { fullChartChecks } from './lib/chart-check.js';
 import { wordsChecks } from './lib/words-check.js';
 import { connectChecks } from './lib/connect-check.js';
 import { lateChecks } from './lib/late-check.js';
+import { sourceChecks } from './lib/source-check.js';
 import { LEFTOVER, signInChecks } from './lib/signin-check.js';
+import { reachChecks } from './lib/reach-check.js';
 import { twinChecks } from './lib/twin-check.js';
 import { colorChecks } from './lib/colors-check.js';
 
@@ -155,13 +157,13 @@ try {
     });
     await check('a press carries its own time and source, and presses keep their order', async () => {
       const W = `.widget[data-key="${pump.key}"]`, press = () => page.eval(`document.querySelector('${W} .switch').click()`);
+      // Several presses at a fixed pace, made within the page: on a busy computer, each call from here takes too long.
+      const presses = (...pauses) => page.eval(`(async () => { for (const ms of ${JSON.stringify(pauses)}) { await new Promise((r) => setTimeout(r, ms)); document.querySelector('${W} .switch').click(); } return 1; })()`);
       // Answers are made up and slow, and what is sent is written down.
       await page.eval(`(() => { const real = window.fetch; window.__sent = []; window.__answer = { status: 200, body: { status: 'sent', source: 'live hardware' } };
         window.fetch = async (u, o) => { if (!String(u).endsWith('/commands')) return real(u, o); __sent.push({ ...JSON.parse(o.body), at: performance.now() }); await new Promise((r) => setTimeout(r, 600)); return new Response(JSON.stringify(__answer.body), { status: __answer.status, headers: { date: new Date().toUTCString() } }); }; return 1; })()`);
-      await press(); // on: sent
-      await press(); // off: sent at once, without waiting for the first
-      await press(); // on: waits
-      await press(); // off: at once, and the waiting "on" is dropped
+      // On: sent. Off: sent at once, without waiting for the first. On: waits. Off: at once, and the waiting "on" is dropped.
+      await presses(0, 0, 0, 0);
       await wait(200);
       assert.deepEqual((await page.eval('__sent')).map((x) => x.value), [1, 0, 0]);
       await wait(1500);
@@ -170,10 +172,7 @@ try {
       assert.ok(sent.every((x) => x.source === 'live hardware'));
       // The hub started moments ago, so its clock and this computer's agree.
       assert.ok(Math.abs(sent[0].pressed - Date.now()) < 5000, `pressed ${sent[0].pressed}`);
-      await press(); // on
-      await wait(100);
-      await press(); // off
-      await press(); // on: waits, and keeps the time of its own press
+      await presses(0, 100, 0); // on, off, and on again: that one waits, and keeps the time of its own press
       await wait(1500);
       const last = (await page.eval('__sent')).slice(3);
       assert.deepEqual(last.map((x) => x.value), [1, 0, 1]);
@@ -358,7 +357,7 @@ try {
   await accessChecks({ fx, furnished, check, axe: opt.axe });
 
   // Each has its own hub, and all spend most of their time waiting.
-  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots, opt.axe), wordsChecks(fx, check, opt.shots), lateChecks(fx, check), connectChecks(fx, check, opt.shots, opt.axe), signInChecks(fx, check, opt.shots, opt.axe)]);
+  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots, opt.axe), wordsChecks(fx, check, opt.shots), lateChecks(fx, check), connectChecks(fx, check, opt.shots, opt.axe), sourceChecks(fx, check, opt.shots, opt.axe), signInChecks(fx, check, opt.shots, opt.axe), reachChecks(fx, check, opt.shots, opt.axe)]);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);
@@ -581,7 +580,7 @@ try {
     await page.until(`document.querySelector('.linkbar:not(.hidden)')`);
     await hub.start();
     await page.until(`document.querySelector('.linkbar.hidden') && document.querySelector('${LINE}')`, 'recovery', 20_000);
-    await page.until(`document.querySelector('.marks .mark.ok')`);
+    await page.until(`document.querySelector('.marks .dot.pulse')`);
   });
   await page.close();
 } catch (e) {
