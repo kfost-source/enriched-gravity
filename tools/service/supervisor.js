@@ -540,7 +540,7 @@ export async function supervise({ app, data, settings, write, timing, stopped })
       while (!leave) {
         const now = request();
         if (now === null || (now && now.id !== stop.id)) break; // it may go on, or there is a new request to answer
-        await Promise.race([over, sleep(timing.second / 4)]);
+        await Promise.race([stopped, sleep(timing.second / 4)]); // not `over`: the timer above resolves that for this same request, and nothing would wait any more
       }
       return leave ? undefined : 'again';
     }

@@ -33,7 +33,7 @@ devices, controllers and AI connections.
 
 - **Limits for each output:** longest run and break, most per day, and conditions such as no pump while the tank is low.
   `eg_node.py` and the client for small boards also keep them without the hub.
-- **Emergency stop** on the pages of every project with outputs, always in sight. Releasing it needs a code from your authenticator app.
+- **Emergency stop** on the pages of every project with outputs, always in sight and within reach, also while a dialog is open. Releasing it needs a code from your authenticator app.
 - **An "Off" button** next to every slider. It sends exactly the safe value of that output.
 - **Alerts in the app** for readings out of range, silent sensors, offline controllers, limits that stepped in and the emergency stop,
   for dosing, schedules and rules that the hub stopped and that wait for you, and for a dosing pump that runs although it should be off.
@@ -82,6 +82,7 @@ devices, controllers and AI connections.
   every page of the project says so, and simulated cards look different.
 - **Honest about what does not run yet:** schedules on live hardware say that they are not running, limits say which controller has not confirmed them,
   and a controller that refuses a command can tell why. Update `eg_node.py` on your controllers for that.
+- **Simulation shows ordinary values** for sensors picked from equipment: a room at 21 °C and a leak sensor that is dry, not the middle of the range.
 - **Settings** end with the version of the app and a link to what changed in it.
 
 ### Safer

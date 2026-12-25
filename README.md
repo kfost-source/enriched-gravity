@@ -31,18 +31,34 @@ readings are simulated.*
 
 ## Quick start
 
-Requires Node.js 22.13 or newer. Nothing to install.
+1. **Get Node.js** 22.13 or newer from [nodejs.org](https://nodejs.org/en/download), if you don't have it. `node --version` shows
+   which one you have. The app needs nothing else.
+2. **Get the app.** With [Git](https://git-scm.com/), in the folder where it should live:
 
-```bash
-npm start
-```
+   ```bash
+   git clone https://github.com/kfost-source/enriched-gravity.git
+   ```
 
-The console prints a one-time **setup token** and the address (`http://localhost:8787`). Open it,
-then:
+   Without Git: on [the project's page](https://github.com/kfost-source/enriched-gravity), press **Code**, then **Download ZIP**, and
+   unpack the file. Its folder is then called `enriched-gravity-main`.
+3. **Open a terminal in that folder.** On Windows, right-click the folder and choose **Open in Terminal**. Elsewhere, type `cd`, a
+   space and the folder's path.
+4. **Start it:**
 
-1. **Claim the instance**: paste the setup token (also saved in `data/setup-token.txt`), choose a
+   ```bash
+   npm start
+   ```
+
+   If Windows says that running scripts is disabled, type `npm.cmd start` instead.
+
+Leave that window open: the hub runs as long as it does. Later it can [start with the computer](#running-it-as-a-service).
+The window shows a one-time **setup token** and the address, `http://localhost:8787`. Open the address in a browser on the same
+computer, then:
+
+1. **Make the hub yours**: paste the setup token (also saved in `data/setup-token.txt`), choose a
    username and a password (12+ characters).
-2. **Add your authenticator**: any TOTP app works, including free and open-source ones. Scan the
+2. **Add your authenticator**, an app on your phone that makes 6-digit codes. Any TOTP app works.
+   [Ente Auth](https://ente.com/auth/) (Android and iPhone) and [Aegis](https://getaegis.app/) (Android) are free and open source. Scan the
    QR code (or type the key), enter the current 6-digit code and name this device. It becomes
    your first trusted device. The key is random and new for every setup attempt, and the QR code
    is drawn in your browser by the hub's own encoder, so it is never sent anywhere.
@@ -530,7 +546,7 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
              history.js (hourly and daily summaries, CSV downloads)
              alerts.js (what is wrong now, and what was)
-             projects.js  telemetry.js (live data, simulator, node sync)  templates.js (what a new project starts with)  ai.js
+             projects.js  telemetry.js (live data, simulator, node sync)  sim-values.js (ordinary values for sensors)  templates.js (what a new project starts with)  ai.js
              links.js, link-format.js (equipment that sends readings to a secret address)
              hardware-files.js, hardware-list.js (the download with the programs in hardware/)
              machines/ (the Nutrient Dosing Machine: parts, signals, simulator)
