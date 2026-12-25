@@ -196,6 +196,14 @@ class Loop(unittest.TestCase):
             rig.cycle()
             self.assertEqual(rig.values[-1], sent)
 
+    def test_a_reading_of_an_unknown_age_is_none(self):
+        rig = BoardRig(RELAY, FAN, PH)
+        rig.devices.read = lambda: {"damp": lambda: (60.0, None)}
+        rig.cycle()
+        self.assertEqual(rig.values[-1], {})
+        self.assertNotIn("damp", rig.controller.readings)
+        self.assertIn("damp", rig.controller.faults)
+
     def test_readings_commands_and_acknowledgements(self):
         rig = BoardRig(RELAY, FAN, PH)
         self.assertEqual((rig.io.levels[17], rig.io.levels[18]), (False, True))

@@ -389,7 +389,9 @@ class Board:
             self.step()
             try:
                 value, when = read(), self.clock_ms()
-                if isinstance(value, tuple):  # (value, seconds): measured while an earlier channel of the same device was read
+                if isinstance(value, tuple):  # (value, seconds): it was measured a while ago
+                    if value[1] is None:
+                        raise OSError("nobody knows how old this reading is")
                     value, when = value[0], when - int(value[1] * 1000)
                 values[channel], self.readings[channel] = value, (value, when)
             except Exception as e:

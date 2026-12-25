@@ -50,6 +50,7 @@ class Fake:
 
     def __init__(self, io, settings):
         self.now = {"temperature": 25.08, "humidity": 50, "pressure": 1006.53}
+        self.io, self.done = io, None  # when the measurement ends
         self.registers, self.pointer = {0xD0: 0x60, 0xF2: 0, 0xF3: 0, 0xF4: 0}, 0
         self.keep(0x88, struct.pack("<HhhHhhhhhhhh", *(T + P)))
         self.keep(0xA1, bytes([H[0]]))
@@ -69,10 +70,9 @@ class Fake:
         if len(data) == 2:
             self.registers[data[0]] = data[1]
             if data[0] == 0xF4 and data[1] & 3 == 1:
-                self.measure()
+                self.registers[0xF3], self.done = 8, self.io.clock_ms() + 10
 
     def measure(self):
-        self.registers[0xF4] &= 0xFC
         raw_t = search(celsius, self.now["temperature"], 20)
         heat = fine(raw_t)
         raw_p = search(lambda raw: hectopascal(raw, heat), self.now["pressure"], 20)
@@ -80,4 +80,8 @@ class Fake:
         self.keep(0xF7, bytes([raw_p >> 12, raw_p >> 4 & 255, (raw_p & 15) << 4, raw_t >> 12, raw_t >> 4 & 255, (raw_t & 15) << 4, raw_h >> 8, raw_h & 255]))
 
     def read(self, length):
+        if self.done is not None and self.io.clock_ms() >= self.done:
+            self.done, self.registers[0xF3] = None, 0
+            self.registers[0xF4] &= 0xFC
+            self.measure()
         return bytes([self.registers.get(self.pointer + n, 0) for n in range(length)])

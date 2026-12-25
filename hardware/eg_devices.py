@@ -410,7 +410,15 @@ class Device:
         if heard:
             heard.begin()
         got = self.doing("reading", self.handle.read)
-        self.age = heard.age() if heard else 0
+        if heard:
+            self.age = heard.age()
+        elif callable(getattr(self.handle, "age", None)):  # the driver knows: its device measures by itself
+            age = self.handle.age()
+            if age is not None and (type(age) not in (int, float) or not 0 <= age < 1e9):
+                raise DeviceError("%s: %r is not an age" % (self.id, age))
+            self.age = age
+        else:
+            self.age = 0
         return got
 
     def state(self):
