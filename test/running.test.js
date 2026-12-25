@@ -108,7 +108,7 @@ test('stopping: requests finish, live views end, and everything is in one file',
   assert.equal(view.closed, true);
   assert.match(hub.log, /Stopping \(SIGTERM\)[^]*Stopped/);
   assert.doesNotMatch(hub.log, /cut off|Error/);
-  assert.deepEqual(fs.readdirSync(hub.dataDir).sort(), ['enriched-gravity.db', 'master.key', 'restore.lock']); // the lock is empty
+  assert.deepEqual(fs.readdirSync(hub.dataDir).sort(), ['enriched-gravity.db', 'last-used', 'master.key', 'restore.lock']); // the lock is empty
   await hub.boot();
   assert.equal((await owner.call('GET', '/api/projects')).data.projects.length, 2);
 });

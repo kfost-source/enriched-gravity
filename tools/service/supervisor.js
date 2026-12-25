@@ -25,6 +25,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { DAMAGED, isLasting, keepAutomationSafe, keepStops } from '../../server/automation-restore.js';
 import { keepDosed } from '../../server/dosing-restore.js';
+import { forgetLastUsed } from '../../server/older-copy.js';
 
 const DB = 'enriched-gravity.db';
 const DB_FILES = [DB, `${DB}-wal`, `${DB}-shm`, `${DB}-journal`];
@@ -246,6 +247,7 @@ function swapDatabase(data, mine, save, from, mark) {
       for (const name of DB_FILES) if (fs.existsSync(at(data)(name))) move(at(data)(name), at(aside)(name));
       step('place');
     }
+    forgetLastUsed(data); // what has to stay stopped is known here, so the hub need not stop everything
     // The database itself comes last: until then the hub would find none, and this is not finished.
     for (const name of [...DB_FILES].reverse()) if (fs.existsSync(at(incoming)(name))) move(at(incoming)(name), at(data)(name));
   } catch (e) {
@@ -527,7 +529,7 @@ export async function supervise({ app, data, settings, write, timing, stopped })
       while (!leave) {
         const now = request();
         if (now === null || (now && now.id !== stop.id)) break; // it may go on, or there is a new request to answer
-        await Promise.race([over, sleep(timing.second / 4)]);
+        await Promise.race([stopped, sleep(timing.second / 4)]); // not `over`: the timer above resolves that for this same request, and nothing would wait any more
       }
       return leave ? undefined : 'again';
     }

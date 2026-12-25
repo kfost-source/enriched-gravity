@@ -7,6 +7,8 @@ ul.plain.mt { margin-top: 12px; }
 .auto-out { display: flex; gap: 14px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .auto-out:last-child { border-bottom: 0; }
 .auto-out > .grow { min-width: 0; }
+.auto-out.idle > .switch[aria-checked='true'] { background: var(--bg); border-color: var(--line-2); }
+.auto-out.idle > .switch[aria-checked='true']::after { background: var(--muted); }
 .auto-out > .row { flex: none; }
 .warn-text { color: var(--amber); }
 /* Two classes and an element, like the narrower rule in plants.css that it replaces. */
