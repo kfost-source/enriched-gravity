@@ -161,6 +161,7 @@ export const col = {
   projects: new Collection('projects'),
   nodes: new Collection('nodes'),
   links: new Collection('links'),
+  notify: new Collection('notify'),
 };
 
 const auditStmt = db.prepare('INSERT INTO audit (ts, actor, action, detail, ip) VALUES (?, ?, ?, ?, ?)');
