@@ -843,7 +843,6 @@ export function registerTelemetry(route) {
 }
 
 export function startTelemetry() {
-  for (const p of col.projects.all()) recall(p);
   let last = now();
   setInterval(() => {
     const t = now();

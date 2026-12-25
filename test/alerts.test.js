@@ -239,7 +239,7 @@ const routes = {};
 registerLinks((method, path, options, run) => { routes[`${method} ${path}`] = run; });
 const pick = (r, body) => routes['POST /api/links/:id/fields']({ params: { id: `l${r.id}` }, body, ip: 'test' });
 
-test('a leak that goes to another sensor still warns, unless its controller was away since', () => {
+test('a leak that goes to another sensor still warns, also when its controller was away since', () => {
   const r = found([onOff('leak'), onOff('cellar')]);
   col.links.get(`l${r.id}`).fields[0].value = 1;
   r.every(5, 10, 1);
@@ -255,7 +255,7 @@ test('a leak that goes to another sensor still warns, unless its controller was 
   s.every(5, 15);
   pick(s, { add: [{ name: 'leak', to: 'cellar' }] });
   s.every(5, 60);
-  assert.ok(!s.has('high cellar'), 'it may have changed unheard');
+  assert.ok(s.has('high cellar'), 'an alert that was there stands until there is a new word');
   s.done();
 });
 

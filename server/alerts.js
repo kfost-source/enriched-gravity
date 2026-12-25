@@ -8,7 +8,7 @@ import { col, db, dispensable } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { warnStates } from './schema.js';
-import { latest, broadcast, linksOf, nodeView, outdate, quietOf } from './telemetry.js';
+import { latest, broadcast, linksOf, nodeView, outdate, quietOf, recall } from './telemetry.js';
 import { automationState } from './automation.js';
 import { JUST_STOPPED } from './limits.js';
 import { doubtfulDate, mayClean } from './lived.js';
@@ -64,10 +64,11 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
     const r = readings[c.key];
     // Equipment may speak only when a switch changes, and then its last word holds. A controller repeats the state: once that
     // stops, the switch may have changed unheard. One that found the sensor by itself leaves out what it has not heard again
-    // for long. Then the state that warns still holds, unless the controller was away since.
+    // for long. Then the state that warns still holds, unless the controller was away since and no alert had begun.
     const from = live && onOff && r ? links.filter((l) => l.said?.includes(c.key)) : [], once = from.some((l) => !l.node);
     const holds = once || (from.length > 0 && (r.v ? c.warnHigh : c.warnLow) !== undefined);
-    const recent = !!r && (holds || !ahead(r.t)) && t - r.t <= (onOff && !holds ? SILENT : silent);
+    // A state that warns holds at any age, because a clock that is set right can make a moment look like days.
+    const recent = !!r && ((holds && warns[r.v ? 'high' : 'low']) || ((holds || !ahead(r.t)) && t - r.t <= (onOff && !holds ? SILENT : silent)));
     const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, onOff, at: r?.t };
     // `whole`: the owner named a time, and it has to pass without a break. `once`: it speaks only when it changes.
     const state = onOff ? { hold: (c.warnAfterSec ?? 0) * SECOND || HOLD_SWITCH, whole: c.warnAfterSec * SECOND > HOLD_SWITCH, once } : {};
@@ -161,7 +162,7 @@ function watchProject(p, w, t, dt, save, auto) {
     if (l.node) {
       const x = w.away.get(l.id), ms = x?.seen === l.lastSeen ? x.ms + dt : 0;
       w.away.set(l.id, { seen: l.lastSeen, ms });
-      if (ms > SILENT) outdate(link, () => true);
+      if (ms > SILENT) outdate(link, (f) => !['low', 'high'].some((kind) => open.has(keyOf(p.id, { kind, subject: f.channel })))); // an alert stands until a new word
     }
     return { ...l, said: link.fields.filter((f) => f.channel && f.t && !f.past).map((f) => f.channel) };
   });
@@ -296,6 +297,10 @@ export function prune() {
 }
 
 export function startAlerts() {
+  // An alert that began after a word that all is well proves that there was a later one, which did not reach the disk.
+  const disproved = (l) => (f) => ['low', 'high'].some((kind) => open.get(keyOf(l.projectId, { kind, subject: f.channel }))?.opened > f.t && !!f.value !== (kind === 'high'));
+  for (const l of col.links.all()) outdate(l, disproved(l));
+  for (const p of col.projects.all()) recall(p);
   watch();
   setInterval(() => watch(), SECOND).unref();
   prune();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A leak that was reported stays an alert, whatever happens to the project meanwhile: a look at Simulation, readings that go to
-// another sensor, a clock that is set, a hub that starts again. Four cases that went wrong once, and random runs.
+// another sensor, a clock that is set, a hub that starts again. Cases that went wrong once, and random runs.
 //
 // The hub's own routes and watcher run in a worker with a clock that the test moves. A worker is one life of the hub: at a restart
 // the next one goes on with the same data. The equipment: "drop" calls a web address, and only when it changes. "wet" was found by
@@ -38,6 +38,12 @@ else {
     'a leak that begins during Simulation, after the clock was set back': [['say', 'drop', 0], ['run', 5], ['sim', true], ['clock', -HOUR], ['run', 1], ['say', 'drop', 1], ['run', 1], ['sim', false], ['run', 5]],
     'an old word, once a controller has the sensor, does not come back': [['say', 'drop', 1], ['run', 5], ['take', 'cellar'], ['run', 5], ['sim', true], ['sim', false], ['sim', true], ['restart'], ['sim', false], ['quiet', 5, 'cellar']],
     'a sensor that is deleted and made again does not get its old word back': [['say', 'wet', 1], ['run', 70], ['delete', 'kitchen'], ['run', 5], ['make', 'kitchen'], ['sim', true], ['sim', false], ['run', 5], ['dry', 'kitchen']],
+    'an old "dry" on the disk does not end the alert of a leak': [['say', 'drop', 0], ['run', 1], ['disk', false], ['say', 'drop', 1], ['run', 5], ['restart'], ['run', 5], ['wet', 'cellar']],
+    'a word that could not be saved is saved later': [['say', 'drop', 0], ['run', 1], ['disk', false], ['say', 'drop', 1], ['disk', true], ['run', 1], ['restart'], ['sim', true], ['sim', false], ['run', 5]],
+    'a number that feeds an on/off sensor is saved at once, too': [['number'], ['say', 'drop', 0], ['say', 'drop', 1], ['restart'], ['run', 5]],
+    'a leak that was reported just before the clock was set right': [['say', 'drop', 1], ['clock', 27 * HOUR], ['run', 5]],
+    'a leak that was known before its controller was away for a moment': [['say', 'wet', 1], ['run', 70], ['there', 'home', false], ['run', 3], ['there', 'home', true], ['sim', true], ['run', 1], ['sim', false], ['run', 5], ['wet', 'kitchen']],
+    'a sensor on a link that is deleted and made again': [['say', 'drop', 1], ['run', 5], ['delete', 'cellar'], ['run', 1], ['make', 'cellar'], ['run', 5]],
   };
   for (const [name, steps] of Object.entries(CASES)) test(name, async () => assert.equal(await run({ steps }), null));
 
@@ -57,7 +63,7 @@ async function life({ world: w }) {
   const S = await import('../server/security.js');
   const telemetry = await import('../server/telemetry.js');
   const { watch, startAlerts } = await import('../server/alerts.js');
-  const { registerLinks } = await import('../server/links.js');
+  const { registerLinks, saveAgain } = await import('../server/links.js');
   const { applyDesign } = await import('../server/projects.js');
   const routes = {};
   const route = (method, path, options, fn) => { routes[`${method} ${path}`] = fn; };
@@ -98,7 +104,7 @@ async function life({ world: w }) {
     w.clock += SECOND;
     up += SECOND;
     w.silent = w.there.home ? 0 : w.silent + 1;
-    if (w.silent > 120) delete w.said.wet; // it may have changed unheard
+    if (w.silent > 120 && (w.sim || !alerts().has(sensorOf('wet')))) delete w.said.wet; // it may have changed unheard
     if (i % 40 === 0) {
       if (w.there.home) {
         const asked = exists(sensorOf('wet')), known = w.program && w.program.age < 3600;
@@ -110,6 +116,7 @@ async function life({ world: w }) {
     }
     if (w.program) w.program.age++;
     watch();
+    saveAgain();
   }
   /** After five minutes, every alert that is due has come, and what is over has ended. */
   function check() {
@@ -125,7 +132,7 @@ async function life({ world: w }) {
     run(minutes) { for (let i = 0; i < minutes * 60; i++) second(i); if (minutes >= 5) check(); },
     say(name, v) {
       if (name === 'wet') return void (w.program = { v, age: 0 });
-      routes['POST /api/in/:secret']({ params: { secret: w.secret }, raw: Buffer.from(JSON.stringify({ drop: !!v })), query: new URLSearchParams() });
+      routes['POST /api/in/:secret']({ params: { secret: w.secret }, raw: Buffer.from(JSON.stringify({ drop: w.number ? v : !!v })), query: new URLSearchParams() });
       w.said.drop = v;
     },
     box(s, v) { w.box[s] = v; },
@@ -148,6 +155,10 @@ async function life({ world: w }) {
     make(s) { applyDesign(p, { channels: [...p.channels, channel(s)] }, 'owner'); },
     /** The box is gone, and what others said before it had the sensor does not count. */
     quiet(minutes, s) { w.there.box = false; for (let i = 1; i < minutes * 60; i++) second(i); STEPS.dry(s); },
+    wet(s) { assert.ok(alerts().has(s), `the alert of ${s} is gone`); },
+    /** Whether links can be saved. */
+    disk(works) { if (works) delete col.links.put; else col.links.put = () => { throw new Error('disk is full'); }; },
+    number() { w.number = true; col.links.update('drop', { fields: [{ name: 'drop', type: 'number', channel: 'cellar' }] }); },
     dry(s) { assert.ok(!alerts().has(s), `an old word about ${s} came back`); },
   };
 

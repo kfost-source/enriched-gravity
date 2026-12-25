@@ -44,10 +44,32 @@ function view(link) {
   };
 }
 
+const unsaved = new Set(); // links that could not be saved
+/** @param must whether a power cut must not take it back */
+function save(link, must) {
+  link.saved = now();
+  try {
+    if (must) col.links.put(link.id, link);
+    else dispensable(() => col.links.put(link.id, link));
+    unsaved.delete(link.id);
+  } catch (e) {
+    if (!unsaved.has(link.id)) log.error('save_failed', 'A link could not be saved. The hub goes on trying.', { error: e }); // the readings are not held up by it
+    unsaved.add(link.id);
+  }
+}
+/** Called every few seconds. */
+export function saveAgain() {
+  for (const id of [...unsaved]) {
+    const link = col.links.get(id);
+    if (link) save(link, true);
+    else unsaved.delete(id);
+  }
+}
+
 /** Take in one message. Returns how many readings reached the project. */
 function receive(link, project, found) {
   const t = now(), byName = new Map(link.fields.map((f) => [f.name, f])), values = {};
-  let news = false;
+  let news = false, last = false;
   for (const [name, r] of found) {
     let f = byName.get(name);
     if (!f) {
@@ -59,7 +81,8 @@ function receive(link, project, found) {
     if (f.t && t > f.t) f.gap = f.gap ? f.gap * 0.7 + Math.min(t - f.t, f.gap * 10) * 0.3 : t - f.t;
     if (r.type !== f.type && !f.channel) f.type = r.type;
     for (const k of ['unit', 'label']) if (r[k] && r[k] !== f[k]) { f[k] = r[k]; news = true; }
-    if (f.past || (f.type === 'boolean' && f.value !== r.value)) news = true; // saved at once: it may be the only word for hours
+    // It may be the only word for hours, so it is on the disk before the answer goes out.
+    if (f.past || (f.value !== r.value && (f.type === 'boolean' || sensorOf(project, f.channel)?.type === 'boolean'))) last = true;
     f.value = r.value;
     f.t = t;
     delete f.past;
@@ -69,14 +92,7 @@ function receive(link, project, found) {
   link.lastSeen = t;
   // Simulation and live readings never mix. The names are still remembered, so that everything can be set up first.
   const accepted = project.sim?.enabled || !Object.keys(values).length ? 0 : ingest(project, values);
-  if (news || back || !(t - (link.saved || 0) < MINUTE)) {
-    link.saved = t;
-    try {
-      dispensable(() => col.links.put(link.id, link));
-    } catch (e) {
-      log.error('save_failed', 'A link could not be saved.', { error: e }); // the readings are not held up by it
-    }
-  }
+  if (last || news || back || !(t - (link.saved || 0) < MINUTE)) save(link, last);
   if (back) broadcast(project.id, 'nodes', {});
   return accepted;
 }
@@ -112,6 +128,7 @@ function fromNode(node, project, body) {
 setLinks({ quietAfter, fromNode });
 
 export function registerLinks(route) {
+  setInterval(saveAgain, 10_000).unref();
   const projectOf = (id) => {
     const p = col.projects.get(id);
     if (!p) throw new HttpError(404, 'not_found');
