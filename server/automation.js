@@ -360,7 +360,8 @@ function act(news) {
     // The last report may come from one of two controllers, while the other one still runs the output.
     const elsewhere = !project.sim?.enabled && o.value === safeOf(a.doc, c) && realOf(a, c.key).length > 0;
     // What the owner switched off is confirmed once every controller that was told has said so.
-    const confirmed = a.acked[c.key]?.value === o.value && !a.state.outs[c.key].owed;
+    // Nobody reports what an AI connection switched off, perhaps: then each controller has to say so as well.
+    const confirmed = a.acked[c.key]?.value === o.value && !a.state.outs[c.key].owed && !(o.by === 'idle' && a.state.outs[c.key].once && !project.sim?.enabled && commandWaits(project.id, c.key));
     // During a stop, a value close to "off" may be an output that somebody runs slowly, unless its controller has confirmed "off".
     // Nor does an "off" from before show that nobody has started it since.
     const there = fresh && (a.stop && !confirmed ? !seen.old && exactly(c, seen.v, o.value) : same(c, seen.v, o.value));
@@ -576,16 +577,20 @@ function toldOff(a, key, node) {
   const x = a.state.real[nameOf(key, node)];
   if (!x) {
     // Not known to run anywhere, so every controller was asked. If none of them has ever said anything about it, nobody has it.
+    // One that has carried it out is not asked again, also after a restart.
     // One that never connected was never told to run anything either.
     const asked = (a.unheard[key] ||= {});
     asked[node] = (asked[node] || 0) + 1;
-    if (!realOf(a, key).length && col.nodes.all().every((n) => n.projectId !== a.project || !n.lastSeen || (asked[n.id] >= MAX_OFFS && !n.channels?.includes(key)))) a.gaveUp[key] = true;
+    if (!realOf(a, key).length && col.nodes.all().every((n) => n.projectId !== a.project || !n.lastSeen || ((asked[n.id] >= MAX_OFFS || a.state.outs[key]?.to?.[n.id] === 'off') && !n.channels?.includes(key)))) a.gaveUp[key] = true;
     return;
   }
   x.offs = (x.offs || 0) + 1;
   // `zero`: it said by itself that the output is off, and nothing about it since. Another controller may have it now.
   if ((!x.unsure && !x.zero) || x.offs < MAX_OFFS || col.nodes.get(node)?.channels?.includes(key)) return;
   stopped(a, nameOf(key, node));
+  (a.unheard[key] ||= {})[node] = x.offs;
+  // It only had to answer once more, so nobody knows who has the output: that is over once everybody was asked as often.
+  if (x.open && x.unsure) return;
   // Only this one is given up. Another that runs or reports the output is asked on.
   if (!realOf(a, key).length && !col.nodes.all().some((n) => n.projectId === a.project && n.channels?.includes(key))) a.gaveUp[key] = true;
 }
@@ -647,11 +652,12 @@ function allRest(project, a, key, o) {
 }
 /** The output is in the design of live hardware again, so its "off" goes on in the ordinary way. */
 function backInDesign(a, key, o) {
+  const asked = o.to || {}; // those that were asked only because of the design, see askToRest()
   forgetRest(o);
   delete o.given; // it is given again now
   delete a.gaveUp[key]; // nor has everybody been asked about this one
   delete a.unheard[key];
-  for (const x of realOf(a, key)) if (x.open && x.unsure) stopped(a, nameOf(key, x.node));
+  for (const x of realOf(a, key)) if (x.open && x.unsure && asked[x.node] === 'told') stopped(a, nameOf(key, x.node));
   oweOff(a.state, key);
   dirty(a);
 }
@@ -879,7 +885,7 @@ const guard = {
     dosing.settle(project);
     const { real, parked, outs, follow, kept, held, press } = a.state;
     // What an AI connection switched off is owed, too, or nobody would see to it in Simulation.
-    if (sim) for (const [key, o] of Object.entries(outs)) if (o.ending && o.once && !o.owed && !a.acked[key]?.safe) o.owed = true;
+    if (sim) for (const [key, o] of Object.entries(outs)) if (o.ending && o.once && !o.owed) o.owed = true;
     if (sim) describeOwed(outs, a.doc, project.channels);
     if (sim) for (const o of Object.values(outs)) if (o.owed) o.given ??= now() - (o.sent === null ? 0 : o.sentAge); // when the "off" that is still open was given
     for (const o of Object.values(outs)) Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
@@ -895,7 +901,7 @@ const guard = {
         if (!c) continue; // not in the design any more: it goes on by `rest`
         if (!x.open || !x.unsure) delete a.state.outs[c.key]?.to?.[x.node]; // it runs, whatever it has carried out before
         delete x.rest;
-        delete x.open;
+        if (!x.unsure) delete x.open; // or it still has to answer
         oweRest(a.state, c.key); // from here on the design counts again, and nobody has set this output since
       }
     }

@@ -591,6 +591,22 @@ test('the emergency stop leaves alone what an AI connection made up in Simulatio
   assert.deepEqual(commands.filter((c) => c.channel === 'heater'), []);
 });
 
+/** Restarts as for an update. Resolves to what undoes it: the database from before is put back. */
+async function tryUpdate(hub) {
+  const db = path.join(hub.dataDir, fs.readdirSync(hub.dataDir).find((n) => n.endsWith('.db'))), before = path.join(hub.dataDir, 'before.sqlite');
+  const using = (file, fn) => { const d = new DatabaseSync(file); try { return fn(d); } finally { d.close(); } };
+  await hub.restart(() => using(db, (d) => d.exec(`VACUUM INTO '${before}'`)));
+  return async () => {
+    await hub.restart(() => {
+      using(before, (d) => keepStops(() => new DatabaseSync(db, { readOnly: true }), d));
+      for (const end of ['', '-wal', '-shm']) fs.rmSync(db + end, { force: true });
+      fs.renameSync(before, db);
+      forgetLastUsed(hub.dataDir);
+    });
+    await hub.live(2);
+  };
+}
+
 // Somebody has started it again at a controller that carried out the "off" before.
 const OFFS = {
   'an "off" of the owner': async ({ press }) => press(0),
@@ -630,20 +646,12 @@ for (const [name, off] of Object.entries(OFFS)) {
     x.agent = await agentOf(x);
     await x.waitForA(x);
     await hub.live(12);
-    const db = path.join(hub.dataDir, fs.readdirSync(hub.dataDir).find((n) => n.endsWith('.db'))), before = path.join(hub.dataDir, 'before.sqlite');
-    const using = (file, fn) => { const d = new DatabaseSync(file); try { return fn(d); } finally { d.close(); } };
-    await hub.restart(() => using(db, (d) => d.exec(`VACUUM INTO '${before}'`)));
+    const undo = await tryUpdate(hub);
     if (reports) await B.sync(40);
     await hub.live(2);
     await off(x);
     await hub.live(2);
-    await hub.restart(() => {
-      using(before, (d) => keepStops(() => new DatabaseSync(db, { readOnly: true }), d));
-      for (const end of ['', '-wal', '-shm']) fs.rmSync(db + end, { force: true });
-      fs.renameSync(before, db);
-      forgetLastUsed(hub.dataDir);
-    });
-    await hub.live(2);
+    await undo();
     assert.ok((await asked(x, B, reports ? 40 : undefined)).includes(0));
   });
 }
@@ -682,4 +690,122 @@ test('a repeated "off" does not count as running time of an output that is off',
   for (let i = 0; i < 6; i++) { await hub.live(10); await B.sync([0, 5]); } // its answers are lost
   await hub.live(300);
   assert.equal(await time(), before);
+});
+
+test('a controller that never answers a second "off" does not end it for another one that is away', async (t) => {
+  const { hub, A, B, press, design } = await setUp(t);
+  await A.sync();
+  await B.sync();
+  await press(0);
+  await B.confirm();
+  await hub.live(12);
+  await press(0);
+  for (let i = 0; i < 75; i++) { await B.sync(); await hub.live(5); }
+  assert.equal(await design(), 409);
+  assert.deepEqual(await A.told(), [0]);
+});
+
+for (const reports of [true, false]) test(`a second "off" of an AI connection, given while an update was tried, reaches everybody once the update is undone${reports ? '' : ', also who reports nothing'}`, async (t) => {
+  const x = await setUp(t), { hub, A, B, press } = x, agent = await agentOf(x);
+  await press(40);
+  await A.confirm(0, 40);
+  await B.sync(40);
+  await agent(0);
+  await B.confirm(40, 0);
+  await hub.live(12);
+  const undo = await tryUpdate(hub);
+  await agent(0);
+  await hub.live(2);
+  await undo();
+  assert.ok((await asked(x, B, reports ? 40 : undefined)).includes(0));
+});
+
+test('an "off" of the owner, given while an update was tried, also reaches who carried out that of an AI connection before', async (t) => {
+  const x = await setUp(t), { hub, A, B, press } = x, agent = await agentOf(x);
+  await press(40);
+  await A.confirm(0, 40);
+  await B.sync(40);
+  await agent(0);
+  await B.confirm(40, 0);
+  await hub.live(12);
+  const undo = await tryUpdate(hub);
+  await press(0);
+  await hub.live(2);
+  await undo();
+  assert.ok((await asked(x, B)).includes(0));
+});
+
+for (const how of ['a short look at', 'a long time in', 'a restart in']) test(`who has to answer a second "off" still has to after ${how} Simulation`, async (t) => {
+  const x = await setUp(t), { hub, A, B, press, live, design } = x;
+  await press(40);
+  await B.confirm(0, 40);
+  await A.sync(40);
+  await press(0);
+  await B.confirm(40, 0);
+  await hub.live(12);
+  await press(0);
+  await live(false);
+  if (how === 'a long time in') for (let i = 0; i < 40; i++) await hub.live(10);
+  else if (how === 'a restart in') await hub.restart();
+  await hub.live(2);
+  await live(true);
+  await A.confirm(40, 0);
+  await hub.live(2);
+  assert.equal(await design(), 409);
+  assert.ok((await asked(x, B)).includes(0));
+  await B.confirm();
+  await A.confirm(0);
+  await hub.live(2);
+  assert.deepEqual([await asked(x, A, 0), await asked(x, B)], [[], []], 'and then it is over');
+  assert.equal(await design(), 200);
+});
+
+for (const how of ['a restart', 'a long time', 'a look at Simulation']) test(`an "off" of an AI connection reaches both of two controllers that report nothing, also after ${how}`, async (t) => {
+  const x = await setUp(t), { hub, A, B, live } = x, agent = await agentOf(x);
+  await A.sync();
+  await B.sync();
+  await agent(0);
+  await B.confirm();
+  await hub.live(3);
+  if (how === 'a restart') await hub.restart();
+  else if (how === 'a long time') for (let i = 0; i < 40; i++) await hub.live(10);
+  else { await live(false); await hub.live(2); await live(true); }
+  await hub.live(2);
+  assert.ok((await asked(x, A)).includes(0));
+  await A.confirm();
+  await B.confirm();
+  await hub.live(2);
+  assert.deepEqual([await asked(x, A), await asked(x, B)], [[], []], 'and then it is over');
+});
+
+for (const who of ['the owner', 'an AI connection']) for (const how of ['a restart', 'a look at Simulation']) test(`an "off" of ${who} ends for a controller that never says anything about the output, also after ${how}`, async (t) => {
+  const x = await setUp(t), { hub, A, B, press, live, design } = x, agent = await agentOf(x);
+  await A.sync();
+  await B.sync();
+  await (who === 'the owner' ? press(0) : agent(0));
+  await B.confirm();
+  await hub.live(3);
+  if (how === 'a restart') await hub.restart();
+  else { await live(false); await hub.live(2); await live(true); }
+  for (let i = 0; i < 130; i++) { await A.sync(); await B.confirm(); await hub.live(5); }
+  assert.deepEqual([await asked(x, A), await asked(x, B)], [[], []]);
+  assert.equal(await design(), 200);
+});
+
+test('a controller that was given up is remembered while another one has to answer', async (t) => {
+  const x = await setUp(t), { hub, owner, A, B, press, pair, design } = x, C = await pair('C');
+  await A.sync(0);
+  await B.sync();
+  await press(40);
+  assert.deepEqual(await A.told(0), [40]);
+  await C.confirm(0, 40);
+  await press(0);
+  await B.confirm();
+  await C.confirm(40, 0);
+  await hub.live(12);
+  await press(0);
+  await owner.call('DELETE', `/api/nodes/${C.id}`);
+  for (let i = 0; i < 70; i++) { await A.sync(); await hub.live(5); }
+  for (let i = 0; i < 70; i++) { await B.sync(); await hub.live(5); }
+  assert.equal(await design(), 200);
 });
