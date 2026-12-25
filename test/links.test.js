@@ -25,7 +25,8 @@ test('readings are found in what common equipment sends', () => {
 });
 
 test('a message that names its device: which one sent each reading', () => {
-  const from = (raw, query = '') => Object.fromEntries([...flatten(Buffer.from(typeof raw === 'string' ? raw : JSON.stringify(raw)), new URLSearchParams(query))].map(([k, r]) => [k, r.device?.id]));
+  const json = (raw) => JSON.stringify(raw, (_, v) => (typeof v === 'bigint' ? `big ${v}` : v)).replace(/"big (\d+)"/g, '$1');
+  const from = (raw, query = '') => Object.fromEntries([...flatten(Buffer.from(typeof raw === 'string' ? raw : json(raw)), new URLSearchParams(query))].map(([k, r]) => [k, r.device?.id]));
   assert.deepEqual(from({ end_device_ids: { device_id: 'cellar', dev_eui: '70B3' }, uplink_message: { decoded_payload: { leak: true } } }), { 'uplink_message.decoded_payload.leak': 'cellar' });
   const { device } = flatten(Buffer.from(JSON.stringify({ deviceInfo: { deviceName: 'Cellar', devEui: '70b3d5' }, object: { leak: 1 } })), new URLSearchParams()).get('object.leak');
   assert.deepEqual(device, { id: '70b3d5', name: 'Cellar' });
@@ -62,11 +63,14 @@ test('a message that names its device: which one sent each reading', () => {
     [{ meta: { device: 'a' }, params: { payload: { leak: true } } }, { meta: { device: 'b' }, params: { payload: { leak: false } } }],
     [{ metrics: [{ tags: { device: 'a' }, fields: { leak: true } }] }, { metrics: [{ tags: { device: 'b' }, fields: { leak: false } }] }],
     [{ event: 'leak', data: 'true', coreid: 'a' }, { event: 'leak', data: 'false', coreid: 'b' }],
+    [{ sensor: 'high', leak: 1 }, { sensor: 'low', leak: 0 }],
+    [{ device_id: 5149013001234567890n, device_name: 'Kitchen', leak: 1 }, { device_id: 5149013001234567891n, device_name: 'Bath', leak: 0 }],
+    [{ model: 'A', id: 5, wet: 1 }, { model: 'B', id: 5, wet: 0 }],
     [{ model: 'Govee-Water', id: 1, wet: 1 }, { model: 'Govee-Water', id: 2, wet: 0 }],
     ['device_id=hub&sensor_id=a&leak=1', 'device_id=hub&sensor_id=b&leak=0'],
   ]) {
     const [[name, one]] = Object.entries(from(a)), [[same, other]] = Object.entries(from(b));
-    assert.ok(name === same && one && other && one !== other && one === Object.values(from(a))[0], `${JSON.stringify(a)}: ${one}, ${other}`);
+    assert.ok(name === same && one && other && one !== other && one === Object.values(from(a))[0], `${json(a)}: ${one}, ${other}`);
   }
   assert.deepEqual(from({ device_id: 'x', leak: true }, 'device=x'), { leak: 'x' }, 'the same name twice');
   assert.equal(from({ devEui: 'a1', deviceName: 'Cellar', leak: true }).leak, from({ devEui: 'a1', deviceName: 'Attic', leak: true }).leak, 'a new name is the same device');
@@ -79,11 +83,13 @@ test('a message that names its device: which one sent each reading', () => {
     [{ deviceId: 'a', leak: true }, { deviceId: 'a', mac: 'AC', leak: false }],
     [{ deviceId: 'a', device: 'online', leak: true }, { deviceId: 'a', device: 'offline', leak: false }],
     [{ mac: 'AC', device: 'online', leak: true }, { mac: 'AC', device: 'offline', leak: false }],
-    [{ deviceId: 'a', sensor: 'alarm', leak: true }, { deviceId: 'a', sensor: 'normal', leak: false }],
+    [{ deviceId: 'a', sensor: 'triggered', leak: true }, { deviceId: 'a', sensor: 'normal', leak: false }],
+    [{ device: 'Kitchen', model: 'T1', id: 1001, leak: 1 }, { device: 'Kitchen', model: 'T1', id: 1002, leak: 0 }],
+    ['device_id=a&leak=1&serial=101', 'device_id=a&leak=0&serial=102'],
     [{ devices: [{ id: 101, deviceId: 'a', leak: true }] }, { devices: [{ id: 102, deviceId: 'a', leak: false }] }],
     [{ mac: 'AC', sensor: 1, leak: true }, { mac: 'AC', sensor: 0, leak: false }],
     ['device_id=a&sensor=21.5&leak=1', 'device_id=a&sensor=22&leak=0'],
-  ]) for (const [name, id] of Object.entries(from(a))) assert.ok(id && id === from(b)[name], `${JSON.stringify(a)}: ${id}, ${from(b)[name]}`);
+  ]) for (const [name, id] of Object.entries(from(a))) assert.ok(id && id === from(b)[name], `${json(a)}: ${id}, ${from(b)[name]}`);
   // Several devices in one message: the last word of each.
   const said = (raw) => {
     const r = flatten(Buffer.from(typeof raw === 'string' ? raw : JSON.stringify(raw)), new URLSearchParams()).get('leak');

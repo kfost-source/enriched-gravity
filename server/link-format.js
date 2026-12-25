@@ -47,14 +47,14 @@ const WHO = [
   { kind: 'node', sure: ['nodeid'], maybe: [], word: 'node', names: ['nodename'] },
   { kind: 'sensor', sure: ['sensorid', 'entityid', 'sensormac', 'sensoreui', 'sensoruid', 'sensoruuid', 'sensorserial', 'moduleid', 'probeid'], maybe: [], word: 'sensor', names: ['sensorname'] },
 ];
-const STATES = new Set(['alarm', 'alert', 'normal', 'ok', 'idle', 'triggered', 'fault', 'error', 'tamper', 'leak', 'no leak', 'present', 'absent', 'low', 'high', 'connected', 'disconnected', 'unknown', 'unavailable']);
+const STATES = new Set(['normal', 'ok', 'idle', 'triggered', 'no leak', 'present', 'absent', 'connected', 'disconnected', 'unknown', 'unavailable']); // not "high" or "leak": sensors are called that
 // Parts beside the readings that say who it was. With a kind, "id" and "name" in them are the device's, too.
 const AROUND = [['enddeviceids', 'device'], ['deviceinfo', 'device'], ['device', 'device'], ['node', 'node'], ['sensor', 'sensor'], ['meta'], ['metadata'], ['tags'], ['labels'], ['header']];
 const THINGS = /(sensor|device|node|tag|probe|detector|module)s?$/i; // in a list of these, too
 const kindOf = (list) => { const what = THINGS.exec(list)?.[1].toLowerCase(); return what && (what === 'device' || what === 'node' ? what : 'sensor'); };
 const SAYS_WHO = new Set(WHO.flatMap(({ sure, maybe, word, names }) => [...sure, ...maybe, word, ...names]));
 const LONGEST = 64;
-const nameIn = (v) => (typeof v === 'string' || Number.isInteger(v) ? cleanText(String(v), LONGEST).replace(/\s+/g, ' ') : '');
+const nameIn = (v) => (typeof v === 'string' || Number.isSafeInteger(v) ? cleanText(String(v), LONGEST).replace(/\s+/g, ' ') : '');
 const short = (id, shown = id) => (id.length > LONGEST ? `${shown.slice(0, 40)}…${sha256(id).slice(0, 16)}` : shown); // two long ones may begin alike
 const idIn = (v) => (nameIn(v) === '__proto__' ? '(__proto__)' : short(String(v), nameIn(v)));
 const isState = (key, v) => (key === 'sensor' && readingOf(v) !== null) || (typeof v === 'string' && [WORDS, STATES].some((x) => x.has(v.trim().toLowerCase())));
@@ -66,12 +66,14 @@ function whoIn(o, { of, titled = false, deeper = true } = {}) {
   const first = (list) => { const k = list.find((x) => nameIn(at(x))); return k && at(k); }, parts = [];
   for (const { kind, sure, maybe, word, names } of WHO) {
     const other = first(maybe), name = first(kind === of && !titled ? [...names, 'name'] : names);
-    // A bare "id" beside an id of the same kind is the number of a message. rtl_433 sends { model, id }.
-    const bare = other === undefined && (kind === of || (!of && kind === 'device' && typeof at('model') === 'string')) ? first(['id']) : undefined, id = first(sure) ?? bare;
+    // A bare "id" beside an id of the same kind is the number of a message.
+    const id = first(sure) ?? (kind === of && other === undefined ? first(['id']) : undefined);
     const ids = id !== undefined ? [id] : [other, isState(word, at(word)) || !nameIn(at(word)) ? undefined : at(word), name].filter((x) => x !== undefined);
     if (ids.length) parts.push({ kind, id: ids.map(idIn).join(' / '), name: nameIn(name) || ids.map(idIn).join(' ') });
   }
   if (deeper) for (const [k, what] of AROUND) parts.push(...whoIn(at(k), { of: what, deeper: false }));
+  // rtl_433 sends { model, id }.
+  if (!parts.length && deeper && typeof at('model') === 'string' && nameIn(at('id'))) parts.push({ kind: 'device', id: `${idIn(at('model'))} / ${idIn(at('id'))}`, name: `${nameIn(at('model'))} ${nameIn(at('id'))}` });
   if (!parts.length && /^shelly/i.test(nameIn(at('src')))) parts.push({ kind: 'device', id: idIn(at('src')), name: idIn(at('src')) });
   return parts;
 }
@@ -125,7 +127,8 @@ function collector() {
     if (!pairs.length) return around;
     // What is said once, at the beginning, is about all of them.
     const keyOf = ([k]) => plainKey(k.slice(0, 40)), lead = pairs.findIndex((x) => !isWho(x));
-    if (lead > 0 && isWho(pairs.at(-1)) && !pairs.slice(lead).some((x) => pairs.slice(0, lead).some((y) => keyOf(x) === keyOf(y)))) {
+    const then = lead > 0 && isWho(pairs.at(-1)) ? pairs.slice(lead).filter(isWho) : [];
+    if (new Set(then.map(keyOf)).size < then.length && !then.some((x) => pairs.slice(0, lead).some((y) => keyOf(x) === keyOf(y)))) {
       const all = list(pairs.slice(0, lead), around);
       return list(pairs.slice(lead), all);
     }
