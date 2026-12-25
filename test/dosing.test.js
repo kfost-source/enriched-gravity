@@ -286,6 +286,19 @@ test('a break during a dose or a run by hand counts the most that the limits all
   }
 });
 
+test('a pump that a sleep cut off gets its "off" only now, so it does not run on yet', () => {
+  const rig = new Rig({ ec: 1 });
+  rig.until('dosing');
+  const plan = { ...PLAN, feeds: PLAN.feeds.map((p) => ({ ...p, dailyMl: p.doseMl })) }; // the most that is counted is over the amount for the day
+  const at = { ...rig.state, plan: JSON.stringify(plan) }, on = { ...input(rig), readings: { ...input(rig).readings, feed_a: { v: 1, age: 0 } } };
+  let r = decide(plan, at, { ...on, elapsed: 2 * MIN });
+  assert.deepEqual([r.state.phase, r.status.loose], ['stopped', []]);
+  for (let i = 0; i < 14; i++) r = decide(plan, r.state, on);
+  assert.deepEqual(r.status.loose, []);
+  for (let i = 0; i < 20; i++) r = decide(plan, r.state, on);
+  assert.deepEqual(r.status.loose, ['feed_a'], 'and if it goes on, it does');
+});
+
 test('a pump run by hand uses up the day and needs mixing time', () => {
   const rig = new Rig({ alkalinity: 0.0003 });
   rig.run(5 * MIN);

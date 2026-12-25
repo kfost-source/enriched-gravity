@@ -100,6 +100,10 @@ overdue.
 
 Whenever it stops during a dose, the longest time that `maxOnSec` could allow is counted as given, not only the dose.
 
+A pump that runs although it should be off raises the most urgent alert, also while dosing is switched off or the emergency stop is on. It stays until the pump
+has been off for a minute, and if dosing stopped because of it, until the owner continues. A pump that nobody hears from does not count as off. As long as
+a pump runs although it should be off, no plan without it can be saved. Deleting the plan is possible: the pumps of the last one are still watched.
+
 While it is stopped, an alert says why and what to look at. It counts in the menu although dosing only runs in Simulation. A wait that
 ends by itself, such as for mixing or for a fresh reading, raises none. Neither does a wait for a calibration, for a range, for fresh water
 or for a pump that the plan does not have: only the Dosing tab shows those.
@@ -191,7 +195,7 @@ returns a new state and changes nothing it was given.
 | Output | |
 |---|---|
 | `outputs` | 0 or 1 for every dosing pump, never more than one 1. For 10 minutes also 0 for pumps that were taken out of the plan |
-| `status` | `{ phase, text, reminders, next }` for the owner. `next` is the one thing that the correction under way calls for: `acid`, `base`, `ec` or null |
+| `status` | `{ phase, text, reminders, next, loose, running, unheard }` for the owner. `loose` are the pumps that run although they should be off, `running` also those that may still be stopping, `unheard` those without a report. `next` is the one thing that the correction under way calls for: `acid`, `base`, `ec` or null |
 | `events` | lines for the dose log. `ml` of a dose is never less than what came out; with `most`, it is the longest time the limits allow |
 
 # Simulation

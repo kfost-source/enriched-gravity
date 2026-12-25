@@ -21,7 +21,7 @@ const S = await import('../server/security.js');
 const { cfg } = await import('../server/config.js');
 const { registerProjects } = await import('../server/projects.js');
 const { registerTelemetry, sourceName, queueCommand } = await import('../server/telemetry.js');
-const HUB_STARTED = performance.now(); // give or take the time it takes to load
+const HUB_STARTED = performance.now(), UPTIME = os.uptime(), DATE = Date.now(); // give or take the time it takes to load
 const { registerAuth, loadSession } = await import('../server/auth.js');
 const { registerMcp } = await import('../server/mcp.js');
 const { registerOAuth } = await import('../server/oauth.js');
@@ -342,7 +342,10 @@ function later(t, sim = false) {
 }
 
 test('a press from before the hub restarted is refused: an "off" since then may be forgotten', (t) => {
-  t.mock.method(performance, 'now', () => HUB_STARTED + 10_000); // however long the tests before this one took
+  // However long the tests before this one took: then all three clocks that the hub compares have to say so.
+  t.mock.method(performance, 'now', () => HUB_STARTED + 10_000);
+  t.mock.method(os, 'uptime', () => UPTIME + 10);
+  t.mock.method(Date, 'now', () => DATE + 10_000);
   assert.throws(() => press(setup(), 40, 25_000), tooLate);
 });
 
