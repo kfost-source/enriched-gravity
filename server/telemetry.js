@@ -856,6 +856,9 @@ export function registerTelemetry(route) {
       const targetsOf = (c) => {
         const owner = siblings.find((n) => (n.channels || []).includes(c.channel)), holders = guard.holders(project, c.channel, c.off);
         if (!c.off) return siblings.filter((n) => (owner ? n === owner : holders.length ? n.id === holders[0] : siblings.length === 1));
+        for (const id of guard.holders(project, c.channel, false)) c.to.add(id);
+        // That one has to answer again doesn't tell who else may have it.
+        if (!owner && !c.to.size && !siblings.some((n) => reportedLately(n, c.channel))) return siblings;
         for (const id of holders) c.to.add(id);
         const known = siblings.filter((n) => n === owner || c.to.has(n.id) || reportedLately(n, c.channel));
         return known.length ? known : siblings;

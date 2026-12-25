@@ -209,10 +209,10 @@ function ownRest(project, a, key) {
 }
 /** What it reports is "off", or the place where it comes to rest. */
 const isOff = (a, c, v, x) => same(c, v, safeOf(a.doc, c)) || settledAt(a, c, v, x);
-/** The controller that reports this output now has run it, and has not confirmed since that it is off. */
+/** The controller that reports this output now has run it, and has not confirmed since that it is off. One that only has to answer an "off" says nothing about that. */
 function ranBy(project, a, key) {
   const node = nodesOf(project).find((n) => n.channels?.includes(key));
-  return !project.sim?.enabled && realOf(a, key).some((x) => !node || x.node === node.id);
+  return !project.sim?.enabled && realOf(a, key).some((x) => !(x.open && x.unsure) && (!node || x.node === node.id));
 }
 
 /**

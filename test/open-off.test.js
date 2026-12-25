@@ -624,7 +624,7 @@ for (const [name, off] of Object.entries(OFFS)) {
       if (name !== 'the emergency stop') assert.deepEqual(await asked(x, A), [], 'and it is over once it is carried out');
     });
   });
-  test(`${name}, given while an update was tried, still has to be carried out once the update is undone`, async (t) => {
+  for (const reports of [true, false]) test(`${name}, given while an update was tried, still has to be carried out once the update is undone${reports ? '' : ', also by a controller that reports nothing'}`, async (t) => {
     const x = await setUp(t), { hub, B } = x;
     x.agent = await agentOf(x);
     await x.waitForA(x);
@@ -632,7 +632,7 @@ for (const [name, off] of Object.entries(OFFS)) {
     const db = path.join(hub.dataDir, fs.readdirSync(hub.dataDir).find((n) => n.endsWith('.db'))), before = path.join(hub.dataDir, 'before.sqlite');
     const using = (file, fn) => { const d = new DatabaseSync(file); try { return fn(d); } finally { d.close(); } };
     await hub.restart(() => using(db, (d) => d.exec(`VACUUM INTO '${before}'`)));
-    await B.sync(40);
+    if (reports) await B.sync(40);
     await hub.live(2);
     await off(x);
     await hub.live(2);
@@ -643,7 +643,7 @@ for (const [name, off] of Object.entries(OFFS)) {
       forgetLastUsed(hub.dataDir);
     });
     await hub.live(2);
-    assert.ok((await asked(x, B, 40)).includes(0));
+    assert.ok((await asked(x, B, reports ? 40 : undefined)).includes(0));
   });
 }
 for (const answers of [true, false]) test(`what runs again on the way back from a short look at Simulation is switched off, ${answers ? 'also if the other controller answers first' : 'while the other controller is away'}`, async (t) => {
@@ -655,4 +655,30 @@ for (const answers of [true, false]) test(`what runs again on the way back from 
   await live(true);
   if (answers) await A.confirm(0);
   assert.ok((await asked(x, B, 40)).includes(0));
+});
+
+for (const [name, off] of Object.entries(OFFS)) test(`${name} still reaches a controller that has not answered the one before, if none reports the output`, async (t) => {
+  for (const isGone of [true, false]) await t.test(isGone ? 'the other one is gone' : 'the other one answers again', async (t) => {
+    const x = await setUp(t), { hub, A, B, press, design } = x;
+    x.agent = await agentOf(x);
+    await A.sync();
+    await B.sync();
+    await press(0);
+    await B.confirm();
+    await hub.live(12);
+    await off(x);
+    for (let i = 0; i < 4; i++) { if (!isGone) await B.confirm(); await hub.live(5); }
+    assert.equal(await design(), 409);
+    assert.ok((await asked(x, A)).includes(0));
+  });
+});
+test('a repeated "off" does not count as running time of an output that is off', async (t) => {
+  const x = await halfDone(t), { hub, owner, base, B, press, limit } = x;
+  await limit({ maxOnSec: 600, maxDailySec: 1200, restSec: 60 }, { timeZone: hub.noonZone() });
+  for (let i = 0; i < 8; i++) { await hub.live(10); await B.confirm([0, 5]); }
+  const time = async () => (await owner.call('GET', `${base}/automation`)).data.outputs.motor.todayMs, before = await time();
+  await press(0);
+  for (let i = 0; i < 6; i++) { await hub.live(10); await B.sync([0, 5]); } // its answers are lost
+  await hub.live(300);
+  assert.equal(await time(), before);
 });
