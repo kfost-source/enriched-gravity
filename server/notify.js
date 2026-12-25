@@ -21,9 +21,10 @@ const now = S.now;
 const MINUTE = 60_000, HOUR = 3_600_000;
 const MOST = 3; // destinations
 const BUNDLE = MINUTE; // what comes within a minute is one message
-const PER_HOUR = 20, RESERVE = 10; // the reserve is for what was not said in the last hour, and half of it for what is urgent
-const UNANSWERED = 5; // tries that a server took, and said nothing. It has most likely passed them on
-const RETRY = [MINUTE, 5 * MINUTE, 30 * MINUTE]; // then every hour, for as long as the alert is open
+const PER_HOUR = 20, RESERVE = 10; // not for stops. The reserve is for what was not said in the last hour, and half of it for a running pump
+const UNANSWERED = 5, UNANSWERED_FOR = HOUR; // tries that a server took, and said nothing, and how long. It has most likely passed them on. Not for stops
+const RETRY = [MINUTE, 5 * MINUTE, 30 * MINUTE, HOUR]; // the last one again and again, for as long as the alert is open
+const RETRY_STOP = [MINUTE, 5 * MINUTE], RETRY_STOP_TAKEN = [MINUTE, 5 * MINUTE, 15 * MINUTE]; // the second if the server takes it and says nothing: it can have arrived
 const OVER_TRIES = 24, OVER_FOR = 24 * HOUR; // both, as a computer can sleep. After that, nobody needs to hear any more that something is over
 const SAVE_AGAIN = 10_000;
 const FAILING = 3; // tries in a row, then there is an alert in the app
@@ -37,15 +38,16 @@ const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 function read() {
   try {
     const d = JSON.parse(fs.readFileSync(path.join(cfg.dataDir, FILE), 'utf8'));
-    if (isObject(d) && isObject(d.told) && Array.isArray(d.off) && Object.values(d.told).every((x) => isObject(x) && Object.values(x).every((y) => isObject(y) && Number.isFinite(y.at)))) return { ...d, on: isObject(d.on) ? d.on : {} };
+    if (isObject(d) && isObject(d.told) && Array.isArray(d.off) && Object.values(d.told).every((x) => isObject(x) && Object.values(x).every((y) => isObject(y) && Number.isFinite(y.at)))) return { ...d, on: isObject(d.on) ? d.on : {}, sent: isObject(d.sent) ? d.sent : {} };
     log.warn('notified_unreadable', 'The hub cannot tell which alerts it has sent, so some may be sent again.');
   } catch (error) {
     if (error.code !== 'ENOENT') log.warn('notified_unreadable', 'The hub cannot tell which alerts it has sent, so some may be sent again.', { error });
   }
-  return { told: {}, off: [], on: {} };
+  return { told: {}, off: [], on: {}, sent: {} };
 }
 /** told: { destination: { key of an alert: { at, detail, quiet } } }. off: destinations that the owner switched off or removed.
- * on: { destination: its host }, those switched on, so that the owner hears about it if the database does not know that */
+ * on: { destination: its host }, those switched on, so that the owner hears about it if the database does not know that.
+ * sent: { destination: [[time, 'stop' or 'rest', keys]] }, what its server got in the last hour, so that a restart does not start the count anew */
 const known = read();
 let unsaved = false, savedAt = 0;
 /** @returns whether it is on the disk. If not, tick() tries again. */
@@ -74,11 +76,25 @@ const isUrgent = (a) => a.kind === 'pump' || (a.kind === 'stop' && !!a.detail);
 
 const working = new Map(); // destination -> what only matters now
 const BOOT = uptime(), STARTED = now();
+/**
+ * An emergency stop has a queue of its own, which shares nothing with that of all other alerts: whatever they do, and
+ * whatever the server answers, an open stop is tried again soon, until it arrives. New messages of one queue are at
+ * least a minute apart after a try, so the queue of stops needs no other limit.
+ */
+const QUEUES = ['stop', 'rest'];
+const queueOf = (key) => (key.split(' ')[1] === 'stop' ? 'stop' : 'rest');
 function of(d) {
-  let w = working.get(d.id);
-  if (!w) working.set(d.id, (w = { first: new Map(), tried: new Map(), marks: new Map(), unanswered: new Map(), seen: new Map(), over: new Map(), said: new Map(), sent: [], busy: false, fails: 0, next: 0, tryAt: -Infinity, last: null }));
-  return w;
+  let o = working.get(d.id);
+  if (o) return o;
+  const up = uptime(), t = now(), sent = Array.isArray(known.sent[d.id]) ? known.sent[d.id].filter((x) => Array.isArray(x) && Number.isFinite(x[0]) && Array.isArray(x[2])) : [];
+  const queue = (name) => {
+    const before = sent.filter((x) => x[1] === name).map(([at, , keys]) => ({ up: up - Math.max(0, t - at), keys }));
+    return { name, first: new Map(), tried: new Map(), marks: new Map(), unanswered: new Map(), seen: new Map(), over: new Map(), sent: before, busy: false, fails: 0, next: 0, tryAt: Math.max(-Infinity, ...before.map((x) => x.up)) };
+  };
+  working.set(d.id, (o = { last: null, queues: QUEUES.map(queue) }));
+  return o;
 }
+const worksAgain = (o) => { for (const w of o.queues) Object.assign(w, { fails: 0, next: 0 }); };
 const secretOf = (d) => JSON.parse(S.unseal(d.secret, `notify:${d.id}`));
 
 /** @param still is asked again just before it goes out: looking up the name takes a while */
@@ -104,10 +120,12 @@ function ended(d, w, key, a) {
 /** The same for each try of the same message, so that a program that gets it twice can tell. */
 const idOf = (d, w, due, again, over, told) => crypto.createHash('sha256').update(JSON.stringify([d.id, due.map(([k]) => w.marks.get(k).id), again.map(([k, a]) => [k, a.id, told[k].at]), [...over.values()].map((x) => x.id)])).digest('hex').slice(0, 24);
 
-function consider(d, open, t, up) {
-  const w = of(d), told = (known.told[d.id] ??= {}), there = new Map(open.map((a) => [keyOf(a), a]));
+/** One of the two queues of a destination. @param open the alerts that belong into it */
+function consider(d, o, w, open, t, up) {
+  const told = (known.told[d.id] ??= {}), there = new Map(open.map((a) => [keyOf(a), a]));
   let changed = false;
   for (const [key, x] of Object.entries(told)) {
+    if (queueOf(key) !== w.name) continue;
     if (x.at > t) x.at = t; // the clock was set back
     if (there.has(key)) continue;
     const seen = w.seen.get(key);
@@ -138,13 +156,16 @@ function consider(d, open, t, up) {
   if (!urgent && !waited) return;
   // While it fails, only something new is tried before the time.
   const isNew = due.some(untried) && up - w.tryAt >= MINUTE;
-  if (up < w.next && !urgent && !isNew) return;
-  w.sent = w.sent.filter((x) => up - x < HOUR);
-  for (const [key, at] of w.said) if (up - at >= HOUR) w.said.delete(key);
-  // One alert that comes and goes must not keep the others back.
-  // Also not a pump, although it is urgent each time that it runs.
-  const room = due.some(([key]) => !w.said.has(key)) ? RESERVE : due.some((x) => isUrgent(x[1])) ? RESERVE / 2 : 0;
-  if (w.sent.length >= PER_HOUR + room) return;
+  w.sent = w.sent.filter((x) => up - x.up < HOUR);
+  if (w.name === 'stop') {
+    if (up - w.tryAt < MINUTE || (up < w.next && !isNew)) return;
+  } else {
+    if (up < w.next && !urgent && !isNew) return;
+    // One alert that comes and goes must not keep the others back. Also not a pump, although it is urgent each time that it runs.
+    const said = new Set(w.sent.flatMap((x) => x.keys));
+    const room = due.some(([key]) => !said.has(key)) ? RESERVE : due.some((x) => isUrgent(x[1])) ? RESERVE / 2 : 0;
+    if (w.sent.length >= PER_HOUR + room) return;
+  }
 
   const over = new Map(w.over), ends = (which) => [...over.values()].map((x) => x.a).filter((a) => which(a.why));
   for (const [key, a] of due) w.tried.set(key, reasonOf(a));
@@ -152,32 +173,35 @@ function consider(d, open, t, up) {
   w.busy = true;
   w.tryAt = up;
   const counts = () => { // the server has it, or can have it
-    w.sent.push(up);
-    for (const [key] of due) w.said.set(key, up);
+    w.sent.push({ up, keys: due.map(([key]) => key) });
+    const at = (x) => now() - (uptime() - x.up);
+    known.sent[d.id] = o.queues.flatMap((q) => q.sent.filter((x) => up - x.up < HOUR).map((x) => [Math.round(at(x)), q.name, x.keys]));
   };
   deliver(d, { due: due.map((x) => x[1]), open: again.map((x) => x[1]), over: ends((why) => why === 'over'), gone: ends((why) => why !== 'over') }, {
-    id: idOf(d, w, due, again, over, told), last: !w.fails && [PER_HOUR, PER_HOUR + RESERVE / 2, PER_HOUR + RESERVE].includes(w.sent.length + 1), still: () => working.get(d.id) === w && isOn(d),
+    id: idOf(d, w, due, again, over, told), last: w.name === 'rest' && !w.fails && [PER_HOUR, PER_HOUR + RESERVE / 2, PER_HOUR + RESERVE].includes(w.sent.length + 1), still: () => working.get(d.id) === o && isOn(d),
   }).then(() => {
+    if (working.get(d.id) !== o) return; // switched off meanwhile
     counts();
-    result(d, w, null);
+    result(d, o, w, null);
     settle(d, w, [...due, ...again], over);
+    save();
   }, (e) => {
-    if (working.get(d.id) !== w) return; // switched off meanwhile
-    result(d, w, e);
-    const taken = e instanceof NotSent && e.code === 'unanswered', enough = [];
-    if (taken || (e instanceof NotSent && e.code === 'refused')) counts(); // behind a proxy that reports an error, it can have arrived
-    if (taken) for (const x of [...due, ...again]) {
+    if (working.get(d.id) !== o) return;
+    result(d, o, w, e);
+    const taken = e instanceof NotSent && e.code === 'unanswered', reached = taken || (e instanceof NotSent && e.code === 'refused'), enough = [];
+    if (reached) counts(); // behind a proxy that reports an error, it can have arrived
+    if (taken && w.name === 'rest') for (const x of [...due, ...again]) {
       const n = (w.unanswered.get(x[0]) ?? 0) + 1;
       w.unanswered.set(x[0], n);
-      if (n >= UNANSWERED) enough.push(x);
+      if (n >= UNANSWERED && uptime() - (w.first.get(x[0]) ?? -Infinity) >= UNANSWERED_FOR) enough.push(x);
     }
     for (const x of over.values()) if (taken) x.unanswered++;
     settle(d, w, enough, new Map([...over].filter(([, x]) => (x.tries >= OVER_TRIES && uptime() - x.up >= OVER_FOR) || x.unanswered >= UNANSWERED)));
+    if (reached) save();
   }).catch((error) => log.error('messages_failed', 'Messages outside the app could not be worked out.', { error })).finally(() => (w.busy = false));
 }
 /** These arrived, or are not tried any more. */
 function settle(d, w, alerts, over) {
-  if (!(alerts.length || over.size) || working.get(d.id) !== w) return; // or switched off meanwhile
   const told = (known.told[d.id] ??= {});
   for (const [key, a] of alerts) {
     if (w.seen.get(key)?.id !== a.id) { // it ended while the message was on its way. If there is one again, that is another
@@ -188,13 +212,13 @@ function settle(d, w, alerts, over) {
     w.tried.delete(key);
   }
   for (const [key, x] of over) if (w.over.get(key) === x) w.over.delete(key);
-  save();
 }
-function result(d, w, error) {
+function result(d, o, w, error) {
   const code = error ? (error instanceof NotSent ? error.code : 'failed') : null;
-  w.last = { at: now(), code };
-  if (!error) return void Object.assign(w, { fails: 0, next: 0 });
-  w.next = uptime() + (RETRY[w.fails] ?? HOUR);
+  o.last = { at: now(), code };
+  if (!error) return worksAgain(o);
+  const after = w.name === 'rest' ? RETRY : code === 'unanswered' ? RETRY_STOP_TAKEN : RETRY_STOP;
+  w.next = uptime() + (after[w.fails] ?? after.at(-1));
   w.fails++;
   // Only where to, never the whole address: it can be a secret.
   if (w.fails === 1) log.warn('message_not_sent', `A message to ${d.host} could not be sent (${code}). It is tried again.`, code === 'failed' ? { error } : undefined);
@@ -205,10 +229,11 @@ export function tick() {
   const on = col.notify.all().filter(isOn);
   if (!on.length) return;
   let open = null;
-  for (const d of on) {
+  for (const d of on) for (const name of QUEUES) {
     try {
       open ??= openAlerts();
-      consider(d, open, now(), uptime());
+      const o = of(d);
+      consider(d, o, o.queues.find((w) => w.name === name), open.filter((a) => queueOf(keyOf(a)) === name), now(), uptime());
     } catch (error) {
       log.error('messages_failed', 'Messages outside the app could not be worked out.', { error });
     }
@@ -239,10 +264,10 @@ export function startNotify() {
 /* ---------- routes ---------- */
 
 const view = (d) => {
-  const w = working.get(d.id);
+  const o = working.get(d.id);
   return {
     id: d.id, type: d.type, host: d.host, lan: !!d.lan, plain: d.plain, token: d.token, detail: d.detail, named: d.named, over: d.over, remind: d.remind,
-    enabled: isOn(d), why: isOn(d) ? null : d.why, last: w?.last ?? null, failing: isOn(d) && (w?.fails ?? 0) >= FAILING,
+    enabled: isOn(d), why: isOn(d) ? null : d.why, last: o?.last ?? null, failing: isOn(d) && !!o?.queues.some((w) => w.fails >= FAILING),
   };
 };
 function options(b) {
@@ -271,6 +296,7 @@ export function registerNotify(route) {
   const remember = (id) => {
     delete known.told[id];
     delete known.on[id];
+    delete known.sent[id];
     known.off = [...known.off.filter((x) => x !== id), id].slice(-50);
     working.delete(id);
     return save();
@@ -343,10 +369,10 @@ export function registerNotify(route) {
     }
     mustBeIn(ctx);
     get(ctx);
-    const w = of(d);
+    const o = of(d);
     if (error && !(error instanceof NotSent)) log.error('message_test_failed', 'A test message could not be made.', { error });
-    w.last = { at: now(), code: error ? (error instanceof NotSent ? error.code : 'failed') : null };
-    if (!error) Object.assign(w, { fails: 0, next: 0 }); // it works again
+    o.last = { at: now(), code: error ? (error instanceof NotSent ? error.code : 'failed') : null };
+    if (!error) worksAgain(o);
     return { destination: view(d) };
   });
 
