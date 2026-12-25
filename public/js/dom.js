@@ -108,12 +108,19 @@ export function icon(name, size = 18) {
 /* ---------- toasts and modals ---------- */
 
 let toastHost;
-export function toast(message, kind = '') {
+/** @param action { label, run } a button in it, for example "Undo". It then stays longer, and the next one with a button takes its place. */
+export function toast(message, kind = '', action = null) {
   if (!toastHost) toastHost = document.body.appendChild(h('div.toasts', { role: 'status', 'aria-live': 'polite', style: { 'pointer-events': 'none' } }) /* never in the way of a button under it */);
   for (const old of [...toastHost.children]) if (old.textContent === message) old.remove(); // said again, it is said once
   const t = h('div.toast', { class: kind }, message);
+  if (action) {
+    for (const old of toastHost.querySelectorAll('.with-action')) old.remove();
+    t.className += ' with-action row between';
+    t.style.pointerEvents = 'auto';
+    t.replaceChildren(h('span', message), h('button.btn.sm', { type: 'button', on: { click: () => { t.remove(); action.run(); } } }, action.label));
+  }
   toastHost.append(t);
-  setTimeout(() => t.remove(), kind === 'bad' ? 7000 : 3800);
+  setTimeout(() => t.remove(), action ? 10_000 : kind === 'bad' ? 7000 : 3800);
 }
 
 // The dialogs that are open, the topmost last. One thing may be needed whatever is open: the emergency
@@ -128,8 +135,11 @@ export function withinReach(sit) {
   return () => { if (reach === sit) reach = null; };
 }
 
-/** The buttons stay in sight at the lower edge, however long the dialog is, and `error` beside them. */
-export function modal({ title, body, actions = [], error, onClose, wide }) {
+/**
+ * The buttons stay in sight at the lower edge, however long the dialog is, and `error` beside them.
+ * @param keep only its buttons close it, also not the Back button: it shows something that cannot be shown again
+ */
+export function modal({ title, body, actions = [], error, onClose, wide, keep = false }) {
   const opener = document.activeElement;
   let hidden = [];
   const close = (result) => {
@@ -144,7 +154,7 @@ export function modal({ title, body, actions = [], error, onClose, wide }) {
     if (opener?.isConnected) opener.focus?.({ preventScroll: true });
     onClose?.(result);
   };
-  const onKey = (e) => e.key === 'Escape' && dialogs.at(-1) === overlay && close();
+  const onKey = (e) => !keep && e.key === 'Escape' && dialogs.at(-1) === overlay && close();
   /** A second press while the first is being worked on does nothing. */
   const once = ({ run }) => {
     let going = false;
@@ -156,7 +166,7 @@ export function modal({ title, body, actions = [], error, onClose, wide }) {
     };
   };
   // A dialog never outlives the page it belongs to (back button, sign-out on another tab).
-  const onLeave = () => close();
+  const onLeave = (e) => (!keep || e.type !== 'hashchange') && close();
   const card = h('div.card.modal', { style: wide ? { width: 'min(760px, 100%)' } : null },
     h('h2', title), body,
     h('div.actions', error, actions.map((a) => h(`button.btn${a.kind ? '.' + a.kind : ''}`, { type: 'button', on: { click: once(a) } }, a.label))));
@@ -164,7 +174,7 @@ export function modal({ title, body, actions = [], error, onClose, wide }) {
   const reachPlace = h('div.reach');
   /** Beside the emergency stop: somebody missed it, and did not mean to close the dialog. */
   const near = (e) => { const r = reachPlace.getBoundingClientRect(); return r.width > 0 && e.clientX > r.left - 60 && e.clientX < r.right + 60 && e.clientY > r.top - 60 && e.clientY < r.bottom + 60; };
-  const overlay = h('div.overlay', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, on: { mousedown: (e) => e.target === overlay && !near(e) && close() } }, card, reachPlace);
+  const overlay = h('div.overlay', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, on: { mousedown: (e) => !keep && e.target === overlay && !near(e) && close() } }, card, reachPlace);
   document.addEventListener('keydown', onKey);
   window.addEventListener('hashchange', onLeave);
   window.addEventListener('eg:signed-out', onLeave);

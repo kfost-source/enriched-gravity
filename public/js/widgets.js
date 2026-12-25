@@ -53,6 +53,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
   const card = h('div.card.flat.widget.stale', { class: `${ch.kind}${ch.labels ? ' words' : ''}`, 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label), dot, gear));
   let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, off = null, target = null, pendingUntil = 0;
   let refused = false; // the text says what became of the last press, and stays until the next one
+  const noted = new Set(); // the commands that the hub sent news about since the last press
 
   if (ch.kind === 'sensor') {
     if (ch.widget === 'gauge' && ch.type === 'number') {
@@ -94,11 +95,13 @@ export function createWidget(ch, to, onOpen, saved = false) {
     };
     const deliver = async (value, press, turn) => {
       refused = false;
+      noted.clear();
       state.textContent = 'Sending…';
       pendingUntil = Date.now() + 4000;
       try {
         const r = await to.command(ch.key, value, press);
         if (turn !== newest) return;
+        if (r.id && noted.has(r.id) && !r.elsewhere) return; // what became of it was faster than this answer
         state.textContent = r.elsewhere ? `This went to the ${r.elsewhere}, because the project was switched. Check the current values.` : r.status === 'acked' ? (value === offNow() && to.safeUnknown?.() ? OWN_SAFE : 'Applied') : 'Sent, waiting for the controller…';
       } catch (e) {
         if (turn !== newest) return;
@@ -162,7 +165,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
   function freshness(now) {
     if (off) nameOff();
     const old = saved || !lastT || now - lastT > Math.max(STALE_MS, to.quiet?.() || 0);
-    if (old && (saved || ch.kind === 'sensor')) state.textContent = lastT ? `Last reading ${ago(lastT)}` : 'No reading yet';
+    if (old && (saved || ch.kind === 'sensor')) state.textContent = lastT ? `Last reading ${ago(lastT)}` : last === null ? 'No reading yet' : 'Age not known yet: waiting for the next message';
     if (!saved && ch.kind !== 'sensor') age.textContent = !old ? '' : lastT ? `Last confirmed ${ago(lastT)}` : 'Not confirmed yet';
     if (old === stale) return;
     stale = old;
@@ -181,15 +184,17 @@ export function createWidget(ch, to, onOpen, saved = false) {
       freshness(hubNow());
       show(v);
       if (stale) freshness(hubNow());
-      spark?.add(t, v);
+      if (t) spark?.add(t, v); // null: nobody knows how old it is
     },
     history(points) {
       spark?.history(points);
     },
     /** Called on a timer. */
     tick: freshness,
-    note(text, failed) {
+    /** @param id the command that this is about */
+    note(text, failed, id) {
       if (ch.kind !== 'actuator') return;
+      noted.add(id);
       if (!text && refused) return; // an older setting was replaced, which is no news
       refused = !!failed;
       state.textContent = text;

@@ -296,7 +296,7 @@ export function connectSection(host, app) {
           h('span', 'Get the program and unpack it there: ', h('div.mt', h('a.btn.sm', { href: '/api/hardware.zip', download: '' }, icon('save', 14), 'Download the program'))),
           h('div', 'In a terminal, go into the unpacked folder “enriched-gravity” and run this line. The code in it works once.',
             both('Mac and Linux', `python3 hardware/home.py ${session.state.origin} ${r.code}`), both('Windows', `py hardware\\home.py ${session.state.origin} ${r.code}`)),
-          'The program asks for the address of your MQTT server and shows what it finds. After your yes it sends the names, and you choose here.',
+          'The program asks what you have, such as an MQTT server, Wi-Fi plugs or a solar inverter, and shows what it finds. After your yes it sends the names, and you choose here.',
         ]),
         h('p.hint', 'To start the program again later, run the same line without the address and the code.')),
       actions: [{ label: 'Close' }], onClose: () => { stop(); clearInterval(clock); },
@@ -342,7 +342,8 @@ export function connectSection(host, app) {
     };
     list.append(h('ul.linked', links.map((l) => h('li',
       h('div.grow', h('div.row.wrap', h('b', l.name),
-        app.lost() ? h('span.chip.warn', h('span.dot'), 'Not known') : l.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), l.lastSeen || l.node ? 'Offline' : 'Nothing yet'),
+        app.lost() ? h('span.chip.warn', h('span.dot'), 'Not known') : l.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : !l.node && l.address === false ? h('span.chip.warn', { 'data-tip': 'Its old address ended before a backup was restored. Make a new one, and give it to the equipment.' }, h('span.dot'), 'Needs a new address')
+          : h('span.chip', h('span.dot'), l.lastSeen || l.node ? 'Offline' : 'Nothing yet'),
         l.lastSeen ? h('span.small.muted', `Last seen ${ago(l.lastSeen)}`) : null),
       h('p.small.muted', l.channels.length ? `On the dashboard: ${names(l)}` : 'Nothing of it is on the dashboard yet.')),
       h('div.row.wrap', h('button.btn.sm', { type: 'button', class: l.channels.length ? '' : 'primary', on: { click: open(l.id) } }, icon('list', 14), l.channels.length ? 'Readings' : 'Choose what to show'),
@@ -353,7 +354,7 @@ export function connectSection(host, app) {
   host.append(h('section.card.connect', h('span.eyebrow', 'Connect equipment'), h('h2', more ? 'Your equipment' : 'How do the readings get here?'), list, more ? h('h3', 'Connect more') : null,
     h('div.choices',
       way('wave', 'It sends them itself', 'Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, a script, or any service with webhooks.', 'You get a secret address for it', newAddress),
-      way('device', 'A program fetches them', 'For Zigbee2MQTT, ESPHome, Tasmota and others that use MQTT. It runs on a computer near them and finds them. No ports to open. A switch it finds works only after you approve it on that computer: DEVICES.md in the download says how.', 'You get a one-time code', pairDialog),
+      way('device', 'A program fetches them', 'For Zigbee2MQTT, ESPHome, Tasmota and others that use MQTT, Wi-Fi plugs and sensors such as Shelly, solar inverters, batteries and power meters. It runs on a computer near them and finds them. No ports to open. A switch it finds works only after you approve it on that computer: DEVICES.md in the download says how.', 'You get a one-time code', pairDialog),
       way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The way to go if you want to switch outputs.', 'You get a key for it', app.addNode))));
   draw();
 }

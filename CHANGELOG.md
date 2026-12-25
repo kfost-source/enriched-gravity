@@ -36,7 +36,9 @@ devices, controllers and AI connections.
 - **Emergency stop** on the pages of every project with outputs, always in sight and within reach, also while a dialog is open. Releasing it needs a code from your authenticator app.
 - **An "Off" button** next to every slider. It sends exactly the safe value of that output.
 - **Alerts in the app** for readings out of range, silent sensors, offline controllers, limits that stepped in and the emergency stop,
-  and for dosing, schedules and rules that the hub stopped and that wait for you.
+  for dosing, schedules and rules that the hub stopped and that wait for you, and for a dosing pump that runs although it should be off.
+- **Messages outside the app** about new alerts, through [ntfy](https://ntfy.sh) (open source, the public server or your own) or a webhook. Off until
+  you set them up under **Alerts**. They say only that something needs attention, and in which project, unless you choose more.
 - **Automation:** schedules and rules for outputs, with a preview first. They run in Simulation only for now.
 - **History for years:** hourly and daily summaries that stay after single readings are deleted, charts, and CSV downloads.
 - **Backup and restore** in the app and on the command line, encrypted with a passphrase you choose.
@@ -51,9 +53,20 @@ devices, controllers and AI connections.
   Node-RED, Python and more. The readings that arrive are listed, and you pick which ones go on the dashboard.
 - **A program at home** (`hardware/home.py`) finds Zigbee2MQTT, ESPHome, Tasmota and other devices that use MQTT, and passes on the readings you
   pick to a hub somewhere else. It is paired with a one-time code instead of a copied key.
+- **Home Assistant:** the program at home also offers the sensors that Home Assistant knows, with an access token that the hub never gets. Its switches,
+  lights and fans can be used after your approval on that computer. Only tested with a pretend Home Assistant. See [the steps](hardware/DEVICES.md#home-assistant).
+- **Wi-Fi devices without a server.** The program at home and `devices.py find wifi` find Shelly, Tasmota, HomeWizard, AirGradient and Awair in your own
+  network and ask them directly. Shelly plugs, and those with Tasmota 13.4 or newer, are told to switch off by themselves when the program or the network is gone. Written from the makers'
+  documentation and tested with pretend devices only. See [hardware/DEVICES.md](hardware/DEVICES.md#wi-fi-devices-without-a-server).
+- **Solar inverters, batteries, power meters and industrial controllers** that speak Modbus over the network: the program at home finds those that describe
+  themselves (SunSpec), has a list of other meters and car chargers, and takes registers that you enter. It only reads. See
+  [hardware/DEVICES.md](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
 - **Download the programs for controllers** from the hub itself.
 - Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
   one stays away.
+- **The true age of a reading.** The program at home and the controllers say how old a reading is, also after a restart, a lost connection or a sleep of the
+  computer. The dashboard, history, alerts and limits go by that age. When nobody knows it, as with a value from before the program was
+  started, the dashboard says that it waits for the next message, and nothing is switched because of it. An MQTT server that stands still is noticed after 10 seconds. Update the programs from `hardware/` together with the hub.
 - **Dosing a tank:** pH and nutrients in small amounts with waiting times, limits per hour and per day, and a stop at anything that doesn't fit. It is an optional
   part, runs in Simulation only, and has only been tested with a simulated tank. See [docs/dosing.md](docs/dosing.md). The database is upgraded for it (version 7);
   a copy is saved first.
@@ -62,6 +75,9 @@ devices, controllers and AI connections.
   lately says so, and old readings stand out as much as warnings in the compact view.
 - **Add, change or remove a sensor or an output by hand** on the dashboard, without an AI connection and without JSON. On live hardware an output, its range and
   its safe value change only while its controller confirms that it is off.
+- **Undo a design change:** "Undo" appears right after a change by hand, and the **Settings** tab of a project lists the last 20 changes of yours and
+  of AI connections, each with a way back. Outputs that run are never touched, and readings, limits, schedules and dosing stay as they are. An AI
+  connection cannot see earlier designs. The database is upgraded for it (version 8); a copy is saved first.
 - **Start with the computer:** an installer for Windows and for Linux with systemd. It also updates the hub, puts the version
   before back if the new one does not start, and can undo the last update. Try it with `--dry-run` first.
 - **Install it as an app.** It then opens without the hub and shows the last known readings with their age. This needs
@@ -88,6 +104,7 @@ devices, controllers and AI connections.
 - **Honest about what does not run yet:** schedules on live hardware say that they are not running, limits say which controller has not confirmed them,
   and a controller that refuses a command can tell why. Update `eg_node.py` on your controllers for that.
 - **Simulation shows ordinary values** for sensors picked from equipment: a room at 21 °C and a leak sensor that is dry, not the middle of the range.
+- **A new device goes on by itself** once it is approved, in every page that waits for it.
 - **Settings** end with the version of the app and a link to what changed in it.
 - **Easier on a phone:** lists on the Security page are readable without scrolling sideways, the button that saves stays in sight in every dialog, and the
   settings of a project are folded. A chart in a new project begins with its first reading.

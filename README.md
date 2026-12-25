@@ -96,7 +96,7 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | | |
 |---|---|
 | **Overview** | Your projects, plus an empty **+** widget to start a new one. |
-| **Alerts** | What needs attention: a reading outside its limits for a minute (10 seconds for an on/off sensor such as a leak detector), a sensor or controller not heard from for two minutes, a sensor stuck at the end of its scale, an output held back by a limit, the emergency stop, dosing that stopped and waits for you, schedules, rules or dosing that the hub switched off, and a controller that does not confirm its limits. A mark on every page leads to the list. Acknowledge, snooze for an hour to a week, and look back over a year. |
+| **Alerts** | What needs attention: a reading outside its limits for a minute (10 seconds for an on/off sensor such as a leak detector), a sensor or controller not heard from for two minutes, a sensor stuck at the end of its scale, an output held back by a limit, the emergency stop, dosing that stopped and waits for you, a dosing pump that runs although it should be off, schedules, rules or dosing that the hub switched off, and a controller that does not confirm its limits. A mark on every page leads to the list. Acknowledge, snooze for an hour to a week, and look back over a year. If you want, the hub also sends you a message: to your phone with the open source app [ntfy](https://ntfy.sh), or to a webhook. |
 | **New project** | A name is enough, and one press leads straight to connecting equipment. For an AI that designs the system there is more, folded away: a six-step scale with rough hardware cost, build time and complexity; ideas to explore; site, hardware, power, water, budget, twin detail, dashboard depth and automation level; repairability and safety principles. A brief is written live from what you say, and lists what you have not decided. |
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. A machine can also have a detailed model made from its CAD files, with a working picture of its touchscreen. See [docs/models.md](docs/models.md). |
 | **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, zoom and move with mouse, touch or keyboard, compare with target ranges, see log entries on the time line, read exact values or view them as a table. Commands are range-checked. The Nutrient Dosing Machine has a control screen of its own, in the style of an industrial panel: the flow through the machine, the current step, and every tank, pump and valve. |
@@ -218,7 +218,8 @@ The **Hardware** tab of a project offers three ways. The hub lists the readings 
 
 - **It sends them itself:** Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, scripts and webhooks send their readings to a
   secret address. The app shows the steps for each. It only ever brings readings in. [What it understands](docs/hosting.md#what-a-secret-address-understands).
-- **A program fetches them:** it runs on a computer near the equipment, finds devices that use MQTT, and is paired with a one-time code.
+- **A program fetches them:** it runs on a computer near the equipment, finds devices on that network and what Home Assistant knows there, and is paired
+  with a one-time code.
 - **My own controller board:** it can switch outputs, too. The rest of this section is about those.
 
 Controllers never accept inbound connections. A node makes one signed HTTPS request every few
@@ -232,7 +233,9 @@ seconds, carrying readings up and bringing commands back.
    ```
 
 3. For common sensors and relays, use a ready driver: see [hardware/DEVICES.md](hardware/DEVICES.md). For Zigbee2MQTT, ESPHome, Tasmota
-   and other devices with MQTT, `python3 hardware/devices.py find ADDRESS` [finds them](hardware/DEVICES.md#devices-on-your-network).
+   and other devices with MQTT, `python3 hardware/devices.py find ADDRESS` [finds them](hardware/DEVICES.md#devices-on-your-network),
+   and `python3 hardware/devices.py find wifi` finds Shelly, Tasmota and others that [need no server](hardware/DEVICES.md#wi-fi-devices-without-a-server).
+   For solar inverters, batteries and power meters, see [Modbus](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
    For anything else, write a driver, or fill in `read_sensors()`, `apply_command()`, `fail_safe()` and `LIMITS` in
    [hardware/eg_node.py](hardware/eg_node.py) for your wiring, then run it without `--simulate`.
 4. Switch the project to **Live hardware**.
@@ -330,8 +333,8 @@ If you have used the hub before, stop it and add `--data data` to take a copy of
 
 | Command after `npm run service --` | |
 |---|---|
-| `update` | Installs the version in this folder. If it does not work, the version before runs again, with your data as it was. The hub is off for a short time, up to 10 minutes if the new version hangs |
-| `back` | Goes back to the version before the last update, once |
+| `update` | Installs the version in this folder. If it does not work, the version before runs again, with your data as it was. The hub is off for a short time, up to 10 minutes if the new version hangs. If another program holds the database, the new version waits until that ends, or until you press Ctrl+C and use `back` |
+| `back` | Goes back to the version before the last update, once. While an update waits for another program, gives that update up |
 | `status`, `start`, `stop`, `restart` | Use `restart` after changing the settings, and to put a chosen backup in place |
 | `remove` | Removes the program and keeps your data. With `--delete-data` everything in the data folder goes too, also the backups |
 
@@ -415,6 +418,9 @@ Good to know:
 - Other things you removed after the backup was made come back, such as a controller, a device you removed
   from the list or a used recovery code. A device you revoked stays revoked, unless the
   database that is replaced is too damaged to read: then revoke it again. Look through the Security page after a restore.
+- An address for readings that you removed or renewed since the backup stays ended. Equipment with a renewed address goes on with the new one.
+  Equipment you removed is listed on the Hardware tab again, without an address: make a new one there, or remove it. If you deleted the whole
+  project since, its addresses work again with it.
 - Automation is off after a restore. Check your limits, run a preview and switch it on yourself. An emergency stop stays on until you release it.
 - With `EG_MASTER_KEY` set, only backups with the same key can be restored, and the key is not written to
   disk. The key is inside every backup all the same.
@@ -546,6 +552,7 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
              history.js (hourly and daily summaries, CSV downloads)
              alerts.js (what is wrong now, and what was)
+             notify.js, notify-send.js (messages about alerts outside the app: ntfy, webhook)
              projects.js  telemetry.js (live data, simulator, node sync)  sim-values.js (ordinary values for sensors)  templates.js (what a new project starts with)  ai.js
              links.js, link-format.js (equipment that sends readings to a secret address)
              hardware-files.js, hardware-list.js (the download with the programs in hardware/)
@@ -566,6 +573,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
              history.test.js (summaries and downloads)
              automation.test.js, decisions.test.js, limits-cases.json (schedules, rules, limits, emergency stop)
              alerts.test.js (when alerts open and end)
+             notify.test.js, notify-faults.test.js, notify-room.test.js (messages outside the app, sent to pretend servers)
              stop-reasons.test.js (after a restore or an undone update: who stopped what)
              machine.test.js (the Nutrient Dosing Machine: model, control screen and simulator agree)
              ai-connections.test.js (Claude and ChatGPT sign-in, limits, labels)
@@ -583,7 +591,8 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
 - Hardware cost ranges and parts lists are rough guides, not quotes.
 - Schedules and rules run on the hub, so they stop when it does; the controller then puts every output in its
   safe state. Do not let anything important depend on them alone. `eg_node.py` keeps the limits also without the hub.
-- Alerts show only inside the app. Nothing reaches you while it is closed, and an alert never
+- Alerts show inside the app. Messages outside it are off until you set them up, and have only been tested with
+  pretend servers. When the hub, its power or its internet connection is down, it cannot send any. An alert never
   switches anything off. Limits come from the channel's `warnLow` and `warnHigh`: a channel without
   them only alerts when its sensor goes silent or sits at the end of its scale. Zero and percentages
   do not count as the end of a scale, because dark nights and full tanks are ordinary.

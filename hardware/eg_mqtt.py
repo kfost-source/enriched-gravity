@@ -16,9 +16,16 @@ import time
 
 from eg_topics import Topics, topic_ok
 
-KEEP_ALIVE = 30           # seconds between signs of life
+KEEP_ALIVE = 30           # seconds without a sign of life after which the server may drop this program
+ASK_SECONDS = 5           # between questions to the server whether it is still there
+SILENT_SECONDS = 10       # without a word from it: its connection is dropped
+SETTLE_SECONDS = 5        # at least, after connecting: see Settling
+LONGEST_SETTLING = 120    # the longest pause between two attempts of TCP to send the same thing
+PROMPT_SECONDS = 2        # a server that takes longer to answer a question may have stood still
+LONGEST_WAIT = 5          # between attempts to connect: until then, nothing can be switched off
 LARGEST = 256 * 1024      # a longer message is thrown away
 SEND_SECONDS = 3
+PAUSE_SECONDS = 5          # a wait for a message ends after 1, or 3 at first. Much more means that this program stood still
 REFUSALS = {1: "it does not know MQTT 3.1.1", 2: "it does not accept the client's name", 3: "it is not available", 4: "wrong user name or password", 5: "not allowed"}
 
 
@@ -64,6 +71,49 @@ def packet(kind, body):
             return bytes([kind]) + size + body
 
 
+class Settling:
+    """After connecting, a message may have waited in a server that stood still: nothing in it says when it was sent, and the server
+    works off its connections in any order. So its age counts as unknown until the server has answered questions promptly for a while,
+    which is time enough to empty its queues. A device whose sending failed tries again after pauses that grow, and none is longer than the
+    time that has passed by then. So this lasts at least as long as nothing was heard from the server before."""
+
+    def __init__(self):
+        self.heard = time.monotonic(), time.time()  # of the clocks, one goes on while the computer sleeps
+        self.length = SETTLE_SECONDS
+        self.connected()
+
+    def connected(self):
+        """A new connection. What an earlier one has not lived to the end of still counts."""
+        now = time.monotonic()
+        self.lasts(max(now - self.heard[0], time.time() - self.heard[1]))
+        self.since, self.asked, self.next, self.over = None, None, now, self.length <= 0
+
+    def lasts(self, seconds):
+        self.length = max(self.length, min(seconds, LONGEST_SETTLING))
+
+    def ask(self):
+        """Is it time for the next question? One a second, and one at a time, so that each answer belongs to one."""
+        now = time.monotonic()
+        if self.over or self.asked is not None or now < self.next:
+            return False
+        self.asked, self.next = (now, time.thread_time()), now + 1
+        return True
+
+    def answered(self):
+        if self.over or self.asked is None:
+            return
+        now = time.monotonic()
+        # Without this program's own work, or a slow computer would never be done.
+        late, self.asked = now - self.asked[0] - (time.thread_time() - self.asked[1]), None
+        if late > PROMPT_SECONDS:
+            self.lasts(late)
+            self.since = None
+        if self.since is None:
+            self.since = now
+        if now - self.since >= self.length:
+            self.over, self.length = True, SETTLE_SECONDS
+
+
 class Mqtt(Topics):
     """One connection for all devices, looked after by a thread of its own. `watch(topic, payload)` sees every
     message first, and returns True for those that nobody else needs."""
@@ -81,6 +131,7 @@ class Mqtt(Topics):
         self.tls = ssl.create_default_context(cafile=os.path.join(folder, self.settings["ca_file"]) if "ca_file" in self.settings else None) if self.settings["tls"] else None
         self.name = "eg-" + os.urandom(9).hex()  # another client with the same name would throw this one out
         self.filters, self.sock, self.lock, self.number, self.asked = [], None, threading.Lock(), 0, {}
+        self.settling = Settling()
         self.ready, self.closing, self.problem = threading.Event(), threading.Event(), "not connected yet"
         threading.Thread(target=self.run, name="mqtt", daemon=True).start()
 
@@ -147,6 +198,7 @@ class Mqtt(Topics):
     def connect(self):
         host, port = self.settings["host"], self.settings["port"]
         sock = socket.create_connection((host, port), timeout=SEND_SECONDS)
+        self.clocks, self.heard = None, (time.monotonic(), time.thread_time())
         try:
             if not self.tls and not at_home(sock.getpeername()[0]):
                 raise OSError("%s is not on your own network, so it needs \"tls\": true" % host)
@@ -164,10 +216,34 @@ class Mqtt(Topics):
                 raise OSError("this is not an MQTT server")
             if body[1]:
                 raise OSError("the MQTT server refused: " + REFUSALS.get(body[1], "reason %d" % body[1]))
+            self.settling.connected()
             return sock
         except BaseException:
             self.drop(sock)
             raise
+
+    def look_at_clocks(self):
+        """An error if this program stood still since the last look. One of the clocks goes on while the computer sleeps.
+        Its own work does not count, so that a slow computer keeps its connection."""
+        now = time.monotonic(), time.time(), time.thread_time()
+        before, self.clocks = self.clocks, now
+        if before and max(now[0] - before[0], now[1] - before[1]) - (now[2] - before[2]) > PAUSE_SECONDS:
+            # Nobody knows how long the next message has waited. After a new connection, the server says which ones are old.
+            raise OSError("this computer was asleep or paused")
+
+    def take(self, sock, length):
+        """What sock.recv() gives, if this program did not stand still meanwhile."""
+        self.look_at_clocks()
+        try:
+            data = sock.recv(length)
+        finally:
+            self.look_at_clocks()
+            now, busy = self.clocks[0], self.clocks[2]
+            if now - self.heard[0] - (busy - self.heard[1]) > SILENT_SECONDS:
+                # Also if there is something now: it may have waited in a server that stood still.
+                raise OSError("the MQTT server has gone silent")
+        self.heard = now, busy
+        return data
 
     def bytes_from(self, sock, length, end):
         """`length` bytes, or an error at `end`. More than LARGEST are read and thrown away."""
@@ -176,7 +252,7 @@ class Mqtt(Topics):
             if time.monotonic() > end:
                 raise OSError("the MQTT server has gone silent")
             try:
-                data = sock.recv(min(left, 65536))
+                data = self.take(sock, min(left, 65536))
             except socket.timeout:
                 continue
             if not data:
@@ -226,29 +302,29 @@ class Mqtt(Topics):
                 told = self.problem
             finally:
                 self.ready.clear()
-                self.messages.clear()
+                self.forget()
                 if self.sock:
                     self.drop(self.sock)
             self.closing.wait(pause)
-            pause = min(30, pause * 2)
+            pause = min(LONGEST_WAIT, pause * 2)
 
     def listen(self, sock):
-        heard = asked = time.monotonic()
+        asked = time.monotonic()
         while not self.closing.is_set():
             now = time.monotonic()
-            if now - asked >= KEEP_ALIVE / 2:
+            if self.settling.ask() if not self.settling.over else now - asked >= ASK_SECONDS:
                 self.send(sock, packet(0xC0, b""))
                 asked = now
             try:
-                first = sock.recv(1)
+                first = self.take(sock, 1)
             except socket.timeout:
-                if now - heard > KEEP_ALIVE:
-                    raise OSError("the MQTT server has gone silent")
                 continue
             if not first:
                 raise OSError("the MQTT server closed the connection")
+            self.settling.heard = self.clocks[:2]
             kind, body = self.receive(sock, first[0])
-            heard = time.monotonic()
+            if kind == 0xD0:
+                self.settling.answered()
             if kind == 0x90 and len(body) == 3 and body[2] == 0x80:
                 self.say("[mqtt] the server does not let this user read %s" % self.asked.get(struct.unpack(">H", body[:2])[0]))
             if kind & 0xF0 == 0x30 and body:
@@ -260,4 +336,4 @@ class Mqtt(Topics):
                     raise OSError("the MQTT server sent nonsense")
                 topic, payload = body[2:2 + size].decode("utf-8", "replace"), body[skip:]
                 if not (self.watch and self.watch(topic, payload)) and topic in self.filters:
-                    self.deliver(topic, payload, bool(kind & 1))
+                    self.deliver(topic, payload, bool(kind & 1) or not self.settling.over)

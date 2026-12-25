@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Add, change or remove a sensor or an output by hand. Loaded when first used.
-import { h, field, icon, modal, segmented, select, toast } from '../dom.js';
+import { h, field, icon, modal, segmented, select } from '../dom.js';
 import { api } from '../api.js';
 import { safeValue } from '../widgets.js';
+import { undoToast } from './design-changes.js';
 
 const UNITS = ['%', '°C', '°F', 'W', 'V', 'A', 'L', 'L/min', 'bar', 'kPa', 'Pa', 'rpm', 'm/s', 'mm', 'cm', 'g', 'kg', 'ppm', 'pH', 'mS/cm', 'lx', 'dB'];
 let lists = 0;
@@ -109,9 +110,9 @@ export function channelForm(kind, { project, reload, done, old, off }) {
     busy = true;
     try {
       const url = `/api/projects/${project().id}/channels`;
-      await (old ? api.patch(`${url}/${old.key}`, { revision, channel: news }) : api.post(url, { revision, channel }));
+      const saved = await (old ? api.patch(`${url}/${old.key}`, { revision, channel: news }) : api.post(url, { revision, channel }));
       close();
-      toast(`“${channel.label}” ${old ? 'changed' : 'added'}`, 'ok');
+      undoToast(`“${channel.label}” ${old ? 'changed' : 'added'}`, saved, done);
       done();
     } catch (e) {
       await refused(e, () => ({ revision } = project()));
@@ -159,14 +160,14 @@ function removeChannel(old, { project, reload, done, off }) {
   let { revision } = project(), busy = false;
   modal({ title: `Remove “${old.label}”?`, body: h('div.col.mt',
     h('p.muted', old.kind === 'sensor' ? 'It leaves the dashboard, and its readings are no longer taken.' : 'It leaves the dashboard, and the hub can no longer switch it. An output can be removed only while it is off.'),
-    h('p.muted', `What was recorded is kept for as long as that of the others, so the key “${old.key}” cannot be used again here.`)),
+    h('p.muted', `What was recorded is kept for as long as that of the others, so the key “${old.key}” cannot be used for another one here. You can bring this one back for a while, under “Design changes” on the Settings tab.`)),
   error: err, actions: [{ label: 'Cancel' }, { label: 'Remove', kind: 'danger', run: async (close) => {
     if (busy) return;
     busy = true;
     try {
-      await api.post(`/api/projects/${project().id}/channels/${old.key}/remove`, { revision });
+      const saved = await api.post(`/api/projects/${project().id}/channels/${old.key}/remove`, { revision });
       close();
-      toast(`“${old.label}” removed`, 'ok');
+      undoToast(`“${old.label}” removed`, saved, done);
       done();
     } catch (e) {
       await refused(e, () => ({ revision } = project()));

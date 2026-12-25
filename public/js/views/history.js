@@ -43,5 +43,5 @@ export function historyView(body, { id, channelDefs, settings: { units } }, fit)
   body.append(
     h('section.card', field('Sensor or output', select(channels.map((c) => [c.key, c.label]), channel, (v) => { channel = v; draw(); })), plot),
     h('section.card.mt-lg', h('h2', 'Download for a spreadsheet'), h('div.form-grid.mt', field('What', select(Object.entries(FILES), what, (v) => { what = v; aim(); })), spanField), hint, h('div.mt', link)));
-  return { untouched: () => fit, add(v, timeOf) { if (live && v[channel] !== undefined) chart.add(timeOf(channel), v[channel]); }, destroy: () => chart?.destroy() };
+  return { untouched: () => fit, add(v, timeOf) { const t = timeOf(channel); if (live && t && v[channel] !== undefined) chart.add(t, v[channel]); }, destroy: () => chart?.destroy() };
 }

@@ -157,6 +157,8 @@ async function checks(hub, fx, check, shots) {
     await tool('Earlier');
     await tool('Earlier');
     await settled();
+    // The entries come with a request of their own, which "Loading" does not cover.
+    await page.until(`!/newest 500/.test(document.querySelector('.chart-key').innerText)`, 'the older entries');
     assert.ok(await count() >= 2 && await count() < 10, `${await count()} entries in the oldest weeks`);
     assert.equal(await more(), false);
     await full();

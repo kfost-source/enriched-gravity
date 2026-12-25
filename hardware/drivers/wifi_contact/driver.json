@@ -1,0 +1,57 @@
+{
+  "interface": 1,
+  "name": "wifi_contact",
+  "version": "1.0.0",
+  "title": "Any on/off reading from a Wi-Fi device",
+  "license": "AGPL-3.0-or-later",
+  "summary": "For Shelly, Tasmota, HomeWizard, AirGradient and Awair, asked directly in your network, without a server.",
+  "uses": [
+    "wifi"
+  ],
+  "points": {
+    "on": {
+      "kind": "sensor",
+      "type": "boolean",
+      "label": "On"
+    }
+  },
+  "settings": {
+    "kind": {
+      "type": "text",
+      "choices": [
+        "shelly",
+        "shelly1",
+        "tasmota",
+        "homewizard",
+        "airgradient",
+        "awair"
+      ],
+      "help": "The make: shelly is Plus, Pro and newer, shelly1 the first generation"
+    },
+    "address": {
+      "type": "text",
+      "help": "Its address in your network, such as 192.168.1.20. Let your router always give it the same one"
+    },
+    "device": {
+      "type": "text",
+      "help": "Its own number (MAC address or serial number), small letters and digits only. Another device at this address is refused"
+    },
+    "point": {
+      "type": "text",
+      "help": "Which of its readings, as devices.py find writes it"
+    },
+    "stale_after": {
+      "type": "integer",
+      "min": 10,
+      "max": 604800,
+      "default": 3600,
+      "help": "A reading older than this many seconds does not count. Most are from just now; a sensor behind the device may report rarely"
+    }
+  },
+  "example": {
+    "kind": "shelly",
+    "address": "192.168.1.20",
+    "device": "a8032ab12345",
+    "point": "input:0.on"
+  }
+}

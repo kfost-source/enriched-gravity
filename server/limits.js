@@ -123,7 +123,7 @@ function sensorState(doc, byKey, state, readings, dt) {
   for (const [key, c] of byKey) {
     const s = doc.sensors[key] || {}, r = readings[key];
     const min = s.min ?? c.min, max = s.max ?? c.max;
-    const why = !r ? 'has not sent a reading' : r.age < 0 || r.age > (s.maxAgeSec ?? 60) * 1000 ? 'has stopped sending readings' : r.v < min || r.v > max ? 'sends readings that cannot be right' : null;
+    const why = !r ? 'has not sent a reading' : r.age === Infinity ? 'sends a reading of unknown age' : r.age < 0 || r.age > (s.maxAgeSec ?? 60) * 1000 ? 'has stopped sending readings' : r.v < min || r.v > max ? 'sends readings that cannot be right' : null;
     const known = state.sensors[key];
     if (why) state.sensors[key] = { bad: true, wait: SETTLE_MS };
     else if (!known) state.sensors[key] = { bad: false, wait: 0 };
@@ -206,7 +206,7 @@ function ruled(p, byKey, state, usable, readings, targets) {
 /**
  * One moment. Changes `state` and returns, for every output it has an opinion about,
  * { value, by, reason, name }: `by` is stop, limit, manual, program or idle.
- * @param input { elapsed: ms since the last call, at: wallClock(zone)(now), readings: {key: {v, age}},
+ * @param input { elapsed: ms since the last call, at: wallClock(zone)(now), readings: {key: {v, age, heard, runs}} (the last two only of real hardware, see automation.js),
  *   stop, programsOn, targets: {batch: {measure: [low, high]}}, today: ms since midnight, the most that can count for the new day,
  *   wishes: {output: {value, name}} of dosing: each counts like one more program for its output,
  *   slow: outputs that were told to run within 1 % of "off", and have not confirmed an "off" since }
@@ -224,10 +224,10 @@ export function step(doc, channels, state, { elapsed, at, readings, stop = false
     const programs = programsOn ? doc.programs.filter((p) => p.on && p.output === key) : [], wish = wishes[key], isProgrammed = programs.length > 0 || !!wish;
 
     // How long it has been running, by what was sent or what the hardware reports.
-    const r = readings[key], fresh = r && r.age >= 0 && r.age <= REPORT_MS;
+    const r = readings[key], fresh = r && r.age >= 0 && Math.min(r.age, r.heard ?? r.age) <= REPORT_MS; // an old report that still arrives still holds
     o.sentAge += dt;
     const sentOn = o.sent !== null && o.sent !== safe, isSlow = slow.includes(key) || (sentOn && same(c, o.sent, safe));
-    const saidOn = !!r && !(isSlow ? exactly : same)(c, r.v, safe);
+    const saidOn = !!r && (!!r.runs || !(isSlow ? exactly : same)(c, r.v, safe));
     const running = saidOn || (sentOn && (!fresh || r.age >= o.sentAge || o.sentAge < TRUST_SENT_MS));
     // `back`: the day that this output's time was counted for, before the date went back by more than two days. Either that day
     // was wrong, or the date is wrong now, as after a power cut on a computer without a battery for its clock. So until the date

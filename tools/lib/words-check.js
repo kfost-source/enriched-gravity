@@ -142,6 +142,26 @@ export async function wordsChecks(fx, check, shots) {
       await picture('remove-output');
       await page.click('.modal .actions .danger');
       await page.until(`!document.querySelector('.modal') && !document.querySelector('.widget[data-key="heater"]') && document.querySelector('.widget')`, 'the output gone');
+      assert.equal(await page.eval(`document.querySelectorAll('.toast .btn').length`), 1, 'only the newest change can be undone at once');
+      await picture('undo');
+      await page.click('.toast .btn');
+      await page.until(`document.querySelector('.widget[data-key="heater"] input')?.max === '90'`, 'the output back');
+    });
+    await check('the design changes are listed, with a way back', async () => {
+      const { projects } = await hub.call('GET', '/api/projects'), { id } = projects.find((p) => p.name === 'By hand');
+      await open(`#/p/${id}/settings`, says('Went back to before: output "Heater" (heater) removed'));
+      const press = (text) => page.eval(`(() => { document.querySelector('#press')?.removeAttribute('id'); [...document.querySelectorAll('main li')].find((x) => x.innerText.includes(${JSON.stringify(text)})).querySelector('button').id = 'press'; return 1; })()`).then(() => page.click('#press'));
+      await picture('design-changes');
+      await press('Sensor "Main tank" (tank_level) changed');
+      await page.until(says('Changes: Main tank.', '.modal'));
+      await picture('go-back');
+      await page.click('.modal .actions .danger');
+      await page.until(`!document.querySelector('.modal') && document.querySelector('main li').innerText.includes('Went back to before: sensor "Main tank"')`, 'the way back in the list');
+      const { project } = await hub.call('GET', `/api/projects/${id}`);
+      assert.deepEqual(project.channelDefs.map((c) => c.label), ['Tank level', 'Heater']);
+      await hub.call('POST', `/api/projects/${id}/commands`, { channel: 'heater', value: 50 });
+      await press('Output "Heater" (heater) added');
+      await page.until(says('Heater is on. Switch it off first', '.modal'));
     });
     await check('the dashboard says why a limit holds an output back', async () => {
       const pump = tank.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean');
