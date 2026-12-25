@@ -777,3 +777,35 @@ for (const how of ['a restart', 'a long time', 'a look at Simulation']) test(`an
   await hub.live(2);
   assert.deepEqual([await asked(x, A), await asked(x, B)], [[], []], 'and then it is over');
 });
+
+for (const who of ['the owner', 'an AI connection']) for (const how of ['a restart', 'a look at Simulation']) test(`an "off" of ${who} ends for a controller that never says anything about the output, also after ${how}`, async (t) => {
+  const x = await setUp(t), { hub, A, B, press, live, design } = x, agent = await agentOf(x);
+  await A.sync();
+  await B.sync();
+  await (who === 'the owner' ? press(0) : agent(0));
+  await B.confirm();
+  await hub.live(3);
+  if (how === 'a restart') await hub.restart();
+  else { await live(false); await hub.live(2); await live(true); }
+  for (let i = 0; i < 130; i++) { await A.sync(); await B.confirm(); await hub.live(5); }
+  assert.deepEqual([await asked(x, A), await asked(x, B)], [[], []]);
+  assert.equal(await design(), 200);
+});
+
+test('a controller that was given up is remembered while another one has to answer', async (t) => {
+  const x = await setUp(t), { hub, owner, A, B, press, pair, design } = x, C = await pair('C');
+  await A.sync(0);
+  await B.sync();
+  await press(40);
+  assert.deepEqual(await A.told(0), [40]);
+  await C.confirm(0, 40);
+  await press(0);
+  await B.confirm();
+  await C.confirm(40, 0);
+  await hub.live(12);
+  await press(0);
+  await owner.call('DELETE', `/api/nodes/${C.id}`);
+  for (let i = 0; i < 70; i++) { await A.sync(); await hub.live(5); }
+  for (let i = 0; i < 70; i++) { await B.sync(); await hub.live(5); }
+  assert.equal(await design(), 200);
+});

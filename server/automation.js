@@ -577,21 +577,20 @@ function toldOff(a, key, node) {
   const x = a.state.real[nameOf(key, node)];
   if (!x) {
     // Not known to run anywhere, so every controller was asked. If none of them has ever said anything about it, nobody has it.
+    // One that has carried it out is not asked again, also after a restart.
     // One that never connected was never told to run anything either.
     const asked = (a.unheard[key] ||= {});
     asked[node] = (asked[node] || 0) + 1;
-    if (!realOf(a, key).length && col.nodes.all().every((n) => n.projectId !== a.project || !n.lastSeen || (asked[n.id] >= MAX_OFFS && !n.channels?.includes(key)))) a.gaveUp[key] = true;
+    if (!realOf(a, key).length && col.nodes.all().every((n) => n.projectId !== a.project || !n.lastSeen || ((asked[n.id] >= MAX_OFFS || a.state.outs[key]?.to?.[n.id] === 'off') && !n.channels?.includes(key)))) a.gaveUp[key] = true;
     return;
   }
   x.offs = (x.offs || 0) + 1;
   // `zero`: it said by itself that the output is off, and nothing about it since. Another controller may have it now.
   if ((!x.unsure && !x.zero) || x.offs < MAX_OFFS || col.nodes.get(node)?.channels?.includes(key)) return;
   stopped(a, nameOf(key, node));
+  (a.unheard[key] ||= {})[node] = x.offs;
   // It only had to answer once more, so nobody knows who has the output: that is over once everybody was asked as often.
-  if (x.open && x.unsure) {
-    (a.unheard[key] ||= {})[node] = x.offs;
-    return;
-  }
+  if (x.open && x.unsure) return;
   // Only this one is given up. Another that runs or reports the output is asked on.
   if (!realOf(a, key).length && !col.nodes.all().some((n) => n.projectId === a.project && n.channels?.includes(key))) a.gaveUp[key] = true;
 }
