@@ -587,7 +587,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         const def = project.channelDefs.find((x) => x.key === c.channel), off = !!def && c.value === offValue(def);
         const text = { sent: 'Delivered to the controller…', acked: off && project.safeUnknown ? OWN_SAFE : 'Applied', superseded: '',
           expired: off ? 'The controller never confirmed this. Check at the equipment that it is off.' : c.why ? `The controller did not carry this out: ${c.why}` : 'Not confirmed: cancelled, or the controller did not check in or did not carry it out' }[c.status];
-        if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' && text !== OWN_SAFE ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired');
+        if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' && text !== OWN_SAFE ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired', c.id);
       },
       destroy: () => (open = false),
     };
