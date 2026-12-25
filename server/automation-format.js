@@ -3,6 +3,43 @@
 import { cleanText } from './text.js';
 import { newState, safeOf, same } from './limits.js';
 
+/** Why schedules, rules or dosing are off. These are the owner's own doing, or follow from it. For any other reason there is an alert. */
+export const OFF = {
+  byOwner: 'You switched it off.',
+  stop: 'The emergency stop was pressed.',
+  changed: 'It was changed. Preview it again, then switch it on.',
+  planChanged: 'The plan was changed. Preview it again, then switch it on.',
+  live: 'The project was switched to live hardware.',
+  startedOver: 'The saved settings could not be read.',
+  givenUp: 'It was off, or stopped, when the other version was given up.',
+};
+/** At the end of a reason in STOPPED: the schedules did not go off with that stop, so nothing waits after its release. */
+const ALREADY_OFF = ' Schedules and rules were off before.';
+const OWNERS = new Set(Object.values(OFF));
+export const isHubsReason = (reason) => typeof reason === 'string' && reason !== '' && !OWNERS.has(reason) && !reason.endsWith(ALREADY_OFF);
+/** Why the hub itself pressed the emergency stop. */
+export const STOPPED = {
+  olderCopy: 'An older copy of the data was put in place, so nobody can tell what was stopped since.',
+  tried: 'Nobody can tell what was stopped while another version was tried.',
+  unreadable: 'The settings from before the restore could not be read, so nobody can tell what was stopped.',
+};
+const BY_HUB = new Set(Object.values(STOPPED));
+/** Why the hub pressed the stop, or null when the owner did. @param reason what is saved as the reason for being off */
+export function stopReason(reason) {
+  const why = typeof reason === 'string' && reason.endsWith(ALREADY_OFF) ? reason.slice(0, -ALREADY_OFF.length) : reason;
+  return BY_HUB.has(why) ? why : null;
+}
+/** What to save when the hub presses the stop. @param was the row until now */
+export const stoppedBecause = (why, was) => (was.enabled || isHubsReason(was.off_reason) ? why : why + ALREADY_OFF);
+/** What to save when the owner presses the stop. What the hub had switched off before that still waits after the release. */
+export const pressedAfter = (reason) => (isHubsReason(reason) ? 'The emergency stop was pressed. The hub had switched off schedules and rules before that.' : OFF.stop);
+/** What to save when the owner leaves off what the hub switched off. While the stop is on, it still says who pressed that. */
+export function leftOff(reason, stop) {
+  if (!stop) return OFF.byOwner;
+  const why = stopReason(reason);
+  return why ? why + ALREADY_OFF : OFF.stop;
+}
+
 export class Refused extends Error {}
 const bad = (msg) => {
   throw new Refused(msg);

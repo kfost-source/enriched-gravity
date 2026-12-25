@@ -277,8 +277,8 @@ export function connectSection(host, app) {
   host.append(h('section.card.connect', h('span.eyebrow', 'Connect equipment'), h('h2', { style: { margin: '6px 0 14px' } }, 'Where do the readings come from?'),
     h('div.choices',
       way('wave', 'It can use the internet', 'Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, a script, or any service with webhooks.', 'Gets a secret address to send to', newAddress),
-      way('device', 'It is on a network of its own', 'A program near the equipment finds devices that use MQTT (Zigbee2MQTT, ESPHome, Tasmota and others), solar inverters, batteries and power meters, and passes on the readings you pick. No ports to open.', 'Pairs with a code', pairDialog),
-      way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The only way to switch outputs.', 'Gets a signing key', app.addNode)),
+      way('device', 'It is on a network of its own', 'A program near the equipment finds devices that use MQTT (Zigbee2MQTT, ESPHome, Tasmota and others), solar inverters, batteries and power meters, and passes on the readings you pick. No ports to open. A switch it finds works only after you approve it on that computer: DEVICES.md in the download says how.', 'Pairs with a code', pairDialog),
+      way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The way to go if you want to switch outputs.', 'Gets a signing key', app.addNode)),
     list));
   draw();
 }

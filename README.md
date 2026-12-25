@@ -31,18 +31,34 @@ readings are simulated.*
 
 ## Quick start
 
-Requires Node.js 22.13 or newer. Nothing to install.
+1. **Get Node.js** 22.13 or newer from [nodejs.org](https://nodejs.org/en/download), if you don't have it. `node --version` shows
+   which one you have. The app needs nothing else.
+2. **Get the app.** With [Git](https://git-scm.com/), in the folder where it should live:
 
-```bash
-npm start
-```
+   ```bash
+   git clone https://github.com/kfost-source/enriched-gravity.git
+   ```
 
-The console prints a one-time **setup token** and the address (`http://localhost:8787`). Open it,
-then:
+   Without Git: on [the project's page](https://github.com/kfost-source/enriched-gravity), press **Code**, then **Download ZIP**, and
+   unpack the file. Its folder is then called `enriched-gravity-main`.
+3. **Open a terminal in that folder.** On Windows, right-click the folder and choose **Open in Terminal**. Elsewhere, type `cd`, a
+   space and the folder's path.
+4. **Start it:**
 
-1. **Claim the instance**: paste the setup token (also saved in `data/setup-token.txt`), choose a
+   ```bash
+   npm start
+   ```
+
+   If Windows says that running scripts is disabled, type `npm.cmd start` instead.
+
+Leave that window open: the hub runs as long as it does. Later it can [start with the computer](#running-it-as-a-service).
+The window shows a one-time **setup token** and the address, `http://localhost:8787`. Open the address in a browser on the same
+computer, then:
+
+1. **Make the hub yours**: paste the setup token (also saved in `data/setup-token.txt`), choose a
    username and a password (12+ characters).
-2. **Add your authenticator**: any TOTP app works, including free and open-source ones. Scan the
+2. **Add your authenticator**, an app on your phone that makes 6-digit codes. Any TOTP app works.
+   [Ente Auth](https://ente.com/auth/) (Android and iPhone) and [Aegis](https://getaegis.app/) (Android) are free and open source. Scan the
    QR code (or type the key), enter the current 6-digit code and name this device. It becomes
    your first trusted device. The key is random and new for every setup attempt, and the QR code
    is drawn in your browser by the hub's own encoder, so it is never sent anywhere.
@@ -80,7 +96,7 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | | |
 |---|---|
 | **Overview** | Your projects, plus an empty **+** widget to start a new one. |
-| **Alerts** | What needs attention: a reading outside its limits for a minute (10 seconds for an on/off sensor such as a leak detector), a sensor or controller not heard from for two minutes, a sensor stuck at the end of its scale, an output held back by a limit, the emergency stop, and a controller that does not confirm its limits. A mark on every page leads to the list. Acknowledge, snooze for an hour to a week, and look back over a year. |
+| **Alerts** | What needs attention: a reading outside its limits for a minute (10 seconds for an on/off sensor such as a leak detector), a sensor or controller not heard from for two minutes, a sensor stuck at the end of its scale, an output held back by a limit, the emergency stop, dosing that stopped and waits for you, schedules, rules or dosing that the hub switched off, and a controller that does not confirm its limits. A mark on every page leads to the list. Acknowledge, snooze for an hour to a week, and look back over a year. |
 | **New project** | A six-step scale (single control loop → benchtop system → complete machine → room or workshop → building → off-grid home) with rough hardware cost, build time and complexity for each; creative sparks; site, hardware, twin and dashboard settings; open/repairable and safety principles. Everything is written live into a **brief for your AI** you can edit. |
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. A machine can also have a detailed model made from its CAD files, with a working picture of its touchscreen. See [docs/models.md](docs/models.md). |
 | **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, zoom and move with mouse, touch or keyboard, compare with target ranges, see log entries on the time line, read exact values or view them as a table. Commands are range-checked. The Nutrient Dosing Machine has a control screen of its own, in the style of an industrial panel: the flow through the machine, the current step, and every tank, pump and valve. |
@@ -454,7 +470,16 @@ Versions after 0.1.0 refuse to open a database newer than themselves. Version 0.
 not check, so never start it on an upgraded database without restoring the backup first. To go back,
 stop the app, move `enriched-gravity.db`, `enriched-gravity.db-wal` and `enriched-gravity.db-shm`
 out of `data/`, copy the backup to `data/enriched-gravity.db`, and start the older version.
-Anything recorded since the upgrade is not in that copy.
+Anything recorded since the upgrade is not in that copy, and **neither is an emergency stop that you pressed since then.**
+Version 1.0.0-beta.1 and later notice an older copy when they start: the emergency stop is then on in every project with outputs, and
+schedules, rules and dosing are off. Look at your hardware, then release it on the Automation tab. It is not noticed if you put the whole `data/`
+folder back, because everything in it is equally old, nor if the copy was made since the hub last started and the hub was then cut off
+instead of stopped, nor if you go back to the newer database after an earlier version has run on the older one.
+Earlier versions notice nothing, and go on with the schedules from then. In all these cases, switch off the power of
+the outputs first, start the hub, press the emergency stop again, and only then switch the power on. After going back by hand, also look
+through the devices on the Security page and the connections on the AI connection page: what you ended since the copy was made works
+again. In one rare case the hub stops everything although nothing is wrong: when the date was once far ahead, and you ran an earlier
+version on an older copy in between.
 
 ## In-app brainstorming (optional)
 
@@ -524,7 +549,7 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              photos.js (photos of batches)  jpeg.js (rebuilds uploads without hidden data)
              history.js (hourly and daily summaries, CSV downloads)
              alerts.js (what is wrong now, and what was)
-             projects.js  telemetry.js (live data, simulator, node sync)  templates.js (what a new project starts with)  ai.js
+             projects.js  telemetry.js (live data, simulator, node sync)  sim-values.js (ordinary values for sensors)  templates.js (what a new project starts with)  ai.js
              links.js, link-format.js (equipment that sends readings to a secret address)
              hardware-files.js, hardware-list.js (the download with the programs in hardware/)
              machines/ (the Nutrient Dosing Machine: parts, signals, simulator)
@@ -544,6 +569,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
              history.test.js (summaries and downloads)
              automation.test.js, decisions.test.js, limits-cases.json (schedules, rules, limits, emergency stop)
              alerts.test.js (when alerts open and end)
+             stop-reasons.test.js (after a restore or an undone update: who stopped what)
              machine.test.js (the Nutrient Dosing Machine: model, control screen and simulator agree)
              ai-connections.test.js (Claude and ChatGPT sign-in, limits, labels)
              real/update.js (updates from one version to another and goes back, for real)
