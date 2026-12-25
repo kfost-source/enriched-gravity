@@ -225,6 +225,8 @@ def key_for(label, taken):
 def command_find(args):
     if os.path.lexists(args.out):
         raise DeviceError("%s is already there. Choose another name with --out" % args.out)
+    if args.ca_file and not os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(args.out)), args.ca_file)):
+        raise DeviceError("there is no file %s in %s, where devices.json goes" % (args.ca_file, os.path.dirname(os.path.abspath(args.out))))
     if args.server == "wifi":
         try:
             found = eg_wifi_find.offers(eg_wifi_find.search(os.path.dirname(os.path.abspath(args.out)), ask) or [])
@@ -237,7 +239,7 @@ def command_find(args):
         server = server_from(args.server)
     except ValueError as e:
         raise DeviceError(str(e))
-    for key, value in (("tls", args.tls), ("username", args.user), ("password_file", args.password_file)):
+    for key, value in (("tls", args.tls), ("username", args.user), ("password_file", args.password_file), ("ca_file", args.ca_file)):
         if value:
             server[key] = value
     check_server({"mqtt": server})
@@ -415,7 +417,7 @@ def main():
     p.add_argument("--user", help="user name for the server")
     p.add_argument("--password-file", help="a file that holds only the password, beside devices.json")
     p.add_argument("--token-file", help="for the switches of Home Assistant: the server is its address, and this file, beside devices.json, holds only the access token")
-    p.add_argument("--ca-file", help="with --token-file and https: the certificate (PEM) of your own certificate authority, beside devices.json")
+    p.add_argument("--ca-file", help="with --tls, or https and --token-file: the certificate (PEM) of your own certificate authority, beside devices.json")
     p.add_argument("--tls", action="store_true", help="use an encrypted connection")
     p.add_argument("--seconds", type=int, default=6, help="how long to listen (default 6)")
     p.add_argument("--out", default="devices.json", help="the file to write (default devices.json)")

@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -23,6 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "hardware"))
 sys.dont_write_bytecode = True
 
+import devices  # noqa: E402
 import eg_devices  # noqa: E402
 import eg_find  # noqa: E402
 import eg_mqtt  # noqa: E402
@@ -869,6 +871,16 @@ class AtHome(unittest.TestCase):
         self.assertNotIn("found", it.outgoing(), "no answer came, so the next message goes without it")
         it.sent_at -= 11
         self.assertIn("found", it.outgoing())
+
+    def test_find_uses_the_certificate_file_that_was_named(self):
+        with tempfile.TemporaryDirectory() as folder:
+            args = types.SimpleNamespace(server="127.0.0.1", out=os.path.join(folder, "devices.json"), token_file=None, tls=True, user=None, password_file=None, ca_file="own.pem", seconds=0)
+            with self.assertRaisesRegex(devices.DeviceError, "own.pem in "):
+                devices.command_find(args)
+            open(os.path.join(folder, "own.pem"), "w").close()
+            with mock.patch.object(devices, "Mqtt", side_effect=OSError("enough")) as made, self.assertRaisesRegex(devices.DeviceError, "enough"):
+                devices.command_find(args)
+            self.assertEqual(made.call_args[0][:2], ({"host": "127.0.0.1", "tls": True, "ca_file": "own.pem"}, folder))
 
     def test_without_a_yes_nothing_goes_out(self):
         it = self.made(share=False)

@@ -544,6 +544,7 @@ class Trust(WithPretend):
             self.assertIsNone(ha.set_up(self.folder, home.ask, None))
         with unittest.mock.patch("sys.stdin", io.StringIO("\nyes\n")), contextlib.redirect_stdout(io.StringIO()):
             self.assertIsNone(ha.set_up(self.folder, home.ask, self.settings), "it can be removed")
+            self.assertIn(path, sys.stdout.getvalue(), "it says where the token still is")
 
     def set_up(self, answers, old):
         """What the questions come to, with a new token, kept the way home.py keeps it."""
@@ -596,6 +597,7 @@ class Trust(WithPretend):
         self.assertEqual(found.returncode, 0, found.stdout.decode())
         with open(out, encoding="utf-8") as fh:
             self.assertEqual(json.load(fh)["io"]["homeassistant"]["ca_file"], "own.pem")
+        self.assertRaisesRegex(ha.WrongFile, "own.cnf", ha.look, dict(kept, ca_file="own.cnf"), self.folder)
         # Later it has one that this computer accepts by itself, so the file is no longer needed.
         with unittest.mock.patch.dict(os.environ, SSL_CERT_FILE=own):
             for name in ("other.pem", "missing.pem", "own.cnf", "."):
