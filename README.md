@@ -218,7 +218,7 @@ The **Hardware** tab of a project offers three ways. The hub lists the readings 
 
 - **Equipment that can use the internet** (Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, scripts, webhooks) sends its readings to a
   secret address. The app shows the steps for each. It only ever brings readings in. [What it understands](docs/hosting.md#what-a-secret-address-understands).
-- **Equipment on a network of its own** is found by a program on a computer there, which is paired with a one-time code.
+- **Equipment on a network of its own**, and what Home Assistant knows there, is found by a program on a computer there, which is paired with a one-time code.
 - **A controller of your own** can switch outputs, too. The rest of this section is about those.
 
 Controllers never accept inbound connections. A node makes one signed HTTPS request every few

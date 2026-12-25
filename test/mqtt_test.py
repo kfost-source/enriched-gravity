@@ -685,7 +685,7 @@ class AtHome(unittest.TestCase):
             env = {k: v for k, v in os.environ.items() if not k.startswith("EG_")}
             env.update(PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
             SigningHub.syncs.clear()
-            for arguments, answers in ((["http://127.0.0.1:%d" % server.server_port, "ABCD-1234"], "127.0.0.1:%d\nno\nyes\n" % broker.port), ([], "")):
+            for arguments, answers in ((["http://127.0.0.1:%d" % server.server_port, "ABCD-1234"], "127.0.0.1:%d\nno\n\nyes\n" % broker.port), ([], "")):
                 program = subprocess.Popen(command + arguments, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
                 try:
                     program.stdin.write(answers.encode())

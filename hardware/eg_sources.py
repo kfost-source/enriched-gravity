@@ -30,6 +30,7 @@ results() and value() never wait for the network: they run in the loop that talk
 A source only reads. Outputs need devices.json and an approval, see DEVICES.md.
 """
 
+import eg_homeassistant
 import eg_modbus_home
 
-SOURCES = (eg_modbus_home,)
+SOURCES = (eg_modbus_home, eg_homeassistant)

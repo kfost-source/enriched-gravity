@@ -16,6 +16,7 @@ class FakeIO:
         self.celsius = {}    # 1-Wire serial -> degrees, or None for a failed checksum
         self.topics = FakeTopics(self)
         self.listeners = {}  # MQTT topic -> function(text) of the pretend device that takes commands there
+        self.entities = {}   # Home Assistant entity -> its state, "on" or "off"
         self.broken = False  # nothing answers
         self.garbled = None  # or a byte: answers from I2C and MQTT hold nothing else, as from a floating or shorted bus
         self.real_time, self.waited = real_time, 0
@@ -61,6 +62,9 @@ class FakeIO:
     def mqtt(self, claim):
         return Claimed(self.topics, claim)
 
+    def homeassistant(self, entity):
+        return FakeEntity(self, entity)
+
     def onewire(self, serial):
         return FakeThermometer(self, serial)
 
@@ -81,6 +85,22 @@ class FakeTopics(Topics):
         self.io.touch()
         if topic in self.io.listeners:
             self.io.listeners[topic](payload)
+
+
+class FakeEntity:
+    """One thing in a pretend Home Assistant."""
+
+    def __init__(self, io, entity):
+        self.io, self.entity, self.reports = io, entity, 0
+
+    def state(self, seconds):
+        self.io.touch()
+        return self.io.entities.get(self.entity, "unavailable"), self.reports
+
+    def turn(self, on, seconds):
+        self.io.touch()
+        if self.entity in self.io.entities:
+            self.io.entities[self.entity], self.reports = "on" if on else "off", self.reports + 1
 
 
 class FakePin:

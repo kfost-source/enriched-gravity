@@ -56,7 +56,7 @@ python3 hardware/devices.py run devices.json --env node.env          # real hub,
 | `settings` | Values for the settings its declaration lists. |
 | `channels` | Which project channel each point feeds: `"point": "channel_key"`. Points you leave out are not connected. |
 | `limits` | For each connected output, `maxOnSec`: the longest it may stay away from its safe state. It is required, so that you decide; `null` means no limit. `restSec` (normally 60) is how long it must then be safe, without a break, before that time starts over. `minOffSec` is the shortest pause after any stop. A restart counts as a stop with the time used up. A number output also takes a narrower `min` and `max`. |
-| `io` (top level, optional) | `mqtt` on a computer (see [below](#devices-on-your-network)); `gpiochip` and `i2c_bus` on Linux; `scl`, `sda` and `onewire_pin` on a microcontroller. |
+| `io` (top level, optional) | `mqtt` and `homeassistant` on a computer (see [below](#home-assistant)); `gpiochip` and `i2c_bus` on Linux; `scl`, `sda` and `onewire_pin` on a microcontroller. |
 
 ### Approval
 
@@ -85,13 +85,13 @@ python3 hardware/home.py                           # from then on
 The hub shows the first line with its own address and a one-time code. The program then:
 
 1. swaps the code for a key of its own, and keeps it in `enriched-gravity-home` in your user folder. The hub learns the computer's name, or what you give with `--name`;
-2. asks for your MQTT server and looks for devices there, then for [devices with Modbus](#solar-inverters-batteries-and-power-meters);
+2. asks for your MQTT server and looks for devices there, then for [devices with Modbus](#solar-inverters-batteries-and-power-meters), and for your [Home Assistant](#home-assistant). None of them is needed;
 3. asks whether the hub may know the names of the sensors. After a yes, the names go to the hub, also those found later;
 4. sends the readings of the sensors that you add in the app, and of no others.
 
 It only connects outward, so your router needs no open port. To answer the questions again, delete `home.json` in that folder.
-Devices with Modbus then count as new ones: add their sensors in the app again.
-To add or remove devices with Modbus only, start it once with `--add modbus`.
+Devices with Modbus and the sensors of Home Assistant then count as new ones: add them in the app again.
+To add or remove devices with Modbus only, start it once with `--add modbus`. For Home Assistant, that is `--add homeassistant`; an empty address removes it.
 
 The list for the hub has room for up to 200 sensors. Those you added come first and are read also if they don't fit, and the kinds of devices share the rest. If something didn't fit, the
 program says what, and how to get it.
@@ -105,6 +105,62 @@ python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json
 ```
 
 If your MQTT server needs a password, add `--user NAME --password-file mqtt-password.txt`. The file is in the same folder.
+
+## Home Assistant
+
+Whatever [Home Assistant](https://www.home-assistant.io/) already knows can go on your dashboard, whichever way it is connected there.
+
+1. Update Home Assistant to 2026.12.2 or newer. Older versions have [a serious security fault](https://alerts.home-assistant.io/alerts/orjson/).
+2. Make a user for this program under **Settings > People**, without administrator rights, and sign in as that user.
+3. Open that user's profile, then **Security**, and make a **long-lived access token**. It is shown once.
+4. Start `home.py` and give it the address, such as `homeassistant.local`, and the token. If the program is set up already, use
+   `python3 hardware/home.py --add homeassistant`.
+5. Pick the sensors on the **Hardware** tab of your project.
+
+**The token stays on this computer**, in a file such as `homeassistant-token-1a2b3c.txt` in the program's folder. Whoever has it can do everything that user can, so treat
+it like a password. You can delete it in the same place where you made it. The program sends it only to the address you gave. Plain `http://` works only
+on your own network, where others on that network could read it. With `https://`, the certificate must be valid. If it comes from a certificate authority of your own, the program asks for that one's certificate.
+
+**What is offered:** sensors with a number (`sensor`) and on/off sensors (`binary_sensor`). Batteries, signal strength and the like come last, and texts are left out.
+If there are more than fit in the list, disable those you don't need in Home Assistant, or let it send single ones to a secret address (**Connect equipment** on the Hardware tab).
+
+**How old a reading is:** the program asks every 5 seconds, and sends along when Home Assistant last heard from the device. So an age is only as
+right as what Home Assistant reports. Three things to know:
+
+- Some integrations tell Home Assistant only about changes. A door that nobody opens for a day then has a reading that is a day old.
+- After a start, Home Assistant repeats old states from its memory, and they look new. So the age counts as unknown for whatever was
+  reported in the first 10 minutes, until the device reports again. It is also unknown after a device was away, until it has reported twice.
+  The same goes for a state that first appeared in the 10 minutes before this program started, or before it could reach Home Assistant again.
+  If it was away so briefly that the program could not see it, the reading counts as old as the one before.
+- After this computer slept or its clock was set forward, the age counts as unknown until the device reports again.
+
+"Unavailable" and "unknown" are never a reading.
+
+**What a sensor or switch is called:** this program goes by the entity ID, as Home Assistant itself does. If you give the entity ID of one device to another there,
+that one takes its place here too, so remove the old one from your project first, or from `devices.json`. If you change to another Home Assistant, say so when
+`--add homeassistant` asks. Its sensors then count as new ones, and so does everything after `home.json` was deleted: add them again in the app.
+Switches in `devices.json` keep the address and the token from before. To use those of the new one, find and approve them again.
+
+**Switches, lights and fans** need your approval on this computer, like all outputs. `--add homeassistant` shows the name of the file with the token:
+
+```bash
+python3 hardware/devices.py find homeassistant.local --token-file homeassistant-token-1a2b3c.txt --out ~/enriched-gravity-home/devices.json
+python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json
+```
+
+If its certificate comes from a certificate authority of your own, add `--ca-file FILE` to `find`.
+
+They count as switched only when Home Assistant reports it. One whose state Home Assistant only assumes is refused. If something else switches one on, it
+is switched back, so take it out of your automations there. Home Assistant asks some devices for their state only now and then, so that can take a while to be noticed.
+What [the section about MQTT](#devices-on-your-network) says about switches on a network holds here too: set a longest running time in the device itself.
+
+One `devices.json` can have outputs from Home Assistant and from an MQTT server. `find` writes the file for one of them; add the other by hand:
+
+```json
+"io": { "homeassistant": { "url": "http://homeassistant.local:8123", "token_file": "homeassistant-token-1a2b3c.txt" } }
+```
+
+All of this was tested with a pretend Home Assistant only.
 
 ## Devices on your network
 
@@ -223,7 +279,7 @@ Copy `hardware/drivers/template`, rename the folder, and edit its three files. T
 | `interface` | The version of this document: `1`. A controller refuses a version it does not know. |
 | `name`, `version`, `title`, `license` | `name` is the folder name. `version` is the driver's own. |
 | `summary` | Optional: what it is for and what it needs, in a sentence or two. |
-| `uses` | The hardware access it needs: `gpio`, `pulses`, `i2c`, `onewire`, `mqtt`. It gets nothing else. |
+| `uses` | The hardware access it needs: `gpio`, `pulses`, `i2c`, `onewire`, `mqtt`, `homeassistant`. It gets nothing else. |
 | `shares_address` | Optional: `true` if several devices with this driver may use one I2C address, such as the inputs of one converter. Otherwise that is refused. |
 | `imports` | Optional: Python modules it needs besides `math`, `struct`, `binascii` and `json`. The owner is warned about each one, because it means the driver can do more than talk to its device, and changes to that module are not noticed. Files from the `hardware` folder or the drivers' folder are refused: put everything in `driver.py`. A module that loads others by name, such as `importlib`, can still reach them, so be wary of one. |
 | `points` | What it reads (`"kind": "sensor"`) and controls (`"kind": "actuator"`). `type` is `number` (then `min` and `max` are required) or `boolean`. `label` and `unit` are optional. |
@@ -258,6 +314,7 @@ microcontroller:
 | `io.i2c(address)` | A device on the I2C bus: `.write(data)`, `.read(length)` |
 | `io.onewire(serial)` | A 1-Wire thermometer: `.celsius()` |
 | `io.mqtt()` | MQTT messages, on a computer only: `.reading(where, online, stale_after)`, `.source(where)`, `.online(rule)`, `.publish(topic, text)`. A topic for commands belongs to one device. Ask for the value in every `read()`: the oldest value used there gives all points of the device their age |
+| `io.homeassistant(entity)` | One switch, light or fan in Home Assistant, on a computer only: `.state(seconds)` is its state and when it was reported, `.turn(on, seconds)`. Both end after that many seconds |
 | `io.sleep(seconds)` | Waits. Do not use another clock or timer |
 | `io.clock_ms()` | Milliseconds since some moment; it only goes forward |
 
