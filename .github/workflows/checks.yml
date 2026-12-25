@@ -18,7 +18,7 @@ jobs:
   tests:
     name: Tests (${{ matrix.os }}, Node ${{ matrix.node }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 40 # the Windows machines take up to 25
     strategy:
       fail-fast: false
       matrix:

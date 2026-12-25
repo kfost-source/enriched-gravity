@@ -36,24 +36,54 @@ export function readingOf(v) {
 
 /* ---------- who sent it ---------- */
 
-// Many devices can share an address, such as all those of a LoRaWAN application. These names say which one it was. A bare "id" is left
-// out: it is often a number of the message.
+// Many devices can share an address, such as all those of a LoRaWAN application, or the sensors behind one gateway. These names say
+// which one it was. Two that share a word would end each other's alerts. One whose id changes from message to message would keep its alert
+// for ever, so of the ids that one part of a message has for the same thing only the first counts, and what is often the number of a message doesn't.
 const plainKey = (k) => k.toLowerCase().replace(/[^a-z0-9]/g, '');
-const IDS = ['deviceid', 'deveui', 'deviceeui', 'devid', 'deviceuid', 'deviceuuid', 'devicemac', 'macaddress', 'mac', 'sensorid', 'nodeid', 'deviceserial', 'serialnumber', 'device', 'devicename', 'sensorname', 'nodename'];
-const NAMES = ['devicename', 'sensorname', 'nodename'], AROUND = ['enddeviceids', 'deviceinfo', 'device', 'sensor'];
-const nameIn = (v) => (typeof v === 'string' || Number.isSafeInteger(v) ? cleanText(String(v), 64) : '');
-const idIn = (v) => (nameIn(v) === '__proto__' ? '__proto' : String(v).length > 64 ? `${nameIn(v).slice(0, 40)}…${sha256(String(v)).slice(0, 16)}` : nameIn(v)); // two long ones may begin alike
-/** { id, name } of the device in this part of a message, or undefined. */
-function deviceIn(o, deeper = true) {
-  if (!o || typeof o !== 'object' || Array.isArray(o)) return undefined;
-  const keys = new Map(Object.keys(o).slice(0, MAX_FIELDS).map((k) => [plainKey(k.slice(0, 40)), k])), first = (list, as) => { for (const k of list) if (keys.has(k) && nameIn(o[keys.get(k)])) return as(o[keys.get(k)]); return ''; };
-  const id = first(deeper ? IDS : [...IDS, 'id', 'eui', 'name'], idIn);
-  if (id) return { id, name: first(NAMES, nameIn) || id };
-  if (deeper) for (const k of AROUND) {
-    const inside = keys.has(k) && deviceIn(o[keys.get(k)], false);
-    if (inside) return inside;
+const WHO = [
+  // `maybe` can also be those of a gateway, or a model, so a name beside them counts, too. `word`: this can hold a state, such as "online".
+  { kind: 'device', sure: ['deviceid', 'deveui', 'deviceeui', 'devid', 'deviceuid', 'deviceuuid', 'devicesn', 'deviceserial', 'deviceserialnumber', 'devicemac', 'ieeeaddr', 'ieeeaddress', 'eui', 'coreid', 'uniqueid'],
+    maybe: ['macaddress', 'mac', 'serialnumber', 'serial', 'imei'], word: 'device', names: ['devicename', 'friendlyname'] },
+  { kind: 'node', sure: ['nodeid'], maybe: [], word: 'node', names: ['nodename'] },
+  { kind: 'sensor', sure: ['sensorid', 'entityid', 'sensormac', 'sensoreui', 'sensoruid', 'sensoruuid', 'sensorserial', 'moduleid', 'probeid'], maybe: [], word: 'sensor', names: ['sensorname'] },
+];
+const STATES = new Set(['normal', 'ok', 'idle', 'triggered', 'no leak', 'present', 'absent', 'connected', 'disconnected', 'unknown', 'unavailable']); // not "high" or "leak": sensors are called that
+// Parts beside the readings that say who it was. With a kind, "id" and "name" in them are the device's, too.
+const AROUND = [['enddeviceids', 'device'], ['deviceinfo', 'device'], ['device', 'device'], ['node', 'node'], ['sensor', 'sensor'], ['meta'], ['metadata'], ['tags'], ['labels'], ['header']];
+const THINGS = /(sensor|device|node|tag|probe|detector|module)s?$/i; // in a list of these, too
+const kindOf = (list) => { const what = THINGS.exec(list)?.[1].toLowerCase(); return what && (what === 'device' || what === 'node' ? what : 'sensor'); };
+const SAYS_WHO = new Set(WHO.flatMap(({ sure, maybe, word, names }) => [...sure, ...maybe, word, ...names]));
+const LONGEST = 64;
+const nameIn = (v) => (typeof v === 'string' || Number.isSafeInteger(v) ? cleanText(String(v), LONGEST).replace(/\s+/g, ' ') : '');
+const short = (id, shown = id) => (id.length > LONGEST ? `${shown.slice(0, 40)}…${sha256(id).slice(0, 16)}` : shown); // two long ones may begin alike
+const idIn = (v) => (nameIn(v) === '__proto__' ? '(__proto__)' : short(String(v), nameIn(v)));
+const isState = (key, v) => (key === 'sensor' && readingOf(v) !== null) || (typeof v === 'string' && [WORDS, STATES].some((x) => x.has(v.trim().toLowerCase())));
+
+/** What this part of a message says about who sent it, as [{ kind, id, name }]. @param of the kind of thing that this part describes: its "id" and "name" count, too. @param titled whether "name" is that of a reading */
+function whoIn(o, { of, titled = false, deeper = true } = {}) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return [];
+  const keys = new Map(Object.keys(o).slice(0, MAX_FIELDS).map((k) => [plainKey(k.slice(0, 40)), k])), at = (k) => (keys.has(k) ? o[keys.get(k)] : undefined);
+  const first = (list) => { const k = list.find((x) => nameIn(at(x))); return k && at(k); }, parts = [];
+  for (const { kind, sure, maybe, word, names } of WHO) {
+    const other = first(maybe), name = first(kind === of && !titled ? [...names, 'name'] : names);
+    // A bare "id" beside an id of the same kind is the number of a message.
+    const id = first(sure) ?? (kind === of && other === undefined ? first(['id']) : undefined);
+    const ids = id !== undefined ? [id] : [other, isState(word, at(word)) || !nameIn(at(word)) ? undefined : at(word), name].filter((x) => x !== undefined);
+    if (ids.length) parts.push({ kind, id: ids.map(idIn).join(' / '), name: nameIn(name) || ids.map(idIn).join(' ') });
   }
-  return undefined;
+  if (deeper) for (const [k, what] of AROUND) parts.push(...whoIn(at(k), { of: what, deeper: false }));
+  // rtl_433 sends { model, id }.
+  if (!parts.length && deeper && typeof at('model') === 'string' && nameIn(at('id'))) parts.push({ kind: 'device', id: `${idIn(at('model'))} / ${idIn(at('id'))}`, name: `${nameIn(at('model'))} ${nameIn(at('id'))}` });
+  if (!parts.length && /^shelly/i.test(nameIn(at('src')))) parts.push({ kind: 'device', id: idIn(at('src')), name: idIn(at('src')) });
+  return parts;
+}
+/** A device as { id, name, parts }, or undefined. What is said further in is added: a gateway names itself around its sensors. */
+function deviceOf(parts, around) {
+  const all = [...(around?.parts ?? [])];
+  for (const p of parts) if (!all.some((x) => x.kind === p.kind && x.id === p.id)) all.push(p);
+  if (all.length === (around?.parts.length ?? 0)) return around;
+  const names = all.map((p) => p.name).join(' ');
+  return { id: short(all.map((p) => p.id).join(' / ')), name: names.length > LONGEST ? `…${names.slice(1 - LONGEST)}` : names, parts: all };
 }
 
 const own = (o, k) => (o && typeof o === 'object' && Object.hasOwn(o, k) ? o[k] : undefined);
@@ -67,27 +97,73 @@ function collector() {
     if (full(name)) return;
     const clean = cleanText(name, MAX_NAME);
     if (!clean || TIME.test(clean)) return;
-    const r = readingOf(v), was = out.get(clean);
-    // The same reading of several devices in one message.
-    if (r && was && device && was.device && was.device.id !== device.id && r.type === was.type) (was.others ??= []).push({ value: r.value, device });
-    else if (r) out.set(clean, { ...r, ...(unit && { unit }), ...(device && { device }) });
+    const r = readingOf(v), was = out.get(clean), who = device && { id: device.id, name: device.name };
+    if (!r) return;
+    // The same reading of several devices in one message: the last one of each counts.
+    const others = was?.others ?? new Map();
+    if (was) others.set(was.device?.id ?? '', { value: was.value, ...(was.device && { device: was.device }) });
+    others.delete(who?.id ?? '');
+    out.set(clean, { ...r, ...(unit && { unit }), ...(who && { device: who }), ...(others.size && { others }) });
   };
-  const walk = (v, name = '', depth = 0, from = undefined) => {
+  const walk = (v, name = '', depth = 0, from = undefined, of = undefined) => {
     if (v === null || typeof v !== 'object') return put(name || 'value', v, undefined, from);
-    const device = deviceIn(v) ?? from; // in a list, each part can name its own
     if (depth > MAX_DEPTH || full(name)) return;
+    const device = deviceOf(whoIn(v, { of }), from); // in a list, each part can name its own
     const at = (k) => (name ? `${name}.${k}` : String(k));
     if (Array.isArray(v)) {
+      const kind = kindOf(name);
       v.slice(0, MAX_FIELDS).forEach((x, i) => {
         const title = own(x, 'name') ?? own(x, 'n') ?? own(x, 'key'), value = own(x, 'value') ?? own(x, 'v');
-        if (typeof title === 'string' && value !== undefined && typeof value !== 'object') put(at(title), value, cleanText(own(x, 'unit') ?? own(x, 'u'), 12), deviceIn(x) ?? device);
-        else walk(x, at(i + 1), depth + 1, device);
+        if (typeof title === 'string' && value !== undefined && typeof value !== 'object') put(at(title), value, cleanText(own(x, 'unit') ?? own(x, 'u'), 12), deviceOf(whoIn(x, { of: kind, titled: true }), device)); // "name" is that of the reading
+        else walk(x, at(i + 1), depth + 1, device, kind);
       });
       return;
     }
     for (const [k, x] of Object.entries(v)) walk(x, at(k), depth + 1, device);
   };
-  return { out, put, walk };
+  const isWho = ([k, v]) => { const key = plainKey(k.slice(0, 40)); return SAYS_WHO.has(key) && nameIn(v) !== '' && !isState(key, v); };
+  /** Names with values, in their order, as in a form. One that names its device anew is about another one from there on. */
+  const list = (pairs, around) => {
+    if (!pairs.length) return around;
+    // What is said once, at the beginning, is about all of them.
+    const keyOf = ([k]) => plainKey(k.slice(0, 40)), lead = pairs.findIndex((x) => !isWho(x));
+    const then = lead > 0 && isWho(pairs.at(-1)) ? pairs.slice(lead).filter(isWho) : [];
+    if (new Set(then.map(keyOf)).size < then.length && !then.some((x) => pairs.slice(0, lead).some((y) => keyOf(x) === keyOf(y)))) {
+      const all = list(pairs.slice(0, lead), around);
+      return list(pairs.slice(lead), all);
+    }
+    // "leak=1&device=a&leak=0&device=b": the device comes after its values.
+    const after = isWho(pairs.at(-1)) && !isWho(pairs[0]), order = after ? [...pairs].reverse() : pairs, whose = [];
+    let about = [], device = around;
+    const end = (at) => {
+      device = deviceOf(whoIn(Object.fromEntries(about)), around);
+      while (whose.length < at) whose.push(device);
+    };
+    order.forEach((pair, at) => {
+      if (isWho(pair)) {
+        const key = plainKey(pair[0].slice(0, 40)), value = idIn(pair[1]), was = about.findIndex(([k]) => k === key);
+        if (was >= 0 && about[was][1] !== value) {
+          end(at);
+          about = about.slice(0, was); // what was said after it was about the one before
+        }
+        if (!about.some(([k]) => k === key)) about.push([key, value]);
+      }
+    });
+    end(order.length);
+    if (after) whose.reverse();
+    pairs.forEach(([k, v], i) => put(k, v, undefined, whose[i]));
+    return device;
+  };
+  /** A form: one line, a line for each value, or a line for each device. */
+  const form = (text, around) => {
+    const lines = text.split(/[\r\n]+/).map((line) => [...new URLSearchParams(line)].map(([k, v]) => [k.trim(), v])).filter((x) => x.length);
+    const heads = lines.filter((x) => x.every(isWho)).flat(), isOne = new Set(heads.map(([k]) => plainKey(k))).size === new Set(heads.map(([k, v]) => `${plainKey(k)}=${v}`)).size;
+    if (lines.length < 2 || !isOne || !lines.some((x) => x.some(isWho) && !x.every(isWho))) return void list(lines.flat(), around);
+    const all = deviceOf(whoIn(Object.fromEntries(heads)), around);
+    let last = all;
+    for (const x of lines) last = list(x, x.some(isWho) ? all : last);
+  };
+  return { out, walk, put, list, form };
 }
 
 /** What a controller says it has found: Map(name -> { type, unit?, label? }). */
@@ -129,10 +205,9 @@ export function readings(said, t) {
  * A list of { name, value } is read by those names.
  */
 export function flatten(raw, query) {
-  const { out, put, walk } = collector();
-  const asked = Object.fromEntries(query), shelly = /^shelly/i.test(asked.id ?? '') ? { id: idIn(asked.id), name: nameIn(asked.id) } : undefined; // older ones add their id by themselves
-  const sender = deviceIn(asked) ?? shelly;
-  for (const [k, v] of query) put(k, v, undefined, sender);
+  const { out, walk, put, list, form } = collector();
+  const asked = query.get('id') ?? '', shelly = /^shelly/i.test(asked) ? deviceOf([{ kind: 'device', id: idIn(asked), name: idIn(asked) }]) : undefined; // older ones add their id by themselves
+  const sender = list([...query], shelly);
   const text = raw?.length ? raw.toString('utf8').replace(/^\ufeff/, '').trim() : '';
   if (!text) return out;
   let body;
@@ -142,10 +217,7 @@ export function flatten(raw, query) {
     // Not JSON: a form (temperature=21.5&humidity=40), or one per line.
     if (!text.includes('=') && !readingOf(text)) throw new HttpError(400, 'not_understood', 'Send the readings as JSON, for example {"temperature": 21.5}.');
     if (!text.includes('=')) put('value', text, undefined, sender);
-    else {
-      const all = text.split(/[\r\n]+/).flatMap((line) => [...new URLSearchParams(line)]).map(([k, v]) => [k.trim(), v]), device = deviceIn(Object.fromEntries(all)) ?? sender;
-      for (const [k, v] of all) put(k, v, undefined, device);
-    }
+    else form(text, sender);
     return out;
   }
   walk(body, '', 0, sender);
