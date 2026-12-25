@@ -120,7 +120,12 @@ export async function twinChecks(fx, hub, machine, check) {
       used.turn(-1); used.whole();
       const turned = differ(used.over(), right);
       used.show(moved, true); used.whole();
-      const result = { same, resized, turned, moved: differ(used.over(), rightMoved), matters: differ(right, rightMoved) > 100 };
+      const moved2 = differ(used.over(), rightMoved);
+      // How much of the picture changes when a part is only 2 mm away from where it belongs.
+      const near = structuredClone(project.scene);
+      near.objects.find((o) => o.props?.part === 'front_door').position[2] += 0.002;
+      used.show(near, true); used.whole();
+      const result = { same, resized, turned, moved: moved2, matters: differ(right, rightMoved) > 100 && differ(used.over(), right) > 100 };
       for (const v of [fresh, used, after]) v.end();
       return result;
     })()`);

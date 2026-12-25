@@ -101,7 +101,8 @@ export function photosCard({ base, batch, photos, changed }) {
     add.focus(); // where the keyboard returns to afterwards
     const m = modal({
       title: items.length === 1 ? 'Add a photo' : `Add ${items.length} photos`,
-      body: h('div.col.gap-lg.mt', h('p.muted.small', 'Photos stay on your hub. They are made smaller, and location and camera details are removed.'), list, err),
+      body: h('div.col.gap-lg.mt', h('p.muted.small', 'Photos stay on your hub. They are made smaller, and location and camera details are removed.'), list),
+      error: err,
       onClose: () => {
         closed = true;
         if (saved && !busy) changed();

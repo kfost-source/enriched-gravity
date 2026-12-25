@@ -42,7 +42,7 @@ export async function reachChecks(fx, check, shots, axe) {
       ['chart', 'dashboard', [['.widget .spark-btn', '']]],
       ['sensor', 'dashboard', [['main button', 'Add sensor']]],
       ['output', 'dashboard', [['main button', 'Add output']]],
-      ['address', 'hardware', [['.connect .choice', 'It can use the internet']]],
+      ['address', 'hardware', [['.connect .choice', 'It sends them itself']]],
       ['pairing', 'hardware', [['.connect .choice:nth-child(2)', '']]],
       ['controller', 'hardware', [['main button', 'Add ']]],
       ['schedule', 'automation', [['main button', 'Schedule']]],
@@ -186,6 +186,21 @@ export async function reachChecks(fx, check, shots, axe) {
           await page.eval(`(location.hash = '${P}/hardware', 1)`);
           await page.until(`!document.querySelector('.modal') && document.querySelector('.connect')`);
           assert.equal(await page.eval(`document.querySelectorAll('.estop').length === 1 && !!document.querySelector('.estop-place .estop') && !document.querySelector('.has-stop')`), true);
+        });
+        await check('the line beside the emergency stop follows what the button says', async () => {
+          await page.eval(`(location.hash = '${P}/dashboard', scrollTo(0, 0), 1)`);
+          await page.until(`document.querySelector('.widget') && document.querySelector('${STOP}')`);
+          const tip = `document.querySelector('.tip-box:not(.hidden)')?.innerText ?? ''`, [x, y] = await page.eval(`(() => { const r = document.querySelector('${STOP}').getBoundingClientRect(); return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; })()`);
+          await page.hover(5, 5);
+          await page.hover(x, y);
+          await page.until(`(${tip}).startsWith('Switches every output')`);
+          await page.eval(`(document.querySelector('${STOP}').click(), 1)`); // without moving or pressing the pointer
+          await page.until(`document.querySelector('.estop a')`);
+          await wait(100);
+          assert.ok(!/Switches every output/.test(await page.eval(tip)), 'the line still says what the button did before');
+          await page.hover(5, 5);
+          await release();
+          await page.until(`document.querySelector('${STOP}')`);
         });
         await check('the emergency stop floats again after a dialog on a scrolled page', async () => {
           await page.eval(`(location.hash = '${P}/dashboard', 1)`);

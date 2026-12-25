@@ -6,6 +6,8 @@ import { noteRestore } from '../restored.js';
 
 const PIECE = 2 * 1024 * 1024; // the hub takes no more at once
 const size = (n) => (n < 1e6 ? `${Math.ceil(n / 1e3)} KB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(2)} GB`);
+/** Enter does what the main button does, as in every other form. */
+const enter = (m) => m.card.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input:not([type=file])')) { e.preventDefault(); m.card.querySelector('.actions .primary').click(); } });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const secret = (autocomplete) => h('input.input', { type: 'password', maxlength: 256, autocomplete });
 
@@ -35,7 +37,7 @@ async function send(file, onProgress, stopped) {
 
 export function backupSection() {
   const box = h('div.col.gap-lg');
-  const el = h('section.card.mt', h('span.eyebrow', 'Backups'), h('h2', { style: { margin: '6px 0 6px' } }, 'Backup and restore'),
+  const el = h('section.card.mt', { id: 'backups' }, h('span.eyebrow', 'Backups'), h('h2', { style: { margin: '6px 0 6px' } }, 'Backup and restore'),
     h('p.muted', { style: { 'margin-bottom': '14px' } }, 'A backup holds everything on this hub: projects, readings, plants, photos, sign-in and controller keys. It is encrypted with a passphrase you choose.'), box);
   let last = null;
   const fail = (e) => e.code !== 'cancelled' && toast(e.message, 'bad');
@@ -62,11 +64,11 @@ export function backupSection() {
   const create = () => {
     const own = secret('current-password'), one = secret('new-password'), two = secret('new-password');
     const err = h('p.error', { role: 'alert' });
-    modal({ title: 'Make a backup', body: h('div.col.gap-lg',
+    enter(modal({ title: 'Make a backup', body: h('div.col.gap-lg',
       field('Current password of this hub', own, 'The one you sign in with.'),
       field('New passphrase for this backup', one, 'At least 12 characters. Four or five unrelated words work well.'), field('The same again', two),
-      h('div.notice.warn', icon('alert'), h('div', 'Keep the passphrase somewhere safe, away from this hub. Without it nobody can open the backup, and it cannot be recovered.')), err),
-    actions: [{ label: 'Cancel' }, { label: 'Make backup', kind: 'primary', run: async (close) => {
+      h('div.notice.warn', icon('alert'), h('div', 'Keep the passphrase somewhere safe, away from this hub. Without it nobody can open the backup, and it cannot be recovered.'))),
+    error: err, actions: [{ label: 'Cancel' }, { label: 'Make backup', kind: 'primary', run: async (close) => {
       err.textContent = '';
       if (one.value !== two.value) return (err.textContent = 'The two passphrases are not the same.');
       try {
@@ -82,14 +84,14 @@ export function backupSection() {
       } catch (e) {
         fail(e);
       }
-    } }] });
+    } }] }));
   };
 
   const download = (b) => {
     const own = secret('current-password');
     const err = h('p.error', { role: 'alert' });
-    modal({ title: 'Download this backup', body: h('div.col.gap-lg', field('Current password of this hub', own, 'The one you sign in with. A backup holds everything on this hub.'), err),
-      actions: [{ label: 'Cancel' }, { label: 'Download', kind: 'primary', run: async (close) => {
+    enter(modal({ title: 'Download this backup', body: h('div.col.gap-lg', field('Current password of this hub', own, 'The one you sign in with. A backup holds everything on this hub.')),
+      error: err, actions: [{ label: 'Cancel' }, { label: 'Download', kind: 'primary', run: async (close) => {
         err.textContent = '';
         try {
           await api.post(`/api/backups/${b.id}/download`, { password: own.value });
@@ -102,7 +104,7 @@ export function backupSection() {
         document.body.append(a);
         a.click();
         a.remove();
-      } }] });
+      } }] }));
   };
   const drop = async (b) => {
     if (!(await confirmDialog('Delete this backup?', `The backup of ${dateTime(b.created)} is deleted from the hub. Copies you downloaded stay.`, 'Delete'))) return;
@@ -117,16 +119,16 @@ export function backupSection() {
     const err = h('p.error', { role: 'alert' });
     const progress = h('p.small.muted', { role: 'status' });
     let open = true, working = false, sent = null;
-    modal({ title: b ? `Restore the backup of ${dateTime(b.created)}?` : 'Restore from a file', onClose: () => (open = false), body: h('div.col.gap-lg',
-      file ? field('Backup file', file, 'Its name ends in .egbackup') : null, field('Passphrase of this backup', pass),
-      field('Current password of this hub', own, 'The one you sign in with now, not the one from the time of the backup.'),
-      h('p.small.muted', 'The hub checks the backup first. Nothing changes until you restart the hub, and the current data is kept in a folder of its own.'), progress, err),
-    actions: [{ label: 'Cancel' }, { label: 'Check and prepare', kind: 'primary', run: async (close) => {
+    enter(modal({ title: b ? `Restore the backup of ${dateTime(b.created)}?` : 'Restore from a file', onClose: () => (open = false), body: h('div.col.gap-lg',
+      file ? field('Backup file', file, 'Its name ends in .egbackup') : null,
+      field('Current password of this hub', own, 'The one you sign in with now, not the one from the time of the backup.'), field('Passphrase of this backup', pass),
+      h('p.small.muted', 'The hub checks the backup first. Nothing changes until you restart the hub, and the current data is kept in a folder of its own.')),
+    error: [progress, err], actions: [{ label: 'Cancel' }, { label: 'Check and prepare', kind: 'primary', run: async (close) => {
       if (working) return;
       err.textContent = '';
       if (file && !file.files[0]) return (err.textContent = 'Choose the backup file first.');
-      if (!pass.value) return (err.textContent = 'Enter the passphrase of the backup.');
       if (!own.value) return (err.textContent = 'Enter the current password of this hub.');
+      if (!pass.value) return (err.textContent = 'Enter the passphrase of the backup.');
       working = true;
       try {
         // A mistyped passphrase does not mean sending it all again.
@@ -145,7 +147,7 @@ export function backupSection() {
       } finally {
         working = false;
       }
-    } }] });
+    } }] }));
   };
   const cancel = async () => {
     await api.del('/api/restore');
@@ -167,11 +169,10 @@ export function backupSection() {
         h('div.small.muted', `Everything since then moves to a before-restore folder in the data folder. After that, sign in with the password and authenticator of "${d.ready.username}" from the time of the backup, and connect your AI agents again.`),
         h('button.btn.sm.mt', { type: 'button', on: { click: act(cancel) } }, 'Cancel restore'))) : null,
       running ? h('div.notice', { role: 'status' }, icon('refresh'), h('div', d.job.kind === 'backup' ? 'Making a backup. The hub keeps working meanwhile, and you can leave this page.' : 'Checking the backup. Nothing has changed yet.')) : null,
-      d.backups.length ? h('div.table-wrap', h('table.table', h('thead', h('tr', h('th', 'Made'), h('th', 'Size'), h('th', h('span.sr-only', 'Actions')))),
-        h('tbody', d.backups.map((b) => h('tr', h('td', dateTime(b.created)), h('td', size(b.bytes)), h('td', h('div.row',
-          h('button.btn.sm', { type: 'button', on: { click: () => download(b) } }, 'Download'),
-          h('button.btn.sm', { type: 'button', disabled: running, on: { click: () => restore(b) } }, 'Restore'),
-          h('button.btn.sm.danger', { type: 'button', disabled: running, on: { click: act(() => drop(b)) } }, 'Delete')))))))) : h('p.muted', 'No backup on this hub yet.'),
+      d.backups.length ? h('ul.rows', d.backups.map((b) => h('li', h('div.grow', h('b', dateTime(b.created)), h('span.small.muted', size(b.bytes))), h('div.row',
+        h('button.btn.sm', { type: 'button', on: { click: () => download(b) } }, 'Download'),
+        h('button.btn.sm', { type: 'button', disabled: running, on: { click: () => restore(b) } }, 'Restore'),
+        h('button.btn.sm.danger', { type: 'button', disabled: running, on: { click: act(() => drop(b)) } }, 'Delete'))))) : h('p.muted', 'No backup on this hub yet.'),
       h('div.row.wrap', h('button.btn.primary', { type: 'button', disabled: running, on: { click: create } }, icon('lock', 15), 'Make a backup'),
         h('button.btn', { type: 'button', disabled: running, on: { click: () => restore() } }, 'Restore from a file')),
       h('p.hint', 'These are stored on the hub itself. Download one to another device now and then, in case the hub or its disk is lost.')].filter(Boolean));

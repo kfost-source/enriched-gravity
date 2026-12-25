@@ -24,6 +24,10 @@ const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true,
 const WRITE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
 const ACT = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
 
+// Said in words, so that an agent asks the owner instead of taking an ordinary value for a choice.
+const NOT_DECIDED = 'not decided';
+const plainly = (p) => (p.tier === null ? { ...p, tier: NOT_DECIDED, tierName: NOT_DECIDED } : p);
+
 const TOOLS = [
   {
     name: 'get_design_guide',
@@ -41,20 +45,21 @@ const TOOLS = [
     scope: 'read',
     description: "List the owner's projects with their scale, data source and build progress.",
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-    run: () => ({ projects: col.projects.all().map(summary) }),
+    run: () => ({ projects: col.projects.all().map((p) => plainly(summary(p))) }),
   },
   {
     name: 'get_project',
     title: 'Read a project',
     annotations: READ,
     scope: 'read',
-    description: "Get one project in full: the owner's settings and brief, the current scene, channels, build guide, connected hardware nodes and latest readings.",
+    description: "Get one project in full: the owner's settings and brief (a setting that says \"not decided\" is for you to ask about), the current scene, channels, build guide, connected hardware nodes and latest readings.",
     inputSchema: { type: 'object', properties: { project_id: pid }, required: ['project_id'], additionalProperties: false },
     run: (a) => {
       const v = view(project(a));
       // Plants the owner has switched off stay saved, but are not something to design for.
-      const settings = v.settings.growMethod === 'none' ? { ...v.settings, crops: '' } : v.settings;
-      return { ...v, settings, channels: v.channelDefs, channelDefs: undefined, nodes: v.nodeList, nodeList: undefined, plantRecords: undefined };
+      const settings = Object.fromEntries(Object.entries({ ...v.settings, ...(v.settings.growMethod === 'none' && { crops: '' }) }).map(([k, x]) => [k, x === null || x === 'undecided' ? NOT_DECIDED : x]));
+      if (settings.budget === NOT_DECIDED) delete settings.currency;
+      return { ...plainly(v), settings, channels: v.channelDefs, channelDefs: undefined, nodes: v.nodeList, nodeList: undefined, plantRecords: undefined };
     },
   },
   {

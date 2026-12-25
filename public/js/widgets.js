@@ -61,11 +61,10 @@ function limitText(ch) {
  */
 export function createWidget(ch, to, onOpen, saved = false) {
   const valueEl = h('span', '–'), unit = h('small', ch.type === 'boolean' ? '' : ch.unit);
-  const state = h('div.state'), why = h('p.small.muted.why.hidden');
+  const state = h('div.state'), age = h('div.state.age'), why = h('p.small.muted.why.hidden'); // age: of an output, so that a value nobody has confirmed lately never looks certain
   const dot = h('span.dot', { role: 'img', 'aria-label': 'No reading yet', style: { color: 'var(--faint)' } });
-  const card = h('div.card.flat.widget.stale', { class: ch.labels ? 'words' : '', 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label), dot));
-  // Beside the small text at the bottom, so that the name keeps the whole width.
-  const foot = to.edit ? h('div.row.between', state, h('button.btn.sm.ghost', { type: 'button', 'data-edit': ch.key, 'aria-label': `Change ${ch.label}`, 'data-tip': 'Change or remove', on: { click: () => to.edit(ch) } }, icon('cog', 14))) : state;
+  const gear = to.edit ? h('button.btn.sm.ghost.gear', { type: 'button', 'data-edit': ch.key, 'aria-label': `Change ${ch.label}`, 'data-tip': 'Change or remove', on: { click: () => to.edit(ch) } }, icon('cog', 14)) : null;
+  const card = h('div.card.flat.widget.stale', { class: `${ch.kind}${ch.labels ? ' words' : ''}`, 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label), dot, gear));
   let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, off = null, target = null, pendingUntil = 0;
   let refused = false; // the text says what became of the last press, and stays until the next one
   const noted = new Set(); // the commands that the hub sent news about since the last press
@@ -78,7 +77,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
       level = h('i');
       card.append(h('div.body', h('div.levelbar', level), h('div.val', valueEl, unit)));
     } else card.append(h('div.val', valueEl, unit));
-    card.append(foot);
+    card.append(state);
     if (ch.type === 'number' && !ch.labels && onOpen) {
       spark = sparkline(ch, () => onOpen(ch));
       card.append(spark.el);
@@ -139,7 +138,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
       card.append(h('div.val', valueEl, unit), range, h('div.row.between.wrap', off, h('div.row', target, apply)));
       nameOff();
     }
-    card.append(foot, why);
+    card.append(state, age, why);
   }
 
   function offNow() { return to.off?.() ?? safeValue(ch); }
@@ -181,6 +180,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
     if (off) nameOff();
     const old = saved || !lastT || now - lastT > Math.max(STALE_MS, to.quiet?.() || 0);
     if (old && (saved || ch.kind === 'sensor')) state.textContent = lastT ? `Last reading ${ago(lastT)}` : last === null ? 'No reading yet' : 'Age not known yet: waiting for the next message';
+    if (!saved && ch.kind !== 'sensor') age.textContent = !old ? '' : lastT ? `Last confirmed ${ago(lastT)}` : 'Not confirmed yet';
     if (old === stale) return;
     stale = old;
     card.classList.toggle('stale', old);
@@ -188,6 +188,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
     dot.setAttribute('aria-label', old ? 'No recent reading' : to.sim?.() ? 'Made-up values' : 'Receiving readings');
   }
 
+  freshness(hubNow());
   return {
     el: card,
     key: ch.key,

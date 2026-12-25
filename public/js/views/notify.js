@@ -139,8 +139,8 @@ export function outsideSection(host, refresh) {
       body: h('div.col.gap-lg',
         ntfy ? h('p.muted', h('a.in-text', { href: 'https://ntfy.sh', target: '_blank', rel: 'noreferrer' }, 'ntfy'), ' is a free, open source app for Android and iPhone that shows messages sent to a topic.') : h('p.muted', 'For your own program or home automation that can be called at an address.'),
         ntfy ? segmented([['public', 'ntfy.sh'], ['own', 'My own server']], 'public', (v) => { own = v === 'own'; drawWhere(); }) : null,
-        where, choices(o), error),
-      actions: [{ label: 'Cancel' }, { label: 'Add', kind: 'primary', run: async (close) => {
+        where, choices(o)),
+      error, actions: [{ label: 'Cancel' }, { label: 'Add', kind: 'primary', run: async (close) => {
         if (sending) return;
         sending = true;
         error.textContent = '';

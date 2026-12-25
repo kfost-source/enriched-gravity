@@ -36,9 +36,45 @@ const FLAGS = {
   safety: ['manualOverride', 'failSafe', 'leakDetection', 'lowVoltageOnly'],
 };
 const DEFAULTS = {
-  environment: 'indoor', growMethod: 'none', power: 'grid', water: 'mains', controller: 'esp32', connectivity: 'wifi',
-  viz: '3d', vizDetail: 'standard', dashboard: 'standard', automation: 'assisted', units: 'metric', skill: 'beginner',
+  environment: 'indoor', growMethod: 'none', power: 'grid', water: 'mains', controller: 'undecided', connectivity: 'wifi',
+  viz: '3d', vizDetail: 'standard', dashboard: 'standard', automation: 'assisted', units: 'metric', skill: 'beginner', budget: 100,
 };
+
+/*
+ * What nobody has decided is kept beside the settings, as { name: the ordinary value stored for it }. The settings
+ * themselves always hold a usable value, so an older version of the hub reads them as before. If it changes one,
+ * the two differ, and the setting counts as decided.
+ */
+const MAY_BE_OPEN = [...Object.keys(ENUMS).filter((k) => k !== 'growMethod' && k !== 'controller'), 'budget']; // those two have a value for it
+const OPEN_TIER = 2;
+const isOpen = (p, k) => Object.hasOwn(p.undecided ?? {}, k) && p.undecided[k] === (k === 'tier' ? p.tier : p.settings[k]);
+const saysOpen = (v) => v === null || v === 'undecided';
+
+/** Settings and size as the owner gave them, where null or "undecided" stands for "not decided": what to store for them. */
+function decide(b, p = null) {
+  const undecided = Object.fromEntries(Object.entries(p?.undecided ?? {}).filter(([k]) => isOpen(p, k))), next = {};
+  if (b.settings !== undefined || !p) {
+    const sent = b.settings ?? (p ? null : {});
+    if (!sent || typeof sent !== 'object' || Array.isArray(sent)) throw new HttpError(400, 'bad_settings');
+    const given = { ...sent };
+    const open = MAY_BE_OPEN.filter((k) => (given[k] === undefined ? !p : saysOpen(given[k])));
+    for (const k of open) given[k] = DEFAULTS[k];
+    next.settings = validateSettings(given, p?.settings);
+    for (const k of MAY_BE_OPEN) if (given[k] !== undefined) delete undecided[k];
+    for (const k of open) undecided[k] = next.settings[k];
+  }
+  if (b.tier !== undefined || !p) {
+    const open = b.tier === undefined || saysOpen(b.tier), tier = open ? OPEN_TIER : Number(S.plain(b.tier));
+    if (!Number.isInteger(tier) || tier < 1 || tier > 6) throw new HttpError(400, 'bad_tier');
+    next.tier = tier;
+    delete undecided.tier;
+    if (open) undecided.tier = tier;
+  }
+  return { ...next, undecided };
+}
+
+/** The settings for the owner's pages: what is not decided says so. */
+const shownSettings = (p) => Object.fromEntries(Object.entries(p.settings).map(([k, v]) => [k, isOpen(p, k) ? (k === 'budget' ? null : 'undecided') : v]));
 
 export function validateSettings(input, base = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'bad_settings');
@@ -57,7 +93,7 @@ export function validateSettings(input, base = {}) {
     if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) throw new HttpError(400, 'bad_settings', `settings.${k} must be between ${min} and ${max}`);
     return v;
   };
-  out.budget = Math.round(n('budget', 0, 10_000_000, 100));
+  out.budget = Math.round(n('budget', 0, 10_000_000, DEFAULTS.budget));
   out.retentionDays = Math.round(n('retentionDays', 1, 365, 30));
   out.currency = /^[A-Z]{3}$/.test(input.currency ?? base.currency ?? '') ? (input.currency ?? base.currency) : 'USD';
   out.crops = S.cleanText(input.crops ?? base.crops, 200, '');
@@ -72,8 +108,8 @@ export function summary(p) {
     id: p.id,
     name: p.name,
     description: p.description,
-    tier: p.tier,
-    tierName: TIERS[p.tier],
+    tier: isOpen(p, 'tier') ? null : p.tier,
+    tierName: isOpen(p, 'tier') ? '' : TIERS[p.tier],
     updated: p.updated,
     sim: !!p.sim?.enabled,
     designedBy: p.designedBy,
@@ -92,7 +128,7 @@ export function view(p) {
   return {
     ...summary(p),
     created: p.created,
-    settings: p.settings,
+    settings: shownSettings(p),
     brief: p.brief,
     aiControl: !!p.aiControl,
     revision: p.revision,
@@ -210,8 +246,7 @@ export function registerProjects(route) {
     const b = ctx.body;
     const name = S.cleanText(b.name, 80);
     if (!name) throw new HttpError(400, 'bad_name', 'Give the project a name.');
-    const tier = Number(S.plain(b.tier));
-    if (!Number.isInteger(tier) || tier < 1 || tier > 6) throw new HttpError(400, 'bad_tier');
+    const decided = decide(b);
     const start = b.start === undefined ? 'empty' : S.plain(b.start);
     const design = designFor(start);
     if (!design) throw new HttpError(400, 'bad_start');
@@ -219,8 +254,7 @@ export function registerProjects(route) {
       id: `p_${S.rid(9)}`,
       name,
       description: S.cleanText(b.description, 600, ''),
-      tier,
-      settings: validateSettings(b.settings || {}),
+      ...decided,
       brief: S.cleanText(b.brief, 12_000, ''),
       created: now(),
       updated: now(),
@@ -235,7 +269,7 @@ export function registerProjects(route) {
     p.scene.view = p.settings.viz;
     transaction(() => {
       col.projects.put(p.id, p);
-      audit('owner', 'project_created', `${p.name} (tier ${tier})`, ctx.ip);
+      audit('owner', 'project_created', `${p.name}${isOpen(p, 'tier') ? '' : ` (${TIERS[p.tier]})`}`, ctx.ip);
     });
     return { project: view(p) };
   });
@@ -261,7 +295,7 @@ export function registerProjects(route) {
     if (b.name !== undefined) next.name = S.cleanText(b.name, 80, p.name);
     if (b.description !== undefined) next.description = S.cleanText(b.description, 600, '');
     if (b.brief !== undefined) next.brief = S.cleanText(b.brief, 12_000, '');
-    if (b.settings !== undefined) next.settings = validateSettings(b.settings, p.settings);
+    if (b.settings !== undefined || b.tier !== undefined) Object.assign(next, decide(b, p));
     if (b.sim !== undefined && !!b.sim !== !!p.sim?.enabled) {
       checkSource(p, b.sim !== true);
       next.sim = { enabled: b.sim === true };

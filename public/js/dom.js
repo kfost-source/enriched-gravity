@@ -60,6 +60,7 @@ const ICONS = {
   check: 'M5 12.5l4.5 4.5L19 7',
   x: 'M6 6l12 12M18 6L6 18',
   copy: 'M9 9h10v11H9zM5 15V4h10',
+  share: 'M12 15V4M8 8l4-4 4 4M5 12v8h14v-8',
   alert: 'M12 4l9 16H3zM12 10v5M12 17.5v.5',
   lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
   device: 'M4 5h16v11H4zM2 19h20',
@@ -82,6 +83,7 @@ const ICONS = {
   auto: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18M12 7h5.5M12 11h8.5M12 15h7.5',
   chart: 'M4 4v16h16M8 15l4-5 3 3 5-7',
   down: 'M6 9.5l6 6 6-6',
+  save: 'M12 4v11M7 10.5l5 5 5-5M5 20h14',
   menuFull: 'M3 5h18v14H3zM10 5v14M5.500 9h2M5.500 12h2M5.500 15h2',
   menuIcons: 'M3 5h18v14H3zM7 5v14M5 9h.01M5 12h.01M5 15h.01',
   menuTabs: 'M3 5h18v14H3zM3 10h18M9 5v5M15 5v5',
@@ -133,8 +135,11 @@ export function withinReach(sit) {
   return () => { if (reach === sit) reach = null; };
 }
 
-/** @param keep only its buttons close it, also not the Back button: it shows something that cannot be shown again */
-export function modal({ title, body, actions = [], onClose, wide, keep = false }) {
+/**
+ * The buttons stay in sight at the lower edge, however long the dialog is, and `error` beside them.
+ * @param keep only its buttons close it, also not the Back button: it shows something that cannot be shown again
+ */
+export function modal({ title, body, actions = [], error, onClose, wide, keep = false }) {
   const opener = document.activeElement;
   let hidden = [];
   const close = (result) => {
@@ -164,7 +169,7 @@ export function modal({ title, body, actions = [], onClose, wide, keep = false }
   const onLeave = (e) => (!keep || e.type !== 'hashchange') && close();
   const card = h('div.card.modal', { style: wide ? { width: 'min(760px, 100%)' } : null },
     h('h2', title), body,
-    h('div.actions', actions.map((a) => h(`button.btn${a.kind ? '.' + a.kind : ''}`, { type: 'button', on: { click: once(a) } }, a.label))));
+    h('div.actions', error, actions.map((a) => h(`button.btn${a.kind ? '.' + a.kind : ''}`, { type: 'button', on: { click: once(a) } }, a.label))));
   // All of it is the dialog, not only the card, so that a screen reader finds the emergency stop in it as well.
   const reachPlace = h('div.reach');
   /** Beside the emergency stop: somebody missed it, and did not mean to close the dialog. */
@@ -197,6 +202,23 @@ export async function copyText(text, what = 'Copied') {
   } catch {
     toast('Copy failed: select the text and copy it manually.', 'bad');
   }
+}
+
+/** Two ways to keep recovery codes: copy them, or save them as a file that can be printed. The file says what it is, for whoever finds it later. */
+export function keepCodes(codes) {
+  const text = codes.join('\n');
+  const save = () => {
+    const url = URL.createObjectURL(new Blob([[`Recovery codes for Enriched Gravity at ${location.origin}`, `Made on ${dateTime(Date.now())}`, '',
+      'Keep this secret. Together with the password, any one of these codes opens the account.', 'It stands in for the code from the authenticator app and also approves a new device.', 'Each code works once. Making new codes on the Security page ends all of these.', '', ...codes, ''].join('\r\n')], { type: 'text/plain' }));
+    const a = h('a', { href: url, download: 'recovery-codes.txt' });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+  return h('div.col', h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: () => copyText(text, 'Recovery codes copied') } }, icon('copy', 14), 'Copy all'),
+    h('button.btn.sm', { type: 'button', on: { click: save } }, icon('save', 14), 'Save as a file')),
+    h('p.hint', 'Print the file, or move it to a password manager or a USB stick. Do not leave it in the downloads folder: together with your password, a code opens this account.'));
 }
 
 /* ---------- loading, empty and error states ---------- */
@@ -242,6 +264,30 @@ export const busy = (fn) => async (e) => {
 };
 
 /* ---------- form bits ---------- */
+
+/**
+ * A list with columns. On the phone each row becomes a block of its own: the first cell is its heading, and
+ * the others stand below with the name of their column. It stays a table for a screen reader there, too.
+ * Call it again after adding rows.
+ */
+export function stacked(table) {
+  const heads = [...table.tHead.rows[0].cells];
+  table.classList.add('stack');
+  const role = (els, name) => { for (const el of els) el.setAttribute('role', name); };
+  role([table], 'table');
+  role([table.tHead, ...table.tBodies], 'rowgroup');
+  role(table.rows, 'row');
+  role(heads, 'columnheader');
+  for (const r of [...table.tBodies].flatMap((b) => [...b.rows])) {
+    role(r.cells, 'cell');
+    for (const [i, c] of [...r.cells].entries()) if (i && !heads[i].querySelector('.sr-only')) c.dataset.label = heads[i].textContent;
+  }
+  return table;
+}
+/** A part of a form that is folded away until it is wanted. `mark` is a short text that says what it holds. */
+export function part(title, mark, about, ...body) {
+  return h('details.card.part', h('summary', icon('down', 16), h('h3', title), mark), h('div.part-body', about ? h('p.muted', about) : null, body));
+}
 
 export function field(label, control, hint) {
   return h('label.field', label, control, hint ? h('span.hint', hint) : null);

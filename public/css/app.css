@@ -241,7 +241,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn.danger:hover { background: var(--bad-wash); border-color: var(--bad-line); }
 .btn.ghost { background: transparent; }
 .btn.sm { height: 30px; padding: 0 10px; font-size: 12.5px; border-radius: 7px; }
-.btn[disabled] { opacity: 0.45; cursor: not-allowed; }
+.btn[disabled], .btn.primary[aria-disabled='true'] { opacity: 0.45; cursor: not-allowed; }
 .btn.block { width: 100%; }
 
 label.field { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--muted); font-weight: 550; }
@@ -310,6 +310,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .table th { text-align: left; font-size: 12.5px; color: var(--muted); font-weight: 500; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .table td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .table tr:last-child td { border-bottom: 0; }
+.rows { list-style: none; margin: 0; padding: 0; } .rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 0; border-bottom: 1px solid var(--line); } .rows > li > .grow { flex: 1 1 200px; } .rows b { margin-right: 12px; }
 .table-wrap { position: relative; overflow-x: auto; }
 
 /* ---------- signed-out screens ---------- */
@@ -323,7 +324,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .gate-points b { display: block; color: var(--text); font-weight: 600; margin-bottom: 3px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .gate-panel { display: flex; align-items: center; padding: 32px clamp(20px, 3vw, 44px); background: var(--glass); border-left: 1px solid var(--line); }
-.gate-panel > div { width: 100%; }
+.gate-panel > div { width: 100%; } .gate-panel > div > div { scroll-margin-top: 16px; } .gate-panel h2:focus { outline: 0; } /* it is no button, only where reading goes on */
 .brand { display: flex; align-items: center; gap: 11px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; font-size: 11.5px; line-height: 26px; color: var(--muted); text-decoration: none; }
 .brand:hover { text-decoration: none; }
 .steps { display: flex; gap: 6px; margin: 14px 0 20px; }
@@ -403,8 +404,9 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .page-head .title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; }
 .page-head .title h1 { font-size: 25px; } .page-head .title p { margin: 0; }
 .page-head:has(.title) { margin-bottom: 8px; align-items: center; }
+.page-head:has(.estop-place:not(.hidden)) { flex-wrap: nowrap; } .page-head > :first-child { min-width: 0; } .page-head h1 { overflow-wrap: anywhere; } /* a long name never pushes the emergency stop out */
 
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .stat { display: flex; align-items: center; gap: 14px; padding: 16px; min-width: 0; }
 .stat .sub { display: block; font-size: 12px; color: var(--faint); }
 .round { flex: none; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: var(--panel-3); color: var(--text-2); }
@@ -490,6 +492,13 @@ button.brand:hover { color: var(--text-2); }
 .tier-detail { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 22px; margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); }
 .tier-detail .price { font-weight: 650; font-size: 28px; }
 .meter { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted); }
+/* A new project: a name, and the rest folded away. What to press next stays in sight at the lower edge. */
+.parts { --below: 90px; /* the bar below covers it */ display: grid; gap: 8px; } .parts-about { margin: 4px 0 14px; max-width: 62em; }
+.part { padding: 0; } .part > summary { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 8px 18px; border-radius: inherit; cursor: pointer; list-style: none; } .part > summary::-webkit-details-marker { display: none; }
+.part > summary .icon { flex: none; color: var(--muted); transform: rotate(-90deg); transition: transform 0.15s; } .part[open] > summary .icon { transform: none; } .part > summary > .small { margin-left: auto; text-align: right; }
+.part-body { padding: 4px 18px 18px; display: grid; gap: 14px; } .part .scale { padding: 6px 0 0; } .part .tier-detail:empty { display: none; }
+.create-bar { position: sticky; bottom: calc(var(--below) - 24px); z-index: 5; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 20px; padding: 12px 0; border-top: 1px solid var(--line); background: var(--bg); } body:has(.create-bar) { --bar-below: 66px; } /* a message never covers the button that saves */
+.create-bar > .error { flex: 1 1 100%; } .create-bar > .error:empty { display: none; }
 .sparks { display: flex; flex-wrap: wrap; gap: 8px; }
 .spark { border: 1px solid var(--line-2); background: var(--well); color: var(--muted); border-radius: 99px; padding: 6px 12px; font-size: 12.5px; cursor: pointer; transition: all 0.15s; }
 .spark:hover { color: var(--text); border-color: var(--line-3); }
@@ -539,8 +548,12 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 /* ---------- dashboard widgets ---------- */
 .widgets { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
 .widget { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; min-height: 132px; position: relative; }
-.widget .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.widget .head span { font-size: 12.5px; color: var(--muted); font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.widget .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.widget .head span { font-size: 12.5px; color: var(--muted); font-weight: 550; } .widget .head .dot { flex: none; margin-top: 5px; }
+.widget .btn.gear { position: relative; flex: none; width: 26px; height: 26px; min-height: 0; margin: -5px -8px -5px -2px; padding: 0; justify-content: center; border-color: transparent; color: var(--muted); } .widget .gear::after { content: ''; position: absolute; inset: -8px -6px; } /* room for a finger */
+.widget .head > :first-child { flex: 1; }
+.spark-btn.none svg, .spark-btn.none .for { display: none; }
+.widget .head span:not(.dot) { line-height: 1.35; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; } /* the end of a name often tells most */
 .widget .val { font-weight: 600; font-variant-numeric: tabular-nums; font-size: 28px; line-height: 1.1; }
 .widget.words .val { font-size: 19px; line-height: 1.3; }
 .widget .val small { font-size: 13px; color: var(--muted); margin-left: 5px; }
@@ -556,12 +569,34 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .widget.stale .val, .widget.stale .val small { color: var(--faint); }
 .widget.stale .gauge path.fg, .widget.stale .sparkline .line { stroke: var(--faint); }
 .widget .state { font-size: 12px; color: var(--faint); min-height: 18px; }
+.widget .state.age:empty { display: none; }
 .widget.warn .state { color: var(--amber); font-weight: 600; }
 .widget .body { display: flex; align-items: center; gap: 14px; }
 .widget .num:empty { display: none; }
 .levelbar { width: 26px; height: 74px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--well); position: relative; overflow: hidden; flex: none; }
 .levelbar i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--hmi-water); transition: height 0.6s; }
 .widget.warn .levelbar i { background: var(--amber); }
+
+/* A long dashboard: a search, and one line for each sensor instead of a card. */
+.board-tools { gap: 10px; } .board-tools > .input { flex: 1 1 150px; max-width: 260px; } .board-tools > .seg { margin-left: auto; }
+.board > :first-child > .mt-lg { margin-top: 18px; }
+.compact .widgets { align-items: start; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px; }
+.compact .widget { flex-flow: row wrap; align-items: center; gap: 2px 12px; min-height: 48px; padding: 6px 12px; border-radius: 10px; }
+.compact .widget .head { flex: 1 1 96px; min-width: 0; align-items: center; flex-direction: row-reverse; justify-content: flex-end; }
+.compact .widget .head .dot { margin-top: 0; } .compact .widget .head span:not(.dot) { font-size: 13px; line-height: 1.25; color: var(--text-2); white-space: normal; overflow-wrap: anywhere; }
+.compact .widget .body { display: contents; }
+.compact .widget .gauge, .compact .widget .levelbar, .compact .widget .range-text { display: none; }
+.compact .widget .val { order: 2; font-size: 17px; } .compact .widget .val small { font-size: 12px; margin-left: 3px; }
+.compact .widget .spark-btn { order: 1; width: 48px; flex: none; margin: 0; } .compact .widget svg.sparkline { height: 24px; }
+.compact .widget > .switch, .compact .widget .body > button { order: 3; }
+.compact .widget .state { order: 4; flex: 1 0 100%; min-height: 0; } .compact .widget .state:empty, .compact .widget.sensor:not(.warn, .stale) .state { display: none; }
+/* The way to change it stands at the right edge, in the first line, however wide the rest is. */
+.compact .widget:has(.gear) { padding-right: 40px; } .compact .widget .btn.gear { position: absolute; top: 11px; right: 8px; margin: 0; }
+.compact .widget .why { order: 5; flex: 1 0 100%; margin: 0; }
+.compact .widget .range, .compact .widget > .row { order: 3; flex: 1 0 100%; margin: 6px 0; }
+
+/* An old value is as easy to spot here as a warning. */
+.compact .widget.stale { border-color: var(--line-3); border-left-width: 4px; } .compact .widget.stale .state { color: var(--text-2); font-weight: 600; }
 
 /* ---------- control screen of the dosing machine (js/ndm3.js) ---------- */
 .hmi { display: grid; gap: 16px; container: hmi / inline-size; }
@@ -644,15 +679,17 @@ svg.mimic { width: 100%; height: auto; font-family: var(--sans); font-variant-nu
 
 /* ---------- overlays ---------- */
 .overlay { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 20px; background: var(--scrim); }
-.modal { width: min(560px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; background: var(--panel); }
+.modal { width: min(560px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; background: var(--panel); padding-bottom: 0; scroll-padding-bottom: 110px; }
 .modal h2 { margin-bottom: 6px; }
-.modal .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+.modal > .actions { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin: 20px -20px 0; padding: 12px 20px calc(14px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--panel); }
+.modal > .actions:empty { visibility: hidden; padding: 0 0 20px; margin: 0; } .modal > .actions > div { flex: 1 1 280px; min-width: 0; }
+.modal > .actions > .error { flex: 1 1 0; } .modal > .actions > .error:not(:empty) { flex-basis: 260px; }
 /* The emergency stop has a row of its own above the dialog, so neither ever covers the other. */
 .overlay.has-stop { grid-template-rows: auto minmax(0, 1fr); row-gap: 10px; padding-top: calc(10px + env(safe-area-inset-top)); }
 .reach { display: none; } .has-stop > .reach { display: block; order: -1; justify-self: end; }
 .has-stop > .modal { max-height: 100%; }
 .reach .btn { min-width: 152px; justify-content: center; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
-.toasts { position: fixed; right: 18px; bottom: 18px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: min(420px, calc(100vw - 36px)); }
+.toasts { position: fixed; right: 18px; bottom: calc(18px + var(--bar-below, 0px)); z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: min(420px, calc(100vw - 36px)); }
 .toast { padding: 11px 14px; border-radius: 10px; background: var(--panel-3); border: 1px solid var(--line-2); box-shadow: var(--shadow); font-size: 13.5px; animation: rise 0.2s ease-out; }
 .toast.bad { border-color: var(--bad-line); }
 .toast.ok { border-color: var(--ok-line); }
@@ -663,7 +700,7 @@ svg.mimic { width: 100%; height: auto; font-family: var(--sans); font-variant-nu
 @keyframes shimmer { to { background-position: -200% 0, 0 0; } }
 .skeleton { pointer-events: none; }
 .blank { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 36px 20px; text-align: center; color: var(--muted); }
-.blank .icon { color: var(--faint); margin-bottom: 4px; }
+.blank > .icon { color: var(--faint); margin-bottom: 4px; }
 .blank h2 { color: var(--text); }
 .blank p { max-width: 46em; }
 .blank .btn { margin-top: 8px; }
@@ -683,7 +720,7 @@ svg.mimic { width: 100%; height: auto; font-family: var(--sans); font-variant-nu
 .sparkline .area, .chart .area { fill: var(--series); fill-opacity: 0.1; }
 .sparkline .limit, .chart .limit { fill: none; stroke: var(--amber); stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
 .spark-btn { display: block; width: 100%; margin-top: auto; padding: 0; border: 0; background: none; cursor: pointer; text-align: left; }
-.spark-btn .range-text { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 11.5px; color: var(--faint); }
+.spark-btn .range-text { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; margin-top: 4px; font-size: 11.5px; color: var(--faint); }
 .spark-btn:hover .range-text { color: var(--text); }
 .chart { position: relative; height: min(46vh, 340px); min-height: 220px; }
 .chart > svg { display: block; width: 100%; height: 100%; outline-offset: 2px; touch-action: pan-y; }
@@ -704,7 +741,10 @@ details.data summary { cursor: pointer; color: var(--muted); }
 
 /* ---------- responsive ---------- */
 @media (max-width: 1100px) {
-  .two { grid-template-columns: 1fr; }
+  .two, .split.late { grid-template-columns: minmax(0, 1fr); }
+  main > .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tabs .prefix { display: none; } /* or the marks beside them slip into a row of their own */
+  .tabbar .mark.plain { display: none; }
   .tier-detail { grid-template-columns: 1fr; }
 }
 @media (max-width: 860px) {
@@ -716,6 +756,12 @@ details.data summary { cursor: pointer; color: var(--muted); }
   .main { min-width: 0; padding: 18px 14px calc(96px + env(safe-area-inset-bottom)); }
   .page-head { margin-bottom: 16px; align-items: flex-start; }
   .page-head > * { min-width: 0; }
+  /* The emergency stop stands beside the name, whatever else is said there. */
+  .page-head:has(.estop-place) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
+  .page-head:has(.estop-place) > :first-child, .page-head:has(.estop-place) .title { display: contents; }
+  .page-head:has(.estop-place) .crumb { grid-area: 1 / 1; } .page-head:has(.estop-place) h1 { grid-area: 2 / 1; overflow-wrap: anywhere; }
+  .page-head > .estop-place { grid-area: 1 / 2 / 3 / 2; align-self: center; } .page-head > .estop-place.hidden { display: none; }
+  .page-head:has(.estop-place) :is(.title p, .at-machine) { grid-column: 1 / -1; } .title p { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
   h1 { font-size: 23px; }
 
   /* Brand and account on top, main sections in a labelled bar within thumb reach. */
@@ -728,15 +774,16 @@ details.data summary { cursor: pointer; color: var(--muted); }
   .nav.primary a { flex-direction: column; justify-content: center; gap: 3px; height: 52px; padding: 0; font-size: 11px; white-space: nowrap; }
   .nav.primary a.active { color: var(--accent); background: none; box-shadow: none; }
   :root { --below: calc(76px + env(safe-area-inset-bottom)); }
-  .toasts { left: 14px; right: 14px; bottom: calc(72px + env(safe-area-inset-bottom)); max-width: none; }
+  .toasts { left: 14px; right: 14px; bottom: calc(72px + env(safe-area-inset-bottom) + var(--bar-below, 0px)); max-width: none; }
 
   .split { grid-template-columns: minmax(0, 1fr); }
   .side-foot .drop, .menu-choice { display: none; } /* here the menu is the bar at the bottom */
   .tabbar { margin: 0 -14px 14px; padding: 0 6px; }
   .tabs > a, .tabs .more { padding: 13px 12px; }
-  .tabs .prefix { display: none; }
+  .tabbar .mark.plain { display: inline-flex; }
   .marks { width: 100%; margin: 0; padding: 0 12px 10px; order: -1; }
   .twin { height: calc(100vh - var(--bar) - 396px); min-height: 380px; }
+  .seg { flex-wrap: wrap; } .seg button { flex: 1 1 auto; padding: 0 8px; } .twin-tools .seg { flex-wrap: nowrap; } /* no choice is cut off */
   .twin-tools { gap: 6px; } .twin-tools .btn { padding: 0 9px; } .twin-tools .icon { display: none; }
   .twin-panel { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 56%; }
   .twin:has(.twin-panel:not(.hidden)) .twin-tools { right: 12px; }
@@ -747,16 +794,34 @@ details.data summary { cursor: pointer; color: var(--muted); }
   .widgets { grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 10px; }
   .widget { padding: 12px; }
   .widget .val { font-size: 24px; }
-  .widget .body { gap: 10px; flex-wrap: wrap; }
+  /* The value always stands in the same place, whatever is drawn with it. */
+  .widget .head { min-height: 34px; }
+  .widget.sensor .body { gap: 8px; flex-wrap: wrap; } .widget.sensor .body > .val { order: -1; flex: 1 1 100%; } .widget.sensor .body:has(.levelbar) { flex-wrap: nowrap; align-items: flex-start; } .widget.sensor .body:has(.levelbar) > .val { flex: 1; }
   .widget .gauge { width: 72px; height: 60px; }
   .levelbar { height: 60px; }
   .chart-stats { grid-template-columns: 1fr 1fr; }
   .scale-ticks { font-size: 10.5px; }
+  .parts { --below: calc(136px + env(safe-area-inset-bottom)); }
+  .create-bar > .btn { flex: 1 1 0; padding: 0 8px; white-space: nowrap; } .create-bar > .ghost, .create-bar .icon, .wide-only { display: none; }
 
   .overlay { padding: 0; place-items: end stretch; }
   .overlay.has-stop { padding-top: calc(8px + env(safe-area-inset-top)); row-gap: 8px; }
   .reach { padding-right: 14px; }
-  .modal { width: 100% !important; max-height: 92vh; border-radius: var(--radius) var(--radius) 0 0; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+  .modal { width: 100% !important; max-height: 92vh; border-radius: var(--radius) var(--radius) 0 0; }
+}
+@media (max-width: 640px) {
+  .stack, .stack tbody, .stack tr, .stack td { display: block; }
+  .stack thead { position: absolute; width: 100%; clip-path: inset(50%); pointer-events: none; } /* only for a screen reader */
+  .stack tr { padding: 10px 0; border-bottom: 1px solid var(--line); } .stack tr:first-child { padding-top: 0; } .stack tr:last-child { border-bottom: 0; }
+  .stack td { padding: 3px 0; border: 0; overflow-wrap: anywhere; } .stack td:empty { display: none; }
+  .stack td[data-label] { position: relative; min-height: 26px; padding-left: 104px; }
+  .stack td[data-label]::before { content: attr(data-label); position: absolute; left: 0; width: 96px; font: 400 12.5px var(--sans); color: var(--muted); }
+  .stack td:not([data-label]):last-child { padding-top: 8px; }
+  /* A log is long: what happened and when, then the rest without names. */
+  .stack.log tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
+  .stack.log td { min-height: 0; padding: 2px 0; } .stack.log td::before { content: none; }
+  .stack.log td:nth-child(3) { order: -2; flex: 1 1 0; font-size: 13px; } .stack.log td:first-child { order: -1; color: var(--muted); }
+  .stack.log td:nth-child(4) { flex: 1 0 100%; order: 0; } .stack.log td:nth-child(2) { order: 1; font-size: 12.5px; color: var(--muted); } .stack.log td:last-child { order: 2; }
 }
 /* A small phone, or a window with the text at 400 %. */
 @media (max-width: 350px) {

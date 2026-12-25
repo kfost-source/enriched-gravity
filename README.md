@@ -29,6 +29,8 @@ readings are simulated.*
 |---|---|---|
 | ![Dashboard with the flow through the machine, its tanks, valves and readings](docs/screenshots/dashboard.jpg) | ![Touchscreen on the 3D model](docs/screenshots/touchscreen.jpg) | ![The control screen in light colors](docs/screenshots/light.jpg) |
 
+![On a phone: the dashboard, the history of a reading and the settings of the machine](docs/screenshots/phone.jpg)
+
 ## Quick start
 
 1. **Get Node.js** 22.13 or newer from [nodejs.org](https://nodejs.org/en/download), if you don't have it. `node --version` shows
@@ -97,7 +99,7 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 |---|---|
 | **Overview** | Your projects, plus an empty **+** widget to start a new one. |
 | **Alerts** | What needs attention: a reading outside its limits for a minute (10 seconds for an on/off sensor such as a leak detector), a sensor or controller not heard from for two minutes, a sensor stuck at the end of its scale, an output held back by a limit, the emergency stop, dosing that stopped and waits for you, a dosing pump that runs although it should be off, schedules, rules or dosing that the hub switched off, and a controller that does not confirm its limits. A mark on every page leads to the list. Acknowledge, snooze for an hour to a week, and look back over a year. If you want, the hub also sends you a message: to your phone with the open source app [ntfy](https://ntfy.sh), or to a webhook. |
-| **New project** | A six-step scale (single control loop → benchtop system → complete machine → room or workshop → building → off-grid home) with rough hardware cost, build time and complexity for each; creative sparks; site, hardware, twin and dashboard settings; open/repairable and safety principles. Everything is written live into a **brief for your AI** you can edit. |
+| **New project** | A name is enough, and one press leads straight to connecting equipment. For an AI that designs the system there is more, folded away: a six-step scale with rough hardware cost, build time and complexity; ideas to explore; site, hardware, power, water, budget, twin detail, dashboard depth and automation level; repairability and safety principles. A brief is written live from what you say, and lists what you have not decided. |
 | **Twin** | An interactive 3D model (orbit, pan, zoom, click a part) and front/top 2D schematics, animated by live values: tanks fill, valves turn, lights glow, pipes show flow. A machine can also have a detailed model made from its CAD files, with a working picture of its touchscreen. See [docs/models.md](docs/models.md). |
 | **Dashboard** | Gauges, levels, live charts and controls generated from the project's channels. Open a chart to see 1 hour to 30 days, zoom and move with mouse, touch or keyboard, compare with target ranges, see log entries on the time line, read exact values or view them as a table. Commands are range-checked. The Nutrient Dosing Machine has a control screen of its own, in the style of an industrial panel: the flow through the machine, the current step, and every tank, pump and valve. |
 | **History** | Hourly and daily averages, lows and highs of every sensor for five years, and what share of the time a pump or fan was on. Zoom from a year down to single hours, and download readings, summaries and the log as CSV. |
@@ -216,10 +218,11 @@ pasted back as JSON on the same tab and goes through the same validation.
 
 The **Hardware** tab of a project offers three ways. The hub lists the readings that arrive, and you pick what goes on the dashboard:
 
-- **Equipment that can use the internet** (Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, scripts, webhooks) sends its readings to a
+- **It sends them itself:** Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, scripts and webhooks send their readings to a
   secret address. The app shows the steps for each. It only ever brings readings in. [What it understands](docs/hosting.md#what-a-secret-address-understands).
-- **Equipment on a network of its own**, and what Home Assistant knows there, is found by a program on a computer there, which is paired with a one-time code.
-- **A controller of your own** can switch outputs, too. The rest of this section is about those.
+- **A program fetches them:** it runs on a computer near the equipment, finds devices on that network and what Home Assistant knows there, and is paired
+  with a one-time code.
+- **My own controller board:** it can switch outputs, too. The rest of this section is about those.
 
 Controllers never accept inbound connections. A node makes one signed HTTPS request every few
 seconds, carrying readings up and bringing commands back.

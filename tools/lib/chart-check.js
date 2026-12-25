@@ -56,7 +56,9 @@ async function checks(hub, fx, check, shots) {
   const lineOf = () => page.eval(`${C}.querySelector('.line').getAttribute('d')`);
   const box = () => page.eval(`(() => { const r = ${C}.querySelector('svg').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`);
   const zoomed = () => page.eval(`${C}.querySelector('svg').classList.contains('zoomed')`);
-  const settled = () => wait(300).then(() => page.until(`!/Loading/.test(${C}.textContent)`)).then(() => wait(250));
+  // Time as the page counts it, and then two pictures: a busy computer may draw late, and the tables are filled while drawing.
+  const drawn = (ms) => page.eval(`new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => done(1)))), ${ms}))`);
+  const settled = () => drawn(300).then(() => page.until(`!/Loading/.test(${C}.textContent)`)).then(() => drawn(250));
   const act = (actions) => page.browser.send('input.performActions', { context: page.context, actions });
   const full = async () => { await page.click('.chart-tools > :last-child'); await settled(); assert.equal(await zoomed(), false, 'not back at the full view'); };
   /** How long the window is, in hours, from the time under both ends. */

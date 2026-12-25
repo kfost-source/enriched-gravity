@@ -346,6 +346,8 @@ Each call replaces the whole document, so always send the complete version.
 - Safety first: mains voltage work needs a qualified person. Keep water away from electrics, design
   actuators to fail safe (valves closed, pumps off), include manual overrides.
 - Respect project.settings (budget, skill level, controller, power, units) and project.brief.
+- A setting or a scale that says "not decided" was not chosen by the owner. Don't guess it: ask, if it matters
+  for the design. The owner can record the answer on the Settings tab of the project.
 
 ## 1. Channels (set_channels) — the live signals
 One entry per sensor reading or controllable output. Fields:

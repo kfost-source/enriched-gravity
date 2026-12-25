@@ -171,6 +171,12 @@ async function readings(project, channel, from, to, most) {
   return { points: [...keep].sort((a, b) => a - b).map((i) => [rows[i].ts, rows[i].value]), means };
 }
 
+// Finished hours are summed up, so single readings have to be looked at only for the last day.
+const olderThan = db.prepare(`SELECT EXISTS (SELECT 1 FROM hourly WHERE project = :project AND channel = :channel AND simulated = :simulated AND hour <= :before - 3600000)
+  OR EXISTS (SELECT 1 FROM samples WHERE project = :project AND channel = :channel AND ts < :before AND ts >= :before - 86400000 AND was_simulated(:project, ts) = :simulated) AS yes`);
+/** Whether the source in use has readings from before this time. */
+export const hasOlder = (project, channel, before) => !!olderThan.get({ project: project.id, channel, before, simulated: Number(!!project.sim?.enabled) }).yes;
+
 const MAX_MINUTES = 60 * 24 * 30;
 const since = (minutes) => now() - clamp(minutes, 1, MAX_MINUTES) * 60_000;
 export const history = (project, channel, minutes) => readings(project, channel, since(minutes), Number.MAX_SAFE_INTEGER, 600);
@@ -665,7 +671,9 @@ export function registerTelemetry(route) {
     const channel = String(ctx.query.get('channel') || '');
     if (!p.channels.some((c) => c.key === channel)) throw new HttpError(404, 'unknown_channel');
     const part = windowOf(ctx.query, 2 * MAX_MINUTES * 60_000);
-    return { channel, source: sourceName(p), ...(await (part ? readings(p, channel, ...part, 1200) : history(p, channel, Number(ctx.query.get('minutes')) || 30))) };
+    if (part) return { channel, source: sourceName(p), ...(await readings(p, channel, ...part, 1200)) };
+    const minutes = Number(ctx.query.get('minutes')) || 30, older = hasOlder(p, channel, since(minutes));
+    return { channel, source: sourceName(p), older, ...(await history(p, channel, minutes)) };
   });
 
   route('POST', '/api/projects/:id/commands', { auth: 'session', urgent: true }, (ctx) => {
