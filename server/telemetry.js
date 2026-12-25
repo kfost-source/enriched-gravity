@@ -230,10 +230,10 @@ function pressTime(pressed, lastOff, lastPress) {
 const lastOffs = new Map(); // projectId -> { channel: when its safe value was last commanded }
 const lastPresses = new Map(); // projectId -> { channel: when the owner made the newest press that was accepted }
 const timesOf = (map, pid) => map.get(pid) || map.set(pid, Object.create(null)).get(pid);
-/** After an emergency stop, or its end: a press from before it changes nothing any more. */
-export function noPressBefore(project) {
+/** After an emergency stop, or its end, or when outputs came back into the design: a press from before it changes nothing any more. */
+export function noPressBefore(project, channels = project.channels) {
   const offs = timesOf(lastOffs, project.id);
-  for (const c of project.channels) if (c.kind === 'actuator') offs[c.key] = hubClock();
+  for (const c of channels) if (c.kind === 'actuator') offs[c.key] = hubClock();
 }
 const waiting = (x) => x.status === 'pending' || x.status === 'sent';
 /** Does a controller still run this output, as far as the hub knows? Also for one that is not in the design now. */
