@@ -19,7 +19,7 @@ export function certificate(t) {
   const dir = tempDir();
   t.after(() => removeDir(dir));
   const [key, cert] = ['key.pem', 'cert.pem'].map((f) => path.join(dir, f));
-  const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '30', '-subj', '/CN=push.example.org', '-addext', 'subjectAltName=DNS:push.example.org', '-keyout', key, '-out', cert], { env: { ...process.env, MSYS2_ARG_CONV_EXCL: '*' } });
+  const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '30', '-subj', '/CN=push.example.org', '-addext', 'subjectAltName=DNS:push.example.org,DNS:push.home', '-keyout', key, '-out', cert], { env: { ...process.env, MSYS2_ARG_CONV_EXCL: '*' } });
   assert.equal(made.status, 0, String(made.stderr));
   return { tls: { key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, env: { NODE_EXTRA_CA_CERTS: cert } };
 }

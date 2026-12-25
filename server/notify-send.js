@@ -19,7 +19,7 @@ const REMEMBER = 24 * 3_600_000; // how long an address that was found can help 
 /**
  * Why a message did not go out. code: 'refused' (the server said no), 'unreached', 'blocked' (never allowed),
  * 'private' (in the home network, and nobody confirmed that), 'mixed' (there and on the internet), 'changed' (it leads to another computer than the owner
- * confirmed), 'plain' (not encrypted, on the internet), 'unanswered' (the server took it, and hung up or said nothing in time) or 'off'
+ * confirmed), 'plain' (not encrypted, on the internet), 'login', 'sender' or 'recipient' (a mail server said no to that), 'unanswered' (the server took it, and hung up or said nothing in time) or 'off'
  * (not wanted any more)
  */
 export class NotSent extends Error {
@@ -177,42 +177,74 @@ export async function confirmAddress(href, confirmed) {
   }
 }
 
-/** @param to { href, lan, headers, still, begins }: still() says if it may go out after all, and begins() is called just before it does @param body an object. Resolves once the server has taken it, and throws NotSent otherwise */
-export async function post({ href, lan, headers = {}, still = () => true, begins = () => {} }, body) {
-  const url = new URL(href), data = Buffer.from(JSON.stringify(body)), start = performance.now();
-  let req = null, sent = false, there = null;
+/**
+ * Goes to a place on the internet or in the home network, once everything about it is checked, and stays there for `wait` ms at most.
+ * @param o { url, lan, still, begins, wait }: still() says if it may go out after all, and begins() is called once there is a connection
+ * @param talk is given { lookup, opened(x), ready(socket, event), answered(), sent() }. `lookup` leads to the addresses that were just looked at, not to
+ *   the result of another look-up. It hands over what it opened, waits for ready() before it writes, and calls answered() once
+ *   the server has said something, and sent() as soon as the message can have arrived
+ */
+export async function reach({ url, lan, still = () => true, begins = () => {}, wait = WAIT }, talk) {
+  const start = performance.now(), host = hostOf(url);
+  let line = null, isSent = false, hasAnswered = false, there = null;
+  const how = () => (isSent ? 'unanswered' : 'unreached');
   try {
     there = await within(WAIT, find(url, (x) => mayGo(url, x, lan), true));
     if (!still()) throw new NotSent('off');
-    // To the addresses that were just looked at, not to the result of another look-up.
-    const lookup = (_host, options, done) => (options.all ? done(null, there.list) : done(null, there.list[0].address, there.list[0].family));
-    const status = await within(Math.max(1000, WAIT - (performance.now() - start)), new Promise((resolve, reject) => {
-      req = (url.protocol === 'https:' ? https : http).request(url, {
+    await within(Math.max(1000, wait - (performance.now() - start)), talk({
+      lookup: (_host, options, done) => (options.all ? done(null, there.list) : done(null, there.list[0].address, there.list[0].family)),
+      opened: (x) => (line = x),
+      ready: (socket, event) => new Promise((resolve, reject) => {
+        socket.once('close', () => reject(new NotSent('unreached')));
+        socket.once('error', reject);
+        // Only once there is a connection: until then, the owner can still switch it off.
+        socket.once(event, () => {
+          if (!still()) return reject(new NotSent('off'));
+          begins();
+          return resolve();
+        });
+      }),
+      answered: () => {
+        hasAnswered = true;
+        if (!net.isIP(host)) remember(found, host, there.from); // one that was found earlier keeps its time
+      },
+      sent: () => (isSent = true),
+    }), how);
+  } catch (e) {
+    const code = e instanceof NotSent ? e.code : how();
+    // No server is there, so the next try may go to the address that worked.
+    if (there && !hasAnswered && code !== 'off' && late.get(host)?.list === there.from.list) late.delete(host);
+    throw e instanceof NotSent ? e : new NotSent(code);
+  } finally {
+    line?.on('error', () => {});
+    line?.destroy();
+  }
+}
+
+/** @param to { href, lan, headers, still, begins }, see reach() @param body an object. Resolves once the server has taken it, and throws NotSent otherwise */
+export function post({ href, lan, headers = {}, still, begins }, body) {
+  const url = new URL(href), data = Buffer.from(JSON.stringify(body));
+  return reach({ url, lan, still, begins }, async ({ lookup, opened, ready, answered, sent }) => {
+    const isSafe = url.protocol === 'https:';
+    let isSent = false;
+    const status = await new Promise((resolve, reject) => {
+      const req = opened((isSafe ? https : http).request(url, {
         method: 'POST', agent: false, lookup, rejectUnauthorized: true, maxHeaderSize: 16 * 1024,
         headers: { 'Content-Type': 'application/json', 'Content-Length': data.length, 'User-Agent': 'Enriched-Gravity', ...headers },
-      });
+      }));
       req.on('error', reject);
       req.on('response', (res) => {
         res.on('error', () => {});
         resolve(res.statusCode);
       });
-      req.on('close', () => reject(new NotSent(sent ? 'unanswered' : 'unreached'))); // changes nothing once there is an answer
-      // Only once there is a connection: until then, the owner can still switch it off.
-      req.on('socket', (socket) => socket.once(url.protocol === 'https:' ? 'secureConnect' : 'connect', () => {
-        if (!still()) return reject(new NotSent('off'));
-        begins();
-        req.end(data, () => (sent = true));
-      }));
-    }), () => (sent ? 'unanswered' : 'unreached'));
-    if (!net.isIP(hostOf(url))) remember(found, hostOf(url), there.from); // one that was found earlier keeps its time
+      req.on('close', () => reject(new NotSent(isSent ? 'unanswered' : 'unreached'))); // changes nothing once there is an answer
+      req.on('socket', (socket) => ready(socket, isSafe ? 'secureConnect' : 'connect').then(() => req.end(data, () => {
+        isSent = true;
+        sent();
+      })).catch(reject));
+    });
+    answered();
     if (status === 504) throw new NotSent('unanswered'); // a proxy says that it got no answer in time
     if (status < 200 || status > 299) throw new NotSent('refused');
-  } catch (e) {
-    const host = hostOf(url); // no server is there, so the next try may go to the address that worked
-    if (there && e.code !== 'refused' && e.code !== 'off' && late.get(host)?.list === there.from.list) late.delete(host);
-    throw e instanceof NotSent ? e : new NotSent(sent ? 'unanswered' : 'unreached');
-  } finally {
-    req?.on('error', () => {});
-    req?.destroy();
-  }
+  });
 }

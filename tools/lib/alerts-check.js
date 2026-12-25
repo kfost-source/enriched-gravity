@@ -69,6 +69,7 @@ async function outsideChecks(page, port, got, check, shots, size) {
     assert.match(got.at(-1).message, /This is a test/);
     await press('Switch on');
     await shown('Switch on messages?');
+    assert.ok(!(await page.eval(`document.querySelector('.modal').innerText`)).includes('many messages'), 'a test before changes the example');
     if (shots) await page.screenshot(path.join(shots, `${size}-messages-on.png`));
     await press('Switch on', '.modal');
     await page.until(`!document.querySelector('.modal') && [...document.querySelectorAll('main .chip')].some((c) => c.innerText === 'On')`);
@@ -84,6 +85,18 @@ async function outsideChecks(page, port, got, check, shots, size) {
     await shown('Also readings and reasons. No reminders.');
     await press('Switch off');
     await page.until(`[...document.querySelectorAll('main .chip')].some((c) => c.innerText === 'Off')`);
+  });
+  await check(`${size}: messages outside the app: the window for e-mail`, async () => {
+    await press('By e-mail');
+    await shown('Your address there');
+    if (shots) await page.screenshot(path.join(shots, `${size}-messages-mail.png`));
+    await page.eval(`(() => { const s = document.querySelector('.modal select'); s.value = ''; s.dispatchEvent(new Event('change', { bubbles: true })); return 1; })()`);
+    await shown('It has to take mail on port 465');
+    assert.ok(await page.eval('document.documentElement.scrollWidth <= innerWidth'), 'scrolls sideways');
+    await press('Add', '.modal');
+    await shown('Enter the name of the mail server'); // and nothing was sent anywhere
+    await press('Cancel', '.modal');
+    await page.until(`!document.querySelector('.modal')`);
   });
 }
 

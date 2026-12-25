@@ -3,11 +3,15 @@
 import { h, clear, icon, ago, busy, confirmDialog, copyText, errorState, field, modal, segmented, select, toast } from '../dom.js';
 import { api } from '../api.js';
 import { message } from '../alert-words.js';
+import { PROVIDERS } from '../mail-providers.js';
 
 const LAST = {
   refused: 'The server refused it. Check the address, the topic and the token.',
   unanswered: 'The server took it, but it, or a proxy in front of it, gave no answer in time. The message may have arrived. The hub tries again.',
   unreached: 'The server was not reached, or its certificate is not right.',
+  login: 'The mail server did not accept the user name and password. Many providers need an app password. If you changed it, remove this and add it again.',
+  sender: 'The mail server does not send from this address with this sign-in.',
+  recipient: 'The mail server did not accept the address that the message goes to.',
   blocked: 'The address leads to a place where the hub never sends messages.',
   private: 'The name now leads into your own network, which you have not confirmed. Remove it and add it again.',
   mixed: 'The name now leads into your own network and to the internet at the same time. Remove it and add the address of the server itself.',
@@ -20,7 +24,7 @@ const REMIND = [['0', 'Never'], ['60', 'Every hour'], ['360', 'Every 6 hours'], 
 const EXAMPLE = { due: [{ kind: 'high', project: 'x', projectName: 'Pump station', subject: 't', label: 'Tank temperature', value: 31.2, bound: 28, unit: '°C', simulated: false }] };
 const failed = (e) => { if (e.code !== 'cancelled' && e.code !== 'unauthenticated') toast(e.message, 'bad'); };
 const say = (text, state) => h('span.chip', { class: state }, text);
-const example = (o) => h('div.codeblock', { style: { 'white-space': 'pre-wrap' } }, message(EXAMPLE, o).text);
+const example = ({ detail, named }) => h('div.codeblock', { style: { 'white-space': 'pre-wrap' } }, message(EXAMPLE, { detail, named }).text);
 
 /** The choices about what is sent, with an example that follows them. */
 function choices(o) {
@@ -60,11 +64,11 @@ export function outsideSection(host, refresh) {
     }
   }
   function card(d) {
-    const kind = d.type === 'ntfy' ? 'ntfy' : 'Webhook';
+    const kind = { ntfy: 'ntfy', email: 'E-mail' }[d.type] ?? 'Webhook';
     const last = d.last && (d.last.code ? h('p.small', icon('alert', 13), ' ', LAST[d.last.code] || LAST.failed, ' (', ago(d.last.at), ')') : h('p.small.muted', 'Last message delivered ', ago(d.last.at), '.'));
     return h('article.card.flat', { 'data-id': d.id },
       h('div.row.between.wrap.top',
-        h('div.grow', h('h3', `${kind}: ${d.host}`), h('div.row.wrap.mt', d.enabled ? say('On', 'ok') : say('Off'), d.lan ? say('In your network') : null, d.plain ? say('Not encrypted', 'warn') : null, d.failing ? say('Not arriving', 'warn') : null)),
+        h('div.grow', h('h3', { style: { 'overflow-wrap': 'anywhere' } }, `${kind}: ${d.to ?? d.host}`), h('div.row.wrap.mt', d.enabled ? say('On', 'ok') : say('Off'), d.lan ? say('In your network') : null, d.plain ? say('Not encrypted', 'warn') : null, d.failing ? say('Not arriving', 'warn') : null)),
         h('div.row.wrap',
           h('button.btn.sm', { type: 'button', on: { click: change(async () => {
             const r = (await api.post(`/api/notify/${d.id}/test`)).destination.last;
@@ -73,10 +77,10 @@ export function outsideSection(host, refresh) {
           d.enabled ? h('button.btn.sm', { type: 'button', on: { click: change(() => api.post(`/api/notify/${d.id}/off`), 'Switched off') } }, 'Switch off')
             : h('button.btn.sm.primary', { type: 'button', on: { click: () => switchOn(d) } }, 'Switch on'),
           h('button.btn.sm', { type: 'button', on: { click: () => edit(d) } }, 'Change'),
-          h('button.btn.sm.danger', { type: 'button', on: { click: async () => { if (await confirmDialog('Remove this?', `The hub forgets ${d.host} with its topic, address and token.`, 'Remove')) await api.del(`/api/notify/${d.id}`).then(() => load()).catch(failed); } } }, 'Remove'))),
+          h('button.btn.sm.danger', { type: 'button', on: { click: async () => { if (await confirmDialog('Remove this?', `The hub forgets ${d.host} with its ${d.type === 'email' ? 'addresses and password' : 'topic, address and token'}.`, 'Remove')) await api.del(`/api/notify/${d.id}`).then(() => load()).catch(failed); } } }, 'Remove'))),
       d.why === 'restored' ? h('p.small.mt', 'It is off because a backup was restored. Switch it on again if this hub should send messages.')
         : d.why === 'earlier' ? h('p.small.mt', 'It is off because you had switched it off earlier. The database of this hub did not know that yet.') : null,
-      h('p.small.muted.mt', `${DETAIL[d.detail][1]}. ${d.remind ? `Reminder: ${REMIND.find(([m]) => Number(m) === d.remind)[1].toLowerCase()}.` : 'No reminders.'}`), last);
+      h('p.small.muted.mt', `${DETAIL[d.detail][1]}. ${d.remind ? `Reminder: ${REMIND.find(([m]) => Number(m) === d.remind)[1].toLowerCase()}.` : 'No reminders.'}${d.type === 'email' ? ` Sent through ${d.host}.` : ''}`), last);
   }
   function draw() {
     const held = list.contains(document.activeElement) ? [document.activeElement.closest('[data-id]')?.dataset.id, document.activeElement.textContent] : null;
@@ -84,6 +88,7 @@ export function outsideSection(host, refresh) {
     clear(list).append(...state.destinations.map(card), h('div.row.wrap',
       h('button.btn', { type: 'button', disabled: full, on: { click: () => add('ntfy') } }, icon('plus', 15), 'To my phone (ntfy)'),
       h('button.btn', { type: 'button', disabled: full, on: { click: () => add('webhook') } }, icon('plus', 15), 'To a webhook'),
+      h('button.btn', { type: 'button', disabled: full, on: { click: () => addMail() } }, icon('plus', 15), 'By e-mail'),
       full ? h('span.hint', `${state.most} at most.`) : null));
     if (held) [...list.querySelectorAll('button')].find((b) => b.closest('[data-id]')?.dataset.id === held[0] && b.textContent === held[1])?.focus({ preventScroll: true });
   }
@@ -92,8 +97,9 @@ export function outsideSection(host, refresh) {
     modal({
       title: 'Switch on messages?', wide: true,
       body: h('div.col.gap-lg',
-        h('p', 'For a new alert, the hub sends a message like this to ', h('b.mono', d.host), d.type === 'ntfy' ? ', together with the topic' : '', d.token ? ' and your token' : '', ':'), example(d),
+        h('p', 'For a new alert, the hub sends a message like this to ', h('b.mono', d.to ?? d.host), d.type === 'email' ? [', through ', h('b.mono', d.host)] : '', d.type === 'ntfy' ? ', together with the topic' : '', d.token ? ' and your token' : '', ':'), example(d),
         d.host === 'ntfy.sh' ? h('div.notice.warn', icon('alert'), h('span', 'ntfy.sh is a public server. Whoever runs it can read these messages, and so can anybody who knows the topic.')) : null,
+        d.type === 'email' ? h('div.notice.warn', icon('alert'), h('span', 'E-mail is only encrypted on its way. Your provider, and the one of whoever gets it, can read these messages.')) : null,
         d.plain ? h('div.notice.warn', icon('alert'), h('span', 'This address is not encrypted. Others in your network could read the messages and the token.')) : null,
         h('p.muted', 'Like any visitor, the hub also shows that server its internet address. Alerts that are open already are not sent', d.remind ? ' at once, but you get reminders of them' : '', '. One that is snoozed is sent when its snooze ends.')),
       actions: [{ label: 'Cancel' }, { label: 'Switch on', kind: 'primary', run: async (close) => {
@@ -111,7 +117,7 @@ export function outsideSection(host, refresh) {
   const chosen = ({ detail, named, over, quiet, remind }) => ({ detail, named, over, quiet, remind });
   function edit(d) {
     const o = chosen(d);
-    modal({ title: `Messages to ${d.host}`, wide: true, body: h('div.col.gap-lg', choices(o), h('p.hint', 'To change the address, the topic or the token, remove it and add it again.')),
+    modal({ title: `Messages to ${d.to ?? d.host}`, wide: true, body: h('div.col.gap-lg', choices(o), h('p.hint', d.type === 'email' ? 'To change an address or the password, remove it and add it again.' : 'To change the address, the topic or the token, remove it and add it again.')),
       actions: [{ label: 'Cancel' }, { label: 'Save', kind: 'primary', run: async (close) => {
         try {
           await api.put(`/api/notify/${d.id}`, o);
@@ -124,9 +130,75 @@ export function outsideSection(host, refresh) {
       } }] });
   }
 
+  /** @returns the answer of the hub, or null if the owner did not confirm the address, or closed the window */
+  async function create(body, isClosed) {
+    for (;;) {
+      try {
+        return await api.post('/api/notify', body);
+      } catch (e) {
+        if (e.code !== 'private_address') throw e;
+        if (isClosed()) return null;
+        // The yes is for the addresses shown here. If the name leads elsewhere by then, the hub asks again.
+        if (!(await confirmDialog('Is this your own server?', `${e.message} Only go on if you know this computer. The hub will send its messages to exactly this address, and nowhere else in your network.`, 'Yes, it is mine', 'primary'))) return null;
+        body.lan = e.addresses;
+      }
+    }
+  }
+  /** The "Add" of both windows. @param body gives what is sent to the hub @param done is called with its answer */
+  function adding(body, done, error) {
+    let sending = false, closed = false;
+    return {
+      error, onClose: () => (closed = true),
+      actions: [{ label: 'Cancel' }, { label: 'Add', kind: 'primary', run: async (close) => {
+        if (sending) return;
+        sending = true;
+        error.textContent = '';
+        try {
+          const r = await create(body(), () => closed);
+          if (!r) return;
+          const late = closed;
+          close();
+          if (alive) await load();
+          if (!done?.(r)) toast(late ? 'It was added before you closed the window. Remove it if you do not want it.' : 'Added. Send a test, then switch it on.', 'ok');
+        } catch (e) {
+          if (e.code !== 'cancelled') error.textContent = e.message;
+        } finally {
+          sending = false;
+        }
+      } }],
+    };
+  }
+  const fresh = () => ({ detail: 0, named: true, over: false, quiet: false, remind: 0 });
+
+  function addMail() {
+    const o = fresh(), input = (type, placeholder, more = {}) => h('input.input', { type, placeholder, maxlength: 254, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', ...more });
+    const from = input('email', 'name@example.org'), to = input('email', 'The same address'), password = input('password', '', { maxlength: 300 });
+    const server = input('text', 'smtp.example.org', { maxlength: 253, inputmode: 'url' }), login = input('text', 'Your address');
+    const where = h('div.col.gap-lg');
+    let p = PROVIDERS[0];
+    const drawWhere = () => clear(where).append(
+      p ? h('p.hint', p.hint, ' ', h('a.in-text', { href: p.help, target: '_blank', rel: 'noreferrer' }, `Help from ${p.name}`)) : field('Mail server', server, 'It has to take mail on port 465, encrypted from the start (SSL/TLS), with a valid certificate.'),
+      field('Your address there', from),
+      ...(p ? [] : [field('User name (optional)', login, 'Only if it is not your address.')]),
+      field(p?.password ?? 'Password', password, 'It is kept encrypted and not shown again. It can open your mailbox, so an app password that you can take back is better than your usual one.'));
+    drawWhere();
+    modal({
+      title: 'Messages by e-mail', wide: true,
+      body: h('div.col.gap-lg',
+        h('p.muted', 'The hub signs in to your own mailbox and sends from there.'),
+        field('Provider', select([...PROVIDERS.map((x) => [x.id, x.name]), ['', 'Another one']], p.id, (v) => { p = PROVIDERS.find((x) => x.id === v); drawWhere(); })),
+        where, field('Send to (optional)', to, 'Mail to yourself may arrive without a sound. An address that your phone watches is best.'), choices(o)),
+      ...adding(() => {
+        const user = !p && login.value.trim(), goes = to.value.trim();
+        // App passwords are shown in groups with spaces between them, which do not belong to them.
+        return { type: 'email', host: p?.host ?? server.value.trim(), from: from.value.trim(), ...(goes ? { to: goes } : {}), ...(user ? { login: user } : {}), password: p?.password === 'App password' ? password.value.replace(/\s/g, '') : password.value, ...o };
+      }, null, h('p.error', { role: 'alert' })),
+    });
+  }
+
   function add(type) {
-    const o = { detail: 0, named: true, over: false, quiet: false, remind: 0 }, ntfy = type === 'ntfy';
-    let own = !ntfy, sending = false, closed = false;
+    const o = fresh(), ntfy = type === 'ntfy';
+    let own = !ntfy;
     const address = h('input.input', { maxlength: 1000, inputmode: 'url', placeholder: ntfy ? 'https://ntfy.example.org' : 'https://example.org/hook', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
     const token = h('input.input', { type: 'password', maxlength: 300, autocomplete: 'off' }), error = h('p.error', { role: 'alert' });
     const where = h('div.col.gap-lg');
@@ -141,36 +213,10 @@ export function outsideSection(host, refresh) {
         ntfy ? h('p.muted', h('a.in-text', { href: 'https://ntfy.sh', target: '_blank', rel: 'noreferrer' }, 'ntfy'), ' is a free, open source app for Android and iPhone that shows messages sent to a topic.') : h('p.muted', 'For your own program or home automation that can be called at an address.'),
         ntfy ? segmented([['public', 'ntfy.sh'], ['own', 'My own server']], 'public', (v) => { own = v === 'own'; drawWhere(); }) : null,
         where, choices(o)),
-      error, actions: [{ label: 'Cancel' }, { label: 'Add', kind: 'primary', run: async (close) => {
-        if (sending) return;
-        sending = true;
-        error.textContent = '';
-        const body = { type, address: own ? address.value.trim() : 'https://ntfy.sh', ...(own && token.value ? { token: token.value.trim() } : {}), ...o };
-        try {
-          let r = null;
-          while (!r) {
-            try {
-              r = await api.post('/api/notify', body);
-            } catch (e) {
-              if (e.code !== 'private_address') throw e;
-              if (closed) return;
-              // The yes is for the addresses shown here. If the name leads elsewhere by then, the hub asks again.
-              if (!(await confirmDialog('Is this your own server?', `${e.message} Only go on if you know this computer. The hub will send its messages to exactly this address, and nowhere else in your network.`, 'Yes, it is mine', 'primary'))) return;
-              body.lan = e.addresses;
-            }
-          }
-          const late = closed;
-          close();
-          if (alive) await load();
-          if (r.topic) subscribe(r, own);
-          else toast(late ? 'It was added before you closed the window. Remove it if you do not want it.' : 'Added. Send a test, then switch it on.', 'ok');
-        } catch (e) {
-          if (e.code !== 'cancelled') error.textContent = e.message;
-        } finally {
-          sending = false;
-        }
-      } }],
-      onClose: () => (closed = true),
+      ...adding(() => ({ type, address: own ? address.value.trim() : 'https://ntfy.sh', ...(own && token.value ? { token: token.value.trim() } : {}), ...o }), (r) => {
+        if (r.topic) subscribe(r, own);
+        return r.topic;
+      }, error),
     });
   }
   function subscribe({ destination: d, topic }, own) {

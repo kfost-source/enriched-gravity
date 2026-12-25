@@ -373,6 +373,10 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
   addresses and names that lead into the own network and to the internet at once are always refused. A public IPv6 address counts as the internet, also when the
   computer that has it stands in your home: it needs no confirmation, but HTTPS with a valid certificate. On the internet, only HTTPS with a valid certificate. No redirect is followed, and the page never
   shows an answer: only delivered, refused or not reached.
+- **E-mail** goes out through the owner's own mailbox, on port 465 only: encrypted from the first byte, with a valid certificate, or the server is told nothing, not even the user name.
+  The mail server is looked up and checked like any other place. An address, user name or password with a line break is refused, and the text is encoded, so nothing in it can become a command,
+  a header or a second recipient. The subject says only what kind of message it is. The hub greets the server without its name. The password and both addresses are encrypted; the page shows
+  the owner where the mail goes, but never the password. It can open the mailbox, so use an app password, or a mailbox made for this. Both providers can read the mail.
 - **Topic, token and the whole address** (for a webhook, its path can be a secret) are encrypted like other secrets, and not shown again. The name and port of the server, and
   the addresses in the own network that the owner confirmed, are not: they are in the database, the audit log, the log and the file `notified`, and the page shows the name. They are part of a backup; after a restore every place is off until the owner
   switches it on.
@@ -381,7 +385,7 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
   acknowledged or snoozed it, its message is tried until it arrives: every 5 minutes after the first tries, or every 15 if the server takes it and does not answer. Then it can arrive more
   than once. There is a minute or more between two tries, except that a stop which the hub pressed itself is sent at once, or as soon as a message on its way has ended. A stop that is released and pressed again is a new one. Each place is on its own: one that cannot be found holds up no other. If the hub cannot write into its database, for example because the disk is full, no other alert opens, and no message about one is sent. An alert about a stop does open, and is told and saved as soon as that works. A message names at most 8 stops, and the others follow in the next.
 - **No flood of other alerts:** each once, unless something goes wrong. If a server takes a message and does not answer, or a proxy reports this (504), an alert is given up after five tries
-  and an hour, and the app shows that messages do not arrive. The `id` for a webhook stays the same as long as the hub runs. After any other error it is
+  and an hour, and the app shows that messages do not arrive. The `id` for a webhook, and the Message-ID of an e-mail, stay the same as long as the hub runs. After any other error it is
   tried again for as long as the alert is open, soon every hour only, also when a proxy reports an error for a message that did arrive. That an alert is over is tried for about a day.
   20 messages, or tries that reached the server, an hour at most for each place, also over a restart. There are 10 more for an alert that was not sent within the last hour, and 5 of them also
   for a dosing pump that runs although it should be off.

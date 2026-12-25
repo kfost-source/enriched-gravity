@@ -38,7 +38,7 @@ devices, controllers and AI connections.
   An "off" is kept for each controller until that one has carried it out, also when the design or the source changes meanwhile.
 - **Alerts in the app** for readings out of range, silent sensors, offline controllers, limits that stepped in and the emergency stop,
   for dosing, schedules and rules that the hub stopped and that wait for you, and for a dosing pump that runs although it should be off.
-- **Messages outside the app** about new alerts, through [ntfy](https://ntfy.sh) (open source, the public server or your own) or a webhook. Off until
+- **Messages outside the app** about new alerts, through [ntfy](https://ntfy.sh) (open source, the public server or your own), a webhook, or e-mail from your own mailbox. Off until
   you set them up under **Alerts**. They say only that something needs attention, and in which project, unless you choose more.
 - **A quiet alert** when dosing has waited more than a day for something that only you can do, such as a calibration or fresh water. It is on the Alerts page only,
   unless you choose "Also quiet alerts" for messages.
