@@ -9,7 +9,7 @@ import { designFor, TIERS } from './templates.js';
 import { checkDesign, checkSource, hasLimits, saveDesign } from './automation.js';
 import { outputFacts } from './automation-format.js';
 import { hasDosing, reliesOn } from './dosing-hub.js';
-import { latest, broadcast, deleteProjectData, forgetProject, redesignSim, switchSource, linksOf, nodeView, quietOf, safeUnknown, safeValues } from './telemetry.js';
+import { latest, broadcast, deleteProjectData, forgetProject, redesignSim, switchSource, linksOf, nodeView, quietOf, recall, safeUnknown, safeValues } from './telemetry.js';
 import { hubClock } from './clock.js';
 
 const now = S.now;
@@ -182,6 +182,7 @@ export function applyDesign(p, design, actor, ip = '') {
     audit(actor, 'design_updated', `${p.name}: ${changed.join(', ')}`, ip);
   });
   if (next.channels) redesignSim(p, before);
+  if (next.channels) recall(p);
   broadcast(p.id, 'design', { revision: p.revision, by: actor });
   return { revision: p.revision, updated: changed, warnings };
 }

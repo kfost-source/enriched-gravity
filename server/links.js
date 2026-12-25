@@ -12,7 +12,7 @@ import { col, audit, dispensable, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { addChannels, keyInUse, keyUsedOnce } from './channels.js';
-import { broadcast, ingest, linkView, setLinks } from './telemetry.js';
+import { broadcast, ingest, linkView, outdate, setLinks } from './telemetry.js';
 
 const now = S.now;
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
@@ -59,8 +59,10 @@ function receive(link, project, found) {
     if (f.t && t > f.t) f.gap = f.gap ? f.gap * 0.7 + Math.min(t - f.t, f.gap * 10) * 0.3 : t - f.t;
     if (r.type !== f.type && !f.channel) f.type = r.type;
     for (const k of ['unit', 'label']) if (r[k] && r[k] !== f[k]) { f[k] = r[k]; news = true; }
+    if (f.past || (f.type === 'boolean' && f.value !== r.value)) news = true; // saved at once: it may be the only word for hours
     f.value = r.value;
     f.t = t;
+    delete f.past;
     if (f.channel && sensorOf(project, f.channel)) values[f.channel] = r.value;
   }
   const back = !link.node && !linkView(link).online;
@@ -102,6 +104,7 @@ function fromNode(node, project, body) {
   }
   if (!link) return { picked: [], find: true };
   const picked = link.fields.filter((f) => f.channel && sensorOf(project, f.channel));
+  outdate(link, (f) => !picked.includes(f)); // it does not say when one of those changes
   const said = readings(body.readings), mine = new Map(picked.filter((f) => said.has(f.name)).map((f) => [f.name, said.get(f.name)]));
   if (mine.size) receive(link, project, mine);
   return { picked: picked.map((f) => f.name) };
@@ -187,15 +190,14 @@ export function registerLinks(route) {
       added.push(c);
       goes.set(f.name, key);
     }
-    const taken = new Set(goes.values()), heard = new Set(link.fields.filter((f) => !link.node || sensorOf(p, f.channel)).map((f) => f.name));
-    // A controller says nothing about a sensor while that is not picked, so its last word must not count when it is picked again.
-    const without = (l, f) => { const { channel: _, ...rest } = f; if (l.node) for (const k of ['t', 'value']) delete rest[k]; return rest; };
+    const taken = new Set(goes.values());
+    const without = (f) => { const { channel: _, ...rest } = f; return rest; };
     const write = () => {
       // One sensor, one origin: whatever brought it before no longer does.
       for (const l of allOf(p.id)) {
         const fields = l.fields.map((f) => {
-          if (l === link && goes.has(f.name)) return { ...(heard.has(f.name) ? f : without(l, f)), channel: goes.get(f.name) };
-          return taken.has(f.channel) || (l === link && remove.includes(f.name)) ? without(l, f) : f;
+          if (l === link && goes.has(f.name)) return { ...f, past: f.past && !!link.node, channel: goes.get(f.name) }; // from now on this is where the sensor's readings come from
+          return taken.has(f.channel) || (l === link && remove.includes(f.name)) ? without(f) : f;
         });
         if (fields.some((f, i) => f !== l.fields[i])) col.links.update(l.id, { fields });
       }
@@ -204,8 +206,7 @@ export function registerLinks(route) {
     if (added.length) addChannels(p, added, ctx.ip, write); // checks every field
     else transaction(write);
     // Show what is known at once, with its own time: some devices speak only a few times a day.
-    // What a controller said counts only for a sensor that was picked until now.
-    if (!p.sim?.enabled) for (const f of link.fields) if (goes.has(f.name) && heard.has(f.name) && f.t) ingest(p, { [f.channel]: f.value }, {}, f.t);
+    if (!p.sim?.enabled) for (const f of link.fields) if (goes.has(f.name) && f.t && !f.past) ingest(p, { [f.channel]: f.value }, {}, f.t);
     broadcast(p.id, 'nodes', {});
     return { link: view(link), revision: p.revision };
   });

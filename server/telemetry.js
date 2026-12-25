@@ -137,7 +137,6 @@ export function deleteProjectData(pid) {
 
 export function forgetProject(pid) {
   live.delete(pid);
-  lastReal.delete(pid);
   sim.delete(pid);
   lastOffs.delete(pid);
   lastPresses.delete(pid);
@@ -326,13 +325,34 @@ function expire(pid, c, why) {
   broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by, ...(why && { why }) });
 }
 
-const lastReal = new Map(); // for a project in Simulation: when each reading of real equipment came. { channel: time }
+/**
+ * What a link last said about a sensor holds until it says something else, however long ago that was: a leak sensor may speak only
+ * once. It is out of date (`past`) once a controller reports the sensor itself, or once the controller that found it was away or
+ * was not asked for it. That is noted when it happens, so no two times have to be compared, and it outlasts a restart.
+ */
+export function outdate(link, which) {
+  const old = link.fields.filter((f) => f.t && !f.past && which(f));
+  if (!old.length) return;
+  for (const f of old) f.past = true;
+  tryWrite(() => dispensable(() => col.links.put(link.id, link)));
+}
+/** The last words from links, for sensors without a reading. Each with its own time, and not saved in the history again. */
+export function recall(project) {
+  if (project.sim?.enabled) return;
+  const { values } = liveOf(project.id);
+  for (const l of col.links.all()) {
+    if (l.projectId !== project.id) continue;
+    for (const f of l.fields) {
+      const c = f.channel && f.t && !f.past && !values[f.channel] && project.channels.find((x) => x.key === f.channel && x.kind === 'sensor'), v = c ? reading(c, f.value) : null;
+      if (v !== null) values[f.channel] = { v, t: f.t };
+    }
+  }
+}
 
 /** The project now uses its other data source: nothing from the old one may carry over, except an "off" on its way to real hardware. */
 export function switchSource(project) {
   const pid = project.id;
   resetSim(pid);
-  if (project.sim?.enabled) lastReal.set(pid, Object.fromEntries(Object.entries(liveOf(pid).values).map(([k, x]) => [k, x.t])));
   live.delete(pid);
   // Nor may an "off" whose value is not the safe one any more: a design made in Simulation could have turned it into an "on".
   const safe = (c) => {
@@ -343,16 +363,7 @@ export function switchSource(project) {
   commands.set(pid, (commands.get(pid) || []).filter(waiting));
   guard.switched(project);
   if (project.sim?.enabled) return trySimStep(project, 0.1); // show simulated values at once
-  // Equipment on a link may not speak again for hours, so its last word counts, with its own time. It is not saved here: the
-  // history has it, unless it came during Simulation. Not if something else brought a later reading before Simulation.
-  const { values } = liveOf(pid);
-  for (const l of col.links.all()) {
-    if (l.projectId !== pid) continue;
-    for (const f of l.fields) {
-      const c = f.channel && f.t && project.channels.find((x) => x.key === f.channel && x.kind === 'sensor'), v = c ? reading(c, f.value) : null;
-      if (v !== null && !(values[f.channel]?.t > f.t) && !(lastReal.get(pid)?.[f.channel] > f.t + 1000)) values[f.channel] = { v, t: f.t };
-    }
-  }
+  recall(project);
 }
 
 function sweepCommands() {
@@ -710,6 +721,7 @@ export function registerTelemetry(route) {
         const keys = Object.keys(body.values).filter((k) => project.channels.some((c) => c.key === k)).sort();
         // A reading that is missing for once does not mean that the channel moved to another controller.
         for (const n of col.nodes.all()) if (n.projectId === project.id && n.id !== node.id) n.channels = (n.channels || []).filter((k) => !keys.includes(k));
+        for (const l of col.links.all()) if (l.projectId === project.id) outdate(l, (f) => f.channel in taken);
         node.channels = [...new Set([...(node.channels || []), ...keys])].filter((k) => project.channels.some((c) => c.key === k)).sort();
       }
       guard.reported(project, taken, node.id);
@@ -831,6 +843,7 @@ export function registerTelemetry(route) {
 }
 
 export function startTelemetry() {
+  for (const p of col.projects.all()) recall(p);
   let last = now();
   setInterval(() => {
     const t = now();

@@ -566,6 +566,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
              history.test.js (summaries and downloads)
              automation.test.js, decisions.test.js, limits-cases.json (schedules, rules, limits, emergency stop)
              alerts.test.js (when alerts open and end)
+             last-words.test.js (a leak stays an alert, whatever happens to the project meanwhile)
              stop-reasons.test.js (after a restore or an undone update: who stopped what)
              machine.test.js (the Nutrient Dosing Machine: model, control screen and simulator agree)
              ai-connections.test.js (Claude and ChatGPT sign-in, limits, labels)
@@ -585,7 +586,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
   safe state. Do not let anything important depend on them alone. `eg_node.py` keeps the limits also without the hub.
 - Alerts show only inside the app. Nothing reaches you while it is closed, and an alert never
   switches anything off. Limits come from the channel's `warnLow` and `warnHigh` (for an on/off sensor, from the state that should warn
-  and how long it has to last; after a restart of the hub, that time starts again with the next reading, and the last
+  and how long it has to last; after a restart of the hub, that time starts again, and the last
   reading of a controller that falls silent counts for up to two minutes): a channel without
   them only alerts when its sensor goes silent or sits at the end of its scale. Zero and percentages
   do not count as the end of a scale, because dark nights and full tanks are ordinary.

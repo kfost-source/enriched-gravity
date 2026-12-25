@@ -12,7 +12,7 @@ const dir = tempDir();
 for (const k of Object.keys(process.env)) if (k.startsWith('EG_')) delete process.env[k];
 process.env.EG_DATA_DIR = dir;
 const { col, db } = await import('../server/store.js');
-const { ingest, latest, switchSource } = await import('../server/telemetry.js');
+const { ingest, latest, outdate, switchSource } = await import('../server/telemetry.js');
 const { watch, prune } = await import('../server/alerts.js');
 const { registerLinks } = await import('../server/links.js'); // says how long equipment on a link may be quiet
 const { EMPTY } = await import('../server/automation-format.js');
@@ -39,6 +39,7 @@ function rig(channels, sim = false) {
         if (talks) {
           if (!sim) { const box = col.nodes.get(node); box.lastSeen = clock; box.channels = Object.keys(values); }
           ingest(project, values);
+          if (!sim) for (const l of col.links.all()) if (l.projectId === id) outdate(l, (f) => f.channel in values); // as when a controller reports
         }
         watch();
       }
@@ -144,8 +145,10 @@ function found(channels, sim = false) {
       clock += SECOND;
       if (i % s === 0) {
         col.nodes.get(r.node).lastSeen = clock;
+        const link = col.links.get(`l${r.id}`);
+        outdate(link, (f) => !r.project.channels.some((c) => c.key === f.channel)); // as when a controller reports
         if (value !== undefined) {
-          col.links.get(`l${r.id}`).fields[0].t = clock;
+          Object.assign(link.fields[0], { t: clock, past: undefined });
           ingest(r.project, { [key]: value });
         }
       }
@@ -305,7 +308,7 @@ test('after a look at Simulation, a leak that a controller found still warns, bu
   assert.deepEqual(latest(s.id), {});
   // And the other way round: the controller is still there, but the link brings it now.
   clock += SECOND;
-  Object.assign(col.links.get(`l${s.id}`).fields[0], { t: clock });
+  Object.assign(col.links.get(`l${s.id}`).fields[0], { t: clock, past: undefined });
   ingest(s.project, { leak: 1 });
   s.pass(5);
   go(s, true);
