@@ -6,7 +6,7 @@ import { col, db, audit, markDatabase, transaction } from './store.js';
 import * as S from './security.js';
 import { lived } from './lived.js';
 import { HttpError } from './security.js';
-import { arrivals, broadcast, commandWaits, dropOff, latest, noPressBefore, simulatedValue, queueCommand, setOutputGuard, simulate } from './telemetry.js';
+import { ROUNDING, arrivals, broadcast, commandWaits, dropOff, latest, noPressBefore, simulatedValue, queueCommand, setOutputGuard, simulate } from './telemetry.js';
 import { SAVE_MS, endLater, endManual, exactly, hardwareView, newState, noteSent, oweOff, oweRest, refusal, resumeOwed, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
 import { uptime } from './clock.js';
 import * as dosing from './dosing-hub.js';
@@ -181,8 +181,7 @@ function targetsOf(project, doc) {
  * a second "off", and not much more than that (`settled`), or a motor that starts again slowly would be missed.
  * Never during a stop.
  */
-function settledAt(a, c, v) {
-  const x = a.acked[c.key];
+function settledAt(a, c, v, x = a.acked[c.key]) {
   if (!x?.safe || a.stop || c.type === 'boolean' || x.value !== safeOf(a.doc, c)) return false; // or the safe value was changed since
   const off = Math.abs(v - x.value), range = c.max - c.min;
   return off <= range / 20 && off <= Math.abs((x.settled ?? x.value) - x.value) + range / 100;
@@ -207,8 +206,8 @@ const slowOnes = (project, a) => (project.sim?.enabled ? [] : realOf(a).filter((
 function readingsOf(project) {
   const t = now(), a = of(project), out = {};
   for (const [k, r] of Object.entries(arrivals(project.id))) {
-    const x = a.acked[k], c = project.channels.find((y) => y.key === k), age = r.t === null ? Infinity : t - r.t, real = mayRun(project, a, k);
-    out[k] = { v: r.v, age, heard: t - r.heard, runs: real && r.heard !== r.t && realOf(a, k).some((y) => !y.replaced || !isGone(y.node)) };
+    const x = a.acked[k], c = project.channels.find((y) => y.key === k), age = r.t === null ? Infinity : t - r.t, real = !project.sim?.enabled && realOf(a, k).some((y) => !hasLeft(y));
+    out[k] = { v: r.v, age, heard: t - r.heard, runs: real && r.heard !== r.t };
     // A controller that confirmed "off" knows better than its last report from before that.
     if (!x?.safe || real) continue;
     if (t - x.t < age) out[k] = { v: x.value, age: t - x.t };
@@ -336,7 +335,7 @@ function act(news) {
     // The last report may be from before, or come from one of two controllers while the other one still runs the output.
     const elsewhere = o.value === safeOf(a.doc, c) && mayRun(project, a, c.key);
     // What the owner switched off is confirmed once every controller that was told has said so.
-    const confirmed = a.acked[c.key]?.value === o.value && !a.state.outs[c.key].owed;
+    const confirmed = a.acked[c.key]?.value === o.value && !a.acked[c.key].partly && !a.state.outs[c.key].owed;
     // During a stop, a value close to "off" may be an output that somebody runs slowly, unless its controller has confirmed "off".
     const there = fresh && (a.stop && !confirmed ? exactly : same)(c, seen.v, o.value);
     const done = fresh ? there && (since || a.stop) && !elsewhere : confirmed && !a.stop && !elsewhere;
@@ -439,9 +438,9 @@ let manualMs = MANUAL_MS; // set for the length of one call by the route below
 
 /**
  * Real outputs that run, as far as the hub knows: one entry for each controller and output, saved.
- *   { key, node, unsure, on, slow, from, asked, replaced, offs, zeros, zero, rest }
+ *   { key, node, unsure, on, slow, given, from, replaced, offs, zeros, zero, rest }
  * unsure: it was told to run, but never confirmed it. offs: how often it was told to stop since.
- * from: an "off" measured after this moment shows that it stopped. asked: it was told to stop because of such a report.
+ * given: when it was last told to run. from: an "off" measured after this moment shows that it has stopped since.
  * replaced: another controller has confirmed "off" for this output since.
  * rest: what it has to go back to, with the shape the output had, when the project is no longer Live.
  */
@@ -457,37 +456,42 @@ function realOf(a, key) {
   for (const [name, x] of Object.entries(a.state.real)) if (!col.nodes.get(x.node)) stopped(a, name); // its controller was deleted
   return Object.values(a.state.real).filter((x) => key === undefined || x.key === key);
 }
+/** Another controller has the output now and confirmed "off", and this one is not there any more. It is still told to stop when it returns. */
+const hasLeft = (x) => !!x.replaced && isGone(x.node);
+/** What was confirmed last, unless that was only for another controller. */
+const ackOf = (a, key, node) => (a.acked[key]?.partly && a.acked[key].node !== node ? undefined : a.acked[key]);
 /** Real hardware may be running this output, as far as anybody knows. */
 const mayRun = (project, a, key) => !project.sim?.enabled && realOf(a, key).length > 0;
 /**
  * A report from before cannot show that an output has stopped. It may show that it runs, unless its "off" was confirmed since.
  * If nobody knows its age, it is at least newer than the other value that it took the place of.
  */
-function ranThen(project, a, c, old) {
-  if (!old || !isReading(old.v)) return false;
-  const v = Number(old.v), x = a.acked[c.key], r = arrivals(project.id)[c.key], t = old.t ?? r?.t ?? r?.since;
-  return !same(c, v, safeOf(a.doc, c)) && !settledAt(a, c, v) && !(x?.safe && !(t > x.t));
+function ranThen(project, a, c, { v, t }, node) {
+  const x = ackOf(a, c.key, node), r = arrivals(project.id)[c.key];
+  return !same(c, v, safeOf(a.doc, c)) && !settledAt(a, c, v, x) && !(x?.safe && !((t ?? r.t ?? r.since) > x.t));
 }
 const STARTS_MS = 60_000; // a pump or valve may take this long before it reports that it runs
 const GONE_MS = 5 * 60_000;
 /** A controller that has been silent for longer than any restart or short loss of the network takes. */
 const isGone = (node) => now() - (col.nodes.get(node)?.lastSeen ?? 0) > GONE_MS;
-/** It was told to run, or reported that it does. What came before says nothing about that. */
-function ranAt(a, key, node, from) {
+/**
+ * It reported at `t` that it runs, or null if nobody knows when. A report from before its last "on" says nothing about how
+ * that one went: it may still have to start.
+ */
+function ranAt(a, key, node, t) {
   const x = a.state.real[nameOf(key, node)];
-  Object.assign(x, { from, asked: undefined, replaced: undefined });
+  x.from = t === null || t < (x.given ?? 0) + ROUNDING ? Math.max(x.from ?? 0, t ?? now()) : t;
+  delete x.replaced;
 }
 /**
  * An "off" from before cannot end the running time of an output, but it may well be right. So the output is told to stop
  * once more, and the confirmation decides. If somebody wants it to run, only when it must have run and stopped since.
  */
-function askOff(project, a, c) {
-  const r = arrivals(project.id)[c.key], open = realOf(a, c.key).filter((x) => !x.asked), safe = safeOf(a.doc, c), sent = a.state.outs[c.key]?.sent ?? null;
-  if (!open.length || r.heard === r.t || !(open.some((x) => x.slow) ? exactly(c, r.v, safe) : same(c, r.v, safe) || settledAt(a, c, r.v))) return;
-  if (sent !== null && sent !== safe && !open.every((x) => r.t > x.from)) return;
-  for (const x of open) x.asked = true;
-  dirty(a);
-  sayOff(project, c);
+function askOff(project, a, c, node) {
+  const r = arrivals(project.id)[c.key], open = realOf(a, c.key).filter((x) => !hasLeft(x)), safe = safeOf(a.doc, c), sent = a.state.outs[c.key]?.sent ?? null;
+  if (!open.length || r.heard === r.t || commandWaits(project.id, c.key)) return;
+  if (!(open.some((x) => x.slow) ? exactly(c, r.v, safe) : same(c, r.v, safe) || settledAt(a, c, r.v, ackOf(a, c.key, node)))) return;
+  if (sent === null || sent === safe || open.every((x) => r.t > x.from)) sayOff(project, c);
 }
 function sayOff(project, c) {
   try {
@@ -497,8 +501,8 @@ function sayOff(project, c) {
   }
 }
 /** Not every output comes to rest at exactly "off". Where it does shows a report from after its "off" was confirmed. */
-function settle(project, a, c, v) {
-  const safe = safeOf(a.doc, c), x = a.acked[c.key], range = c.max - c.min, before = a.near[c.key];
+function settle(project, a, c, v, node) {
+  const safe = safeOf(a.doc, c), x = ackOf(a, c.key, node), range = c.max - c.min, before = a.near[c.key];
   if (!x?.safe || x.settled !== undefined || x.value !== safe || c.type === 'boolean') return;
   if (same(c, v, safe)) {
     x.settled = v;
@@ -508,7 +512,10 @@ function settle(project, a, c, v) {
     // Did it stop there, or did somebody start it again? A second "off" tells them apart.
     a.near[c.key] = v;
     if (before !== undefined) x.settled = x.value; // asked twice already: it counts as running
-    else sayOff(project, c);
+    else {
+      sayOff(project, c);
+      delete a.acked[c.key]; // it has to be confirmed again
+    }
   } else delete a.near[c.key]; // it runs, so what it did before says nothing about the next time
 }
 /** Whether anything is still kept about a sensor or output with this key, which is not in the design now. Also what waits for the other data source. */
@@ -652,7 +659,8 @@ const guard = {
   /** @param forOwner the owner gave it, or it takes the place of something the owner gave */
   sent(project, c, value, actor, forOwner = actor === 'owner') {
     const a = of(project);
-    delete a.acked[c.key];
+    // One "off" more changes nothing for the controller that has confirmed it. It is meant for the others.
+    if (!a.acked[c.key]?.partly || value !== a.acked[c.key].value) delete a.acked[c.key];
     if (actor === 'automation') return noteSent(a.state, c.key, value);
     delete a.near[c.key];
     delete a.gaveUp[c.key];
@@ -702,8 +710,7 @@ const guard = {
       a.newlyOn = true;
     }
     runs(a, c.key, node, true);
-    ranAt(a, c.key, node, now() + STARTS_MS);
-    Object.assign(a.state.real[nameOf(c.key, node)], { on: id, slow: slow || undefined });
+    Object.assign(a.state.real[nameOf(c.key, node)], { on: id, slow: slow || undefined, given: now(), from: now() + STARTS_MS, replaced: undefined });
   },
   /**
    * After the commands of one reply, before it leaves. What was just told to run is written down once for all of them: after a
@@ -729,7 +736,7 @@ const guard = {
     } else {
       runs(a, key, node);
       const x = a.state.real[nameOf(key, node)];
-      ranAt(a, key, node, Math.max(x.from ?? 0, now()));
+      ranAt(a, key, node, null);
       x.on ??= 'confirmed';
       if (c) x.slow = same(c, value, safeOf(a.doc, c)) || undefined;
       delete x.zero; // what it reported in the same reply is from before
@@ -739,9 +746,10 @@ const guard = {
       for (const x of others) x.replaced = true;
       dirty(a);
     }
-    if (others.length) return false;
-    a.acked[key] = { value, safe, t: now() };
-    return true;
+    const partly = others.length > 0, before = a.acked[key];
+    if (partly && !safe) return false;
+    a.acked[key] = { value, safe, t: now(), node, partly, settled: before?.node === node && before.value === value ? before.settled : undefined };
+    return !partly;
   },
   /** Every controller that was told to switch this output off has confirmed it. */
   offConfirmed: (project, key) => offConfirmed(of(project), key),
@@ -750,7 +758,7 @@ const guard = {
   /** The settings are lost, and with them what is safe. A controller that knows better goes by its own safe values. */
   unreadable: (project) => of(project).broken,
   /**
-   * Readings of live hardware that were just accepted, before this sync's commands.
+   * Readings of live hardware that were just accepted, before this sync's commands: none that telemetry.js left out.
    * @param old those that are not from now: { key: { v, t } }
    */
   reported(project, values, node, old = {}) {
@@ -758,23 +766,23 @@ const guard = {
     for (const c of project.channels) {
       const v = values[c.key], r = old[c.key];
       if (c.kind !== 'actuator') continue;
-      if (r && isReading(r.v)) {
-        if (r.t !== null && r.t > a.acked[c.key]?.t) settle(project, a, c, Number(r.v));
-        if (ranThen(project, a, c, r)) {
+      if (r) {
+        if (r.t !== null && r.t > ackOf(a, c.key, node)?.t) settle(project, a, c, r.v, node);
+        if (ranThen(project, a, c, r, node)) {
           runs(a, c.key, node);
-          ranAt(a, c.key, node, r.t ?? now());
+          ranAt(a, c.key, node, r.t);
         }
-        askOff(project, a, c);
+        askOff(project, a, c, node);
       }
       if (v === undefined) continue;
-      settle(project, a, c, v);
+      settle(project, a, c, v, node);
       const safe = safeOf(a.doc, c);
       const name = nameOf(c.key, node), known = a.state.real[name], sent = a.state.outs[c.key]?.sent ?? null;
       // Without an entry, its last command counts: the hub may have been cut off before it wrote the entry down.
       const told = c.type !== 'boolean' && (wasTold(known) || (!known && sent !== null && sent !== safe && !realOf(a, c.key).length));
       if (known) known.zeros = v === safe && known.offs > 0 ? (known.zeros || 0) + 1 : 0;
       // One that runs so slowly would not be noticed again after an old report of "off", so it takes two in a row.
-      if (told ? v === safe && (!known || known.zeros > (known.slow ? 1 : 0)) : same(c, v, safe) || settledAt(a, c, v)) stopped(a, name);
+      if (told ? v === safe && (!known || known.zeros > (known.slow ? 1 : 0)) : same(c, v, safe) || settledAt(a, c, v, ackOf(a, c.key, node))) stopped(a, name);
       else {
         runs(a, c.key, node);
         if (v !== safe) ranAt(a, c.key, node, now());

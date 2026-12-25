@@ -28,7 +28,7 @@ export const latest = (pid) => Object.fromEntries(Object.entries(liveOf(pid).val
 /** When each reading last arrived, whatever its age: { key: { heard, repeated } }. */
 export const arrivals = (pid) => liveOf(pid).values;
 
-const ROUNDING = 2000; // an age comes in whole seconds, and takes a moment to arrive
+export const ROUNDING = 2000; // an age comes in whole seconds, and takes a moment to arrive
 const insertSample = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
 const lastSample = db.prepare('SELECT MAX(ts) AS ts FROM samples WHERE project = ? AND channel = ?');
 
@@ -80,15 +80,16 @@ export function isNews(prev, { v, t }) {
 
 /**
  * Readings that are not from now: { key: { v, t } }, with t null if nobody knows how old one is. Their program repeats them for as
- * long as they hold, so most of them are no news. Returns how many the project has a sensor or output for.
+ * long as they hold, so most of them are no news. Returns how many the project has a sensor or output for, and puts those into `out`.
  */
-export function ingestOld(project, old) {
+export function ingestOld(project, old, out = {}) {
   const L = liveOf(project.id), heard = now();
   let count = 0;
   for (const c of project.channels) {
     const v = fitted(c, old[c.key]?.v);
     if (v === undefined) continue;
     count++;
+    out[c.key] = { v, t: old[c.key].t };
     const prev = L.values[c.key];
     let { t } = old[c.key];
     if (isNews(prev, { v, t })) {
@@ -736,7 +737,7 @@ export function registerTelemetry(route) {
     }
     let accepted = 0;
     let commandsOut = [];
-    const taken = {}; // the readings that were accepted
+    const taken = {}, takenOld = {}; // the readings that were accepted
     const said = Object.create(null), old = Object.create(null); // those from now, and those from before: { v, t }
     if (body.values && typeof body.values === 'object' && !Array.isArray(body.values)) for (const [k, v] of Object.entries(body.values)) {
       const x = timed(v, t);
@@ -749,13 +750,13 @@ export function registerTelemetry(route) {
       commandsOut = guard.rest(project, said, acks, node.id, old);
     } else {
       if (body.values && typeof body.values === 'object' && !Array.isArray(body.values)) {
-        accepted = ingest(project, said, taken, t, true) + ingestOld(project, old);
+        accepted = ingest(project, said, taken, t, true) + ingestOld(project, old, takenOld);
         const keys = Object.keys(body.values).filter((k) => project.channels.some((c) => c.key === k)).sort();
         // A reading that is missing for once does not mean that the channel moved to another controller.
         for (const n of col.nodes.all()) if (n.projectId === project.id && n.id !== node.id) n.channels = (n.channels || []).filter((k) => !keys.includes(k));
         node.channels = [...new Set([...(node.channels || []), ...keys])].filter((k) => project.channels.some((c) => c.key === k)).sort();
       }
-      guard.reported(project, taken, node.id, old);
+      guard.reported(project, taken, node.id, takenOld);
       commandsOut = guard.rest(project, said, acks, node.id, old);
       const q = commands.get(project.id) || [];
       const siblings = col.nodes.all().filter((n) => n.projectId === project.id);

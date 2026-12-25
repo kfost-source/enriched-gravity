@@ -356,3 +356,88 @@ test('an output whose controller was replaced while it ran is off when the new c
   await run(5, on);
   assert.deepEqual(sent, [0]);
 });
+
+test('that also holds for a valve that rests just above "off" at the new controller', async (t) => {
+  for (const by of ['the owner', 'a limit']) await t.test(`switched off by ${by}`, async (t) => {
+    const { hub, owner, id, node } = await setUp(t);
+    const valve = { key: 'valve', label: 'Valve', kind: 'actuator', type: 'number', unit: '%', min: 0, max: 100, step: 1 };
+    assert.equal((await owner.call('PUT', `/api/projects/${id}/design`, { channels: [valve] })).status, 200);
+    const automation = async () => (await owner.call('GET', `/api/projects/${id}/automation`)).data, { base, doc } = await automation();
+    assert.equal((await owner.call('PUT', `/api/projects/${id}/automation`, { base, doc: { ...doc, limits: { valve: { maxOnSec: 120, minOffSec: 10 } } } })).status, 200);
+    const next = await NodeClient.add(hub, owner, id, 'New program'), acks = new Map();
+    const run = async (which, seconds, value) => {
+      const sent = [];
+      for (let i = 0; i < seconds; i += 5) {
+        const { status, data } = await which.sync({ values: { valve: value }, acks: acks.get(which) });
+        assert.equal(status, 200);
+        acks.set(which, data.commands.map((c) => c.id));
+        sent.push(...data.commands.map((c) => c.value));
+        await hub.live(5);
+      }
+      return sent;
+    };
+    const command = async (value) => (await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve', value, source: 'live hardware' })).status;
+    await run(node, 10, 0);
+    assert.equal(await command(50), 200);
+    await run(node, 30, 50);
+    if (by === 'the owner') assert.equal(await command(0), 200);
+    await run(next, 500, [2, 3]);
+    const { refused, todayMs } = (await automation()).outputs.valve;
+    assert.equal(refused, null);
+    await run(next, 300, [2, 3]);
+    assert.equal((await automation()).outputs.valve.todayMs, todayMs, 'it does not go on counting');
+    // Somebody opens it at the device.
+    await run(next, 60, [30, 3]);
+    assert.ok((await automation()).outputs.valve.todayMs > todayMs + 40_000);
+    // The one from before is back, and it is still open there.
+    assert.ok((await run(node, 15, 50)).includes(0));
+  });
+});
+
+test('a report from before that cannot be true does not keep a command from its controller', async (t) => {
+  const { owner, id, command, say } = await pump(t);
+  assert.equal(await command(1), 'ok');
+  const [on] = (await say({ values: {} })).commands;
+  assert.equal(on.value, 1);
+  assert.equal((await owner.call('POST', `/api/projects/${id}/stop`)).status, 200);
+  const { commands, accepted } = await say({ values: { refill: [2e9, 3] }, acks: [on.id] });
+  assert.equal(accepted, 0);
+  assert.equal(commands.find((c) => c.channel === 'refill')?.value, 0);
+});
+
+test('an "off" that got lost is said again, also if nobody pressed it', async (t) => {
+  const { hub, owner, id, say } = await pump(t, { maxDailySec: 1800 });
+  const lost = async (seconds) => {
+    let offs = 0;
+    for (let i = 0; i < seconds; i += 5) { offs += (await say({ values: { refill: [false, 3] } })).commands.length ? 1 : 0; await hub.live(5); }
+    return offs;
+  };
+  await say({ values: { refill: true } }); // at the device itself
+  await hub.live(5);
+  assert.ok(await lost(20) > 0);
+  for (const how of ['the controller did not confirm it in time', 'the hub was cut off']) {
+    if (how === 'the hub was cut off') await hub.restart(); else await hub.advance(10 * MINUTE);
+    await lost(5);
+    assert.ok(await lost(20) > 0, how);
+  }
+  let acks = [], last;
+  for (let i = 0; i < 1800; i += 5) {
+    ({ commands: last } = await say({ values: { refill: [false, 3] }, acks }));
+    acks = last.map((c) => c.id);
+    await hub.live(5);
+  }
+  assert.deepEqual(last, []);
+  assert.equal((await owner.call('GET', `/api/projects/${id}/automation`)).data.outputs.refill.refused, null);
+});
+
+test('a report from before an "on" does not take that back, however late it comes', async (t) => {
+  const { command, run, sent } = await pump(t);
+  await run(60, () => false);
+  assert.equal(await command(1), 'ok');
+  await run(5, () => [false, 3]);
+  await run(5, () => [true, 40]); // it had run before, for a moment
+  await run(35, () => [false, 3]);
+  assert.deepEqual(sent, [1], 'it may still have to start');
+  await run(60, () => [false, 3]);
+  assert.deepEqual(sent, [1, 0], 'it should have started by now');
+});
