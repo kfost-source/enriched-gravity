@@ -12,7 +12,7 @@ or Pico W, see [micropython/README.md](micropython/README.md): `board.py` sets o
 
 `eg_node.py` needs Python 3.8+ and nothing else.
 
-1. In the hub: project → **Hardware** → **Add node**. Save the three lines it shows as `node.env`
+1. In the hub: project → **Hardware** → **Add controller**. Save the three lines it shows as `node.env`
    next to `eg_node.py`, readable only by you:
 
    ```bash
@@ -138,6 +138,9 @@ X-EG-Signature: <64 hex characters>
   from 2 on. A reading without one is from now. If a round of your node can take longer than that, work the age out just before sending. An older hub leaves
   a reading with an age out, so send one of a sensor of your own that way only after a reply with `"ages": true`. Outputs go without an age.
 - `acks`: ids of commands this node has applied since its last sync.
+- `refused` (optional): commands this node did not carry out, with the reason in words: `{ "c_9f2…": "no output may run while a sensor is broken" }`.
+  The hub shows it to the owner as plain text, up to 160 characters, so keep passwords, paths and addresses out of it. `eg_node.py`
+  sends only reasons of its own, with the names of your sensors and outputs. What a driver says stays in its log. For an "off" it changes nothing: that is repeated until you confirm it.
 - `describe` (optional): when `true`, the reply also lists the project's channels.
 - `limits` (optional): the revision of the limits this node has, or 0. Send it only if the node enforces them.
 - `refusedLimits` (optional): why the node cannot keep the limits it was sent, `"too_large"` or `"not_understood"`. The hub shows it to the

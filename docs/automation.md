@@ -41,6 +41,12 @@ A project has one automation document:
   20 for 20 to 100, and -20 for -100 to -20. A heater that is set from -5 to 20 degrees rests at 0, so set -5 if
   that is meant. A vent that must stay open has the safe value 100.
   It cannot be changed while the emergency stop is on.
+  On live hardware it changes only while the controller confirms that the output is off, or is at the new safe value already.
+- **Range and step** of an output: changed by hand on live hardware only while its controller confirms that it is off. The safe
+  value stays, and a range without it is refused. A design that is imported whole keeps the safe value as well, and is refused
+  only while an output it changes runs.
+  After a change of either kind, or of the safe value, the output may run again only once a controller that keeps the limits
+  has the new ones.
 - **Running**: the output has any value other than its safe value.
 
 ## Who decides
@@ -93,7 +99,9 @@ interlock that depends on it blocks.
   limit instead of hiding from it. It also counts for the first 30 seconds after a command to run, and for as
   long as that command stands without a fresh report.
 - A number output that **reports** a value within 1 % of its range from the safe value counts as being there, because hardware rarely
-  reports a dial back exactly. If it confirms "off" and then settles a little higher, such as a valve
+  reports a dial back exactly. This does not hold for an output whose last command was itself that close to the safe value: then any other report counts as
+  running, until its controller confirms "off" or reports it exactly. So if a controller stops it by itself and the device never reads exactly "off", the time goes
+  on counting in the hub until it is switched off there. If it confirms "off" and then settles a little higher, such as a valve
   at 2 %, the hub sends "off" once more. If it comes back to the same value, that counts as being there too, up to 5 % of its range and no more than 1 % above where it settled. This does not hold during an
   emergency stop. A **command** has to be exactly the safe value.
 - The break and `minOffSec` begin when the output has really stopped.
@@ -139,7 +147,10 @@ Common fields: `id` (`a-z`, `0-9`, `-`, `_`, up to 40 characters), `name` (up to
 - and, with `everySec` (60 to 86 400) and `forSec` (1 or more, less than `everySec`), only for
   the first `forSec` of each `everySec`, counted from `from`.
 
-When the clocks change, a schedule follows the clock on the wall.
+When the clocks change, a schedule follows the clock on the wall: a start in the hour that is skipped happens right
+after it, and one in the hour that is repeated happens only the first time. With `everySec`, there are never more
+runs than on any other day, so a window that lasts an hour longer ends without one. Nothing is made up for either: a day of
+23 hours can have fewer runs, so that two never follow each other too closely. The limits hold as always.
 
 **A rule** (`"type": "rule"`) wants its output to run while a sensor asks for it. The space between
 `start` and `stop` is the dead band. It keeps an output from switching all the time.

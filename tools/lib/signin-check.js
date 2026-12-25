@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Browser checks of signing in on a device that the hub does not know, on its own hub.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { axeCheck } from './access-check.js';
+import { Hub, OWNER, totp } from './hub.js';
+
+/** What a page prints when a value is missing, instead of leaving it out. Gives the first place, or null. */
+export const LEFTOVER = `(() => {
+  const all = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n; (n = all.nextNode());) if (/^\\s*(null|undefined|NaN|false|true|\\[object \\w+\\])\\s*$/.test(n.data) && !n.parentElement.closest('script, style, pre, code, textarea, .codeblock')) return n.data.trim() + ' after: ' + (n.previousSibling?.textContent || n.parentElement.className);
+  return null;
+})()`;
+
+export async function signInChecks(fx, check, shots, axe) {
+  const hub = await Hub.create(), source = axe && fs.readFileSync(axe, 'utf8');
+  try {
+    await hub.start();
+    await hub.claim();
+    let last = Math.floor(hub.confirmed / 30_000);
+    /** Each code works once, and the hub accepts the next one a little early. */
+    const code = async () => {
+      last = Math.max(last + 1, Math.floor(Date.now() / 30_000));
+      while (Date.now() < (last - 1) * 30_000 + 1000) await new Promise((r) => setTimeout(r, 200));
+      return totp(hub.secret, last * 30_000);
+    };
+    for (const [size, width, height] of [['desktop', 1280, 800], ['phone', 390, 844]]) {
+      const page = await fx.page({ width, height });
+      const heading = (text) => page.until(`document.querySelector('.gate-panel h2')?.innerText === ${JSON.stringify(text)}`, `"${text}"`);
+      const press = (text) => page.eval(`[...document.querySelectorAll('.gate-panel button')].find((b) => b.innerText.trim() === ${JSON.stringify(text)}).click()`);
+      const fill = (values) => page.eval(`(() => { const all = document.querySelectorAll('.gate-panel input'); ${JSON.stringify(values)}.forEach((v, i) => (all[i].value = v)); document.querySelector('.gate-panel [type=submit]').click(); })()`);
+      const look = async (name) => {
+        assert.equal(await page.eval(LEFTOVER), null, name);
+        assert.ok(await page.eval('document.documentElement.scrollWidth <= innerWidth'), `${name} scrolls sideways`);
+        if (shots) await page.screenshot(path.join(shots, `${size}-signin-${name}.png`), true);
+        if (source) await axeCheck(page, source);
+      };
+      await check(`${size}: the sign-in page says nothing that belongs to the program`, async () => {
+        await page.goto(hub.origin);
+        await heading('Sign in');
+        await look('page');
+      });
+      await check(`${size}: a new device without a trusted one at hand gets in with a recovery code`, async () => {
+        await fill([OWNER, hub.password, await code()]);
+        await heading('Approve this device');
+        const shown = await page.eval(`document.querySelector('.bigcode').innerText`);
+        await look('waiting');
+        await page.goto(`${hub.origin}/?again`); // as an owner does who is stuck
+        await heading('Approve this device');
+        await press('Use a recovery code');
+        await heading('Sign in with a recovery code');
+        await look('recovery');
+        await press('Back to the approval code');
+        await heading('Approve this device');
+        assert.equal(await page.eval(`document.querySelector('.bigcode').innerText`), shown, 'the same request');
+        assert.equal(await page.eval('document.activeElement.innerText'), 'Use a recovery code', 'the keyboard goes on where it was');
+        await press('Use a recovery code');
+        await heading('Sign in with a recovery code');
+        await fill([OWNER, hub.password, 'aaaa-bbbb-cccc']);
+        await page.until(`document.querySelector('.gate-panel .error').innerText.includes('not correct')`, 'the refusal');
+        await fill([OWNER, hub.password, hub.recovery.pop()]);
+        await page.until(`document.querySelector('.side')`, 'the app');
+      });
+      await page.close();
+    }
+  } finally {
+    await hub.destroy();
+  }
+}

@@ -46,7 +46,7 @@ class Rig:
         self.cycles = cycles or max(1, len(self.hub))
         self.pump = 1          # as if left running by an earlier crash
         self.safe_calls = 0
-        self.values, self.acks, self.applied, self.events = [], [], [], []
+        self.values, self.acks, self.declined, self.applied, self.events = [], [], [], [], []
         self._read = read or (lambda rig: {"pump": rig.pump})
         self._apply, self._safe = apply, safe
         self.sleeps = 0
@@ -86,6 +86,7 @@ class Rig:
     def sync(self, _node, values, acks=(), describe=False, limits=0, refused=None, _retry=True):
         self.values.append(dict(values))
         self.acks.append(list(acks))
+        self.declined.append(_node.declined)
         self.events.append(("sync",))
         step = self.hub[len(self.values) - 1] if len(self.values) <= len(self.hub) else []
         if isinstance(step, BaseException):
@@ -955,6 +956,19 @@ class FromTheHub(unittest.TestCase):
                 self.assertAlmostEqual(off - on, 50, delta=3)
                 os.remove(self.file)
 
+    def test_what_a_driver_says_stays_on_the_controller(self):
+        def apply(_rig, _channel, value):
+            if value:
+                raise eg_node.CommandRefused("cannot open /home/someone/key")
+
+        rig = self.rig([[command("c1")], [], []], apply=apply).run()
+        self.assertEqual([d for d in rig.declined if d], [{"c1": eg_node.DRIVER_REFUSED}])
+        self.assertIn("cannot open /home/someone/key", rig.log)
+
+    def test_reasons_are_dropped_with_a_message_that_failed(self):
+        rig = self.rig([[command("c1", value=float("inf"))], eg_node.NodeError("too long"), [], []]).run()
+        self.assertEqual([bool(d) for d in rig.declined][:4], [False, True, False, False])
+
     def test_an_interlock_stops_the_pump_by_itself(self):
         levels = [50] * 4 + [10] * 3 + [50] * 3
         rig = self.rig([[], [command("c1")], [], [], [], [command("c2")], [command("c2b")], [command("c3")], []],
@@ -962,6 +976,7 @@ class FromTheHub(unittest.TestCase):
                        read=lambda rig: {"pump": rig.pump, "level": levels[len(rig.values)]}).run()
         self.assertEqual([v["pump"] for v in rig.values], [0, 0, 1, 1, 1, 0, 0, 0, 1])
         self.assertIn("refused command for pump: level is too low", rig.log)
+        self.assertEqual([d for d in rig.declined if d], [{"c2b": "level is too low"}], "told to the hub, once")
         self.assertEqual(rig.safe_calls, 2, "only the pump was switched")
 
     def test_the_break_set_in_the_hub_begins_when_the_output_is_really_off(self):

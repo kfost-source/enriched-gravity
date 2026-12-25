@@ -3,20 +3,20 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { axeCheck } from './access-check.js';
 import { Hub } from './hub.js';
+import { openDatabase } from './database.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const KINDS = ['low', 'high', 'end', 'silent', 'offline', 'stop', 'limited', 'unprotected'];
+const KINDS = ['low', 'high', 'end', 'silent', 'offline', 'stop', 'limited', 'unprotected', 'dosing', 'off'];
 const STATES = [{}, { acked: -1 }, { snoozed: 1 }, { acked: -1, snoozed: 1 }, { recovering: true }, { simulated: true }];
 
 /** The page is given these alerts in place of the hub's. axe-core then looks at them all. */
 async function everyAlert(fx, hub, project, check, source) {
   const t = Date.now(), at = (hours) => (hours ? t + hours * 3_600_000 : null);
   const one = { project: project.id, projectName: project.name, label: 'pH', value: 7.24, bound: 6.5, unit: 'pH', opened: at(-2), acked: null, snoozed: null, detail: null, recovering: false, simulated: false };
-  const all = KINDS.flatMap((kind) => STATES.map((s) => ({ ...one, ...s, kind, value: ['silent', 'offline'].includes(kind) ? at(-3) : 7.24, detail: kind === 'limited' ? 'its longest run is over' : null, acked: at(s.acked), snoozed: at(s.snoozed) })))
+  const all = KINDS.flatMap((kind) => STATES.map((s) => ({ ...one, ...s, kind, value: ['silent', 'offline'].includes(kind) ? at(-3) : 7.24, detail: kind === 'limited' ? 'its longest run is over' : ['stop', 'dosing', 'off'].includes(kind) ? 'The hub restarted during a dose of pH down. Look at the tank and the pumps before you press Continue.' : null, acked: at(s.acked), snoozed: at(s.snoozed) })))
     .map((a, i) => ({ id: i + 1, ...a }));
   all.push({ ...one, id: 'date', project: null, projectName: 'Hub', kind: 'date', value: t, bound: at(-1500) });
   const quiet = all.filter((a) => a.snoozed);
@@ -46,7 +46,7 @@ export async function alertChecks(fx, check, shots, axe) {
     await report({ ph: 6 });
     const node = (await hub.call('GET', `/api/projects/${live.id}`)).project.nodeList[0];
     await hub.stop();
-    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db')), t = Date.now(), H = 3_600_000;
+    const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db')), t = Date.now(), H = 3_600_000;
     const add = db.prepare('INSERT INTO alerts (project, kind, subject, simulated, label, value, bound, unit, opened, cleared, reason, acked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (let i = 0; i < 55; i++) add.run(live.id, 'high', 'ph', 0, 'pH', 7.1, 6.5, 'pH', t - 90 * H + i * H, t - 89.5 * H + i * H, 'over', null);
     add.run(live.id, 'offline', node.id, 0, 'Pretend controller', t - 2 * H, null, '', t - 2 * H, null, null, null);
@@ -144,7 +144,7 @@ export async function alertChecks(fx, check, shots, axe) {
 
     // The hub was off for two months, or its date is wrong. Only the owner can say.
     await hub.stop();
-    const later = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+    const later = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
     later.prepare("UPDATE docs SET data = json_set(data, '$.trusted', ?1, '$.date', ?1) WHERE col = 'meta' AND id = 'clock'").run(Date.now() - 60 * 24 * H);
     later.close();
     await hub.start();
@@ -175,7 +175,7 @@ export async function alertChecks(fx, check, shots, axe) {
       await page.until(`document.title.includes('Line 1') && document.querySelector('.widget')`);
       assert.deepEqual(await named(), ['Dashboard, Line 1 · Enriched Gravity', 'Dashboard, Line 1']);
       await hub.call('PATCH', `/api/projects/${live.id}`, { name: 'Line 9' });
-      await page.until(`document.title.includes('Line 9')`, 'the new name');
+      await page.until(`document.title.includes('Line 9')`, 'the new name', 30_000); // the app asks for the names every 15 seconds
       assert.deepEqual(await named(), ['Dashboard, Line 9 · Enriched Gravity', '']);
       await page.eval(`location.hash = '#/p/${sim.id}/dashboard'`);
       await page.until(`document.title.includes('Line 2')`);

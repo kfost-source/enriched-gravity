@@ -59,7 +59,7 @@ yes. Then it copies the files, checks each of them on the board, reads the senso
 ## Set it up by hand
 
 1. Install a current MicroPython on the board, and on your computer its tool `mpremote`.
-2. In the hub: project → **Hardware** → **Add node**. Save the three lines as `node.env` and add your Wi-Fi:
+2. In the hub: project → **Hardware** → **Add controller**. Save the three lines as `node.env` and add your Wi-Fi:
 
    ```
    WIFI_SSID=your network
@@ -112,6 +112,9 @@ your devices nor the watchdog, so there is time to copy. Copy `approved.json` ba
   again every minute.
 - **A condition needs its sensor on the same board.** An output with a condition on a sensor that this board does not read
   stays off, and the board prints which one is missing. The Python client does the same.
+- **The safe value is set in two places**: for the board, with its driver and the settings in `devices.json`, and in the hub,
+  under **Limits** on the Automation tab. Give both the same value. The hub cannot change the board's, and for the board an
+  output at any other value runs.
 - **One thread and a watchdog.** If anything hangs for more than 8 seconds, the watchdog restarts the board, and starting puts
   every output in its safe state. The watchdog cannot be stopped, so the board also restarts 8 seconds after you
   press Ctrl+C. During a restart, pins float for a moment: fit a resistor that keeps the load off.

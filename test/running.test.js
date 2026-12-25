@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Hub, NodeClient, PASSWORD, ROOT, cleanEnv, freePort, removeDir, tempDir } from './support/hub.js';
+import { Hub, NodeClient, PASSWORD, ROOT, cleanEnv, freePort, removeDir, tempDir, atEnd } from './support/hub.js';
+import { openDatabase } from '../tools/lib/database.js';
 
 const rid = (n) => crypto.randomBytes(n).toString('base64url');
 
@@ -27,7 +28,7 @@ test('the health check says whether the hub works, and nothing else', async (t) 
   assert.equal((await hub.request('GET', '/api/health', { headers: { Host: 'example.org' } })).status, 421);
 
   // Another program holds the database: nothing can be saved.
-  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
   db.exec('BEGIN IMMEDIATE');
   let bad, slowest = 0;
   for (let i = 0; i < 150; i++) {
@@ -97,7 +98,7 @@ test('stopping: requests finish, live views end, and everything is in one file',
   });
   // A browser that keeps its connection open for the next request.
   const agent = new http.Agent({ keepAlive: true });
-  t.after(() => agent.destroy());
+  atEnd(t, () => agent.destroy());
   await new Promise((resolve) => http.get({ host: '127.0.0.1', port: hub.port, path: '/', agent, headers: { Host: new URL(hub.origin).host, Connection: 'keep-alive' } }, (res) => res.resume().on('end', resolve)));
   await new Promise((r) => setTimeout(r, 200));
   const began = Date.now();
@@ -107,7 +108,7 @@ test('stopping: requests finish, live views end, and everything is in one file',
   assert.equal(view.closed, true);
   assert.match(hub.log, /Stopping \(SIGTERM\)[^]*Stopped/);
   assert.doesNotMatch(hub.log, /cut off|Error/);
-  assert.deepEqual(fs.readdirSync(hub.dataDir).sort(), ['enriched-gravity.db', 'master.key', 'restore.lock']); // the lock is empty
+  assert.deepEqual(fs.readdirSync(hub.dataDir).sort(), ['enriched-gravity.db', 'last-used', 'master.key', 'restore.lock']); // the lock is empty
   await hub.boot();
   assert.equal((await owner.call('GET', '/api/projects')).data.projects.length, 2);
 });
@@ -159,7 +160,7 @@ test('the hub goes on when nobody reads its log any more', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   hub.proc.stdout.destroy();
   hub.proc.stderr.destroy();
-  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
   db.exec('ALTER TABLE audit RENAME TO hidden_audit');
   db.close();
   for (let i = 0; i < 3; i++) assert.equal((await owner.call('POST', '/api/projects', { name: 'x', tier: 1 })).status, 500);
@@ -176,7 +177,7 @@ test('the log holds no secrets, as sentences or as JSON', async (t) => {
     await node.sync({ values: {} });
     const { token } = await owner.token(['read']);
     // Make requests fail inside the hub, with secrets all around.
-    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+    const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
     db.exec('ALTER TABLE audit RENAME TO hidden_audit');
     db.close();
     const failed = await owner.call('POST', '/api/auth/password', { current: PASSWORD, next: 'another long passphrase 77' });
@@ -235,7 +236,7 @@ test('secrets that reach the log by mistake are blanked, and nobody can fake a l
 test('a port that is taken, and an error nobody handled, end the hub with a reason', async (t) => {
   const { hub } = await Hub.claimed(t);
   const dir = tempDir();
-  t.after(() => removeDir(dir));
+  atEnd(t, () => removeDir(dir));
   const start = (env, more = []) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', ...more, path.join(ROOT, 'server/index.js')], { env: cleanEnv({ EG_DATA_DIR: dir, EG_PORT: String(hub.port), ...env }), encoding: 'utf8', timeout: 20_000 });
   const taken = start({});
   assert.equal(taken.status, 1);
