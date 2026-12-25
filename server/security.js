@@ -190,12 +190,11 @@ export function clientIp(req) {
 export function placeOf(ip) {
   const plain = String(ip).split('%')[0].toLowerCase();
   if (!net.isIPv6(plain)) return plain;
-  const v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(plain);
-  if (v4) return v4[1];
-  const [head, tail] = plain.split('::').map((half) => (half ? half.split(':') : []));
-  const size = tail && tail.length + (tail.at(-1)?.includes('.') ? 1 : 0); // an IPv4 address at the end takes the place of two groups
-  const groups = tail ? [...head, ...Array(8 - head.length - size).fill('0'), ...tail] : head;
-  return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`;
+  // An IPv4 address at the end takes the place of two groups.
+  const [head, tail] = plain.replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_, a, b, c, d) => `${(a * 256 + +b).toString(16)}:${(c * 256 + +d).toString(16)}`).split('::').map((half) => (half ? half.split(':') : []));
+  const groups = (tail ? [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail] : head).map((g) => parseInt(g, 16));
+  if (groups[5] === 0xffff && !groups.slice(0, 5).some(Boolean)) return [groups[6] >> 8, groups[6] & 255, groups[7] >> 8, groups[7] & 255].join('.'); // IPv4 in another form
+  return `${groups.slice(0, 4).map((g) => g.toString(16)).join(':')}::/64`;
 }
 
 export function parseCookies(req) {

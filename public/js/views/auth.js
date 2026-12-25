@@ -119,7 +119,7 @@ function setupPanel(done) {
 function pendingPanel(info, done) {
   const panel = h('div');
   const status = h('p.muted.small', 'Waiting for approval…');
-  let asking = false, gone = 0;
+  let asking = false, gone = 0, refused = 0;
   const timer = setInterval(async () => {
     if (asking) return; // the answer to the one before is still on its way
     asking = true;
@@ -128,7 +128,8 @@ function pendingPanel(info, done) {
       if (r.status === 'trusted') {
         await api.post('/api/auth/continue').catch((e) => {
           // Another page of this browser was first, or it took too long. The hub knows what comes next: the app or the sign-in.
-          if (e.status !== 401) throw e;
+          // Asked twice, so that the other page has its answer by then.
+          if (e.status !== 401 || ++refused < 2) throw e;
         });
         clearInterval(timer);
         done();

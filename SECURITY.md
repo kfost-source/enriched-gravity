@@ -48,8 +48,9 @@ device, physical access to controllers, and denial of service at the network lev
   code also approves the device it is used on, so a lost phone or laptop cannot lock you out.
   Devices can be renamed and revoked; revoking ends their sign-ins immediately.
 - **Sign-in limits.** 10 attempts in 15 minutes for each trusted browser, and for each place without one: an IPv4 address, or an
-  IPv6 network (/64). New browsers share 120 attempts an hour, except where the owner is signed in at that moment. An unused recovery
-  code is not counted there but has a limit of its own, 30 an hour for all places together, so whoever finds one cannot guess the password with it.
+  IPv6 network (/64). New browsers share 120 attempts an hour, except in a place where the owner has a sign-in that has not
+  ended. Attempts with an unused recovery code are not counted there: each code has 10 an hour, so whoever finds one cannot guess the password with it.
+  Once the shared attempts are used up, a different answer can tell whoever has such a code, or is in such a place, that it is one.
 - **Sessions.** Random 256-bit identifiers stored hashed on the server, bound to the device,
   ended after 8 hours idle or 14 days (configurable). Refreshes a page makes by itself do not count as activity. Signing in on several devices at once is
   supported; each sign-in is listed and can be ended individually. Sessions, codes and tokens end by the time

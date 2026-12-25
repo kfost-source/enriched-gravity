@@ -64,7 +64,7 @@ export async function signInChecks(fx, check, shots, axe) {
       });
       await page.close();
     }
-    await check('every page that waits for the approval opens the app, also after an answer that got lost', async () => {
+    await check('every page that waits for the approval opens the app, also after a request that got lost', async () => {
       const one = await fx.page(), two = await fx.page({ beside: one }), waits = `document.querySelector('.bigcode')`;
       await one.goto(hub.origin);
       await one.until(`document.querySelector('.gate-panel [type=submit]')`);

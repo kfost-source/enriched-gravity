@@ -54,8 +54,11 @@ test('a recovery code gives no more tries for the password, wherever they come f
   const guess = (i, code, password = 'x') => new Browser(hub).call('POST', '/api/auth/login', { username: 'operator', password, code }, from(i));
   const seen = [];
   for (let i = 0; i < 40; i++) seen.push((await guess(i, hub.recovery[0])).status);
-  assert.deepEqual([seen.indexOf(429), seen.at(-1)], [30, 429]);
-  assert.equal((await guess(200, hub.recovery[0], PASSWORD)).status, 429);
+  assert.deepEqual([seen.indexOf(429), seen.at(-1)], [10, 429]);
+  const waits = await guess(200, hub.recovery[0], PASSWORD);
+  assert.equal(waits.status, 429);
+  assert.match(waits.data.message, /Wait an hour/);
+  assert.equal((await guess(200, hub.recovery[1], PASSWORD)).data.status, 'ok', 'the other codes are not affected');
 });
 
 test('one network counts as one address when signing in, however many addresses it has', async (t) => {
@@ -66,6 +69,7 @@ test('one network counts as one address when signing in, however many addresses 
   assert.equal(await guess('2001:db8:0:1::1'), 401);
   for (let i = 0; i < 10; i++) assert.equal(await guess('192.0.2.1'), 401);
   assert.equal(await guess('::ffff:192.0.2.1'), 429, 'the same address in another form');
+  assert.equal(await guess('0:0:0:0:0:ffff:c000:201'), 429);
   assert.equal(await guess('::ffff:192.0.2.2'), 401);
 });
 
