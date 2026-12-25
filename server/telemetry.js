@@ -20,7 +20,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 /* ---------- live state ---------- */
 
 // projectId -> { values: { key: { v, t, heard, since, says, repeated } }, saved: { key: t } }. t is when it was measured, or null if nobody knows;
-// heard is when it last arrived, and since when it arrived for the first time. says: what arrived then, if it was not from now. That can be older than v. repeated: it comes from a program that sends it again and again while it holds.
+// heard is when it last arrived, and since when it arrived for the first time. up: the uptime() at heard, for whoever must not go by a clock that is set. says: what arrived then, if it was not from now. That can be older than v. repeated: it comes from a program that sends it again and again while it holds.
 const live = new Map();
 const liveOf = (pid) => live.get(pid) || live.set(pid, { values: {}, saved: {} }).get(pid);
 /** For everyone who shows or uses readings. One whose age nobody knows has t: null and must not decide anything. */
@@ -42,7 +42,7 @@ function fitted(c, v) {
 
 function keep(project, L, c, v, t, repeated) {
   const prev = L.values[c.key], heard = t ?? now();
-  L.values[c.key] = { v, t, heard, since: heard, repeated };
+  L.values[c.key] = { v, t, heard, up: uptime(), since: heard, repeated };
   // An old reading from before the switch to this source would count for the other one.
   if (t === null || (now() - t > ROUNDING && t <= project.sourceLog?.at(-1)?.[0])) return;
   // History: every change of a switch or setpoint, otherwise one sample per 10 s.
@@ -101,7 +101,7 @@ export function ingestOld(project, old, out = {}) {
       else keep(project, L, c, v, t, true);
       broadcast(project.id, 'telemetry', { t, clock: hubClock(), sim: !!project.sim?.enabled, v: { [c.key]: v }, old: true });
     }
-    Object.assign(L.values[c.key], { heard, says: v, repeated: true });
+    Object.assign(L.values[c.key], { heard, up: uptime(), says: v, repeated: true });
   }
   return count;
 }
@@ -253,7 +253,7 @@ function tryWrite(fn) {
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 /** automation.js checks every command here, and once more just before it is delivered. */
-let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, replying: () => {}, acked: () => true, reported: () => {}, holders: () => [], rest: () => [], switched: () => {}, limitsFor: () => null, offConfirmed: () => {}, owed: () => false, unreadable: () => false, safeOf: (_project, c) => restValue(c), stopped: () => false, forPeople: () => false, overDay: () => null, simulated: () => {} };
+let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, replying: () => {}, acked: () => true, reported: () => {}, holders: () => [], done: () => [], askAnew: () => {}, refused: () => {}, rest: () => [], switched: () => {}, limitsFor: () => null, offConfirmed: () => {}, owed: () => false, unreadable: () => false, safeOf: (_project, c) => restValue(c), stopped: () => false, forPeople: () => false, overDay: () => null, simulated: () => {} };
 export const setOutputGuard = (g) => (guard = g);
 /** The settings cannot be read, so only the controllers know what is safe for real hardware. */
 export const safeUnknown = (project) => !project.sim?.enabled && guard.unreadable(project);
@@ -265,6 +265,9 @@ const COMMAND_TTL = 30_000; // a command that cannot be delivered promptly must 
 // every sync until the controller confirms it. This is when to give up on one that never does.
 const CONFIRM_TTL = 5 * 60_000;
 const commands = new Map(); // projectId -> [cmd]
+
+/** What a controller gets as the number of a command. Asked anew, it is another one, so that an answer from before does not count. */
+const numberOf = (c, node) => (c.times.has(node) ? `${c.id}.${c.times.get(node)}` : c.id);
 
 /** Real hardware has done it already, as it said while the project was in Simulation. */
 export function dropOff(pid, key) {
@@ -348,7 +351,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   // Nothing may hold up a command that makes an output safe.
   if (actor !== 'automation' && !isOff && !S.rateLimit(`cmd:${project.id}:${byAgent ? 'ai' : 'owner'}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
 
-  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending', off: isOff, check, forOwner: actor === 'owner', nodes: new Set(), to: new Set(), confirmed: new Set() };
+  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending', off: isOff, check, forOwner: actor === 'owner', nodes: new Set(), to: new Set(), confirmed: new Set(), times: new Map() };
   const note = () => audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
   if (actor !== 'automation' && !isOff) note(); // automation keeps its own log
   guard.sent(project, c, value, actor, actor === 'owner' || !!ofOwner);
@@ -357,16 +360,25 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (isOff && !same) offs[c.key] = created;
   else if (!isOff && actor === 'owner') presses[c.key] = created;
   // This controller is asked again, and an answer to what it was told before is none to this.
-  const anew = (x, node) => { x.confirmed.delete(node); x.nodes.delete(node); };
+  const anew = (x, node) => {
+    x.confirmed.delete(node);
+    x.nodes.delete(node);
+    x.times.set(node, (x.times.get(node) || 0) + 1); // so it gets another number
+  };
   if (same) {
     if (!check) same.check = false; // now it is wanted
     if (again) for (const node of [...same.confirmed]) if (again(node)) anew(same, node);
+    guard.askAnew(project, c.key, (node) => !same.confirmed.has(node));
+  } else if (actor === 'automation' && isOff) {
+    // Whoever has carried it out is not asked again: somebody may have started it there since.
+    if (again) guard.askAnew(project, c.key, again);
+    for (const node of guard.done(project, c.key)) cmd.confirmed.add(node);
   }
   if (same) return { id: same.id, status: same.status, source: sourceName(project) };
   if (ofOwner && isOff && actor !== 'owner') {
     if (ofOwner.off) { // on its way already. But one that has carried it out may run again, whether its answer has arrived or not
-      ofOwner.confirmed.clear();
-      ofOwner.nodes.clear();
+      guard.askAnew(project, c.key, () => true, ofOwner.confirmed);
+      for (const node of new Set([...ofOwner.confirmed, ...ofOwner.nodes])) anew(ofOwner, node);
       return { id: ofOwner.id, status: ofOwner.status, source: sourceName(project) };
     }
     cmd.forOwner = true; // switched off instead: still not for an agent to undo before it is confirmed
@@ -442,10 +454,7 @@ function sweepCommands() {
     for (const c of again) {
       try {
         const project = col.projects.get(pid);
-        const { id } = queueCommand(project, c.channel, guard.safeOf(project, project.channels.find((x) => x.key === c.channel)), 'automation');
-        // Whoever has confirmed it is not asked again: somebody may have started it there since.
-        const next = commands.get(pid).find((x) => x.id === id);
-        for (const node of c.confirmed) next.confirmed.add(node);
+        queueCommand(project, c.channel, guard.safeOf(project, project.channels.find((x) => x.key === c.channel)), 'automation');
       } catch {
         /* the automation tries again within a second */
       }
@@ -605,6 +614,9 @@ function authenticateNode(ctx) {
   return { node, key, nonce };
 }
 
+const LATELY = 20_000;
+const reports = new Map(); // node id -> { channel: uptime() of its last report }. Two controllers can report the same output
+const reportedLately = (node, key) => uptime() - (reports.get(node.id)?.[key] ?? -Infinity) < LATELY;
 const heard = new Map(); // node id -> uptime() of its last sync. By the date, one that is gone could seem to be back
 /** Until its first sync after a start of the hub, the saved date has to do. */
 function online(n) {
@@ -730,6 +742,7 @@ export function registerTelemetry(route) {
     if (!n) throw new HttpError(404, 'not_found');
     transaction(() => {
       col.nodes.del(n.id);
+      reports.delete(n.id);
       for (const l of col.links.all()) if (l.node === n.id) col.links.del(l.id);
       if (n.lastSeen && col.projects.get(n.projectId)) col.projects.update(n.projectId, { hadController: true }); // what "off" means still holds for its hardware
       audit('owner', 'node_removed', `"${n.name}"`, ctx.ip);
@@ -785,9 +798,18 @@ export function registerTelemetry(route) {
       if (body.values && typeof body.values === 'object' && !Array.isArray(body.values)) {
         accepted = ingest(project, said, taken, t, true) + ingestOld(project, old, takenOld);
         const keys = Object.keys(body.values).filter((k) => project.channels.some((c) => c.key === k)).sort();
+        reports.set(node.id, { ...reports.get(node.id), ...Object.fromEntries(keys.map((k) => [k, uptime()])) });
         // A reading that is missing for once does not mean that the channel moved to another controller.
         for (const n of col.nodes.all()) if (n.projectId === project.id && n.id !== node.id) n.channels = (n.channels || []).filter((k) => !keys.includes(k));
         node.channels = [...new Set([...(node.channels || []), ...keys])].filter((k) => project.channels.some((c) => c.key === k)).sort();
+      }
+      // It has just said why it did not. An "off" goes on until it is confirmed. Before its reports are looked at, or an "off" among them would seem to come after a run.
+      const declined = body.refused && typeof body.refused === 'object' && !Array.isArray(body.refused) ? Object.entries(body.refused).slice(0, 50) : [];
+      for (const [id, why] of declined) {
+        const c = (commands.get(project.id) || []).find((x) => x.id === id && x.status === 'sent' && !x.off && x.nodes.has(node.id));
+        if (!c) continue;
+        guard.refused(project, c.channel, node.id, c.id);
+        expire(project.id, c, S.cleanText(why, 160, 'no reason given'));
       }
       guard.reported(project, taken, node.id, takenOld);
       commandsOut = guard.rest(project, said, acks, node.id, old);
@@ -796,10 +818,10 @@ export function registerTelemetry(route) {
       // Who gets a command: the controller that reports the output, or the only one. An "off" also goes to every
       // controller that is known to run the output, and to all of them if nobody knows which one has it.
       const targetsOf = (c) => {
-        const owner = siblings.find((n) => (n.channels || []).includes(c.channel)), holders = guard.holders(project, c.channel);
+        const owner = siblings.find((n) => (n.channels || []).includes(c.channel)), holders = guard.holders(project, c.channel, c.off);
         if (!c.off) return siblings.filter((n) => (owner ? n === owner : holders.length ? n.id === holders[0] : siblings.length === 1));
         for (const id of holders) c.to.add(id);
-        const known = siblings.filter((n) => n === owner || c.to.has(n.id));
+        const known = siblings.filter((n) => n === owner || c.to.has(n.id) || reportedLately(n, c.channel));
         return known.length ? known : siblings;
       };
       // The safe value may have changed since an "off" was given. What counts is the one that holds now.
@@ -815,19 +837,13 @@ export function registerTelemetry(route) {
       };
       if (Array.isArray(body.acks)) {
         for (const id of body.acks.slice(0, 50)) {
-          const c = q.find((x) => x.id === id && x.status === 'sent' && x.nodes.has(node.id));
+          const c = q.find((x) => numberOf(x, node.id) === id && x.status === 'sent' && x.nodes.has(node.id));
           if (c) {
             guard.acked(project, c.channel, valueOf(c), node.id);
             c.confirmed.add(node.id);
             confirm(c);
           }
         }
-      }
-      // It has just said why it did not. An "off" goes on until it is confirmed.
-      const declined = body.refused && typeof body.refused === 'object' && !Array.isArray(body.refused) ? Object.entries(body.refused).slice(0, 50) : [];
-      for (const [id, why] of declined) {
-        const c = q.find((x) => x.id === id && x.status === 'sent' && !x.off && x.nodes.has(node.id));
-        if (c) expire(project.id, c, S.cleanText(why, 160, 'no reason given'));
       }
       sweepCommands();
       // Deliver each command to the node that reports that channel (or to the only node). If nobody
@@ -859,7 +875,7 @@ export function registerTelemetry(route) {
         // takes its safe value at any age. It gets the real one: by its own limits, an air pump may be safe when it is on.
         // The ordinary clock has a say, too, in case a sleep of the computer went unnoticed. The controller must not take an old command for a new one.
         const age = Math.max(hubClock() - c.created, t - c.wall);
-        commandsOut.push({ id: c.id, channel: c.channel, value: sent, issued: c.off && node.limits === null ? t : t - age, ...(c.off && guard.unreadable(project) && { safe: true }) });
+        commandsOut.push({ id: numberOf(c, node.id), channel: c.channel, value: sent, issued: c.off && node.limits === null ? t : t - age, ...(c.off && guard.unreadable(project) && { safe: true }) });
         if (first) broadcast(project.id, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'sent', by: c.by });
       }
       guard.replying(project, commandsOut.some((x) => {

@@ -255,10 +255,9 @@ test('with two controllers and no reports, one confirmation is not enough, also 
   assert.match(await byAgent(1), WAITS);
   [off] = await other();
   assert.equal(off?.value, 0);
-  await sync(undefined);
-  await other([off.id]);
+  assert.deepEqual(await sync(undefined), [], 'it is saved who has done it');
   assert.match(await byAgent(1), WAITS);
-  await sync(undefined, [off.id]);
+  await other([off.id]);
   assert.match(await byAgent(1), /"status":"pending"/);
 });
 
