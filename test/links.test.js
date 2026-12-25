@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createBackup, keptData, prepareRestore, restoreNow, undoRestore } from '../server/backup.js';
 import { flatten, offered, readingOf, readings, suggest } from '../server/link-format.js';
 import { validateChannels } from '../server/schema.js';
 import { Browser, DAY, HOUR, Hub, MINUTE, NodeClient, SECOND, begin, hmac, sha256 } from './support/hub.js';
@@ -384,4 +385,43 @@ test('links are in a backup', async (t) => {
   // Everything in the table "docs" is; only sign-ins and AI tokens are left out.
   const { readFileSync } = await import('node:fs');
   assert.match(readFileSync(new URL('../server/backup.js', import.meta.url), 'utf8'), /DELETE FROM docs WHERE col IN \('sessions', 'tokens'\)/);
+});
+
+test('an address that was removed stays removed, whichever data is put back', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const { id } = await owner.project(), base = `/api/projects/${id}`, passphrase = 'purple tractor seventeen lamps';
+  await owner.call('PATCH', base, { sim: false });
+  const secrets = {}, ids = {};
+  const backup = async (name) => { const out = path.join(hub.dataDir, `${name}.egbackup`); await createBackup({ dataDir: hub.dataDir, out, passphrase, app: 'test', N: 1024 }); return out; };
+  const works = async (name) => (await send(hub, secrets[name], { temperature: 5 })).status === 200;
+  const back = async (put) => {
+    hub.offset += 120 * SECOND; // for a new code
+    await hub.restart(put);
+    assert.equal((await owner.signIn(await hub.code())).data.status, 'ok');
+    await owner.refresh();
+    await owner.stepUp();
+  };
+  const restore = (file) => back(async () => restoreNow(hub.dataDir, await prepareRestore({ dataDir: hub.dataDir, file, passphrase })));
+  const remove = async (name) => assert.equal((await owner.call('DELETE', `/api/links/${ids[name]}`)).status, 200);
+  const empty = await backup('empty');
+  for (const name of ['stays', 'goes']) {
+    const { link, secret } = await make(owner, id, name);
+    [secrets[name], ids[name]] = [secret, link.id];
+    assert.ok(await works(name));
+  }
+  const both = await backup('both');
+  await restore(both);
+  const [first] = keptData(hub.dataDir);
+  assert.deepEqual([await works('stays'), await works('goes')], [true, true]);
+  await remove('goes');
+  await restore(both);
+  assert.deepEqual([await works('stays'), await works('goes')], [true, false], 'the same backup again');
+  const before = secrets.stays;
+  secrets.stays = (await owner.call('POST', `/api/links/${ids.stays}/secret`)).data.secret;
+  await restore(empty);
+  assert.deepEqual([await works('stays'), await works('goes')], [false, false], 'from before both');
+  await back(() => undoRestore(hub.dataDir, first));
+  assert.deepEqual([await works('stays'), await works('goes')], [true, false], 'the data from the beginning');
+  secrets.stays = before;
+  assert.equal(await works('stays'), false, 'the owner made a new address since');
 });
