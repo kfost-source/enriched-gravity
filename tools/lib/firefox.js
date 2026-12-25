@@ -166,7 +166,7 @@ export class Firefox {
         partition: { type: 'storageKey', userContext },
       });
     }
-    if (preload) await this.send('script.addPreloadScript', { functionDeclaration: preload, contexts: [context] });
+    if (preload) await this.send('script.addPreloadScript', { functionDeclaration: String(preload), contexts: [context] });
     return page;
   }
 
