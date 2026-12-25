@@ -59,6 +59,9 @@ handler: switching AI control on or off.
 - **Small documents** (projects, sessions, devices, tokens, controllers) are in `col.*`. They are kept in
   memory and written at once. Use `transaction()` when several have to change together.
 - **Rows** (readings, hourly summaries, batches, grow log, photos, audit) are ordinary tables, read with SQL.
+- **Earlier designs** (`design_changes`) hold what each design change replaced, for "Undo" and the list on the Settings tab. Every
+  change of `channels`, `scene` or `guide` has to call `keepBefore()` in `server/design-history.js` in its own transaction, or the
+  way back is wrong. They are for the owner's browser only: never give them to an AI connection.
 
 Tables are changed only by adding a numbered upgrade in `server/migrations.js`; the rules are at the
 top of that file. The folder also holds `master.key`, which encrypts the few secrets the hub has to be

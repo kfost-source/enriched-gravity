@@ -19,8 +19,8 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 /* ---------- live state ---------- */
 
-// projectId -> { values: { key: { v, t, heard, since, repeated } }, saved: { key: t } }. t is when it was measured, or null if nobody knows;
-// heard is when it last arrived, and since when it arrived for the first time. repeated: it comes from a program that sends it again and again while it holds.
+// projectId -> { values: { key: { v, t, heard, since, says, repeated } }, saved: { key: t } }. t is when it was measured, or null if nobody knows;
+// heard is when it last arrived, and since when it arrived for the first time. says: what arrived then, if it was not from now. That can be older than v. repeated: it comes from a program that sends it again and again while it holds.
 const live = new Map();
 const liveOf = (pid) => live.get(pid) || live.set(pid, { values: {}, saved: {} }).get(pid);
 /** For everyone who shows or uses readings. One whose age nobody knows has t: null and must not decide anything. */
@@ -80,27 +80,28 @@ export function isNews(prev, { v, t }) {
 
 /**
  * Readings that are not from now: { key: { v, t } }, with t null if nobody knows how old one is. Their program repeats them for as
- * long as they hold, so most of them are no news. Returns how many the project has a sensor or output for.
+ * long as they hold, so most of them are no news. Returns how many the project has a sensor or output for, and puts those into `out`.
  */
-export function ingestOld(project, old) {
+export function ingestOld(project, old, out = {}) {
   const L = liveOf(project.id), heard = now();
   let count = 0;
   for (const c of project.channels) {
     const v = fitted(c, old[c.key]?.v);
     if (v === undefined) continue;
     count++;
-    const prev = L.values[c.key];
+    out[c.key] = { v, t: old[c.key].t };
+    const known = L.values[c.key], prev = known?.heard > heard ? null : known; // the clock was set back since: its time means nothing now
     let { t } = old[c.key];
     if (isNews(prev, { v, t })) {
       // Two readings within the same two seconds: the one that arrives later is the later one.
       if (t !== null && prev?.t < heard) t = Math.max(t, prev.t + 1);
       // After a start of the hub, it may be in the history already.
-      const { ts } = !prev && t !== null ? lastSample.get(project.id, c.key) : {};
+      const { ts } = !known && t !== null ? lastSample.get(project.id, c.key) : {};
       if (ts && t <= ts + ROUNDING) L.values[c.key] = { v, t, heard, since: heard, repeated: true };
       else keep(project, L, c, v, t, true);
       broadcast(project.id, 'telemetry', { t, clock: hubClock(), sim: !!project.sim?.enabled, v: { [c.key]: v }, old: true });
     }
-    Object.assign(L.values[c.key], { heard, repeated: true });
+    Object.assign(L.values[c.key], { heard, says: v, repeated: true });
   }
   return count;
 }
@@ -287,12 +288,16 @@ function pressTime(pressed, lastOff, lastPress) {
 const lastOffs = new Map(); // projectId -> { channel: when its safe value was last commanded }
 const lastPresses = new Map(); // projectId -> { channel: when the owner made the newest press that was accepted }
 const timesOf = (map, pid) => map.get(pid) || map.set(pid, Object.create(null)).get(pid);
-/** After an emergency stop, or its end: a press from before it changes nothing any more. */
-export function noPressBefore(project) {
+/** After an emergency stop, or its end, or when outputs came back into the design: a press from before it changes nothing any more. */
+export function noPressBefore(project, channels = project.channels) {
   const offs = timesOf(lastOffs, project.id);
-  for (const c of project.channels) if (c.kind === 'actuator') offs[c.key] = hubClock();
+  for (const c of channels) if (c.kind === 'actuator') offs[c.key] = hubClock();
 }
 const waiting = (x) => x.status === 'pending' || x.status === 'sent';
+/** Does a controller still run this output, as far as the hub knows? Also for one that is not in the design now. */
+export const stillRuns = (project, key) => guard.holders(project, key).length > 0;
+/** Does a command that is not an "off" still wait? It could switch the output on as soon as a controller asks. */
+export const runWaits = (pid, key) => (commands.get(pid) || []).some((c) => c.channel === key && waiting(c) && !c.off);
 export const commandWaits = (pid, key) => (commands.get(pid) || []).some((c) => c.channel === key && waiting(c));
 
 export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source, overDay } = {}) {
@@ -736,7 +741,7 @@ export function registerTelemetry(route) {
     }
     let accepted = 0;
     let commandsOut = [];
-    const taken = {}; // the readings that were accepted
+    const taken = {}, takenOld = {}; // the readings that were accepted
     const said = Object.create(null), old = Object.create(null); // those from now, and those from before: { v, t }
     if (body.values && typeof body.values === 'object' && !Array.isArray(body.values)) for (const [k, v] of Object.entries(body.values)) {
       const x = timed(v, t);
@@ -749,13 +754,13 @@ export function registerTelemetry(route) {
       commandsOut = guard.rest(project, said, acks, node.id, old);
     } else {
       if (body.values && typeof body.values === 'object' && !Array.isArray(body.values)) {
-        accepted = ingest(project, said, taken, t, true) + ingestOld(project, old);
+        accepted = ingest(project, said, taken, t, true) + ingestOld(project, old, takenOld);
         const keys = Object.keys(body.values).filter((k) => project.channels.some((c) => c.key === k)).sort();
         // A reading that is missing for once does not mean that the channel moved to another controller.
         for (const n of col.nodes.all()) if (n.projectId === project.id && n.id !== node.id) n.channels = (n.channels || []).filter((k) => !keys.includes(k));
         node.channels = [...new Set([...(node.channels || []), ...keys])].filter((k) => project.channels.some((c) => c.key === k)).sort();
       }
-      guard.reported(project, taken, node.id, old);
+      guard.reported(project, taken, node.id, takenOld);
       commandsOut = guard.rest(project, said, acks, node.id, old);
       const q = commands.get(project.id) || [];
       const siblings = col.nodes.all().filter((n) => n.projectId === project.id);

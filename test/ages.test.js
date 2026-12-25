@@ -34,7 +34,8 @@ test('what counts as a reading with an age', () => {
   assert.deepEqual(timed(21.5, 9e5), { value: 21.5, t: 9e5 });
   assert.deepEqual(timed([21.5, 75], 9e5), { value: 21.5, t: 9e5 - 75_000 });
   assert.deepEqual(timed([true, null], 9e5), { value: true, t: null });
-  for (const bad of [[], [21.5], [21.5, -1], [21.5, 1.5], [21.5, '75'], [21.5, 31 * 86_400], [21.5, 1e300], [21.5, undefined], [21.5, [1]], [21.5, 1, 2]]) assert.equal(timed(bad, 9e5), null, JSON.stringify(bad));
+  assert.deepEqual(timed([true, 31 * 86_400], 9e5), { value: true, t: null }, 'too long ago to go by it');
+  for (const bad of [[], [21.5], [21.5, -1], [21.5, 1.5], [21.5, '75'], [21.5, 1e300], [21.5, undefined], [21.5, [1]], [21.5, 1, 2]]) assert.equal(timed(bad, 9e5), null, JSON.stringify(bad));
   const got = readings({ a: 1, b: [2, 5], c: [true, null], d: ['on', 5], e: [[1], 5], f: [3, -5], g: [{}, 1] }, 10_000);
   assert.deepEqual([...got].map(([k, r]) => [k, r.value, r.t]), [['a', 1, 10_000], ['b', 2, 5000], ['c', 1, null]]);
 });
@@ -152,6 +153,28 @@ test('silent is a sensor that its program no longer names, not one that speaks o
   assert.equal((await project()).values.shed_temperature.t, null);
 });
 
+test('one message is enough for an alert, if its program goes on repeating it', async (t) => {
+  const { hub, alerts } = await setUp(t);
+  const rest = { refill: false, water_temp: 21.5 };
+  await hub.advance(HOUR);
+  assert.deepEqual(await alerts(60, () => ({ values: { ...rest, tank_level: 60 } })), []);
+  assert.deepEqual(await alerts(40, (i) => ({ values: { ...rest, tank_level: [10, i + 2] } })), [], 'not for a moment');
+  assert.deepEqual(await alerts(60, (i) => ({ values: { ...rest, tank_level: [10, i + 42] } })), ['low tank_level']);
+  assert.deepEqual(await alerts(120, (i) => ({ values: { ...rest, tank_level: [60, i + 2] } })), [], 'and for its end');
+});
+
+test('a reading does not look newer after the clock was set back', async (t) => {
+  const { hub, owner, project, say, near } = await setUp(t);
+  await hub.advance(6 * HOUR);
+  const measured = hub.now() - 3 * HOUR, body = (at) => ({ values: { tank_level: 60, water_temp: [21.5, Math.round((hub.now() - at) / 1000)] } });
+  for (let i = 0; i < 3; i++) { await say(body(measured)); await hub.live(5); }
+  near((await project()).values.water_temp.t, measured);
+  await hub.setClock(-2 * HOUR);
+  await owner.refresh();
+  for (let i = 0; i < 3; i++) { await say(body(measured - 2 * HOUR)); await hub.live(5); }
+  near((await project()).values.water_temp.t, measured - 2 * HOUR, 'three hours old, as before');
+});
+
 test('an old report cannot show that an output has stopped, but may show that it runs', async (t) => {
   const { hub, owner, id, say } = await setUp(t);
   await hub.advance(HOUR);
@@ -172,7 +195,11 @@ test('an old report cannot show that an output has stopped, but may show that it
   await owner.call('POST', `/api/projects/${id}/stop`);
   assert.deepEqual(await told({ refill: [true, 45] }), [['refill', 0]]);
   assert.deepEqual(await told({ refill: [true, null] }), [['refill', 0]]);
-  assert.deepEqual(await told({ refill: [false, 45] }), []);
+  assert.deepEqual(await told({ refill: [false, 45] }), [['refill', 0]], 'it may have been switched on since');
+  const [stop] = (await say({ values: { refill: [false, 50] } })).commands;
+  assert.deepEqual(await told({ refill: [false, 55] }, [stop.id]), []);
+  assert.deepEqual(await told({ refill: [false, 60] }), [], 'it has confirmed that');
+  assert.deepEqual(await told({ refill: [true, 2] }), [['refill', 0]]);
 });
 
 /** A pump that reports with an age, under a limit of two minutes. `at(state, ms)`: since when it says so. */
@@ -247,6 +274,27 @@ test('an old "off" does not hide a pump that was switched on since', async (t) =
   }
 });
 
+test('an "off" that was confirmed before the clock was set back does not count for what comes after it', async (t) => {
+  for (const aged of [false, true]) {
+    await t.test(aged ? 'with an age' : 'from now', async (t) => {
+      const { hub, owner, command, run, sent } = await pump(t);
+      await run(10, () => false);
+      assert.equal(await command(1), 'ok');
+      await run(20, () => true);
+      assert.equal(await command(0), 'ok');
+      await run(20, () => false);
+      assert.deepEqual(sent.splice(0), [1, 0]);
+      await hub.setClock(-3 * HOUR);
+      await owner.refresh();
+      await run(10, () => false);
+      await run(100, () => (aged ? [true, 2] : true));
+      assert.deepEqual(sent, [], 'switched on at the device');
+      await run(60, () => (aged ? [true, 2] : true), (list) => list.length);
+      assert.deepEqual(sent, [0], 'after two minutes');
+    });
+  }
+});
+
 test('only an "off" from now, or one that was confirmed, ends the running time of an output', async (t) => {
   const { hub, command, run, since, sent } = await pump(t, { maxOnSec: 30 });
   const forms = { now: () => (value) => () => value, '20 s ago': () => (value) => since(value, hub.now() - 20 * SECOND), '5 min ago': () => (value) => since(value, hub.now() - 5 * MINUTE), unknown: () => (value) => () => [value, null] };
@@ -285,15 +333,19 @@ test('an "off" that is a little old is confirmed at once, if nobody wants the ou
   const today = async () => (await owner.call('GET', `/api/projects/${id}/automation`)).data.outputs.refill.todayMs;
   assert.ok(await today() < 60_000, `${await today() / 1000} s`);
 
-  // Switched on, and it has not reported yet that it runs. After that, it stops by itself.
+  // Switched on, and it has not reported yet that it runs. An "off" from before does not take that back.
   assert.equal(await command(1), 'ok');
   sent.length = 0;
   await run(40, () => [false, 3]);
   await run(20, () => [true, 3]);
+  await run(300, () => [false, 3]);
   assert.deepEqual(sent, [1]);
-  await run(HOUR / SECOND, () => [false, 3]);
-  assert.deepEqual(sent, [1, 0]);
-  assert.ok(await today() < 180_000, `${await today() / 1000} s`);
+  assert.ok(await today() > 300_000, 'nobody knows that it has stopped');
+  assert.equal(await command(0), 'ok');
+  await run(10, () => [false, 3]);
+  const after = await today();
+  await run(60, () => [false, 3]);
+  assert.equal(await today(), after);
   await hub.advance(SECOND);
 });
 
@@ -326,7 +378,7 @@ test('a valve that comes to rest just above "off" is off, also if all of its rep
   assert.equal(await command(50), 200, 'it may run again');
 });
 
-test('an output whose controller was replaced while it ran is off when the new controller has confirmed that', async (t) => {
+test('an output whose controller was replaced while it ran is off when the new controller says so', async (t) => {
   const { hub, owner, id, command, run, since, sent } = await pump(t);
   await run(10, () => false);
   assert.equal(await command(1), 'ok');
@@ -342,9 +394,7 @@ test('an output whose controller was replaced while it ran is off when the new c
       await hub.live(5);
     }
   };
-  await runNext(240);
-  assert.ok((await state()).refused, 'the one from before may only be offline for a moment');
-  await runNext(120);
+  await runNext(180);
   assert.equal((await state()).refused, null);
   assert.equal(await command(1), 'ok');
   assert.equal(await command(0), 'ok');
@@ -355,4 +405,52 @@ test('an output whose controller was replaced while it ran is off when the new c
   const on = since(true, hub.now() - 10 * SECOND);
   await run(5, on);
   assert.deepEqual(sent, [0]);
+});
+
+test('a report from before that cannot be true does not keep a command from its controller', async (t) => {
+  const { owner, id, command, say } = await pump(t);
+  assert.equal(await command(1), 'ok');
+  const [on] = (await say({ values: {} })).commands;
+  assert.equal(on.value, 1);
+  assert.equal((await owner.call('POST', `/api/projects/${id}/stop`)).status, 200);
+  const { commands, accepted } = await say({ values: { refill: [2e9, 3] }, acks: [on.id] });
+  assert.equal(accepted, 0);
+  assert.equal(commands.find((c) => c.channel === 'refill')?.value, 0);
+});
+
+test('an "off" that got lost is said again, also if nobody pressed it', async (t) => {
+  const { hub, owner, id, say } = await pump(t, { maxDailySec: 1800 });
+  const lost = async (seconds) => {
+    let offs = 0;
+    for (let i = 0; i < seconds; i += 5) { offs += (await say({ values: { refill: [false, 3] } })).commands.length ? 1 : 0; await hub.live(5); }
+    return offs;
+  };
+  await say({ values: { refill: true } }); // at the device itself
+  await hub.live(5);
+  assert.ok(await lost(20) > 0);
+  for (const how of ['the controller did not confirm it in time', 'the hub was cut off']) {
+    if (how === 'the hub was cut off') await hub.restart(); else await hub.advance(10 * MINUTE);
+    await lost(5);
+    assert.ok(await lost(20) > 0, how);
+  }
+  let acks = [], last;
+  for (let i = 0; i < 1800; i += 5) {
+    ({ commands: last } = await say({ values: { refill: [false, 3] }, acks }));
+    acks = last.map((c) => c.id);
+    await hub.live(5);
+  }
+  assert.deepEqual(last, []);
+  assert.equal((await owner.call('GET', `/api/projects/${id}/automation`)).data.outputs.refill.refused, null);
+});
+
+test('a report from before an "on" does not take that back, however late it comes', async (t) => {
+  const { command, run, sent } = await pump(t);
+  await run(60, () => false);
+  assert.equal(await command(1), 'ok');
+  await run(5, () => [false, 3]);
+  await run(5, () => [true, 40]); // it had run before, for a moment
+  await run(90, () => [false, 3]);
+  assert.deepEqual(sent, [1], 'it may still have to start');
+  await run(60, () => [false, 3], (list) => list.length);
+  assert.deepEqual(sent, [1, 0], 'until its limit');
 });

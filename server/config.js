@@ -6,6 +6,7 @@ import path from 'node:path';
 import { finishRestore, RestoreDropped, withoutRestore } from './backup.js';
 import { BackupError } from './backup-file.js';
 import { log } from './log.js';
+import { BUSY_EXIT } from './migrations.js';
 
 const env = process.env;
 const root = path.resolve(import.meta.dirname, '..');
@@ -57,7 +58,7 @@ function loadMasterKey() {
     const before = finishRestore(dataDir, fixed);
     if (before) log.info('restored', `a backup was restored. The data from before is saved in ${before}`);
   } catch (e) {
-    if (!(e instanceof RestoreDropped)) fatal(`The restore could not be finished. ${e.message}`);
+    if (!(e instanceof RestoreDropped)) fatal(`The restore could not be finished. ${e.message}`, e.isLocked ? BUSY_EXIT : 1);
     log.warn('restore_dropped', e.message);
   }
   if (fixed) return fixed;
@@ -79,13 +80,13 @@ function loadMasterKey() {
     });
   } catch (e) {
     if (!(e instanceof BackupError)) throw e;
-    fatal(e.message);
+    fatal(e.message, e.isLocked ? BUSY_EXIT : 1);
   }
 }
 
-function fatal(msg) {
+function fatal(msg, code = 1) {
   log.error('cannot_start', msg);
-  process.exit(1);
+  process.exit(code);
 }
 
 export const masterKeyIsFixed = Boolean(env.EG_MASTER_KEY);

@@ -54,6 +54,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
   const foot = to.edit ? h('div.row.between', state, h('button.btn.sm.ghost', { type: 'button', 'data-edit': ch.key, 'aria-label': `Change ${ch.label}`, 'data-tip': 'Change or remove', on: { click: () => to.edit(ch) } }, icon('cog', 14))) : state;
   let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, off = null, target = null, pendingUntil = 0;
   let refused = false; // the text says what became of the last press, and stays until the next one
+  const noted = new Set(); // the commands that the hub sent news about since the last press
 
   if (ch.kind === 'sensor') {
     if (ch.widget === 'gauge' && ch.type === 'number') {
@@ -95,11 +96,13 @@ export function createWidget(ch, to, onOpen, saved = false) {
     };
     const deliver = async (value, press, turn) => {
       refused = false;
+      noted.clear();
       state.textContent = 'Sending…';
       pendingUntil = Date.now() + 4000;
       try {
         const r = await to.command(ch.key, value, press);
         if (turn !== newest) return;
+        if (r.id && noted.has(r.id) && !r.elsewhere) return; // what became of it was faster than this answer
         state.textContent = r.elsewhere ? `This went to the ${r.elsewhere}, because the project was switched. Check the current values.` : r.status === 'acked' ? (value === offNow() && to.safeUnknown?.() ? OWN_SAFE : 'Applied') : 'Sent, waiting for the controller…';
       } catch (e) {
         if (turn !== newest) return;
@@ -187,8 +190,10 @@ export function createWidget(ch, to, onOpen, saved = false) {
     },
     /** Called on a timer. */
     tick: freshness,
-    note(text, failed) {
+    /** @param id the command that this is about */
+    note(text, failed, id) {
       if (ch.kind !== 'actuator') return;
+      noted.add(id);
       if (!text && refused) return; // an older setting was replaced, which is no news
       refused = !!failed;
       state.textContent = text;

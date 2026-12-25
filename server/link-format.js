@@ -79,14 +79,15 @@ export function offered(found) {
 const MAX_AGE = 30 * 86_400;
 /**
  * A program repeats a reading for as long as it holds. One that is not from now comes as [value, seconds], or as [value, null] if
- * nobody knows how old it is, such as one that the MQTT server had kept. As { value, t }, or null if that makes no sense.
+ * nobody knows how old it is, such as one that the MQTT server had kept. One from more than 30 days ago counts as such.
+ * As { value, t }, or null if that makes no sense.
  * @param t the time now; a reading of unknown age gets null instead
  */
 export function timed(said, t) {
   if (!Array.isArray(said)) return { value: said, t };
   const [value, age] = said;
-  if (said.length !== 2 || !(age === null || (Number.isSafeInteger(age) && age >= 0 && age <= MAX_AGE))) return null;
-  return { value, t: age === null ? null : t - age * 1000 };
+  if (said.length !== 2 || !(age === null || (Number.isSafeInteger(age) && age >= 0))) return null;
+  return { value, t: age === null || age > MAX_AGE ? null : t - age * 1000 };
 }
 /** Readings by their exact names: Map(name -> { type, value, t }). */
 export function readings(said, t) {
