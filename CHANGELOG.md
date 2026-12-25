@@ -89,6 +89,8 @@ devices, controllers and AI connections.
   and a controller that refuses a command can tell why. Update `eg_node.py` on your controllers for that.
 - **Simulation shows ordinary values** for sensors picked from equipment: a room at 21 °C and a leak sensor that is dry, not the middle of the range.
 - **Settings** end with the version of the app and a link to what changed in it.
+- **Easier on a phone:** lists on the Security page are readable without scrolling sideways, the button that saves stays in sight in every dialog, and the
+  settings of a project are folded. A chart in a new project begins with its first reading.
 
 ### Safer
 

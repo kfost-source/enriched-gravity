@@ -85,11 +85,12 @@ export function sparkline(ch, onOpen) {
   const line = s('path', { class: 'line' }), area = s('path', { class: 'area' }), low = s('path', { class: 'limit' }), high = s('path', { class: 'limit' });
   const svg = s('svg', { class: 'sparkline', viewBox: '0 0 100 30', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, area, low, high, line);
   const text = h('span', 'Collecting readings…');
-  const el = h('button.spark-btn', { type: 'button', on: { click: onOpen } }, svg, h('span.sr-only', `Open the ${ch.label} chart. `), h('span.range-text', h('span', `Last ${SPARK_MINUTES} min`), ' ', text));
+  const el = h('button.spark-btn.none', { type: 'button', on: { click: onOpen } }, svg, h('span.sr-only', `Open the ${ch.label} chart. `), h('span.range-text', h('span.for', `Last ${SPARK_MINUTES} min`), ' ', text));
   const series = new Series(SPARK_MINUTES * MIN, 10_000);
   const redraw = perFrame(el, () => {
     const p = series.points;
     if (!p.length) return;
+    el.classList.remove('none');
     const end = p.at(-1)[0], from = end - SPARK_MINUTES * MIN, d = domain(p, ch);
     const y = (v) => 28 - ((v - d[0]) / (d[1] - d[0])) * 26;
     const [l, a] = shapes(series.pieces(from), (t) => ((t - from) / (SPARK_MINUTES * MIN)) * 100, y, 30);
@@ -138,11 +139,12 @@ function average(list) {
  * A point is [time, value], or [time, average, lowest, highest, milliseconds covered] from the long-term history.
  * @param ranges  [[minutes, name], ...]; the first is shown unless `start` says otherwise
  * @param summary use the long-term history (hours and days) in place of single readings
- * @param fit     open on the time that has readings, if that is less than a tenth of the period
+ * @param fit     open on the time that has readings, if that is only a small part of the period
+ * @param onFirst called with the time of the first reading of the period
  * @param onRange called with the minutes of a newly chosen range
  * @param units   'metric' or 'imperial', for the log entries
  */
-export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][0], summary = false, fit = false, units, onRange } = {}) {
+export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][0], summary = false, fit = false, units, onRange, onFirst } = {}) {
   // An on/off channel is summed up as the share of time it was on.
   const share = summary && ch.type === 'boolean';
   if (share) ch = { ...ch, type: 'number', unit: '% of the time', min: 0, max: 100, precision: 1, warnLow: undefined, warnHigh: undefined };
@@ -153,6 +155,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   let extra = { marks: [], more: false, targets: [] }, newest = extra; // newest: what was found for the whole period
   let batch = null, clusters = [], failed = false, loading = false;
   let untouched = fit; // nobody has chosen a period yet
+  let since = null; // single readings that began a short time ago: the chart begins with the first and grows with them
   let stale = true, here = [0, 0]; // stale: the tables show another period than the chart
 
   const grid = s('g'), line = s('path', { class: 'line' }), area = s('path', { class: 'area' }), spread = s('path', { class: 'spread' });
@@ -179,9 +182,11 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   const [back, on, out, closer] = [button('back', 'Earlier', step(-1)), button('arrow', 'Later', step(1)), button('minus', 'Zoom out', (w, all) => zoomBy(w, all, 2, least)), button('plus', 'Zoom in', (w, all) => zoomBy(w, all, 0.5, least, focus ?? undefined))];
   const full = h('button.btn.sm', { type: 'button', on: { click: act(() => null) } }, 'Full view');
   const where = h('span.small.muted', { role: 'status' });
-  const el = h('div', h('div.row.wrap.between', segmented(ranges.map(([m, l]) => [String(m), l]), String(start), (v) => { minutes = Number(v); untouched = false; onRange?.(minutes); open(); }), h('div.row.chart-tools', { role: 'group', 'aria-label': 'Zoom' }, back, on, out, closer, full)),
+  const picker = segmented(ranges.map(([m, l]) => [String(m), l]), String(start), (v) => { minutes = Number(v); untouched = false; onRange?.(minutes); open(); });
+  const el = h('div', h('div.row.wrap.between', picker, h('div.row.chart-tools', { role: 'group', 'aria-label': 'Zoom' }, back, on, out, closer, full)),
     h('div.chart-where', where), plot, key, h('dl.chart-stats', { class: `n${stats.length}` }, stats.map((x) => x.el)), table, log);
 
+  const nameOf = (m) => ranges.find(([x]) => x === m)[1];
   const noFigures = () => { for (const x of Object.values(st)) x.dd.textContent = '–'; st.now.dt.textContent = 'Now'; };
   const show = (node) => { plot.querySelectorAll('.blank').forEach((n) => n.remove()); cover.classList.toggle('hidden', node !== cover); if (node && node !== cover) plot.append(node); svg.classList.toggle('hidden', !!node && node !== cover); };
 
@@ -209,7 +214,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     logRows.replaceChildren();
     clearTimeout(timer);
     state = 'loading';
-    focus = win = part = view = null;
+    focus = win = part = view = since = null;
     extra = newest = { ...extra, marks: [], more: false };
     noFigures();
     whole = { series: new Series(minutes * MIN, Math.max(10_000, (minutes * MIN) / 600)), from: -Infinity, to: Infinity, finest: true };
@@ -223,9 +228,11 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
       whole = got;
       state = 'ready';
       stale = true;
-      if (untouched) showReadings();
-      untouched = false;
+      const first = whole.first ?? whole.series.points.find((q) => q[0] >= hubNow() - minutes * MIN)?.[0] ?? null;
+      if (untouched && first !== null) showReadings(first);
+      if (summary) untouched = false;
       redraw();
+      if (first !== null) onFirst?.(first);
     } catch (e) {
       if (!alive || mine !== load) return;
       state = 'error';
@@ -233,9 +240,13 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     }
   }
   /** A few hours in the corner of a month look like an empty chart. */
-  function showReadings() {
-    const end = hubNow(), first = whole.first ?? whole.series.points.find((q) => q[0] >= end - minutes * MIN)?.[0];
-    if (first === undefined || end - first > (minutes * MIN) / 10) return;
+  function showReadings(first) {
+    const end = hubNow();
+    if (!summary) {
+      since = first;
+      return drawTools();
+    }
+    if (end - first > (minutes * MIN) / 10) return;
     win = [end - Math.max(least, (end - first) * 1.1), end];
     settle();
   }
@@ -297,7 +308,8 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   }
   function drawTools(settled) {
     for (const b of [back, on, out, full]) b.setAttribute('aria-disabled', String(!win));
-    if (settled || !win) where.textContent = !win ? 'Zoom with a pinch, a double-click or Ctrl + scroll. Drag to move.' : `${spanText(...win)}${failed ? '. Finer readings could not be loaded.' : ''}`;
+    picker.set(win || since !== null ? '' : String(minutes)); // mark no period that is not shown
+    if (settled || !win) where.textContent = !win && since !== null ? `Readings since ${format(TIME).format(since)}. Choose a period to see all of it.` : !win ? 'Zoom with a pinch, a double-click or Ctrl + scroll. Drag to move.' : `${spanText(...win)}${failed ? '. Finer readings could not be loaded.' : ''}`;
     svg.classList.toggle('zoomed', !!win);
   }
 
@@ -318,7 +330,9 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   const redraw = perFrame(plot, () => {
     if (state !== 'ready') return;
     const W = plot.clientWidth, H = plot.clientHeight, all = whole.series.points;
-    const end = Math.max(all.at(-1)?.[0] ?? 0, hubNow() - 15_000), period = [end - minutes * MIN, end];
+    const end = Math.max(all.at(-1)?.[0] ?? 0, hubNow() - 15_000), young = Math.max(least, (end - since) * 1.05);
+    if (since !== null && young > minutes * MIN * 0.5) { since = null; drawTools(); }
+    const period = [end - (since === null ? minutes * MIN : young), end];
     if (!all.some((q) => q[0] >= period[0])) {
       view = null;
       here = period;
@@ -375,7 +389,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
       st.lo.dd.textContent = withUnit(ch, lo);
       st.avg.dd.textContent = withUnit(ch, average(set.means?.filter((q) => q[0] >= from && q[0] <= to) ?? []) ?? average(shown));
       st.hi.dd.textContent = withUnit(ch, hi);
-      svg.setAttribute('aria-label', `${ch.label}, ${win ? spanText(from, to) : `last ${ranges.find(([m]) => m === minutes)[1]}`}: ${share ? `on ${st.avg.dd.textContent}` : `from ${withUnit(ch, lo)} to ${withUnit(ch, hi)}`}. Use the left and right arrow keys to read values, plus and minus to zoom, Page Up and Page Down to move, and 0 for the full view.`);
+      svg.setAttribute('aria-label', `${ch.label}, ${win ? spanText(from, to) : since === null ? `last ${nameOf(minutes)}` : spanText(from, to)}: ${share ? `on ${st.avg.dd.textContent}` : `from ${withUnit(ch, lo)} to ${withUnit(ch, hi)}`}. Use the left and right arrow keys to read values, plus and minus to zoom, Page Up and Page Down to move, and 0 for the full view.`);
     } else {
       noFigures();
       svg.setAttribute('aria-label', `${ch.label}, ${spanText(from, to)}: no readings. Press 0 for the full view.`);

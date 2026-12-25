@@ -111,6 +111,10 @@ export function composeBrief(d) {
   return lines.join('\n');
 }
 
+const PARTS = { site: ['environment', 'power', 'water'], hardware: ['controller', 'connectivity', 'skill', 'units', 'budget'], twin: ['viz', 'vizDetail', 'dashboard', 'automation'] };
+/** How much of one part of the form below has been decided. */
+export const chosen = (s, part) => { const n = PARTS[part].filter((k) => s[k] !== 'undecided' && s[k] !== null).length; return n ? `${n} chosen` : ''; };
+
 /** Settings editor shared by project creation and the project Settings tab. `onChange` gets the name of what was changed. */
 export function settingsForm(settings, onChange) {
   const s = settings, changed = (key) => onChange?.(key);

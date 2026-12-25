@@ -128,7 +128,8 @@ export function withinReach(sit) {
   return () => { if (reach === sit) reach = null; };
 }
 
-export function modal({ title, body, actions = [], onClose, wide }) {
+/** The buttons stay in sight at the lower edge, however long the dialog is, and `error` beside them. */
+export function modal({ title, body, actions = [], error, onClose, wide }) {
   const opener = document.activeElement;
   let hidden = [];
   const close = (result) => {
@@ -158,7 +159,7 @@ export function modal({ title, body, actions = [], onClose, wide }) {
   const onLeave = () => close();
   const card = h('div.card.modal', { style: wide ? { width: 'min(760px, 100%)' } : null },
     h('h2', title), body,
-    h('div.actions', actions.map((a) => h(`button.btn${a.kind ? '.' + a.kind : ''}`, { type: 'button', on: { click: once(a) } }, a.label))));
+    h('div.actions', error, actions.map((a) => h(`button.btn${a.kind ? '.' + a.kind : ''}`, { type: 'button', on: { click: once(a) } }, a.label))));
   // All of it is the dialog, not only the card, so that a screen reader finds the emergency stop in it as well.
   const reachPlace = h('div.reach');
   /** Beside the emergency stop: somebody missed it, and did not mean to close the dialog. */
@@ -253,6 +254,30 @@ export const busy = (fn) => async (e) => {
 };
 
 /* ---------- form bits ---------- */
+
+/**
+ * A list with columns. On the phone each row becomes a block of its own: the first cell is its heading, and
+ * the others stand below with the name of their column. It stays a table for a screen reader there, too.
+ * Call it again after adding rows.
+ */
+export function stacked(table) {
+  const heads = [...table.tHead.rows[0].cells];
+  table.classList.add('stack');
+  const role = (els, name) => { for (const el of els) el.setAttribute('role', name); };
+  role([table], 'table');
+  role([table.tHead, ...table.tBodies], 'rowgroup');
+  role(table.rows, 'row');
+  role(heads, 'columnheader');
+  for (const r of [...table.tBodies].flatMap((b) => [...b.rows])) {
+    role(r.cells, 'cell');
+    for (const [i, c] of [...r.cells].entries()) if (i && !heads[i].querySelector('.sr-only')) c.dataset.label = heads[i].textContent;
+  }
+  return table;
+}
+/** A part of a form that is folded away until it is wanted. `mark` is a short text that says what it holds. */
+export function part(title, mark, about, ...body) {
+  return h('details.card.part', h('summary', icon('down', 16), h('h3', title), mark), h('div.part-body', about ? h('p.muted', about) : null, body));
+}
 
 export function field(label, control, hint) {
   return h('label.field', label, control, hint ? h('span.hint', hint) : null);

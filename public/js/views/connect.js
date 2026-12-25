@@ -18,8 +18,8 @@ const copyRow = (text, whole = '') => {
     whole && navigator.share ? h('button.btn.sm', { type: 'button', on: { click: () => navigator.share({ text }).catch(() => {}) } }, icon('share', 14), 'Send') : null);
 };
 const steps = (items) => h('ol.steps', items.map((x) => (Array.isArray(x) ? h('li', x[0], ...x.slice(1).map((text) => h('div.mt', copyRow(text)))) : h('li', x))));
-/** What a dialog waits for, and what to press next, stay in sight at its lower edge, however long it is. */
-const footOf = (m) => { m.card.classList.add('pinned'); return m.card.querySelector('.actions'); };
+/** The lower edge of a dialog stays in sight: the place for what it waits for, and for what to press next. */
+const footOf = (m) => m.card.querySelector('.actions');
 const cancelled = (e) => { if (e.code !== 'cancelled') toast(e.message, 'bad'); };
 /** Repeat `look` until it returns true or the dialog is closed. A lost connection is no reason to stop. */
 function watch(look) {

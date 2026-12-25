@@ -22,7 +22,7 @@ export function formDialog({ title, body, label, wide, save }) {
     }
     busy = false;
   };
-  const m = modal({ title, wide, onClose: () => (closed = true), body: h('div.col.gap-lg.mt', body, err), actions: [{ label: 'Cancel' }, { label, kind: 'primary', run }] });
+  const m = modal({ title, wide, onClose: () => (closed = true), body: h('div.col.gap-lg.mt', body), error: err, actions: [{ label: 'Cancel' }, { label, kind: 'primary', run }] });
   m.card.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
     e.preventDefault();

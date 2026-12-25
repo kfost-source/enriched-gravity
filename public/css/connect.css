@@ -13,12 +13,7 @@
 .modal h2 + .col > .notice:first-child { margin-top: 8px; }
 .notice.waiting { align-items: center; }
 /* The lower edge of a long dialog stays in sight: what it waits for, and what to press next. */
-.modal.pinned { padding-bottom: 0; scroll-padding-bottom: 110px; }
-.modal.pinned > .actions { position: sticky; bottom: 0; z-index: 1; flex-wrap: wrap; align-items: center; margin: 20px -20px 0; padding: 12px 20px calc(14px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--panel); }
-.pinned > .actions > div { flex: 1 1 280px; min-width: 0; }
-.pinned > .actions > .error { flex: 1 1 0; }
-.pinned > .actions > .error:not(:empty) { flex-basis: 260px; }
-.pinned .notice.ok { align-items: center; flex-wrap: wrap; }
+.modal > .actions .notice.ok { align-items: center; flex-wrap: wrap; }
 .found { list-style: none; margin: 0; padding: 0; }
 .found > li { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .found > li:last-child { border-bottom: 0; }

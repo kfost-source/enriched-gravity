@@ -23,6 +23,7 @@ import { wordsChecks } from './lib/words-check.js';
 import { connectChecks } from './lib/connect-check.js';
 import { firstChecks } from './lib/first-check.js';
 import { boardChecks } from './lib/board-check.js';
+import { tidyChecks } from './lib/tidy-check.js';
 import { lateChecks } from './lib/late-check.js';
 import { sourceChecks } from './lib/source-check.js';
 import { LEFTOVER, signInChecks } from './lib/signin-check.js';
@@ -359,7 +360,7 @@ try {
   await accessChecks({ fx, furnished, check, axe: opt.axe });
 
   // Each has its own hub, and all spend most of their time waiting.
-  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots, opt.axe), wordsChecks(fx, check, opt.shots), lateChecks(fx, check), connectChecks(fx, check, opt.shots, opt.axe), boardChecks(fx, check, opt.shots, opt.axe), firstChecks(fx, check, opt.shots, opt.axe), sourceChecks(fx, check, opt.shots, opt.axe), signInChecks(fx, check, opt.shots, opt.axe), reachChecks(fx, check, opt.shots, opt.axe)]);
+  await Promise.all([offlineChecks(fx, check, opt.shots), fullChartChecks(fx, check, opt.shots), alertChecks(fx, check, opt.shots, opt.axe), wordsChecks(fx, check, opt.shots), lateChecks(fx, check), connectChecks(fx, check, opt.shots, opt.axe), boardChecks(fx, check, opt.shots, opt.axe), firstChecks(fx, check, opt.shots, opt.axe), sourceChecks(fx, check, opt.shots, opt.axe), signInChecks(fx, check, opt.shots, opt.axe), reachChecks(fx, check, opt.shots, opt.axe), tidyChecks(fx, check, opt.shots, opt.axe)]);
 
   const page = await fx.page({ cookies: hub.cookies });
   await page.goto(`${hub.origin}/${P}/dashboard`);

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // One project: digital twin, live dashboard, build guide, hardware, AI, settings.
-import { h, clear, icon, field, toast, modal, confirmDialog, copyText, segmented, select, toggle, ago, clock, withUnit, money, blank, errorState, skeletonCards, loadingNote, busy, hubNow } from '../dom.js';
+import { h, clear, icon, field, toast, modal, confirmDialog, copyText, segmented, select, toggle, ago, clock, withUnit, money, blank, errorState, skeletonCards, loadingNote, busy, hubNow, stacked, part } from '../dom.js';
 import { api, session, remembered } from '../api.js';
 import { Twin2D } from '../twin2d.js';
 import { createWidget, safeValue, OWN_SAFE } from '../widgets.js';
 import { createChart } from '../chart.js';
-import { settingsForm, TIERS } from '../catalog.js';
+import { settingsForm, chosen, TIERS } from '../catalog.js';
 import { stopButton } from '../automation/stop.js';
 import { noteReadings } from '../offline.js';
 import { dropdown } from '../popup.js';
@@ -437,7 +437,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   /* ================= Full chart of one sensor ================= */
   let chart = null;
   function openChart(ch) {
-    const c = createChart(id, ch, { units: project.settings.units });
+    const c = createChart(id, ch, { units: project.settings.units, fit: true });
     modal({ title: ch.label, wide: true, body: h('div.mt', c.el), actions: [{ label: 'Close' }], onClose: () => { c.destroy(); chart = null; } });
     chart = c;
   }
@@ -448,7 +448,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     let trend = null;
     const holder = h('div.trend-chart'), draw = (key) => {
       trend?.destroy();
-      trend = createChart(id, project.channelDefs.find((c) => c.key === key), { units: project.settings.units, start: 360 });
+      trend = createChart(id, project.channelDefs.find((c) => c.key === key), { units: project.settings.units, start: 360, fit: true });
       clear(holder).append(trend.el);
     };
     const CHARTS = [['outlet_ec', 'Outlet EC'], ['outlet_ph', 'Outlet pH'], ['tank_m_level', 'Mixing tank'], ['tank_w_level', 'Water tank']].filter(([k]) => project.channelDefs.some((c) => c.key === k));
@@ -796,11 +796,11 @@ export function projectView(main, id, firstTab, known, saved = null) {
       h('section.card.mt',
         h('div.row.between', h('div', h('span.eyebrow', 'Controllers'), h('h2', { style: { 'margin-top': '6px' } }, 'In this project')), h('button.btn', { type: 'button', on: { click: addNode } }, icon('plus', 16), 'Add controller')),
         boards.length
-          ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th', h('span.sr-only', 'Actions')))),
+          ? h('div.table-wrap.mt', stacked(h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th', h('span.sr-only', 'Actions')))),
             h('tbody', boards.map((n) => h('tr', h('td', n.name, h('div.small.faint.mono', n.id)),
               h('td', linkLost ? h('span.chip.warn', h('span.dot'), 'Not known') : n.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), 'Offline'), refusedLimits(n)),
               h('td', ago(n.lastSeen)), h('td.small', n.channels.length ? n.channels.join(', ') : '–'),
-              h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => removeNode(n) } }, icon('trash', 14), 'Remove')))))))
+              h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => removeNode(n) } }, icon('trash', 14), 'Remove'))))))))
           : h('p.muted.mt', 'No controller yet. ', project.sim ? 'Add one when your controller is ready; until then the project runs in simulation.' : 'Without one, no output of this project can be switched. To try the project without a controller, choose Simulation above.'),
         boards.length < project.nodeList.length ? h('p.hint.mt', 'Programs that only bring readings are listed above, under “Your equipment”.') : null));
     return { onDesign: drawTab, onNodes: drawTab, onLink: drawTab };
@@ -861,7 +861,10 @@ export function projectView(main, id, firstTab, known, saved = null) {
   /* ================= Settings ================= */
   function settingsTab() {
     const draft = structuredClone(project.settings);
-    const forms = settingsForm(draft);
+    const marks = ['site', 'hardware', 'twin'].map((key) => [key, h('span.small.muted')]);
+    const count = () => { for (const [key, el] of marks) el.textContent = chosen(draft, key); };
+    const forms = settingsForm(draft, count);
+    count();
     let { tier } = project;
     const size = select([['', 'Not decided'], ...TIERS.slice(1).map((t, i) => [String(i + 1), t.name])], String(tier ?? ''), (v) => { tier = v ? Number(v) : null; });
     const name = h('input.input', { maxlength: 80, value: project.name });
@@ -903,11 +906,12 @@ export function projectView(main, id, firstTab, known, saved = null) {
         if (e.code !== 'cancelled') toast(e.message, 'bad');
       }
     };
-    const card = (title, ...kids) => h('section.card.mt', h('h2', { style: { 'margin-bottom': '14px' } }, title), ...kids);
-    body.append(
+    const mark = Object.fromEntries(marks);
+    body.append(h('div', h('div.parts',
       h('section.card', h('h2', { style: { 'margin-bottom': '14px' } }, 'Project'), h('div.col.gap-lg', field('Name', name), field('Description', desc), field('Size', size))),
-      card('Site and system', forms.site), card('Hardware and budget', forms.hardware), card('Twin and dashboard', forms.twin), card('Principles', forms.principles),
-      h('div.row.mt', h('button.btn.primary', { type: 'button', on: { click: busy(save) } }, 'Save settings')),
+      part('Site and system', mark.site, null, forms.site), part('Hardware and budget', mark.hardware, null, forms.hardware),
+      part('Twin and dashboard', mark.twin, 'How long history is kept is set here, too.', forms.twin), part('Principles', null, 'Your AI keeps to these.', forms.principles)),
+      h('div.create-bar', h('button.btn.primary', { type: 'button', on: { click: busy(save) } }, 'Save settings'))),
       h('p.small.muted.mt', 'Colors and the menu are the same for every project: ', h('a.in-text', { href: '#/settings' }, 'Settings of the app'), '.'),
       h('section.card.mt-lg', h('div.row.between.top', h('div.grow', h('h2', 'Let AI agents send commands'),
         h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Off by default. When on, a connection that also holds the “control” permission can set this project’s actuators within their limits. Every command is recorded in the audit log. Turning this on asks for your authenticator code.'),

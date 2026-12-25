@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // AI connection: connect Claude or ChatGPT to this hub (an MCP server), and the
 // consent screen they land on when they ask for access.
-import { h, clear, icon, skeletonCards, field, toast, modal, confirmDialog, copyText, segmented, ago, dateTime, hubNow } from '../dom.js';
+import { h, clear, icon, skeletonCards, field, toast, modal, confirmDialog, copyText, segmented, ago, dateTime, hubNow, stacked } from '../dom.js';
 import { api, session } from '../api.js';
 
 const SCOPE_INFO = {
@@ -179,11 +179,11 @@ export async function aiView(main) {
       h('div.row.between.wrap', h('div', h('span.eyebrow', 'Connections'), h('h2', { style: { 'margin-top': '6px' } }, 'What can reach this hub')),
         h('button.btn', { type: 'button', on: { click: create } }, icon('key', 15), 'Create access token')),
       c.tokens.length
-        ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Type'), h('th', 'Permissions'), h('th', 'Last used'), h('th', 'Expires'), h('th', h('span.sr-only', 'Actions')))),
+        ? h('div.table-wrap.mt', stacked(h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Type'), h('th', 'Permissions'), h('th', 'Last used'), h('th', 'Expires'), h('th', h('span.sr-only', 'Actions')))),
           h('tbody', c.tokens.map((t) => h('tr', h('td', h('b', t.label)), h('td', t.kind === 'oauth' ? 'Signed in' : 'Access token'),
             h('td', h('div.row.wrap', t.scopes.map((sc) => h('span.chip', { class: sc === 'control' ? 'warn' : sc === 'design' ? 'aqua' : '' }, SCOPE_INFO[sc][0])))),
             h('td', ago(t.lastUsed)), h('td', t.expires ? dateTime(t.expires) : 'Never'),
-            h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => revoke(t) } }, 'Revoke')))))))
+            h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => revoke(t) } }, 'Revoke'))))))))
         : h('p.muted.mt', 'Nothing is connected. This hub is not reachable by any AI agent.'));
 
     const rules = h('section.card.mt', h('span.eyebrow', 'Guard rails'), h('h2', { style: { margin: '6px 0 12px' } }, 'What a connected agent can and cannot do'),

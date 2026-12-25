@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Alerts: what needs attention now, what is snoozed, and what happened before.
-import { h, clear, icon, blank, toast, busy, errorState, ago, dateTime, hubNow } from '../dom.js';
+import { h, clear, icon, blank, toast, busy, errorState, ago, dateTime, hubNow, stacked } from '../dom.js';
 import { api } from '../api.js';
 
 const num = (v) => String(+Number(v).toFixed(2));
@@ -100,7 +100,7 @@ export function alertsView(main, refresh) {
         h('td', h('b', words(a, true)[0]), a.simulated ? h('span.chip.aqua', { style: { 'margin-left': '8px' } }, 'Simulation') : null, h('div.small.faint', a.projectName)),
         h('td', dateTime(a.opened)), h('td', lasted(a.cleared - a.opened)), h('td', h('span', REASON[a.reason] || 'Ended'), a.acked ? h('div.small.faint', `Acknowledged ${dateTime(a.acked)}`) : null))));
       more.classList.toggle('hidden', !r.more);
-      clear(past).append(rows.children.length ? h('table.table', h('thead', h('tr', h('th', 'Alert'), h('th', 'Started'), h('th', 'Lasted'), h('th', 'How it ended'))), rows) : h('p.muted', 'No alert has ended yet.'));
+      clear(past).append(rows.children.length ? stacked(h('table.table', h('thead', h('tr', h('th', 'Alert'), h('th', 'Started'), h('th', 'Lasted'), h('th', 'How it ended'))), rows)) : h('p.muted', 'No alert has ended yet.'));
     } catch (e) {
       if (alive && !rows.children.length && e.code !== 'unauthenticated') clear(past).append(errorState(e, () => loadPast(true)));
     }

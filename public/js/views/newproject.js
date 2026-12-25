@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Project creation: a name is enough. What else is said here, folded away until it is wanted, goes into the
 // brief that your AI agent designs from.
-import { h, clear, icon, field, toast, copyText, money, segmented } from '../dom.js';
+import { h, clear, icon, field, toast, copyText, money, segmented, part as folded } from '../dom.js';
 import { api } from '../api.js';
-import { TIERS, METERS, SPARKS, DEFAULT_SETTINGS, composeBrief, settingsForm } from '../catalog.js';
+import { TIERS, METERS, SPARKS, DEFAULT_SETTINGS, composeBrief, settingsForm, chosen } from '../catalog.js';
 
 export function newProjectView(main) {
   let assistant = { available: false };
@@ -158,11 +158,10 @@ export function newProjectView(main) {
     h('button.btn.primary', { type: 'button', on: { click: () => create('dashboard') } }, icon('plus', 16), 'Create project')];
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); create('dashboard'); } });
 
-  const chosen = (...keys) => { const n = keys.filter((k) => draft.settings[k] !== 'undecided' && draft.settings[k] !== null).length; return n ? `${n} chosen` : ''; };
   const part = (title, about, text, ...body) => {
     const mark = h('span.small.muted');
     marks.push([mark, text]);
-    return h('details.card.part', h('summary', icon('down', 16), h('h3', title), mark), h('div.part-body', about ? h('p.muted', about) : null, body));
+    return folded(title, mark, about, body);
   };
 
   main.append(
@@ -174,9 +173,9 @@ export function newProjectView(main) {
     h('div.parts',
       part('How big is the idea?', 'Tap a size. It gives your AI a feeling for the effort.', () => TIERS[draft.tier]?.name ?? '', h('div.scale', range, ticks, detail)),
       part('Ideas to explore', 'Tap anything that excites you.', () => (draft.sparks.length ? `${draft.sparks.length} chosen` : ''), sparks),
-      part('Site and system', 'Where it lives and what it runs on.', () => chosen('environment', 'power', 'water'), forms.site),
-      part('Hardware and budget', 'Free, open tools and hardware come first.', () => chosen('controller', 'connectivity', 'skill', 'units', 'budget'), forms.hardware),
-      part('Twin and dashboard', 'How rich the interactive model and controls should be.', () => chosen('viz', 'vizDetail', 'dashboard', 'automation'), forms.twin),
+      part('Site and system', 'Where it lives and what it runs on.', () => chosen(draft.settings, 'site'), forms.site),
+      part('Hardware and budget', 'Free, open tools and hardware come first.', () => chosen(draft.settings, 'hardware'), forms.hardware),
+      part('Twin and dashboard', 'How rich the interactive model and controls should be.', () => chosen(draft.settings, 'twin'), forms.twin),
       part('Principles', 'Your AI keeps to these. Untick what does not fit.', () => (draft.principles ? 'Your choice' : 'Suggested by the app'), forms.principles),
       part('Read or change the brief', 'Written from what you say here. You can edit it freely.', () => (briefTouched ? 'Edited by you' : ''),
         h('div.row', h('button.btn.sm', { type: 'button', on: { click: () => copyText(brief.value, 'Brief copied') } }, icon('copy', 14), 'Copy'), resetBtn), brief),
