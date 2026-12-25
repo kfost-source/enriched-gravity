@@ -152,7 +152,7 @@ Strict-Transport-Security: max-age=63072000; includeSubDomains      (over HTTPS)
   to switch something off, even from the same address. Only a browser that is not trusted yet shares it.
   Accepted requests from controllers are limited one by one. App files, the health check and refused
   controller requests are not limited: they cost little.
-- Further rate limits apply per address (first setup, tokens and connecting an app: per IPv6 network) and per action (sign-in, step-up, approval codes, tokens,
+- Further rate limits apply per address (first setup, pairing, tokens and connecting an app: per IPv6 network) and per action (sign-in, step-up, approval codes, tokens,
   agent calls, commands, node sync).
 
 ## AI agents
@@ -227,7 +227,7 @@ is exactly the kind of feature that had to change. Instead:
   a wrong address use an allowance of their own, so they cannot lock the owner out.
 - The hub's own log never holds the address. The Caddy set up by `deploy/` leaves addresses out of its log as well. If you use another
   proxy, see to that yourself.
-- A **pairing code** for a program at the equipment has 12 characters, works once, for 10 minutes, and is kept only in memory. Each address on the
+- A **pairing code** for a program at the equipment has 12 characters, works once, for 10 minutes, and is kept only in memory. Each address (or IPv6 network) on the
   internet has 10 tries, and after 100 wrong ones altogether all codes end. The program then gets a key like any controller.
 - Such a program tells the hub the names of the sensors it found, never their readings, until the owner picks some. It cannot offer an output.
 

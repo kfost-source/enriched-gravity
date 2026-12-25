@@ -93,6 +93,7 @@ test('the other limits for strangers count an IPv6 network as one place, too', a
   const limits = {
     setup: [12, (h) => new Browser(hub).call('POST', '/api/setup/begin', { setupToken: 'x' }, h)],
     register: [10, (h) => hub.json('POST', '/oauth/register', {}, h)],
+    pairing: [10, (h) => hub.json('POST', '/api/node/v1/pair', { code: 'x' }, h)],
     token: [60, (h) => hub.json('POST', '/oauth/token', { grant_type: 'x' }, h)],
     'access token': [20, (h) => hub.json('POST', '/mcp', {}, { Authorization: `Bearer ${'x'.repeat(43)}`, ...h })],
   };
