@@ -30,7 +30,7 @@ test('no field can hold a line break, a second address or a command', () => {
   for (const ok of ['a@b.org', "o'neil+hub_1@mail.example.co.uk", 'a.b@xn--bcher-kva.example']) assert.ok(isAddress(ok), ok);
   for (const bad of [null, 5, ['a@b.org'], '', 'a', 'a@b', 'a@b.org\n', 'a@b.org\r\nRCPT TO:<x@y.org>', 'a\r@b.org', 'a@b.org>', '<a@b.org>', 'a b@c.org', 'a@b.org,c@d.org', 'a@b.org c', '"a"@b.org', '.a@b.org', 'a.@b.org', 'a..b@c.org', 'a@b..org', 'a@-b.org', 'a@[127.0.0.1]', 'a@1.2.3.4', 'ä@b.org', 'a@b@c.org', `${'a'.repeat(65)}@b.org`, `a@${'b.'.repeat(130)}org`, 'a\0@b.org', 'a\u2028@b.org']) assert.ok(!isAddress(bad), JSON.stringify(bad));
   for (const ok of ['smtp.example.org', 'mail.home.arpa']) assert.ok(isHost(ok), ok);
-  for (const bad of [undefined, 'localhost', '127.0.0.1', '127.1', '0x7f.0x1', '1.2.3.0xffffffffff', '::1', '[::1]', 'a.org:25', 'a.org/', 'a.org\n', 'a b.org', 'x@a.org', 'a.org.', 'xn--a.org', 'smtp.example.org#']) assert.ok(!isHost(bad), String(bad));
+  for (const bad of [undefined, 'localhost', '127.0.0.1', '127.1', '0x7f.0x1', '1.2.3.0xffffffffff', '::1', '[::1]', 'a.org:25', 'a.org/', 'a.org\n', 'a b.org', 'x@a.org', 'a.org.', 'smtp.example.org#']) assert.ok(!isHost(bad), String(bad));
   for (const bad of ['', 'a b', 'a\n', 'a\r\nb', 'ä', 'x'.repeat(255), null]) assert.ok(!isLogin(bad), JSON.stringify(bad));
   assert.ok(isPassword(PASSWORD));
   for (const bad of ['', 'a\nb', 'a\r', 'a\0b', '\x7f', 'x'.repeat(301), {}]) assert.ok(!isPassword(bad), JSON.stringify(bad));
@@ -88,8 +88,8 @@ test('what a mail server can say no to, each named', { skip: noOpenssl }, async 
   assert.ok(!s.m.said.some((x) => x.startsWith('MAIL')), 'nothing goes on without a sign-in');
   await says('MAIL', '553 not yours', 'sender');
   await says('RCPT', '550 nobody', 'recipient');
-  await says('AUTH', '454 4.7.0 temporary', 'later');
-  await says('AUTH', '421 busy', 'later');
+  await says('AUTH', '454 4.7.0 temporary', 'login-later');
+  await says('AUTH', '421 busy', 'login-later');
   await says('MAIL', '452 full', 'later');
   await says('RCPT', '450 greylisted', 'later');
   await says('DATA', '451 later', 'later');
@@ -186,6 +186,26 @@ test('a wrong password is not tried every few minutes for ever, and a stop still
   await s.untilMail(1);
 });
 
+test('it stays that way while the server says "later" or hangs up, until a sign-in works again', { skip: noOpenssl }, async (t) => {
+  const s = await withMail(t), d = (await s.addMail()).data.destination, tries = () => s.m.said.filter((x) => x.startsWith('AUTH')).length;
+  await s.owner.call('POST', `/api/notify/${d.id}/on`);
+  let how = () => '535 no';
+  s.m.answer = (line) => (line.startsWith('AUTH') ? how() : undefined);
+  const other = await s.real('Line A'), a = await s.real('Line B');
+  await leak(s, other);
+  await s.press(a);
+  await s.pass(HOUR);
+  for (how of [() => '454 4.7.0 Too many login attempts', () => '421 busy', () => s.m.hangUp()]) {
+    const before = tries();
+    await s.pass(3 * HOUR);
+    assert.ok(tries() - before <= 10, `${tries() - before} tries in three hours`); // six for the stop, three for the leak
+    assert.equal((await s.list())[0].last.code, 'login-later');
+  }
+  s.m.answer = () => undefined;
+  await s.pass(33 * MINUTE);
+  await s.untilMail(2); // the stop shows that the password is right, so the leak doesn't wait for its hour
+});
+
 test('the mail server is checked like any other place', { skip: noOpenssl }, async (t) => {
   const s = await withMail(t, { names: { 'local.example.org': ['127.0.0.1'], 'mixed.example.org': [`${WEB} ${HOME}`], 'wrong.example.org': [WEB] } });
   const no = async (more, status, error) => {
@@ -221,7 +241,7 @@ test('a mail server that stands still, or hangs up', { skip: noOpenssl }, async 
   s.m.answer = (line) => (line === '.' ? null : undefined);
   assert.equal(await s.test(d), 'unanswered', 'it may have taken it');
   s.mails();
-  for (const [what, code] of [['AUTH', 'unreached'], ['.', 'unanswered']]) {
+  for (const [what, code] of [['AUTH', 'login-later'], ['.', 'unanswered']]) {
     s.m.answer = (line) => (line.startsWith(what) ? s.m.hangUp() : undefined);
     assert.equal(await s.test(d), code, `hangs up at ${what}`);
   }

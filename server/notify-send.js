@@ -19,7 +19,7 @@ const REMEMBER = 24 * 3_600_000; // how long an address that was found can help 
 /**
  * Why a message did not go out. code: 'refused' (the server said no), 'unreached', 'blocked' (never allowed),
  * 'private' (in the home network, and nobody confirmed that), 'mixed' (there and on the internet), 'changed' (it leads to another computer than the owner
- * confirmed), 'plain' (not encrypted, on the internet), 'login', 'sender' or 'recipient' (a mail server said no to that), 'later' (it cannot take it at the moment), 'noway' (it offers no sign-in that the hub knows), 'unanswered' (the server took it, and hung up or said nothing in time) or 'off'
+ * confirmed), 'plain' (not encrypted, on the internet), 'login', 'sender' or 'recipient' (a mail server said no to that), 'login-later' (no to the sign-in for now), 'later' (it cannot take it at the moment), 'noway' (it offers no sign-in that the hub knows), 'unanswered' (the server took it, and hung up or said nothing in time) or 'off'
  * (not wanted any more)
  */
 export class NotSent extends Error {

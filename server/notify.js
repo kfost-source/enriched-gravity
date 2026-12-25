@@ -104,7 +104,7 @@ function of(d) {
   working.set(d.id, (o = { last: null, arrived: -Infinity, queues: QUEUES.map(queue) }));
   return o;
 }
-const worksAgain = (w) => Object.assign(w, { fails: 0, next: 0, code: null });
+const worksAgain = (w) => Object.assign(w, { fails: 0, next: 0, noLogin: false });
 const secretOf = (d) => JSON.parse(S.unseal(d.secret, `notify:${d.id}`));
 
 const SUBJECT = { test: 'test', alert: 'needs attention', reminder: 'reminder', ended: 'an alert ended', over: 'an alert is over' };
@@ -181,7 +181,7 @@ function consider(d, o, w, open, t, up) {
     const got = new Set(w.sent.flatMap((x) => x.keys)), atOnce = due.some((x) => isUrgent(x[1]) && untried(x) && !got.has(nameOf(x)));
     if (!atOnce && (up - w.tryAt < MINUTE || (up < w.next && !isNew))) return;
   } else {
-    if (up < w.next && !urgent && !(isNew && w.code !== 'login')) return; // with a wrong password, another alert is no reason to sign in more often
+    if (up < w.next && !urgent && !(isNew && !w.noLogin)) return; // with a wrong password, another alert is no reason to sign in more often
     // One alert that comes and goes must not keep the others back. Also not a pump, although it is urgent each time that it runs.
     const said = new Set(w.sent.flatMap((x) => x.keys));
     const room = due.some(([key]) => !said.has(key)) ? RESERVE : due.some((x) => isUrgent(x[1])) ? RESERVE / 2 : 0;
@@ -254,12 +254,15 @@ function result(d, o, w, error) {
   o.last = { at: now(), code };
   if (!error) {
     o.arrived = uptime();
+    for (const x of o.queues) if (x !== w && x.noLogin) worksAgain(x); // the password is right
     return worksAgain(w); // the other queue can still fail: the server may not take those, or not as many
   }
-  const after = w.name === 'rest' ? RETRY : { unanswered: RETRY_STOP_TAKEN, login: RETRY_STOP_LOGIN }[code] ?? RETRY_STOP;
+  // Until a sign-in works again, whatever else goes wrong in between.
+  if (code === 'login' || code === 'login-later') w.noLogin = true;
+  else if (['sender', 'recipient', 'unanswered'].includes(code)) w.noLogin = false;
+  const after = w.name === 'rest' ? RETRY : w.noLogin ? RETRY_STOP_LOGIN : code === 'unanswered' ? RETRY_STOP_TAKEN : RETRY_STOP;
   w.next = uptime() + (after[w.fails] ?? after.at(-1));
   w.fails++;
-  w.code = code;
   // Only where to, never the whole address: it can be a secret.
   if (w.fails === 1) log.warn('message_not_sent', `A message to ${d.host} could not be sent (${code}). It is tried again.`, code === 'failed' ? { error } : undefined);
 }

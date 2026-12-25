@@ -80,17 +80,19 @@ export function mail({ host, lan, login, password, still, begins }, m) {
       if (!good.includes(answer.code)) throw new NotSent(answer.code >= 400 && answer.code < 500 ? 'later' : why);
       return answer;
     };
+    /** After too many wrong passwords, some servers say "later" or just hang up. */
+    const signIn = (line, good) => say(line, good, 'login').catch((e) => { throw e.code === 'login' ? e : new NotSent('login-later'); });
     await say(null, [220]);
     answered();
     const { lines } = await say('EHLO [127.0.0.1]', [250]); // the name of this computer is nobody's business
     const ways = lines.find((x) => /^AUTH[ =]/i.test(x))?.toUpperCase().split(/[ =]/) ?? [];
     if (ways.includes('PLAIN')) {
       const both = base64(`\0${login}\0${password}`);
-      if ((await say(`AUTH PLAIN ${both}`, [235, 334], 'login')).code === 334) await say(both, [235], 'login'); // some want it in a line of its own
+      if ((await signIn(`AUTH PLAIN ${both}`, [235, 334])).code === 334) await signIn(both, [235]); // some want it in a line of its own
     } else if (ways.includes('LOGIN')) {
-      await say('AUTH LOGIN', [334], 'login');
-      await say(base64(login), [334], 'login');
-      await say(base64(password), [235], 'login');
+      await signIn('AUTH LOGIN', [334]);
+      await signIn(base64(login), [334]);
+      await signIn(base64(password), [235]);
     } else throw new NotSent('noway'); // it did not ask for a password, so it gets none
     await say(`MAIL FROM:<${m.from}>`, [250], 'sender');
     await say(`RCPT TO:<${m.to}>`, [250, 251], 'recipient');

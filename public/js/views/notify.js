@@ -7,12 +7,13 @@ import { PROVIDERS } from '../mail-providers.js';
 
 const LAST = {
   refused: 'The server refused it. Check the address, the topic and the token.',
-  unanswered: 'The server took it, but it, or a proxy in front of it, gave no answer in time. The message may have arrived. The hub tries again.',
+  unanswered: 'The server took it, but it, or a proxy in front of it, gave no answer in time. The message may have arrived.',
   unreached: 'The server was not reached, or its certificate is not right.',
   login: 'The mail server did not accept the user name and password. Many providers need an app password. If you changed it, remove this and add it again.',
   sender: 'The mail server does not send from this address with this sign-in.',
   recipient: 'The mail server did not accept the address that the message goes to, or does not let this sign-in send from your address.',
-  later: 'The mail server cannot take messages at the moment. The hub tries again.',
+  'login-later': 'The mail server did not accept the sign-in for now. Check the user name and password if this goes on.',
+  later: 'The mail server cannot take messages at the moment.',
   noway: 'The mail server offers no sign-in that the hub knows (PLAIN or LOGIN), so it was not given the password.',
   letter: 'The mail server did not take the message. It may hold it for spam, or not be a mail server on port 465.',
   blocked: 'The address leads to a place where the hub never sends messages.',
@@ -22,6 +23,7 @@ const LAST = {
   plain: 'On the internet, messages only go to https:// addresses.',
   failed: 'The hub could not make the message. Remove it and add it again.',
 };
+const AGAIN = ['unanswered', 'unreached', 'login-later', 'later'];
 const DETAIL = [['0', 'Only that something needs attention'], ['1', 'Also what it is'], ['2', 'Also readings and reasons']];
 const REMIND = [['0', 'Never'], ['60', 'Every hour'], ['360', 'Every 6 hours'], ['1440', 'Every day']];
 const EXAMPLE = { due: [{ kind: 'high', project: 'x', projectName: 'Pump station', subject: 't', label: 'Tank temperature', value: 31.2, bound: 28, unit: '°C', simulated: false }] };
@@ -69,7 +71,7 @@ export function outsideSection(host, refresh) {
   }
   function card(d) {
     const kind = { ntfy: 'ntfy', email: 'E-mail' }[d.type] ?? 'Webhook';
-    const last = d.last && (d.last.code ? h('p.small', icon('alert', 13), ' ', why(d.type, d.last.code), ' (', ago(d.last.at), ')') : h('p.small.muted', 'Last message delivered ', ago(d.last.at), '.'));
+    const last = d.last && (d.last.code ? h('p.small', icon('alert', 13), ' ', why(d.type, d.last.code), d.enabled && AGAIN.includes(d.last.code) ? ' The hub tries again.' : '', ' (', ago(d.last.at), ')') : h('p.small.muted', 'Last message delivered ', ago(d.last.at), '.'));
     return h('article.card.flat', { 'data-id': d.id },
       h('div.row.between.wrap.top',
         h('div.grow', h('h3', { style: { 'overflow-wrap': 'anywhere' } }, `${kind}: ${d.to ?? d.host}`), h('div.row.wrap.mt', d.enabled ? say('On', 'ok') : say('Off'), d.lan ? say('In your network') : null, d.plain ? say('Not encrypted', 'warn') : null, d.failing ? say('Not arriving', 'warn') : null)),

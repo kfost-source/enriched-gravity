@@ -377,7 +377,7 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
   The mail server is looked up and checked like any other place. An address, user name or password with a line break is refused, and the text is encoded, so nothing in it can become a command,
   a header or a second recipient. The subject says only what kind of message it is. The hub greets the server without its name. The password and both addresses are encrypted; the page shows
   the owner where the mail goes, but never the password. It can open the mailbox, so use an app password, or a mailbox made for this. If the server refuses the
-  password, a stop is tried every 30 minutes only after the first tries, so that the provider does not lock the mailbox. Both providers can read the mail.
+  password, an open stop is tried only every 30 minutes after the first tries, which makes it less likely that the provider locks the mailbox. A new stop, or a restart of the hub, begins with the first tries again. Both providers can read the mail.
 - **Topic, token and the whole address** (for a webhook, its path can be a secret) are encrypted like other secrets, and not shown again. The name and port of the server, and
   the addresses in the own network that the owner confirmed, are not: they are in the database, the audit log, the log and the file `notified`, and the page shows the name. They are part of a backup; after a restore every place is off until the owner
   switches it on.
