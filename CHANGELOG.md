@@ -51,7 +51,7 @@ devices, controllers and AI connections.
   Node-RED, Python and more. The readings that arrive are listed, and you pick which ones go on the dashboard.
 - **A program at home** (`hardware/home.py`) finds Zigbee2MQTT, ESPHome, Tasmota and other devices that use MQTT, and passes on the readings you
   pick to a hub somewhere else. It is paired with a one-time code instead of a copied key.
-- **Home Assistant:** the program at home also offers the sensors that Home Assistant knows, with an access token that never leaves your home. Its switches,
+- **Home Assistant:** the program at home also offers the sensors that Home Assistant knows, with an access token that the hub never gets. Its switches,
   lights and fans can be used after your approval on that computer. Only tested with a pretend Home Assistant. See [the steps](hardware/DEVICES.md#home-assistant).
 - **Solar inverters, batteries, power meters and industrial controllers** that speak Modbus over the network: the program at home finds those that describe
   themselves (SunSpec), has a list of other meters and car chargers, and takes registers that you enter. It only reads. See

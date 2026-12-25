@@ -247,7 +247,7 @@ def command_find(args):
 def find_in_home_assistant(args):
     """Its switches only: home.py passes on the sensors that are picked in the app, without devices.json."""
     try:
-        server = {"url": eg_homeassistant.address_from(args.server), "token_file": args.token_file}
+        server = {"url": eg_homeassistant.address_from(args.server), "token_file": args.token_file, **({"ca_file": args.ca_file} if args.ca_file else {})}
         found = eg_homeassistant.look(server, os.path.dirname(os.path.abspath(args.out)))
     except (OSError, ValueError) as e:
         raise DeviceError(str(e))
@@ -398,6 +398,7 @@ def main():
     p.add_argument("--user", help="user name for the server")
     p.add_argument("--password-file", help="a file that holds only the password, beside devices.json")
     p.add_argument("--token-file", help="for the switches of Home Assistant: the server is its address, and this file, beside devices.json, holds only the access token")
+    p.add_argument("--ca-file", help="with --token-file and https: the certificate (PEM) of your own certificate authority, beside devices.json")
     p.add_argument("--tls", action="store_true", help="use an encrypted connection")
     p.add_argument("--seconds", type=int, default=6, help="how long to listen (default 6)")
     p.add_argument("--out", default="devices.json", help="the file to write (default devices.json)")

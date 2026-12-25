@@ -534,7 +534,7 @@ class Trust(WithPretend):
         if os.name == "posix":
             self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
         # A mistake later on leaves what works alone.
-        answers = "127.0.0.1:%d\n%s/\nyes\n\n" % (closed, self.there.url.replace("127.0.0.1", "localhost"))
+        answers = "127.0.0.1:%d\n%s/\nyes\n\nno\n" % (closed, self.there.url.replace("127.0.0.1", "localhost"))
         with unittest.mock.patch("sys.stdin", io.StringIO(answers)), unittest.mock.patch.object(ha.getpass, "getpass", lambda text: "wrong"), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(ha.set_up(self.folder, home.ask, self.settings), self.settings)
         self.assertEqual(ha.Server(self.settings, self.folder).token, TOKEN)
@@ -542,6 +542,8 @@ class Trust(WithPretend):
             self.assertEqual(ha.set_up(self.folder, home.ask, self.settings), self.settings, "the token that is there still works")
         with unittest.mock.patch("sys.stdin", io.StringIO("\n")), contextlib.redirect_stdout(io.StringIO()):
             self.assertIsNone(ha.set_up(self.folder, home.ask, None))
+        with unittest.mock.patch("sys.stdin", io.StringIO("\nyes\n")), contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(ha.set_up(self.folder, home.ask, self.settings), "it can be removed")
 
     def set_up(self, answers, old):
         """What the questions come to, with a new token, kept the way home.py keeps it."""
@@ -587,9 +589,16 @@ class Trust(WithPretend):
         self.assertEqual((kept["url"], kept["ca_file"]), (url, "own.pem"))
         self.assertEqual([f["label"] for f in ha.look(kept, self.folder)], ["Tank"])
         self.assertEqual(self.set_up(url + "\n", kept), kept)
+        self.there.set("switch.pump", "off", friendly_name="Pump")
+        out = os.path.join(self.folder, "devices.json")
+        found = subprocess.run([sys.executable, os.path.join(HERE, "..", "hardware", "devices.py"), "find", url, "--token-file", kept["token_file"], "--ca-file", "own.pem", "--out", out],
+                               input=b"all\n60\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=60)
+        self.assertEqual(found.returncode, 0, found.stdout.decode())
+        with open(out, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["io"]["homeassistant"]["ca_file"], "own.pem")
         # Later it has one that this computer accepts by itself, so the file is no longer needed.
         with unittest.mock.patch.dict(os.environ, SSL_CERT_FILE=own):
-            for name in ("other.pem", "missing.pem", "own.cnf"):
+            for name in ("other.pem", "missing.pem", "own.cnf", "."):
                 self.assertEqual(self.set_up(url + "\n", dict(kept, ca_file=name)), {k: v for k, v in kept.items() if k != "ca_file"})
 
     def test_a_token_goes_only_where_it_belongs(self):

@@ -91,7 +91,7 @@ The hub shows the first line with its own address and a one-time code. The progr
 
 It only connects outward, so your router needs no open port. To answer the questions again, delete `home.json` in that folder.
 Devices with Modbus and the sensors of Home Assistant then count as new ones: add them in the app again.
-To add or remove devices with Modbus only, start it once with `--add modbus`. For Home Assistant, that is `--add homeassistant`.
+To add or remove devices with Modbus only, start it once with `--add modbus`. For Home Assistant, that is `--add homeassistant`; an empty address removes it.
 
 The list for the hub has room for up to 200 sensors. Those you added come first and are read also if they don't fit, and the kinds of devices share the rest. If something didn't fit, the
 program says what, and how to get it.
@@ -147,6 +147,8 @@ Switches in `devices.json` keep the address and the token from before. To use th
 python3 hardware/devices.py find homeassistant.local --token-file homeassistant-token-1a2b3c.txt --out ~/enriched-gravity-home/devices.json
 python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json
 ```
+
+If its certificate comes from a certificate authority of your own, add `--ca-file FILE` to `find`.
 
 They count as switched only when Home Assistant reports it. One whose state Home Assistant only assumes is refused. If something else switches one on, it
 is switched back, so take it out of your automations there. Home Assistant asks some devices for their state only now and then, so that can take a while to be noticed.
