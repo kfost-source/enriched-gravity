@@ -55,6 +55,8 @@ def must(good, what):
 
 def check_settings(settings):
     must(isinstance(settings, dict) and isinstance(settings.get("devices"), list) and len(settings["devices"]) <= MOST_DEVICES, "\"devices\"")
+    used = settings.get("used", [])
+    must(isinstance(used, list) and all(isinstance(id_, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,39}", id_) for id_ in used), "\"used\"")
     seen = set()
     for d in settings["devices"]:
         must(isinstance(d, dict) and isinstance(d.get("id"), str) and re.fullmatch(r"[a-z][a-z0-9_]{0,39}", d["id"]) and d["id"] not in seen, "an \"id\"")
@@ -85,6 +87,7 @@ class Parted:
     """What a device has is read in pieces. One that fails doesn't take the others with it: it is read last the next time."""
 
     def __init__(self):
+        self.missing = False            # is a part of it not seen?
         self.failed, self.turn = {}, 0  # when each piece failed the last time, counted in tries
         self.unread = []                # the pieces of the last round that gave no answer
 
@@ -127,7 +130,7 @@ class SunSpec(Parted):
 
     def __init__(self, settings):
         super().__init__()
-        self.settings, self.unit, self.count, self.blocks, self.missing, self.when = settings, settings["unit"], None, [], False, 0
+        self.settings, self.unit, self.count, self.blocks, self.when = settings, settings["unit"], None, [], 0
         self.points = {key: (label, unit) for key, label, unit in settings["points"]}
         # Equal parts without a serial number: only their order tells them apart, so it is looked at in each round.
         parts = settings["parts"]
@@ -171,8 +174,8 @@ class SunSpec(Parted):
         asked = time.monotonic()
         try:
             got = eg_sunspec.read_block(bus, self.unit, block)
-            # Another part may have come to this place since, such as the next meter when one is switched off.
-            if len(self.settings["parts"]) > 1 and not same_part(eg_sunspec.who(bus, self.unit, at), self.settings["parts"][i - 1]):
+            # Another part may have come to this place since, such as the next meter when one is switched off, or behind a gateway another device.
+            if not same_part(eg_sunspec.who(bus, self.unit, at), self.settings["parts"][i - 1]):
                 raise OSError("its parts have moved")
         except OSError as e:
             if not isinstance(e, Refused) or e.no_such:
@@ -243,7 +246,12 @@ class Listed(Parted):
 
     def read(self, bus, piece):
         run, out, asked = piece[1], {}, time.monotonic()
-        data = bus.read(self.unit, run["function"], run["start"], run["end"] - run["start"])
+        try:
+            data = bus.read(self.unit, run["function"], run["start"], run["end"] - run["start"])
+        except Refused as e:
+            if e.gone:
+                self.count = None  # another device may answer there the next time
+            raise
         for p in run["points"]:
             place = 2 * (p["register"] - run["start"])
             value = self.value(p, data[place:place + 2 * FORMATS[p["format"]][0]])
@@ -253,7 +261,7 @@ class Listed(Parted):
 
     def fetch(self, bus, wanted=None, first=()):
         bus.open()
-        if bus.count != self.count:
+        if bus.count != self.count or wanted is None:
             self.recognise(bus)
         return self.pieces(bus, [((run["function"], run["start"]), run) for run in self.runs(wanted)], self.read, first)
 
@@ -300,6 +308,7 @@ class Line(threading.Thread):
         if not wanted and not look:
             w.values = {}
             return False
+        self.bus.end = now + LOOK_SECONDS  # the others behind this address wait
         try:
             got = w.device.fetch(self.bus, None if look else wanted, wanted)
         except Exception as e:  # whatever a device sends, the others go on
@@ -316,7 +325,8 @@ class Line(threading.Thread):
         kept = {key: old for key, old in w.values.items() if key not in got and w.device.waits(key)}
         w.fails, w.problem, w.values = 0, None, dict(kept, **got)
         if look:
-            w.looked = now
+            # If something gave no answer, the next look comes soon.
+            w.looked = now - LOOK_EVERY + FIND_AGAIN if w.device.unread or w.device.missing else now
             more = {key: (label, unit) for key, (label, unit, *_) in got.items() if key not in w.offered}
             if more and len(w.offered) + len(more) <= MOST_READINGS:
                 w.offered.update(more)
@@ -361,6 +371,14 @@ class Source:
             return None
         for line in self.lines.values():
             line.news = False
+        try:
+            return self.listed()
+        except Exception:
+            for line in self.lines.values():
+                line.news = True
+            raise
+
+    def listed(self):
         out = []
         for id_, (line, w) in self.devices.items():
             for key, (label, unit) in list(w.offered.items()):
@@ -470,15 +488,18 @@ def look(place):
     return out, bus.answered
 
 
-def why_not(host, port):
-    bus = Modbus(host, port)
-    try:
-        bus.open()
-        return "It takes a connection, but does not answer like a Modbus device"
-    except (OSError, ValueError) as e:
-        return "No connection: %s" % clean(str(e))
-    finally:
-        bus.close()
+def why_not(host, ports):
+    problems = []
+    for port in ports:
+        bus = Modbus(host, port)
+        try:
+            bus.open()
+            return "Port %d takes a connection, but does not answer like a Modbus device" % port
+        except (OSError, ValueError) as e:
+            problems.append("No connection on port %d: %s" % (port, clean(str(e))))
+        finally:
+            bus.close()
+    return problems[0]
 
 
 def try_out(d):
@@ -535,7 +556,7 @@ def short_text(longest, empty=False):
 
 def ask_registers(ask, d):
     """The owner enters where the readings are, and sees at once what is there."""
-    print("The list of registers is in the device's manual. Addresses count from 0 here: if the manual counts from 1, or writes 40001 or 30001 for the first one, take 1 less.")
+    print("The list of registers is in the device's manual. Addresses count from 0 here. If the manual counts from 1, take 1 less. If it writes 40001 or 30001 for the first one, take away 40001 or 30001.")
     d.update(type="own", points=[])
     forms, taken = ", ".join(FORMATS), set()
 
@@ -613,8 +634,8 @@ def is_same(old, d):
     return any(p in old["parts"] for p in d["parts"]) if here else bool(d["parts"][0]["serial"]) and old["parts"][0] == d["parts"][0]
 
 
-def add(devices, d):
-    """Put it in the list. A SunSpec device that was known already keeps its id, so that its readings go on under their names."""
+def add(devices, d, used=()):
+    """Put it in the list, not under an id that was `used` before: the hub may still have its readings picked. A SunSpec device that was known already keeps its id, so that its readings go on under their names."""
     same = [o for o in devices if is_same(o, d)]
     if same:
         old = same[0]
@@ -634,11 +655,12 @@ def add(devices, d):
     name, n = d["name"], 2
     while d["name"] in names:
         d["name"], n = "%s %d" % (name[:36], n), n + 1
-    devices.append(dict(d, id=key_for(d["name"], {o["id"] for o in devices})))
+    devices.append(dict(d, id=key_for(d["name"], {o["id"] for o in devices} | set(used))))
 
 
 def set_up(folder, ask, old):
     devices = list(old["devices"]) if old else []
+    used = sorted({d["id"] for d in devices} | set(old.get("used", ()) if old else ()))
     if devices:
         print("\nThese are read with Modbus:")
         for i, d in enumerate(devices, 1):
@@ -663,7 +685,7 @@ def set_up(folder, ask, old):
         with concurrent.futures.ThreadPoolExecutor(16) as pool:
             for (host, port), (found, modbus) in zip(places, pool.map(look, places)):
                 if found or (modbus and not any((d["host"], d["port"]) == (host, port) for d in devices)):
-                    offer(ask, devices, found, host, port)
+                    offer(ask, devices, used, found, host, port)
                 elif not modbus:
                     print("  Something listens at %s, port %d, but it does not answer like a Modbus device." % (host, port))
         if not places:
@@ -672,26 +694,29 @@ def set_up(folder, ask, old):
     while place and len(devices) < MOST_DEVICES:
         host, port, *unit = place
         print("Asking %s ..." % host, flush=True)
-        for port in (port,) if port else PORTS:
+        ports = (port,) if port else PORTS
+        for port in ports:
             found, modbus = look((host, port, *unit))
             if found or modbus:
                 break
         if found or modbus:
-            offer(ask, devices, found, host, port, *unit)
+            offer(ask, devices, used, found, host, port, *unit)
         else:
-            print("  %s. Is Modbus TCP switched on in the device?" % why_not(host, port))
+            print("  %s. Is Modbus TCP switched on in the device?" % why_not(host, ports))
             if ask("  Say what it is anyway? (yes or no): ", yes):
-                offer(ask, devices, [], host, place[1] or PORTS[0], *unit)
+                offer(ask, devices, used, [], host, place[1] or PORTS[0], *unit)
         place = ask("\nAddress of another device (empty if that is all): ", lambda a: place_from(a) if a else None)
-    return {"devices": devices[:MOST_DEVICES]} if devices else None
+    kept = devices[:MOST_DEVICES]
+    forgotten = [id_ for id_ in used if id_ not in {d["id"] for d in kept}]
+    return {"devices": kept, **({"used": forgotten} if forgotten else {})} if kept or forgotten else None
 
 
-def offer(ask, devices, found, host, port, unit=None):
+def offer(ask, devices, used, found, host, port, unit=None):
     """Add what was found. If it doesn't say what it is, the owner does."""
     for d in found:
         try_out(d)
-        add(devices, d)
+        add(devices, d, used)
     if not found:
         d = ask_type(ask, host, port, unit)
         if d:
-            add(devices, d)
+            add(devices, d, used)

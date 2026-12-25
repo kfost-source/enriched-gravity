@@ -182,7 +182,7 @@ Good to know:
 - For a KEBA P40 with software older than 1.2.1 don't pick P30: it counts energy in another unit.
 - If another device gets the address one day, nothing is read from it as long as the program can tell them apart: that works for devices that describe
   themselves and for the EM24 and SDM120. For all others it can't, so the fixed address matters. For a device that describes itself with a serial number,
-  `--add modbus` finds the new address and its readings keep their names.
+  `--add modbus` finds the new address and its readings keep their names. A device that you forget and add again counts as a new one.
 - For registers that you enter, the program can't know which number your device uses for "no value".
 
 The readings are fetched every 5 seconds, only those you picked. Every 10 minutes the program looks at the others, to see what the device has.
