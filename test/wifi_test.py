@@ -578,6 +578,8 @@ class AtHome(Base):
         for bad in (None, {}, {"devices": 5}, {"devices": [5]}, {"devices": [dict(good, kind="x")]}, {"devices": [dict(good, address="8.8.8.8")]}, {"devices": [dict(good, points=[])]},
                     {"devices": [dict(good, points={"a": {"label": 5, "unit": "", "type": "number"}})]}, {"devices": [good] * 61}):
             self.assertRaises(ValueError, source.check_settings, bad)
+        self.assertEqual(source.repair({"devices": [5, dict(good, kind="x"), good, dict(good, points=5)]}), {"devices": [good]})
+        self.assertIsNone(source.repair({"devices": [5]}))
 
 
 class Looking(Base):

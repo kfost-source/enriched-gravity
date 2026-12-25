@@ -666,6 +666,9 @@ def set_up(folder, ask, old):
         url, ca_file = again or (ask("\nAddress of your Home Assistant, such as homeassistant.local (empty if you have none): ", lambda answer: address_from(answer) if answer else None), None)
         again = None
         if url is None:
+            if old and ask("Stop reading from %s? Its sensors then get no more readings (yes or no): " % old["url"], yes):
+                print("Delete its access token in Home Assistant too, unless devices.json uses it.")
+                return None
             return old
         here = bool(old) and old["url"] == url
         settings, found = dict(old) if here else {"url": url, "token_file": "none yet"}, None
@@ -683,9 +686,12 @@ def set_up(folder, ask, old):
                 settings, found = look_with_token(settings, folder, old, ask)
         except EOFError:
             raise DeviceError("no answer, so nothing was written")
-        except ssl.SSLCertVerificationError as e:
+        except (ssl.SSLError, FileNotFoundError, IsADirectoryError, PermissionError) as e:
             if ca_file is None and "ca_file" in settings:
-                again = url, ""  # it may have a certificate now that everybody accepts
+                again = url, ""  # that file may be gone or damaged, or no longer needed
+                continue
+            if not isinstance(e, ssl.SSLCertVerificationError):
+                print("  That did not work: %s" % clean(e))
                 continue
             print("  Its certificate is not accepted: %s" % clean(e.verify_message))
             ca_file = ask("If it comes from a certificate authority of your own, put that one's certificate (PEM) into %s and type the name of the file (empty for another address): " % folder)

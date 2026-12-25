@@ -343,6 +343,80 @@ class Running(Case):
         self.assertTrue(until(lambda: it.value("modbus:there/a")[0] == 5, 3))
         self.assertTrue(it.devices["slow"][1].fails)
 
+    def test_a_slow_device_is_read_all_the_same(self):
+        """Finding its models takes almost as long as the limit for one round, and so does reading them."""
+        point = {"key": "a", "label": "A", "unit": "", "function": 3, "register": 0, "format": "uint16", "swapped": False, "factor": 1}
+        device = self.device({1: sunspec(common("M", "X", "S1"), *[model(120, 26)] * 20, inverter()), 2: {i: i for i in range(0, 40)}})
+        base = {"host": "127.0.0.1", "port": device.port}
+        slow = dict(base, id="slow", name="Slow", unit=1, type="sunspec", parts=[{"maker": "M", "model": "X", "serial": "S1"}], points=[["1.ac.power", "Inverter power", "W"]])
+        many = dict(base, id="many", name="Many", unit=2, type="own", points=[dict(point, key="a%d" % i, label="A %d" % i, register=i) for i in range(40)])
+        device.refuse = lambda address, count: time.sleep(0.02) or 0
+        self.soon(LOOK_SECONDS=0.4, EVERY=0.05)
+        it = self.running(slow, many)
+        it.results()
+        self.assertTrue(until(lambda: it.value("modbus:slow/1.ac.power")))
+        seen = set()
+
+        def all_of_them():
+            for i in range(40):
+                with contextlib.suppress(OSError):
+                    if it.value("modbus:many/a%d" % i)[0] == i:
+                        seen.add(i)
+            return len(seen) == 40
+        self.assertTrue(until(all_of_them), "each has its turn: %s" % sorted(seen))
+        self.assertLess(device.connections, 3, "too little time is no reason to begin anew")  # it ends once if the first look comes before anybody asks
+
+    def test_something_missing_for_good_is_looked_for_less_and_less(self):
+        device = self.device({1: sunspec(*HOUSE)})
+        d = self.found(device)
+        device.units[1] = sunspec(*HOUSE[:2])
+        self.soon(EVERY=0.01, FIND_AGAIN=0.05, LOOK_EVERY=100)
+        it = self.running(d)
+        it.results()
+        w = it.devices["roof"][1]
+        self.assertTrue(until(lambda: w.again > 0.5))
+        self.assertLess(device.connections, 8)
+        self.assertTrue(until(lambda: it.value("modbus:roof/1.ac.power")))
+        self.assertTrue(until(lambda: it.value("modbus:roof/1.ac.power") and w.device.again > 0.5), "nor is all of it searched all the time while something is picked")
+        searched = len([1 for *_, count in device.asked if count == 2])
+        time.sleep(0.3)
+        self.assertLess(len([1 for *_, count in device.asked if count == 2]) - searched, 10)
+
+    def test_silent_after_the_last_model(self):
+        registers = sunspec(*HOUSE)
+        end = max(registers) - 1
+        device = self.device({1: registers})
+        d = self.found(device)
+        device.refuse = lambda address, count: time.sleep(0.4) or 0 if address >= end else 0
+        self.soon(EVERY=0.05, FIND_AGAIN=100)
+        with unittest.mock.patch.object(eg_modbus, "ANSWER_SECONDS", 0.2):
+            it = self.running(d)
+            it.devices["roof"][0].bus.seconds = 0.2
+            it.results()
+            self.assertTrue(until(lambda: it.value("modbus:roof/1.ac.power")))
+            time.sleep(0.5)
+            before = device.connections
+            for _ in range(10):
+                it.value("modbus:roof/1.ac.power")
+                time.sleep(0.1)
+            self.assertEqual(device.connections, before, "one connection is enough")
+
+    def test_a_kind_that_was_exchanged_while_nobody_asked(self):
+        sdm = {**{i: 0 for i in range(0x160)}, 0x0C: 0x447A, 0xFC02: 0x20}
+        point = {"key": "a", "label": "A", "unit": "", "function": 3, "register": 0, "format": "uint16", "swapped": False, "factor": 1}
+        device = self.device({1: sdm, 2: {0: 5}}, functions=(3, 4))
+        base = {"host": "127.0.0.1", "port": device.port}
+        self.soon(EVERY=0.05)
+        it = self.running(dict(base, id="roof", name="Meter", unit=1, type="eastron_sdm120"), dict(base, id="there", name="There", unit=2, type="own", points=[point]))
+        it.results()
+        self.assertTrue(until(lambda: it.value("modbus:there/a")[0] == 5 and it.devices["roof"][1].looked))
+        time.sleep(0.2)
+        device.units[1] = {**sdm, 0xFC02: 0x99}
+        with contextlib.suppress(OSError):
+            it.value("modbus:roof/power")
+        self.assertTrue(until(lambda: "another kind" in (it.devices["roof"][1].problem or "")))
+        self.assertEqual(it.devices["roof"][1].values, {})
+
     def test_what_was_busy_is_looked_at_again_soon(self):
         device = self.device({1: sunspec(*HOUSE)})
         d = self.found(device)
@@ -416,7 +490,7 @@ class Running(Case):
         device.refuse, device.units[1] = None, sunspec(*HOUSE[:2])
         self.assertEqual(got.fetch(bus, {"1.ac.power"})["1.ac.power"][2], 432.1)
         device.units[1] = sunspec(*HOUSE)
-        with unittest.mock.patch.object(source, "FIND_AGAIN", 0):
+        with unittest.mock.patch.object(got, "again", 0):
             self.assertEqual(got.fetch(bus, {"2.meter.power"})["2.meter.power"][2], -1500)
 
     def test_equal_parts_without_serial_numbers_are_never_mixed_up(self):
@@ -496,7 +570,7 @@ class Running(Case):
             got, bus = source.made(d), self.bus(device)
             self.assertEqual(got.fetch(bus)["1.ac.power"][2], 432.1)
             device.refuse = None
-            with unittest.mock.patch.object(source, "FIND_AGAIN", 0):
+            with unittest.mock.patch.object(got, "again", 0):
                 self.assertEqual(got.fetch(bus, {"2.meter.power"})["2.meter.power"][2], -1500)
             device.refuse = lambda address, count: code if address == 40002 + 68 else 0  # now the first model, while connected
             with contextlib.suppress(eg_modbus.Refused):
@@ -557,25 +631,43 @@ class Questions(Case):
         device = self.device({1: sunspec(*HOUSE)})
         with unittest.mock.patch.object(source, "own_network", lambda: "192.168.1"), unittest.mock.patch.object(source, "scan", lambda n: [("127.0.0.1", device.port)]):
             settings = self.set_up("yes", "")
-        self.assertEqual([(d["id"], d["type"], len(d["points"])) for d in settings["devices"]], [("sunny_roof_5", "sunspec", 15)])
+        roof, = settings["devices"]
+        self.assertRegex(roof["id"], "^sunny_roof_5_[0-9a-f]{8}$")
+        self.assertEqual((roof["type"], len(roof["points"])), ("sunspec", 15))
         self.assertIn("Inverter power: 432.1 W", self.said.getvalue())
         device.close()
         # The same device at a new address keeps its name; another one of the same kind gets its own.
         moved = self.device({1: sunspec(*HOUSE)})
         other = self.device({1: sunspec(common("Sunny", "Roof 5", "S7"), inverter())})
         settings = self.set_up("", "127.0.0.1:%d" % moved.port, "127.0.0.1:%d" % other.port, "", old=settings)
-        self.assertEqual([(d["id"], d["port"]) for d in settings["devices"]], [("sunny_roof_5", moved.port), ("sunny_roof_5_2", other.port)])
+        self.assertEqual([d["port"] for d in settings["devices"]], [moved.port, other.port])
+        self.assertEqual(settings["devices"][0]["id"], roof["id"])
+        second = settings["devices"][1]["id"]
         settings = self.set_up("1", "", old=settings)
-        self.assertEqual([d["id"] for d in settings["devices"]], ["sunny_roof_5_2"])
-        self.assertEqual(settings["used"], ["sunny_roof_5"])
-        third = self.device({1: sunspec(common("Sunny", "Roof 5", "S8"), inverter())})
-        settings = self.set_up("", "127.0.0.1:%d" % third.port, "", old=json.loads(json.dumps(settings)))
-        self.assertEqual([d["id"] for d in settings["devices"]], ["sunny_roof_5_2", "sunny_roof_5_3"], "the hub may still have readings of the forgotten one picked")
-        none = self.set_up("all", "no", old=settings)
-        self.assertEqual(none, {"devices": [], "used": ["sunny_roof_5", "sunny_roof_5_2", "sunny_roof_5_3"]})
-        it = source.start(none, ".", None)
-        self.assertIsNone(it.results())
-        it.close()
+        self.assertEqual([d["id"] for d in settings["devices"]], [second])
+        self.assertIsNone(self.set_up("all", "no", old=settings))
+
+    def test_no_device_gets_the_id_of_an_earlier_one(self):
+        """The hub may still have its readings picked, and those of the new one would go out unasked."""
+        device = self.device({1: sunspec(common("Sunny", "Roof 5", "S1"), inverter())})
+        at = "127.0.0.1:%d" % device.port
+        first = self.set_up(at, "")
+        device.units[1] = sunspec(common("Sunny", "Roof 5", "S2"), inverter())
+        for answers, old in (((at, ""), None), (("1", at, ""), first), ((at, ""), source.repair({"devices": [dict(first["devices"][0], unit=300)]}))):  # home.json deleted, forgotten, damaged
+            again = self.set_up(*answers, old=old)
+            self.assertEqual(len(again["devices"]), 1)
+            it = home.Home(True, lambda line: None)
+            it.sources = {"modbus": self.running(*again["devices"])}
+            it.look()
+            it.incoming({"picked": ["modbus:%s/1.ac.power" % first["devices"][0]["id"]]}, {})
+            it.confirmed = [it.public(f) for f in it.offered.values()]
+            self.assertTrue(until(lambda: it.sources["modbus"].devices[again["devices"][0]["id"]][1].looked))
+            self.assertEqual(it.outgoing(), {"readings": {}})
+
+    def running(self, *settings):
+        it = source.start({"devices": list(settings)}, ".", lambda line: None)
+        self.addCleanup(it.close)
+        return it
 
     def test_a_part_that_is_away_keeps_its_number(self):
         device = self.device({1: sunspec(*HOUSE)})
@@ -672,8 +764,9 @@ class Questions(Case):
         silent.silent = True
         with socket.create_server(("127.0.0.1", 0)) as server:
             gone = server.getsockname()[1]
-        self.assertIn("Port %d takes a connection" % silent.port, source.why_not("127.0.0.1", (gone, silent.port)))
-        self.assertIn("No connection on port %d" % gone, source.why_not("127.0.0.1", (gone,)))
+        self.assertIn("Port %d takes a connection" % silent.port, source.why_not("127.0.0.1", (gone, silent.port))[0])
+        self.assertEqual(source.why_not("127.0.0.1", (gone, silent.port))[1], silent.port, "and that one is set up")
+        self.assertIn("No connection on port %d" % gone, source.why_not("127.0.0.1", (gone,))[0])
 
     def test_addresses(self):
         self.assertEqual([source.place_from(a) for a in ("10.0.0.2", "roof.local:1502", "10.0.0.2:502/126", "10.0.0.2/3", "[fd12::1]:502")], [("10.0.0.2", None), ("roof.local", 1502), ("10.0.0.2", 502, 126), ("10.0.0.2", None, 3), ("fd12::1", 502)])
@@ -688,11 +781,18 @@ class Questions(Case):
                        {"type": "own", "points": [{"key": "a", "label": "A", "unit": "", "function": 3, "register": 0, "format": ["int16"], "swapped": False, "factor": 1}]}):
             with self.subTest(change), self.assertRaises(ValueError):
                 source.check_settings({"devices": [dict(good, **change)]})
-        for wrong in (None, [], {}, {"devices": 5}, {"devices": [good, good]}, {"devices": [5]}, {"devices": [good], "used": ["A"]}, {"devices": [good], "used": 5}):
+        for wrong in (None, [], {}, {"devices": 5}, {"devices": [good, good]}, {"devices": [5]}):
             self.assertRaises(ValueError, source.check_settings, wrong)
 
 
 class Files(unittest.TestCase):
+    def test_what_is_in_order_in_damaged_settings_stays(self):
+        good = {"id": "a", "name": "A", "host": "h", "port": 502, "unit": 1, "type": "eastron_sdm630"}
+        damaged = {"devices": [good, dict(good, id="b", unit=300), dict(good, id=["c"]), 5, dict(good)]}
+        self.assertRaises(ValueError, source.check_settings, damaged)
+        self.assertEqual(source.repair(damaged), {"devices": [good]})
+        self.assertIsNone(source.repair({"devices": [5]}))
+
     def test_nothing_here_can_write(self):
         """The functions that write are 5, 6, 15, 16, 21, 22 and 23. Only one place makes a request, and it takes 3 and 4."""
         for name in ("eg_modbus.py", "eg_modbus_home.py", "eg_modbus_types.py", "eg_sunspec.py"):

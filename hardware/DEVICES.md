@@ -91,7 +91,8 @@ The hub shows the first line with its own address and a one-time code. The progr
 4. sends the readings of the sensors that you add in the app, and of no others.
 
 It only connects outward, so your router needs no open port. To answer the questions again, delete `home.json` in that folder.
-To look for Wi-Fi devices again, or to add or remove devices with Modbus only, start it once with `--add wifi` or `--add modbus`. For Home Assistant, that is `--add homeassistant`.
+Devices with Modbus and the sensors of Home Assistant then count as new ones: add them in the app again. Wi-Fi devices keep their names.
+To look for Wi-Fi devices again, or to add or remove devices with Modbus only, start it once with `--add wifi` or `--add modbus`. For Home Assistant, that is `--add homeassistant`; an empty address removes it.
 
 The list for the hub has room for up to 200 sensors. Those you added come first and are read also if they don't fit, and the kinds of devices share the rest. If something didn't fit, the
 program says what, and how to get it.
@@ -149,6 +150,8 @@ Switches in `devices.json` keep the address and the token from before. To use th
 python3 hardware/devices.py find homeassistant.local --token-file homeassistant-token-1a2b3c.txt --out ~/enriched-gravity-home/devices.json
 python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json
 ```
+
+If its certificate comes from a certificate authority of your own, add `--ca-file FILE` to `find`.
 
 They count as switched only when Home Assistant reports it. One whose state Home Assistant only assumes is refused. If something else switches one on, it
 is switched back, so take it out of your automations there. Home Assistant asks some devices for their state only now and then, so that can take a while to be noticed.
@@ -272,6 +275,8 @@ only reads: it can't change anything in them. All of this was tested with preten
 Good to know:
 
 - A solar inverter sleeps at night. Its readings then stop, and come back in the morning.
+- A battery or meter that is part of a device and was off for long can take 10 minutes to come back. Two equal ones without a serial number give no
+  readings if the device doesn't say where its list of parts ends.
 - Some devices, such as SolarEdge inverters, accept one connection only. If another program reads it over Modbus too, one of the two gets nothing.
 - Energy counters at 0 are listed once they have counted something. The standard gives 0 the meaning "nothing counted".
 - Whether + means buying or selling differs between meters, and depends on how yours is built in. Compare it with the meter's display.
@@ -282,7 +287,8 @@ Good to know:
   `--add modbus` finds the new address and its readings keep their names. A device that you forget and add again counts as a new one.
 - For registers that you enter, the program can't know which number your device uses for "no value".
 
-The readings are fetched every 5 seconds, only those you picked. Every 10 minutes the program looks at the others, to see what the device has.
+The readings are fetched every 5 seconds, only those you picked. Every 10 minutes the program looks at the others, to see what the device has,
+and sooner if something gave no answer.
 
 ## Write a driver
 

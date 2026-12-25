@@ -466,7 +466,7 @@ function alone(dataDir, fn, waitMs = 10_000) {
       fs.accessSync(file, fs.constants.W_OK); // two programs that can only read it would not notice each other
       lock.exec(`PRAGMA busy_timeout = ${waitMs}; PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE`);
     } catch (e) {
-      if (isBusy(e)) throw new BackupError('The hub is just starting, or another program is finishing a restore. Try again in a moment.');
+      if (isBusy(e)) throw Object.assign(new BackupError('The hub is just starting, or another program is finishing a restore. Try again in a moment.'), { isLocked: true });
       throw new BackupError(`${file} cannot be locked: ${e.message}. Nothing was changed. Stop everything that uses this data, delete that file (it holds nothing), and try again.`, { cause: e });
     }
     if (process.getuid?.() === 0) { // made with "sudo": the hub has to be able to lock it, too
@@ -494,7 +494,7 @@ function swap(dataDir, step) {
   if (!interrupted(dataDir)) {
     mustBeStopped(dataDir);
     carryDevices(path.join(dataDir, DB), path.join(dataDir, origin, DB), origin === READY ? readyRestore(dataDir).device : null);
-    carryLinks(path.join(dataDir, DB), path.join(dataDir, origin, DB), origin === READY);
+    carryLinks(path.join(dataDir, DB), path.join(dataDir, origin, DB));
     carryStops(path.join(dataDir, DB), path.join(dataDir, origin, DB));
     // Always later than the ones before, also when the clock was set back: undo takes the last one.
     const last = idTime(keptData(dataDir).at(-1)?.split('-').pop() ?? '') || 0;
@@ -571,31 +571,28 @@ function carryDevices(current, next, inUse) {
 }
 
 /**
- * Whoever has the secret address of a link can send readings to it. One that the owner renewed or removed since the backup must
- * not work again, so each link keeps today's address, and one that is gone today comes back without any until the owner makes
- * a new one. A project that is not here today says nothing about its links: this may be another computer.
- * Data that comes back with "undo" can also have links that are newer than the backup. They were not removed, so the data
- * that is put in place always gets a list of the links it had then.
- * @param isBackup false for "undo"
+ * Whoever has the secret address of a link can send readings to it. One that the owner renewed or removed must not work again,
+ * whichever backup or older data is put in place. So the hub keeps a list of the addresses that ended (as hashes, see links.js),
+ * and the data that is put in place gets it: a link keeps the address it has today, or comes back with the last one that took the
+ * place of its own, or without any until the owner makes a new one. One that went with its project works again with the project.
  */
-function carryLinks(current, file, isBackup) {
+function carryLinks(current, file) {
   if (!fs.existsSync(current)) return;
   let from, to;
   try {
     from = new DatabaseSync(current, { readOnly: true });
     to = new DatabaseSync(file);
-    const all = (db, col) => new Map(db.prepare('SELECT id, data FROM docs WHERE col = ?').all(col).map((r) => [r.id, r.data]));
-    const today = all(from, 'links'), projects = all(from, 'projects'), put = to.prepare("UPDATE docs SET data = ? WHERE col = 'links' AND id = ?");
-    const next = all(to, 'links'), had = new Set(JSON.parse(all(from, 'meta').get('restored') ?? '{}').links);
-    to.exec("PRAGMA synchronous = FULL; BEGIN; DELETE FROM docs WHERE col = 'meta' AND id = 'restored'");
-    for (const [id, data] of next) {
-      const link = JSON.parse(data), now = today.has(id) ? JSON.parse(today.get(id)) : null;
-      if (!link.hash || (!now && !(projects.has(link.projectId) && (isBackup || had.has(id))))) continue;
-      put.run(JSON.stringify({ ...link, hash: now?.hash }), id);
+    const all = (db, col) => new Map(db.prepare('SELECT id, data FROM docs WHERE col = ?').all(col).map((r) => [r.id, JSON.parse(r.data)]));
+    const listOf = (db) => all(db, 'meta').get('ended')?.links ?? {}, then = listOf(to), ended = { ...then, ...listOf(from) };
+    for (const hash of Object.keys(then)) if (then[hash] === null) ended[hash] = null;
+    const latest = (hash, left = 1000) => (!Object.hasOwn(ended, hash) ? hash : ended[hash] && left ? latest(ended[hash], left - 1) : undefined);
+    const today = all(from, 'links'), put = to.prepare("UPDATE docs SET data = ? WHERE col = 'links' AND id = ?");
+    to.exec('PRAGMA synchronous = FULL; BEGIN');
+    for (const [id, link] of all(to, 'links')) {
+      const hash = latest(today.get(id)?.hash ?? link.hash);
+      if (hash !== link.hash) put.run(JSON.stringify({ ...link, hash }), id);
     }
-    // One that was removed since the backup before this one stays on the list, or a later "undo" would take it for a newer one.
-    const links = [...new Set([...next.keys(), ...[...had].filter((id) => !today.has(id))])];
-    if (links.length) to.prepare("INSERT INTO docs (col, id, data) VALUES ('meta', 'restored', ?)").run(JSON.stringify({ links }));
+    if (Object.keys(ended).length) to.prepare("INSERT OR REPLACE INTO docs (col, id, data) VALUES ('meta', 'ended', ?)").run(JSON.stringify({ id: 'ended', links: ended }));
     to.exec('COMMIT');
   } catch (e) {
     log.warn('links_not_kept', `The addresses for readings could not be compared (${e.message}). One that you removed or renewed since the backup works again: open Hardware in each project, and make a new address where that matters.`);
@@ -656,7 +653,7 @@ export function mustBeStopped(dataDir) {
     db.exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = DELETE; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT');
     return true;
   } catch (e) {
-    if (isBusy(e)) throw new BackupError('The hub is still running, or another program has its database open. Stop it first. Nothing was changed.');
+    if (isBusy(e)) throw Object.assign(new BackupError('The hub is still running, or another program has its database open. Stop it first. Nothing was changed.'), { isLocked: true });
     /* damaged: that may be why somebody restores a backup, so it is moved aside as it is */
     return false;
   } finally {

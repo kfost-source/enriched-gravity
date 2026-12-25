@@ -25,6 +25,18 @@ def check_settings(settings):
         raise ValueError("the part \"wifi\" of home.json is not in order")
 
 
+def repair(settings):
+    """The devices that are in order in damaged settings."""
+    devices = []
+    for d in settings["devices"]:
+        try:
+            check_settings({"devices": devices + [d]})
+            devices.append(d)
+        except ValueError:
+            pass
+    return {"devices": devices} if devices else None
+
+
 def set_up(folder, ask, old):
     try:
         found = search(folder, ask)

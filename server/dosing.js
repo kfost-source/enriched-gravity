@@ -216,6 +216,11 @@ export function outdated(state) {
 
 /* ---------- the decision ---------- */
 
+export const runsOn = (output) => `The pump "${output}" runs although it should be off. Cut its power and look at it.`;
+const staysOn = (output) => `The pump "${output}" does not switch off. Cut its power.`;
+/** Did dosing stop because one of these pumps ran on? Then liquid may still go into the tank. */
+export const isLoose = (why, outputs) => outputs.some((k) => why === runsOn(k) || why === staysOn(k));
+
 /** See "The decision" in docs/dosing.md. */
 export function decide(plan, state, input) {
   const events = [], pumps = pumpsOf(plan), { readings, on = false, stop = false } = input;
@@ -316,6 +321,7 @@ export function decide(plan, state, input) {
 
   // 3. What has gone in since the last look. Counting a little too much is the safe side.
   let foreign = null;
+  const loose = []; // pumps that run now although they should be off
   if (isOpen()) {
     const { dose } = s, r = report(dose.output);
     dose.age += dt;
@@ -348,7 +354,7 @@ export function decide(plan, state, input) {
       o.silent = silent ? o.silent + dt : 0;
       if (!hand) {
         o.alone += Math.max(0, since - o.grace);
-        o.grace = Math.max(0, o.grace - dt);
+        o.grace = covered.has(p.output) ? ANSWER_MS : Math.max(0, o.grace - dt); // after a break, its "off" goes out only now
       }
       if (p.role !== 'feed') s.since[p.role] = 0;
     } else if (!s.other[p.output]) continue;
@@ -357,7 +363,10 @@ export function decide(plan, state, input) {
       Object.assign(o, { ms: 0, silent: 0, seen: false, alone: Math.max(0, o.alone - dt / 10) }); // a relay that chatters adds up
       if (!o.alone && !o.grace) delete s.other[p.output];
       else o.grace = Math.max(0, o.grace - dt);
-    } else if (!hand && !o.grace && r?.v > 0 && (o.alone > ANSWER_MS || usedNow(p) > p.dailyMl)) halt(`The pump "${p.output}" runs although it should be off. Cut its power and look at it.`);
+    } else if (!hand && !o.grace && r?.v > 0 && (o.alone > ANSWER_MS || usedNow(p) > p.dailyMl)) {
+      loose.push(p.output);
+      halt(runsOn(p.output));
+    }
   }
   if (foreign && (s.phase === 'idle' || s.phase === 'mixing')) {
     s.aim = null;
@@ -396,7 +405,7 @@ export function decide(plan, state, input) {
           if (!BY_PERSON.includes(how) && ++aim.cuts >= 2) halt(`Two doses of ${NAMES[aim.what]} were cut short, the last one because of: ${how}. Look at it before you continue.`);
         } else if (aim && !aim.next) aim.cuts = 0;
       }
-    } else if (dose.age > (r ? ANSWER_MS : REPORT_MS)) halt(r?.v > 0 && r.age < ANSWER_MS ? `The pump "${dose.output}" does not switch off. Cut its power.` : `The controller of the pump "${dose.output}" does not answer after a dose.`);
+    } else if (dose.age > (r ? ANSWER_MS : REPORT_MS)) halt(r?.v > 0 && r.age < ANSWER_MS ? staysOn(dose.output) : `The controller of the pump "${dose.output}" does not answer after a dose.`);
   }
 
   // What was measured before a longer pause says nothing about the tank now. Somebody may have changed the water.
@@ -548,7 +557,9 @@ export function decide(plan, state, input) {
   const outputs = Object.fromEntries([...Object.keys(s.leaving), ...pumps.map((p) => p.output)].map((key) => [key, s.phase === 'dosing' && !stop && s.dose.output === key ? 1 : 0]));
   text = { dosing: () => `Dosing ${NAMES[s.dose.role]}.`, ending: () => 'Waiting for the pump to stop.', mixing: () => (report(plan.mixer)?.v > 0 ? 'Mixing.' : 'Waiting: the mixer is off.'), stopped: () => s.why }[s.phase]?.() ?? text ?? 'Measuring.';
   const reminders = ['ph', 'ec'].filter((k) => !((input.now - input.calibrated?.[k]) / DAY < plan.calibrateDays)).map((k) => `Calibrate the ${k === 'ph' ? 'pH' : 'EC'} probe.`);
-  return { state: s, outputs, status: { phase: s.phase, text, reminders, next: s.aim?.what ?? null }, events };
+  const others = pumps.map((p) => p.output).filter((k) => !input.byHand?.[k] && s.dose?.output !== k);
+  const running = others.filter((k) => report(k)?.v > 0), unheard = others.filter((k) => !report(k));
+  return { state: s, outputs, status: { phase: s.phase, text, reminders, next: s.aim?.what ?? null, loose, running, unheard }, events };
 }
 
 const isBelievable = (k, v) => v >= BELIEVABLE[k][0] && v <= BELIEVABLE[k][1];
