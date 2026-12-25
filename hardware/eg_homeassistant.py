@@ -520,7 +520,7 @@ class Source:
             flaps = before.flaps + 1
             if flaps < ENOUGH_FLAPS:
                 real, since, known = before.real, before.since, ok and before.known
-        elif (self.gap or not before) and ok and moment(changed) == said and their_time - said < MEMORY_SECONDS:
+        if (self.gap or not before) and not (before and before.said == said) and real == said and ok and moment(changed) == said and their_time - said < MEMORY_SECONDS:
             self.returned[name] = None  # it may have been away and come back while nobody looked
         if known:
             since = min(since, at - max(0, their_time - real))  # how old it was already
@@ -669,6 +669,8 @@ def set_up(folder, ask, old):
             return old
         here = bool(old) and old["url"] == url
         settings, found = dict(old) if here else {"url": url, "token_file": "none yet"}, None
+        if ca_file is not None:
+            settings.pop("ca_file", None)
         if ca_file:
             settings["ca_file"] = ca_file
         try:
@@ -682,6 +684,9 @@ def set_up(folder, ask, old):
         except EOFError:
             raise DeviceError("no answer, so nothing was written")
         except ssl.SSLCertVerificationError as e:
+            if ca_file is None and "ca_file" in settings:
+                again = url, ""  # it may have a certificate now that everybody accepts
+                continue
             print("  Its certificate is not accepted: %s" % clean(e.verify_message))
             ca_file = ask("If it comes from a certificate authority of your own, put that one's certificate (PEM) into %s and type the name of the file (empty for another address): " % folder)
             again = (url, ca_file) if ca_file else None

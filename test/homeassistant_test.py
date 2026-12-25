@@ -338,6 +338,12 @@ class Readings(WithPretend):
         self.assertEqual([look(5000, 0, 4999, 4999, "unavailable"), look(5005, 5, 5004, 5004), look(5010, 10, 5009, 5009), look(5015, 15, 5009, 5009)], [None] * 4,
                          "away, from memory, and away again for a moment")
         self.assertEqual(look(5020, 20, 5009, 5019), 1)
+        source.before.clear()
+        self.assertEqual([look(9000 + 5 * i, 5 * i, 8000 + i, 8000 + i, "7") for i in range(3)], [1000, 1005, 1010], "to and fro twice")
+        source.gap = True
+        self.assertEqual(look(10000, 1000, 9990, 9990, "7"), None, "once more, while nobody looked")
+        source.gap = False
+        self.assertEqual([look(10005, 1005, 9990, 9990, "7"), look(10010, 1010, 9990, 10009, "7")], [None, 1])
 
     def test_after_sleep_everything_is_looked_at_again(self):
         self.tank()
@@ -570,7 +576,9 @@ class Trust(WithPretend):
         own, key = os.path.join(self.folder, "own.pem"), os.path.join(self.folder, "own.key")
         with open(os.path.join(self.folder, "own.cnf"), "w", encoding="utf-8") as fh:
             fh.write("[req]\ndistinguished_name=n\nx509_extensions=x\nprompt=no\n[n]\nCN=home\n[x]\nsubjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:true\n")
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", fh.name, "-keyout", key, "-out", own], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        for name in ("other", "own"):
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", fh.name, "-keyout", key, "-out", os.path.join(self.folder, name + ".pem")],
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(own, key)
         self.there.server.socket = context.wrap_socket(self.there.server.socket, server_side=True)
@@ -579,6 +587,9 @@ class Trust(WithPretend):
         self.assertEqual((kept["url"], kept["ca_file"]), (url, "own.pem"))
         self.assertEqual([f["label"] for f in ha.look(kept, self.folder)], ["Tank"])
         self.assertEqual(self.set_up(url + "\n", kept), kept)
+        # Later it has one that this computer accepts by itself, so the file is no longer needed.
+        with unittest.mock.patch.dict(os.environ, SSL_CERT_FILE=own):
+            self.assertEqual(self.set_up(url + "\n", dict(kept, ca_file="other.pem")), {k: v for k, v in kept.items() if k != "ca_file"})
 
     def test_a_token_goes_only_where_it_belongs(self):
         """devices.json may use the file of the token from before."""
