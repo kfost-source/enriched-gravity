@@ -13,7 +13,7 @@ export async function tidyChecks(fx, check, shots, axe) {
     await hub.claim();
     const p = await hub.project('Pump station', { description: 'Two basins, a pump and its sensors, in the shed behind the house.' });
     hub.fillHistory(p, { minutes: 60 });
-    const base = `#/p/${p.id}`;
+    const machine = await hub.project('Nutrient Dosing Machine', { start: 'ndm-v3', tier: 3 }), base = `#/p/${p.id}`;
     await Promise.all([['desktop', 1024, 768], ['phone', 375, 812]].map(async ([size, width, height]) => {
       const page = await fx.page({ width, height, cookies: hub.cookies });
       const picture = (name) => shots && page.screenshot(path.join(shots, `${size}-tidy-${name}.png`));
@@ -68,6 +68,7 @@ export async function tidyChecks(fx, check, shots, axe) {
         if (size === 'phone') assert.ok(about[1] >= name[3] - 1 && about[1] >= stop[3] - 1, 'the description comes below both');
       });
       await check(`${size}: every tile has its gear in the corner${size === 'phone' ? ', and its value in the same place' : ''}`, async () => {
+        await go(`${base}/dashboard`, `document.querySelectorAll('.widget.sensor .gear').length > 5`);
         const tiles = await page.eval(`[...document.querySelectorAll('.widget.sensor')].map((w) => { const r = w.getBoundingClientRect(), g = w.querySelector('.gear').getBoundingClientRect(), v = w.querySelector('.val').getBoundingClientRect(); return [w.dataset.key, Math.round(r.right - g.right), Math.round(g.top - r.top), Math.round(v.left - r.left), Math.round(v.top - r.top)]; })`);
         assert.ok(tiles.length > 5);
         for (const [key, right, top, left, down] of tiles) {
@@ -90,6 +91,28 @@ export async function tidyChecks(fx, check, shots, axe) {
         await page.eval(`(${save}.click(), 1)`);
         await page.until(`document.querySelector('.toast.ok')?.innerText.includes('Settings saved')`);
         assert.equal((await hub.call('GET', `/api/projects/${p.id}`)).project.settings.environment, 'outdoor');
+      });
+      await check(`${size}: no choice is cut off, and what stands beside the tabs stays in its row`, async () => {
+        for (const m of [p, machine]) {
+          for (const tab of ['dashboard', 'hardware', 'guide', 'history']) {
+            await go(`#/p/${m.id}/${tab}`, `document.querySelector('.tabs .active') && document.querySelector('.marks .mark') && document.querySelector('main .card, main .widget')`);
+            assert.deepEqual(await page.eval(`[...document.querySelectorAll('main .seg')].filter((x) => x.scrollWidth > x.clientWidth + 1).map((x) => x.innerText)`), [], tab);
+            if (size === 'desktop') assert.ok(await page.eval(`(() => { const [a, b] = ['.tabs', '.marks'].map((q) => document.querySelector(q).getBoundingClientRect()); return b.top < a.bottom && b.left >= a.right; })()`), `${m.name}, ${tab}: the marks slip into a row of their own`);
+          }
+        }
+        await go('#/ai', `document.querySelector('main .seg')`);
+        assert.deepEqual(await page.eval(`[...document.querySelectorAll('main .seg')].filter((x) => x.scrollWidth > x.clientWidth + 1).length`), 0);
+      });
+      await check(`${size}: a brief can be saved once it was changed`, async () => {
+        const mine = await hub.project(`Brief ${size}`);
+        await go(`#/p/${mine.id}/ai`, `document.querySelector('main textarea')`);
+        const save = `[...document.querySelectorAll('main button')].find((b) => b.innerText === 'Save')`;
+        const write = (text) => page.eval(`(() => { const t = document.querySelector('main textarea'); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
+        assert.equal(await page.eval(`${save}.disabled`), true);
+        await write(`Keep it dry. ${size}`);
+        assert.equal(await page.eval(`${save}.disabled`), false);
+        await page.eval(`(${save}.click(), 1)`);
+        await page.until(`document.querySelector('.toast.ok')?.innerText.includes('Brief saved') && ${save}.disabled`);
       });
       await check(`${size}: a chart begins with the first reading and marks no period that it does not show`, async () => {
         const fresh = await hub.project(`New ${size}`);

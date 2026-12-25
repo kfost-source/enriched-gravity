@@ -91,6 +91,7 @@ devices, controllers and AI connections.
 - **Settings** end with the version of the app and a link to what changed in it.
 - **Easier on a phone:** lists on the Security page are readable without scrolling sideways, the button that saves stays in sight in every dialog, and the
   settings of a project are folded. A chart in a new project begins with its first reading.
+  No choice is cut off, and the overview shows its figures once there is a project.
 
 ### Safer
 

@@ -780,7 +780,7 @@ details.data summary { cursor: pointer; color: var(--muted); }
   .tabs > a, .tabs .more { padding: 13px 12px; }
   .marks { width: 100%; margin: 0; padding: 0 12px 10px; order: -1; }
   .twin { height: calc(100vh - var(--bar) - 396px); min-height: 380px; }
-  .seg { flex-wrap: wrap; } .seg button { flex: 1 1 auto; } .twin-tools .seg { flex-wrap: nowrap; } /* no choice is cut off */
+  .seg { flex-wrap: wrap; } .seg button { flex: 1 1 auto; padding: 0 8px; } .twin-tools .seg { flex-wrap: nowrap; } /* no choice is cut off */
   .twin-tools { gap: 6px; } .twin-tools .btn { padding: 0 9px; } .twin-tools .icon { display: none; }
   .twin-panel { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 56%; }
   .twin:has(.twin-panel:not(.hidden)) .twin-tools { right: 12px; }
