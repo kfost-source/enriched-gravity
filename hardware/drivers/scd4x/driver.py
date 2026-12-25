@@ -37,13 +37,18 @@ class Driver:
         self.alive = self.last = None
         self.sensor.write(b"\x3f\x86")
         self.io.sleep(0.5)
+        try:
+            self.ask(b"\xec\x05", 3)  # a measurement that nobody fetched must not count as a new one later
+        except OSError:
+            pass  # mostly there is none
         height = bytes([self.altitude >> 8, self.altitude & 255])
         self.sensor.write(b"\x24\x27" + height + bytes([crc8(height)]))
         self.io.sleep(0.002)
         if self.ask(b"\x23\x22", 1)[0] != self.altitude:
             raise OSError("the sensor did not take the altitude")
+        self.empty = self.io.clock_ms()  # before the start, which may take a while on a slow bus
         self.sensor.write(b"\x21\xb1")
-        self.alive = self.empty = self.io.clock_ms()
+        self.alive = self.io.clock_ms()
 
     def read(self):
         if self.alive is None:  # what it may have from before is of an unknown age
@@ -55,7 +60,7 @@ class Driver:
             now = self.io.clock_ms()
             ready = self.ready()
         if ready:
-            self.alive = now  # also if the answer is garbled
+            self.alive = self.io.clock_ms()  # also if the answer is garbled
             co2, celsius, wet = self.ask(b"\xec\x05", 3)
             if not co2:
                 raise OSError("nothing was measured")

@@ -241,7 +241,8 @@ microcontroller:
 
 1. **Never invent a reading.** If the device does not answer, or answers nonsense, raise an error.
    Never return zero or a guess, nor the last value as if it were new. Check every checksum the device sends.
-   For a device that measures by itself every few seconds, `age()` says how old the values of the last `read()` are.
+   For a device that measures by itself every few seconds, `age()` says how old the values of the last `read()` are, from 0 seconds to 30 days.
+   A driver that has a method of this name for something else needs another name for it.
 2. **Outputs start safe.** `__init__` leaves every output in its safe state, with no moment in another state on the way.
 3. **`safe()` works at any time**, more than once, also when a reading or an earlier `write()` is
    stuck or has failed. Switch first; do anything else afterwards.
