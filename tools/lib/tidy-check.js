@@ -8,16 +8,17 @@ import { openDatabase } from './database.js';
 import { Hub } from './hub.js';
 
 export async function tidyChecks(fx, check, shots, axe) {
-  const hub = await Hub.create(), source = axe && fs.readFileSync(axe, 'utf8');
-  try {
-    await hub.start();
-    await hub.claim();
-    const p = await hub.project('Pump station', { description: 'Two basins, a pump and its sensors, in the shed behind the house.' });
-    hub.fillHistory(p, { minutes: 60 });
-    const machine = await hub.project('Nutrient Dosing Machine', { start: 'ndm-v3', tier: 3 }), base = `#/p/${p.id}`;
-    const live = await hub.project('Shed');
-    await (await hub.controller(live))({ ph: 6 });
-    await Promise.all([['desktop', 1024, 768], ['phone', 375, 812]].map(async ([size, width, height]) => {
+  const source = axe && fs.readFileSync(axe, 'utf8');
+  await Promise.all([['desktop', 1024, 768], ['phone', 375, 812]].map(async ([size, width, height]) => {
+    const hub = await Hub.create(); // one for each size: a hub answers only so many requests a minute
+    try {
+      await hub.start();
+      await hub.claim();
+      const p = await hub.project('Pump station', { description: 'Two basins, a pump and its sensors, in the shed behind the house.' });
+      hub.fillHistory(p, { minutes: 60 });
+      const machine = await hub.project('Nutrient Dosing Machine', { start: 'ndm-v3', tier: 3 }), base = `#/p/${p.id}`;
+      const live = await hub.project('Shed');
+      await (await hub.controller(live))({ ph: 6 });
       const page = await fx.page({ width, height, cookies: hub.cookies });
       const picture = (name) => shots && page.screenshot(path.join(shots, `${size}-tidy-${name}.png`));
       const go = async (hash, ready) => { await page.goto(`${hub.origin}/#/`); await page.eval(`(location.hash = '${hash}', 1)`); await page.until(ready); };
@@ -142,7 +143,7 @@ export async function tidyChecks(fx, check, shots, axe) {
       });
       const marked = () => page.eval(`[...document.querySelectorAll('.chart')].at(-1).parentElement.querySelector('.seg [aria-pressed="true"]')?.innerText ?? null`);
       const share = () => page.eval(`(() => { const c = [...document.querySelectorAll('.chart')].at(-1), l = c.querySelector('.line').getBoundingClientRect(); return l.width / c.getBoundingClientRect().width; })()`);
-      const drawn = `[...document.querySelectorAll('.chart')].at(-1)?.querySelector('.line').getAttribute('d')?.length > 40`;
+      const drawn = `[...document.querySelectorAll('.chart')].at(-1)?.querySelector('.line').getAttribute('d')?.length > 40 && !document.querySelector('.chart > .skel:not(.hidden)')`;
       await check(`${size}: a chart begins with the first reading and marks no period that it does not show`, async () => {
         const fresh = await hub.project(`New ${size}`);
         hub.fillHistory(fresh, { minutes: 12 });
@@ -166,7 +167,7 @@ export async function tidyChecks(fx, check, shots, axe) {
         await press('24 hours');
         await page.until(`document.querySelector('.chart-where').innerText.includes('Zoom with') && ${drawn}`);
         assert.equal(await marked(), '24 hours');
-        await page.until(`(${`(() => { const c = document.querySelector('.chart'), l = c.querySelector('.line').getBoundingClientRect(); return l.width / c.getBoundingClientRect().width; })()`}) < 0.1`, 'the whole day');
+        await page.until(`(${`(() => { const c = document.querySelector('.chart'), l = c.querySelector('.line').getBoundingClientRect(); return l.width / c.getBoundingClientRect().width; })()`}) < 0.1 && !document.querySelector('.chart > .skel:not(.hidden)')`, 'the whole day');
         await page.click('.chart-tools [aria-label="Zoom in"]');
         assert.equal(await marked(), null, 'zoomed in');
         await press('Full view');
@@ -188,8 +189,8 @@ export async function tidyChecks(fx, check, shots, axe) {
         assert.ok(await share() < 0.2, 'most of the hour is empty');
         await page.key('\uE00C');
       });
-    }));
-  } finally {
-    await hub.destroy();
-  }
+    } finally {
+      await hub.destroy();
+    }
+  }));
 }
