@@ -8,6 +8,7 @@ more often than needed: only what was picked, and now and then the rest, to see 
 import concurrent.futures
 import ipaddress
 import re
+import secrets
 import socket
 import threading
 import time
@@ -15,7 +16,7 @@ import time
 import eg_sunspec
 from devices import key_for, numbers
 from eg_devices import clean, hidden
-from eg_modbus import FORMATS, HOLDING, INPUT, Modbus, Refused, number, shifted
+from eg_modbus import FORMATS, HOLDING, INPUT, Late, Modbus, Refused, number, shifted
 from eg_modbus_types import TYPES
 from eg_mqtt import at_home
 
@@ -55,8 +56,6 @@ def must(good, what):
 
 def check_settings(settings):
     must(isinstance(settings, dict) and isinstance(settings.get("devices"), list) and len(settings["devices"]) <= MOST_DEVICES, "\"devices\"")
-    used = settings.get("used", [])
-    must(isinstance(used, list) and all(isinstance(id_, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,39}", id_) for id_ in used), "\"used\"")
     seen = set()
     for d in settings["devices"]:
         must(isinstance(d, dict) and isinstance(d.get("id"), str) and re.fullmatch(r"[a-z][a-z0-9_]{0,39}", d["id"]) and d["id"] not in seen, "an \"id\"")
@@ -70,6 +69,18 @@ def check_settings(settings):
             must(isinstance(d.get("points"), list) and 0 < len(d["points"]) <= MOST_POINTS and all(own_point(p) for p in d["points"]) and len({p["key"] for p in d["points"]}) == len(d["points"]), "\"points\" of " + d["id"])
         else:
             must(isinstance(d.get("type"), str) and d["type"] in TYPES, "the \"type\" of " + d["id"])
+
+
+def repair(settings):
+    """What is in order in damaged settings."""
+    devices = []
+    for d in settings["devices"]:
+        try:
+            check_settings({"devices": devices + [d]})
+            devices.append(d)
+        except (ValueError, TypeError):
+            pass
+    return {"devices": devices} if devices else None
 
 
 def own_point(p):
@@ -87,27 +98,41 @@ class Parted:
     """What a device has is read in pieces. One that fails doesn't take the others with it: it is read last the next time."""
 
     def __init__(self):
+        self.limit = None               # seconds for the pieces of one round, and twice as many to recognise it
         self.missing = False            # is a part of it not seen?
         self.failed, self.turn = {}, 0  # when each piece failed the last time, counted in tries
+        self.tried, self.late = {}, set()  # the same for each try, and whether the last look (True) or the last other round (False) had too little time
         self.unread = []                # the pieces of the last round that gave no answer
 
-    def pieces(self, bus, pieces, read, first):
+    def pieces(self, bus, pieces, read, first, look):
         """pieces: [(its mark, its keys or how they begin, ...)]. `first` are the keys that somebody waits for."""
         out, problem = {}, None
-        self.unread = sorted(pieces, key=lambda p: (self.failed.get(p[0], 0), not self.has(p, first)))
+        # After a round with too little time, those go first that waited longest.
+        self.unread = sorted(pieces, key=lambda p: self.tried.get(p[0], 0) if look in self.late else (self.failed.get(p[0], 0), not self.has(p, first)))
+        self.late.discard(look)
         for i, piece in enumerate(list(self.unread)):
             if i and self.pause:
                 time.sleep(self.pause)
+            self.turn += 1
+            before, self.tried[piece[0]] = self.tried.get(piece[0], 0), self.turn
             try:
                 out.update(read(bus, piece))
                 self.failed.pop(piece[0], None)
                 self.unread.remove(piece)
+            except Late as e:
+                self.late.add(look)
+                if i:  # else it alone takes too long, and the others go first the next time
+                    self.tried[piece[0]] = before
+                problem = e
+                break
             except OSError as e:
-                problem, self.turn = e, self.turn + 1
+                problem = e
                 self.failed[piece[0]] = self.turn
                 if isinstance(e, Refused) and (out or not e.later):
                     if e.no_such:
                         self.unread.remove(piece)  # an answer: it has no such thing
+                    if e.gone:
+                        break  # another device may answer next
                     continue
                 if not out:
                     raise
@@ -115,6 +140,10 @@ class Parted:
         if problem and not out:
             raise problem
         return out
+
+    def give(self, bus, times=1):
+        if self.limit:
+            bus.limit(times * self.limit)
 
     def waits(self, key):
         """Was this one not answered in the last round? Then what was read before may still count, with its age."""
@@ -131,6 +160,7 @@ class SunSpec(Parted):
     def __init__(self, settings):
         super().__init__()
         self.settings, self.unit, self.count, self.blocks, self.when = settings, settings["unit"], None, [], 0
+        self.again = FIND_AGAIN / 2  # seconds until the next search for a part that is missing: longer and longer
         self.points = {key: (label, unit) for key, label, unit in settings["points"]}
         # Equal parts without a serial number: only their order tells them apart, so it is looked at in each round.
         parts = settings["parts"]
@@ -156,6 +186,7 @@ class SunSpec(Parted):
             blocks += [("%d.%s." % (i, block[0]), block, i, it["at"]) for block in it["blocks"]]
         if not blocks:
             raise OSError("another device is at this address. If it was replaced, start the program with --add modbus" if complete else "it does not say what it has now")
+        bus.open()  # one that is silent after its last model has ended the connection. read() checks whose the readings are
         self.blocks, self.count, self.when = blocks, bus.count, time.monotonic()
 
     @staticmethod
@@ -178,7 +209,7 @@ class SunSpec(Parted):
             if not same_part(eg_sunspec.who(bus, self.unit, at), self.settings["parts"][i - 1]):
                 raise OSError("its parts have moved")
         except OSError as e:
-            if not isinstance(e, Refused) or e.no_such:
+            if not isinstance(e, (Late, Refused)) or getattr(e, "no_such", False):
                 self.count = None  # look for the models again
             raise
         kind, number_ = block[0].rstrip("0123456789"), self.number(mark)
@@ -186,13 +217,16 @@ class SunSpec(Parted):
 
     def fetch(self, bus, wanted=None, first=()):
         bus.open()
-        if bus.count != self.count or wanted is None or self.twins or (self.missing and time.monotonic() - self.when > FIND_AGAIN):
+        self.give(bus, 2)
+        if bus.count != self.count or wanted is None or self.twins or (self.missing and time.monotonic() - self.when > self.again):
             try:
                 self.recognise(bus)
+                self.again = min(LOOK_EVERY, 2 * self.again) if self.missing else FIND_AGAIN / 2
             except Refused:  # busy, perhaps
                 if bus.count != self.count or self.twins:
                     raise  # else what was found over this connection still holds
-        return self.pieces(bus, [p for p in self.blocks if wanted is None or self.has(p, wanted)], self.read, first)
+        self.give(bus)
+        return self.pieces(bus, [p for p in self.blocks if wanted is None or self.has(p, wanted)], self.read, first, wanted is None)
 
 
 class Listed(Parted):
@@ -261,9 +295,11 @@ class Listed(Parted):
 
     def fetch(self, bus, wanted=None, first=()):
         bus.open()
+        self.give(bus, 2)
         if bus.count != self.count or wanted is None:
             self.recognise(bus)
-        return self.pieces(bus, [((run["function"], run["start"]), run) for run in self.runs(wanted)], self.read, first)
+        self.give(bus)
+        return self.pieces(bus, [((run["function"], run["start"]), run) for run in self.runs(wanted)], self.read, first, wanted is None)
 
 
 def made(settings):
@@ -281,6 +317,7 @@ class Watched:
         self.device, self.name = made(settings), settings["name"]
         self.wanted, self.values, self.offered = {}, {}, dict(self.device.points)
         self.next, self.looked, self.fails, self.problem = 0, None, 0, "not asked yet"
+        self.again = FIND_AGAIN / 2  # seconds until the next look, if something is missing
 
 
 class Line(threading.Thread):
@@ -307,12 +344,14 @@ class Line(threading.Thread):
         w.next = now + EVERY
         if not wanted and not look:
             w.values = {}
+            if isinstance(w.device, Listed):
+                w.device.count = None  # nobody watches whether another one comes to its place
             return False
-        self.bus.end = now + LOOK_SECONDS  # the others behind this address wait
+        w.device.limit = LOOK_SECONDS if len(self.watched) > 1 else None  # the others behind this address wait
         try:
             got = w.device.fetch(self.bus, None if look else wanted, wanted)
         except Exception as e:  # whatever a device sends, the others go on
-            if not isinstance(e, Refused):
+            if not isinstance(e, (Late, Refused)):
                 self.bus.close()
             w.fails, problem = w.fails + 1, str(e) or type(e).__name__
             w.next = time.monotonic() + min(LONGEST_PAUSE, EVERY * 2 ** min(w.fails, 10))
@@ -325,12 +364,15 @@ class Line(threading.Thread):
         kept = {key: old for key, old in w.values.items() if key not in got and w.device.waits(key)}
         w.fails, w.problem, w.values = 0, None, dict(kept, **got)
         if look:
-            # If something gave no answer, the next look comes soon.
-            w.looked = now - LOOK_EVERY + FIND_AGAIN if w.device.unread or w.device.missing else now
             more = {key: (label, unit) for key, (label, unit, *_) in got.items() if key not in w.offered}
-            if more and len(w.offered) + len(more) <= MOST_READINGS:
+            if len(w.offered) + len(more) > MOST_READINGS:
+                more = {}
+            if more:
                 w.offered.update(more)
                 self.news = True
+            # If something gave no answer, the next look comes soon, and later and later while that brings nothing.
+            w.again = min(LOOK_EVERY, FIND_AGAIN if more else 2 * w.again) if w.device.unread or w.device.missing else FIND_AGAIN / 2
+            w.looked = now - LOOK_EVERY + w.again if w.device.unread or w.device.missing else now
         return bool(wanted)
 
     def run(self):
@@ -489,17 +531,18 @@ def look(place):
 
 
 def why_not(host, ports):
+    """(The reason, the port that it is about)"""
     problems = []
     for port in ports:
         bus = Modbus(host, port)
         try:
             bus.open()
-            return "Port %d takes a connection, but does not answer like a Modbus device" % port
+            return "Port %d takes a connection, but does not answer like a Modbus device" % port, port
         except (OSError, ValueError) as e:
             problems.append("No connection on port %d: %s" % (port, clean(str(e))))
         finally:
             bus.close()
-    return problems[0]
+    return problems[0], ports[0]
 
 
 def try_out(d):
@@ -634,8 +677,13 @@ def is_same(old, d):
     return any(p in old["parts"] for p in d["parts"]) if here else bool(d["parts"][0]["serial"]) and old["parts"][0] == d["parts"][0]
 
 
-def add(devices, d, used=()):
-    """Put it in the list, not under an id that was `used` before: the hub may still have its readings picked. A SunSpec device that was known already keeps its id, so that its readings go on under their names."""
+def new_id(name):
+    """With a random part: the hub may still have readings of a forgotten device picked, and no other one may get its id."""
+    return "%s_%s" % (key_for(name, set())[:30].strip("_"), secrets.token_hex(4))
+
+
+def add(devices, d):
+    """Put it in the list. A SunSpec device that was known already keeps its id, so that its readings go on under their names."""
     same = [o for o in devices if is_same(o, d)]
     if same:
         old = same[0]
@@ -655,12 +703,11 @@ def add(devices, d, used=()):
     name, n = d["name"], 2
     while d["name"] in names:
         d["name"], n = "%s %d" % (name[:36], n), n + 1
-    devices.append(dict(d, id=key_for(d["name"], {o["id"] for o in devices} | set(used))))
+    devices.append(dict(d, id=new_id(d["name"])))
 
 
 def set_up(folder, ask, old):
     devices = list(old["devices"]) if old else []
-    used = sorted({d["id"] for d in devices} | set(old.get("used", ()) if old else ()))
     if devices:
         print("\nThese are read with Modbus:")
         for i, d in enumerate(devices, 1):
@@ -685,7 +732,7 @@ def set_up(folder, ask, old):
         with concurrent.futures.ThreadPoolExecutor(16) as pool:
             for (host, port), (found, modbus) in zip(places, pool.map(look, places)):
                 if found or (modbus and not any((d["host"], d["port"]) == (host, port) for d in devices)):
-                    offer(ask, devices, used, found, host, port)
+                    offer(ask, devices, found, host, port)
                 elif not modbus:
                     print("  Something listens at %s, port %d, but it does not answer like a Modbus device." % (host, port))
         if not places:
@@ -700,23 +747,22 @@ def set_up(folder, ask, old):
             if found or modbus:
                 break
         if found or modbus:
-            offer(ask, devices, used, found, host, port, *unit)
+            offer(ask, devices, found, host, port, *unit)
         else:
-            print("  %s. Is Modbus TCP switched on in the device?" % why_not(host, ports))
+            reason, port = why_not(host, ports)
+            print("  %s. Is Modbus TCP switched on in the device?" % reason)
             if ask("  Say what it is anyway? (yes or no): ", yes):
-                offer(ask, devices, used, [], host, place[1] or PORTS[0], *unit)
+                offer(ask, devices, [], host, port, *unit)
         place = ask("\nAddress of another device (empty if that is all): ", lambda a: place_from(a) if a else None)
-    kept = devices[:MOST_DEVICES]
-    forgotten = [id_ for id_ in used if id_ not in {d["id"] for d in kept}]
-    return {"devices": kept, **({"used": forgotten} if forgotten else {})} if kept or forgotten else None
+    return {"devices": devices[:MOST_DEVICES]} if devices else None
 
 
-def offer(ask, devices, used, found, host, port, unit=None):
+def offer(ask, devices, found, host, port, unit=None):
     """Add what was found. If it doesn't say what it is, the owner does."""
     for d in found:
         try_out(d)
-        add(devices, d, used)
+        add(devices, d)
     if not found:
         d = ask_type(ask, host, port, unit)
         if d:
-            add(devices, d, used)
+            add(devices, d)

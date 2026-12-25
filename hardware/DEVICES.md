@@ -90,6 +90,7 @@ The hub shows the first line with its own address and a one-time code. The progr
 4. sends the readings of the sensors that you add in the app, and of no others.
 
 It only connects outward, so your router needs no open port. To answer the questions again, delete `home.json` in that folder.
+Devices with Modbus then count as new ones: add their sensors in the app again.
 To add or remove devices with Modbus only, start it once with `--add modbus`.
 
 The list for the hub has room for up to 200 sensors. Those you added come first and are read also if they don't fit, and the kinds of devices share the rest. If something didn't fit, the
@@ -185,7 +186,8 @@ Good to know:
   `--add modbus` finds the new address and its readings keep their names. A device that you forget and add again counts as a new one.
 - For registers that you enter, the program can't know which number your device uses for "no value".
 
-The readings are fetched every 5 seconds, only those you picked. Every 10 minutes the program looks at the others, to see what the device has.
+The readings are fetched every 5 seconds, only those you picked. Every 10 minutes the program looks at the others, to see what the device has,
+and sooner if something gave no answer.
 
 ## Write a driver
 

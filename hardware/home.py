@@ -376,14 +376,22 @@ def read_settings(path):
 
 
 def in_order(source, settings):
-    """The settings of a source, or None. If they are damaged, the rest goes on without it."""
-    try:
-        if settings.get(source.KEY) is not None:
-            source.check_settings(settings[source.KEY])
-        return settings.get(source.KEY)
-    except Exception as e:
-        eg_node.log("[home] %s is left out: %s. Answer its questions again with --add %s" % (source.KEY, clean(str(e) or type(e).__name__)[:200], source.KEY))
+    """The settings of a source, or None. If they are damaged, the rest goes on without it, or with what it can repair."""
+    kept = settings.get(source.KEY)
+    if kept is None:
         return None
+    try:
+        source.check_settings(kept)
+        return kept
+    except Exception as e:
+        problem = clean(str(e) or type(e).__name__)[:200]
+    try:
+        good = source.repair(kept)
+        source.check_settings(good)
+    except Exception:  # not every source can
+        good = None
+    eg_node.log("[home] %s is left out%s: %s. Answer its questions again with --add %s" % (source.KEY, "" if good is None else " in part", problem, source.KEY))
+    return good
 
 
 def start(args):
