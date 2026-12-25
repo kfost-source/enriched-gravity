@@ -6,7 +6,7 @@ import { message } from '../alert-words.js';
 
 const LAST = {
   refused: 'The server refused it. Check the address, the topic and the token.',
-  unanswered: 'The server took it, but hung up without an answer, or gave none within 10 seconds. The message may have arrived. The hub tries again, five times in all.',
+  unanswered: 'The server took it, but it, or a proxy in front of it, gave no answer in time. The message may have arrived. The hub tries again, five times in all.',
   unreached: 'The server was not reached, or its certificate is not right.',
   blocked: 'The address leads to a place where the hub never sends messages.',
   private: 'The name now leads into your own network, which you have not confirmed. Remove it and add it again.',
@@ -130,7 +130,7 @@ export function outsideSection(host, refresh) {
     const token = h('input.input', { type: 'password', maxlength: 300, autocomplete: 'off' }), error = h('p.error', { role: 'alert' });
     const where = h('div.col.gap-lg');
     const drawWhere = () => clear(where).append(...(own ? [
-      field(ntfy ? 'Address of your ntfy server' : 'Address', address, ntfy ? null : 'The hub sends a small JSON message there: app, id, type, title and text. The address is kept encrypted and not shown again.'),
+      field(ntfy ? 'Address of your ntfy server' : 'Address', address, ntfy ? null : 'The hub sends a small JSON message there: app, id, type, title and text. Only the name of the server is shown again; the whole address is kept encrypted.'),
       field('Token (optional)', token, 'Sent as “Authorization: Bearer”. It is kept encrypted and not shown again.'),
     ] : [h('div.notice.warn', icon('alert'), h('span', h('b', 'ntfy.sh is a public server. '), 'Whoever runs it can read your messages, and keeps them for a while. Anybody who knows the topic can read them too, so the hub makes up a long random one. An ntfy server of your own keeps them with you.'))]));
     drawWhere();

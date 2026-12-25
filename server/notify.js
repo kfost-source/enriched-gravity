@@ -150,7 +150,7 @@ function consider(d, open, t, up) {
   for (const x of over.values()) x.tries++;
   w.busy = true;
   w.tryAt = up;
-  const counts = () => { // the server has it
+  const counts = () => { // the server has it, or can have it
     w.sent.push(up);
     for (const [key] of due) w.said.set(key, up);
   };
@@ -164,7 +164,7 @@ function consider(d, open, t, up) {
     if (working.get(d.id) !== w) return; // switched off meanwhile
     result(d, w, e);
     const taken = e instanceof NotSent && e.code === 'unanswered', enough = [];
-    if (taken) counts();
+    if (taken || (e instanceof NotSent && e.code === 'refused')) counts(); // behind a proxy that reports an error, it can have arrived
     if (taken) for (const x of [...due, ...again]) {
       const n = (w.unanswered.get(x[0]) ?? 0) + 1;
       w.unanswered.set(x[0], n);

@@ -397,3 +397,38 @@ test('a dosing pump that nobody stops goes out at once, also in Simulation, and 
   const one = { project: 'p', projectName: 'Tank', label: 'pH', value: 7, bound: 6, simulated: false };
   assert.match(message({ due: [...Array(9).fill({ ...one, kind: 'high' }), { ...one, kind: 'pump' }] }, { detail: 1 }).text.split('\n')[1], /dosing pump runs/);
 });
+
+test('an error answer counts too: the message can have arrived behind a proxy', async (t) => {
+  const s = await setUp(t), a = await s.real('Line A'), b = await s.real('Line B');
+  await s.on();
+  const answer = (status) => { s.answer = (req, res) => { res.statusCode = status; res.end(); }; };
+  answer(502);
+  for (let i = 0; i < 25; i++) {
+    await s.press(a);
+    await s.hub.advance(61 * SECOND);
+    await s.hub.live(1);
+    await wait(80);
+    await s.release(a);
+  }
+  assert.equal(s.got.length, 20, 'twenty in an hour');
+  await s.press(b);
+  await s.pass(2 * MINUTE);
+  assert.ok(s.got.length > 20, 'another alert is not held back');
+
+  // "No answer in time" from a proxy is like none at all, but a server that is out of order is tried for as long as it takes.
+  for (const [status, most] of [[504, 5], [502, 8]]) {
+    await s.release(b);
+    await s.pass(HOUR, 10 * MINUTE);
+    answer(status);
+    s.got.length = 0;
+    await s.press(b);
+    await s.pass(8 * HOUR, 20 * MINUTE);
+    assert.ok(status === 504 ? s.got.length === most : s.got.length >= most, `${status}: ${s.got.length}`);
+    await s.owner.signIn(await s.hub.code());
+    await s.owner.refresh();
+  }
+  s.answer = (req, res) => res.end();
+  const before = s.got.length;
+  await s.pass(3 * HOUR, 20 * MINUTE);
+  assert.equal(s.got.length, before + 1, 'and then it arrives');
+});

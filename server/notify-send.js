@@ -117,6 +117,7 @@ export async function post({ href, lan, headers = {}, still = () => true }, body
         req.end(data, () => (sent = true));
       }));
     }), () => (sent ? 'unanswered' : 'unreached'));
+    if (status === 504) throw new NotSent('unanswered'); // a proxy says that it got no answer in time
     if (status < 200 || status > 299) throw new NotSent('refused');
   } catch (e) {
     throw e instanceof NotSent ? e : new NotSent(sent ? 'unanswered' : 'unreached');

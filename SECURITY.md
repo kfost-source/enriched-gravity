@@ -368,10 +368,12 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
   addresses and names that lead into the own network and to the internet at once are always refused. A public IPv6 address counts as the internet, also when the
   computer that has it stands in your home: it needs no confirmation, but HTTPS with a valid certificate. On the internet, only HTTPS with a valid certificate. No redirect is followed, and the page never
   shows an answer: only delivered, refused or not reached.
-- **Topic, address and token** are encrypted like other secrets, and not shown again. They are part of a backup; after a restore every place is off until the owner
+- **Topic, token and the whole address** (for a webhook, its path can be a secret) are encrypted like other secrets, and not shown again. The name and port of the server, and
+  the addresses in the own network that the owner confirmed, are not: they are in the database, the audit log, the log and the file `notified`, and the page shows the name. They are part of a backup; after a restore every place is off until the owner
   switches it on.
 - **No links, no line breaks, no hidden characters:** names and reasons in a message can come from an AI connection or a controller, so they are made harmless first.
-- **No flood:** each alert once, unless the server takes a message and does not answer: then up to five times, for a webhook with the same `id` as long as the hub runs. 20 messages an hour at most for each place, and 10 more
+- **No flood:** each alert once, unless the server takes a message and does not answer: then up to five times, for a webhook with the same `id` as long as the hub runs. If it answers with an error, the message is tried
+  again until the alert is over, soon every hour only; a proxy can report an error for a message that did arrive. 20 messages, or tries that reached the server, an hour at most for each place, and 10 more
   for an alert that was not sent within the last hour, a stop that the hub pressed itself, or a dosing pump that runs although it should be off. What was sent is written down in the file `notified` in the data folder, so that an update that is undone, or an older copy
   of the database, does not send it again.
 
