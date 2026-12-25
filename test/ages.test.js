@@ -172,7 +172,11 @@ test('an old report cannot show that an output has stopped, but may show that it
   await owner.call('POST', `/api/projects/${id}/stop`);
   assert.deepEqual(await told({ refill: [true, 45] }), [['refill', 0]]);
   assert.deepEqual(await told({ refill: [true, null] }), [['refill', 0]]);
-  assert.deepEqual(await told({ refill: [false, 45] }), []);
+  assert.deepEqual(await told({ refill: [false, 45] }), [['refill', 0]], 'it may have been switched on since');
+  const [stop] = (await say({ values: { refill: [false, 50] } })).commands;
+  assert.deepEqual(await told({ refill: [false, 55] }, [stop.id]), []);
+  assert.deepEqual(await told({ refill: [false, 60] }), [], 'it has confirmed that');
+  assert.deepEqual(await told({ refill: [true, 2] }), [['refill', 0]]);
 });
 
 /** A pump that reports with an age, under a limit of two minutes. `at(state, ms)`: since when it says so. */
@@ -285,15 +289,19 @@ test('an "off" that is a little old is confirmed at once, if nobody wants the ou
   const today = async () => (await owner.call('GET', `/api/projects/${id}/automation`)).data.outputs.refill.todayMs;
   assert.ok(await today() < 60_000, `${await today() / 1000} s`);
 
-  // Switched on, and it has not reported yet that it runs. After that, it stops by itself.
+  // Switched on, and it has not reported yet that it runs. An "off" from before does not take that back.
   assert.equal(await command(1), 'ok');
   sent.length = 0;
   await run(40, () => [false, 3]);
   await run(20, () => [true, 3]);
+  await run(300, () => [false, 3]);
   assert.deepEqual(sent, [1]);
-  await run(HOUR / SECOND, () => [false, 3]);
-  assert.deepEqual(sent, [1, 0]);
-  assert.ok(await today() < 180_000, `${await today() / 1000} s`);
+  assert.ok(await today() > 300_000, 'nobody knows that it has stopped');
+  assert.equal(await command(0), 'ok');
+  await run(10, () => [false, 3]);
+  const after = await today();
+  await run(60, () => [false, 3]);
+  assert.equal(await today(), after);
   await hub.advance(SECOND);
 });
 
@@ -326,7 +334,7 @@ test('a valve that comes to rest just above "off" is off, also if all of its rep
   assert.equal(await command(50), 200, 'it may run again');
 });
 
-test('an output whose controller was replaced while it ran is off when the new controller has confirmed that', async (t) => {
+test('an output whose controller was replaced while it ran is off when the new controller says so', async (t) => {
   const { hub, owner, id, command, run, since, sent } = await pump(t);
   await run(10, () => false);
   assert.equal(await command(1), 'ok');
@@ -342,9 +350,7 @@ test('an output whose controller was replaced while it ran is off when the new c
       await hub.live(5);
     }
   };
-  await runNext(240);
-  assert.ok((await state()).refused, 'the one from before may only be offline for a moment');
-  await runNext(120);
+  await runNext(180);
   assert.equal((await state()).refused, null);
   assert.equal(await command(1), 'ok');
   assert.equal(await command(0), 'ok');
@@ -355,43 +361,6 @@ test('an output whose controller was replaced while it ran is off when the new c
   const on = since(true, hub.now() - 10 * SECOND);
   await run(5, on);
   assert.deepEqual(sent, [0]);
-});
-
-test('that also holds for a valve that rests just above "off" at the new controller', async (t) => {
-  for (const by of ['the owner', 'a limit']) await t.test(`switched off by ${by}`, async (t) => {
-    const { hub, owner, id, node } = await setUp(t);
-    const valve = { key: 'valve', label: 'Valve', kind: 'actuator', type: 'number', unit: '%', min: 0, max: 100, step: 1 };
-    assert.equal((await owner.call('PUT', `/api/projects/${id}/design`, { channels: [valve] })).status, 200);
-    const automation = async () => (await owner.call('GET', `/api/projects/${id}/automation`)).data, { base, doc } = await automation();
-    assert.equal((await owner.call('PUT', `/api/projects/${id}/automation`, { base, doc: { ...doc, limits: { valve: { maxOnSec: 120, minOffSec: 10 } } } })).status, 200);
-    const next = await NodeClient.add(hub, owner, id, 'New program'), acks = new Map();
-    const run = async (which, seconds, value) => {
-      const sent = [];
-      for (let i = 0; i < seconds; i += 5) {
-        const { status, data } = await which.sync({ values: { valve: value }, acks: acks.get(which) });
-        assert.equal(status, 200);
-        acks.set(which, data.commands.map((c) => c.id));
-        sent.push(...data.commands.map((c) => c.value));
-        await hub.live(5);
-      }
-      return sent;
-    };
-    const command = async (value) => (await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve', value, source: 'live hardware' })).status;
-    await run(node, 10, 0);
-    assert.equal(await command(50), 200);
-    await run(node, 30, 50);
-    if (by === 'the owner') assert.equal(await command(0), 200);
-    await run(next, 500, [2, 3]);
-    const { refused, todayMs } = (await automation()).outputs.valve;
-    assert.equal(refused, null);
-    await run(next, 300, [2, 3]);
-    assert.equal((await automation()).outputs.valve.todayMs, todayMs, 'it does not go on counting');
-    // Somebody opens it at the device.
-    await run(next, 60, [30, 3]);
-    assert.ok((await automation()).outputs.valve.todayMs > todayMs + 40_000);
-    // The one from before is back, and it is still open there.
-    assert.ok((await run(node, 15, 50)).includes(0));
-  });
 });
 
 test('a report from before that cannot be true does not keep a command from its controller', async (t) => {
@@ -436,8 +405,8 @@ test('a report from before an "on" does not take that back, however late it come
   assert.equal(await command(1), 'ok');
   await run(5, () => [false, 3]);
   await run(5, () => [true, 40]); // it had run before, for a moment
-  await run(35, () => [false, 3]);
+  await run(90, () => [false, 3]);
   assert.deepEqual(sent, [1], 'it may still have to start');
-  await run(60, () => [false, 3]);
-  assert.deepEqual(sent, [1, 0], 'it should have started by now');
+  await run(60, () => [false, 3], (list) => list.length);
+  assert.deepEqual(sent, [1, 0], 'until its limit');
 });

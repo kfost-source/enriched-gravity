@@ -494,7 +494,7 @@ function swap(dataDir, step) {
   if (!interrupted(dataDir)) {
     mustBeStopped(dataDir);
     carryDevices(path.join(dataDir, DB), path.join(dataDir, origin, DB), origin === READY ? readyRestore(dataDir).device : null);
-    carryLinks(path.join(dataDir, DB), path.join(dataDir, origin, DB), origin === READY);
+    carryLinks(path.join(dataDir, DB), path.join(dataDir, origin, DB));
     carryStops(path.join(dataDir, DB), path.join(dataDir, origin, DB));
     // Always later than the ones before, also when the clock was set back: undo takes the last one.
     const last = idTime(keptData(dataDir).at(-1)?.split('-').pop() ?? '') || 0;
@@ -571,33 +571,28 @@ function carryDevices(current, next, inUse) {
 }
 
 /**
- * Whoever has the secret address of a link can send readings to it. One that the owner renewed or removed since the backup must
- * not work again, so each link keeps today's address, and one that is gone today comes back without any until the owner makes
- * a new one. A project that is not here today says nothing about its links: this may be another computer.
- * Data that comes back with "undo" can also have links that are newer than the backup. They were not removed. To tell, the data
- * that is put in place gets a note: `links`, those that it had then, and `others`, those that it did not have, each with its
- * address (as a hash) as it was last, or null if that has ended. So this holds through any row of backups and undos.
- * @param isBackup false for "undo"
+ * Whoever has the secret address of a link can send readings to it. One that the owner renewed or removed must not work again,
+ * whichever backup or older data is put in place. So the hub keeps a list of the addresses that ended (as hashes, see links.js),
+ * and the data that is put in place gets it: a link keeps the address it has today, or comes back with the one that took the
+ * place of its own, or without any until the owner makes a new one. One that went with its project works again with the project.
  */
-function carryLinks(current, file, isBackup) {
+function carryLinks(current, file) {
   if (!fs.existsSync(current)) return;
   let from, to;
   try {
     from = new DatabaseSync(current, { readOnly: true });
     to = new DatabaseSync(file);
-    const all = (db, col) => new Map(db.prepare('SELECT id, data FROM docs WHERE col = ?').all(col).map((r) => [r.id, r.data]));
-    const today = all(from, 'links'), projects = all(from, 'projects'), put = to.prepare("UPDATE docs SET data = ? WHERE col = 'links' AND id = ?");
-    const next = all(to, 'links'), note = JSON.parse(all(from, 'meta').get('restored') ?? '{}');
-    const known = new Map(Object.entries(note.others ?? {}));
-    for (const id of note.links ?? []) known.set(id, null); // unless it is still here
-    for (const [id, data] of today) known.set(id, JSON.parse(data).hash ?? null);
-    to.exec("PRAGMA synchronous = FULL; BEGIN; DELETE FROM docs WHERE col = 'meta' AND id = 'restored'");
-    for (const [id, data] of next) {
-      const link = JSON.parse(data);
-      if (link.hash && (known.has(id) || (isBackup && projects.has(link.projectId)))) put.run(JSON.stringify({ ...link, hash: known.get(id) ?? undefined }), id);
+    const all = (db, col) => new Map(db.prepare('SELECT id, data FROM docs WHERE col = ?').all(col).map((r) => [r.id, JSON.parse(r.data)]));
+    const listOf = (db) => all(db, 'meta').get('ended')?.links ?? {}, then = listOf(to), ended = { ...then, ...listOf(from) };
+    for (const hash of Object.keys(then)) if (then[hash] === null) ended[hash] = null;
+    const latest = (hash, left = 1000) => (!Object.hasOwn(ended, hash) ? hash : ended[hash] && left ? latest(ended[hash], left - 1) : undefined);
+    const today = all(from, 'links'), put = to.prepare("UPDATE docs SET data = ? WHERE col = 'links' AND id = ?");
+    to.exec('PRAGMA synchronous = FULL; BEGIN');
+    for (const [id, link] of all(to, 'links')) {
+      const hash = today.has(id) ? today.get(id).hash : latest(link.hash);
+      if (hash !== link.hash) put.run(JSON.stringify({ ...link, hash }), id);
     }
-    const others = Object.fromEntries([...known].filter(([id]) => !next.has(id)));
-    if (next.size || known.size) to.prepare("INSERT INTO docs (col, id, data) VALUES ('meta', 'restored', ?)").run(JSON.stringify({ links: [...next.keys()], others }));
+    if (Object.keys(ended).length) to.prepare("INSERT OR REPLACE INTO docs (col, id, data) VALUES ('meta', 'ended', ?)").run(JSON.stringify({ id: 'ended', links: ended }));
     to.exec('COMMIT');
   } catch (e) {
     log.warn('links_not_kept', `The addresses for readings could not be compared (${e.message}). One that you removed or renewed since the backup works again: open Hardware in each project, and make a new address where that matters.`);

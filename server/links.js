@@ -125,6 +125,11 @@ export function startLinks() {
   }
 }
 
+/** Its address must not work again, whichever backup is restored: see carryLinks() in backup.js. Call it in the transaction that ends it. */
+function endAddress(link, next = null) {
+  if (link.hash) col.meta.put('ended', { id: 'ended', links: { ...col.meta.get('ended')?.links, [link.hash]: next } });
+}
+
 export function registerLinks(route) {
   const projectOf = (id) => {
     const p = col.projects.get(id);
@@ -157,6 +162,7 @@ export function registerLinks(route) {
     const link = linkOf(ctx), secret = S.rid(32);
     if (link.node) throw new HttpError(400, 'not_a_link', 'A controller has a key of its own.');
     transaction(() => {
+      endAddress(link, S.sha256(secret));
       col.links.update(link.id, { hash: S.sha256(secret) });
       audit('owner', 'link_renewed', `"${link.name}"`, ctx.ip);
     });
@@ -167,6 +173,7 @@ export function registerLinks(route) {
     const link = linkOf(ctx);
     if (link.node) throw new HttpError(400, 'not_a_link', 'Remove the controller instead.');
     transaction(() => {
+      endAddress(link);
       col.links.del(link.id);
       audit('owner', 'link_removed', `"${link.name}"`, ctx.ip);
     });

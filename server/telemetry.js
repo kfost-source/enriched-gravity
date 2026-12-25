@@ -19,8 +19,8 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 /* ---------- live state ---------- */
 
-// projectId -> { values: { key: { v, t, heard, since, repeated } }, saved: { key: t } }. t is when it was measured, or null if nobody knows;
-// heard is when it last arrived, and since when it arrived for the first time. repeated: it comes from a program that sends it again and again while it holds.
+// projectId -> { values: { key: { v, t, heard, since, says, repeated } }, saved: { key: t } }. t is when it was measured, or null if nobody knows;
+// heard is when it last arrived, and since when it arrived for the first time. says: what arrived then, if it was not from now. That can be older than v. repeated: it comes from a program that sends it again and again while it holds.
 const live = new Map();
 const liveOf = (pid) => live.get(pid) || live.set(pid, { values: {}, saved: {} }).get(pid);
 /** For everyone who shows or uses readings. One whose age nobody knows has t: null and must not decide anything. */
@@ -28,7 +28,7 @@ export const latest = (pid) => Object.fromEntries(Object.entries(liveOf(pid).val
 /** When each reading last arrived, whatever its age: { key: { heard, repeated } }. */
 export const arrivals = (pid) => liveOf(pid).values;
 
-export const ROUNDING = 2000; // an age comes in whole seconds, and takes a moment to arrive
+const ROUNDING = 2000; // an age comes in whole seconds, and takes a moment to arrive
 const insertSample = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
 const lastSample = db.prepare('SELECT MAX(ts) AS ts FROM samples WHERE project = ? AND channel = ?');
 
@@ -101,7 +101,7 @@ export function ingestOld(project, old, out = {}) {
       else keep(project, L, c, v, t, true);
       broadcast(project.id, 'telemetry', { t, clock: hubClock(), sim: !!project.sim?.enabled, v: { [c.key]: v }, old: true });
     }
-    Object.assign(L.values[c.key], { heard, repeated: true });
+    Object.assign(L.values[c.key], { heard, says: v, repeated: true });
   }
   return count;
 }

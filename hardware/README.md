@@ -136,7 +136,8 @@ X-EG-Signature: <64 hex characters>
 - `values`: current readings and actuator states. Keys that are not channels of the project are ignored.
   A reading that is not from now goes with its age: `[21.5, 75]` was true 75 seconds ago, and `[21.5, null]` at a time nobody knows. The age is in whole seconds,
   from 2 on. A reading without one is from now.
-  For an output, an "off" with an age is no sign that it has stopped. Its running time ends with an "off" without an age, or when the node confirms a command to switch it off.
+  For an output, leave the age out if you can read its state now. An "on" with an age counts like one from now. An "off" with an age is no sign that it has stopped:
+  its running time ends with an "off" without an age, or when the node confirms a command to switch it off. Unless the output is meant to run, the hub sends that command.
 - `acks`: ids of commands this node has applied since its last sync.
 - `refused` (optional): commands this node did not carry out, with the reason in words: `{ "c_9f2…": "no output may run while a sensor is broken" }`.
   The hub shows it to the owner as plain text, up to 160 characters, so keep passwords, paths and addresses out of it. `eg_node.py`

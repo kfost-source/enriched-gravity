@@ -389,8 +389,7 @@ test('links are in a backup', async (t) => {
 
 test('an address that was removed stays removed, whichever data is put back', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
-  const { id } = await owner.project(), base = `/api/projects/${id}`, passphrase = 'purple tractor seventeen lamps';
-  await owner.call('PATCH', base, { sim: false });
+  const passphrase = 'purple tractor seventeen lamps';
   const secrets = {}, ids = {};
   const backup = async (name) => { const out = path.join(hub.dataDir, `${name}.egbackup`); await createBackup({ dataDir: hub.dataDir, out, passphrase, app: 'test', N: 1024 }); return out; };
   const works = async (name) => (await send(hub, secrets[name], { temperature: 5 })).status === 200;
@@ -403,6 +402,9 @@ test('an address that was removed stays removed, whichever data is put back', as
   };
   const restore = (file) => back(async () => restoreNow(hub.dataDir, await prepareRestore({ dataDir: hub.dataDir, file, passphrase })));
   const remove = async (name) => assert.equal((await owner.call('DELETE', `/api/links/${ids[name]}`)).status, 200);
+  const nothing = path.join(hub.dataDir, 'nothing.egbackup');
+  await createBackup({ dataDir: hub.dataDir, out: nothing, passphrase, app: 'test', N: 1024 });
+  const { id } = await owner.project();
   const empty = await backup('empty');
   for (const name of ['stays', 'goes']) {
     const { link, secret } = await make(owner, id, name);
@@ -417,11 +419,22 @@ test('an address that was removed stays removed, whichever data is put back', as
   await restore(both);
   assert.deepEqual([await works('stays'), await works('goes')], [true, false], 'the same backup again');
   const before = secrets.stays;
-  secrets.stays = (await owner.call('POST', `/api/links/${ids.stays}/secret`)).data.secret;
+  const renewed = secrets.stays = (await owner.call('POST', `/api/links/${ids.stays}/secret`)).data.secret;
   await restore(empty);
   assert.deepEqual([await works('stays'), await works('goes')], [false, false], 'from before both');
   await back(() => undoRestore(hub.dataDir, first));
   assert.deepEqual([await works('stays'), await works('goes')], [true, false], 'the data from the beginning');
   secrets.stays = before;
   assert.equal(await works('stays'), false, 'the owner made a new address since');
+
+  // Also if the project was gone in between.
+  secrets.stays = renewed;
+  assert.ok(await works('stays'));
+  await restore(nothing);
+  await restore(both);
+  assert.deepEqual([await works('stays'), await works('goes')], [true, false], 'from before the project');
+  await remove('stays');
+  assert.equal((await owner.call('DELETE', `/api/projects/${id}`)).status, 200);
+  await restore(both);
+  assert.deepEqual([await works('stays'), await works('goes')], [false, false], 'the project was deleted');
 });
