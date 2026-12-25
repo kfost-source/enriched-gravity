@@ -136,7 +136,7 @@ class Shelly(Web):
         if path == "/rpc/Shelly.GetConfig":
             return dict({"sys": {"device": {"name": self.name, "mac": self.mac}}}, **self.config)
         if path == "/rpc/SensorAddon.GetPeripherals":
-            return self.addon
+            return self.addon if self.addon != 503 else (503, b"")
         if path == "/rpc/Switch.GetConfig" and query == {"id": "0"} and self.plug:
             return {"id": 0, "name": None, "auto_on": self.auto_on, "auto_on_delay": 60.0, "auto_off": self.auto_off, "auto_off_delay": 60.0}
         if path == "/rpc/Switch.Set" and query["id"] == "0" and self.plug:

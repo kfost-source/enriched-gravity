@@ -132,8 +132,8 @@ class Shelly2:
             try:
                 probes = part(ask("/rpc/SensorAddon.GetPeripherals"), "ds18b20")
             except OSError as e:
-                if "HTTP" not in str(e):  # not every device with such numbers knows this question
-                    raise
+                # 404: it doesn't know the question. Otherwise nobody knows now which probe is which, so these have no reading.
+                probes = None if "HTTP 404" in str(e) else False
         return dict(d, id=one(part(d, "sys", "mac")), config=config, probes=probes)
 
     @staticmethod
@@ -161,6 +161,8 @@ class Shelly2:
             if kind not in PARTS or not number.isdigit():
                 continue
             title, inside = PARTS[kind]
+            if data.get("probes") is False and re.fullmatch(r"temperature:1\d\d", key):
+                continue
             probe = re.sub(r"[^0-9a-z]+", "-", str(part(data, "probes", key, "addr") or "").lower())  # numbers of one to three digits
             place = "%s@%s" % (kind, probe) if probe else key
             own = called(part(names, key.replace("em1data", "em1").replace("emdata", "em"), "name"), title, number, kinds[kind] if inside.get("value", (1,))[0] else 0)
@@ -286,11 +288,13 @@ class Tasmota:
     def measured(self, name, value, values):
         """(unit, value). Its owner can change °C to °F and hPa to mmHg in the device, but the hub goes on with one unit."""
         number = isinstance(value, (int, float)) and not isinstance(value, bool)
-        if re.fullmatch(r"\w*Temperature\d*|DewPoint|HeatIndex|OBJTMP|AMBTMP", name):
+        if re.fullmatch(r"\w*Temperature\d*|DewPoint|HeatIndex", name):
             given = values.get("TempUnit", "C")
             return "°C", value if number and given == "C" else round((value - 32) / 1.8, 2) if number and given == "F" else None
+        if name in ("OBJTMP", "AMBTMP"):  # these two come in °C, whatever is set
+            return "°C", value
         if re.fullmatch(r"\w*Pressure\d*", name):
-            factor = {"hPa": 1, "mmHg": 1.333224, "inHg": 33.86389}.get(values.get("PressureUnit", "hPa"))
+            factor = {"hPa": 1, "гПа": 1, "mmHg": 1.333224, "мм рт.ст.": 1.333224, "inHg": 33.86389}.get(values.get("PressureUnit", "hPa"))
             return "hPa", value if number and factor == 1 else round(value * factor, 1) if number and factor else None
         return "%" if re.fullmatch(r"Humidity\d*", name) else self.UNITS.get(name, ""), value
 

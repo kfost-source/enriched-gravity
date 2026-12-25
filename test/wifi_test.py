@@ -97,6 +97,8 @@ class Makes(Base):
         self.assertEqual(keys(shelly), {"temperature:100.value", "temperature:101.value", "temperature:0.value"}, "it does not know the question")
         shelly.addon = {"ds18b20": {"temperature:100": {"io": 0, "addr": "40:255:100:6:199:204:149:177"}}, "dht22": {}}
         self.assertEqual(keys(shelly), {"temperature@40-255-100-6-199-204-149-177.value", "temperature:101.value", "temperature:0.value"})
+        shelly.addon = 503
+        self.assertEqual(keys(shelly), {"temperature:0.value"}, "nobody knows now which probe is which")
         for nobody in ("00:00:00:00:00:00", "ffff", "", None):
             self.assertRaises(ValueError, eg_wifi_kinds.one, nobody)
 
@@ -491,15 +493,15 @@ class AtHome(Base):
 
     def test_the_unit_stays_when_the_owner_changes_it_in_the_device(self):
         tasmota, folder = self.there(pretend.Tasmota()), self.folder()
-        tasmota.sensors.update({"BME280": {"Pressure": 1013.2, "SeaPressure": 1013.2, "Humidity": 50}, "ANALOG": {"Temperature1": 20}, "PressureUnit": "hPa"})
+        tasmota.sensors.update({"BME280": {"Pressure": 1013.2, "SeaPressure": 1013.2, "Humidity": 50}, "ANALOG": {"Temperature1": 20}, "MLX90614": {"OBJTMP": 36}, "PressureUnit": "hPa"})
         made = self.settings(folder, tasmota)
         self.assertEqual(json.loads(json.dumps(made)), made, "kept as JSON")
         it = source.start(made, folder, print)
         self.addCleanup(it.close)
         it.wifi.background = False
         names = {f["name"].rpartition("/")[2]: f for f in it.results()}
-        expected = {"BME280.Pressure": (1013.2, "hPa"), "BME280.SeaPressure": (1013.2, "hPa"), "ANALOG.Temperature1": (20, "°C"), "DS18B20@011.Temperature": (19.7, "°C")}
-        for values, units in (({}, {}), ({"BME280": {"Pressure": 759.96, "SeaPressure": 759.96, "Humidity": 50}, "ANALOG": {"Temperature1": 68}, "DS18B20": {"Id": "011", "Temperature": 67.46}}, {"TempUnit": "F", "PressureUnit": "mmHg"})):
+        expected = {"BME280.Pressure": (1013.2, "hPa"), "BME280.SeaPressure": (1013.2, "hPa"), "ANALOG.Temperature1": (20, "°C"), "MLX90614.OBJTMP": (36, "°C"), "DS18B20@011.Temperature": (19.7, "°C")}
+        for values, units in (({}, {}), ({"BME280": {"Pressure": 759.96, "SeaPressure": 759.96, "Humidity": 50}, "ANALOG": {"Temperature1": 68}, "DS18B20": {"Id": "011", "Temperature": 67.46}}, {"TempUnit": "F", "PressureUnit": "mmHg"}), ({}, {"PressureUnit": "мм рт.ст."})):
             tasmota.sensors.update(values, **units)
             for key, (value, unit) in expected.items():
                 self.assertEqual(names[key]["unit"], unit)
