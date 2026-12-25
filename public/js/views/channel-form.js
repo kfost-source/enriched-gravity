@@ -146,7 +146,7 @@ export function channelForm(kind, { project, reload, done, old, off }) {
   if (old) {
     const put = (el, v) => { el.value = v ?? ''; };
     for (const [el, v] of [[name, old.label], [unit, old.unit], [min, old.min], [max, old.max], [step, old.step], [group, old.group], [warnLow, old.warnLow], [warnHigh, old.warnHigh], [usual, old.sim?.base ?? old.sim?.value]]) put(el, v);
-    usualOn.value = (old.sim ? old.sim.value : old.initial ?? warned === '0') ? '1' : '0'; // as in server/sim-values.js
+    usualOn.value = (old.sim?.value ?? old.sim?.base ?? old.initial ?? warned === '0') ? '1' : '0'; // as in server/sim-values.js
     warnWhen.value = warned;
     warnAfter.value = String(old.warnAfterSec ?? 10);
     key.value = old.key;

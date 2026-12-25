@@ -25,7 +25,7 @@ test('what the owner said comes first, and nothing warns at once', () => {
   ]);
   assert.deepEqual([a, b, c, d, e].map(usualValue), [4, 1, 5, 80, 500]);
   const contact = (more) => simFor(validateChannels([{ key: 'x', kind: 'sensor', type: 'boolean', ...more }])[0]).value;
-  assert.deepEqual([{ warnLow: 0.5 }, { warnHigh: 0.5 }, { warnLow: 0.5, warnHigh: 0.5 }, { warnLow: 0.5, labels: ['Fault', 'Ready'] }, { warnLow: 0.5, initial: 0 }].map(contact), [1, 0, 0, 1, 0]);
+  assert.deepEqual([{ warnLow: 0.5 }, { warnHigh: 0.5 }, { warnLow: 0.5, warnHigh: 0.5 }, { warnLow: 0.5, labels: ['Fault', 'Ready'] }, { warnLow: 0.5, initial: 0 }, { warnLow: 0.5, sim: { model: 'constant' } }].map(contact), [1, 0, 0, 1, 0, 1]);
 });
 
 test('in Simulation, a sensor without a model of its own stays near its usual value', async (t) => {

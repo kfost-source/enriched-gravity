@@ -61,10 +61,13 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
     const c = warns ? { ...saved, warnLow: warns.low ? 0.5 : undefined, warnHigh: warns.high ? 0.5 : undefined } : saved;
     const silent = (live && quiet[c.key]) || SILENT; // equipment on a link may speak only now and then
     const onOff = c.type === 'boolean';
-    // Equipment may speak only when a switch changes, and then its last word holds. A controller, also one that found the
-    // sensor by itself, repeats the state all the time: once that stops, the switch may have changed unheard.
-    const from = live && onOff ? links.filter((l) => l.channels.includes(c.key)) : [], once = from.some((l) => !l.node);
-    const r = readings[c.key], recent = !!r && !ahead(r.t) && t - r.t <= (onOff && !once ? SILENT : silent);
+    const r = readings[c.key];
+    // Equipment may speak only when a switch changes, and then its last word holds. A controller repeats the state: once that
+    // stops, the switch may have changed unheard. One that found the sensor by itself leaves out what it has not heard again
+    // for long. Then the state that warns still holds, unless the controller was away since.
+    const from = live && onOff && r ? links.filter((l) => l.said?.[c.key] >= r.t - SECOND) : [], once = from.some((l) => !l.node);
+    const holds = once || (from.some((l) => r.t >= l.gone) && ((r.v ? c.warnHigh : c.warnLow) !== undefined));
+    const recent = !!r && !ahead(r.t) && t - r.t <= (onOff && !holds ? SILENT : silent);
     const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, onOff, at: r?.t };
     // `whole`: the owner named a time, and it has to pass without a break. `once`: it speaks only when it changes.
     const state = onOff ? { hold: (c.warnAfterSec ?? 0) * SECOND || HOLD_SWITCH, whole: c.warnAfterSec * SECOND > HOLD_SWITCH, once } : {};
@@ -120,7 +123,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
 
 const open = new Map(); // "project kind subject" -> row
 // For each project: score is how long each problem has lasted (or, once open, has been over).
-const watched = new Map(); // project -> { source, score: Map(kind subject -> { ms, at, pro }), known: Map(channel -> time) }
+const watched = new Map(); // project -> { source, score: Map(kind subject -> { ms, at, pro }), known: Map(channel -> time), gone: Map(link -> time) }
 for (const a of q.open.all()) open.set(keyOf(a.project, a), a);
 function keyOf(pid, x) {
   return `${pid} ${x.kind} ${x.subject}`;
@@ -151,6 +154,11 @@ function lastLiveReading(p, channel) {
 
 function watchProject(p, w, t, dt, save, auto) {
   const nodes = col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView);
+  // `said`: when a link last brought each sensor. `gone`: the last moment at which it had not been heard from for too long.
+  const links = linksOf(p.id).map((l) => {
+    if (!w.gone.has(l.id) || !(t - l.lastSeen <= SILENT)) w.gone.set(l.id, t);
+    return { ...l, gone: w.gone.get(l.id), said: Object.fromEntries(col.links.get(l.id).fields.filter((f) => f.channel && f.t).map((f) => [f.channel, f.t])) };
+  });
   const lastSeenOf = (channel) => {
     if (!w.known.has(channel)) w.known.set(channel, lastLiveReading(p, channel));
     // Single readings are not kept for ever, but an open alert remembers.
@@ -158,7 +166,7 @@ function watchProject(p, w, t, dt, save, auto) {
   };
   const exists = new Set();
   let changed = false;
-  for (const x of look(p, latest(p.id), nodes, t, lastSeenOf, auto, linksOf(p.id), quietOf(p.id))) {
+  for (const x of look(p, latest(p.id), nodes, t, lastSeenOf, auto, links, quietOf(p.id))) {
     const k = keyOf(p.id, x);
     let row = open.get(k);
     exists.add(k);
@@ -254,8 +262,8 @@ export function watch(stateOf = automationState) {
       dispensable(() => {
         const source = `${simulated(p)} ${p.sourceLog?.length || 0}`;
         let w = watched.get(p.id);
-        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map() }));
-        if (jumped) w.score.clear();
+        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map(), gone: new Map() }));
+        if (jumped) for (const m of [w.score, w.gone]) m.clear();
         // The other data source has its own problems: nothing carries over.
         for (const row of open.values()) if (row.project === p.id && row.simulated !== simulated(p)) close(row, t, 'source');
         watchProject(p, w, t, dt, save, auto);

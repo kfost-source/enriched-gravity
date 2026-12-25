@@ -144,7 +144,10 @@ function found(channels, sim = false) {
       clock += SECOND;
       if (i % s === 0) {
         col.nodes.get(r.node).lastSeen = clock;
-        if (value !== undefined) ingest(r.project, { [key]: value });
+        if (value !== undefined) {
+          col.links.get(`l${r.id}`).fields[0].t = clock;
+          ingest(r.project, { [key]: value });
+        }
       }
       watch();
     }
@@ -180,6 +183,32 @@ test('a controller that talks seldom, or misses a few messages, does not start t
   for (let i = 0; i < 2; i++) { s.every(5, 300, 1); s.pass(25); }
   assert.ok(s.has('high door'));
   s.done();
+});
+
+test('a door that says only once that it is open still warns after hours, while the controller that found it is there', () => {
+  const r = found([onOff('door', { warnAfterSec: 7200 })]);
+  r.every(5, 3600, 1);
+  r.every(5, 3500); // the program at home leaves out what it has not heard again for an hour
+  assert.ok(!r.has('high door'));
+  r.every(5, 150);
+  assert.ok(r.has('high door'));
+  r.every(5, 20, 0);
+  assert.ok(!r.has('high door'));
+  r.done();
+});
+
+test('a link that once brought a sensor does not make the last word of its controller hold', () => {
+  const r = rig([onOff('door', { warnAfterSec: 600 }), onOff('leak')]);
+  col.links.put(`l${r.id}`, { id: `l${r.id}`, projectId: r.id, name: 'Old', created: clock, lastSeen: clock, fields: ['door', 'leak'].map((k) => ({ name: k, type: 'boolean', channel: k, t: clock })) });
+  r.run(100, {});
+  r.run(15, { door: 1, leak: 1 });
+  assert.ok(r.open().includes('high leak'));
+  r.run(1, { door: 1, leak: 0 });
+  r.run(900, {}, false);
+  assert.ok(!r.open().includes('high door'));
+  assert.ok(r.open().includes('high leak'), 'one "dry" just before it went away does not end it');
+  col.links.del(`l${r.id}`);
+  r.done();
 });
 
 test('what a controller said before it was away says nothing about a door or a leak afterwards', () => {

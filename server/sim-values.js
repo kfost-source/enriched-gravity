@@ -26,7 +26,7 @@ export function usualValue(c) {
 
 /** The simulation of a sensor, as in a design. */
 export function simFor(c) {
-  if (c.sim) return c.sim;
+  if (c.sim) return c.type === 'boolean' && c.sim.model === 'constant' && c.sim.value === undefined ? { ...c.sim, value: usualValue(c) } : c.sim;
   const base = usualValue(c);
   return c.type === 'boolean' || c.labels ? { model: 'constant', value: c.type !== 'boolean' && c.initial === undefined ? 0 : base } : { model: 'noise', base, amplitude: min((c.max - c.min) * 0.03, abs(base) * 0.02) };
 }
