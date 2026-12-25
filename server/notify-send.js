@@ -59,12 +59,12 @@ const portOf = (url) => Number(url.port) || (url.protocol === 'https:' ? 443 : 8
  * has to wait is also asked from the name server directly, which waits for nobody, but does not know the names that only this
  * computer knows. If that does not help, the hub goes by what was found last. Wherever an address comes from, it is checked. */
 const looking = new Map(); // name -> the look-up on its way
-const found = new Map(); // name -> { list, up }, an address that was allowed
-const late = new Map(); // the same, for what this computer said last, which nobody has checked yet
+const found = new Map(); // name -> { list, up }, an address where a server answered
+const late = new Map(); // the same, for what this computer said last. Whether a server is there shows when it is tried
 const isFresh = (x) => !!x && uptime() - x.up < REMEMBER;
 function remember(map, host, { list, up = uptime() }) {
   for (const [k, x] of map) if (!isFresh(x)) map.delete(k);
-  if (list.length) map.set(host, { list, up });
+  if (list.length && !(map.get(host)?.up > up)) map.set(host, { list, up });
 }
 function lookUp(host) {
   if (!looking.has(host)) {
@@ -118,8 +118,7 @@ async function find(url, allow, known) {
   const take = (x) => {
     const there = check(x.list);
     allow(there);
-    if (!family) remember(found, host, x); // an earlier one keeps its time
-    return there;
+    return { ...there, from: x };
   };
   if (family) return take({ list: [{ address: host, family }] });
   const asked = lookUp(host), first = await soon(asked);
@@ -135,8 +134,8 @@ async function find(url, allow, known) {
     }
   }
   const isGone = second.error?.errors?.every((e) => e.code === 'ENOTFOUND'); // both say that there is no such name
-  // Then what was found last. One wrong answer, as from the Wi-Fi of a hotel, does not replace the address that worked.
-  if (known && !isGone) for (const x of [late.get(host), found.get(host)].filter(isFresh)) {
+  // Then what was found last. One wrong answer, as from the Wi-Fi of a hotel, does not replace the address that worked: see post().
+  if (known && !isGone) for (const x of [late.get(host), found.get(host)].filter(isFresh).sort((a, b) => b.up - a.up)) {
     try {
       return take(x);
     } catch (e) {
@@ -181,9 +180,9 @@ export async function confirmAddress(href, confirmed) {
 /** @param to { href, lan, headers, still, begins }: still() says if it may go out after all, and begins() is called just before it does @param body an object. Resolves once the server has taken it, and throws NotSent otherwise */
 export async function post({ href, lan, headers = {}, still = () => true, begins = () => {} }, body) {
   const url = new URL(href), data = Buffer.from(JSON.stringify(body)), start = performance.now();
-  let req = null, sent = false;
+  let req = null, sent = false, there = null;
   try {
-    const there = await within(WAIT, find(url, (x) => mayGo(url, x, lan), true));
+    there = await within(WAIT, find(url, (x) => mayGo(url, x, lan), true));
     if (!still()) throw new NotSent('off');
     // To the addresses that were just looked at, not to the result of another look-up.
     const lookup = (_host, options, done) => (options.all ? done(null, there.list) : done(null, there.list[0].address, there.list[0].family));
@@ -205,9 +204,12 @@ export async function post({ href, lan, headers = {}, still = () => true, begins
         req.end(data, () => (sent = true));
       }));
     }), () => (sent ? 'unanswered' : 'unreached'));
+    if (!net.isIP(hostOf(url))) remember(found, hostOf(url), there.from); // one that was found earlier keeps its time
     if (status === 504) throw new NotSent('unanswered'); // a proxy says that it got no answer in time
     if (status < 200 || status > 299) throw new NotSent('refused');
   } catch (e) {
+    const host = hostOf(url); // no server is there, so the next try may go to the address that worked
+    if (there && e.code !== 'refused' && e.code !== 'off' && late.get(host)?.list === there.from.list) late.delete(host);
     throw e instanceof NotSent ? e : new NotSent(sent ? 'unanswered' : 'unreached');
   } finally {
     req?.on('error', () => {});

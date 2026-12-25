@@ -254,6 +254,49 @@ test('a stop is told also while the database cannot be written, and is saved lat
   full(false);
   await r.pass(15);
   assert.equal(openAlerts().some((x) => x.project === 'e' && x.kind === 'stop'), false);
+  const past = db.prepare("SELECT reason, cleared FROM alerts WHERE project = 'e' AND kind = 'stop' ORDER BY id DESC").get();
+  assert.ok(past.cleared && past.reason === 'over', 'it is in the history');
+});
+
+test('an alert of the other source that cannot be closed now does not keep back a stop', async (t) => {
+  const r = await rig(t);
+  t.after(() => full(false));
+  r.other('a', 'It waits.');
+  await r.pass(3);
+  full(true);
+  col.projects.get('a').sim.enabled = false;
+  r.stop('a', 1);
+  await r.pass(70);
+  assert.ok(r.has(1));
+  full(false);
+  await r.pass(15);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM alerts WHERE project = 'a' AND cleared IS NULL").get().n, 1);
+});
+
+test('one wrong answer, and nobody knows the name after it: the message goes where the last one arrived', async (t) => {
+  const r = await rig(t, { lan: [HOME, '192.168.7.99'] }), names = (address) => ({ names: { 'push.home': [address] } });
+  r.reach(true, { hurry: true });
+  r.stop('a', 1);
+  await r.pass(3);
+  assert.ok(r.has(1));
+  r.isThere = false; // the rig must not wait for this one
+  fs.writeFileSync(process.env.TEST_NET, JSON.stringify({ ...names('192.168.7.99'), there: [HOME], hurry: true }));
+  r.stop('b', 2);
+  await r.pass(3);
+  await wait(300);
+  assert.ok(!r.has(2));
+  r.reach(true, { dead: ['push.home'], other: { 'push.home': null } });
+  await r.pass(8 * 60);
+  assert.ok(r.has(2));
+  // It moves, and only a name server knows that. After that, nobody does.
+  r.reach(true, { dead: ['push.home'], other: { 'push.home': '192.168.7.99' }, there: ['192.168.7.99'] });
+  r.stop('c', 3);
+  await r.pass(8 * 60);
+  assert.ok(r.has(3));
+  r.reach(true, { other: { 'push.home': null } });
+  r.stop('d', 4);
+  await r.pass(3);
+  assert.ok(r.has(4));
 });
 
 test('many stops at once: each is named, in more than one message if need be', async (t) => {
@@ -274,6 +317,14 @@ test('many stops at once: each is named, in more than one message if need be', a
   await r.pass(120 * 60);
   const tries = ids.map((_, i) => r.got.filter((m) => m.text.includes(`Hall ${i} `)).length);
   assert.ok(Math.max(...tries) - Math.min(...tries) <= 1, `each gets its turn: ${tries}`);
+  assert.match(r.got[0].text, /^8 things need attention .* 11 more follow\./);
+  // Also when the hub starts again after each try.
+  const { length } = r.got;
+  for (let i = 0; i < 6; i++) {
+    await r.start();
+    await r.pass(66);
+  }
+  assert.ok(ids.every((_, i) => r.got.slice(length).some((m) => m.text.includes(`Hall ${i} `))));
 });
 
 test('another reason for the same stop goes out at once, but not again and again', async (t) => {
@@ -289,7 +340,7 @@ test('another reason for the same stop goes out at once, but not again and again
 });
 
 test('a quiet alert only goes to a place that wants them', async (t) => {
-  const quiet = (r, on) => { r.states.a.waiting = on ? [{ kind: 'wait', subject: 'dosing', label: 'Dosing', detail: 'EC is too high. Add fresh water.' }] : []; };
+  const quiet = (r, on) => { r.states.a.waiting = on ? [{ kind: 'wait', subject: 'water', label: 'Dosing', detail: 'EC is too high. Add fresh water.' }] : []; };
   const r = await rig(t);
   quiet(r, true);
   await r.pass(100);

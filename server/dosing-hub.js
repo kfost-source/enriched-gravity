@@ -317,7 +317,7 @@ function othersThatWait(d, isTold) {
   if (!d.plan) return [];
   if (!d.enabled) return isHubsReason(d.offReason) ? [{ kind: 'off', subject: 'dosing', label: NAME, detail: `${d.offReason} Look at the plan and the tank, then preview dosing and switch it on again on the Dosing tab.` }] : [];
   return d.state?.phase === 'stopped' && !isTold ? [{ kind: 'dosing', subject: 'dosing', label: NAME, detail: `${d.state.why} Nothing is dosed until you press Continue on the Dosing tab. First check that every pump is off, that the tank is mixed, and that pH and EC read what you expect.` }]
-    : d.state?.needs?.isDue ? [{ kind: 'wait', subject: 'dosing', label: NAME, detail: d.state.needs.text }] : [];
+    : Object.entries(d.state?.needs || {}).filter(([, x]) => x.isDue).map(([subject, x]) => ({ kind: 'wait', subject, label: NAME, detail: x.text }));
 }
 /** What to tell the owner before a run by hand that can give more than the amount for 24 hours, or null. @param sec the longest it may run */
 export function overDay(project, c, sec) {

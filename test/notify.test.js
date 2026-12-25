@@ -28,6 +28,16 @@ test('a message says no more than the owner chose', () => {
   assert.ok(Buffer.byteLength(many) < 3500, `${Buffer.byteLength(many)} bytes`);
 });
 
+test('a long message leaves out reasons first, then names that are there twice, and never one of the first eight', () => {
+  const stop = (i) => ({ kind: 'stop', project: `p${i}`, projectName: `Hall ${i} ${'with a long name '.repeat(5)}`, label: 'Emergency stop', detail: 'A long reason. '.repeat(12), simulated: true });
+  const of = (from, n) => Array.from({ length: n }, (_, i) => stop(from + i));
+  const { text } = message({ due: of(0, 4), open: of(4, 4), over: of(8, 3) }, { detail: 2 });
+  for (let i = 0; i < 8; i++) assert.match(text, new RegExp(`- Simulation: Hall ${i} .*The emergency stop is on\\.`));
+  assert.match(text, /And 3 more\.$/);
+  const one = message({ due: [stop(1)] }, { detail: 2 }).text;
+  assert.match(one, /A long reason/);
+});
+
 test('which addresses are on the internet, at home, or never used', () => {
   const all = {
     public: ['93.184.215.14', '1.1.1.1', '172.32.0.1', '100.128.0.1', '2606:4700::1111'],

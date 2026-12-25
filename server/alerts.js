@@ -22,7 +22,7 @@ const HOLD = MINUTE, HOLD_SWITCH = 10_000; // an on/off sensor (a leak, a door) 
 const HOLD_BACK = 2 * MINUTE; // on a poor connection, one word is not yet "back"
 const LIMIT_BACK = 15 * MINUTE; // an output that keeps running into its limit is one alert
 const GRACE = 3 * MINUTE; // after a start or a sleep, time for controllers to come back
-const WAITING = [['dosing', 'dosing', 'Dosing'], ['off', 'dosing', 'Dosing'], ['off', 'plan', 'Dosing'], ['off', 'schedules', 'Schedules and rules'], ['pump', 'dosing', 'A dosing pump'], ['wait', 'dosing', 'Dosing']];
+const WAITING = [['dosing', 'dosing', 'Dosing'], ['off', 'dosing', 'Dosing'], ['off', 'plan', 'Dosing'], ['off', 'schedules', 'Schedules and rules'], ['pump', 'dosing', 'A dosing pump'], ...['calibration-ph', 'calibration-ec', 'range', 'water', 'feed', 'acid', 'base'].map((x) => ['wait', x, 'Dosing'])];
 const KEEP_DAYS = 365, KEEP_EACH = 5000;
 
 const q = {
@@ -143,9 +143,10 @@ const worse = { low: (a, b) => a < b, high: later, silent: later, offline: later
 
 /**
  * While the database cannot be written, for example because the disk is full, no alert opens. Only an emergency stop does, so that the
- * owner hears of it: it is kept here until it can be saved. unsaved: rows of `open`. unended: those that ended meanwhile, id -> what to save.
+ * owner hears of it: it is kept here until it can be saved. unsaved: rows of `open`. unended: those that ended meanwhile, id -> what to save. missed: those that
+ * began and ended meanwhile, for the history.
  */
-const unsaved = new Set(), unended = new Map(), reasons = new Map(); // reasons: id -> why it ended, for howEnded()
+const unsaved = new Set(), unended = new Map(), missed = [], reasons = new Map(); // reasons: id -> why it ended, for howEnded()
 let triedAt = 0, made = 0;
 const insert = (a) => q.add.run(a.project, a.kind, a.subject, a.simulated, a.label, a.value, a.bound, a.unit, a.opened, a.snoozed, a.detail).lastInsertRowid;
 function addStop(row) {
@@ -160,12 +161,17 @@ function addStop(row) {
 }
 /** What could not be saved. First what ended: there can be only one open row about the same. */
 function saveStops(t) {
-  if (!(unsaved.size || unended.size) || Math.abs(t - triedAt) < 10 * SECOND) return;
+  if (!(unsaved.size || unended.size || missed.length) || Math.abs(t - triedAt) < 10 * SECOND) return;
   triedAt = t;
   try {
     for (const [id, args] of unended) {
       q.clear.run(...args, id);
       unended.delete(id);
+    }
+    while (missed.length) {
+      const [row, args] = missed[0];
+      if (col.projects.get(row.project)) transaction(() => q.clear.run(...args, insert(row)));
+      missed.shift();
     }
     for (const row of unsaved) {
       row.id = transaction(() => {
@@ -182,12 +188,15 @@ function saveStops(t) {
 }
 function close(row, t, reason) {
   const args = [Math.max(t, row.opened), reason, row.value];
-  if (row.kind !== 'stop') q.clear.run(...args, row.id);
+  if (row.kind !== 'stop' && reason !== 'source') q.clear.run(...args, row.id); // the other source must not keep back a stop
   else {
     if (reasons.size > 100) reasons.clear();
     try {
       if (!unsaved.delete(row)) q.clear.run(...args, row.id);
-      else reasons.set(row.id, reason);
+      else {
+        reasons.set(row.id, reason);
+        if (missed.length < 100) missed.push([row, args]);
+      }
     } catch {
       unended.set(row.id, args);
       reasons.set(row.id, reason);
@@ -450,7 +459,7 @@ function dateAlert() {
 }
 
 /** Why an alert ended: 'over' (the problem is), 'limit', 'removed' or 'source' (nobody knows). Nothing if its project was deleted. */
-export const howEnded = (id) => reasons.get(id) ?? (typeof id === 'number' ? q.one.get(id)?.reason : 'over');
+export const howEnded = (id) => reasons.get(id) ?? (typeof id === 'number' ? q.one.get(id)?.reason : id.startsWith('unsaved-') ? null : 'over');
 /** All that is open now, for messages outside the app. */
 export const openAlerts = () => [...dateAlert(), ...[...open.values()].map(view)];
 const more = []; // others that have something to say about the hub itself

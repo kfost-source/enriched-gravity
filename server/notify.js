@@ -106,9 +106,9 @@ const worksAgain = (w) => Object.assign(w, { fails: 0, next: 0 });
 const secretOf = (d) => JSON.parse(S.unseal(d.secret, `notify:${d.id}`));
 
 /** @param still is asked again just before it goes out: looking up the name takes a while */
-async function deliver(d, groups, { id, last, still, begins }) {
+async function deliver(d, groups, { id, last, later, still, begins }) {
   const { href, topic, token } = secretOf(d), when = (t) => ago(t);
-  const { title, text } = groups ? message(groups, { detail: d.detail, named: d.named, when, last }) : { title: 'Enriched Gravity', text: 'This is a test. Messages from your hub arrive here.' };
+  const { title, text } = groups ? message(groups, { detail: d.detail, named: d.named, when, last, later }) : { title: 'Enriched Gravity', text: 'This is a test. Messages from your hub arrive here.' };
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   const body = d.type === 'ntfy' ? { topic, title, message: text, ...(groups?.due.some(isUrgent) ? { priority: 4 } : {}) }
     : { app: 'Enriched Gravity', id, type: !groups ? 'test' : groups.due.length ? 'alert' : groups.open.length ? 'reminder' : groups.gone.length ? 'ended' : 'over', title, text };
@@ -182,10 +182,15 @@ function consider(d, o, w, open, t, up) {
     if (w.sent.length >= PER_HOUR + room) return;
   }
 
+  const count = due.length;
   let turns = due; // who goes to the end of the line first
   if (w.name === 'stop') { // each stop is named, so there are only so many in a message. Those that waited longest go first
-    const before = [...w.tried.keys()], turn = (x) => (untried(x) ? (isUrgent(x[1]) ? -2 : -1) : before.indexOf(x[0]));
-    turns = [...due].sort((a, b) => turn(a) - turn(b)).slice(0, LINES);
+    const before = [...w.tried.keys()], turn = (x) => {
+      if (w.tried.has(x[0])) return untried(x) ? -1 : before.indexOf(x[0]);
+      const at = Math.max(-Infinity, ...w.sent.filter((y) => y.keys.includes(nameOf(x))).map((y) => y.up)); // before a restart
+      return at > -Infinity ? at - up - 1 : isUrgent(x[1]) ? -Infinity : -Number.MAX_VALUE;
+    };
+    turns = [...due].sort((a, b) => Math.sign(turn(a) - turn(b)) || 0).slice(0, LINES);
     due.splice(0, Infinity, ...due.filter((x) => turns.includes(x)));
     again.splice(LINES - due.length);
   }
@@ -204,7 +209,7 @@ function consider(d, o, w, open, t, up) {
     save();
   };
   deliver(d, { due: due.map((x) => x[1]), open: again.map((x) => x[1]), over: ends((why) => why === 'over'), gone: ends((why) => why !== 'over') }, {
-    id: idOf(d, w, due, again, over, told), last: w.name === 'rest' && !w.fails && [PER_HOUR, PER_HOUR + RESERVE / 2, PER_HOUR + RESERVE].includes(w.sent.length + 1), still: () => working.get(d.id) === o && isOn(d), begins,
+    id: idOf(d, w, due, again, over, told), later: count - due.length, last: w.name === 'rest' && !w.fails && [PER_HOUR, PER_HOUR + RESERVE / 2, PER_HOUR + RESERVE].includes(w.sent.length + 1), still: () => working.get(d.id) === o && isOn(d), begins,
   }).then(() => {
     if (working.get(d.id) !== o) return; // switched off meanwhile
     result(d, o, w, null);

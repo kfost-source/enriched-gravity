@@ -114,9 +114,10 @@ test('a wait that only the owner can end is a quiet alert after a day', async (t
   await hub.restart(); // what was counted is kept
   await hub.live(5);
   await hub.advance(HOUR);
-  await hub.live(5);
-  const [a] = await waits();
-  assert.match(a.detail, /^The pH probe has not been calibrated\./);
+  for (let i = 0; i < 20 && !(await waits()).length; i++) await hub.live(2);
+  const [a, more] = await waits();
+  assert.deepEqual([a.subject, more.subject].sort(), ['calibration-ec', 'calibration-ph']);
+  assert.match(a.detail, /^The (pH|EC) probe has not been calibrated\./);
   ok(await owner.call('POST', `${P}/stop`));
   await hub.live(3);
   await owner.stepUp();
@@ -129,8 +130,8 @@ test('a wait that only the owner can end is a quiet alert after a day', async (t
   ok(await command('mixer', 1));
   await hub.live(5);
   await hours(25);
-  await hub.live(5);
-  assert.equal((await waits()).length, 1);
+  for (let i = 0; i < 20 && !(await waits()).length; i++) await hub.live(2);
+  assert.equal((await waits()).length, 2);
   for (const probe of ['ph', 'ec']) ok(await post('calibrations', { probe, note: 'two solutions' }));
   await hub.live(5);
   assert.deepEqual(await waits(), []);

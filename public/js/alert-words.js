@@ -51,25 +51,26 @@ const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 1).trimEn
  * What a message outside the app says. Without `detail` it is only that something needs attention, and where.
  * @param groups { due, open, over, gone }: alerts that are new, still open, over, and ended without anybody knowing if the problem is over
  * @param o detail: 0 none, 1 what it is, 2 also readings and reasons. named: with the names of projects. when: writes a time.
- *   last: no more messages for a while
+ *   last: no more messages for a while. later: how many more are due, for the next message
  */
 export function message(groups, o = {}) {
   const text = build(groups, o);
-  if (text.length <= LONGEST || !(o.detail > 1)) return done(text, o);
-  return done(build(groups, { ...o, detail: 1 }), o); // every name matters more than the reasons
+  if (text.length <= LONGEST || !o.detail || Object.values(groups).flat().length < 2) return done(text, o);
+  const brief = build(groups, { ...o, detail: 1 }); // every name matters more than the reasons
+  return done(brief.length <= LONGEST ? brief : build(groups, { ...o, detail: 1, isLong: true }), o);
 }
 const done = (text, { last }) => ({ title: 'Enriched Gravity', text: cut(text, LONGEST) + (last ? '\nThere were many messages in the last hour. The next one comes in an hour at the latest. The app shows everything.' : '') });
-function build({ due = [], open = [], over = [], gone = [] }, { detail = 0, named = true, when = String } = {}) {
+function build({ due = [], open = [], over = [], gone = [] }, { detail = 0, named = true, when = String, isLong = false, later = 0 } = {}) {
   [due, open, over, gone] = [due, open, over, gone].map((alerts) => alerts.map(tidy));
   due.sort((a, b) => (b.kind === 'pump') - (a.kind === 'pump') || isQuiet(a) - isQuiet(b)); // the most urgent first, as a long list is cut
   const where = (alerts) => {
     const projects = [...new Set(alerts.filter((a) => a.project).map((a) => a.project))];
     if (!projects.length) return 'on the hub';
-    if (named) return `in ${list(projects.map((id) => cut(alerts.find((a) => a.project === id).projectName, NAME)), !detail && alerts.every((a) => a.kind === 'stop') ? LINES : 3)}`;
+    if (named && !isLong) return `in ${list(projects.map((id) => cut(alerts.find((a) => a.project === id).projectName, NAME)), !detail && alerts.every((a) => a.kind === 'stop') ? LINES : 3)}`;
     return projects.length > 1 ? 'in several projects' : 'in a project';
   };
   const lines = [
-    due.length ? `${due.length > 1 ? `${due.length} things need` : 'Something needs'} attention ${where(due)}.` : null,
+    due.length ? `${due.length > 1 ? `${due.length} things need` : 'Something needs'} attention ${where(due)}.${later ? ` ${later} more ${later > 1 ? 'follow' : 'follows'}.` : ''}` : null,
     open.length ? `${open.length > 1 ? `${open.length} things still need` : 'Something still needs'} attention ${where(open)}.` : null,
     over.length ? `${over.length > 1 ? `${over.length} alerts are` : 'An alert is'} over ${where(over)}.` : null,
     gone.length ? `${gone.length > 1 ? `${gone.length} alerts` : 'An alert'} ended ${where(gone)}, but the problem may still be there.` : null,
