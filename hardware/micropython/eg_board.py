@@ -262,6 +262,10 @@ class Board:
         # When outputs were last made safe. A command that was given before that must not undo it.
         self.safe_at = clock_ms()
         self.synced = 0
+        self.met = False        # was the last sync good?
+        self.told = False       # was it said that the hub is too old for them?
+        self.older = ()         # channels whose reading was not from now already when the device gave it
+        self.ages = False       # has the hub said that it takes readings with their age?
         self.known = 0          # interventions the hub knew of when it sent its last good reply
         self.simulation = False
         devices.between = feed  # each device gets its own time before the watchdog bites
@@ -382,12 +386,17 @@ class Board:
         log("[fail-safe] " + reason)
 
     def read_all(self):
-        values, faults = {}, {}
+        values, faults, self.older = {}, {}, []
         for channel, read in self.devices.read().items():
             self.step()
             try:
-                values[channel] = read()
-                self.readings[channel] = (values[channel], self.clock_ms())
+                value, when = read(), self.clock_ms()
+                if isinstance(value, tuple):  # (value, seconds): it was measured a while ago
+                    if value[1] is None:
+                        raise OSError("nobody knows how old this reading is")
+                    value, when = value[0], when - int(value[1] * 1000)
+                    self.older.append(channel)
+                values[channel], self.readings[channel] = value, (value, when)
             except Exception as e:
                 first = channel not in self.faults and not any(c not in self.faults for c in faults)
                 faults[channel] = repr(e)
@@ -408,10 +417,18 @@ class Board:
             log("[board] sensor fault: %s: %s" % (channel, faults[channel]))
         before, self.synced, revision = self.interventions, self.clock_ms(), self.hub.revision
         try:
+            for channel, (value, when) in self.readings.items():
+                age = (self.synced - when) // 1000
+                if age >= 2 and channel in values and channel not in self.outputs:
+                    if self.ages:  # an older hub would leave such readings out
+                        values[channel] = [value, age]
+                    elif channel in self.older:  # it would take this one for new
+                        del values[channel]
             reply = self.link.sync(values, list(self.acks), revision, self.hub.refused)
             commands = [(c["id"], c["channel"], c["value"], c.get("safe") is True, reply["serverTime"] - c["issued"]) for c in reply["commands"]]
         except Exception as e:
             self.failed_syncs += 1
+            self.met = False
             log("[board] sync failed: %r" % e)
             # Memory can be short for a moment. Twice in a row means that the answer does not fit.
             self.short = self.short + 1 if isinstance(e, MemoryError) else 0
@@ -420,7 +437,13 @@ class Board:
             if self.failed_syncs == FAIL_SAFE_AFTER:
                 self.make_safe("the hub is unreachable")
             return False
-        self.failed_syncs, self.short, self.acks = 0, 0, []
+        self.failed_syncs, self.short, self.acks, self.ages = 0, 0, [], reply.get("ages") is True
+        if self.older and not self.ages and not self.told:
+            self.told = True
+            log("[board] the hub takes no readings with an age, so it does not get these: %s. Update the hub" % ", ".join(self.older))
+        if not self.met:
+            self.met = True
+            log("[board] connected to the hub")  # hardware/board.py waits for these words
         was, self.simulation = self.simulation, reply.get("mode") == "simulation"
         if self.simulation and not was:
             self.make_safe("the project is in Simulation mode now")

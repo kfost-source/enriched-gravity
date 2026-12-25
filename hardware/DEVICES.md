@@ -34,6 +34,25 @@ python3 hardware/devices.py run devices.json --env node.env --fake   # real hub,
 python3 hardware/devices.py run devices.json --env node.env          # real hub, real devices
 ```
 
+### Parts that have a driver
+
+| Part | Driver | Reads or controls |
+|---|---|---|
+| SHT30, SHT31, SHT35 | `sht31` | Air temperature and humidity |
+| BME280, BMP280 | `bme280` | Air temperature and pressure, and humidity with the BME280 |
+| SCD40, SCD41 | `scd4x` | Carbon dioxide, air temperature and humidity |
+| DS18B20 | `ds18b20` | Water temperature |
+| INA219 | `ina219` | Voltage, current and power of a low direct current. Never mains voltage |
+| ADS1115 | `analog` | Any sensor with a voltage output |
+| Atlas Scientific EZO | `ezo_ph`, `ezo_ec` | pH and conductivity |
+| Flow meter with pulses | `flow_pulse` | Flow |
+| Float switch or other contact | `level_switch` | On or off |
+| Relay board | `relay` | Switches an output |
+
+The carbon dioxide sensor measures by itself every 5 seconds, and its reading goes to the hub with its age. Set `altitude`, in metres, if you live high up.
+
+For parts on your network, see [below](#devices-on-your-network). For any other part, [write a driver](#write-a-driver).
+
 `devices.json`:
 
 ```json
@@ -343,9 +362,10 @@ class Driver:
     def write(self, point, value): ...      # outputs: do it, or raise an error
     def state(self): ...                    # outputs: return {"point": value} as they are now
     def safe(self): ...                     # outputs: put all of them in their safe state
+    def age(self): ...                      # may be left out: how old the last reading is in seconds, or None if nobody knows
 ```
 
-A driver without sensors leaves out `read`; one without outputs leaves out the last three.
+A driver without sensors leaves out `read`; one without outputs leaves out `write`, `state` and `safe`.
 
 `settings` has every declared setting, checked, with defaults filled in. `io` is the only way to
 the hardware, which is what makes a driver testable and lets the same file run on a Raspberry Pi and on a
@@ -367,7 +387,9 @@ microcontroller:
 ### Rules
 
 1. **Never invent a reading.** If the device does not answer, or answers nonsense, raise an error.
-   Never return the last value, zero or a guess. Check every checksum the device sends.
+   Never return zero or a guess, nor the last value as if it were new. Check every checksum the device sends.
+   For a device that measures by itself every few seconds, `age()` says how old the values of the last `read()` are, from 0 seconds to 30 days.
+   A driver that has a method of this name for something else needs another name for it.
 2. **Outputs start safe.** `__init__` leaves every output in its safe state, with no moment in another state on the way.
 3. **`safe()` works at any time**, more than once, also when a reading or an earlier `write()` is
    stuck or has failed. Switch first; do anything else afterwards.

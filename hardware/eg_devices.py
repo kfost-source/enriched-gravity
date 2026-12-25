@@ -431,7 +431,14 @@ class Device:
                 n.begin()
             got = self.handle.read()
             now = used()  # also what the driver asked for only now
-            return got, now[0].age(now) if now else 0
+            if now:
+                return got, now[0].age(now)
+            if not callable(getattr(self.handle, "age", None)):
+                return got, 0
+            age = self.handle.age()  # the driver knows: its device measures by itself
+            if age is not None and (type(age) not in (int, float) or not 0 <= age <= 30 * 86400):
+                raise DeviceError("%s: %r is not an age" % (self.id, age))
+            return got, age
         got, self.age = self.doing("reading", ask)
         return got
 
@@ -488,7 +495,7 @@ class Devices:
         # The pins of the buses belong to the buses.
         taken = {"pin %d" % (buses or {})[k]: "the bus (io.%s)" % k for k in ("scl", "sda", "onewire_pin") if k in (buses or {})}
         self.devices = [Device(item, io, taken) for item in items]
-        self.refused, self.between = refused, between
+        self.refused, self.between, self.clock_ms = refused, between, io.clock_ms
         self.by_channel = {c: (d, p) for d in self.devices for p, c in d.channels.items()}
 
     def limits(self):
@@ -518,10 +525,10 @@ class Devices:
                 return device.state()[point]
             if device.id not in seen:
                 try:
-                    seen[device.id] = device.read()
+                    seen[device.id] = device.read(), self.clock_ms()
                 except Exception as e:
-                    seen[device.id] = e
-            got, age = seen[device.id], device.age
+                    seen[device.id] = e, 0
+            (got, when), age = seen[device.id], device.age
             if isinstance(got, Exception):
                 raise got
             value = got.get(point) if isinstance(got, dict) else None
@@ -529,6 +536,8 @@ class Devices:
                 raise DeviceError("%s: no reading for \"%s\"" % (device.id, point))
             if not fits(value, spec):
                 raise DeviceError("%s: %r is not a possible reading for \"%s\"" % (device.id, value, point))
+            if age is not None:
+                age += (self.clock_ms() - when) / 1000  # slow devices may have been read in between
             return value if age is not None and age < 2 else (value, age)
 
         return read
