@@ -185,6 +185,28 @@ test('an output whose real controller still runs it neither goes nor comes back'
   assert.deepEqual(keys(id), ['motor']);
 });
 
+test('an output whose "off" is still open comes back only once its controller has answered', () => {
+  const { id } = create();
+  live(id, false);
+  add(id, motor);
+  const b = board(id), told = (more) => b.sync({ values: {}, acks: [], ...more }).commands;
+  b.sync({ values: { motor: 0 }, acks: [] });
+  press(id, 'motor', 0);
+  live(id, true);
+  ai(id, { channels: [] });
+  const gone = list(id)[0].id, off = () => told().map((c) => [c.channel, c.value]);
+  assert.deepEqual(off(), [['motor', 0]], 'also while it is not in the design');
+  assert.throws(() => back(id, gone), { code: 'output_not_off' });
+  assert.match(ask(id, gone).refused, /still waits for its controller/);
+  assert.deepEqual(off(), [['motor', 0]]);
+  told({ acks: told().map((c) => c.id) });
+  back(id, gone);
+  assert.deepEqual(keys(id), ['motor']);
+  assert.deepEqual(off(), []);
+  live(id, false);
+  assert.deepEqual(b.sync({ values: { motor: 0 }, acks: [] }).commands.filter((c) => c.value !== 0), []);
+});
+
 test('on live hardware, undoing works once the controller confirms "off"', () => {
   const { id } = create();
   live(id, false);
@@ -284,6 +306,17 @@ test('two histories are never mixed', () => {
   assert.throws(() => back(id, list(id)[0].id), { code: 'key_used' }, 'changed into something else in one step');
   back(id, change);
   assert.deepEqual(keys(id), [], 'without it, there is nothing to mix');
+});
+
+test('an output does not go while it has limits', () => {
+  const { id } = create(), a = add(id, motor), now = state(id);
+  automation(id, { limits: { motor: { maxOnSec: 60 } } });
+  assert.throws(() => back(id, a), { code: 'design_conflict', message: /Motor has limits of its own.*, and try again\./ });
+  assert.match(ask(id, a).refused, /limits of its own/);
+  assert.equal(state(id), now);
+  automation(id, { limits: {} });
+  back(id, a);
+  assert.deepEqual(keys(id), []);
 });
 
 test('nothing goes that a schedule uses, and an emergency stop holds', () => {
