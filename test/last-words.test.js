@@ -56,6 +56,17 @@ else {
     'a leak that was known before its controller was away for a moment': [['say', 'wet', 1], ['run', 70], ['there', 'home', false], ['run', 3], ['there', 'home', true], ['sim', true], ['run', 1], ['sim', false], ['run', 5], ['wet', 'kitchen']],
     'a sensor on a link that is deleted and made again': [['say', 'drop', 1], ['run', 5], ['delete', 'cellar'], ['run', 1], ['make', 'cellar'], ['run', 5], ['wet', 'cellar']],
   };
+  Object.assign(CASES, {
+    'a leak on a link, while a controller repeats an old "dry"': [['aged'], ['take', 'cellar'], ['run', 50], ['say', 'drop', 1], ['run', 5], ['wet', 'cellar'], ['run', 70], ['wet', 'cellar']],
+    'a leak at a controller, while a program repeats an old "dry"': [['say', 'wet', 0], ['run', 40], ['box', 'kitchen', 1], ['run', 10], ['wet', 'kitchen'], ['box', 'kitchen', 0], ['run', 5], ['dry', 'kitchen']],
+    'a "dry" of unknown age after a leak that a controller reported': [['say', 'wet', 0], ['run', 70], ['box', 'kitchen', 1], ['run', 5], ['there', 'box', false], ['say', 'wet', 0, true], ['run', 5], ['wet', 'kitchen'], ['say', 'wet', 0], ['run', 5], ['dry', 'kitchen']],
+    'a sensor that was dry just before an update from a version without numbers': [['say', 'drop', 1], ['run', 5], ['say', 'drop', 0], ['older'], ['restart'], ['run', 5], ['dry', 'cellar']],
+    'a leak that was not saved before an update from a version without numbers': [['say', 'drop', 0], ['run', 1], ['older'], ['disk', false], ['say', 'drop', 1], ['run', 5], ['restart'], ['run', 5], ['wet', 'cellar']],
+    'a number that becomes an on/off sensor, on': [['number'], ['retype', 'cellar', 'number'], ['say', 'drop', 0], ['seconds', 20], ['say', 'drop', 1], ['retype', 'cellar', 'boolean'], ['restart'], ['run', 5], ['wet', 'cellar']],
+    'a number that becomes an on/off sensor, off': [['number'], ['retype', 'cellar', 'number'], ['say', 'drop', 1], ['seconds', 20], ['say', 'drop', 0], ['retype', 'cellar', 'boolean'], ['run', 5], ['restart'], ['run', 5], ['dry', 'cellar']],
+    'equipment hears that its word could not be saved, until it is': [['disk', false], ['say', 'drop', 1], ['refused', 1], ['say', 'drop', 1], ['refused', 2], ['disk', true], ['say', 'drop', 1], ['refused', 2], ['restart'], ['run', 5], ['wet', 'cellar']],
+    'a controller that is removed takes no alert along that a link brings': [['take', 'cellar'], ['run', 5], ['say', 'drop', 1], ['there', 'box', false], ['run', 5], ['wet', 'cellar'], ['remove', 'box'], ['run', 5], ['wet', 'cellar'], ['once', 'cellar']],
+  });
   for (const [name, steps] of Object.entries(CASES)) test(name, async () => assert.equal(await run({ steps }), null));
 
   test('in random runs, no leak stays without an alert and no dry sensor keeps one', async (t) => {
@@ -67,7 +78,8 @@ else {
 
 async function life({ world: w }) {
   w.clock ??= Date.now();
-  let up = 1000; // the time that nobody can set
+  w.up ??= 1000;
+  let up = 1000; // the time that nobody can set: it begins anew with the hub, and w.up goes on
   Date.now = () => w.clock;
   performance.now = () => up;
   const { col, db } = await import('../server/store.js');
@@ -84,10 +96,11 @@ async function life({ world: w }) {
   registerDesignBack(route);
 
   const channel = (key) => ({ key, label: key, kind: 'sensor', type: 'boolean', warnHigh: 0.5 });
-  if (!w.said) {
-    // `said` is what each reading can be, going by the words that reached the hub: { on, off }. `picked` is the sensor it goes to,
-    // and `from` what spoke last about each sensor: a reading or the box.
-    Object.assign(w, { said: {}, picked: { drop: 'cellar', wet: 'kitchen' }, from: { cellar: 'drop', kitchen: 'wet', attic: 'box' }, box: { attic: 0 }, program: null, there: { home: true, box: true }, sim: false, secret: 'x'.repeat(40), key: 'k'.repeat(43), offset: 0 });
+  if (!w.words) {
+    // `words` has, for each sensor, the last word that the hub got from each source: { v, at: when it was measured, on a clock that
+    // nobody can set, or null if nobody knows, before: the state before a word of unknown age, life: in which life of the hub }.
+    // `picked` is the sensor that a reading goes to.
+    Object.assign(w, { words: { cellar: {}, kitchen: {}, attic: {} }, last: {}, picked: { drop: 'cellar', wet: 'kitchen' }, box: { attic: { v: 0, age: 0 } }, program: null, lives: 0, there: { home: true, box: true }, sim: false, secret: 'x'.repeat(40), key: 'k'.repeat(43), offset: 0 });
     col.projects.put('p', { id: 'p', name: 'House', channels: [], scene: { objects: [], links: [] }, guide: { steps: [] }, revision: 1, sim: { enabled: false }, sourceLog: [] });
     applyDesign(col.projects.get('p'), { channels: SENSORS.map(channel) }, 'owner');
     for (const id of ['home', 'box']) col.nodes.put(id, { id, projectId: 'p', name: id, key: S.seal(w.key, `node:${id}`), created: w.clock, lastSeen: null, channels: [] });
@@ -95,6 +108,8 @@ async function life({ world: w }) {
     sync('home', { found: [{ name: 'wet', type: 'boolean' }] });
     pick('wet', 'kitchen');
   }
+  w.lives++;
+  w.born = w.up;
   telemetry.startTelemetry();
   startAlerts();
 
@@ -110,29 +125,39 @@ async function life({ world: w }) {
     const id = name === 'drop' ? 'drop' : col.links.find((l) => l.node === 'home').id;
     routes['POST /api/links/:id/fields']({ params: { id }, body: to ? { add: [{ name, to }] } : { remove: [name] }, ip: 'test' });
   }
-  function heard(name, v, doubtful) {
-    const was = w.said[name];
-    w.said[name] = doubtful && was ? { on: was.on || !!v, off: was.off || !v } : { on: !!v, off: !v };
-    if (w.picked[name]) w.from[w.picked[name]] = name;
+  /** @param age in seconds, null if nobody knows */
+  function heard(source, sensor, v, age) {
+    const of = source === 'box' ? `box ${sensor}` : source, was = w.last[of], at = age === null ? null : w.up - age * SECOND;
+    const all = [was, ...(sensor ? Object.values(w.words[sensor]) : [])].filter(Boolean).sort((a, b) => b.came - a.came)[0]; // what was known of the sensor
+    const before = age === null ? (all && all.v !== v ? all.v : all?.before) : undefined;
+    w.last[of] = { v, at, before, life: w.lives, came: w.up };
+    if (at !== null && was?.at === at && was.v === v) w.last[of] = { ...was, life: w.lives }; // the same word again
+    if (age === null && was && was.v === v) w.last[of] = { ...was, vague: true };
+    if (sensor) w.words[sensor][source] = w.last[of];
   }
   const exists = (key) => p.channels.some((c) => c.key === key);
   const alerts = () => new Set(db.prepare("SELECT subject FROM alerts WHERE project = 'p' AND kind = 'high' AND simulated = 0 AND cleared IS NULL").all().map((a) => a.subject));
 
+  const said = (x) => (x.doubtful ? [!!x.v, null] : x.age ? [!!x.v, x.age] : !!x.v);
   function second(i) {
     w.clock += SECOND;
     up += SECOND;
-    if (i % 40 === 0) {
+    w.up += SECOND;
+    if (i % 40 === (w.late ? 20 : 0)) {
       if (w.there.home) {
         const { program: x } = w, told = exists(w.picked.wet) && x && x.age < 3600;
-        sync('home', { readings: told ? { wet: x.doubtful ? [!!x.v, null] : x.age ? [!!x.v, x.age] : !!x.v } : {} });
-        if (told) heard('wet', x.v, x.doubtful);
-      }
-      if (w.there.box) {
-        const values = Object.fromEntries(Object.entries(w.box).filter(([k]) => exists(k)));
-        sync('box', { values });
-        for (const k of Object.keys(values)) w.from[k] = 'box';
+        sync('home', { readings: told ? { wet: said(x) } : {} });
+        if (told) heard('wet', w.picked.wet, x.v, x.doubtful ? null : x.age);
       }
     }
+    if (i % 40 === (w.late ? 0 : w.done.length % 2 && 20)) {
+      if (w.there.box) {
+        const there = Object.entries(w.box).filter(([k]) => exists(k));
+        sync('box', { values: Object.fromEntries(there.map(([k, x]) => [k, said(x)])) });
+        for (const [k, x] of there) heard('box', k, x.v, x.age);
+      }
+    }
+    for (const x of Object.values(w.box)) if (w.aged) x.age++; // otherwise it measures anew each time
     if (w.program) w.program.age++;
     watch();
     saveAgain();
@@ -142,10 +167,14 @@ async function life({ world: w }) {
     if (w.sim) return;
     const on = alerts();
     for (const s of SENSORS.filter(exists)) {
-      const from = w.from[s];
-      if (from === 'box' && !w.there.box) continue; // it is offline, which is an alert of its own
-      const can = from === 'box' ? { on: !!w.box[s] } : (from && w.said[from]) || { on: false };
-      assert.equal(on.has(s), can.on, `${s} ${can.on ? 'may be wet and has no alert' : 'is dry and has an alert'}, going by ${from}`);
+      const words = Object.entries(w.words[s]).map(([source, x]) => ({ source, ...x }));
+      const known = words.filter((x) => x.at !== null).sort((x, y) => y.at - x.at), [newest, second] = known;
+      const maybe = words.filter((x) => x.at === null && (!newest || x.came > newest.came)); // of unknown age, after all others
+      const say = `going by ${JSON.stringify(words)}`;
+      if (words.some((x) => x.source === 'box') && !w.there.box) continue; // it is offline, which is an alert of its own
+      if (maybe.some((x) => x.v || x.before) || (newest?.v && !maybe.length)) assert.ok(on.has(s), `${s} may be wet and has no alert, ${say}`);
+      // Of two sources, nobody can always tell which was the later one. But they have not contradicted each other since the hub started, or one is clearly later.
+      else if (!words.some((x) => x.v || x.before) || (newest && !newest.v && !words.some((x) => x.at === null || x.vague) && (!second || (second.life === newest.life && newest.life === w.lives && newest.at - second.at > 5 * SECOND && newest.at > w.born + 5 * SECOND)))) assert.ok(!on.has(s), `${s} is dry and has an alert, ${say}`);
     }
   }
   const STEPS = {
@@ -153,18 +182,27 @@ async function life({ world: w }) {
     seconds(n) { for (let i = 0; i < n; i++) second(i); },
     say(name, v, doubtful) {
       if (name === 'wet') return void (w.program = { v, age: 0, doubtful });
-      routes['POST /api/in/:secret']({ params: { secret: w.secret }, raw: Buffer.from(JSON.stringify({ drop: w.number ? v : !!v })), query: new URLSearchParams() });
-      heard('drop', v);
+      try {
+        routes['POST /api/in/:secret']({ params: { secret: w.secret }, raw: Buffer.from(JSON.stringify({ drop: w.number ? v : !!v })), query: new URLSearchParams() });
+      } catch (e) {
+        if (e.code !== 'not_saved') throw e; // on a full disk
+        w.refused = (w.refused ?? 0) + 1;
+      }
+      heard('drop', w.picked.drop, v, 0);
     },
-    box(s, v) { w.box[s] = v; },
+    box(s, v) { w.box[s] = { v, age: 0 }; },
     /** A new controller, or a new sensor at the one there is, takes the place of what brought it. */
-    take(s) { w.box[s] ??= 0; second(0); },
+    take(s) { w.box[s] ??= { v: 0, age: 0 }; second(0); },
     pick(name, s) {
       pick(name, s);
-      for (const k of SENSORS) if (w.from[k] === name) w.from[k] = null;
-      for (const k of Object.keys(w.picked)) if (w.picked[k] === s) w.picked[k] = null;
+      const same = s && w.picked[name] === s && !w.words[s].box;
+      for (const k of SENSORS) delete w.words[k][name];
+      for (const k of Object.keys(w.picked)) if (s && w.picked[k] === s) w.picked[k] = null;
       w.picked[name] = s;
-      if (s) { w.from[s] = name; delete w.box[s]; }
+      if (!s) return;
+      if (!same) w.words[s] = {};
+      if (w.last[name]) w.words[s][name] = w.last[name];
+      delete w.box[s];
     },
     sim(on) {
       w.sim = on;
@@ -176,19 +214,29 @@ async function life({ world: w }) {
     there(id, is) { w.there[id] = is; },
     delete(s) { applyDesign(p, { channels: p.channels.filter((c) => c.key !== s) }, 'owner'); },
     make(s) { applyDesign(p, { channels: [...p.channels, channel(s)] }, 'owner'); },
+    refused(n) { assert.equal(w.refused, n); },
+    once(s) { assert.equal(db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE subject = ? AND kind = 'high'").get(s).n, 1); },
+    /** What a link said is saved as a version did that kept only the value and its time. */
+    older() { col.links.update('drop', { fields: col.links.get('drop').fields.map(({ alert, unsure, past, ...f }) => f) }); },
+    retype(s, type) { applyDesign(p, { channels: p.channels.map((c) => (c.key === s ? (type === 'number' ? { key: s, label: s, kind: 'sensor', type, unit: '', min: 0, max: 5 } : channel(s)) : c)) }, 'owner'); },
     undo() {
       const [last] = db.prepare('SELECT id FROM design_changes ORDER BY id DESC LIMIT 1').all();
       routes['POST /api/projects/:id/changes/:change/back']({ params: { id: 'p', change: String(last.id) }, body: { revision: p.revision }, ip: 'test' });
     },
     remove(id) {
+      if (id === 'box') return void routes['DELETE /api/nodes/:id']({ params: { id }, ip: 'test' });
       if (id === 'home') { routes['DELETE /api/nodes/:id']({ params: { id }, ip: 'test' }); w.there.home = false; } else routes['DELETE /api/links/:id']({ params: { id }, ip: 'test' });
       const name = id === 'home' ? 'wet' : id;
-      w.from[w.picked[name]] = null;
+      delete w.words[w.picked[name]][name];
       w.picked[name] = null;
     },
     shown(s) { assert.equal(telemetry.latest('p')[s]?.v, 1); },
     wet(s) { assert.ok(alerts().has(s), `the alert of ${s} is gone`); },
     /** Whether links can be saved. */
+    /** The box repeats what it measured once, with its age. */
+    aged() { w.aged = true; },
+    /** The box speaks first. */
+    late() { w.late = true; },
     disk(works) { if (works) delete col.links.put; else col.links.put = () => { throw new Error('disk is full'); }; },
     number() { w.number = true; col.links.update('drop', { fields: [{ name: 'drop', type: 'number', channel: 'cellar' }] }); },
     dry(s) { assert.ok(!alerts().has(s), `${s} has an alert`); },
@@ -198,6 +246,8 @@ async function life({ world: w }) {
   const random = () => { w.seed = (w.seed * 48271 + 11) % 2147483647; return w.seed / 2147483647; };
   const one = (list) => list[Math.floor(random() * list.length)];
   function any() {
+    if (!w.done.length && random() < 0.5) return [one(['aged', 'late'])];
+    if (w.done.length === 1 && random() < 0.5) return ['late'];
     if (w.done.at(-1)?.[0] !== 'run' && random() < 0.5) return ['run', one([1, 5, 5, 6, 12, 70])];
     const gone = SENSORS.find((s) => !exists(s));
     const steps = [

@@ -244,6 +244,26 @@ test('a sensor that is picked again shows its last word, with its own time, and 
   assert.equal((await now()).values.door.v, 0);
 });
 
+test('an old "dry" that one controller repeats does not hide the leak that another reports, nor let the pump run', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const { id } = await owner.project();
+  const channels = [{ key: 'leak', label: 'Leak', kind: 'sensor', type: 'boolean', warnHigh: 0.5 }, { key: 'pump', label: 'Pump', kind: 'actuator', type: 'boolean' }];
+  assert.equal((await owner.call('PUT', `/api/projects/${id}/design`, { channels, scene: { objects: [], links: [] } })).status, 200);
+  await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
+  const old = await NodeClient.add(hub, owner, id, 'Old'), wet = await NodeClient.add(hub, owner, id, 'Wet');
+  const { base, doc } = (await owner.call('GET', `/api/projects/${id}/automation`)).data;
+  assert.equal((await owner.call('PUT', `/api/projects/${id}/automation`, { base, doc: { ...doc, limits: { pump: { interlocks: [{ sensor: 'leak', block: 'on' }] } } } })).status, 200);
+  for (let i = 0; i < 6; i++) {
+    await wet.sync({ values: { leak: true, pump: false } });
+    await hub.live(2);
+    await old.sync({ values: { leak: [false, 3000 + i * 5] } });
+    await hub.live(3);
+    assert.equal((await owner.call('GET', `/api/projects/${id}`)).data.project.values.leak.v, 1);
+    assert.equal((await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'pump', value: 1, source: 'live hardware' })).status, 409);
+  }
+  assert.ok((await owner.call('GET', '/api/alerts')).data.open.some((a) => a.kind === 'high' && a.subject === 'leak'));
+});
+
 test('a device gone wild is held back, and the owner can still sign in from the same address', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const { id } = await owner.project();

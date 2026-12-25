@@ -40,7 +40,7 @@ function rig(channels, sim = false) {
         if (talks) {
           if (!sim) { const box = col.nodes.get(node); box.lastSeen = clock; box.channels = Object.keys(values); }
           ingest(project, values);
-          if (!sim) outdate(project, new Set(Object.keys(values))); // as when a controller reports
+          if (!sim) outdate(project, new Map(Object.entries(values).map(([k, v]) => [k, { v, age: 0 }]))); // as when a controller reports
         }
         watch();
       }
@@ -148,8 +148,8 @@ function found(channels, sim = false) {
       if (i % s === 0) {
         col.nodes.get(r.node).lastSeen = clock;
         if (value !== undefined) {
-          const [f] = col.links.get(`l${r.id}`).fields;
-          hear(f, value, clock, newestAlert()); // as when a controller reports
+          const link = col.links.get(`l${r.id}`), [f] = link.fields;
+          hear(link, f, value, 0, newestAlert()); // as when a controller reports
           Object.assign(f, { value, t: clock });
           ingest(r.project, { [key]: value });
         }
@@ -304,7 +304,7 @@ test('after a look at Simulation, a leak that a controller found still warns, bu
   assert.deepEqual(latest(s.id), {});
   // And the other way round: the controller is still there, but the link brings it now.
   clock += SECOND;
-  hear(col.links.get(`l${s.id}`).fields[0], 1, clock, newestAlert());
+  hear(col.links.get(`l${s.id}`), col.links.get(`l${s.id}`).fields[0], 1, 0, newestAlert());
   Object.assign(col.links.get(`l${s.id}`).fields[0], { value: 1, t: clock });
   ingest(s.project, { leak: 1 });
   s.pass(5);
@@ -330,8 +330,8 @@ test('a sensor that a controller found and that goes elsewhere takes its last wo
 });
 
 test('a state of unknown age can warn, but does not end an alert', () => {
-  const r = found([onOff('leak')]), [f] = col.links.get(`l${r.id}`).fields;
-  const say = (value, t) => { hear(f, value, t, newestAlert()); Object.assign(f, { value, t }); };
+  const r = found([onOff('leak')]), link = col.links.get(`l${r.id}`), [f] = link.fields;
+  const say = (value, t) => { hear(link, f, value, t && 0, newestAlert()); Object.assign(f, { value, t }); };
   say(1, null);
   r.every(5, 15);
   assert.ok(r.has('high leak'));
