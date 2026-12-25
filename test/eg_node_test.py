@@ -1186,9 +1186,10 @@ class FromTheHub(unittest.TestCase):
 
     def test_readings_from_before_a_sleep_are_not_sent_after_it(self):
         node = eg_node.Node("http://localhost:1", "n", "k" * 43)
-        for reading, passed, asleep, sent in ((90, 5, 0, True), (90, 59, 1, True), (90, 0, 7200, False), (90, 7200, 0, False), (7200, 0, 0, False)):
+        for reading, passed, asleep, sent in ((90, 5, (0, 0), True), (90, 59, (1, 1), True), (90, 0, (7200, 7200), False), (90, 0, (-50, 7200), False), (90, 0, (7200, 0), False),
+                                              (90, 7200, (0, 0), False), (7200, 0, (0, 0), False)):
             with self.subTest((reading, passed, asleep)), mock.patch.object(eg_node.urllib.request, "urlopen", side_effect=OSError("asked the hub")):
-                node.measuring = time.monotonic() - passed - reading, time.time() - passed - reading - asleep, time.monotonic() - passed
+                node.measuring = time.monotonic() - passed - reading, [a - b for a, b in zip(eg_node.ahead(), asleep)], time.monotonic() - passed
                 self.assertRaisesRegex(eg_node.NodeError, "asked the hub" if sent else "asleep", node.sync, {"ph": 6})
 
     @mock.patch.object(eg_node, "SLEEPS", mock.Mock(true_age=lambda age: age))  # only one of the two clocks is pretended here
@@ -1219,9 +1220,10 @@ class FromTheHub(unittest.TestCase):
                 self.assertEqual(rig.values, [plain, sent, sent])
 
     def test_after_a_sleep_nobody_knows_how_old_a_reading_is(self):
-        mono, wall = [1000.0], [1_700_000_000.0]
-        with mock.patch.object(eg_node.time, "monotonic", lambda: mono[0]), mock.patch.object(eg_node.time, "time", lambda: wall[0]), mock.patch.object(eg_node, "SLEEPS", eg_node.Sleeps()):
-            def passed(seconds, asleep=0, still=True):
+        mono, wall, start = [1000.0], [1_700_000_000.0], [1000.0]
+        with mock.patch.object(eg_node, "since_start", lambda: start[0]), mock.patch.object(eg_node.time, "monotonic", lambda: mono[0]), mock.patch.object(eg_node.time, "time", lambda: wall[0]), mock.patch.object(eg_node, "SLEEPS", eg_node.Sleeps()):
+            def passed(seconds, asleep=0, still=True, other=True):
+                start[0] += seconds + (asleep if other else 0)
                 mono[0] += seconds + (0 if still else asleep)
                 wall[0] += seconds + asleep
 
@@ -1237,11 +1239,32 @@ class FromTheHub(unittest.TestCase):
             self.assertEqual(sent(1, 29, 31, None), [5, [5, 29], [5, None], [5, None]], "what came since then has its age")
             passed(1, asleep=7200, still=False)  # Windows counts it by itself
             self.assertEqual(sent(1, 7230), [5, [5, 7230]])
+            wall[0] -= 7200  # it slept, but its time of day was set back when it woke up
+            passed(1, asleep=7200)
+            self.assertEqual(sent(0, 75), [5, [5, None]])
+            passed(1, asleep=7200, other=False)  # where only the time of day tells, as on a virtual machine that was paused
+            self.assertEqual(sent(0, 75), [5, [5, None]])
+            passed(8000)
             wall[0] -= 86400  # the time of day was set back
             self.assertEqual(sent(7230), [[5, 7230]])
             self.assertEqual(sent(eg_node.MAX_AGE, eg_node.MAX_AGE + 1), [[5, None], [5, None]])
             passed(40 * 86400)
             self.assertEqual(sent(eg_node.MAX_AGE, eg_node.MAX_AGE + 1), [[5, 2_592_000], [5, None]])
+
+    def test_the_clock_that_goes_on_during_a_sleep(self):
+        real = eg_node.since_start()
+        if sys.platform.startswith("linux") or sys.platform == "darwin":
+            self.assertGreaterEqual(real, time.monotonic() - 1)
+        else:
+            self.assertEqual(real, 0)
+        for platform, name in (("linux", "CLOCK_BOOTTIME"), ("darwin", "CLOCK_MONOTONIC"), ("win32", None)):
+            clocks = mock.Mock(spec=["clock_gettime"] + ([name] if name else []), clock_gettime=lambda clock, known=name: 7.5 if clock == known else 1)
+            if name:
+                setattr(clocks, name, name)
+            with self.subTest(platform), mock.patch.object(eg_node, "sys", mock.Mock(platform=platform)), mock.patch.object(eg_node, "time", clocks):
+                self.assertEqual(eg_node.since_start(), 7.5 if name else 0)
+        with mock.patch.object(eg_node, "sys", mock.Mock(platform="linux")), mock.patch.object(eg_node, "time", mock.Mock(spec=[])):
+            self.assertEqual(eg_node.since_start(), 0, "an old one that has no such clock")
 
     def test_an_age_must_be_a_number_of_seconds(self):
         for age in (-1, float("nan"), "5"):

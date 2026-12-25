@@ -460,7 +460,7 @@ class TheWholeWay(Rig):
 
     def test_stopped_while_it_clears_the_board_the_program_of_the_owner_does_not_hang(self):
         """Its output is on, and nobody would watch over it."""
-        real = board.Board.restart
+        real = board.Setup.restart
 
         def again(it):
             if len(times) == 1:
@@ -475,7 +475,7 @@ class TheWholeWay(Rig):
                 pretend, times = self.start(), []
                 self.running()
                 give = board.Setup.let_go if good else lambda it: False
-                with mock.patch.object(board.Board, "restart", again), mock.patch.object(board.Setup, "let_go", give):
+                with mock.patch.object(board.Setup, "restart", again), mock.patch.object(board.Setup, "let_go", give):
                     code, said = self.set_up()
                 self.assertEqual(code, 130)
                 if good:
@@ -484,6 +484,57 @@ class TheWholeWay(Rig):
                 else:
                     self.assertIn("ATTENTION: an output that was on may still be on. Unplug", said)
                 pretend.off()
+
+    def test_a_restart_counts_only_if_the_board_has_taken_it_in(self):
+        """`lost`: how often in a row it does not. After the first look the board starts again, and a second try follows."""
+        for lost in (1, 9):
+            shutil.rmtree(self.folder, True)
+            self.put("main.py", self.OWN)
+            pretend, left, run = self.start(), [lost], board.Board.run
+            self.running()
+
+            def running(it, code, *more):
+                if code == board.RESET and left[0]:
+                    left[0] -= 1
+                    raise board.NoAnswer("x")
+                return run(it, code, *more)
+            with self.subTest(lost), mock.patch.object(board.Board, "run", running):
+                code, said = self.set_up()
+                if lost == 1:
+                    self.assertIn("The board starts", said)
+                else:
+                    self.assertIn("the board does not start again", said)
+                    self.assertIn("an output that was on may still be on", said)
+                    self.assertEqual(pretend.restarts, 0)
+            pretend.off()
+
+    def test_after_a_restart_nothing_is_left_on(self):
+        """Neither if its port stays away then, nor if another board is on it."""
+        self.installed()
+        keep = os.path.join(self.dir, "keep")
+        shutil.copytree(self.folder, keep)
+        reopen = board.Board.reopen
+        for other in (False, True):
+            shutil.rmtree(self.folder, True)
+            shutil.copytree(keep, self.folder)
+            pretend = self.start()
+            self.running()
+
+            def opening(it):
+                if "approved.json" not in self.files():
+                    if not other:
+                        it.close()
+                        raise eg_serial.Gone(eg_serial.GONE)
+                    pretend.settings["id"] = "two"
+                    pretend.off()
+                    pretend.power()
+                reopen(it)
+            with self.subTest(other), mock.patch.object(board.Board, "reopen", opening):
+                code, said = self.set_up()
+                self.assertEqual(code, 1)
+                self.assertIn("Nothing on the board is approved", said)
+                self.assertNotIn("may still be on", said)
+            pretend.off()
 
     def test_a_board_that_cannot_be_started_again(self):
         """No answer to being stopped is no sign that it restarted. And a second Ctrl+C leaves the words that follow."""
@@ -632,7 +683,7 @@ class TheWholeWay(Rig):
         self.installed()
         self.start()
         self.running()
-        enter, restart, calls = board.Board.enter, board.Board.restart, []
+        enter, restart, calls = board.Board.enter, board.Setup.restart, []
 
         def entering(it):
             return enter(it) + ("[fail-safe] FAILED" if len(calls) == 1 else "")
@@ -642,7 +693,7 @@ class TheWholeWay(Rig):
             if len(calls) == 2:
                 raise KeyboardInterrupt
             restart(it)
-        with mock.patch.object(board.Board, "enter", entering), mock.patch.object(board.Board, "restart", restarting):
+        with mock.patch.object(board.Board, "enter", entering), mock.patch.object(board.Setup, "restart", restarting):
             code, said = self.set_up()
         self.assertEqual(code, 130)
         self.assertIn("it could not switch its outputs off", said)
@@ -860,6 +911,29 @@ class TheWholeWay(Rig):
         pretend.noise = b"\r\nE (1234) wifi: something\r\n"
         code, said = self.set_up()
         self.assertIn("The board starts", said)
+        self.assertRegex(said, r"air +21\.\d")
+
+    def test_an_error_of_the_board_is_seen_among_other_lines(self):
+        pretend = self.start()
+        one = board.Board(lambda: pretend.open("COM5"))
+        one.enter()
+        pretend.noise = b"\r\nE (1234) wifi: something\r\n"
+        self.assertIn("5", one.run("print(5)" + " " * 2000))
+        for code, words in (("import nothing_such", "ImportError|ModuleNotFoundError"), ("1 = 2", "SyntaxError"), ("raise MemoryError('x')", "MemoryError")):
+            self.assertRaisesRegex(board.DeviceError, words, one.run, code)
+        one.close()
+
+    def test_a_board_that_only_chatters_is_given_up(self):
+        clock, port = [0], mock.Mock()
+        port.read.side_effect = lambda: b"noise\r\n"
+        one = board.Board(lambda: port)
+        one.buffer = b"R\x01\x01\x00"
+
+        def now():
+            clock[0] += 0.1
+            return clock[0]
+        with mock.patch.object(board.time, "monotonic", now):
+            self.assertRaisesRegex(board.NoAnswer, "take in", one.run, "print(5)")
 
     def test_strange_answers_of_a_board(self):
         """Whatever it says: a short message, and no traceback."""
@@ -991,7 +1065,7 @@ class Parts(unittest.TestCase):
             self.assertRaises(ValueError, old.one, str(pin), True)
         self.assertEqual((old.one("34"), new.one("12", True), old.one("25", True)), (34, 12, 25))
         chip = lambda name: board.Pins({"machine": "Generic %s module with %s" % (name, name), "platform": "esp32"})
-        for name, never, no_output, free in (("ESP32S3", (19, 20, 22, 26, 32, 49, 400), (0, 3, 45, 46), (1, 21, 33, 48)), ("ESP32S2", (20, 25, 30, 47), (0, 46), (1, 33)),
+        for name, never, no_output, free in (("ESP32S3", (19, 20, 22, 26, 32, 33, 37, 49, 400), (0, 3, 45, 46), (1, 21, 38, 48)), ("ESP32S2", (20, 25, 30, 47), (0, 46), (1, 33)),
                                              ("ESP32C3", (11, 12, 18, 19, 22), (2, 8, 9, 21), (0, 10)), ("ESP32C6", (12, 13, 24, 31), (8, 9, 15), (0, 23))):
             pins = chip(name)
             for pin in never:
@@ -1003,7 +1077,7 @@ class Parts(unittest.TestCase):
                 self.assertEqual(pins.one(str(pin), True), pin)
         self.assertRaises(ValueError, chip("ESP32S2").two, "46 4")
         self.assertRaises(ValueError, chip("ESP32S2").one, "46", wire=True)
-        self.assertRaises(ValueError, board.Pins({"machine": "Generic ESP32S3 module with Octal-SPIRAM with ESP32S3", "platform": "esp32"}).one, "35")
+        self.assertRaisesRegex(ValueError, "cannot see whether they do on yours", chip("ESP32S3").one, "35")
         self.assertRaises(ValueError, board.Pins({"machine": "Generic ESP32 module with SPIRAM with ESP32", "platform": "esp32"}).one, "16")
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(chip("ESP32C5").one("7", True), 7)
