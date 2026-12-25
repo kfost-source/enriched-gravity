@@ -450,6 +450,7 @@ class Board:
         except NoAnswer:
             pass  # what has arrived is in the buffer
         except eg_serial.Gone:
+            self.heard += self.buffer.decode("utf-8", "replace")
             self.reopen()
 
     def reopen(self):
@@ -1221,6 +1222,7 @@ class Setup:
                     self.board.reopen()
                     line, runs, boot = b"", False, "boot.py" in self.own
                     continue
+            self.board.heard += self.board.buffer.decode("utf-8", "replace")  # at once, because this can be broken off at any time
             line, self.board.buffer = line + self.board.buffer, b""
             *whole, line = line.split(b"\n")
             for one in whole:
@@ -1231,8 +1233,6 @@ class Setup:
                     print("  the board: %s" % text[:300])
                 # Its program goes on after most of these, and tries again by itself.
                 self.short = self.short or "MemoryError" in text
-                if FAILED in text:
-                    self.said = (self.said or "") + text + "\n"
                 if text.startswith("File \"main.py\""):
                     boot = False  # what follows is not about the owner's boot.py
                 if "[board] no connection to a hub" in text:  # it runs all the same, and keeps its outputs safe
@@ -1334,7 +1334,7 @@ class Setup:
                 clean(self.info["link"].get("EG_URL", "the old hub")), clean(self.old)), file=to)
 
     def look_back(self, where):
-        if FAILED in (self.said or "") + (self.board.heard if self.board else ""):
+        if FAILED in (self.said or "") + (self.board.heard + self.board.buffer.decode("utf-8", "replace") if self.board else ""):
             print("ATTENTION: the board said that it could not switch its outputs off. Switch off what is connected to them by hand.", file=where)
 
     def let_go(self):

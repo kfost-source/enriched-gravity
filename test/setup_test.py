@@ -490,7 +490,7 @@ class TheWholeWay(Rig):
         for error in (board.NoAnswer("x"), KeyboardInterrupt()):
             one = board.Setup(mock.Mock())
             one.board, one.state, one.said, one.paired = mock.Mock(), "stopped", "", "Test"
-            one.board.heard = ""
+            one.board.heard, one.board.buffer = "", b""
             one.board.enter.side_effect = error
             with self.subTest(type(error)), contextlib.redirect_stderr(io.StringIO()) as out:
                 one.give_up()
@@ -576,6 +576,26 @@ class TheWholeWay(Rig):
                 self.assertEqual(ended, code, said)
                 self.assertIn("ATTENTION: the board said that it could not switch its outputs off", said)
             pretend.off()
+
+    def test_a_warning_of_the_starting_board_counts_from_its_first_byte(self):
+        """Also if its line has not ended, or comes after the line that ends the setup, or nobody has read it yet."""
+        warning = b"[fail-safe] FAILED, will try again: OSError(5)"
+        for first, error in ((warning, KeyboardInterrupt()), (warning[:14], KeyboardInterrupt()), (warning, eg_serial.Gone("x")), (b"[board] no connection to a hub: x\n" + warning + b"\n", None), (None, KeyboardInterrupt())):
+            one = board.Setup(mock.Mock())
+            one.board, one.state = board.Board(mock.Mock, sleep=lambda s: None), "started"
+            one.board.buffer = first or warning
+            rest = [warning[14:]] if first == warning[:14] else []
+
+            def fill():
+                if not rest:
+                    raise error
+                one.board.buffer += rest.pop()
+            with self.subTest(first, error=repr(error)), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as out, \
+                    mock.patch.object(one.board, "fill", fill), mock.patch.object(one.board, "reopen", side_effect=KeyboardInterrupt):
+                if first:
+                    self.assertRaises((KeyboardInterrupt, board.DeviceError), one.wait)
+                one.give_up()
+                self.assertIn("ATTENTION: the board said that it could not switch its outputs off", out.getvalue())
 
     def test_a_program_that_does_not_start_is_not_called_running(self):
         """With a port that stays, and with one that goes away, where its words can be lost."""

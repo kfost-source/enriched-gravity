@@ -187,10 +187,13 @@ def do(function, first=""):
         raise
     except BaseException as e:
         error = e
+    written = False
     while True:
         try:
             running[0] = False
-            sys.stdout.write(END + (report(error) if error else "") + END)
+            if not written:
+                sys.stdout.write(END + (report(error) if error else "") + END)
+                written = True
             if not MICRO:
                 sys.stdout.flush()
             return
