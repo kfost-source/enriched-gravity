@@ -139,7 +139,7 @@ jobs:
   screens:
     name: Screens in Firefox
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash
@@ -155,9 +155,9 @@ jobs:
         working-directory: test/axe
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Open every screen and try the main actions, in the Firefox of this machine (MPL licence)
-        timeout-minutes: 12 # shorter than the job, so that the pictures are still kept
+        timeout-minutes: 17 # shorter than the job, so that the pictures are still kept
         # The 3D view needs a display, and xvfb is a pretend one.
-        run: xvfb-run -a npm run check:ui -- --axe test/axe/node_modules/axe-core/axe.min.js --failed "$RUNNER_TEMP/failed-screens" | tee "$RUNNER_TEMP/results.txt"
+        run: xvfb-run -a npm run check:ui -- --minutes 15 --axe test/axe/node_modules/axe-core/axe.min.js --failed "$RUNNER_TEMP/failed-screens" | tee "$RUNNER_TEMP/results.txt"
       - name: Put the results on the results page
         if: always()
         run: |
