@@ -14,6 +14,7 @@ export function words(a, over = !!a.recovering, when = String) {
     offline: [`${a.subject?.startsWith('l_') ? 'Equipment' : 'Controller'} “${a.label}” ${is} offline`, `Last heard from ${when(a.value)}. Check its power and network.`],
     stop: [over ? 'The emergency stop was pressed' : 'The emergency stop is on', a.detail || 'Every output is told to go to its safe value and stay there until you release the stop.'],
     dosing: [over ? 'Dosing waited for you' : 'Dosing stopped and waits for you', a.detail || ''],
+    pump: [over ? 'A dosing pump ran although it should be off' : 'A dosing pump runs although it should be off', a.detail || ''],
     off: [`${a.label} ${over ? (a.subject === 'schedules' ? 'were' : 'was') : a.subject === 'schedules' ? 'are' : 'is'} switched off by the hub`, a.detail || ''],
     limited: [over ? `A limit held back ${a.label}` : `A limit holds back ${a.label}`, a.detail ? `Reason: ${a.detail}.` : ''],
     date: ['The date of the hub may be wrong', `The hub says it is ${when(a.value)}, but its last records are from ${when(a.bound)}. Until you confirm the date, no old history is deleted. If it is wrong, set the clock of the computer the hub runs on.`],
@@ -23,7 +24,7 @@ export function words(a, over = !!a.recovering, when = String) {
   }[a.kind] || [a.label, ''];
 }
 /** Something that the hub stopped, and that goes on only once the owner has looked. This counts in Simulation, too. */
-export const waits = (a) => ['dosing', 'off'].includes(a.kind) || (a.kind === 'stop' && !!a.detail);
+export const waits = (a) => ['dosing', 'off', 'pump'].includes(a.kind) || (a.kind === 'stop' && !!a.detail);
 
 const GONE = { limit: ' Its limit was changed.', removed: ' It is not watched any more.', source: ' The project switched between simulation and hardware.' };
 const LINES = 8, LONGEST = 900; // characters: ntfy takes 4096 bytes
@@ -44,6 +45,7 @@ const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 1).trimEn
  */
 export function message({ due = [], open = [], over = [], gone = [] }, { detail = 0, named = true, when = String, last = false } = {}) {
   [due, open, over, gone] = [due, open, over, gone].map((alerts) => alerts.map(tidy));
+  due.sort((a, b) => (b.kind === 'pump') - (a.kind === 'pump')); // the most urgent first, as a long list is cut
   const where = (alerts) => {
     const projects = [...new Set(alerts.filter((a) => a.project).map((a) => a.project))];
     if (!projects.length) return 'on the hub';

@@ -382,3 +382,18 @@ test('other alerts that come and go do not use up the tries of one that is over'
   await s.until(2);
   assert.match(text(s.got[1]), /over in .*Line A/);
 });
+
+test('a dosing pump that nobody stops goes out at once, also in Simulation, and first in a message', async (t) => {
+  const s = await setUp(t), p = await s.owner.project({ name: 'Line A' }), detail = '"acid" runs although it should be off. Cut its power.';
+  await s.on({ detail: 2 });
+  await s.hub.restart(() => {
+    const db = openDatabase(path.join(s.hub.dataDir, DB));
+    db.prepare("INSERT INTO alerts (project, kind, subject, simulated, label, unit, opened, detail) VALUES (?, 'pump', 'dosing', 1, 'A dosing pump', '', ?, ?)").run(p.id, s.hub.now(), detail);
+    db.close();
+  });
+  await s.hub.live(1);
+  await s.until(1);
+  assert.equal(text(s.got[0]), `Something needs attention in Line A.\n- Simulation: Line A: A dosing pump runs although it should be off. ${detail}`);
+  const one = { project: 'p', projectName: 'Tank', label: 'pH', value: 7, bound: 6, simulated: false };
+  assert.match(message({ due: [...Array(9).fill({ ...one, kind: 'high' }), { ...one, kind: 'pump' }] }, { detail: 1 }).text.split('\n')[1], /dosing pump runs/);
+});

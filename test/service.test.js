@@ -180,6 +180,58 @@ test('a version that stops once while it starts, as after a restore at that mome
   assert.equal(s.report().done.result, 'ok');
 });
 
+test('another program that holds the database is no reason to undo an update', async (t) => {
+  const s = await setUp(t);
+  await install(s);
+  // As server/store.js ends when it has waited long enough.
+  s.add('two', { schema: 2 });
+  const index = s.at('app/versions/two/server/index.js');
+  fs.writeFileSync(index, `import fs from 'node:fs';\nif (fs.existsSync(${JSON.stringify(s.at('held'))})) process.exit(75);\nawait import('./real.js');`);
+  fs.writeFileSync(s.at('app/versions/two/server/real.js'), app({ schema: 2 }));
+  fs.writeFileSync(s.at('held'), '');
+  s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'two' } });
+  const log = await s.runUntil(/(trying version two[^]*){6}/);
+  assert.match(log, /Another program is using the database/);
+  assert.doesNotMatch(log, /does not work|is back/);
+  assert.deepEqual([s.report().done.id, s.report().waits.slice(0, 15)], ['c1', 'Another program'], 'no verdict yet');
+  fs.rmSync(s.at('held'));
+  await s.runUntil(/version two works/);
+  assert.deepEqual([s.report().done.result, s.report().waits, s.notes()], ['ok', undefined, { schema: 2, notes: ['from before'] }]);
+});
+
+test('while an update waits for another program, the owner is told and can give it up', async (t) => {
+  for (const verdict of [null, 'ok', 'failed']) {
+    const c = await computer(t), one = c.release('1.0.0', { schema: 1 }), two = c.release('2.0.0', { schema: 2 });
+    await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
+    const { service, current } = c.state(), index = path.join(two, 'server/index.js'), held = c.at('held');
+    fs.writeFileSync(path.join(two, 'server/real.js'), fs.readFileSync(index));
+    fs.writeFileSync(index, `import fs from 'node:fs';\nif (fs.existsSync(${JSON.stringify(held)})) process.exit(75);\nawait import('./real.js');`);
+    fs.writeFileSync(held, '');
+    await assert.rejects(c.using(two, { patience: 15_000 }).update(), /no verdict yet[^]*Another program[^]*"back"/);
+    assert.equal(c.said.filter((x) => /^Another program.*Ctrl\+C/.test(x)).length, 1, 'said at once');
+    c.using(two).status();
+    assert.ok(c.said.some((x) => /^Waiting: +Another program/.test(x)));
+    await assert.rejects(c.using(two).update(), /"back" to give it up/);
+    if (verdict) { // the verdict came just before the hub was stopped for giving up
+      c.broken.stopped = () => {
+        fs.rmSync(held);
+        const file = path.join(c.layout.data, 'service.json'), { trial, waits, ...rest } = JSON.parse(fs.readFileSync(file, 'utf8'));
+        assert.ok(trial && waits);
+        fs.writeFileSync(file, JSON.stringify({ ...rest, done: { id: trial.id, result: verdict, copy: null } }));
+      };
+      await assert.rejects(c.using(two).back(), verdict === 'ok' ? /works\. Use "back" again/ : /did not work\. Version 1/);
+      const { current: runs, change, service: by } = c.state();
+      if (verdict === 'ok') assert.deepEqual([runs, by.version, /^2\./.test(runs)], [by.version, runs, true]);
+      else assert.deepEqual([runs, change, by], [current, undefined, service]);
+    } else {
+      await c.using(two).back();
+      assert.deepEqual([c.state().current, c.state().change, c.state().service], [current, undefined, service]);
+      assert.equal(c.db((d) => d.prepare('PRAGMA user_version').get().user_version), 1);
+    }
+    assert.ok(await c.answers());
+  }
+});
+
 test('a version that never answers is undone too, and the next start does not try it again', async (t) => {
   const s = await setUp(t);
   await install(s);
@@ -282,6 +334,7 @@ async function computer(t) {
       if (act.dry || !proc) return;
       if (hasStopped()) proc.kill();
       assert.ok(await wait(() => hasStopped() || !proc, 20_000), 'it answers, or has just ended by itself');
+      broken.stopped?.();
       if (stay) await proc?.over; // otherwise it stays idle, as on Linux, until it is started again
     },
     removeData: (act, { settings }) => {
@@ -308,7 +361,7 @@ async function computer(t) {
     for (const f of ['backup.js', 'backup-file.js', 'log.js', ...SHARED]) fs.copyFileSync(path.join(ROOT, 'server', f), path.join(from, 'server', f));
     return from;
   };
-  const using = (source, { dry = false } = {}) => makeInstaller({ sys, act: makeActions({ dry, say: (x) => said.push(x) }), say: (x) => said.push(x), source, patience: 30_000 });
+  const using = (source, { dry = false, patience = 30_000 } = {}) => makeInstaller({ sys, act: makeActions({ dry, say: (x) => said.push(x) }), say: (x) => said.push(x), source, patience });
   const state = () => JSON.parse(fs.readFileSync(at('app/state.json'), 'utf8'));
   const db = (fn) => {
     const d = new DatabaseSync(path.join(layout.data, DB));

@@ -65,10 +65,10 @@ const isOn = (d) => d.enabled && !known.off.includes(d.id);
 /** The same problem has the same key, also in another copy of the database. */
 const keyOf = (a) => `${a.project ?? ''} ${a.kind} ${a.subject} ${Number(a.simulated)}`;
 /** These say with their detail what stopped. If that changes, it is news. */
-const reasonOf = (a) => (['stop', 'dosing', 'off'].includes(a.kind) ? a.detail || null : null);
+const reasonOf = (a) => (['stop', 'dosing', 'off', 'pump'].includes(a.kind) ? a.detail || null : null);
 const isNews = (a, t) => (!a.simulated || waits(a)) && !a.acked && !(a.snoozed > t);
-/** The hub itself pressed the emergency stop. That does not wait for others. */
-const isUrgent = (a) => a.kind === 'stop' && !!a.detail;
+/** The hub itself pressed the emergency stop, or a dosing pump runs that nobody stops. That does not wait for others. */
+const isUrgent = (a) => a.kind === 'pump' || (a.kind === 'stop' && !!a.detail);
 
 /* ---------- when to send ---------- */
 
