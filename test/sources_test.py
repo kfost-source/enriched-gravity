@@ -58,6 +58,24 @@ class Sources(unittest.TestCase):
         good.values, good.news = {}, True
         self.assertEqual(self.names(it), [])
 
+    def test_the_hub_hears_that_the_last_source_was_removed(self):
+        for source in home.SOURCES:
+            with self.subTest(source.KEY), tempfile.TemporaryDirectory() as folder, unittest.mock.patch.object(home.eg_node, "main", lambda: 0), \
+                    unittest.mock.patch.object(home.eg_node.Node, "extra", None), unittest.mock.patch.object(sys, "argv", ["home.py"]), \
+                    unittest.mock.patch.multiple(home.eg_node, read_sensors=dict, apply_command=None, fail_safe=None), contextlib.redirect_stdout(io.StringIO()):
+                settings = {"mqtt": None, "share": True, source.KEY: {"devices": []}}
+                with unittest.mock.patch.object(source, "set_up", lambda folder, ask, old: None):
+                    home.set_up_more(settings, folder, source.KEY)
+                it = home.Home(settings["share"], lambda line: None)
+                home.run(it, settings, folder, "", os.path.join(folder, "devices.json"), types.SimpleNamespace(interval=2))
+                self.assertEqual(it.sources, {})
+                self.assertEqual(it.outgoing(), {"readings": {}}, "not at once: after a start, that often means that nothing was heard yet")
+                it.started -= home.EMPTY_SECONDS
+                sent = it.outgoing()
+                self.assertEqual(sent, {"found": []})
+                it.incoming({"picked": ["%s:x" % source.KEY]}, sent)
+                self.assertEqual([it.outgoing() for _ in range(3)], [{"readings": {}}] * 3, "said once")
+
     def test_sources_share_the_list(self):
         many = {k: Pretend(**{"%s:%03d" % (k, i): (i, 0) for i in range(n)}) for k, n in (("a", 300), ("b", 20), ("modbus", 300))}
         it = self.made(**many)

@@ -115,6 +115,10 @@ class WrongToken(OSError):
     pass
 
 
+class WrongFile(OSError):
+    """The certificate of the own authority can't be used."""
+
+
 class Server:
     """An address and its token. `pause` is how long it asks nothing after a refusal."""
 
@@ -122,7 +126,7 @@ class Server:
         self.settings, self.refused, self.pause = check_server({k: v for k, v in settings.items() if k != "id"}), None, pause
         self.token = self.read_token(settings, folder) if token is None else token
         self.secure, self.host, self.port = place(self.settings["url"])
-        self.tls = ssl.create_default_context(cafile=os.path.join(folder, self.settings["ca_file"]) if "ca_file" in self.settings else None) if self.secure else None
+        self.tls = self.trust(folder) if self.secure else None
         self.known, self.looking = None, None
 
     @staticmethod
@@ -135,6 +139,15 @@ class Server:
         if os.name == "posix" and os.stat(path).st_mode & 0o077:
             raise ValueError("%s can be read by others: chmod 600 it" % path)
         return token
+
+    def trust(self, folder):
+        if "ca_file" not in self.settings:
+            return ssl.create_default_context()
+        path = os.path.join(folder, self.settings["ca_file"])
+        try:
+            return ssl.create_default_context(cafile=path)
+        except (OSError, ValueError) as e:
+            raise WrongFile("%s can't be used as the certificate of an authority: %s" % (path, getattr(e, "strerror", None) or type(e).__name__))
 
     def addresses(self, seconds):
         """Looking up a name has no time limit of its own. A late answer is there for the next try."""
@@ -667,7 +680,7 @@ def set_up(folder, ask, old):
         again = None
         if url is None:
             if old and ask("Stop reading from %s? Its sensors then get no more readings (yes or no): " % old["url"], yes):
-                print("Delete its access token in Home Assistant too, unless devices.json uses it.")
+                print("Its access token is still in %s. Unless devices.json uses it, delete that file, and the token in Home Assistant too." % os.path.join(folder, old["token_file"]))
                 return None
             return old
         here = bool(old) and old["url"] == url
@@ -686,11 +699,11 @@ def set_up(folder, ask, old):
                 settings, found = look_with_token(settings, folder, old, ask)
         except EOFError:
             raise DeviceError("no answer, so nothing was written")
-        except (ssl.SSLError, FileNotFoundError, IsADirectoryError, PermissionError) as e:
+        except (ssl.SSLCertVerificationError, WrongFile) as e:
             if ca_file is None and "ca_file" in settings:
                 again = url, ""  # that file may be gone or damaged, or no longer needed
                 continue
-            if not isinstance(e, ssl.SSLCertVerificationError):
+            if isinstance(e, WrongFile):
                 print("  That did not work: %s" % clean(e))
                 continue
             print("  Its certificate is not accepted: %s" % clean(e.verify_message))

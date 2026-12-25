@@ -170,7 +170,8 @@ python3 hardware/devices.py find homeassistant.local --token-file homeassistant-
 python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json
 ```
 
-If its certificate comes from a certificate authority of your own, add `--ca-file FILE` to `find`.
+If its certificate comes from a certificate authority of your own, put that one's certificate
+(PEM) into the folder of `devices.json`, and add `--ca-file FILE` to `find`. The address must then begin with `https://`.
 
 They count as switched only when Home Assistant reports it. One whose state Home Assistant only assumes is refused. If something else switches one on, it
 is switched back, so take it out of your automations there. Home Assistant asks some devices for their state only now and then, so that can take a while to be noticed.
@@ -212,7 +213,8 @@ The connection is part of `devices.json`:
 "io": { "mqtt": { "host": "192.168.1.10", "username": "hub", "password_file": "mqtt-password.txt" } }
 ```
 
-`port` is normally 1883, or 8883 with `"tls": true`. `ca_file` names a certificate of your own. Without TLS, the program connects only to
+`port` is normally 1883, or 8883 with `"tls": true`. `ca_file` names the certificate (PEM) of your own certificate authority, in the folder of `devices.json`;
+with `find`, that is `--tls --ca-file FILE`. Without TLS, the program connects only to
 addresses on your own network. On Linux and Mac, the password file must be readable by you only (`chmod 600`).
 
 **When a reading counts.** An MQTT server repeats old messages, so a value alone doesn't show that a device is still there. Each sensor needs
