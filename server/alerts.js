@@ -179,8 +179,12 @@ function whoWarns(w, k, was, said, snoozed, hold, t, dt) {
   const of = (id) => `${k}\n${id}`;
   if (w.left.size > 500) w.left.clear();
   for (const y of was.by) if (!said.by.some((s) => s.id === y.id)) {
-    w.fresh.delete(of(y.id));
     if (!y.fresh) w.left.set(of(y.id), { ...y, t });
+  }
+  // Time without it is taken off again, as before an alert begins: a leak that comes and goes is one, too.
+  for (const [id, ms] of w.fresh) if (id.startsWith(of('')) && !said.by.some((s) => of(s.id) === id)) {
+    if (ms > dt) w.fresh.set(id, ms - dt);
+    else w.fresh.delete(id);
   }
   let news = false;
   for (const s of said.by) {
@@ -306,6 +310,7 @@ function watchProject(p, w, t, dt, save, auto) {
       if (said && until) x.detail = JSON.stringify({ ...said, quiet });
       const { lastInsertRowid } = q.add.run(p.id, x.kind, x.subject, simulated(p), x.label, x.value, x.bound, x.unit, t, until > t ? until : null, x.detail ?? null);
       open.set(k, q.one.get(lastInsertRowid));
+      for (const id of w.fresh.keys()) if (id.startsWith(`${k}\n`)) w.fresh.delete(id);
       changed = true;
     }
     w.score.delete(k);
@@ -457,7 +462,7 @@ export function registerAlerts(route) {
     const { minutes } = ctx.body;
     if (!Number.isInteger(minutes) || minutes < 0 || minutes > 7 * 24 * 60) throw new HttpError(400, 'bad_value', 'Snooze for up to 7 days, or 0 to end it.');
     const row = current(ctx);
-    seen(row, minutes > 0, ctx.body.sources);
+    seen(row, minutes > 0, minutes ? ctx.body.sources : saidIn(row)?.by.filter((s) => !s.fresh)); // to end it says nothing about new ones
     return save(row, 'snoozed', q.snooze, minutes ? now() + minutes * MINUTE : null);
   });
 }

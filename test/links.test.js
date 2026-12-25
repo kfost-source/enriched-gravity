@@ -26,7 +26,7 @@ test('readings are found in what common equipment sends', () => {
 
 test('a message that names its device: which one sent each reading', () => {
   const from = (raw, query = '') => Object.fromEntries([...flatten(Buffer.from(typeof raw === 'string' ? raw : JSON.stringify(raw)), new URLSearchParams(query))].map(([k, r]) => [k, r.device?.id]));
-  assert.deepEqual(from({ end_device_ids: { device_id: 'cellar', dev_eui: '70B3' }, uplink_message: { decoded_payload: { leak: true } } }), { 'uplink_message.decoded_payload.leak': 'cellar' });
+  assert.deepEqual(from({ end_device_ids: { device_id: 'cellar', dev_eui: '70B3' }, uplink_message: { decoded_payload: { leak: true } } }), { 'uplink_message.decoded_payload.leak': 'cellar / 70B3' });
   const { device } = flatten(Buffer.from(JSON.stringify({ deviceInfo: { deviceName: 'Cellar', devEui: '70b3d5' }, object: { leak: 1 } })), new URLSearchParams()).get('object.leak');
   assert.deepEqual(device, { id: '70b3d5', name: 'Cellar' });
   assert.deepEqual(from({ devEUI: 'a1', object: { leak: 1 } }), { 'object.leak': 'a1' });
@@ -36,11 +36,41 @@ test('a message that names its device: which one sent each reading', () => {
   assert.deepEqual(from('', 'flood=1&id=shellyflood-A1'), { flood: 'shellyflood-A1' });
   assert.deepEqual(from({ leak: true }, 'device=x'), { leak: 'x' });
   assert.deepEqual(from({ id: 'message 7', leak: true, gateway: { id: 'roof' } }), { leak: undefined }, 'a message or a gateway is no device');
-  assert.deepEqual(from({ device_id: '__proto__', leak: true }), { leak: '__proto' });
+  assert.deepEqual(from({ device_id: '__proto__', leak: true }), { leak: '(__proto__)' });
   const long = (end) => from({ device_id: `${'x'.repeat(100)}${end}`, leak: true }).leak;
   assert.ok(long('a') !== long('b') && long('a') === long('a') && long('a').length < 65);
-  const both = flatten(Buffer.from(JSON.stringify([{ deviceId: 'a', name: 'leak', value: true }, { deviceId: 'b', name: 'leak', value: false }])), new URLSearchParams()).get('leak');
-  assert.deepEqual([both.device.id, both.value, both.others], ['a', 1, [{ value: 0, device: { id: 'b', name: 'b' } }]]);
+  // Several names: a gateway and the sensors behind it.
+  for (const [a, b] of [
+    [{ deviceId: 'hub', sensorId: 'a', leak: true }, { deviceId: 'hub', sensorId: 'b', leak: false }],
+    [{ mac: 'AC:23', nodeId: 7, leak: true }, { mac: 'AC:23', nodeId: 8, leak: false }],
+    [{ mac: 'AC:23', deviceName: 'a', leak: true }, { mac: 'AC:23', deviceName: 'b', leak: false }],
+    [{ deviceId: 'hub', sensor: { id: 1 }, leak: true }, { deviceId: 'hub', sensor: { id: 2 }, leak: false }],
+    [{ devEui: 'a1', object: { leak: true, device: 'LDS02' } }, { devEui: 'a2', object: { leak: false, device: 'LDS02' } }],
+    [{ mac: 'GW', sensors: [{ id: 'a', leak: true }] }, { mac: 'GW', sensors: [{ id: 'b', leak: false }] }],
+    [{ mac: 'GW', sensors: [{ id: 'a', name: 'leak', value: true }] }, { mac: 'GW', sensors: [{ id: 'b', name: 'leak', value: false }] }],
+    ['device_id=hub&sensor_id=a&leak=1', 'device_id=hub&sensor_id=b&leak=0'],
+  ]) {
+    const [[name, one]] = Object.entries(from(a)), [[same, other]] = Object.entries(from(b));
+    assert.ok(name === same && one && other && one !== other && one === Object.values(from(a))[0], `${JSON.stringify(a)}: ${one}, ${other}`);
+  }
+  assert.deepEqual(from({ device_id: 'x', leak: true }, 'device=x'), { leak: 'x' }, 'the same name twice');
+  assert.equal(from({ devEui: 'a1', deviceName: 'Cellar', leak: true }).leak, from({ devEui: 'a1', deviceName: 'Attic', leak: true }).leak, 'a new name is the same device');
+  // Several devices in one message: the last word of each.
+  const said = (raw) => {
+    const r = flatten(Buffer.from(typeof raw === 'string' ? raw : JSON.stringify(raw)), new URLSearchParams()).get('leak');
+    return Object.fromEntries([...(r.others?.values() ?? []), r].map((x) => [x.device?.id ?? '', x.value]));
+  };
+  const leak = (deviceId, value) => ({ ...(deviceId && { deviceId }), name: 'leak', value });
+  assert.deepEqual(said([leak('a', false), leak('b', true), leak('a', false)]), { a: 0, b: 1 });
+  assert.deepEqual(said([leak('a', false), leak('b', false), leak('a', true)]), { a: 1, b: 0 });
+  assert.deepEqual(said([leak('a', true), leak('b', 0)]), { a: 1, b: 0 });
+  assert.deepEqual(said([leak('a', true), leak('', false)]), { a: 1, '': 0 });
+  assert.deepEqual(said('device_id=a&leak=1\ndevice_id=b&leak=0'), { a: 1, b: 0 });
+  assert.deepEqual(said('device_id=a\nleak=1\ndevice_id=b\nleak=0'), { a: 1, b: 0 });
+  assert.deepEqual(said('leak=1\ndevice_id=a'), { a: 1 });
+  assert.deepEqual(said('leak=1&leak=0'), { '': 0 });
+  const { value, type } = flatten(Buffer.from(JSON.stringify([leak('a', 5), leak('b', 7)])), new URLSearchParams()).get('leak');
+  assert.deepEqual([value, type], [7, 'number'], 'the last one is the reading, as ever');
 });
 
 test('dates, versions, addresses and nonsense are not taken for readings', () => {

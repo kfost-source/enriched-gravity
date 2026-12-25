@@ -108,8 +108,8 @@ export function doubt(alerts) {
       let found = words.find((x) => x.id === id);
       if (!found) for (const l of col.links.all()) for (const f of l.fields) {
         const start = `${l.id} ${f.name}\n`;
-        if (l.projectId !== project.id || f.channel !== c.key || !id.startsWith(start)) continue;
-        found = { word: wordOf(f, { id: id.slice(start.length) }, () => true)[0], in: [col.links, l] };
+        if (l.projectId !== project.id || f.channel !== c.key || !`${id}\n`.startsWith(start)) continue;
+        found = { word: wordOf(f, id.length > start.length ? { id: id.slice(start.length) } : undefined, () => true)[0], in: [col.links, l] };
       }
       const node = found ? null : col.nodes.get(id);
       if (!found && !node) continue;

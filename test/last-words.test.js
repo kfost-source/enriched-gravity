@@ -126,6 +126,15 @@ else {
     'a backup from before the messages named their device': [['say', 'drop', 0], ['run', 1], ['backup'], ['say', 'drop', 1, false, 'a'], ['restore'], ['run', 5], ['wet', 'cellar'], ['say', 'drop', 0, false, 'a'], ['run', 5], ['dry', 'cellar']],
     'a backup from when they did': [['say', 'drop', 0, false, 'a'], ['say', 'drop', 0, false, 'b'], ['run', 1], ['backup'], ['say', 'drop', 1, false, 'b'], ['restore'], ['run', 5], ['wet', 'cellar'], ['say', 'drop', 0, false, 'b'], ['run', 5], ['dry', 'cellar'], ['backup'], ['restore', true], ['run', 5], ['wet', 'cellar'], ['say', 'drop', 0, false, 'b'], ['run', 5], ['wet', 'cellar'], ['say', 'drop', 0, false, 'a'], ['run', 5], ['dry', 'cellar']],
     'another reading for the sensor of a controller that is gone': [['box', 'box', 'attic', 1], ['run', 5], ['there', 'box', false], ['say', 'drop', 0], ['pick', 'drop', 'attic'], ['run', 5], ['dry', 'attic']],
+    // What a reading of the joined work found.
+    'a gateway that names itself and its sensors': [['raw_say', { deviceId: 'hub', sensorId: 'a', drop: true }], ['raw_say', { deviceId: 'hub', sensorId: 'b', drop: false }], ['seconds', 30], ['wet', 'cellar'], ['raw_say', { deviceId: 'hub', sensorId: 'a', drop: false }], ['seconds', 30], ['dry', 'cellar']],
+    'several devices in one message': [['raw_say', [false, true, false].map((value, i) => ({ deviceId: i === 1 ? 'b' : 'a', name: 'drop', value }))], ['seconds', 30], ['wet', 'cellar'], ['by', 'cellar', ['Drop (drop, b)']]],
+    'a word of an unnamed device that was lost, while others have a name': [['raw_say', { device_id: 'b', drop: false }], ['disk', false], ['say', 'drop', 1], ['seconds', 30], ['wet', 'cellar'], ['restart'], ['seconds', 30], ['wet', 'cellar']],
+    'a second leak that comes and goes is news, too': [['raw_say', { device_id: 'a', drop: true }], ['seconds', 60], ['ack', 'cellar'],
+      ...Array.from({ length: 6 }, () => [['raw_say', { device_id: 'b', drop: true }], ['seconds', 9], ['raw_say', { device_id: 'b', drop: false }], ['seconds', 2]]).flat(), ['mark', 'cellar', { acked: false }]],
+    'one that is there for a moment now and then is not': [['raw_say', { device_id: 'a', drop: true }], ['seconds', 60], ['ack', 'cellar'],
+      ...Array.from({ length: 20 }, () => [['raw_say', { device_id: 'b', drop: true }], ['seconds', 3], ['raw_say', { device_id: 'b', drop: false }], ['seconds', 9]]).flat(), ['mark', 'cellar', { acked: true }]],
+    'the end of a snooze says nothing about a leak that came back meanwhile': [['raw_say', { device_id: 'a', drop: true }], ['raw_say', { device_id: 'b', drop: true }], ['seconds', 60], ['snooze', 'cellar', 600], ['ack', 'cellar'], ['raw_say', { device_id: 'b', drop: false }], ['seconds', 1800], ['raw_say', { device_id: 'b', drop: true }], ['seconds', 60], ['snooze', 'cellar', 0], ['seconds', 60], ['mark', 'cellar', { acked: false }]],
   });
   for (const [name, steps] of Object.entries(CASES)) test(name, async () => assert.equal(await run({ steps }), null));
 

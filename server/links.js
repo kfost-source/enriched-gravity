@@ -66,7 +66,7 @@ function receive(link, project, found, t = now()) {
     // On or off: the state that arrives last is the last one, whatever the clocks say. It may be the only word for hours, so it is saved before the answer goes out.
     const onOff = f.type === 'boolean' || sensor?.type === 'boolean', other = onOff && at !== null && turned(f, r.value);
     // Each device keeps its own word, or the "dry" of one would end the leak of another.
-    for (const { value, device } of [...(onOff && r.others || []), r]) {
+    for (const { value, device } of [...(onOff && r.others?.values() || []), r]) {
       const [word, shared] = onOff || f.words ? wordOf(f, device, (w) => (sensor && warnStates(sensor).low ? canBe(w, false) : canBe(w, true))) : [f, false];
       if (hear(word, value, at !== null && !shared) && onOff) must = true;
       if (word !== f) word.value = value;
