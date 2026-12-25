@@ -297,8 +297,8 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   read only, two programs would not notice each other.
 - **After a restore**, and after undoing one, all sign-ins and agent connections have ended, so one that was removed since the
   backup cannot return. Devices in both the backup and the data it replaces keep their current state,
-  so a revoked one stays revoked (not if the replaced database is too damaged to read; the log of the hub says so then). The device used for a restore in the app stays trusted. Controllers,
-  recovery codes and other devices are as they were then: check them.
+  so a revoked one stays revoked (not if the replaced database is too damaged to read; the log of the hub says so then). The device used for a restore in the app stays trusted. A secret
+  address for readings that was removed or renewed since the backup does not work again, with the same exception. Controllers, recovery codes and other devices are as they were then: check them.
 - **Automation is off** after a restore, limits are those of the backup, and an emergency stop stays on if it was on in the backup or
   just before the restore. Today's running times stay, and real outputs that run are still put to rest where the restored project
   uses Simulation or describes them differently. If the data being replaced is too damaged to read, the hub cannot know about

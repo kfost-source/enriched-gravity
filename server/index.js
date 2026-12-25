@@ -32,7 +32,7 @@ import { registerMcp } from './mcp.js';
 import { registerOAuth } from './oauth.js';
 import { registerAi } from './ai.js';
 import { registerOnline } from './online.js';
-import { registerLinks } from './links.js';
+import { registerLinks, startLinks } from './links.js';
 import { registerHardwareFiles } from './hardware-files.js';
 
 /* ---------- routes ---------- */
@@ -297,6 +297,7 @@ server.listen(cfg.port, cfg.host, () => {
   log.info('listening', `v${cfg.version} listening on ${cfg.host}:${cfg.port}, serving ${cfg.origin}`);
   if (!cfg.secure) log.info('plain_http', 'Only this computer can open the app, which is the normal start. "Going online" in README.md says how to reach it from elsewhere.');
   initSetup();
+  startLinks();
   startTelemetry();
   startAutomation();
   startHistory();

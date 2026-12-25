@@ -119,7 +119,7 @@ test('a silent sensor and an offline controller are told apart', () => {
 
 test('a sensor that came back gets its time to report, but not from a clock that was set back since', () => {
   const t = clock, p = { id: 'x', name: 'x', channels: [sensor('ph')] }, node = [{ id: 'n', name: 'Box', online: true, lastSeen: t, channels: ['ph'] }];
-  const state = (back) => look(p, {}, node, t, () => t - HOUR, null, [], {}, () => back).find((x) => x.kind === 'silent').state;
+  const state = (back) => look(p, {}, node, t, () => t - HOUR, null, [], {}, {}, () => back).find((x) => x.kind === 'silent').state;
   assert.deepEqual([state(undefined), state(t - MINUTE), state(t - 3 * MINUTE), state(t + HOUR)], ['bad', 'between', 'bad', 'bad']);
 });
 
