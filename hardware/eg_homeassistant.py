@@ -13,6 +13,7 @@ import http.client
 import json
 import os
 import re
+import secrets
 import socket
 import ssl
 import threading
@@ -44,18 +45,22 @@ REFUSED_SECONDS = 300      # it can lock out an address that tries a wrong token
 LESS = ("battery", "signal_strength", "duration", "data_size", "data_rate", None)  # what a device tells about itself, or what nobody named. These go last
 SWITCHES = ("switch", "light", "fan")
 ENTITY = re.compile(r"[a-z0-9_]{1,60}\.[a-z0-9_]{1,200}")
+INSTALLATION = re.compile(r"[0-9a-f]{6}")
 TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{1,2000}")
 
 
 def check_settings(value):
-    """io.homeassistant in devices.json, and "homeassistant" in home.json. The token is in a file of its own."""
-    if not isinstance(value, dict) or any(k not in ("url", "token_file", "ca_file") for k in value) or not all(isinstance(value.get(k), str) for k in ("url", "token_file")):
+    """io.homeassistant in devices.json, and "homeassistant" in home.json. The token is in a file of its own.
+    home.json may have an "id" too. It is part of the names of the sensors, so that those of another Home Assistant are never taken for them."""
+    if not isinstance(value, dict) or any(k not in ("url", "token_file", "ca_file", "id") for k in value) or not all(isinstance(value.get(k), str) for k in ("url", "token_file")):
         raise ValueError("homeassistant needs \"url\" and \"token_file\", and may have \"ca_file\"")
     if any(not isinstance(v, str) or not v or len(v) > 300 or any(ord(c) < 32 for c in v) for v in value.values()):
         raise ValueError("homeassistant: every value must be plain text")
     tls, _, _ = place(value["url"])
     if "ca_file" in value and not tls:
         raise ValueError("homeassistant.ca_file has no effect without https")
+    if "id" in value and not INSTALLATION.fullmatch(value["id"]):
+        raise ValueError("homeassistant.id is not one that this program made")
     return dict(value)
 
 
@@ -318,7 +323,7 @@ def describe(state):
             out["problem"] = "Home Assistant only assumes its state, so nobody could tell that it is off"
     elif kind != "binary_sensor":
         return None
-    if len(out["name"]) > 120:
+    if len(out["name"]) > 120 - 7:  # there may be an "id" in it too
         out["problem"] = "its name is too long"
     return out
 
@@ -372,6 +377,7 @@ class Source:
 
     def __init__(self, settings, folder, log):
         self.server, self.log, self.problem = Server(settings, folder), log, "Home Assistant has not answered yet"
+        self.prefix = "%s:%s" % (KEY, settings["id"] + ":" if "id" in settings else "")
         self.found, self.given, self.offered = None, None, {}
         self.heard, self.wanted, self.listed, self.known_from = {}, {}, None, None
         self.before = {}    # name -> Report
@@ -386,9 +392,12 @@ class Source:
         if found is None or found == self.given:
             return None
         self.given, self.offered = found, {f["name"]: f for f in found}
-        return [dict(f) for f in found]
+        return [dict(f, name=self.prefix + f["name"][len(KEY) + 1:]) for f in found]
 
     def value(self, name):
+        if not name.startswith(self.prefix):
+            raise ValueError("a sensor of another Home Assistant")
+        name = "%s:%s" % (KEY, name[len(self.prefix):])
         if name not in self.wanted:
             self.hurry.set()
         self.wanted[name] = time.monotonic()
@@ -618,9 +627,17 @@ def a_token(answer):
     return answer
 
 
-def look_with_token(settings, folder, path):
-    """Asks for a token, and keeps it only once it has worked."""
+def yes(answer):
+    if answer.lower() not in ("yes", "y", "no", "n"):
+        raise ValueError("Please type yes or no.")
+    return answer.lower() in ("yes", "y")
+
+
+def look_with_token(settings, folder, path, ask, before):
+    """Asks for a token, and keeps it only once it has worked. Was there one `before`, this may be another Home Assistant."""
     Server(settings, folder, "none").connection(5).close()  # is anything there?
+    if before and not ask("Is this the same Home Assistant as before? After a no, its sensors count as new, and you add them again in the app (yes or no): ", yes):
+        settings["id"] = secrets.token_hex(3)
     print("It needs an access token. In Home Assistant, open your profile (your name, at the bottom left), then Security,\n"
           "and make one under \"Long-lived access tokens\". Better: do that as a user of its own who is no administrator.")
     token = a_token(getpass.getpass("Access token (it is not shown): ").strip())
@@ -635,6 +652,8 @@ def set_up(folder, ask, old):
         if url is None:
             return old
         settings, found = {"url": url, "token_file": TOKEN_FILE}, None
+        if old and "id" in old:
+            settings["id"] = old["id"]
         try:
             if old and old["url"] == url:
                 settings = dict(old)
@@ -643,7 +662,8 @@ def set_up(folder, ask, old):
                 except (WrongToken, FileNotFoundError, ValueError) as e:
                     print("  %s" % clean(e))
             if found is None:
-                found = look_with_token(settings, folder, os.path.join(folder, settings["token_file"]))
+                found = look_with_token(settings, folder, os.path.join(folder, settings["token_file"]), ask,
+                                        old or os.path.lexists(os.path.join(folder, TOKEN_FILE)))
         except EOFError:
             raise DeviceError("no answer, so nothing was written")
         except (OSError, ValueError) as e:

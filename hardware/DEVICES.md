@@ -134,6 +134,10 @@ right as what Home Assistant reports. Three things to know:
 
 "Unavailable" and "unknown" are never a reading.
 
+**What a sensor or switch is called:** this program goes by the entity ID, as Home Assistant itself does. If you give the entity ID of one device to another there,
+that one takes its place here too, so remove the old one from your project first, or from `devices.json`. If you change to another Home Assistant, say so when
+`--add homeassistant` asks. Its sensors then count as new ones.
+
 **Switches, lights and fans** need your approval on this computer, like all outputs:
 
 ```bash

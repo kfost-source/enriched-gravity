@@ -488,7 +488,7 @@ class Trust(WithPretend):
         if os.name == "posix":
             self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
         # A mistake later on leaves what works alone.
-        answers = "127.0.0.1:%d\n%s/\n\n" % (closed, self.there.url.replace("127.0.0.1", "localhost"))
+        answers = "127.0.0.1:%d\n%s/\nyes\n\n" % (closed, self.there.url.replace("127.0.0.1", "localhost"))
         with unittest.mock.patch("sys.stdin", io.StringIO(answers)), unittest.mock.patch.object(ha.getpass, "getpass", lambda text: "wrong"), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(ha.set_up(self.folder, home.ask, self.settings), self.settings)
         self.assertEqual(ha.Server(self.settings, self.folder).token, TOKEN)
@@ -496,6 +496,39 @@ class Trust(WithPretend):
             self.assertEqual(ha.set_up(self.folder, home.ask, self.settings), self.settings, "the token that is there still works")
         with unittest.mock.patch("sys.stdin", io.StringIO("\n")), contextlib.redirect_stdout(io.StringIO()):
             self.assertIsNone(ha.set_up(self.folder, home.ask, None))
+
+    def set_up(self, answers, old):
+        """What the questions come to, with a new token, kept the way home.py keeps it."""
+        with unittest.mock.patch("sys.stdin", io.StringIO(answers)), unittest.mock.patch.object(ha.getpass, "getpass", lambda text: TOKEN), contextlib.redirect_stdout(io.StringIO()):
+            return json.loads(json.dumps(ha.check_settings(ha.set_up(self.folder, home.ask, old))))
+
+    def test_another_home_assistant_never_gets_the_names_of_the_one_before(self):
+        self.tank()
+        first, other = self.settings, self.there.url.replace("127.0.0.1", "localhost")
+        self.assertEqual(self.set_up(other + "\nyes\n", first), dict(first, url=other), "it only moved")
+        second = self.set_up(other + "\nno\n", first)
+        self.assertRegex(second["id"], "^[0-9a-f]{6}$")
+        self.assertEqual(self.set_up(first["url"] + "\nyes\n", second), dict(second, url=first["url"]), "it keeps its names when it moves")
+        third = self.set_up(first["url"] + "\nno\n", second)
+        self.assertNotIn(third["id"], ("", second["id"]))
+        self.assertIn("id", self.set_up(first["url"] + "\nno\n", None), "home.json was deleted, but there was one before")
+        # The same address and token, so nothing is asked.
+        self.assertEqual(self.set_up(first["url"] + "\n", third), third)
+        # Its token is refused: it may have been set up anew.
+        ha.save_token(os.path.join(self.folder, ha.TOKEN_FILE), "wrong")
+        self.assertNotEqual(self.set_up(first["url"] + "\nno\n", third)["id"], third["id"])
+
+        source = ha.start(third, self.folder, self.said.append)
+        self.addCleanup(source.close)
+        found = []
+        self.assertTrue(until(lambda: found.extend(source.results() or ()) or found))
+        name = "homeassistant:%s:sensor.tank" % third["id"]
+        self.assertEqual([f["name"] for f in found], [name])
+        self.assertTrue(until(lambda: source.value(name)[0] == 19.5))
+        for old in ("homeassistant:sensor.tank", "homeassistant:%s:sensor.tank" % second["id"]):
+            self.assertRaises(ValueError, source.value, old)
+        for wrong in ("", "ABCDEF", "abc", 5, None):
+            self.assertRaises(ValueError, ha.check_settings, dict(first, id=wrong))
 
 
 class Switching(WithPretend):
