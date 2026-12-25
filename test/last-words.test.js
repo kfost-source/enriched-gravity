@@ -134,6 +134,10 @@ else {
       ...Array.from({ length: 6 }, () => [['raw_say', { device_id: 'b', drop: true }], ['seconds', 9], ['raw_say', { device_id: 'b', drop: false }], ['seconds', 2]]).flat(), ['mark', 'cellar', { acked: false }]],
     'one that is there for a moment now and then is not': [['raw_say', { device_id: 'a', drop: true }], ['seconds', 60], ['ack', 'cellar'],
       ...Array.from({ length: 20 }, () => [['raw_say', { device_id: 'b', drop: true }], ['seconds', 3], ['raw_say', { device_id: 'b', drop: false }], ['seconds', 9]]).flat(), ['mark', 'cellar', { acked: true }]],
+    'with a time that the owner chose, a second leak has to last as long as the first': [['after', 600], ['raw_say', { device_id: 'a', drop: true }], ['seconds', 700], ['wet', 'cellar'], ['ack', 'cellar'],
+      ...Array.from({ length: 6 }, () => [['raw_say', { device_id: 'b', drop: true }], ['seconds', 300], ['raw_say', { device_id: 'b', drop: false }], ['seconds', 100]]).flat(), ['mark', 'cellar', { acked: true }],
+      ['raw_say', { device_id: 'b', drop: true }], ['seconds', 590], ['mark', 'cellar', { acked: true }], ['ack', 'cellar'], ['raw_say', { device_id: 'b', drop: false }], ['seconds', 60], ['raw_say', { device_id: 'b', drop: true }], ['seconds', 300], ['mark', 'cellar', { acked: true }], ['seconds', 310], ['mark', 'cellar', { acked: false }]],
+    'a leak that is away for a moment while a snooze is ended is no news': [['raw_say', { device_id: 'a', drop: true }], ['raw_say', { device_id: 'b', drop: true }], ['seconds', 60], ['ack', 'cellar'], ['snooze', 'cellar', 600], ['raw_say', { device_id: 'b', drop: false }], ['seconds', 3], ['snooze', 'cellar', 0], ['raw_say', { device_id: 'b', drop: true }], ['seconds', 30], ['mark', 'cellar', { acked: true }]],
     'the end of a snooze says nothing about a leak that came back meanwhile': [['raw_say', { device_id: 'a', drop: true }], ['raw_say', { device_id: 'b', drop: true }], ['seconds', 60], ['snooze', 'cellar', 600], ['ack', 'cellar'], ['raw_say', { device_id: 'b', drop: false }], ['seconds', 1800], ['raw_say', { device_id: 'b', drop: true }], ['seconds', 60], ['snooze', 'cellar', 0], ['seconds', 60], ['mark', 'cellar', { acked: false }]],
   });
   for (const [name, steps] of Object.entries(CASES)) test(name, async () => assert.equal(await run({ steps }), null));
@@ -284,6 +288,8 @@ async function life({ dir, world: w }) {
     box(box, s, v, doubtful) { w.boxes[box][s] = { v, age: 0, doubtful }; },
     /** Any message to the address of "drop". */
     raw_say(body) { routes['POST /api/in/:secret']({ params: { secret: w.secret }, raw: Buffer.from(JSON.stringify(body)), query: new URLSearchParams() }); },
+    /** The owner chooses how long a leak has to last. */
+    after(s) { applyDesign(p, { channels: p.channels.map((c) => (c.key === 'cellar' ? { ...c, warnAfterSec: s } : c)) }, 'owner'); },
     /** As The Things Stack sends it, for all devices of an application. */
     lora(device, leak) { STEPS.raw_say({ end_device_ids: { device_id: device, application_ids: { application_id: 'house' } }, uplink_message: { f_port: 1, decoded_payload: { leak }, rx_metadata: [{ gateway_ids: { gateway_id: 'roof' }, rssi: -60 }] } }); },
     pickweb() { pick('drop', null); routes['POST /api/links/:id/fields']({ params: { id: 'drop' }, body: { add: [{ name: 'uplink_message.decoded_payload.leak', to: 'cellar' }] }, ip: 'test' }); },

@@ -175,22 +175,22 @@ const covers = (list, s) => list.some((y) => y.id === s.id && (!y.unsure || s.un
  * news, or one that was in doubt and is certain now, once that has lasted as long as it takes to begin an alert. One that was away for a moment is not.
  * Returns [detail, whether it is news]
  */
-function whoWarns(w, k, was, said, snoozed, hold, t, dt) {
+function whoWarns(w, k, was, said, snoozed, { hold, whole }, t, dt) {
   const of = (id) => `${k}\n${id}`;
   if (w.left.size > 500) w.left.clear();
   for (const y of was.by) if (!said.by.some((s) => s.id === y.id)) {
     if (!y.fresh) w.left.set(of(y.id), { ...y, t });
   }
-  // Time without it is taken off again, as before an alert begins: a leak that comes and goes is one, too.
+  // Time without it is taken off again, as before an alert begins: a leak that comes and goes is one, too. A delay that the owner chose starts over.
   for (const [id, ms] of w.fresh) if (id.startsWith(of('')) && !said.by.some((s) => of(s.id) === id)) {
-    if (ms > dt) w.fresh.set(id, ms - dt);
+    if (ms > dt && !whole) w.fresh.set(id, ms - dt);
     else w.fresh.delete(id);
   }
   let news = false;
   for (const s of said.by) {
     const id = of(s.id), left = w.left.get(id), y = was.by.find((o) => o.id === s.id) ?? (left && Math.abs(t - left.t) < HOLD_SWITCH ? left : null);
     w.left.delete(id);
-    if (y && !y.fresh && covers([y], s)) continue;
+    if (y && !y.fresh && covers([y], s)) { w.fresh.delete(id); continue; }
     if (snoozed && was.quiet && covers(was.quiet, s)) { s.fresh = true; continue; }
     const ms = w.fresh.has(id) ? w.fresh.get(id) + dt : 0;
     if (ms < hold) {
@@ -289,7 +289,7 @@ function watchProject(p, w, t, dt, save, auto) {
     }
     let more = false; // another source warns, too, or the one that was in doubt does now
     const was = row && x.onOff && x.state === 'bad' ? saidIn(row) : null;
-    if (was) [x.detail, more] = whoWarns(w, k, was, JSON.parse(x.detail), row.snoozed > t, x.hold, t, dt);
+    if (was) [x.detail, more] = whoWarns(w, k, was, JSON.parse(x.detail), row.snoozed > t, x, t, dt);
     if (row && x.state === 'bad' && (x.detail || x.kind === 'stop') && x.detail !== row.detail) {
       row.detail = x.detail;
       if (more || (x.atOnce && x.detail)) row.acked = row.snoozed = null; // what the owner has seen was something else
@@ -430,7 +430,7 @@ export function registerAlerts(route) {
     return { alert: view(row) };
   };
   /** The owner has seen the sources that were on the page. @param page what the page had, or nothing for all */
-  const seen = (row, quiet, page) => {
+  const seen = (row, quiet, page, ends) => {
     const said = saidIn(row);
     if (!said) return;
     const there = Array.isArray(page) ? page.filter((s) => typeof s?.id === 'string') : said.by;
@@ -438,7 +438,7 @@ export function registerAlerts(route) {
     q.detail.run(detail, row.acked, row.snoozed, row.id);
     row.detail = detail;
     const w = watched.get(row.project), k = keyOf(row.project, row);
-    for (const id of w?.left.keys() ?? []) if (id.startsWith(`${k}\n`)) w.left.delete(id);
+    if (!ends) for (const id of w?.left.keys() ?? []) if (id.startsWith(`${k}\n`)) w.left.delete(id);
   };
   route('POST', '/api/alerts/:id/forget', { auth: 'session' }, (ctx) => {
     const row = current(ctx), p = col.projects.get(row.project), s = !row.simulated && saidIn(row)?.by.find((x) => x.id === ctx.body.source);
@@ -462,7 +462,7 @@ export function registerAlerts(route) {
     const { minutes } = ctx.body;
     if (!Number.isInteger(minutes) || minutes < 0 || minutes > 7 * 24 * 60) throw new HttpError(400, 'bad_value', 'Snooze for up to 7 days, or 0 to end it.');
     const row = current(ctx);
-    seen(row, minutes > 0, minutes ? ctx.body.sources : saidIn(row)?.by.filter((s) => !s.fresh)); // to end it says nothing about new ones
+    seen(row, minutes > 0, minutes ? ctx.body.sources : saidIn(row)?.by.filter((s) => !s.fresh), !minutes); // to end it says nothing about new ones
     return save(row, 'snoozed', q.snooze, minutes ? now() + minutes * MINUTE : null);
   });
 }

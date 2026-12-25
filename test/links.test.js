@@ -26,7 +26,7 @@ test('readings are found in what common equipment sends', () => {
 
 test('a message that names its device: which one sent each reading', () => {
   const from = (raw, query = '') => Object.fromEntries([...flatten(Buffer.from(typeof raw === 'string' ? raw : JSON.stringify(raw)), new URLSearchParams(query))].map(([k, r]) => [k, r.device?.id]));
-  assert.deepEqual(from({ end_device_ids: { device_id: 'cellar', dev_eui: '70B3' }, uplink_message: { decoded_payload: { leak: true } } }), { 'uplink_message.decoded_payload.leak': 'cellar / 70B3' });
+  assert.deepEqual(from({ end_device_ids: { device_id: 'cellar', dev_eui: '70B3' }, uplink_message: { decoded_payload: { leak: true } } }), { 'uplink_message.decoded_payload.leak': 'cellar' });
   const { device } = flatten(Buffer.from(JSON.stringify({ deviceInfo: { deviceName: 'Cellar', devEui: '70b3d5' }, object: { leak: 1 } })), new URLSearchParams()).get('object.leak');
   assert.deepEqual(device, { id: '70b3d5', name: 'Cellar' });
   assert.deepEqual(from({ devEUI: 'a1', object: { leak: 1 } }), { 'object.leak': 'a1' });
@@ -48,6 +48,12 @@ test('a message that names its device: which one sent each reading', () => {
     [{ devEui: 'a1', object: { leak: true, device: 'LDS02' } }, { devEui: 'a2', object: { leak: false, device: 'LDS02' } }],
     [{ mac: 'GW', sensors: [{ id: 'a', leak: true }] }, { mac: 'GW', sensors: [{ id: 'b', leak: false }] }],
     [{ mac: 'GW', sensors: [{ id: 'a', name: 'leak', value: true }] }, { mac: 'GW', sensors: [{ id: 'b', name: 'leak', value: false }] }],
+    [[{ mac: 'GW', sensors: [{ sensor: 'a', leak: true }] }], [{ mac: 'GW', sensors: [{ sensor: 'b', leak: false }] }]],
+    [{ deviceId: 1, nodeId: 1, sensorId: 2, leak: true }, { deviceId: 1, nodeId: 2, sensorId: 2, leak: false }],
+    [{ device: { friendlyName: 'a', ieeeAddr: '0x1' }, leak: true }, { device: { friendlyName: 'b', ieeeAddr: '0x2' }, leak: false }],
+    [[{ end_device_ids: { device_id: 'a' }, leak: true }], [{ end_device_ids: { device_id: 'b' }, leak: false }]],
+    [{ device: 'hub', sensor: 'a', leak: true }, { device: 'hub', sensor: 'b', leak: false }],
+    [{ src: 'shellyfloodg4-1', params: { 'flood:0': { alarm: true } } }, { src: 'shellyfloodg4-2', params: { 'flood:0': { alarm: false } } }],
     ['device_id=hub&sensor_id=a&leak=1', 'device_id=hub&sensor_id=b&leak=0'],
   ]) {
     const [[name, one]] = Object.entries(from(a)), [[same, other]] = Object.entries(from(b));
@@ -55,6 +61,18 @@ test('a message that names its device: which one sent each reading', () => {
   }
   assert.deepEqual(from({ device_id: 'x', leak: true }, 'device=x'), { leak: 'x' }, 'the same name twice');
   assert.equal(from({ devEui: 'a1', deviceName: 'Cellar', leak: true }).leak, from({ devEui: 'a1', deviceName: 'Attic', leak: true }).leak, 'a new name is the same device');
+  // The number of a message, a state, or one more name for the same thing makes no other device.
+  for (const [a, b] of [
+    [[{ id: 101, deviceId: 'a', leak: true }], [{ id: 102, deviceId: 'a', leak: false }]],
+    [{ deviceId: 'a', events: [{ id: 'e1', leak: true }] }, { deviceId: 'a', events: [{ id: 'e2', leak: false }] }],
+    [{ deviceId: 'a', events: [{ name: 'begin', leak: true }] }, { deviceId: 'a', events: [{ name: 'end', leak: false }] }],
+    [{ mac: 'GW', sensors: [{ id: 7, sensorId: 'a', leak: true }] }, { mac: 'GW', sensors: [{ id: 8, sensorId: 'a', leak: false }] }],
+    [{ deviceId: 'a', leak: true }, { deviceId: 'a', mac: 'AC', leak: false }],
+    [{ deviceId: 'a', device: 'online', leak: true }, { deviceId: 'a', device: 'offline', leak: false }],
+    [{ mac: 'AC', device: 'online', leak: true }, { mac: 'AC', device: 'offline', leak: false }],
+    [{ mac: 'AC', sensor: 1, leak: true }, { mac: 'AC', sensor: 0, leak: false }],
+    ['device_id=a&sensor=21.5&leak=1', 'device_id=a&sensor=22&leak=0'],
+  ]) for (const [name, id] of Object.entries(from(a))) assert.ok(id && id === from(b)[name], `${JSON.stringify(a)}: ${id}, ${from(b)[name]}`);
   // Several devices in one message: the last word of each.
   const said = (raw) => {
     const r = flatten(Buffer.from(typeof raw === 'string' ? raw : JSON.stringify(raw)), new URLSearchParams()).get('leak');
@@ -68,6 +86,12 @@ test('a message that names its device: which one sent each reading', () => {
   assert.deepEqual(said('device_id=a&leak=1\ndevice_id=b&leak=0'), { a: 1, b: 0 });
   assert.deepEqual(said('device_id=a\nleak=1\ndevice_id=b\nleak=0'), { a: 1, b: 0 });
   assert.deepEqual(said('leak=1\ndevice_id=a'), { a: 1 });
+  assert.deepEqual(said('leak=1&device_id=a\nleak=0&device_id=b'), { a: 1, b: 0 });
+  assert.deepEqual(said('leak=1&device_id=a&leak=0&device_id=b'), { a: 1, b: 0 });
+  assert.deepEqual(said('device_id=a&sensor_id=1&leak=1\ndevice_id=b&leak=0'), { 'a / 1': 1, b: 0 });
+  assert.deepEqual(said('device_id=a&sensor_id=1&leak=1&device_id=b&leak=0'), { 'a / 1': 1, b: 0 });
+  assert.deepEqual(said('mac=GW\nnode_id=1&leak=1\nnode_id=2&leak=0'), { 'GW / 1': 1, 'GW / 2': 0 });
+  assert.deepEqual(said('device_id=a&temp=3\nleak=1'), { a: 1 });
   assert.deepEqual(said('leak=1&leak=0'), { '': 0 });
   const { value, type } = flatten(Buffer.from(JSON.stringify([leak('a', 5), leak('b', 7)])), new URLSearchParams()).get('leak');
   assert.deepEqual([value, type], [7, 'number'], 'the last one is the reading, as ever');
