@@ -237,6 +237,8 @@ export async function alertChecks(fx, check, shots, axe) {
       assert.deepEqual(await named(), ['Dashboard, Line 9 · Enriched Gravity', '']);
       await page.eval(`location.hash = '#/p/${sim.id}/dashboard'`);
       await page.until(`document.title.includes('Line 2')`);
+      // A live stream that is asked for while the sign-in ends is refused, and the browser reports that as an error.
+      await page.until(`document.querySelector('.marks .dot.pulse')`, 'the live stream');
       await page.click('[aria-label="Sign out"]');
       await page.until(`document.querySelector('.gate-panel input')`);
       assert.deepEqual(await named(), ['Sign in · Enriched Gravity', '']);
