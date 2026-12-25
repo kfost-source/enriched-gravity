@@ -134,7 +134,11 @@ async function find(url, allow, known) {
   }
   const before = known ? found.get(host) : null, isGone = second.error?.errors?.every((e) => e.code === 'ENOTFOUND'); // both say that there is no such name
   if (before && !isGone && uptime() - before.up < REMEMBER) return take(before);
-  if (refused) throw refused;
+  if (refused) {
+    const { list } = await soon(asked); // this computer may only be slow
+    if (list) return take({ list });
+    throw refused;
+  }
   return take(await any);
 }
 

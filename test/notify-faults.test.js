@@ -250,6 +250,10 @@ test('an address from a name server, or from an earlier message, is checked like
   assert.deepEqual(await test(undefined, { dead: [], other: {} }), ['unreached', []], 'both say that there is no such name');
   s.names = { 'push.home': ['192.168.7.66'] };
   assert.deepEqual(await test(null, { dead: [] }), ['changed', []], 'what this computer finds comes first');
+  await s.hub.restart(); // nothing was found earlier
+  await s.owner.stepUp();
+  s.names = { 'push.home': [HOME] };
+  assert.deepEqual(await test(WEB, { dead: [], slow: 150 }), arrives, 'this computer is only slow, and a name server says something else');
 });
 
 test('names and reasons cannot add lines or links to a message', () => {

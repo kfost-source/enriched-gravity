@@ -74,8 +74,8 @@ test('a reading from before gets its own time, and one that is repeated is no ne
   await say({ values: { water_temp: [24, 5] } });
   assert.equal((await project()).values.water_temp.v, 24);
 
+  await stream.until(() => stream.all.some((e) => e.data.v?.water_temp === 24)); // it can come after the reply to the program
   const told = stream.all.filter((e) => e.event === 'telemetry' && 'water_temp' in e.data.v);
-  await stream.until(() => stream.all.some((e) => e.data.v?.water_temp === 24));
   assert.deepEqual(told.map((e) => e.data.v.water_temp), [21.5, 21.5, 22, 23, 24], 'open pages hear of new readings only');
   assert.ok(told.slice(0, 3).every((e) => e.data.old === true) && told[3].data.old === undefined);
 
