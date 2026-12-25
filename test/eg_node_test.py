@@ -1192,6 +1192,23 @@ class FromTheHub(unittest.TestCase):
                 node.measuring = time.monotonic() - passed - reading, [a - b for a, b in zip(eg_node.ahead(), asleep)], time.monotonic() - passed
                 self.assertRaisesRegex(eg_node.NodeError, "asked the hub" if sent else "asleep", node.sync, {"ph": 6})
 
+    def test_a_sleep_while_the_sensors_are_read_is_noticed(self):
+        lead, seen = [0], []
+
+        def read(_rig):
+            lead[0] += 7200
+            return {"ph": 6.0}
+        rig = self.rig([[]], read=read)
+        answer = rig.sync
+
+        def sync(node, *more):
+            seen.append(eg_node.jumped(node.measuring[1], eg_node.ahead()))
+            return answer(node, *more)
+        rig.sync = sync
+        with mock.patch.object(eg_node, "ahead", lambda: (0, lead[0])):
+            rig.run()
+        self.assertEqual(seen, [True], rig.log)
+
     @mock.patch.object(eg_node, "SLEEPS", mock.Mock(true_age=lambda age: age))  # only one of the two clocks is pretended here
     def test_an_old_reading_does_not_release_an_output(self):
         for reading, sent, allowed in ((50, 50, True), ((50, 0), 50, True), ((50, 30.7), [50, 30], True), ((50, 61), [50, 61], False), ((50, None), [50, None], False)):
@@ -1242,6 +1259,8 @@ class FromTheHub(unittest.TestCase):
             wall[0] -= 7200  # it slept, but its time of day was set back when it woke up
             passed(1, asleep=7200)
             self.assertEqual(sent(0, 75), [5, [5, None]])
+            passed(100)
+            self.assertEqual(sent(75), [[5, 75]])
             passed(1, asleep=7200, other=False)  # where only the time of day tells, as on a virtual machine that was paused
             self.assertEqual(sent(0, 75), [5, [5, None]])
             passed(8000)

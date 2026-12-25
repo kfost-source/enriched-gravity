@@ -252,12 +252,14 @@ if MICRO:
 else:
     import _thread
     import queue
+    import signal
     import socket
     import ssl  # noqa: F401  while the real socket is in place
     import threading
     import traceback
     import types
 
+    signal.signal(signal.SIGINT, signal.default_int_handler)  # it is ignored in what a script starts with &
     sys.dont_write_bytecode = True
     sys.stdout.reconfigure(newline="\n", encoding="utf-8", line_buffering=True)
     time.ticks_ms = lambda: int(time.monotonic() * 1000) % (1 << 30)

@@ -187,9 +187,10 @@ def eg_read():
     print(json.dumps([values, problems]))
 '''
 # It waits a moment, so that the sign that it was taken in still gets out.
-RESET = "import machine, time\ntime.sleep(0.2)\nmachine.reset()"
-# How MicroPython tells of an error: with a trace, or in short if memory is short.
-ERROR = re.compile(rb"^(Traceback \(|\w*(Error|Exception|Interrupt|Exit)\b)", re.M)
+RESET = "import machine\ntry:\n    import time\n    time.sleep(0.2)\nexcept Exception:\n    pass\nmachine.reset()"
+# How MicroPython tells of an error: with a trace, or in short if memory is short. It can come right after what something else
+# has printed on the same line.
+ERROR = re.compile(rb"(Error|Exception|Interrupt|Exit)(:|\r?$)", re.M)
 LOOK = '''
 def eg_look(names):
     try:
@@ -414,7 +415,8 @@ class Board:
             self.taken = True
         out, wrong = self.until(b"\x04", seconds), self.until(b"\x04", 5)
         self.until(b">", 5)
-        if wrong and (ERROR.search(wrong) or not whole):  # and not only a line of something else on the board
+        if wrong and (ERROR.search(wrong) or b"Traceback (" in wrong or not whole):  # and not only a line of something else on the board
+            self.taken = False  # not carried out, or not to its end
             lines = wrong.strip().split(b"\n")
             line = next((line for line in reversed(lines) if ERROR.search(line)), lines[-1]).decode("utf-8", "replace")
             raise DeviceError("the board says: " + self.hide(line.strip())[:300])
@@ -436,9 +438,10 @@ class Board:
         """Is it still the board that the owner agreed to? Another one may be on the same port by now."""
         found = self.ask(WHO, proper=is_text)
         if self.id is not None and found != self.id:
-            self.reset()  # its own program goes on
+            certain = self.reset()  # its own program goes on
             self.close()
-            raise OtherBoard("this is another board than the one that this program looked at. Nothing was changed on it. Connect only one board, and start again")
+            raise OtherBoard("this is another board than the one that this program looked at. Nothing was changed on it. %sConnect only one board, and start again" % (
+                "" if certain else "But its program may be stopped, and an output that was on may still be on: unplug it and plug it in again. "))
         return found
 
     def reset(self):
@@ -447,6 +450,8 @@ class Board:
         self.taken = False
         try:
             self.run(RESET, 1)
+        except DeviceError:
+            return False
         except NoAnswer:
             return self.taken
         except eg_serial.Gone:
@@ -454,16 +459,9 @@ class Board:
             return self.taken
         return False
 
-    def begin(self):
-        """Start it afresh too, but keep what it says from its first moment on, as far as its port stays."""
-        certain = self.reset()  # what has arrived is in the buffer
-        if not self.port:
-            self.heard += self.buffer.decode("utf-8", "replace")
-            self.reopen()
-        return certain
-
     def reopen(self):
         self.close()
+        self.heard += self.buffer.decode("utf-8", "replace")  # a warning may be in it
         self.buffer = b""
         self.sleep(1)
         end = time.monotonic() + 20
@@ -1048,13 +1046,15 @@ class Setup:
             raise
         self.board.run(tools)
 
-    def restart(self):
-        """Start the board afresh. Returns only if it certainly did: its program goes on, and its pins are as at each start."""
+    def restart(self, listen=False):
+        """Start the board afresh. Returns only if it certainly did: its program goes on, and its pins are as at each start.
+        `listen`: as far as its port stays, keep what it says from its first moment on."""
         for last in (False, True):
             certain = self.board.reset()
             if certain:
                 self.halted = False
-            self.board.reopen()
+            if not (certain and listen and self.board.port):
+                self.board.reopen()
             if certain:
                 return
             if last:
@@ -1329,8 +1329,7 @@ class Setup:
         self.board.write("approved.json", approval)
         self.state = "started"
         print("\nThe board starts. It joins the Wi-Fi and calls your hub ...")
-        if self.board.begin():
-            self.halted = False
+        self.restart(listen=True)
         good = self.wait()
         self.state = "done"
         self.look_back(sys.stdout)
@@ -1367,10 +1366,21 @@ class Setup:
             self.said += self.board.enter()
         except (KeyboardInterrupt, DeviceError, Help, eg_serial.SerialError):
             return False
+        same = False
         try:
-            return self.board.reset()
+            self.board.check()
+            same = True
+        except OtherBoard as e:
+            print("Another board is connected now: %s." % e, file=sys.stderr)
+            return False
+        except KeyboardInterrupt:
+            return False
+        except (DeviceError, Help, eg_serial.SerialError):
+            pass  # start it again all the same
+        try:
+            return self.board.reset() and same
         except (KeyboardInterrupt, DeviceError, Help, eg_serial.SerialError):
-            return self.board.taken
+            return self.board.taken and same
 
     def give_up(self):
         """Something went wrong, or Ctrl+C. Leave the board in a state that is safe, and say which."""
@@ -1396,7 +1406,7 @@ class Setup:
         elif self.state == "failed":
             print("The program for your hub does not run now. The board tries again at each start, and may switch its outputs then.", file=sys.stderr)
         if self.halted and self.state in ("approved", "started"):
-            print("ATTENTION: your own boot.py was stopped, and an output that it had switched on may still be on. Unplug the board to switch it off.", file=sys.stderr)
+            print("ATTENTION: a program on the board, such as your own boot.py, was stopped, and an output that it had switched on may still be on. Unplug the board to switch it off.", file=sys.stderr)
         if self.halted and self.state in ("clearing", "cleared") and not self.let_go():
             print("ATTENTION: an output that was on may still be on. Unplug the board and plug it in again.", file=sys.stderr)
         self.look_back(sys.stderr)
