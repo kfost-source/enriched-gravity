@@ -51,6 +51,7 @@ function view(link) {
 function receive(link, project, found, t = now()) {
   const byName = new Map(link.fields.map((f) => [f.name, f])), values = {}, old = {};
   let news = false, must = isUnsaved(link);
+  const setBack = link.lastSeen > t; // the clock was, since the last message: the times from before mean nothing now
   for (const [name, r] of found) {
     let f = byName.get(name);
     if (!f) {
@@ -64,8 +65,8 @@ function receive(link, project, found, t = now()) {
     // On or off: the state that arrives last is the last one, whatever the clocks say. It may be the only word for hours, so it is saved before the answer goes out.
     const onOff = f.type === 'boolean' || sensor?.type === 'boolean', other = onOff && at !== null && turned(f, r.value);
     if (hear(f, r.value, at !== null) && onOff) must = true;
-    if (!other && at !== t && !isNews(f.value === undefined ? null : { v: f.value, t: f.t ?? null }, { v: r.value, t: at })) continue;
-    if (f.t && at > f.t) f.gap = f.gap ? f.gap * 0.7 + Math.min(at - f.t, f.gap * 10) * 0.3 : at - f.t;
+    if (!other && at !== t && !isNews(f.value === undefined || setBack ? null : { v: f.value, t: f.t ?? null }, { v: r.value, t: at })) continue;
+    if (f.t && at > f.t && !setBack) f.gap = f.gap ? f.gap * 0.7 + Math.min(at - f.t, f.gap * 10) * 0.3 : at - f.t;
     if (r.type !== f.type && !f.channel) f.type = r.type;
     for (const k of ['unit', 'label']) if (r[k] && r[k] !== f[k]) { f[k] = r[k]; news = true; }
     f.value = r.value;

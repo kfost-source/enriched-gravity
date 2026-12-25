@@ -199,7 +199,7 @@ test('an output whose "off" is still open comes back only once its controller ha
   const gone = list(id)[0].id, off = () => told().map((c) => [c.channel, c.value]);
   assert.deepEqual(off(), [['motor', 0]], 'also while it is not in the design');
   assert.throws(() => back(id, gone), { code: 'output_not_off' });
-  assert.match(ask(id, gone).refused, /still waits for its controller/);
+  assert.match(ask(id, gone).refused, /has not said yet that the real Motor is off/);
   assert.deepEqual(off(), [['motor', 0]]);
   told({ acks: told().map((c) => c.id) });
   back(id, gone);

@@ -257,13 +257,15 @@ stays in the document, switched off, until the owner deletes or repairs it.
 After going back to Live hardware with a changed range, check the readings of the outputs: an "off" that still waited is dropped if it
 is no longer the safe value.
 
-An "off" that was still open when a project leaves Live hardware is sent on in Simulation, until it is confirmed or reported twice in a row.
+An "off" that was still open when a project leaves Live hardware is sent on in Simulation, to each controller that may have the output, until that
+controller confirms it or reports it twice in a row. On live hardware, an output can only be taken out of the design, or get another kind or type,
+once its "off" is confirmed.
 When a project goes from Live hardware to Simulation, outputs that still run are told to go to their safe value, until their controller
 reports or confirms it, also after a restart of the hub. This is the safe value that held at the switch: nothing that is designed or set in
 Simulation reaches the hardware. For the same reason controllers keep the set of limits from Live hardware meanwhile, and one that was never
 Live gets a set in which the safe value of every output is 0, so that only the emergency stop counts. An output "runs" as long as its controller has not said
 otherwise. The hub forgets about it if that controller is deleted from the project, or was told to switch it off sixty times and has never reported or confirmed
-anything about it. Back in Live hardware, what still runs is switched off by the design that holds then. This switch is refused during an
+anything about it. Other controllers are still asked. Back in Live hardware, what still runs is switched off by the design that holds then. This switch is refused during an
 emergency stop.
 
 Simulation and Live hardware have their own running times. Going back and forth neither uses up nor refreshes a limit.
