@@ -175,7 +175,7 @@ def report(error):
 
 
 def do(function, first=""):
-    wrong = ""
+    error = None
     running[0] = True
     try:
         if first:
@@ -186,11 +186,16 @@ def do(function, first=""):
     except SystemExit:
         raise
     except BaseException as e:
-        wrong = report(e)
-    running[0] = False
-    sys.stdout.write(END + wrong + END)
-    if not MICRO:
-        sys.stdout.flush()
+        error = e
+    while True:
+        try:
+            running[0] = False
+            sys.stdout.write(END + (report(error) if error else "") + END)
+            if not MICRO:
+                sys.stdout.flush()
+            return
+        except KeyboardInterrupt:  # it came when the code had just ended. A real board stays there
+            pass
 
 
 def start():
@@ -218,12 +223,12 @@ if MICRO:
     while True:
         try:
             line = sys.stdin.readline()
+            if not line:
+                break
+            if line[0] == "X":
+                run(line[1:].strip())
         except KeyboardInterrupt:
-            continue
-        if not line:
-            break
-        if line[0] == "X":
-            run(line[1:].strip())
+            pass
 else:
     import _thread
     import queue

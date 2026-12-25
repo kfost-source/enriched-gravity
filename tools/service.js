@@ -207,6 +207,11 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
       return {};
     }
   };
+  /** Why the service cannot try a new version yet, or null. */
+  const waits = () => {
+    const { waits: why } = report();
+    return typeof why === 'string' && why ? plain(why) : null;
+  };
   let hasSaid = false;
   const settings = () => {
     let text = '';
@@ -345,6 +350,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
   function readSettled() {
     const state = readInstalled();
     if (state.change && !state.current) fail('The installation was cut off. Use "restart" to go on with it, or "remove".');
+    if (state.change && waits()) fail(`Version ${state.change.to} is not running yet. ${waits()} Or use "back" to give it up.`);
     if (state.change) fail(`Version ${state.change.to} is still being tried. That can take 10 minutes. Look at "status" and at the log: ${sys.logHint}`);
     if (isRestoring()) fail('A backup is waiting to be put in place. Finish that first with "restart".');
     return state;
@@ -434,7 +440,13 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     }
     if (!alive) await takeBack(state, `The service did not start. Its log may say why: ${sys.logHint}`);
     if (act.dry) return say('  would wait until it works, and put the version before back if it does not');
-    if (!(await wait(() => report().done?.id === id, patience))) fail(`There is no verdict yet. The service goes on trying. Look at its log: ${sys.logHint}`);
+    let told = false;
+    const isDecided = () => {
+      if (!told && waits()) say(`${waits()}${state.current ? ' Or press Ctrl+C here and use "back" to give the new version up.' : ''}`);
+      told ||= !!waits();
+      return report().done?.id === id;
+    };
+    if (!(await wait(isDecided, patience))) fail(`There is no verdict yet. The service goes on trying.${waits() ? ` ${waits()}${state.current ? ' Or use "back" to give the new version up.' : ''}` : ''} Look at its log: ${sys.logHint}`);
     const { done } = report();
     if (done.result !== 'ok') await takeBack(state, [done.reason].flat().map(plain).join('\n  '));
     const now = readState();
@@ -459,6 +471,25 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
       saveState({ current: null, previous: null });
     }
     fail(`This did not work:\n  ${reason}\n${after}`);
+  }
+
+  /** The owner does not want to wait until the new version can be tried. The service undoes what it began. */
+  async function giveUp(state) {
+    settings(); // throws if there is a mistake in it
+    await halt(state);
+    // From here on there is no verdict any more. One from just before holds: its database may be a newer one.
+    const now = readState();
+    if (!now.change) {
+      if (now.current !== state.change.to) now.service = state.change.before; // also what runs the hub, as it was
+      sys.register(act, hookUp(now.service));
+      await started(now);
+      fail(now.current === state.change.to ? `Version ${now.current} was tried meanwhile, and works. Use "back" again to leave it.` : `Version ${state.change.to} was tried meanwhile, and did not work. Version ${now.current} runs again.`);
+    }
+    const { change: { before, to }, ...rest } = now;
+    say(`Giving up version ${to}`);
+    const kept = { ...rest, service: before };
+    sys.register(act, hookUp(before));
+    return started(kept);
   }
 
   function checkSource() {
@@ -590,6 +621,8 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     },
 
     async back() {
+      const undecided = readInstalled();
+      if (undecided.current && undecided.change?.before && waits()) return giveUp(undecided);
       const state = readSettled();
       const { previous } = state;
       if (!previous || !fs.existsSync(at('versions', previous.version))) fail('There is no earlier version to go back to.');
@@ -641,6 +674,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
       say(`Before:   ${state.previous?.version ?? 'none'}`);
       say(`Address:  ${address()}\nProgram:  ${layout.app}\nData:     ${layout.data}\nSettings: ${layout.settings}\nLog:      ${sys.logHint}`);
       const { notice } = report();
+      if (state.change && !isHeld(state) && waits()) say(`Waiting:  ${waits()}`);
       if (notice) say(`Note:     ${plain(notice)}`);
     },
 

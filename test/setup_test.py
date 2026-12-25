@@ -442,6 +442,7 @@ class TheWholeWay(Rig):
             return "yes"
         code, said = self.set_up([(q, swap if q == "Set it up anew" else a) for q, a in ANSWERS])
         self.assertIn("another board than the one that this program looked at", said)
+        self.assertNotIn("may still be on", said)
         self.assertEqual((code, self.files()), (1, before))
         self.running()  # and it works on
 
@@ -539,6 +540,43 @@ class TheWholeWay(Rig):
                         self.assertEqual(one.short, b"MemoryError" in lines)
                     self.assertEqual(one.state, state)
 
+    def test_whose_program_had_too_little_memory(self):
+        """After a boot.py of the owner that failed, the controller still starts."""
+        trace = b"Traceback (most recent call last):\n  File \"%s\", line 3, in <module>\nMemoryError: memory allocation failed\n"
+        for lines, ended in ((trace % b"boot.py", False), (trace % b"main.py", True), (trace % b"boot.py" + trace % b"main.py", True)):
+            one = board.Setup(mock.Mock())
+            one.board, one.state, one.own = board.Board(mock.Mock, sleep=lambda s: None), "started", ["boot.py"]
+            one.board.buffer, one.board.fill = lines, lambda: quick(0.01)
+            with self.subTest(lines), mock.patch.object(board, "START_SECONDS", 0.1), contextlib.redirect_stdout(io.StringIO()):
+                if ended:
+                    self.assertRaisesRegex(board.DeviceError, "MemoryError", one.wait)
+                else:
+                    self.assertFalse(one.wait())
+            self.assertEqual(one.state, "failed" if ended else "started")
+
+    def test_what_it_said_first_counts_also_when_the_port_goes_at_once(self):
+        one = board.Setup(mock.Mock())
+        one.board, one.state = board.Board(mock.Mock, sleep=lambda s: None), "started"
+        one.board.buffer = b"[board] not started: x\n"
+        with mock.patch.object(one.board, "fill", side_effect=eg_serial.Gone("x")), contextlib.redirect_stdout(io.StringIO()):
+            self.assertRaisesRegex(board.DeviceError, "does not start", one.wait)
+        self.assertEqual(one.state, "failed")
+
+    def test_a_warning_of_the_starting_board_is_said_in_the_end(self):
+        begin = board.Board.begin
+        for more, code in ((b"[board] connected to the hub\n", 0), (b"[board] no connection to a hub: x\n", 1)):
+            shutil.rmtree(self.folder, True)
+            pretend = self.start(vanishes=False)
+
+            def failing(it):
+                begin(it)
+                it.buffer = b"[fail-safe] FAILED, will try again: OSError(5)\n" + more
+            with self.subTest(more), mock.patch.object(board.Board, "begin", failing):
+                ended, said = self.set_up()
+                self.assertEqual(ended, code, said)
+                self.assertIn("ATTENTION: the board said that it could not switch its outputs off", said)
+            pretend.off()
+
     def test_a_program_that_does_not_start_is_not_called_running(self):
         """With a port that stays, and with one that goes away, where its words can be lost."""
         begin = board.Board.begin
@@ -614,6 +652,78 @@ class TheWholeWay(Rig):
                     self.assertGreaterEqual(len(calls), at)
                     self.assertIn("could not switch its outputs off", said)
                 pretend.off()
+
+    def test_a_ctrl_c_just_before_the_controller_starts(self):
+        for own in (True, False):
+            shutil.rmtree(self.folder, True)
+            if own:
+                self.put("boot.py", "print('mine')\n")
+            pretend = self.start()
+            with self.subTest(own), mock.patch.object(board.Board, "begin", side_effect=KeyboardInterrupt):
+                _, said = self.set_up()
+                self.assertIn("To stop it, unplug it", said)
+                (self.assertIn if own else self.assertNotIn)("your own boot.py was stopped", said)
+            pretend.off()
+
+    def test_stopped_in_the_middle_of_stopping_it_again(self):
+        """After the owner's yes. The board had been let go on until then."""
+        self.installed()
+        self.start()
+        self.running()
+        enter, calls = board.Board.enter, []
+
+        def entering(it):
+            calls.append(1)
+            if len(calls) == 2:
+                it.port.write(b"\r\x03")
+                it.close()
+                raise KeyboardInterrupt
+            return enter(it)
+        with mock.patch.object(board.Board, "enter", entering):
+            _, said = self.set_up()
+        self.assertIn("an output that was on may still be on", said)
+
+    def test_stopped_before_it_is_stopped_again(self):
+        """It works on, so nothing is said about outputs that were left on."""
+        self.installed()
+        self.start()
+        self.running()
+        reopen, calls = board.Board.reopen, []
+
+        def opening(it):
+            calls.append(1)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            reopen(it)
+        with mock.patch.object(board.Board, "reopen", opening):
+            _, said = self.set_up()
+        self.assertIn("If it does not go on with its program", said)
+        self.assertNotIn("may still be on", said)
+
+    def test_a_boot_file_that_was_cut_off_before_the_first_readings(self):
+        self.put("boot.py", "print('mine')\n")
+        self.start()
+        with mock.patch.object(board, "are_readings", side_effect=KeyboardInterrupt):
+            _, said = self.set_up()
+        self.assertIn("The board is started again", said)
+
+    def test_another_board_after_the_first_was_stopped(self):
+        """The first one can still have power, and its output can be on."""
+        self.installed()
+        pretend = self.start()
+        self.running()
+
+        def swap(code):
+            if "eg_remove(['approved.json'])" not in code or pretend.settings["id"] == "two":
+                return code
+            pretend.off()
+            pretend.settings["id"] = "two"
+            pretend.power()
+            raise eg_serial.Gone(eg_serial.GONE)
+        pretend.change = swap
+        _, said = self.set_up()
+        self.assertIn("another board than the one that this program looked at", said)
+        self.assertIn("an output that was on may still be on", said)
 
     def test_no_boot_file_is_blamed_where_there_is_none(self):
         self.start()
@@ -893,6 +1003,7 @@ class Parts(unittest.TestCase):
             with self.subTest(name):
                 ways = "pin" in d["settings"], "onewire" in d["uses"], any(board.fits_address(d, name, a) for a in range(128))
                 self.assertEqual(sum(ways), 1, "a pin, a serial number, or an address")
+        self.assertFalse([name for name in board.drivers_for_boards() if name.startswith(("mqtt", "wifi", "homeassistant"))], "a board cannot use them")
         with open(os.path.join(HARDWARE, "drivers", "scd4x", "driver.py"), encoding="utf-8") as fh:
             self.assertRegex(fh.read(), r"i2c\((0x62|98|ADDRESS)\)")
 

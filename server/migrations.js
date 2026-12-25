@@ -144,6 +144,22 @@ export const MIGRATIONS = [
       END;
     `),
   },
+  {
+    version: 8,
+    name: 'earlier states of a design',
+    // channels, scene, guide: the parts that the change replaced, as they were before it. bytes: how long these were when it was saved.
+    // fresh: what the keys that it gave out stand for. gone: changes right before it are no longer kept.
+    up: (db) => db.exec(`
+      CREATE TABLE design_changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, ts INTEGER NOT NULL, actor TEXT NOT NULL, how TEXT NOT NULL, what TEXT NOT NULL,
+        channels TEXT, scene TEXT, guide TEXT, bytes INTEGER NOT NULL, fresh TEXT NOT NULL, gone INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX design_changes_idx ON design_changes (project, id);
+      CREATE TRIGGER project_deleted_design_changes AFTER DELETE ON docs WHEN OLD.col = 'projects' BEGIN
+        DELETE FROM design_changes WHERE project = OLD.id;
+      END;
+    `),
+  },
 ];
 
 const KEEP_BACKUPS = 3;
@@ -151,6 +167,8 @@ const BACKUP_NAME = /^before-upgrade-\d{8}T\d{9}Z-v\d+\.db$/;
 
 /** A problem the owner has to act on. The message is written for them. */
 export class UpgradeError extends Error {}
+/** The hub ends with this number when another program holds the database or its lock. Then this version is not at fault. */
+export const BUSY_EXIT = 75;
 
 const versionOf = (db) => db.prepare('PRAGMA user_version').get().user_version;
 const isBusy = (e) => (e.errcode & 0xff) === 5; // SQLITE_BUSY: another program holds the database

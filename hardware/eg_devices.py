@@ -9,7 +9,7 @@ import hashlib
 import json
 
 INTERFACE = 1
-ACCESS = ("gpio", "pulses", "i2c", "onewire", "mqtt")
+ACCESS = ("gpio", "pulses", "i2c", "onewire", "mqtt", "wifi", "homeassistant")
 LETTERS = "abcdefghijklmnopqrstuvwxyz"
 MAX_SEC = 86400
 ALWAYS_ALLOWED = ("math", "struct", "binascii", "json")  # modules every driver may import
@@ -189,10 +189,10 @@ def check_devices(config, declaration_of):
         raise DeviceError("devices.json: \"interface\" must be %d" % INTERFACE)
     if not isinstance(config["devices"], list) or not 0 < len(config["devices"]) <= 40:
         raise DeviceError("devices.json: list 1 to 40 devices")
-    io = fields(config.get("io", {}), "devices.json: io", (), ("gpiochip", "i2c_bus", "scl", "sda", "onewire_pin", "mqtt"))
+    io = fields(config.get("io", {}), "devices.json: io", (), ("gpiochip", "i2c_bus", "scl", "sda", "onewire_pin", "mqtt", "homeassistant"))
     for key, value in io.items():
-        if key == "mqtt":
-            continue  # devices.py checks it: a board has no MQTT
+        if key in ("mqtt", "homeassistant"):
+            continue  # devices.py checks it: a board has neither
         if key == "gpiochip":
             if not isinstance(value, str) or value[:13] != "/dev/gpiochip" or not value[13:].isdigit():
                 raise DeviceError("io.gpiochip must look like /dev/gpiochip0")
@@ -333,6 +333,7 @@ class DeviceIO:
         self._group = "driver " + declaration["name"] if declaration.get("shares_address") else owner
         self.sleep, self.clock_ms = io.sleep, io.clock_ms
         self.heard = None  # what it uses of MQTT
+        self.asked = None  # and of the Wi-Fi devices
 
     def _need(self, access):
         if access not in self._uses:
@@ -369,6 +370,20 @@ class DeviceIO:
             self.heard = self._io.mqtt(lambda topic: self._claim("mqtt", "MQTT topic " + topic))
         return self.heard
 
+    def wifi(self):
+        self._need("wifi")
+        if not hasattr(self._io, "wifi"):
+            raise DeviceError("%s: Wi-Fi devices work on a computer, not on this board" % self._owner)
+        if self.asked is None:
+            self.asked = self._io.wifi(lambda what: self._claim("wifi", what))
+        return self.asked
+
+    def homeassistant(self, entity):
+        self._claim("homeassistant", entity)
+        if not hasattr(self._io, "homeassistant"):
+            raise DeviceError("%s: Home Assistant can be used from a computer, not from this board" % self._owner)
+        return self._io.homeassistant(entity)
+
     def onewire(self, serial):
         self._claim("onewire", "1-Wire serial " + serial)
         return self._io.onewire(serial)
@@ -400,25 +415,31 @@ class Device:
     def open(self):
         if self.handle is None:
             def connect():
-                self.io.heard = None  # what an earlier attempt had asked for does not count
+                self.io.heard = self.io.asked = None  # what an earlier attempt had asked for does not count
                 return self.driver(dict(self.settings), self.io)
             self.handle = self.doing("connecting", connect)
         return self.handle
 
     def read(self):
-        heard = self.open() and self.io.heard
-        if heard:
-            heard.begin()
-        got = self.doing("reading", self.handle.read)
-        if heard:
-            self.age = heard.age()
-        elif callable(getattr(self.handle, "age", None)):  # the driver knows: its device measures by itself
-            age = self.handle.age()
+        self.open()
+
+        def used():
+            return [n.used for n in (self.io.heard, self.io.asked) if n]
+
+        def ask():  # a call that is refused, because an earlier one is stuck, must not touch the ages of that one
+            for n in used():
+                n.begin()
+            got = self.handle.read()
+            now = used()  # also what the driver asked for only now
+            if now:
+                return got, now[0].age(now)
+            if not callable(getattr(self.handle, "age", None)):
+                return got, 0
+            age = self.handle.age()  # the driver knows: its device measures by itself
             if age is not None and (type(age) not in (int, float) or not 0 <= age <= 30 * 86400):
                 raise DeviceError("%s: %r is not an age" % (self.id, age))
-            self.age = age
-        else:
-            self.age = 0
+            return got, age
+        got, self.age = self.doing("reading", ask)
         return got
 
     def state(self):

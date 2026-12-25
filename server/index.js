@@ -16,12 +16,14 @@ import { HttpError } from './security.js';
 import { registerAuth, loadSession, allowanceOf, initSetup } from './auth.js';
 import { registerProjects } from './projects.js';
 import { registerChannels } from './channels.js';
+import { registerDesignBack } from './design-back.js';
 import { registerTelemetry, startTelemetry } from './telemetry.js';
 import { registerPlants } from './plants.js';
 import { registerPhotos } from './photos.js';
 import { registerHistory, startHistory } from './history.js';
 import { registerAutomation, saveRunningTimes, startAutomation } from './automation.js';
 import { registerAlerts, startAlerts } from './alerts.js';
+import { registerNotify, startNotify } from './notify.js';
 import { registerMachine } from './machine.js';
 import { registerHealth } from './health.js';
 import { removalsEnded } from './backup.js';
@@ -31,7 +33,7 @@ import { registerMcp } from './mcp.js';
 import { registerOAuth } from './oauth.js';
 import { registerAi } from './ai.js';
 import { registerOnline } from './online.js';
-import { registerLinks } from './links.js';
+import { registerLinks, startLinks } from './links.js';
 import { registerHardwareFiles } from './hardware-files.js';
 
 /* ---------- routes ---------- */
@@ -58,6 +60,7 @@ function route(method, pattern, opts, handler) {
 registerAuth(route);
 registerProjects(route);
 registerChannels(route);
+registerDesignBack(route);
 registerTelemetry(route);
 registerPlants(route);
 registerPhotos(route);
@@ -66,6 +69,7 @@ registerClock(route);
 registerMachine(route);
 registerHistory(route);
 registerAlerts(route);
+registerNotify(route);
 registerHealth(route);
 registerBackups(route);
 registerMcp(route);
@@ -295,10 +299,12 @@ server.listen(cfg.port, cfg.host, () => {
   log.info('listening', `v${cfg.version} listening on ${cfg.host}:${cfg.port}, serving ${cfg.origin}`);
   if (!cfg.secure) log.info('plain_http', 'Only this computer can open the app, which is the normal start. "Going online" in README.md says how to reach it from elsewhere.');
   initSetup();
+  startLinks();
   startTelemetry();
   startAutomation();
   startHistory();
   startAlerts();
+  startNotify();
   startBackups();
 });
 

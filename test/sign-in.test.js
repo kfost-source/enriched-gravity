@@ -139,7 +139,23 @@ test('a device that waits for approval may use a recovery code instead, and its 
   await other.signIn(await hub.code());
   let tries = 0;
   while ((await other.signIn('aaaa-bbbb-cccc')).status === 401) assert.ok(++tries < 10, 'guessing goes on');
-  assert.equal((await other.signIn(hub.recovery[1])).status, 429, 'waiting gives no more tries than signing in does');
+  assert.equal((await other.signIn(await hub.code())).status, 429, 'waiting gives no more tries than signing in does');
+  assert.equal((await other.signIn(hub.recovery[1])).data.status, 'ok', 'but a real recovery code has a limit of its own');
+});
+
+test('an approved device stays approved when the answer to its first sign-in gets lost', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const phone = new Browser(hub);
+  const { approvalCode } = (await phone.signIn(await hub.code())).data;
+  const { id } = (await owner.call('GET', '/api/security')).data.devices.find((d) => d.status === 'pending');
+  await owner.stepUp();
+  await owner.call('POST', `/api/devices/${id}/approve`, { code: approvalCode });
+  const before = { ...phone.jar };
+  assert.equal((await phone.call('POST', '/api/auth/continue', {})).status, 200);
+  phone.jar = before; // as if the answer never came
+  assert.equal((await phone.call('GET', '/api/auth/device-status')).data.status, 'trusted');
+  assert.equal((await phone.call('POST', '/api/auth/continue', {})).status, 401, 'that way in works once');
+  assert.equal((await phone.signIn(await hub.code())).data.status, 'ok', 'no second approval');
 });
 
 test('new recovery codes replace the old ones, and each works once', async (t) => {

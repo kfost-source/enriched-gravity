@@ -19,13 +19,27 @@ test('device drivers keep the rules and fail safe (simulated)', { skip }, (t) =>
 });
 
 test('MQTT: the connection, and finding devices (simulated)', { skip }, (t) => {
-  const run = spawnSync(python, [path.join(import.meta.dirname, 'mqtt_test.py')], { encoding: 'utf8', timeout: 120_000 });
+  const run = spawnSync(python, [path.join(import.meta.dirname, 'mqtt_test.py')], { encoding: 'utf8', timeout: 300_000 });
   assert.equal(run.status, 0, run.stderr || String(run.error));
   t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
 });
 
+for (const part of ['Readings', 'Trust', 'Switching']) {
+  test(`Home Assistant: ${part.toLowerCase()} (simulated)`, { skip }, (t) => {
+    const run = spawnSync(python, [path.join(import.meta.dirname, 'homeassistant_test.py'), part], { encoding: 'utf8', timeout: 120_000 });
+    assert.equal(run.status, 0, run.stderr || String(run.error));
+    t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
+  });
+}
+
 test('the program at home takes sensors from other sources too (simulated)', { skip }, (t) => {
   const run = spawnSync(python, [path.join(import.meta.dirname, 'sources_test.py')], { encoding: 'utf8', timeout: 120_000 });
+  assert.equal(run.status, 0, run.stderr || String(run.error));
+  t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
+});
+
+test('Modbus: solar inverters, batteries and meters (simulated)', { skip }, (t) => {
+  const run = spawnSync(python, [path.join(import.meta.dirname, 'modbus_test.py')], { encoding: 'utf8', timeout: 120_000 });
   assert.equal(run.status, 0, run.stderr || String(run.error));
   t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
 });
@@ -35,6 +49,26 @@ test('devices found over MQTT report to the hub and obey it (pretend MQTT server
   const log = await obeys(t, (config) => [program, 'run', config, '--interval', '0.5'], /connected to 127/, true, findAll(port));
   assert.doesNotMatch(log, /sensor fault/);
   assert.match(said(), /refill\/set OFF[^]*refill\/set ON[^]*refill\/set OFF/);
+});
+
+test('Wi-Fi devices without a server: asking, finding and switching them (simulated)', { skip }, (t) => {
+  const run = spawnSync(python, [path.join(import.meta.dirname, 'wifi_test.py')], { encoding: 'utf8', timeout: 120_000 });
+  assert.equal(run.status, 0, run.stderr || String(run.error));
+  t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
+});
+
+test('Wi-Fi devices report to the hub and obey it, also with a password (pretend devices)', { skip }, async (t) => {
+  const { said } = await pretendHome(t, 'wifi_home.py');
+  const [water, refill] = said().split('\n')[0].trim().split(' ');
+  const setUp = (config, env) => {
+    fs.writeFileSync(path.join(path.dirname(config), 'wifi-passwords.json'), JSON.stringify({ a8032ab12345: ['admin', 'a-secret'] }), { mode: 0o600 });
+    const found = spawnSync(python, [program, 'find', 'wifi', '--out', config], { input: `${water} ${refill}\n1 8\nnone\n`, encoding: 'utf8', env, timeout: 30_000 });
+    assert.equal(found.status, 0, found.stderr + found.stdout);
+    assert.doesNotMatch(found.stdout + fs.readFileSync(config, 'utf8'), /a-secret/);
+  };
+  const log = await obeys(t, (config) => [program, 'run', config, '--interval', '0.5'], /./, true, setUp);
+  assert.doesNotMatch(log, /sensor fault|a-secret/);
+  assert.match(said(), /SET false -[^]*SET true 120[^]*SET false -/);
 });
 
 test('the program at home reports to the hub and obeys it (pretend MQTT server)', { skip }, async (t) => {
@@ -60,8 +94,8 @@ test('approved drivers report to the hub and obey it (simulated)', { skip }, (t)
 test('the MicroPython client talks to a real hub (ordinary Python, pretend parts)', { skip }, (t) =>
   obeys(t, () => [path.join(import.meta.dirname, 'support', 'board_run.py')], /signed link/));
 
-async function pretendHome(t) {
-  const home = spawn(python, [path.join(import.meta.dirname, 'support', 'mqtt_home.py')], { windowsHide: true });
+async function pretendHome(t, file = 'mqtt_home.py') {
+  const home = spawn(python, [path.join(import.meta.dirname, 'support', file)], { windowsHide: true });
   endWith(t, home);
   let said = '';
   home.stdout.on('data', (c) => (said += c));

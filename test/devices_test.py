@@ -966,6 +966,37 @@ class Ages(unittest.TestCase):
         self.assertEqual(read()["tank"](), (6, None))
 
 
+    def test_the_age_comes_with_a_wifi_reading(self):
+        io, now = FakeIO(), [1000.0]
+        item = {"id": "plug", "settings": {"kind": "shelly", "address": "192.168.1.20", "device": "a8032ab12345", "point": "x", "stale_after": 60, "factor": 1, "offset": 0}, "channels": {"value": "w"},
+                "driver": network_driver("wifi_sensor"), "declaration": {"name": "wifi_sensor", "uses": ["wifi"]},
+                "points": {"value": {"kind": "sensor", "type": "number", "min": -1e9, "max": 1e9}}}
+        read = eg_devices.Devices([item], io).read
+        io.wifis.background, io.wifis.clock = True, lambda: now[0]
+        self.addCleanup(io.wifis.close)
+        self.assertRaises(OSError, read()["w"])
+        watch, = io.wifis.watches.values()
+        watch.seen = ({"x": ("X", "", 5, 0)}, 1000.0)
+        self.assertEqual(read()["w"](), 5)
+        now[0] += 20
+        self.assertEqual(read()["w"](), (5, 20))
+
+        class EitherWay:
+            def __init__(self, settings, io):
+                self.first, self.other = io.wifi().reading("shelly", "192.168.1.20", "a8032ab12345", "x"), io.mqtt().source("fallback")
+
+            def read(self):
+                try:
+                    return {"value": self.first.get()[0]}
+                except OSError:
+                    return {"value": float(self.other.text())}
+
+        either = eg_devices.Devices([dict(item, driver=EitherWay, declaration={"name": "x", "uses": ["wifi", "mqtt"]})], io).devices[0]
+        self.assertEqual((either.read(), either.age), ({"value": 5}, 20), "the one that was not needed doesn't count")
+        now[0] += 60
+        io.topics.deliver("fallback", b"7")
+        self.assertEqual((either.read(), either.age), ({"value": 7}, 0))
+
     def test_a_device_that_does_not_answer_costs_no_memory(self):
         io, seen = FakeIO(), []
 
@@ -979,7 +1010,7 @@ class Ages(unittest.TestCase):
                                     "points": {"value": {"kind": "sensor", "type": "number", "min": 0, "max": 9}}}], io).read
         for _ in range(5):
             self.assertRaises(OSError, read()["x"])
-        self.assertEqual(len(seen[-1].heard._used), 1)
+        self.assertEqual(len(seen[-1].heard.used.all), 1)
 
     def test_a_second_thread_does_not_lose_the_age(self):
         io, entered, go = FakeIO(), threading.Event(), threading.Event()
@@ -1004,6 +1035,104 @@ class Ages(unittest.TestCase):
         first.join()
         io.sleep(3600)
         self.assertEqual(read.read()["x"](), (5, 3600))
+
+    def test_a_driver_that_asks_late_or_hangs_keeps_the_age(self):
+        def device(driver):
+            io = FakeIO()
+            for topic in ("one", "two"):
+                io.topics.deliver(topic, b"5")
+                io.sleep(3600)
+            io.topics.deliver("two", b"6")
+            return eg_devices.Devices([{"id": "x", "settings": {}, "channels": {"value": "x"}, "driver": driver, "declaration": {"name": "x", "uses": ["mqtt"]},
+                                        "points": {"value": {"kind": "sensor", "type": "number", "min": 0, "max": 99}}}], io).devices[0]
+
+        class Late:
+            def __init__(self, settings, io):
+                self.io = io
+
+            def read(self):
+                return {"value": float(self.io.mqtt().source("one").text())}
+
+        late = device(Late)
+        self.assertEqual((late.read(), late.age), ({"value": 5}, 7200))
+
+        class HangsAfterwards:
+            def __init__(self, settings, io):
+                self.io, self.two = io, io.mqtt().source("two")
+
+            def read(self):
+                value = float(self.two.text())
+                self.io.sleep(12)
+                return {"value": value}
+
+        class WaitsBefore(HangsAfterwards):
+            def read(self):
+                self.io.sleep(12)
+                self.io._io.topics.deliver("two", b"8")
+                return {"value": float(self.two.text())}
+
+        waits = device(WaitsBefore)
+        self.assertEqual((waits.read(), waits.age), ({"value": 8}, 0), "what came while it waited is new")
+
+        class OnlySays:
+            def __init__(self, settings, io):
+                self.io, self.mqtt = io, io.mqtt()
+
+            def read(self):
+                self.io.sleep(3)
+                return {"value": 5}
+
+        says = device(OnlySays)
+        self.assertEqual((says.read(), says.age), ({"value": 5}, 0))
+        class TakesElsewhere:
+            def __init__(self, settings, io):
+                self.one = io.mqtt().source("one")
+                self.kept = float(self.one.text())
+
+            def read(self):
+                other = threading.Thread(target=self.one.text)
+                other.start()
+                other.join()
+                return {"value": self.kept}
+
+        elsewhere = device(TakesElsewhere)
+        self.assertEqual((elsewhere.read(), elsewhere.age), ({"value": 5}, None), "what its own thread takes says nothing about the result")
+        slow = device(HangsAfterwards)
+        self.assertEqual((slow.read(), slow.age), ({"value": 6}, 12))
+
+        class TakesTwice:
+            def __init__(self, settings, io):
+                self.one, self.deliver = io.mqtt().source("one"), io._io.topics.deliver
+
+            def read(self):
+                value = float(self.one.text())
+                self.deliver("one", b"7")
+                self.one.text()
+                return {"value": value}
+
+        twice = device(TakesTwice)
+        self.assertEqual((twice.read(), twice.age), ({"value": 5}, 7200))
+        self.assertEqual((twice.read(), twice.age), ({"value": 7}, 0), "and the next read begins anew")
+        entered, go = threading.Event(), threading.Event()
+
+        class Hangs:
+            def __init__(self, settings, io):
+                self.one, self.two = io.mqtt().source("one"), io.mqtt().source("two")
+
+            def read(self):
+                old = float(self.one.text())
+                entered.set()
+                go.wait(10)
+                return {"value": old + float(self.two.text())}
+
+        hangs = device(Hangs)
+        first = threading.Thread(target=hangs.read)
+        first.start()
+        entered.wait(10)
+        self.assertRaisesRegex(eg_devices.DeviceError, "still stuck", hangs.read)
+        go.set()
+        first.join()
+        self.assertEqual(hangs.age, 7200)
 
     def test_a_driver_cannot_lose_the_age(self):
         class AsksTwice:

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """MQTT: the connection, against a small pretend server on this computer, and the finder."""
+import concurrent.futures
 import contextlib
 import hashlib
 import hmac
@@ -29,12 +30,17 @@ import eg_topics  # noqa: E402
 import home  # noqa: E402
 
 
+eg_mqtt.SETTLE_SECONDS = eg_mqtt.LONGEST_SETTLING = 0  # only the tests about it wait that long after connecting
+
+
 class Broker:
     """Just enough of an MQTT 3.1.1 server. Written apart from the client, from the standard."""
 
     def __init__(self, refuse=0, user=None, forbidden=()):
         self.refuse, self.user, self.forbidden = refuse, user, forbidden
         self.kept, self.got, self.clients, self.asked, self.answers = {}, [], [], [], True
+        self.awake = threading.Event()  # not set: it stands still, and what arrives waits
+        self.awake.set()
         self.server = socket.create_server(("127.0.0.1", 0))
         self.port = self.server.getsockname()[1]
         threading.Thread(target=self.accept, daemon=True).start()
@@ -88,6 +94,7 @@ class Broker:
         mine, client = [], {}
         try:
             kind, body = self.packet(sock)
+            self.awake.wait()
             assert kind == 0x10 and body[:7] == b"\0\4MQTT\4", body[:7]
             flags, rest, texts = body[7], body[10:], []
             while rest:
@@ -104,6 +111,7 @@ class Broker:
                 return sock.close()
             while True:
                 kind, body = self.packet(sock)
+                self.awake.wait()
                 if kind == 0x82:
                     n = struct.unpack(">H", body[2:4])[0]
                     topic = body[4:4 + n].decode()
@@ -326,6 +334,77 @@ class Connection(unittest.TestCase):
                 self.assertLess(time.monotonic() - client.heard[0], 1, "a sign of life")
             else:
                 self.assertRaisesRegex(OSError, "silent", client.take, quiet, 1)
+
+    def frozen(self, seconds):
+        """The server stands still for so long. A device sends once a second for half that time, and is silent from then on: the server gets to
+        its messages only when it wakes, and those of others first. Returns what the program makes of them: [(number, real age, stated age)]."""
+        broker = self.broker()
+        client = self.client(broker)
+        self.assertTrue(client.wait(5))
+        air = client.source("air")
+        self.assertTrue(until(lambda: broker.clients[0][1]))
+        broker.send("air", "0")
+        self.assertTrue(until(lambda: air.get() and client.settling.over, 12))
+        broker.awake.clear()
+        sent, seen = [], []
+        for _ in range(int(seconds / 2)):
+            time.sleep(1)
+            sent.append(time.monotonic())
+        time.sleep(seconds - seconds // 2)
+        broker.awake.set()
+        # The worst case: the new connection comes first, and then the messages, some of them a while later.
+        self.assertTrue(until(lambda: client.ready.is_set() and any(mine for _, mine in broker.clients[1:]), 15))
+        for n, at in enumerate(sent, 1):
+            broker.send("air", str(n))
+            time.sleep(4 / len(sent))
+            with contextlib.suppress(OSError):
+                payload, _, kept = air.get()
+                if payload != "0":
+                    seen.append((int(payload), time.monotonic() - sent[int(payload) - 1], None if kept else air.age))
+        self.assertTrue(seen)
+        last = air.get()
+        self.assertTrue(until(lambda: client.settling.over, seconds + 15))
+        self.assertEqual(air.get()[2], last[2], "it does not become new by waiting")
+        broker.send("air", "now")
+        self.assertTrue(until(lambda: air.get()[0] == "now"))
+        self.assertFalse(air.get()[2], "from then on, ages are known again")
+        return seen
+
+    def test_what_waited_in_a_frozen_server_does_not_look_new(self):
+        with mock.patch.multiple(eg_mqtt, SETTLE_SECONDS=5, LONGEST_SETTLING=120):
+            with concurrent.futures.ThreadPoolExecutor() as both:  # at once, to save time
+                for seconds, seen in zip((12, 40), both.map(self.frozen, (12, 40))):
+                    self.assertEqual([x for x in seen if x[2] is not None and x[1] - x[2] > 1], [], seconds)
+
+    def test_the_first_seconds_of_a_connection(self):
+        """How long they last: at least 5 s, as long as the silence before, and all of it with prompt answers."""
+        clock = [1000.0]
+        with mock.patch.multiple(eg_mqtt, SETTLE_SECONDS=5, LONGEST_SETTLING=120), mock.patch.object(eg_mqtt, "time", mock.Mock(monotonic=lambda: clock[0], time=lambda: clock[0], thread_time=lambda: 0)):
+            def lasts(settling, delays=()):
+                begun, delays = clock[0], list(delays)
+                while not settling.over:
+                    self.assertLess(clock[0] - begun, 1000)
+                    if settling.ask():
+                        clock[0] += delays.pop(0) if delays else 0.01
+                        settling.heard = clock[0], clock[0]
+                        settling.answered()
+                    clock[0] += 0.05
+                return round(clock[0] - begun)
+
+            settling = eg_mqtt.Settling()
+            self.assertIn(lasts(settling), (5, 6))
+            for silent, seconds in ((3, 5), (40, 40), (3600, 120)):
+                clock[0] += silent
+                settling.connected()
+                self.assertIn(lasts(settling), (seconds, seconds + 1, seconds + 2, seconds + 3), silent)
+            settling.connected()
+            self.assertIn(lasts(settling, [0.01, 0.01, 8]), range(17, 21), "it stood still once more, for 8 s")
+            clock[0] += 40
+            settling.connected()
+            settling.heard = clock[0], clock[0]
+            clock[0] += 1
+            settling.connected()
+            self.assertGreaterEqual(lasts(settling), 40, "a connection that broke at once does not make it shorter")
 
     def test_a_quiet_server_keeps_the_connection_and_one_that_is_back_is_found_soon(self):
         with mock.patch.object(eg_mqtt, "ASK_SECONDS", 1), mock.patch.object(eg_mqtt, "SILENT_SECONDS", 3), mock.patch.object(eg_mqtt, "LONGEST_WAIT", 2):
@@ -606,7 +685,7 @@ class AtHome(unittest.TestCase):
             env = {k: v for k, v in os.environ.items() if not k.startswith("EG_")}
             env.update(PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
             SigningHub.syncs.clear()
-            for arguments, answers in ((["http://127.0.0.1:%d" % server.server_port, "ABCD-1234"], "127.0.0.1:%d\nyes\n" % broker.port), ([], "")):
+            for arguments, answers in ((["http://127.0.0.1:%d" % server.server_port, "ABCD-1234"], "127.0.0.1:%d\nno\nno\n\nyes\n" % broker.port), ([], "")):
                 program = subprocess.Popen(command + arguments, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
                 try:
                     program.stdin.write(answers.encode())

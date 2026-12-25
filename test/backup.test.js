@@ -232,6 +232,53 @@ test('a restore does not lock the owner out, nor let a revoked device back in', 
   assert.deepEqual(['used', 'revoked', 'forgotten', 'new', 'mine'].map(state), ['trusted now', 'revoked now', 'trusted then', undefined, 'trusted now']);
 });
 
+test('an address for readings that was removed or renewed does not work again, whichever data is put in place', async (t) => {
+  const dir = folder(t);
+  createV010(dir);
+  const put = (col, id, data) => exec(dir, `INSERT OR REPLACE INTO docs VALUES ('${col}', '${id}', '${JSON.stringify({ id, ...data })}')`);
+  const link = (id, hash, projectId = 'p') => put('links', id, { projectId, name: id, hash, fields: [] });
+  const saved = (id) => JSON.parse(query(dir, `SELECT data FROM docs WHERE col = 'meta' AND id = '${id}'`)[0]?.data ?? '{}');
+  // As the hub does it, see links.js.
+  const end = (hash, next = null) => put('meta', 'ended', { links: { ...saved('ended').links, [hash]: next } });
+  const renew = (id, hash, next) => { end(hash, next); link(id, next); };
+  const remove = (id, hash) => { end(hash); exec(dir, `DELETE FROM docs WHERE col = 'links' AND id = '${id}'`); };
+  put('projects', 'p', { name: 'Workshop' });
+  put('projects', 'elsewhere', { name: 'Shed' });
+  for (const id of ['same', 'renewed', 'removed']) link(id, `${id} 1`);
+  link('other', 'other 1', 'elsewhere');
+  const file = await backupOf(dir, path.join(dir, 'b.egbackup'));
+  renew('renewed', 'renewed 1', 'renewed 2');
+  renew('renewed', 'renewed 2', 'renewed 3');
+  link('new', 'new 1');
+  remove('removed', 'removed 1');
+  exec(dir, "DELETE FROM docs WHERE id IN ('other', 'elsewhere')");
+  const today = JSON.stringify(query(dir, "SELECT * FROM docs WHERE col = 'links' ORDER BY id"));
+  const hashes = () => Object.fromEntries(query(dir, "SELECT id, data FROM docs WHERE col = 'links' ORDER BY id").map(({ id, data }) => [id, JSON.parse(data).hash]));
+  const again = async () => { await restoreAtNextStart({ dataDir: dir, file, passphrase: PASS }); return path.basename(finishRestore(dir)); };
+  const kept = await again();
+  assert.deepEqual(hashes(), { other: 'other 1', removed: undefined, renewed: 'renewed 3', same: 'same 1' }, 'one that went with its project comes back with it');
+  await again();
+  assert.deepEqual(hashes(), { other: 'other 1', removed: undefined, renewed: 'renewed 3', same: 'same 1' }, 'nor the next time');
+  undoRestore(dir, kept);
+  assert.equal(JSON.stringify(query(dir, "SELECT * FROM docs WHERE col = 'links' ORDER BY id")), today, 'an undo brings back those that are newer than the backup');
+
+  // One that is ended after the data was put in place stays ended. It does not matter which way.
+  const later = await again();
+  remove('same', 'same 1');
+  const back = path.basename(undoRestore(dir, later));
+  assert.deepEqual(hashes(), { new: 'new 1', renewed: 'renewed 3', same: undefined });
+  remove('renewed', 'renewed 3');
+  undoRestore(dir, back);
+  assert.deepEqual(hashes(), { other: 'other 1', removed: undefined, renewed: undefined });
+
+  // On another computer, all of them work.
+  const fresh = folder(t);
+  createV010(fresh);
+  await restoreAtNextStart({ dataDir: fresh, file, passphrase: PASS });
+  finishRestore(fresh);
+  assert.deepEqual(query(fresh, "SELECT data FROM docs WHERE col = 'links' ORDER BY id").map((r) => JSON.parse(r.data).hash), ['other 1', 'removed 1', 'renewed 1', 'same 1']);
+});
+
 test('a full disk, a damaged database and lost photos are noticed', async (t) => {
   const from = folder(t), dir = folder(t);
   createV010(from);
@@ -825,6 +872,6 @@ test('nothing in the data folder is unknown to the backup', async (t) => {
   const { hub } = await inUse(t);
   // When this fails: something new is kept in the data folder. Decide in server/backup.js whether a
   // backup has to hold it and a restore has to move it (LIVE, PHOTO and createBackup), then add it here.
-  const known = [DB, `${DB}-shm`, `${DB}-wal`, 'backups', 'last-used', 'master.key', 'photos'];
+  const known = [DB, `${DB}-shm`, `${DB}-wal`, 'backups', 'last-used', 'master.key', 'notified', 'photos'];
   assert.deepEqual(list(hub.dataDir).filter((f) => !known.includes(f)), []);
 });

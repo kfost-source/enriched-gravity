@@ -26,6 +26,7 @@ a device nor an AI agent can add a driver: only somebody who can edit files on t
 
 ```bash
 python3 hardware/devices.py find 192.168.1.10          # devices on your network, see below
+python3 hardware/devices.py find wifi                  # Wi-Fi plugs and sensors that need no server
 python3 hardware/devices.py list                       # the drivers in hardware/drivers
 python3 hardware/devices.py test relay                 # the compatibility test, on a fake device
 python3 hardware/devices.py approve devices.json       # shows everything, then asks you
@@ -75,7 +76,7 @@ For parts on your network, see [below](#devices-on-your-network). For any other 
 | `settings` | Values for the settings its declaration lists. |
 | `channels` | Which project channel each point feeds: `"point": "channel_key"`. Points you leave out are not connected. |
 | `limits` | For each connected output, `maxOnSec`: the longest it may stay away from its safe state. It is required, so that you decide; `null` means no limit. `restSec` (normally 60) is how long it must then be safe, without a break, before that time starts over. `minOffSec` is the shortest pause after any stop. A restart counts as a stop with the time used up. A number output also takes a narrower `min` and `max`. |
-| `io` (top level, optional) | `mqtt` on a computer (see [below](#devices-on-your-network)); `gpiochip` and `i2c_bus` on Linux; `scl`, `sda` and `onewire_pin` on a microcontroller. |
+| `io` (top level, optional) | `mqtt` and `homeassistant` on a computer (see [below](#home-assistant)); `gpiochip` and `i2c_bus` on Linux; `scl`, `sda` and `onewire_pin` on a microcontroller. |
 
 ### Approval
 
@@ -104,11 +105,16 @@ python3 hardware/home.py                           # from then on
 The hub shows the first line with its own address and a one-time code. The program then:
 
 1. swaps the code for a key of its own, and keeps it in `enriched-gravity-home` in your user folder. The hub learns the computer's name, or what you give with `--name`;
-2. asks for your MQTT server and looks for devices there;
+2. asks for your MQTT server and looks for devices there, then for [Wi-Fi devices](#wi-fi-devices-without-a-server), [devices with Modbus](#solar-inverters-batteries-and-power-meters), and for your [Home Assistant](#home-assistant). None of them is needed;
 3. asks whether the hub may know the names of the sensors. After a yes, the names go to the hub, also those found later;
 4. sends the readings of the sensors that you add in the app, and of no others.
 
 It only connects outward, so your router needs no open port. To answer the questions again, delete `home.json` in that folder.
+Devices with Modbus and the sensors of Home Assistant then count as new ones: add them in the app again. Wi-Fi devices keep their names.
+To look for Wi-Fi devices again, or to add or remove devices with Modbus only, start it once with `--add wifi` or `--add modbus`. For Home Assistant, that is `--add homeassistant`; an empty address removes it.
+
+The list for the hub has room for up to 200 sensors. Those you added come first and are read also if they don't fit, and the kinds of devices share the rest. If something didn't fit, the
+program says what, and how to get it.
 
 **Switches** need your approval on this computer. The hub can't add one. Write `devices.json` into the same folder, approve it, and start
 the program again:
@@ -118,7 +124,65 @@ python3 hardware/devices.py find 192.168.1.10 --out ~/enriched-gravity-home/devi
 python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json
 ```
 
+For switches in your Wi-Fi, write `wifi` instead of the server's address.
+
 If your MQTT server needs a password, add `--user NAME --password-file mqtt-password.txt`. The file is in the same folder.
+
+## Home Assistant
+
+Whatever [Home Assistant](https://www.home-assistant.io/) already knows can go on your dashboard, whichever way it is connected there.
+
+1. Update Home Assistant to 2026.12.2 or newer. Older versions have [a serious security fault](https://alerts.home-assistant.io/alerts/orjson/).
+2. Make a user for this program under **Settings > People**, without administrator rights, and sign in as that user.
+3. Open that user's profile, then **Security**, and make a **long-lived access token**. It is shown once.
+4. Start `home.py` and give it the address, such as `homeassistant.local`, and the token. If the program is set up already, use
+   `python3 hardware/home.py --add homeassistant`.
+5. Pick the sensors on the **Hardware** tab of your project.
+
+**The token stays on this computer**, in a file such as `homeassistant-token-1a2b3c.txt` in the program's folder. Whoever has it can do everything that user can, so treat
+it like a password. You can delete it in the same place where you made it. The program sends it only to the address you gave. Plain `http://` works only
+on your own network, where others on that network could read it. With `https://`, the certificate must be valid. If it comes from a certificate authority of your own, the program asks for that one's certificate.
+
+**What is offered:** sensors with a number (`sensor`) and on/off sensors (`binary_sensor`). Batteries, signal strength and the like come last, and texts are left out.
+If there are more than fit in the list, disable those you don't need in Home Assistant, or let it send single ones to a secret address (**Connect equipment** on the Hardware tab).
+
+**How old a reading is:** the program asks every 5 seconds, and sends along when Home Assistant last heard from the device. So an age is only as
+right as what Home Assistant reports. Three things to know:
+
+- Some integrations tell Home Assistant only about changes. A door that nobody opens for a day then has a reading that is a day old.
+- After a start, Home Assistant repeats old states from its memory, and they look new. So the age counts as unknown for whatever was
+  reported in the first 10 minutes, until the device reports again. It is also unknown after a device was away, until it has reported twice.
+  The same goes for a state that first appeared in the 10 minutes before this program started, or before it could reach Home Assistant again.
+  If it was away so briefly that the program could not see it, the reading counts as old as the one before.
+- After this computer slept or its clock was set forward, the age counts as unknown until the device reports again.
+
+"Unavailable" and "unknown" are never a reading.
+
+**What a sensor or switch is called:** this program goes by the entity ID, as Home Assistant itself does. If you give the entity ID of one device to another there,
+that one takes its place here too, so remove the old one from your project first, or from `devices.json`. If you change to another Home Assistant, say so when
+`--add homeassistant` asks. Its sensors then count as new ones, and so does everything after `home.json` was deleted: add them again in the app.
+Switches in `devices.json` keep the address and the token from before. To use those of the new one, find and approve them again.
+
+**Switches, lights and fans** need your approval on this computer, like all outputs. `--add homeassistant` shows the name of the file with the token:
+
+```bash
+python3 hardware/devices.py find homeassistant.local --token-file homeassistant-token-1a2b3c.txt --out ~/enriched-gravity-home/devices.json
+python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json
+```
+
+If its certificate comes from a certificate authority of your own, add `--ca-file FILE` to `find`.
+
+They count as switched only when Home Assistant reports it. One whose state Home Assistant only assumes is refused. If something else switches one on, it
+is switched back, so take it out of your automations there. Home Assistant asks some devices for their state only now and then, so that can take a while to be noticed.
+What [the section about MQTT](#devices-on-your-network) says about switches on a network holds here too: set a longest running time in the device itself.
+
+One `devices.json` can have outputs from Home Assistant and from an MQTT server. `find` writes the file for one of them; add the other by hand:
+
+```json
+"io": { "homeassistant": { "url": "http://homeassistant.local:8123", "token_file": "homeassistant-token-1a2b3c.txt" } }
+```
+
+All of this was tested with a pretend Home Assistant only.
 
 ## Devices on your network
 
@@ -134,7 +198,10 @@ what it found, and writes `devices.json` for what you choose. It is a list to ch
 | Any other device that uses MQTT | Fill in the drivers `mqtt_sensor`, `mqtt_contact` and `mqtt_switch` by hand. This works for Shelly, for example |
 
 If nothing comes from the MQTT server for 10 seconds, the program connects again. Until then its sensors have no reading, and the outputs of this
-controller go to their safe state, so give it a good connection. Some programs send values that they had remembered once more when they start. Those look new, and MQTT gives no way to tell.
+controller go to their safe state, so give it a good connection. After each new connection, messages may still have waited in a server that stood still, and nothing in
+them says when they were sent. So the age of what comes then counts as unknown for at least 5 seconds, and as long as the server was silent before, up to 2 minutes, until the server has
+answered promptly all that time. A shorter standstill is not noticed, so a reading can be about 10 seconds older than it says. How long a message
+was held up on its way to the server, such as by poor Wi-Fi, nobody can see. Some programs send values that they had remembered once more when they start. Those look new, and MQTT gives no way to tell.
 
 What `find` can't use, it lists with the reason. It knows sensors, on/off sensors and switches, not yet lights, heating or covers.
 All of this was tested with a pretend MQTT server and pretend devices only.
@@ -151,7 +218,8 @@ addresses on your own network. On Linux and Mac, the password file must be reada
 **When a reading counts.** An MQTT server repeats old messages, so a value alone doesn't show that a device is still there. Each sensor needs
 `online` (a topic and the word that means "here") or `stale_after` (the longest age in seconds). Otherwise it is refused.
 The program tells the hub how old each reading is, and counts from the moment the message came. The server's kept messages have no date, so nobody knows the
-age of a reading that is only there because the server had kept it: after a start of this program, that holds until the device sends again.
+age of a reading that is only there because the server had kept it: after a start of this program, that holds until the device sends again, and
+until the first seconds of the connection are over.
 
 For a condition in the hub, such as "no pump while the tank is low", a reading may be 60 seconds old, and an hour if you allow that. A sensor that reports less
 often, or only when something changes, does not fit such a condition: the output would stay off.
@@ -165,6 +233,81 @@ reach the device. So set a longest running time in the device itself, such as Sh
 switch for anything that is dangerous when it stays on.
 
 Whoever can write to your MQTT server can send false readings and switch the devices, with or without this program. Give it a password.
+
+## Wi-Fi devices without a server
+
+These can be asked directly in your own network. They need no MQTT server and no account with their maker.
+
+| What you have | What it needs | Switches |
+|---|---|---|
+| Shelly Plus, Pro, and all newer ones | Nothing | Yes. It goes back by itself, see below |
+| Shelly, first generation | Nothing | Yes. It goes back by itself |
+| Tasmota | In its web page, under Tools and Console: `SetOption128 1`. Without that it answers no other program | Yes. It goes back by itself, from version 13.4 on. With `PowerOnState 5` it can't be used as a switch |
+| HomeWizard | "Local API" turned on in its app | Yes, but it can't go back by itself |
+| AirGradient (from firmware 3.0.10) | Nothing | |
+| Awair | "Local API" turned on in its app | |
+
+`home.py` asks whether to look for them, and `devices.py find wifi` writes `devices.json`, for switches and for readings. To find them,
+the program tries port 80 of each address around your computer's own once, up to 16 at a time, and asks those that answer up to ten short questions.
+It does so only when you say yes. You can also type the addresses.
+
+All of this is written from the makers' documentation and was tested with pretend devices only.
+
+- **Let your router always give a device the same address.** A device is known by its own number. If another one gets its address, that one is
+  refused, and nothing is switched. Then start `home.py --add wifi` again, or change the address in `devices.json` and approve it again.
+- **Passwords** are asked for once and stay in `wifi-passwords.json` in the same folder. They are in no log and never go to the hub. The newer Shelly
+  devices never send or get the password itself. The first Shelly generation and Tasmota get it without encryption, so somebody in your network could read it.
+  A Tasmota with a password doesn't say who it is without it, so the program asks for that one each time it looks for devices.
+  If the address of such a Tasmota now belongs to another one with a password, that one gets the password once, and then at most
+  once an hour. Until the right one is back and that hour is over, or you start the program again, the plug can't be switched from here.
+- **Devices that run on a battery** sleep and can't be asked. Let them report by themselves: over MQTT, or to an address from **Connect equipment** in the app.
+- **Each reading belongs to one device,** by its MAC address or serial number, and never goes to another one. Bluetooth sensors, and temperature probes that give their
+  number, are told apart in the same way. Other things that are wired to a device are known only by their place there. With Tasmota, sensors without a number of their own, such as two BME280, get
+  other names when one is added or removed, so check their readings then. Temperatures from Tasmota come in °C and pressures in hPa, whatever is set there. After you replace something, look for the devices again.
+- **A reading that a device only passes on**, such as one from a Bluetooth thermometer or a gas meter, counts with its own age if the device gives that. If not, its age is
+  shown as unknown, and the drivers `wifi_sensor` and `wifi_contact` refuse it. They also refuse readings older than `stale_after`, normally an hour.
+
+**When the program or the network is gone,** a plug must not stay on. So each "on" tells a Shelly or a Tasmota to go off by itself after 120 seconds
+(`back_after`), and the program says it again every half a minute while it runs. If you have set a time in the device itself, such as auto off or
+`PulseTime`, that one counts instead and is not changed; the program says so once. A device whose own timer would end the safe state, such as auto on, counts as a fault. HomeWizard and older Tasmota versions have no such timer: they stay on.
+Shelly's documentation doesn't say whether saying it again starts the time anew. If it doesn't, the plug goes off after 120 seconds.
+Try it before you rely on it: switch the plug on, pull the network cable or stop the program with `kill -9`, and wait.
+As with MQTT, a switch that somebody else turns on is switched back, and nothing that is dangerous when it stays on belongs on such a plug.
+
+## Solar inverters, batteries and power meters
+
+Most of them speak Modbus over the network (Modbus TCP), and so do many industrial controllers. [The program at home](#the-program-at-home) reads them, and
+only reads: it can't change anything in them. All of this was tested with pretend devices only, never with a real one.
+
+1. **Switch Modbus TCP on** in the device, in its app or on its own web page. It is often off at first. If you can choose, allow reading only.
+2. Give the device a fixed address in your router.
+3. Start the program, or add Modbus later with `python3 hardware/home.py --add modbus`. Answer *yes* to let it ask each address of your home network, or type the
+   address of the device. It shows what it finds with the readings of this moment, so you can compare them with the device's own display.
+
+| What you have | What happens |
+|---|---|
+| A device that describes itself by the SunSpec standard. Makers whose documents say so: SolarEdge, Fronius, SMA, Kostal | It is found with its name, and its readings are listed: power, energy, voltage, DC inputs, battery charge, and its meters |
+| Carlo Gavazzi EM24 Ethernet | It is recognised |
+| Eastron SDM120 and SDM630, ABB B21, B23 and B24 (these need a gateway from RS-485 to Modbus TCP), Janitza UMG 511, KEBA KeContact P30, ABB Terra AC | Pick it from the list |
+| Anything else with Modbus TCP, such as a PLC | Enter its registers from its manual. You see each reading at once and say whether it is right |
+
+Good to know:
+
+- A solar inverter sleeps at night. Its readings then stop, and come back in the morning.
+- A battery or meter that is part of a device and was off for long can take 10 minutes to come back. Two equal ones without a serial number give no
+  readings if the device doesn't say where its list of parts ends.
+- Some devices, such as SolarEdge inverters, accept one connection only. If another program reads it over Modbus too, one of the two gets nothing.
+- Energy counters at 0 are listed once they have counted something. The standard gives 0 the meaning "nothing counted".
+- Whether + means buying or selling differs between meters, and depends on how yours is built in. Compare it with the meter's display.
+- Fronius meters have a device number of their own (normally 200), which is tried too. For others type it after the address: `192.168.1.20:502/3`.
+- For a KEBA P40 with software older than 1.2.1 don't pick P30: it counts energy in another unit.
+- If another device gets the address one day, nothing is read from it as long as the program can tell them apart: that works for devices that describe
+  themselves and for the EM24 and SDM120. For all others it can't, so the fixed address matters. For a device that describes itself with a serial number,
+  `--add modbus` finds the new address and its readings keep their names. A device that you forget and add again counts as a new one.
+- For registers that you enter, the program can't know which number your device uses for "no value".
+
+The readings are fetched every 5 seconds, only those you picked. Every 10 minutes the program looks at the others, to see what the device has,
+and sooner if something gave no answer.
 
 ## Write a driver
 
@@ -198,7 +341,7 @@ Copy `hardware/drivers/template`, rename the folder, and edit its three files. T
 | `interface` | The version of this document: `1`. A controller refuses a version it does not know. |
 | `name`, `version`, `title`, `license` | `name` is the folder name. `version` is the driver's own. |
 | `summary` | Optional: what it is for and what it needs, in a sentence or two. |
-| `uses` | The hardware access it needs: `gpio`, `pulses`, `i2c`, `onewire`, `mqtt`. It gets nothing else. |
+| `uses` | The hardware access it needs: `gpio`, `pulses`, `i2c`, `onewire`, `mqtt`, `wifi`, `homeassistant`. It gets nothing else. |
 | `shares_address` | Optional: `true` if several devices with this driver may use one I2C address, such as the inputs of one converter. Otherwise that is refused. |
 | `imports` | Optional: Python modules it needs besides `math`, `struct`, `binascii` and `json`. The owner is warned about each one, because it means the driver can do more than talk to its device, and changes to that module are not noticed. Files from the `hardware` folder or the drivers' folder are refused: put everything in `driver.py`. A module that loads others by name, such as `importlib`, can still reach them, so be wary of one. |
 | `points` | What it reads (`"kind": "sensor"`) and controls (`"kind": "actuator"`). `type` is `number` (then `min` and `max` are required) or `boolean`. `label` and `unit` are optional. |
@@ -234,6 +377,8 @@ microcontroller:
 | `io.i2c(address)` | A device on the I2C bus: `.write(data)`, `.read(length)` |
 | `io.onewire(serial)` | A 1-Wire thermometer: `.celsius()` |
 | `io.mqtt()` | MQTT messages, on a computer only: `.reading(where, online, stale_after)`, `.source(where)`, `.online(rule)`, `.publish(topic, text)`. A topic for commands belongs to one device. Ask for the value in every `read()`: the oldest value used there gives all points of the device their age |
+| `io.wifi()` | Wi-Fi devices that need no server, on a computer only: `.reading(kind, address, device, point, stale_after)`, `.output(kind, address, device, number)`. A switch belongs to one device. Make the reading once, in `__init__`, and ask it for its value in every `read()`, because of the age |
+| `io.homeassistant(entity)` | One switch, light or fan in Home Assistant, on a computer only: `.state(seconds)` is its state and when it was reported, `.turn(on, seconds)`. Both end after that many seconds |
 | `io.sleep(seconds)` | Waits. Do not use another clock or timer |
 | `io.clock_ms()` | Milliseconds since some moment; it only goes forward |
 

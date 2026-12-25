@@ -1,0 +1,35 @@
+{
+  "interface": 1,
+  "name": "homeassistant_switch",
+  "version": "1.0.0",
+  "title": "A switch, light or fan that Home Assistant knows",
+  "license": "AGPL-3.0-or-later",
+  "summary": "Home Assistant and the network are between this program and the device. Set the device to switch off by itself as well: nothing here can do that once one of them is gone.",
+  "uses": [
+    "homeassistant"
+  ],
+  "points": {
+    "on": {
+      "kind": "actuator",
+      "type": "boolean",
+      "label": "Switched on",
+      "safe": {
+        "setting": "safe_on"
+      }
+    }
+  },
+  "settings": {
+    "entity": {
+      "type": "text",
+      "help": "Its name in Home Assistant, such as switch.pump"
+    },
+    "safe_on": {
+      "type": "boolean",
+      "default": false,
+      "help": "Safe state is on (for an air pump, say)"
+    }
+  },
+  "example": {
+    "entity": "switch.pump"
+  }
+}

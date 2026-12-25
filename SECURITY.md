@@ -47,6 +47,10 @@ device, physical access to controllers, and denial of service at the network lev
   type that code on a device that is already trusted (five attempts, 15 minutes). A recovery
   code also approves the device it is used on, so a lost phone or laptop cannot lock you out.
   Devices can be renamed and revoked; revoking ends their sign-ins immediately.
+- **Sign-in limits.** 10 attempts in 15 minutes for each trusted browser, and for each place without one: an IPv4 address, or an
+  IPv6 network (/64). New browsers share 120 attempts an hour, except in a place where the owner has a sign-in that has not
+  ended. On a new browser, attempts with an unused recovery code count for neither: each code has 10 an hour, so whoever finds one cannot guess the
+  password with it. Once the other attempts are used up, a different answer can tell whoever has such a code, or is in such a place, that it is one.
 - **Sessions.** Random 256-bit identifiers stored hashed on the server, bound to the device,
   ended after 8 hours idle or 14 days (configurable). Refreshes a page makes by itself do not count as activity. Signing in on several devices at once is
   supported; each sign-in is listed and can be ended individually. Sessions, codes and tokens end by the time
@@ -293,8 +297,8 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   read only, two programs would not notice each other.
 - **After a restore**, and after undoing one, all sign-ins and agent connections have ended, so one that was removed since the
   backup cannot return. Devices in both the backup and the data it replaces keep their current state,
-  so a revoked one stays revoked (not if the replaced database is too damaged to read; the log of the hub says so then). The device used for a restore in the app stays trusted. Controllers,
-  recovery codes and other devices are as they were then: check them.
+  so a revoked one stays revoked (not if the replaced database is too damaged to read; the log of the hub says so then). The device used for a restore in the app stays trusted. A secret
+  address for readings that was removed or renewed since the backup does not work again, with the same exception. Controllers, recovery codes and other devices are as they were then: check them.
 - **Automation is off** after a restore, limits are those of the backup, and an emergency stop stays on if it was on in the backup or
   just before the restore. Today's running times stay, and real outputs that run are still put to rest where the restored project
   uses Simulation or describes them differently. If the data being replaced is too damaged to read, the hub cannot know about
@@ -355,6 +359,34 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
 - **AI connections** can read the plan, the state and the log with `get_dosing`. They cannot change the plan, switch it on, continue after a stop, or command
   a pump of the plan, also not where the owner allows AI control. They may switch one off, but never shorten an "off" of the owner.
 - **A new design is no command.** Simulated outputs keep their value when the channels change, and a dosing pump always starts off. An agent cannot change what an output with limits, a dosing pump or the mixer starts with.
+
+## Messages outside the app
+
+- **Off until the owner sets it up.** Adding, changing, testing, switching on and removing a place needs an authenticator code and is in the audit
+  log. Switching off needs only the sign-in. AI connections and controllers have no way to read or change any of it.
+- **What leaves the hub:** by default, that something needs attention and the names of the projects. The kind of alert, and readings, only if the owner
+  chooses them. Never a link, the hub's address, or a key other than the topic or token of that server itself. The server sees the
+  internet address that the message comes from. The public ntfy.sh can read what is sent there, and so can anybody who knows the topic.
+- **Not a way into the network.** The hub looks a name up, checks every address it leads to, and connects to exactly those. If the computer does not find a name at once, the hub also asks
+  the name server itself. If that has no answer, or one that is not allowed, it goes by the address found last, for a day at most. Each is checked in the same way, each time. A place is only saved with an address found just then. An address in a private
+  network works only after the owner has confirmed it, and stops working when the name leads elsewhere. This computer itself (each of its addresses, on every port), link-local
+  addresses and names that lead into the own network and to the internet at once are always refused. A public IPv6 address counts as the internet, also when the
+  computer that has it stands in your home: it needs no confirmation, but HTTPS with a valid certificate. On the internet, only HTTPS with a valid certificate. No redirect is followed, and the page never
+  shows an answer: only delivered, refused or not reached.
+- **Topic, token and the whole address** (for a webhook, its path can be a secret) are encrypted like other secrets, and not shown again. The name and port of the server, and
+  the addresses in the own network that the owner confirmed, are not: they are in the database, the audit log, the log and the file `notified`, and the page shows the name. They are part of a backup; after a restore every place is off until the owner
+  switches it on.
+- **No links, no line breaks, no hidden characters:** names and reasons in a message can come from an AI connection or a controller, so they are made harmless first.
+- **An emergency stop comes first.** Messages about one have a queue of their own, which shares no try and no limit with other alerts. While a stop is on, and the owner has not
+  acknowledged or snoozed it, its message is tried until it arrives: every 5 minutes after the first tries, or every 15 if the server takes it and does not answer. Then it can arrive more
+  than once. There is a minute or more between two tries, except that a stop which the hub pressed itself is sent at once, or as soon as a message on its way has ended. A stop that is released and pressed again is a new one. Each place is on its own: one that cannot be found holds up no other. If the hub cannot write into its database, for example because the disk is full, no new alert opens, and no message about one is sent.
+- **No flood of other alerts:** each once, unless something goes wrong. If a server takes a message and does not answer, or a proxy reports this (504), an alert is given up after five tries
+  and an hour, and the app shows that messages do not arrive. The `id` for a webhook stays the same as long as the hub runs. After any other error it is
+  tried again for as long as the alert is open, soon every hour only, also when a proxy reports an error for a message that did arrive. That an alert is over is tried for about a day.
+  20 messages, or tries that reached the server, an hour at most for each place, also over a restart. There are 10 more for an alert that was not sent within the last hour, and 5 of them also
+  for a dosing pump that runs although it should be off.
+- **After a restart**, nothing is sent twice, except an emergency stop if the hub cannot be sure that it is the one it told you about. What was sent is written down in the file `notified` in the data folder, so that an update that is undone, or an older copy
+  of the database, does not send it again.
 
 ## Automation
 
@@ -446,7 +478,7 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   Python modules that a driver uses are not noticed; `approve` names them. No driver is
   confined, so read it before you test or approve it: see [hardware/DEVICES.md](hardware/DEVICES.md).
 
-- **The program at home** (`hardware/home.py`) offers the hub the names of sensors that it finds over MQTT, only after a yes on that
+- **The program at home** (`hardware/home.py`) offers the hub the names of sensors that it finds over MQTT, in your Wi-Fi, over Modbus and in Home Assistant, only after a yes on that
   computer, and sends readings only for the names that the owner added in the app. Whoever controls the hub could therefore read any sensor that was
   offered. They can't reach an output this way: outputs need `devices.json` and its approval on that computer. The pairing code goes only to the
   address that was typed, over HTTPS, and follows no redirect.
@@ -454,6 +486,21 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   used. Without TLS, the client connects only to addresses on a private network; whoever is on that network can then read the password
   and the messages. Whoever can write to the MQTT server can send false readings and switch its devices past every limit here. A limit
   on an MQTT switch also ends with the network, so the device needs one of its own.
+- **Wi-Fi devices without a server.** The program looks for them only after a yes on that computer, and only at private addresses. Each answer is checked
+  for the device's own number before it counts or anything is switched. That catches a changed address, not somebody in your network who
+  pretends to be the device. Answers have a size and time limit, and no redirect is followed. Passwords stay in `wifi-passwords.json` on that computer. First-generation
+  Shelly and Tasmota devices get theirs without encryption, so whoever is on that network can read it. A Shelly says who it is first; a Tasmota with a password can't,
+  so another device at its address could get that password once.
+- **Home Assistant.** Its access token stays in a file of its own on the computer at home, readable by that user only. It is never printed and never goes to the hub.
+  The program sends it only to the address that was typed, follows no redirect, uses no proxy, and without HTTPS connects only to addresses on a private
+  network; whoever is on that network can then read the token. The token can do whatever its user can in Home Assistant, so make one for a user without
+  administrator rights. The hub can't reach anything there: it gets the names of sensors after a yes, and readings of those that were picked. Switches need
+  `devices.json` and its approval, and whoever controls Home Assistant can switch them past every limit here.
+- **Modbus** has no password and no encryption. The program at home connects only to addresses on a private network, only after a yes, and can only
+  read: it has no code that writes to a device. But once Modbus is switched on in a device, everybody on that network can read it, and often
+  change its settings. Where the device offers it, allow reading only, or only the address of the computer that runs the program. Never open its port
+  in the router. The names that go to the hub contain the maker, the model and what the device
+  calls its inputs, not its serial number or address.
 
 ## Before you go online
 

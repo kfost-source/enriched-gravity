@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The state of a design before each change, so that the owner can go back to it (design-back.js). A row holds only the
+// parts that its change replaced: a part that is null was still the same after it, so it is found in a later row or in
+// the project as it is now. Nothing here is ever given to an AI connection: earlier designs belong to the owner alone.
+import { db } from './store.js';
+
+export const KEEP = 20; // of the owner's changes, and as many of the AI connections'
+const MOST_BYTES = 4 * 1024 * 1024; // for each of the two, per project
+const PARTS = ['channels', 'scene', 'guide'];
+
+const q = {
+  add: db.prepare('INSERT INTO design_changes (project, ts, actor, how, what, channels, scene, guide, bytes, fresh) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+  list: db.prepare('SELECT id, ts, actor, how, what, gone FROM design_changes WHERE project = ? ORDER BY id DESC'),
+  from: db.prepare('SELECT id, how, what, channels, scene, guide, fresh FROM design_changes WHERE project = ? AND id >= ? ORDER BY id'),
+  sizes: db.prepare("SELECT id, actor = 'owner' AS own, bytes FROM design_changes WHERE project = ? ORDER BY id DESC"),
+  row: db.prepare('SELECT * FROM design_changes WHERE id = ?'),
+  older: db.prepare('SELECT * FROM design_changes WHERE project = ? AND id < ? ORDER BY id DESC LIMIT 1'),
+  newer: db.prepare('SELECT id FROM design_changes WHERE project = ? AND id > ? ORDER BY id LIMIT 1'),
+  channels: db.prepare('SELECT channels FROM design_changes WHERE project = ? AND channels IS NOT NULL'),
+  merge: db.prepare('UPDATE design_changes SET channels = coalesce(channels, :channels), scene = coalesce(scene, :scene), guide = coalesce(guide, :guide), fresh = :fresh WHERE id = :id'),
+  ticks: db.prepare('UPDATE design_changes SET guide = ? WHERE id = ?'),
+  gap: db.prepare('UPDATE design_changes SET gone = 1 WHERE id = ?'),
+  drop: db.prepare('DELETE FROM design_changes WHERE id = ?'),
+};
+
+const kindOf = (c) => `${c.kind} ${c.type}`;
+/** What a sensor or output is, as far as its history goes. */
+const natureOf = (c) => `${kindOf(c)} ${c.unit}`;
+
+/**
+ * Sensors and outputs that this change brings in, or makes into something else: { key: [nature] }. A new unit has a "~"
+ * before it: it is still the same sensor, so that alone is no reason against going back, unless the key was given anew.
+ */
+function freshIn(before, after) {
+  const was = new Map(before.map((c) => [c.key, c])), out = {};
+  for (const c of after) {
+    const old = was.get(c.key);
+    if (!old || kindOf(old) !== kindOf(c)) out[c.key] = [natureOf(c)];
+    else if (old.unit !== c.unit) out[c.key] = [`~${natureOf(c)}`];
+  }
+  return out;
+}
+/** Has the key of `c` stood for something else, by what is known of it since? */
+export const wasOther = (natures, c) => !!natures && [...natures].some((n) => n[0] !== '~') && [...natures].some((n) => n.replace('~', '') !== natureOf(c));
+
+/**
+ * Keeps what the project is now, before `next` replaces parts of it. Call it in the transaction that saves the change,
+ * and before the project is updated.
+ * @param next { channels?, scene?, guide? } @param how 'hand', 'design' or 'back' @param what the change in words
+ * @returns the number of the change, or null if it changes nothing
+ */
+export function keepBefore(p, next, { ts, actor = 'owner', how, what }) {
+  const old = PARTS.map((k) => (next[k] === undefined || JSON.stringify(next[k]) === JSON.stringify(p[k]) ? null : JSON.stringify(p[k])));
+  if (old.every((x) => x === null)) return null;
+  // What comes back was checked against its history already, so it is not a new one.
+  const fresh = next.channels && how !== 'back' ? freshIn(p.channels, next.channels) : {};
+  const id = Number(q.add.run(p.id, ts, actor, how, what.slice(0, 400), ...old, Buffer.byteLength(old.join('')), JSON.stringify(fresh)).lastInsertRowid);
+  prune(p.id, next.channels ?? p.channels);
+  return id;
+}
+
+/**
+ * The oldest go first. An AI connection cannot push the owner's changes out: the two are counted apart, and what a row
+ * takes over from one that goes does not count for it.
+ */
+function prune(project, now) {
+  const seen = [{ n: 0, bytes: 0 }, { n: 0, bytes: 0 }], out = [];
+  for (const r of q.sizes.all(project)) {
+    const s = seen[r.own];
+    s.n++;
+    s.bytes += r.bytes;
+    if (s.n > KEEP || (s.bytes > MOST_BYTES && s.n > 1)) out.push(r.id);
+  }
+  for (const id of out) drop(project, id, now);
+}
+
+/** The older guide with the later ticks, because the last tick of a step is the one that counts. */
+function withTicks(older, later) {
+  const guide = JSON.parse(older), done = new Map(JSON.parse(later).steps.map((s) => [s.id, s.done]));
+  return JSON.stringify({ ...guide, steps: guide.steps.map((s) => (done.has(s.id) ? { ...s, done: done.get(s.id) } : s)) });
+}
+
+/** Takes one row out. What it knew goes to the one before it, so that the way back to that one stays right. */
+function drop(project, id, now) {
+  const row = q.row.get(id), older = q.older.get(project, id), newer = q.newer.get(project, id);
+  if (older) {
+    const fresh = JSON.parse(older.fresh), more = Object.entries(JSON.parse(row.fresh));
+    if (more.length) {
+      // Only keys that an earlier state could bring back matter. So this cannot grow without end.
+      const known = new Set(now.map((c) => c.key));
+      for (const { channels } of q.channels.all(project)) for (const c of JSON.parse(channels)) known.add(c.key);
+      for (const [key, natures] of more) if (known.has(key)) fresh[key] = [...new Set([...(fresh[key] || []), ...natures])];
+    }
+    if (row.guide && older.guide) q.ticks.run(withTicks(older.guide, row.guide), older.id);
+    q.merge.run({ id: older.id, channels: row.channels, scene: row.scene, guide: row.guide, fresh: JSON.stringify(fresh) });
+  }
+  if (newer) q.gap.run(newer.id);
+  q.drop.run(id);
+}
+
+/** Newest first. gone: changes before this one are no longer kept. */
+export const changesOf = (project) => q.list.all(project).map((r) => ({ ...r, gone: !!r.gone }));
+
+/**
+ * The design as it was before the change `id`, or null if that is not kept.
+ * fresh: what each key has stood for since, where it was given anew. steps: those of all guides since, the newest last, for their ticks.
+ */
+export function before(p, id) {
+  const rows = q.from.all(p.id, id);
+  if (rows[0]?.id !== id) return null;
+  const design = Object.fromEntries(PARTS.map((k) => {
+    const row = rows.find((r) => r[k] !== null);
+    return [k, row ? JSON.parse(row[k]) : p[k]];
+  }));
+  const fresh = new Map();
+  for (const r of rows) for (const [key, natures] of Object.entries(JSON.parse(r.fresh))) fresh.set(key, new Set([...(fresh.get(key) || []), ...natures]));
+  return { ...design, how: rows[0].how, what: rows[0].what, fresh, steps: rows.flatMap((r) => (r.guide === null ? [] : JSON.parse(r.guide).steps)) };
+}
