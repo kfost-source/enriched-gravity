@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Browser checks that made-up values are never taken for real ones, and that the app says what live hardware does not do.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { axeCheck } from './access-check.js';
+import { Hub } from './hub.js';
+
+export async function sourceChecks(fx, check, shots, axe) {
+  const hub = await Hub.create(), source = axe && fs.readFileSync(axe, 'utf8');
+  try {
+    await hub.start();
+    await hub.claim();
+    for (const [size, width, height] of [['desktop', 1280, 800], ['phone', 390, 844]]) {
+      const { project } = await hub.call('POST', '/api/projects', { name: `Workshop (${size})`, tier: 1 }), P = `#/p/${project.id}`, url = `/api/projects/${project.id}`;
+      const page = await fx.page({ width, height, cookies: hub.cookies });
+      const go = (tab) => page.eval(`(location.hash = '${P}/${tab}', 1)`);
+      const press = (sel, text = '') => page.until(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => x.innerText.includes(${JSON.stringify(text)}) && !x.disabled); e?.click(); return e; })()`, `${sel} "${text}"`);
+      const says = (text, sel = 'main') => page.until(`document.querySelector(${JSON.stringify(sel)})?.innerText.includes(${JSON.stringify(text)})`, `"${text}"`);
+      const look = async (name) => {
+        assert.ok(await page.eval('document.documentElement.scrollWidth <= innerWidth'), `${name} scrolls sideways`);
+        if (shots) await page.screenshot(path.join(shots, `${size}-source-${name}.png`), true);
+        if (source) await axeCheck(page, source);
+      };
+      const { node, key } = await hub.call('POST', `${url}/nodes`, { name: 'Shed computer' }), sync = hub.node(node.id, key);
+
+      await check(`${size}: an output can be added from the Automation tab`, async () => {
+        await page.goto(`${hub.origin}/${P}/automation`);
+        await press('.blank button', 'Add output');
+        await page.until(`document.querySelector('.modal .field input')`);
+        await page.eval(`(() => { const e = document.querySelector('.modal .field input'); e.value = 'Fan'; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+        await look('add-output');
+        await press('.modal .btn.primary', 'Add output');
+        await page.until(`document.querySelector('.widget[data-key="fan"]')`);
+      });
+      await hub.call('PATCH', url, { sim: false });
+      await sync({ values: { fan: 0 } });
+      await check(`${size}: a schedule on live hardware says that it does not run`, async () => {
+        const { base, doc } = await hub.call('GET', `${url}/automation`);
+        await hub.call('PUT', `${url}/automation`, { base, doc: { ...doc, programs: [{ id: 's1', name: 'Air it', type: 'schedule', on: true, output: 'fan', value: 1, days: [1, 2, 3, 4, 5, 6, 7], from: '06:00', to: '22:00' }] } });
+        await go('automation');
+        await says('Not running: schedules and rules do not switch live hardware yet.');
+        await look('schedule');
+      });
+      await check(`${size}: the reason of a controller that refuses is shown`, async () => {
+        await go('dashboard');
+        await sync({ values: { fan: 0 } });
+        await page.until(`document.querySelector('.widget:not(.stale) .switch')`);
+        await page.click('.widget .switch');
+        let id;
+        for (let i = 0; !id && i < 50; i++) {
+          id = (await sync({ values: { fan: 0 } })).commands[0]?.id;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        await sync({ values: { fan: 0 }, refused: { [id]: 'the door is open' } });
+        await says('The controller did not carry this out: the door is open', '.widget');
+        assert.equal(await page.eval(`document.querySelector('.widget .switch').getAttribute('aria-checked')`), 'false');
+        await look('refused');
+      });
+      await check(`${size}: going to Simulation is asked first, and made-up values look different`, async () => {
+        await go('hardware');
+        const pick = `.seg [data-v="sim"]`, chosen = `document.querySelector('${pick}').getAttribute('aria-pressed')`;
+        await press(pick);
+        await says('made-up values', '.modal');
+        await look('question');
+        await press('.modal .actions button', 'Cancel');
+        await page.until(`${chosen} === 'false'`);
+        assert.equal((await hub.call('GET', url)).project.sim, false, 'nothing was switched');
+        await press(pick);
+        await press('.modal .actions button', 'Show made-up values');
+        await page.until(`${chosen} === 'true'`);
+        for (const tab of ['dashboard', 'twin', 'history', 'automation', 'hardware']) {
+          await go(tab);
+          await says('These values are made up. The project is in Simulation, so what Shed computer sends is ignored.');
+        }
+        await go('dashboard');
+        await page.until(`document.querySelector('.pretend .widget:not(.stale)')`);
+        assert.equal(await page.eval(`getComputedStyle(document.querySelector('.widget')).borderTopStyle`), 'dashed');
+        assert.ok(!(await page.eval(`document.querySelector('main').innerText`)).includes('Receiving data'));
+        assert.ok(await page.eval(`document.querySelector('.linkbar.hidden')`), 'the page says that the connection is lost');
+        await look('simulated');
+        await hub.call('PATCH', url, { sim: false });
+        await page.until(`!document.querySelector('.pretend') && document.querySelector('.ignored.hidden')`, 'the real readings');
+      });
+      await page.close();
+    }
+  } finally {
+    await hub.destroy();
+  }
+}

@@ -348,7 +348,7 @@ export function connectSection(host, app) {
   host.append(h('section.card.connect', h('span.eyebrow', 'Connect equipment'), h('h2', more ? 'Your equipment' : 'How do the readings get here?'), list, more ? h('h3', 'Connect more') : null,
     h('div.choices',
       way('wave', 'It sends them itself', 'Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, a script, or any service with webhooks.', 'You get a secret address for it', newAddress),
-      way('device', 'A program fetches them', 'For Zigbee2MQTT, ESPHome, Tasmota and others that use MQTT. It runs on a computer near them and finds them. No ports to open.', 'You get a one-time code', pairDialog),
-      way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The only way to switch outputs.', 'You get a key for it', app.addNode))));
+      way('device', 'A program fetches them', 'For Zigbee2MQTT, ESPHome, Tasmota and others that use MQTT. It runs on a computer near them and finds them. No ports to open. A switch it finds works only after you approve it on that computer: DEVICES.md in the download says how.', 'You get a one-time code', pairDialog),
+      way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The way to go if you want to switch outputs.', 'You get a key for it', app.addNode))));
   draw();
 }
