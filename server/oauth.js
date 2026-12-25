@@ -64,12 +64,12 @@ export function authenticateBearer(ctx) {
     return e;
   };
   if (!m) throw deny();
-  if (!S.rateLimit(`bearer:${ctx.ip}`, 600, 60_000)) throw new HttpError(429, 'rate_limited');
+  if (!S.rateLimit(`bearer:${S.placeOf(ctx.ip)}`, 600, 60_000)) throw new HttpError(429, 'rate_limited');
   const h = S.sha256(m[1]);
   const t = col.tokens.find((x) => x.hash === h);
   // Sign-in tokens are only good for the address they were granted for (it changes with EG_ORIGIN).
   if (!t || (t.expires && t.expires < lived()) || (t.kind === 'oauth' && t.resource !== MCP_URL)) {
-    if (!S.rateLimit(`bearer-fail:${ctx.ip}`, 20, 15 * 60_000)) throw new HttpError(429, 'rate_limited');
+    if (!S.rateLimit(`bearer-fail:${S.placeOf(ctx.ip)}`, 20, 15 * 60_000)) throw new HttpError(429, 'rate_limited');
     throw deny();
   }
   // The app has the newest tokens, so the ones before them can never be needed again.
@@ -205,7 +205,7 @@ export function registerOAuth(route) {
 
   /* ----- dynamic client registration (RFC 7591): only inside a pairing window ----- */
   route('POST', '/oauth/register', { auth: 'open' }, (ctx) => {
-    if (!S.rateLimit(`dcr:${ctx.ip}`, 10, 600_000)) throw new HttpError(429, 'rate_limited');
+    if (!S.rateLimit(`dcr:${S.placeOf(ctx.ip)}`, 10, 600_000)) throw new HttpError(429, 'rate_limited');
     if (!pairingOpen()) {
       return tokenError('access_denied', 'Registration is closed. The owner must open a pairing window in Enriched Gravity (AI connection page) first.', 403);
     }
@@ -271,7 +271,7 @@ export function registerOAuth(route) {
 
   /* ----- token endpoint ----- */
   route('POST', '/oauth/token', { auth: 'open', form: true }, (ctx) => {
-    if (!S.rateLimit(`token:${ctx.ip}`, 60, 600_000)) throw new HttpError(429, 'rate_limited');
+    if (!S.rateLimit(`token:${S.placeOf(ctx.ip)}`, 60, 600_000)) throw new HttpError(429, 'rate_limited');
     const b = ctx.body;
     const headers = { __headers: { Pragma: 'no-cache' } };
     if (b.grant_type === 'authorization_code') {

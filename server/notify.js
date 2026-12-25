@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Tells the owner about alerts outside the app: through ntfy, or a webhook. Off until the owner sets it up.
+// Tells the owner about alerts outside the app: through ntfy, a webhook or e-mail. Off until the owner sets it up.
 // Where to send is in the database, with its secrets sealed. What was told is in the file data/notified instead: that
 // way it is still known after an update that was undone, or when somebody puts an older database in place, and nothing
 // is sent twice. It is not part of a backup.
@@ -11,6 +11,7 @@ import { alsoShow, howEnded, openAlerts } from './alerts.js';
 import { cfg } from './config.js';
 import { uptime } from './clock.js';
 import { log } from './log.js';
+import { isAddress, isHost, isLogin, isPassword, mail, urlOf } from './notify-mail.js';
 import { NotSent, checkAddress, confirmAddress, post } from './notify-send.js';
 import { replaceFile } from './older-copy.js';
 import * as S from './security.js';
@@ -25,6 +26,7 @@ const PER_HOUR = 20, RESERVE = 10; // not for stops. The reserve is for what was
 const UNANSWERED = 5, UNANSWERED_FOR = HOUR; // tries that a server took, and said nothing, and how long. It has most likely passed them on. Not for stops
 const RETRY = [MINUTE, 5 * MINUTE, 30 * MINUTE, HOUR]; // the last one again and again, for as long as the alert is open
 const RETRY_STOP = [MINUTE, 5 * MINUTE], RETRY_STOP_TAKEN = [MINUTE, 5 * MINUTE, 15 * MINUTE]; // the second if the server takes it and says nothing: it can have arrived
+const RETRY_STOP_LOGIN = [MINUTE, 5 * MINUTE, 15 * MINUTE, 30 * MINUTE]; // a mail provider can lock the mailbox after many wrong passwords
 const OVER_TRIES = 24, OVER_FOR = 24 * HOUR; // both, as a computer can sleep. After that, nobody needs to hear any more that something is over
 const SAVE_AGAIN = 10_000;
 const FAILING = 3; // tries in a row, then there is an alert in the app
@@ -102,17 +104,21 @@ function of(d) {
   working.set(d.id, (o = { last: null, arrived: -Infinity, queues: QUEUES.map(queue) }));
   return o;
 }
-const worksAgain = (w) => Object.assign(w, { fails: 0, next: 0 });
+const worksAgain = (w) => Object.assign(w, { fails: 0, next: 0, noLogin: false });
 const secretOf = (d) => JSON.parse(S.unseal(d.secret, `notify:${d.id}`));
 
+const SUBJECT = { test: 'test', alert: 'needs attention', reminder: 'reminder', ended: 'an alert ended', over: 'an alert is over' };
 /** @param still is asked again just before it goes out: looking up the name takes a while */
 async function deliver(d, groups, { id, last, later, still, begins }) {
-  const { href, topic, token } = secretOf(d), when = (t) => ago(t);
+  const { href, topic, token, from, to, login, password } = secretOf(d), when = (t) => ago(t);
   const { title, text } = groups ? message(groups, { detail: d.detail, named: d.named, when, last, later }) : { title: 'Enriched Gravity', text: 'This is a test. Messages from your hub arrive here.' };
+  const type = !groups ? 'test' : groups.due.length ? 'alert' : groups.open.length ? 'reminder' : groups.gone.length ? 'ended' : 'over', urgent = !!groups?.due.some(isUrgent);
+  // The subject has no names. With the same id, a mailbox can tell that it has a message already.
+  if (d.type === 'email') return mail({ host: d.host, lan: d.lan, login, password, still, begins }, { from, to, subject: `${title}: ${SUBJECT[type]}`, text, id, urgent });
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
-  const body = d.type === 'ntfy' ? { topic, title, message: text, ...(groups?.due.some(isUrgent) ? { priority: 4 } : {}) }
-    : { app: 'Enriched Gravity', id, type: !groups ? 'test' : groups.due.length ? 'alert' : groups.open.length ? 'reminder' : groups.gone.length ? 'ended' : 'over', title, text };
-  await post({ href, lan: d.lan, headers, still, begins }, body);
+  const body = d.type === 'ntfy' ? { topic, title, message: text, ...(urgent ? { priority: 4 } : {}) }
+    : { app: 'Enriched Gravity', id, type, title, text };
+  return post({ href, lan: d.lan, headers, still, begins }, body);
 }
 function ago(t) {
   const min = Math.round((now() - t) / MINUTE);
@@ -175,7 +181,7 @@ function consider(d, o, w, open, t, up) {
     const got = new Set(w.sent.flatMap((x) => x.keys)), atOnce = due.some((x) => isUrgent(x[1]) && untried(x) && !got.has(nameOf(x)));
     if (!atOnce && (up - w.tryAt < MINUTE || (up < w.next && !isNew))) return;
   } else {
-    if (up < w.next && !urgent && !isNew) return;
+    if (up < w.next && !urgent && !(isNew && !w.noLogin)) return; // with a wrong password, another alert is no reason to sign in more often
     // One alert that comes and goes must not keep the others back. Also not a pump, although it is urgent each time that it runs.
     const said = new Set(w.sent.flatMap((x) => x.keys));
     const room = due.some(([key]) => !said.has(key)) ? RESERVE : due.some((x) => isUrgent(x[1])) ? RESERVE / 2 : 0;
@@ -248,9 +254,13 @@ function result(d, o, w, error) {
   o.last = { at: now(), code };
   if (!error) {
     o.arrived = uptime();
+    for (const x of o.queues) if (x !== w && x.noLogin) worksAgain(x); // the password is right
     return worksAgain(w); // the other queue can still fail: the server may not take those, or not as many
   }
-  const after = w.name === 'rest' ? RETRY : code === 'unanswered' ? RETRY_STOP_TAKEN : RETRY_STOP;
+  // Until a sign-in works again, whatever else goes wrong in between.
+  if (code === 'login' || code === 'login-later') w.noLogin = true;
+  else if (['sender', 'recipient', 'unanswered'].includes(code)) w.noLogin = false;
+  const after = w.name === 'rest' ? RETRY : w.noLogin ? RETRY_STOP_LOGIN : code === 'unanswered' ? RETRY_STOP_TAKEN : RETRY_STOP;
   w.next = uptime() + (after[w.fails] ?? after.at(-1));
   w.fails++;
   // Only where to, never the whole address: it can be a secret.
@@ -296,10 +306,19 @@ export function startNotify() {
 
 /* ---------- routes ---------- */
 
+/** Whose mailbox gets it. Only the page of the owner shows that. */
+function mailbox(d) {
+  if (d.type !== 'email') return undefined;
+  try {
+    return secretOf(d).to;
+  } catch {
+    return null; // with another key, nothing can be sent either, and that is said there
+  }
+}
 const view = (d) => {
   const o = working.get(d.id);
   return {
-    id: d.id, type: d.type, host: d.host, lan: !!d.lan, plain: d.plain, token: d.token, detail: d.detail, named: d.named, over: d.over, quiet: !!d.quiet, remind: d.remind,
+    id: d.id, type: d.type, host: d.host, to: mailbox(d), lan: !!d.lan, plain: d.plain, token: d.token, detail: d.detail, named: d.named, over: d.over, quiet: !!d.quiet, remind: d.remind,
     enabled: isOn(d), why: isOn(d) ? null : d.why, last: o?.last ?? null, failing: isOn(d) && !!o?.queues.some((w) => w.fails >= FAILING),
   };
 };
@@ -307,6 +326,14 @@ function options(b) {
   const { quiet = false } = b; // a page from before an update does not send it
   if (typeof quiet !== 'boolean' || ![0, 1, 2].includes(b.detail) || typeof b.named !== 'boolean' || typeof b.over !== 'boolean' || !REMIND.includes(b.remind)) throw new HttpError(400, 'bad_value');
   return { detail: b.detail, named: b.named, over: b.over, quiet, remind: b.remind };
+}
+/** Where an e-mail comes from and goes to. None of it can hold a line break, which would be a command of its own to the mail server. */
+function mailOptions({ host, from, to = from, login = from, password }) {
+  if (!isHost(host)) throw new HttpError(400, 'bad_host', 'Enter the name of the mail server, such as smtp.example.org.');
+  if (!isAddress(from) || !isAddress(to)) throw new HttpError(400, 'bad_mailbox', 'Enter one plain e-mail address, such as name@example.org.');
+  if (!isLogin(login)) throw new HttpError(400, 'bad_login', 'A user name can only have letters, digits and signs, without spaces.');
+  if (!isPassword(password)) throw new HttpError(400, 'bad_password', 'Enter the password for the mail server, in one line.');
+  return { host: host.toLowerCase(), from, to, login, password };
 }
 const SAY = {
   blocked: 'The hub never sends messages to this address. It leads to this computer itself, to the hub, or to a range that is not for servers.',
@@ -325,7 +352,7 @@ export function registerNotify(route) {
     opened: STARTED, acked: null, snoozed: null, detail: null, recovering: false,
   })));
   const get = (ctx) => col.notify.get(ctx.params.id) || (() => { throw new HttpError(404, 'not_found'); })();
-  const say = (d) => `${d.type === 'ntfy' ? 'ntfy' : 'webhook'} ${d.host}`;
+  const say = (d) => `${{ ntfy: 'ntfy', email: 'e-mail' }[d.type] ?? 'webhook'} ${d.host}`;
   /** Off for good, also if an older database comes back. */
   const remember = (id) => {
     delete known.told[id];
@@ -345,9 +372,10 @@ export function registerNotify(route) {
 
   route('POST', '/api/notify', { auth: 'sudo' }, async (ctx) => {
     const { type, token } = ctx.body, chosen = options(ctx.body);
-    if (!['ntfy', 'webhook'].includes(type)) throw new HttpError(400, 'bad_value');
+    if (!['ntfy', 'webhook', 'email'].includes(type)) throw new HttpError(400, 'bad_value');
     if (token !== undefined && (typeof token !== 'string' || !/^[\x21-\x7e]{1,300}$/.test(token))) throw new HttpError(400, 'bad_token', 'The token can only have letters, digits and signs, without spaces.');
-    const href = checkAddress(ctx.body.address, type), url = new URL(href);
+    const letter = type === 'email' ? mailOptions(ctx.body) : null;
+    const href = letter ? urlOf(letter.host) : checkAddress(ctx.body.address, type), url = new URL(href);
     let { topic } = ctx.body;
     if (type === 'ntfy') {
       if (topic !== undefined && (typeof topic !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(topic))) throw new HttpError(400, 'bad_topic', 'A topic can have up to 64 letters, digits, - and _.');
@@ -372,8 +400,8 @@ export function registerNotify(route) {
     mustBeIn(ctx);
     full(); // again: another window may have added one meanwhile
     const id = S.rid(9), d = {
-      id, type, host: url.host, plain: url.protocol === 'http:', lan, token: !!token, ...chosen, enabled: false, why: null, created: now(),
-      secret: S.seal(JSON.stringify({ href, topic: type === 'ntfy' ? topic : undefined, token }), `notify:${id}`),
+      id, type, host: letter?.host ?? url.host, plain: url.protocol === 'http:', lan, token: !letter && !!token, ...chosen, enabled: false, why: null, created: now(),
+      secret: S.seal(JSON.stringify(letter ? { from: letter.from, to: letter.to, login: letter.login, password: letter.password } : { href, topic: type === 'ntfy' ? topic : undefined, token }), `notify:${id}`),
     };
     transaction(() => {
       col.notify.put(id, d);

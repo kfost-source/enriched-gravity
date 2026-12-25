@@ -2,7 +2,7 @@
 // Loaded into a hub under test. The hub thinks it reaches computers on the internet and in a home network, and always
 // ends up at this computer, so no test sends anything to a real server. Each address that the hub tried is written down.
 // TEST_NET is a file: { names: { name: [answers, one after another] }, there: [addresses with a server],
-// mine: [more addresses of the hub's own computer], slow: ms until a name is found, hurry: true if the hub should not wait its full time for an answer,
+// mail: the port of a pretend mail server that stands for port 465, mine: [more addresses of the hub's own computer], slow: ms until a name is found, hurry: true if the hub should not wait its full time for an answer,
 // dead: [names that never get an answer], other: { name: what a name server says itself, or null if it says nothing } }. A test can change it.
 // As in Node.js, two names at most are looked up at once, and the others wait for their turn. A name server that is asked directly is not part of that.
 import dns from 'node:dns';
@@ -57,13 +57,14 @@ for (const family of [4, 6]) dns.Resolver.prototype[`resolve${family}`] = (host,
   const list = says && pack(says).filter((x) => x.family === family).map((x) => x.address);
   process.nextTick(() => (list?.length ? done(null, list) : done(Object.assign(new Error('none'), { code: says ? 'ENODATA' : 'ENOTFOUND' }))));
 };
-globalThis.setTimeout = (fn, ms, ...args) => later(fn, (ms === 2000 || (ms > 5000 && ms <= 10_000)) && read().hurry ? ms / 20 : ms, ...args);
+globalThis.setTimeout = (fn, ms, ...args) => later(fn, (ms === 2000 || (ms > 5000 && ms <= 60_000)) && read().hurry ? ms / 20 : ms, ...args);
 const cards = os.networkInterfaces;
 os.networkInterfaces = () => ({ ...cards(), pretend: (read().mine || []).map((address) => ({ address, family: `IPv${net.isIP(address)}`, internal: false })) });
 const connect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function (...args) {
   const o = Array.isArray(args[0]) ? args[0][0] : args[0];
   if (!o || typeof o !== 'object' || !o.port) return connect.apply(this, args);
+  if (o.port === 465) o.port = read().mail ?? 1;
   const lead = (address) => {
     note(`to ${address}`);
     return read().there.includes(address) ? '127.0.0.1' : null;

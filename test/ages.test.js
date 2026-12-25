@@ -206,7 +206,7 @@ test('an old report cannot show that an output has stopped, but may show that it
 async function pump(t, limits = { maxOnSec: 120, minOffSec: 10 }) {
   const all = await setUp(t), { hub, owner, id, say } = all, sent = [];
   const { base, doc } = (await owner.call('GET', `/api/projects/${id}/automation`)).data;
-  assert.equal((await owner.call('PUT', `/api/projects/${id}/automation`, { base, doc: { ...doc, limits: { refill: limits } } })).status, 200);
+  assert.equal((await owner.call('PUT', `/api/projects/${id}/automation`, { base, doc: { ...doc, timeZone: hub.noonZone(), limits: { refill: limits } } })).status, 200);
   await hub.advance(HOUR);
   const pump = {
     ...all, sent,

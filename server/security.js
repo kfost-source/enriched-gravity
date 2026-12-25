@@ -172,13 +172,16 @@ setInterval(() => {
 
 /* ---------- HTTP helpers ---------- */
 
+/** Some proxies add the port: 192.0.2.1:4000 or [2001:db8::1]:4000. Each connection has another one, so it is no part of who asks. */
+const withoutPort = (at) => /^\[(.+)\](:\d+)?$/.exec(at)?.[1] ?? /^(\d+\.\d+\.\d+\.\d+):\d+$/.exec(at)?.[1] ?? at;
+
 export function clientIp(req) {
   if (cfg.trustProxy) {
     const xff = String(req.headers['x-forwarded-for'] || '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    if (xff.length) return xff[xff.length - 1]; // the entry our own proxy appended
+    if (xff.length) return withoutPort(xff[xff.length - 1]); // the entry our own proxy appended
   }
   return req.socket.remoteAddress || 'unknown';
 }

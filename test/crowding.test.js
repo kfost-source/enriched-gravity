@@ -73,6 +73,37 @@ test('one network counts as one address when signing in, however many addresses 
   assert.equal(await guess('::ffff:192.0.2.2'), 401);
 });
 
+test('a port that a proxy adds to the address does not make it another place', async (t) => {
+  const { hub, owner } = await Hub.claimed(t, { EG_TRUST_PROXY: '1' });
+  const guess = async (ip) => (await new Browser(hub).call('POST', '/api/auth/login', { username: 'operator', password: 'x', code: '000000' }, { 'X-Forwarded-For': ip })).status;
+  for (const at of [(port) => `192.0.2.1:${port}`, (port) => `[2001:db8::1]:${port}`]) {
+    for (let i = 0; i < 10; i++) assert.equal(await guess(at(40_000 + i)), 401);
+    assert.equal(await guess(at(50_000)), 429);
+  }
+  assert.equal(await guess('192.0.2.1'), 429);
+  assert.equal(await guess('[2001:db8::1]'), 429);
+  assert.equal(await guess('2001:db8:0:1::1:4000'), 401, 'the end of an IPv6 address is not a port');
+  const { audit } = (await owner.call('GET', '/api/security')).data;
+  assert.deepEqual([...new Set(audit.filter((a) => a.action === 'login_failed').map((a) => a.ip))].sort(), ['192.0.2.1', '2001:db8:0:1::1:4000', '2001:db8::1']);
+});
+
+test('the other limits for strangers count an IPv6 network as one place, too', async (t) => {
+  const hub = await Hub.start(t, { EG_TRUST_PROXY: '1' });
+  const at = (i, net = 0) => ({ 'X-Forwarded-For': `2001:db8:0:${net}::${i + 1}` });
+  const limits = {
+    setup: [12, (h) => new Browser(hub).call('POST', '/api/setup/begin', { setupToken: 'x' }, h)],
+    register: [10, (h) => hub.json('POST', '/oauth/register', {}, h)],
+    pairing: [10, (h) => hub.json('POST', '/api/node/v1/pair', { code: 'x' }, h)],
+    token: [60, (h) => hub.json('POST', '/oauth/token', { grant_type: 'x' }, h)],
+    'access token': [20, (h) => hub.json('POST', '/mcp', {}, { Authorization: `Bearer ${'x'.repeat(43)}`, ...h })],
+  };
+  for (const [name, [most, ask]] of Object.entries(limits)) {
+    for (let i = 0; i < most; i++) assert.notEqual((await ask(at(i))).status, 429, `${name} ${i}`);
+    assert.equal((await ask(at(most))).status, 429, name);
+    assert.notEqual((await ask(at(0, 1))).status, 429, `${name}: another network`);
+  }
+});
+
 test('a fresh code cannot be guessed from many addresses with one sign-in', async (t) => {
   const { owner } = await Hub.claimed(t, { EG_TRUST_PROXY: '1' });
   const guess = async (i) => (await owner.call('POST', '/api/auth/stepup', { code: '000000' }, from(i))).status;

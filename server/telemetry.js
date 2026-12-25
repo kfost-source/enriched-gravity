@@ -746,7 +746,7 @@ export function registerTelemetry(route) {
     return { code, seconds: PAIR_TTL / 1000 };
   });
   route('POST', '/api/node/v1/pair', { auth: 'open', limit: 1024 }, (ctx) => {
-    if (!S.rateLimit(`pair:${ctx.ip}`, 10, PAIR_TTL)) throw new HttpError(429, 'rate_limited', 'Too many tries. Wait 10 minutes.');
+    if (!S.rateLimit(`pair:${S.placeOf(ctx.ip)}`, 10, PAIR_TTL)) throw new HttpError(429, 'rate_limited', 'Too many tries. Wait 10 minutes.');
     const code = S.normalizeRecovery(S.plain(ctx.body.code)), open = pairings.get(code), p = open && col.projects.get(open.pid);
     // Each address has few tries, and somebody with many addresses only gets the codes closed.
     if (!p && pairings.size && ++wrong >= MAX_WRONG) pairings.clear();

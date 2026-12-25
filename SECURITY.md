@@ -47,6 +47,8 @@ device, physical access to controllers, and denial of service at the network lev
   type that code on a device that is already trusted (five attempts, 15 minutes). A recovery
   code also approves the device it is used on, so a lost phone or laptop cannot lock you out.
   Devices can be renamed and revoked; revoking ends their sign-ins immediately.
+  Signing in gives the browser a new token. The one before still names the browser, without opening anything, until the new one was used,
+  because an answer can get lost on its way.
 - **Sign-in limits.** 10 attempts in 15 minutes for each trusted browser, and for each place without one: an IPv4 address, or an
   IPv6 network (/64). New browsers share 120 attempts an hour, except in a place where the owner has a sign-in that has not
   ended. On a new browser, attempts with an unused recovery code count for neither: each code has 10 an hour, so whoever finds one cannot guess the
@@ -150,7 +152,7 @@ Strict-Transport-Security: max-age=63072000; includeSubDomains      (over HTTPS)
   to switch something off, even from the same address. Only a browser that is not trusted yet shares it.
   Accepted requests from controllers are limited one by one. App files, the health check and refused
   controller requests are not limited: they cost little.
-- Further rate limits apply per address and per action (sign-in, step-up, approval codes, tokens,
+- Further rate limits apply per address (first setup, pairing, tokens and connecting an app: per IPv6 network) and per action (sign-in, step-up, approval codes, tokens,
   agent calls, commands, node sync).
 
 ## AI agents
@@ -225,7 +227,7 @@ is exactly the kind of feature that had to change. Instead:
   a wrong address use an allowance of their own, so they cannot lock the owner out.
 - The hub's own log never holds the address. The Caddy set up by `deploy/` leaves addresses out of its log as well. If you use another
   proxy, see to that yourself.
-- A **pairing code** for a program at the equipment has 12 characters, works once, for 10 minutes, and is kept only in memory. Each address on the
+- A **pairing code** for a program at the equipment has 12 characters, works once, for 10 minutes, and is kept only in memory. Each address (or IPv6 network) on the
   internet has 10 tries, and after 100 wrong ones altogether all codes end. The program then gets a key like any controller.
 - Such a program tells the hub the names of the sensors it found, never their readings, until the owner picks some. It cannot offer an output.
 
@@ -365,14 +367,19 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
 - **Off until the owner sets it up.** Adding, changing, testing, switching on and removing a place needs an authenticator code and is in the audit
   log. Switching off needs only the sign-in. AI connections and controllers have no way to read or change any of it.
 - **What leaves the hub:** by default, that something needs attention and the names of the projects. The kind of alert, and readings, only if the owner
-  chooses them. Never a link, the hub's address, or a key other than the topic or token of that server itself. The server sees the
+  chooses them. Never a link, the hub's address, or a key other than the topic or token of that server itself, or the user name and password of the mailbox. The server sees the
   internet address that the message comes from. The public ntfy.sh can read what is sent there, and so can anybody who knows the topic.
 - **Not a way into the network.** The hub looks a name up, checks every address it leads to, and connects to exactly those. If the computer does not find a name at once, the hub also asks
   the name server itself. If that has no answer, or one that is not allowed, it goes by the address that worked last, for a day at most. Each is checked in the same way, each time. A place is only saved with an address found just then. An address in a private
   network works only after the owner has confirmed it, and stops working when the name leads elsewhere. This computer itself (each of its addresses, on every port), link-local
   addresses and names that lead into the own network and to the internet at once are always refused. A public IPv6 address counts as the internet, also when the
   computer that has it stands in your home: it needs no confirmation, but HTTPS with a valid certificate. On the internet, only HTTPS with a valid certificate. No redirect is followed, and the page never
-  shows an answer: only delivered, refused or not reached.
+  shows an answer: only whether the message was delivered, and if not, a short reason in the hub's own words.
+- **E-mail** goes out through the owner's own mailbox, on port 465 only: encrypted from the first byte, with a valid certificate, or the server is told nothing, not even the user name.
+  The mail server is looked up and checked like any other place. An address, user name or password with a line break is refused, and the text is encoded, so nothing in it can become a command,
+  a header or a second recipient. The subject says only what kind of message it is. The hub greets the server without its name. The password and both addresses are encrypted; the page shows
+  the owner where the mail goes, but never the password. It can open the mailbox, so use an app password, or a mailbox made for this. If the server refuses the
+  password, an open stop is tried only every 30 minutes after the first tries, which makes it less likely that the provider locks the mailbox. A new stop, or a restart of the hub, begins with the first tries again. Both providers can read the mail.
 - **Topic, token and the whole address** (for a webhook, its path can be a secret) are encrypted like other secrets, and not shown again. The name and port of the server, and
   the addresses in the own network that the owner confirmed, are not: they are in the database, the audit log, the log and the file `notified`, and the page shows the name. They are part of a backup; after a restore every place is off until the owner
   switches it on.
@@ -381,7 +388,7 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
   acknowledged or snoozed it, its message is tried until it arrives: every 5 minutes after the first tries, or every 15 if the server takes it and does not answer. Then it can arrive more
   than once. There is a minute or more between two tries, except that a stop which the hub pressed itself is sent at once, or as soon as a message on its way has ended. A stop that is released and pressed again is a new one. Each place is on its own: one that cannot be found holds up no other. If the hub cannot write into its database, for example because the disk is full, no other alert opens, and no message about one is sent. An alert about a stop does open, and is told and saved as soon as that works. A message names at most 8 stops, and the others follow in the next.
 - **No flood of other alerts:** each once, unless something goes wrong. If a server takes a message and does not answer, or a proxy reports this (504), an alert is given up after five tries
-  and an hour, and the app shows that messages do not arrive. The `id` for a webhook stays the same as long as the hub runs. After any other error it is
+  and an hour, and the app shows that messages do not arrive. The `id` for a webhook, and the Message-ID of an e-mail, stay the same as long as the hub runs. After any other error it is
   tried again for as long as the alert is open, soon every hour only, also when a proxy reports an error for a message that did arrive. That an alert is over is tried for about a day.
   20 messages, or tries that reached the server, an hour at most for each place, also over a restart. There are 10 more for an alert that was not sent within the last hour, and 5 of them also
   for a dosing pump that runs although it should be off.
