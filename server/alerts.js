@@ -4,7 +4,7 @@
 // before it ends, so a value that hovers around a limit does not raise the same alert again and again.
 // This only watches: it never sends a command. notify.js tells the owner outside the app, if they want that.
 import { log } from './log.js';
-import { audit, col, db, dispensable } from './store.js';
+import { audit, col, db, dispensable, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { arrivals, latest, broadcast, forgetReading, linksOf, nodeView, quietOf, recall } from './telemetry.js';
@@ -22,7 +22,7 @@ const HOLD = MINUTE, HOLD_SWITCH = 10_000; // an on/off sensor (a leak, a door) 
 const HOLD_BACK = 2 * MINUTE; // on a poor connection, one word is not yet "back"
 const LIMIT_BACK = 15 * MINUTE; // an output that keeps running into its limit is one alert
 const GRACE = 3 * MINUTE; // after a start or a sleep, time for controllers to come back
-const WAITING = [['dosing', 'dosing', 'Dosing'], ['off', 'dosing', 'Dosing'], ['off', 'plan', 'Dosing'], ['off', 'schedules', 'Schedules and rules'], ['pump', 'dosing', 'A dosing pump']];
+const WAITING = [['dosing', 'dosing', 'Dosing'], ['off', 'dosing', 'Dosing'], ['off', 'plan', 'Dosing'], ['off', 'schedules', 'Schedules and rules'], ['pump', 'dosing', 'A dosing pump'], ['wait', 'dosing', 'Dosing']];
 const KEEP_DAYS = 365, KEEP_EACH = 5000;
 
 const q = {
@@ -110,7 +110,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
     for (const [kind, subject, label] of WAITING) {
       const x = auto.waiting?.find((w) => w.kind === kind && w.subject === subject);
       const isPump = kind === 'pump'; // one that nobody stops is worse than a stop, and a relay that chatters is one alert
-      out.push({ ...about, kind, subject, label, hold: 0, back: isPump ? HOLD : 0, atOnce: true, state: x && !x.isUnsure && (isPump || !auto.stop) ? 'bad' : x || (!isPump && auto.unreadable) || (auto.stop && kind === 'dosing') ? 'unknown' : 'ok', detail: x?.detail ?? null });
+      out.push({ ...about, kind, subject, label, hold: 0, back: isPump ? HOLD : 0, atOnce: true, state: x && !x.isUnsure && (isPump || !auto.stop) ? 'bad' : x || (!isPump && auto.unreadable) || (auto.stop && (kind === 'dosing' || kind === 'wait')) ? 'unknown' : 'ok', detail: x?.detail ?? null });
     }
     const limited = new Map(auto.limited.map((x) => [x.key, x.reason]));
     for (const c of project.channels) {
@@ -134,14 +134,65 @@ for (const a of q.open.all()) open.set(keyOf(a.project, a), a);
 function keyOf(pid, x) {
   return `${pid} ${x.kind} ${x.subject}`;
 }
+const STARTED = now();
 let last = 0, quietUntil = 0, saved = 0;
 
 const simulated = (p) => Number(!!p.sim?.enabled);
 const later = (a, b) => a > b;
 const worse = { low: (a, b) => a < b, high: later, silent: later, offline: later };
 
+/**
+ * While the database cannot be written, for example because the disk is full, no alert opens. Only an emergency stop does, so that the
+ * owner hears of it: it is kept here until it can be saved. unsaved: rows of `open`. unended: those that ended meanwhile, id -> what to save.
+ */
+const unsaved = new Set(), unended = new Map(), reasons = new Map(); // reasons: id -> why it ended, for howEnded()
+let triedAt = 0, made = 0;
+const insert = (a) => q.add.run(a.project, a.kind, a.subject, a.simulated, a.label, a.value, a.bound, a.unit, a.opened, a.snoozed, a.detail).lastInsertRowid;
+function addStop(row) {
+  try {
+    return q.one.get(insert(row));
+  } catch (error) {
+    log.warn('stop_alert_not_saved', 'The alert about an emergency stop could not be saved. The hub shows it all the same, and tries again.', { error });
+    const kept = { ...row, id: `unsaved-${STARTED}-${++made}`, cleared: null, reason: null, acked: null };
+    unsaved.add(kept);
+    return kept;
+  }
+}
+/** What could not be saved. First what ended: there can be only one open row about the same. */
+function saveStops(t) {
+  if (!(unsaved.size || unended.size) || Math.abs(t - triedAt) < 10 * SECOND) return;
+  triedAt = t;
+  try {
+    for (const [id, args] of unended) {
+      q.clear.run(...args, id);
+      unended.delete(id);
+    }
+    for (const row of unsaved) {
+      row.id = transaction(() => {
+        const id = insert(row);
+        q.ack.run(row.acked, id);
+        return id;
+      });
+      unsaved.delete(row);
+      broadcast(row.project, 'alerts', {});
+    }
+  } catch {
+    /* the next time */
+  }
+}
 function close(row, t, reason) {
-  q.clear.run(Math.max(t, row.opened), reason, row.value, row.id);
+  const args = [Math.max(t, row.opened), reason, row.value];
+  if (row.kind !== 'stop') q.clear.run(...args, row.id);
+  else {
+    if (reasons.size > 100) reasons.clear();
+    try {
+      if (!unsaved.delete(row)) q.clear.run(...args, row.id);
+      else reasons.set(row.id, reason);
+    } catch {
+      unended.set(row.id, args);
+      reasons.set(row.id, reason);
+    }
+  }
   open.delete(keyOf(row.project, row));
   broadcast(row.project, 'alerts', {});
 }
@@ -231,7 +282,8 @@ function watchProject(p, w, t, dt, save, auto) {
   };
   const exists = new Set();
   let changed = false;
-  for (const x of look(p, latest(p.id), nodes, t, lastSeenOf, auto, linksOf(p.id), quietOf(p.id), arrivals(p.id), (channel) => w.back.get(channel), wordsOf(p))) {
+  const all = look(p, latest(p.id), nodes, t, lastSeenOf, auto, linksOf(p.id), quietOf(p.id), arrivals(p.id), (channel) => w.back.get(channel), wordsOf(p));
+  for (const x of all.sort((a, b) => (b.kind === 'stop') - (a.kind === 'stop'))) { // the stop first: another one may fail to be saved
     const k = keyOf(p.id, x);
     let row = open.get(k);
     exists.add(k);
@@ -304,13 +356,13 @@ function watchProject(p, w, t, dt, save, auto) {
       // For an on/off sensor it was given for its sources. Another one is news.
       const said = quiet && saidIn(x), until = !saidIn(x) || (quiet && said.by.every((s) => covers(quiet, s))) ? last?.snoozed : null;
       if (said && until) x.detail = JSON.stringify({ ...said, quiet });
-      const { lastInsertRowid } = q.add.run(p.id, x.kind, x.subject, simulated(p), x.label, x.value, x.bound, x.unit, t, until > t ? until : null, x.detail ?? null);
-      open.set(k, q.one.get(lastInsertRowid));
+      const a = { project: p.id, kind: x.kind, subject: x.subject, simulated: simulated(p), label: x.label, value: x.value, bound: x.bound, unit: x.unit, opened: t, snoozed: until > t ? until : null, detail: x.detail ?? null };
+      open.set(k, x.kind === 'stop' ? addStop(a) : q.one.get(insert(a)));
       changed = true;
     }
     w.score.delete(k);
   }
-  const kept = (row) => !auto && ['stop', 'limited', 'unprotected', 'dosing', 'off', 'pump'].includes(row.kind); // not known now is not over
+  const kept = (row) => !auto && ['stop', 'limited', 'unprotected', 'dosing', 'off', 'pump', 'wait'].includes(row.kind); // not known now is not over
   for (const [k, row] of open) if (row.project === p.id && !exists.has(k) && !kept(row)) close(row, t, 'removed');
   if (changed) broadcast(p.id, 'alerts', {});
 }
@@ -323,6 +375,7 @@ export function watch(stateOf = automationState) {
   const jumped = last - t > 3 * SECOND || t - last > 15_000, dt = jumped ? 0 : Math.max(0, t - last);
   if (jumped) quietUntil = t + GRACE;
   last = t;
+  saveStops(t);
   const save = Math.abs(t - saved) >= MINUTE;
   if (save) saved = t;
   const ids = new Set();
@@ -349,7 +402,7 @@ export function watch(stateOf = automationState) {
       log.error('alerts_failed', 'Alerts could not be worked out for a project.', { error: e });
     }
   }
-  for (const [k, row] of open) if (!ids.has(row.project)) open.delete(k); // its rows went with the project
+  for (const [k, row] of open) if (!ids.has(row.project)) { open.delete(k); unsaved.delete(row); } // its rows went with the project
   for (const id of watched.keys()) if (!ids.has(id)) watched.delete(id);
 }
 
@@ -397,7 +450,7 @@ function dateAlert() {
 }
 
 /** Why an alert ended: 'over' (the problem is), 'limit', 'removed' or 'source' (nobody knows). Nothing if its project was deleted. */
-export const howEnded = (id) => (typeof id === 'number' ? q.one.get(id)?.reason : 'over');
+export const howEnded = (id) => reasons.get(id) ?? (typeof id === 'number' ? q.one.get(id)?.reason : 'over');
 /** All that is open now, for messages outside the app. */
 export const openAlerts = () => [...dateAlert(), ...[...open.values()].map(view)];
 const more = []; // others that have something to say about the hub itself

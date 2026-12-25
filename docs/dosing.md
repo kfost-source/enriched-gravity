@@ -105,8 +105,10 @@ has been off for a minute, and if dosing stopped because of it, until the owner 
 a pump runs although it should be off, no plan without it can be saved. Deleting the plan is possible: the pumps of the last one are still watched.
 
 While it is stopped, an alert says why and what to look at. It counts in the menu although dosing only runs in Simulation. A wait that
-ends by itself, such as for mixing or for a fresh reading, raises none. Neither does a wait for a calibration, for a range, for fresh water
-or for a pump that the plan does not have: only the Dosing tab shows those.
+ends by itself, such as for mixing or for a fresh reading, raises none. A wait for a calibration, for a range, for fresh water
+or for a pump that the plan does not have ends only when somebody does something. At first only the Dosing tab shows it. After a day of the same one, there is a quiet
+alert: it is on the Alerts page, but no mark on the other pages counts it, and a message outside the app goes only to a place where "Also quiet alerts" is chosen.
+The day goes on while nobody can tell, for example while the mixer is off, and begins anew when dosing is switched off or something else is missing.
 
 The owner continues with an authenticator code, and only answers the stop that the page showed. That does not give back any of the amount.
 

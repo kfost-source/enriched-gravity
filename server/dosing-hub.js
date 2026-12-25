@@ -296,7 +296,7 @@ export function remembers(project, key) {
 }
 /** Does the project use dosing at all? Only then its page is shown. */
 export const hasDosing = (project) => !!of(project).plan || of(project).broken;
-/** What goes on only once the owner has looked: { kind, subject, label, detail }, or for a pump of which that is not known, isUnsure. Dosing that waits and then goes on by itself is not in it. */
+/** What goes on only once the owner has looked: { kind, subject, label, detail }, or for a pump of which that is not known, isUnsure. Dosing that waits and then goes on by itself is not in it, unless the owner has to do something for that and a day has passed (kind 'wait'). */
 export function waitsForOwner(project) {
   const d = of(project);
   if (!project.sim?.enabled) return [];
@@ -316,7 +316,8 @@ function othersThatWait(d, isTold) {
   if (d.broken) return [{ kind: 'off', subject: 'plan', label: NAME, detail: 'The saved dosing plan cannot be read, so nothing is dosed. On the Dosing tab, make a new plan or delete this one, or restore a backup.' }];
   if (!d.plan) return [];
   if (!d.enabled) return isHubsReason(d.offReason) ? [{ kind: 'off', subject: 'dosing', label: NAME, detail: `${d.offReason} Look at the plan and the tank, then preview dosing and switch it on again on the Dosing tab.` }] : [];
-  return d.state?.phase === 'stopped' && !isTold ? [{ kind: 'dosing', subject: 'dosing', label: NAME, detail: `${d.state.why} Nothing is dosed until you press Continue on the Dosing tab. First check that every pump is off, that the tank is mixed, and that pH and EC read what you expect.` }] : [];
+  return d.state?.phase === 'stopped' && !isTold ? [{ kind: 'dosing', subject: 'dosing', label: NAME, detail: `${d.state.why} Nothing is dosed until you press Continue on the Dosing tab. First check that every pump is off, that the tank is mixed, and that pH and EC read what you expect.` }]
+    : d.state?.needs?.isDue ? [{ kind: 'wait', subject: 'dosing', label: NAME, detail: d.state.needs.text }] : [];
 }
 /** What to tell the owner before a run by hand that can give more than the amount for 24 hours, or null. @param sec the longest it may run */
 export function overDay(project, c, sec) {

@@ -216,6 +216,96 @@ test('stops in two projects, two seconds apart: neither waits for the other', as
   assert.equal(r.got.length, length);
 });
 
+/** Nothing can be written into the database. */
+const full = (is) => db.exec(`PRAGMA query_only = ${is ? 'ON' : 'OFF'}`);
+
+test('a stop is told also while the database cannot be written, and is saved later', async (t) => {
+  const r = await rig(t, { over: true }), rows = () => db.prepare("SELECT id, acked, cleared FROM alerts WHERE project = 'a' AND kind = 'stop' ORDER BY id").all().map((x) => ({ ...x }));
+  t.after(() => full(false));
+  const stopOf = () => openAlerts().find((x) => x.project === 'a' && x.kind === 'stop'), old = rows().length;
+  r.stop('a', 1);
+  await r.pass(5);
+  db.prepare('UPDATE alerts SET acked = 1 WHERE id = ?').run(stopOf().id);
+  full(true);
+  // Released and pressed again, and another alert that cannot be saved.
+  r.pump('a', 'It runs.');
+  r.states.a.press = 2;
+  await r.pass(5);
+  assert.equal(r.arrived.filter((m) => m.isStop).length, 2);
+  assert.equal(stopOf().acked, null);
+  r.stop('d', 3);
+  await r.pass(70);
+  assert.ok(r.has(3));
+  const n = r.arrived.length, { opened } = stopOf();
+  full(false);
+  await r.pass(15);
+  assert.deepEqual([rows().length - old, rows().at(-2).cleared > 0, rows().at(-1).cleared], [2, true, null]);
+  assert.deepEqual([stopOf().id, stopOf().opened], [rows().at(-1).id, opened]);
+  await r.pass(90);
+  assert.equal(r.arrived.slice(n).filter((m) => m.isStop).length, 0, 'it is the same alert');
+  // One that also ended before it could be saved.
+  full(true);
+  r.stop('e', 4);
+  await r.pass(70);
+  assert.ok(r.has(4));
+  r.stop('e', 0);
+  await r.pass(70);
+  assert.match(r.arrived.at(-1).text, /over in Line e/);
+  full(false);
+  await r.pass(15);
+  assert.equal(openAlerts().some((x) => x.project === 'e' && x.kind === 'stop'), false);
+});
+
+test('many stops at once: each is named, in more than one message if need be', async (t) => {
+  const r = await rig(t);
+  const ids = Array.from({ length: 19 }, (_, i) => `m${i}`);
+  t.after(() => { for (const id of ids) col.projects.del(id); });
+  for (const [i, id] of ids.entries()) {
+    r.states[id] = { stop: false, limited: [], unprotected: [], waiting: [] };
+    col.projects.put(id, { id, name: `Hall ${i} ${'with a long name '.repeat(4)}`, channels: [], sim: { enabled: true } });
+  }
+  r.mode = 504;
+  ids.forEach((id, i) => r.stop(id, i + 1));
+  const named = () => ids.filter((_, i) => r.got.some((m) => m.text.includes(`Hall ${i} `)));
+  await r.pass(10);
+  assert.equal(named().length, 19);
+  assert.ok(r.got.every((m) => !m.text.endsWith('…')));
+  assert.ok(r.got.length <= 4, `${r.got.length}`);
+  await r.pass(120 * 60);
+  const tries = ids.map((_, i) => r.got.filter((m) => m.text.includes(`Hall ${i} `)).length);
+  assert.ok(Math.max(...tries) - Math.min(...tries) <= 1, `each gets its turn: ${tries}`);
+});
+
+test('another reason for the same stop goes out at once, but not again and again', async (t) => {
+  const r = await rig(t);
+  r.stop('a', 1);
+  await r.pass(3);
+  for (let i = 0; i < 6; i++) {
+    r.states.a.stopReason = detailOf(i % 2 ? 1 : 2);
+    await r.pass(3);
+    if (!i) assert.ok(r.has(2));
+  }
+  assert.equal(r.got.length, 2);
+});
+
+test('a quiet alert only goes to a place that wants them', async (t) => {
+  const quiet = (r, on) => { r.states.a.waiting = on ? [{ kind: 'wait', subject: 'dosing', label: 'Dosing', detail: 'EC is too high. Add fresh water.' }] : []; };
+  const r = await rig(t);
+  quiet(r, true);
+  await r.pass(100);
+  assert.equal(r.got.length, 0);
+  quiet(r, false);
+  await r.pass(3);
+  const other = await rig(t, { quiet: true, over: true });
+  quiet(other, true);
+  await other.pass(100);
+  assert.match(other.arrived[0].text, /Dosing has waited more than a day for you\. EC is too high/);
+  quiet(other, false);
+  await other.pass(100);
+  assert.match(other.arrived.at(-1).text, /over/);
+  assert.equal(other.arrived.length, 2);
+});
+
 test('a hub that starts again before the server has answered does not send a stop each time', async (t) => {
   const r = await rig(t);
   r.mode = 'nothing';

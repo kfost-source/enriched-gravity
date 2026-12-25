@@ -6,7 +6,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { message, waits } from '../public/js/alert-words.js';
+import { LINES, isQuiet, message, waits } from '../public/js/alert-words.js';
 import { alsoShow, howEnded, openAlerts } from './alerts.js';
 import { cfg } from './config.js';
 import { uptime } from './clock.js';
@@ -67,10 +67,10 @@ const isOn = (d) => d.enabled && !known.off.includes(d.id);
 /** The same problem has the same key, also in another copy of the database. */
 const keyOf = (a) => `${a.project ?? ''} ${a.kind} ${a.subject} ${Number(a.simulated)}`;
 /** These say with their detail what stopped. If that changes, it is news. */
-const reasonOf = (a) => (['stop', 'dosing', 'off', 'pump'].includes(a.kind) ? a.detail || null : a.joined ? String(a.joined) : null); // joined: one more device reports the same leak
+const reasonOf = (a) => (['stop', 'dosing', 'off', 'pump', 'wait'].includes(a.kind) ? a.detail || null : a.joined ? String(a.joined) : null); // joined: one more device reports the same leak
 /** What makes an open alert another one than before. For a stop, that is also when it began. */
 const markOf = (a) => (a.kind === 'stop' ? `${a.opened} ${reasonOf(a) ?? ''}` : reasonOf(a));
-const isNews = (a, t) => (!a.simulated || waits(a)) && !a.acked && !(a.snoozed > t);
+const isNews = (d, a, t) => (d.quiet || !isQuiet(a)) && (!a.simulated || waits(a)) && !a.acked && !(a.snoozed > t);
 /** The hub itself pressed the emergency stop, or a dosing pump runs that nobody stops. That does not wait for others. */
 const isUrgent = (a) => a.kind === 'pump' || (a.kind === 'stop' && !!a.detail);
 
@@ -86,7 +86,7 @@ const BOOT = uptime(), STARTED = now();
 const QUEUES = ['stop', 'rest'];
 const queueOf = (key) => (key.split(' ')[1] === 'stop' ? 'stop' : 'rest');
 /** For `sent`: also after a restart, a stop is not taken for one before it. */
-const nameOf = ([key, a]) => (a.kind === 'stop' ? `${key} ${a.opened}` : key);
+const nameOf = ([key, a]) => (a.kind === 'stop' ? `${key} ${markOf(a)}` : key);
 function of(d) {
   let o = working.get(d.id);
   if (o) return o;
@@ -147,7 +147,7 @@ function consider(d, o, w, open, t, up) {
     w.over.delete(key); // it is back
   }
   for (const key of w.seen.keys()) if (!there.has(key)) w.seen.delete(key);
-  const news = [...there].filter(([, a]) => isNews(a, t));
+  const news = [...there].filter(([, a]) => isNews(d, a, t));
   // A stop is known by when it began, too: after a start, `told` can still have one that is over.
   const due = news.filter(([key, a]) => !told[key] || (a.kind === 'stop' && told[key].opened !== a.opened) || (reasonOf(a) && reasonOf(a) !== told[key].detail));
   const again = d.remind ? news.filter(([key, a]) => !due.some(([k]) => k === key) && t - told[key].at >= d.remind * MINUTE) : [];
@@ -182,8 +182,18 @@ function consider(d, o, w, open, t, up) {
     if (w.sent.length >= PER_HOUR + room) return;
   }
 
+  let turns = due; // who goes to the end of the line first
+  if (w.name === 'stop') { // each stop is named, so there are only so many in a message. Those that waited longest go first
+    const before = [...w.tried.keys()], turn = (x) => (untried(x) ? (isUrgent(x[1]) ? -2 : -1) : before.indexOf(x[0]));
+    turns = [...due].sort((a, b) => turn(a) - turn(b)).slice(0, LINES);
+    due.splice(0, Infinity, ...due.filter((x) => turns.includes(x)));
+    again.splice(LINES - due.length);
+  }
   const over = new Map(w.over), ends = (which) => [...over.values()].map((x) => x.a).filter((a) => which(a.why));
-  for (const [key, a] of due) w.tried.set(key, markOf(a));
+  for (const [key, a] of turns) {
+    w.tried.delete(key);
+    w.tried.set(key, markOf(a));
+  }
   for (const x of over.values()) x.tries++;
   w.busy = true;
   w.tryAt = up;
@@ -218,7 +228,8 @@ function consider(d, o, w, open, t, up) {
 function settle(d, w, alerts, over) {
   const told = (known.told[d.id] ??= {});
   for (const [key, a] of alerts) {
-    if (w.seen.get(key)?.id !== a.id) { // it ended while the message was on its way. If there is one again, that is another
+    const seen = w.seen.get(key); // a stop that could only be saved now has got another id
+    if (seen?.id !== a.id && !(a.kind === 'stop' && seen?.opened === a.opened)) { // it ended while the message was on its way. If there is one again, that is another
       if (!w.over.has(key)) ended(d, w, key, a);
       continue;
     }
@@ -283,13 +294,14 @@ export function startNotify() {
 const view = (d) => {
   const o = working.get(d.id);
   return {
-    id: d.id, type: d.type, host: d.host, lan: !!d.lan, plain: d.plain, token: d.token, detail: d.detail, named: d.named, over: d.over, remind: d.remind,
+    id: d.id, type: d.type, host: d.host, lan: !!d.lan, plain: d.plain, token: d.token, detail: d.detail, named: d.named, over: d.over, quiet: !!d.quiet, remind: d.remind,
     enabled: isOn(d), why: isOn(d) ? null : d.why, last: o?.last ?? null, failing: isOn(d) && !!o?.queues.some((w) => w.fails >= FAILING),
   };
 };
 function options(b) {
-  if (![0, 1, 2].includes(b.detail) || typeof b.named !== 'boolean' || typeof b.over !== 'boolean' || !REMIND.includes(b.remind)) throw new HttpError(400, 'bad_value');
-  return { detail: b.detail, named: b.named, over: b.over, remind: b.remind };
+  const { quiet = false } = b; // a page from before an update does not send it
+  if (typeof quiet !== 'boolean' || ![0, 1, 2].includes(b.detail) || typeof b.named !== 'boolean' || typeof b.over !== 'boolean' || !REMIND.includes(b.remind)) throw new HttpError(400, 'bad_value');
+  return { detail: b.detail, named: b.named, over: b.over, quiet, remind: b.remind };
 }
 const SAY = {
   blocked: 'The hub never sends messages to this address. It leads to this computer itself, to the hub, or to a range that is not for servers.',

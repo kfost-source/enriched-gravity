@@ -2,13 +2,13 @@
 // Alerts: what needs attention now, what is snoozed, and what happened before.
 import { h, clear, icon, blank, toast, busy, errorState, ago, dateTime, hubNow, stacked } from '../dom.js';
 import { api } from '../api.js';
-import { waits, words as say } from '../alert-words.js';
+import { isQuiet, waits, words as say } from '../alert-words.js';
 
 /** One alert in words, with times as this browser writes them. */
 export const words = (a, over) => say(a, over, dateTime);
 export const isSnoozed = (a) => a.snoozed > hubNow();
 /** Counted on the menu: real or waiting for the owner, not snoozed, not yet seen. */
-export const needsAttention = (a) => (!a.simulated || waits(a)) && !a.acked && !isSnoozed(a);
+export const needsAttention = (a) => !isQuiet(a) && (!a.simulated || waits(a)) && !a.acked && !isSnoozed(a);
 
 function lasted(ms) {
   const min = Math.max(1, Math.round(ms / 60_000));
@@ -53,7 +53,7 @@ export function alertsView(main, refresh) {
       icon(a.kind === 'offline' || a.kind === 'silent' ? 'offline' : 'alert'),
       h('div.grow', h('h3', title), h('p', text),
         a.recovering ? h('p.small', 'Better now. The alert ends once this has lasted a little while.') : null,
-        h('p.small.muted', h('a.in-text', { href: `#/p/${a.project}/${a.kind === 'offline' ? 'hardware' : ['dosing', 'off', 'pump'].includes(a.kind) && a.subject !== 'schedules' ? 'dosing' : ['stop', 'limited', 'unprotected', 'off'].includes(a.kind) ? 'automation' : 'dashboard'}` }, a.projectName), ` · Since ${dateTime(a.opened)} (`, h('span', { 'data-ago': a.opened }, ago(a.opened)), ')'),
+        h('p.small.muted', h('a.in-text', { href: `#/p/${a.project}/${a.kind === 'offline' ? 'hardware' : ['dosing', 'off', 'pump', 'wait'].includes(a.kind) && a.subject !== 'schedules' ? 'dosing' : ['stop', 'limited', 'unprotected', 'off'].includes(a.kind) ? 'automation' : 'dashboard'}` }, a.projectName), ` · Since ${dateTime(a.opened)} (`, h('span', { 'data-ago': a.opened }, ago(a.opened)), ')'),
         h('div.row.wrap', a.simulated ? h('span.chip.aqua', 'Simulation') : null, a.acked ? h('span.chip', icon('check', 13), h('span', 'Acknowledged ', h('span', { 'data-ago': a.acked }, ago(a.acked)))) : null, quiet ? h('span.chip', `Snoozed until ${dateTime(a.snoozed)}`) : null)),
       h('div.alert-acts', a.kind === 'off' && a.subject !== 'plan' ? h('button.btn.sm', { type: 'button', on: { click: act(() => api.post(`/api/projects/${a.project}/${a.subject === 'dosing' ? 'dosing' : 'automation'}/off`), 'It stays off', true) } }, 'Leave it off') : null, a.acked ? null : h('button.btn.sm.primary', { type: 'button', on: { click: act(() => api.post(`/api/alerts/${a.id}/acknowledge`, { sources: a.sources }), 'Acknowledged') } }, 'Acknowledge'),
         quiet ? h('button.btn.sm', { type: 'button', on: { click: snooze(0, 'Snooze ended') } }, 'End snooze') : pick, gone));
@@ -71,7 +71,7 @@ export function alertsView(main, refresh) {
     shown = open.map((a) => a.id);
     sig = next;
     const held = document.activeElement?.closest?.('.alert'), label = document.activeElement?.textContent;
-    const active = open.filter((a) => !isSnoozed(a)).sort((a, b) => (b.kind === 'pump') - (a.kind === 'pump') || a.simulated - b.simulated || !!a.acked - !!b.acked || b.id - a.id), quiet = open.filter(isSnoozed);
+    const active = open.filter((a) => !isSnoozed(a)).sort((a, b) => (b.kind === 'pump') - (a.kind === 'pump') || isQuiet(a) - isQuiet(b) || a.simulated - b.simulated || !!a.acked - !!b.acked || b.id - a.id), quiet = open.filter(isSnoozed);
     clear(now).append(...(active.length ? [h('h2.sr-only', 'Open'), ...active.map(card)] : [h('div.card', blank({ ic: 'check', title: quiet.length ? 'Everything open is snoozed' : 'No alert is open' }))]));
     clear(later).append(...(quiet.length ? [h('h2.mt-lg', 'Snoozed'), ...quiet.map(card)] : []));
     if (held) {

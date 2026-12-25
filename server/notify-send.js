@@ -59,17 +59,19 @@ const portOf = (url) => Number(url.port) || (url.protocol === 'https:' ? 443 : 8
  * has to wait is also asked from the name server directly, which waits for nobody, but does not know the names that only this
  * computer knows. If that does not help, the hub goes by what was found last. Wherever an address comes from, it is checked. */
 const looking = new Map(); // name -> the look-up on its way
-const found = new Map(); // name -> { list, up }
-function remember(host, list) {
-  for (const [k, x] of found) if (uptime() - x.up >= REMEMBER) found.delete(k);
-  if (list.length) found.set(host, { list, up: uptime() });
+const found = new Map(); // name -> { list, up }, an address that was allowed
+const late = new Map(); // the same, for what this computer said last, which nobody has checked yet
+const isFresh = (x) => !!x && uptime() - x.up < REMEMBER;
+function remember(map, host, { list, up = uptime() }) {
+  for (const [k, x] of map) if (!isFresh(x)) map.delete(k);
+  if (list.length) map.set(host, { list, up });
 }
 function lookUp(host) {
   if (!looking.has(host)) {
     const answer = new Promise((resolve, reject) => dns.lookup(host, { all: true }, (e, list) => {
       looking.delete(host);
       if (e) return reject(e);
-      remember(host, list);
+      remember(late, host, { list });
       resolve({ list });
     }));
     answer.catch(() => {}); // whoever asked may have stopped waiting
@@ -113,10 +115,10 @@ function check(list) {
 async function find(url, allow, known) {
   const host = hostOf(url), family = net.isIP(host), own = new URL(cfg.origin);
   if (host.replace(/\.$/, '') === hostOf(own) && portOf(url) === portOf(own)) throw new NotSent('blocked');
-  const take = ({ list, isDirect }) => {
-    const there = check(list);
+  const take = (x) => {
+    const there = check(x.list);
     allow(there);
-    if (isDirect) remember(host, list);
+    if (!family) remember(found, host, x); // an earlier one keeps its time
     return there;
   };
   if (family) return take({ list: [{ address: host, family }] });
@@ -132,8 +134,15 @@ async function find(url, allow, known) {
       refused = e; // a name server can know less than this computer does, or something else
     }
   }
-  const before = known ? found.get(host) : null, isGone = second.error?.errors?.every((e) => e.code === 'ENOTFOUND'); // both say that there is no such name
-  if (before && !isGone && uptime() - before.up < REMEMBER) return take(before);
+  const isGone = second.error?.errors?.every((e) => e.code === 'ENOTFOUND'); // both say that there is no such name
+  // Then what was found last. One wrong answer, as from the Wi-Fi of a hotel, does not replace the address that worked.
+  if (known && !isGone) for (const x of [late.get(host), found.get(host)].filter(isFresh)) {
+    try {
+      return take(x);
+    } catch (e) {
+      refused = e;
+    }
+  }
   if (refused) {
     const { list } = await soon(asked); // this computer may only be slow
     if (list) return take({ list });

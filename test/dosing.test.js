@@ -966,3 +966,63 @@ test('rounds that end after their first dose do not leave out the second nutrien
     assert.ok(a > 60 && Math.abs(a - b) <= 25, `${name}: A ${a}, B ${b}, ${rig.status.text}`);
   }
 });
+
+test('what only the owner can end: known at once, and due after a day of the same', () => {
+  const FINE = { ph: [5.5, 7.5], ec: [1.2, 1.8] }, r = new Rig({ ec: 1.6 });
+  r.targets = FINE;
+  const leap = (ms) => { for (const k of Object.keys(r.reports)) r.reports[k].t += ms - 1000; r.tick(ms); r.run(3 * MIN); }; // a long time, in one look
+  const steps = (hours) => { for (let i = 0; i < hours * 120; i++) { for (const k of Object.keys(r.reports)) r.reports[k].t = r.t + 29_000; r.tick(30_000); } };
+  r.run(5 * MIN);
+  assert.equal(r.state.needs, undefined, 'all is well');
+  // A calibration.
+  r.calibrated = { ph: START - 400 * DAY, ec: START };
+  r.run(MIN);
+  assert.match(r.state.needs.text, /^The calibration of the pH probe is overdue\. Nothing is dosed until/);
+  steps(23);
+  assert.equal(r.state.needs.isDue, false);
+  // While it cannot be told, time goes on, but nothing begins, and nothing ends.
+  r.mixer = 0;
+  steps(2);
+  assert.equal(r.state.needs.isDue, false, 'nobody knows now');
+  r.mixer = 1;
+  r.run(MIN);
+  assert.equal(r.state.needs.isDue, true);
+  r.mixer = 0;
+  r.run(2 * MIN);
+  assert.equal(r.state.needs.isDue, true);
+  r.mixer = 1;
+  r.calibrated = { ph: START, ec: START };
+  r.run(MIN);
+  assert.equal(r.state.needs, undefined, 'done');
+  // No range, and then dosing is switched off.
+  r.targets = {};
+  r.run(MIN);
+  assert.match(r.state.needs.text, /no pH and EC range/);
+  r.on = false;
+  r.tick();
+  assert.equal(r.state.needs, undefined);
+  r.on = true;
+  // Too much salt in the water. It is measured again and again, and that is no other alert.
+  r.targets = { ph: [5.5, 7.5], ec: [1, 1.2] };
+  r.run(5 * MIN);
+  assert.match(r.state.needs.text, /Add fresh water/);
+  leap(DAY);
+  assert.equal(r.state.needs.isDue, true, 'also when the computer slept');
+  r.targets = FINE;
+  r.run(5 * MIN);
+  assert.equal(r.state.needs, undefined);
+  // A state that somebody changed by hand.
+  r.state.needs = { text: 5 };
+  r.run(MIN);
+  assert.equal(r.state.needs, undefined);
+});
+
+test('a pump that the plan does not have is missing, and one that it has is not', () => {
+  const { acid: _, ...noAcid } = PLAN;
+  const r = new Rig({ ec: 1.6 }, noAcid); // pH 7
+  r.run(20 * MIN);
+  assert.match(r.state.needs.text, /pH is too high, and there is no pump for pH down/);
+  const other = new Rig({ ec: 1.6 });
+  other.run(20 * MIN);
+  assert.equal(other.state.needs, undefined);
+});

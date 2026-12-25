@@ -250,6 +250,7 @@ test('an address from a name server, or from an earlier message, is checked like
   assert.deepEqual(await test(undefined, { dead: [], other: {} }), ['unreached', []], 'both say that there is no such name');
   s.names = { 'push.home': ['192.168.7.66'] };
   assert.deepEqual(await test(null, { dead: [] }), ['changed', []], 'what this computer finds comes first');
+  assert.deepEqual(await test(null), arrives, 'but one wrong answer does not replace the address that worked');
   await s.hub.restart(); // nothing was found earlier
   await s.owner.stepUp();
   s.names = { 'push.home': [HOME] };

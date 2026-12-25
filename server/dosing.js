@@ -17,6 +17,7 @@ const JUMP = { ph: 1, ec: 0.8 }; // more than one dose should ever do
 const FLAT = 0.03; // less than three doses should do
 const DAY = 86_400_000;
 const GRACE_DAYS = 7;
+const NEEDS_MS = DAY; // so long the same thing is missing before the owner hears of it
 const BY_STOP = 'emergency stop', BY_SWITCH = 'dosing was switched off';
 /** The reason in `blocked` for a pump that the owner has switched off. */
 export const BY_OWNER = 'it was switched off by hand';
@@ -414,7 +415,7 @@ export function decide(plan, state, input) {
   if (s.away > plan.mixSec * 1000 && !s.dose) s.aim = null;
 
   // 5. Mixing, measuring or a new dose: one of them in each call.
-  let text = null;
+  let text = null, measured = null; // the readings, once they have been steady for long enough
   if (s.phase === 'mixing' && !foreign) {
     if (report(plan.mixer)?.v > 0) s.mixLeft = Math.max(0, s.mixLeft - step); // only while it is really mixed
     if (!s.mixLeft) Object.assign(s, { phase: 'idle', steady: null });
@@ -472,6 +473,7 @@ export function decide(plan, state, input) {
     }
 
     if (!isSteady(now)) return s.steady ? 'Measuring.' : 'Waiting: the readings are still moving.';
+    measured = now;
 
     if (s.aim?.check) {
       const { aim } = s, k = aim.what === 'ec' ? 'ec' : 'ph', way = aim.what === 'acid' ? -1 : 1;
@@ -552,6 +554,28 @@ export function decide(plan, state, input) {
       Object.assign(w, { ages, wait: 0 });
     }
     return w.ms >= plan.steadySec * 1000;
+  }
+
+  // 6. Only the owner can end some waits. After a day of the same one, it is worth a quiet alert.
+  /** What is missing: { text, isMeasured }, null if nothing is, or undefined if that cannot be told now. No numbers that move, or each would be news. */
+  function missing() {
+    if (!on || s.phase === 'stopped') return null; // off, or an alert already
+    if (stop || trouble) return undefined;
+    const probe = calibration(), t = input.targets;
+    if (probe) return { text: `T${probe.slice('Waiting: t'.length)} Nothing is dosed until you calibrate it and write that down on the Dosing tab.` };
+    if (!isRange(t?.ph) || !isRange(t?.ec)) return { text: 'The batch has no pH and EC range for this stage, so nothing is dosed. Set both under “Plant records”, or choose another batch in the plan.' };
+    if (!measured) return old?.isMeasured ? undefined : null;
+    const { ph, ec } = measured, by = (text) => ({ text, isMeasured: true });
+    if (ec > t.ec[1]) return by('EC is too high. Add fresh water: dosing cannot lower it.');
+    if (ec < t.ec[0]) return plan.feeds.length ? null : by('EC is too low, and there is no nutrient pump. Add nutrients by hand, or a pump to the plan.');
+    const what = ph > t.ph[1] ? 'acid' : ph < t.ph[0] ? 'base' : null;
+    return what && !plan[what] ? by(`pH is too ${what === 'acid' ? 'high' : 'low'}, and there is no pump for ${NAMES[what]}. Correct it by hand, or add a pump to the plan.`) : null;
+  }
+  const old = isObject(s.needs) && typeof s.needs.text === 'string' && isAmount(s.needs.ms) ? s.needs : null, need = missing();
+  delete s.needs;
+  if (need || (old && need === undefined)) {
+    const { text, isMeasured = false } = need || old, isSame = text === old?.text, ms = isSame ? old.ms + dt : 0;
+    s.needs = { text, isMeasured, ms, isDue: (isSame && !!old.isDue) || (!!need && ms >= NEEDS_MS) }; // begins only while it is certain
   }
 
   const outputs = Object.fromEntries([...Object.keys(s.leaving), ...pumps.map((p) => p.output)].map((key) => [key, s.phase === 'dosing' && !stop && s.dose.output === key ? 1 : 0]));

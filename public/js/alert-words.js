@@ -19,6 +19,7 @@ export function words(a, over = !!a.recovering, when = String, brief = false) {
     offline: [`${a.subject?.startsWith('l_') ? 'Equipment' : 'Controller'} “${a.label}” ${is} offline`, `Last heard from ${when(a.value)}. Check its power and network.`],
     stop: [over ? 'The emergency stop was pressed' : 'The emergency stop is on', a.detail || 'Every output is told to go to its safe value and stay there until you release the stop.'],
     dosing: [over ? 'Dosing waited for you' : 'Dosing stopped and waits for you', a.detail || ''],
+    wait: [over ? 'Dosing waited more than a day for you' : 'Dosing has waited more than a day for you', a.detail || ''],
     pump: [over ? 'A dosing pump ran although it should be off' : 'A dosing pump runs although it should be off', a.detail || ''],
     off: [`${a.label} ${over ? (a.subject === 'schedules' ? 'were' : 'was') : a.subject === 'schedules' ? 'are' : 'is'} switched off by the hub`, a.detail || ''],
     limited: [over ? `A limit held back ${a.label}` : `A limit holds back ${a.label}`, a.detail ? `Reason: ${a.detail}.` : ''],
@@ -29,11 +30,15 @@ export function words(a, over = !!a.recovering, when = String, brief = false) {
   }[a.kind] || [a.label, ''];
 }
 /** Something that the hub stopped, and that goes on only once the owner has looked. This counts in Simulation, too. */
-export const waits = (a) => ['dosing', 'off', 'pump'].includes(a.kind) || (a.kind === 'stop' && !!a.detail);
+export const waits = (a) => ['dosing', 'off', 'pump', 'wait'].includes(a.kind) || (a.kind === 'stop' && !!a.detail);
+
+/** Nothing is at risk, so no mark on every page counts it, and a message only goes out if the owner chose that. */
+export const isQuiet = (a) => a.kind === 'wait';
 
 const GONE = { limit: ' Its limit was changed.', removed: ' It is not watched any more.', source: ' The project switched between simulation and hardware.' };
-const LINES = 8, LONGEST = 900; // characters: ntfy takes 4096 bytes
-const list = (names) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]);
+export const LINES = 8;
+const LONGEST = 1200, NAME = 60; // characters: ntfy takes 4096 bytes
+const list = (names, most) => (names.length > most ? `${names.slice(0, most).join(', ')} and ${names.length - most} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]);
 /** Names and reasons can come from others, such as an AI connection. In a message they stay on their line, nothing is hidden in them, and a phone
  *  or a chat finds no link or call in them. */
 const plain = (text) => String(text ?? '').replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').replace(/(?![\u200c\u200d])[\p{Cf}\u034f\u115f\u1160\u3164\uffa0]/gu, '')
@@ -48,13 +53,19 @@ const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 1).trimEn
  * @param o detail: 0 none, 1 what it is, 2 also readings and reasons. named: with the names of projects. when: writes a time.
  *   last: no more messages for a while
  */
-export function message({ due = [], open = [], over = [], gone = [] }, { detail = 0, named = true, when = String, last = false } = {}) {
+export function message(groups, o = {}) {
+  const text = build(groups, o);
+  if (text.length <= LONGEST || !(o.detail > 1)) return done(text, o);
+  return done(build(groups, { ...o, detail: 1 }), o); // every name matters more than the reasons
+}
+const done = (text, { last }) => ({ title: 'Enriched Gravity', text: cut(text, LONGEST) + (last ? '\nThere were many messages in the last hour. The next one comes in an hour at the latest. The app shows everything.' : '') });
+function build({ due = [], open = [], over = [], gone = [] }, { detail = 0, named = true, when = String } = {}) {
   [due, open, over, gone] = [due, open, over, gone].map((alerts) => alerts.map(tidy));
-  due.sort((a, b) => (b.kind === 'pump') - (a.kind === 'pump')); // the most urgent first, as a long list is cut
+  due.sort((a, b) => (b.kind === 'pump') - (a.kind === 'pump') || isQuiet(a) - isQuiet(b)); // the most urgent first, as a long list is cut
   const where = (alerts) => {
     const projects = [...new Set(alerts.filter((a) => a.project).map((a) => a.project))];
     if (!projects.length) return 'on the hub';
-    if (named) return `in ${list(projects.map((id) => cut(alerts.find((a) => a.project === id).projectName, 60)))}`;
+    if (named) return `in ${list(projects.map((id) => cut(alerts.find((a) => a.project === id).projectName, NAME)), !detail && alerts.every((a) => a.kind === 'stop') ? LINES : 3)}`;
     return projects.length > 1 ? 'in several projects' : 'in a project';
   };
   const lines = [
@@ -67,10 +78,9 @@ export function message({ due = [], open = [], over = [], gone = [] }, { detail 
     const all = [...due.map((a) => [a, false]), ...open.map((a) => [a, false]), ...over.map((a) => [a, true]), ...gone.map((a) => [a, true])];
     for (const [a, isOver] of all.slice(0, LINES)) {
       const [title, text] = words(a, isOver, when, all.length > 1); // a message has little room
-      lines.push(`- ${a.simulated ? 'Simulation: ' : ''}${named && a.project ? `${a.projectName}: ` : ''}${title}.${detail > 1 && text && !isOver ? ` ${text}` : ''}${GONE[a.why] ?? ''}`);
+      lines.push(`- ${a.simulated ? 'Simulation: ' : ''}${named && a.project ? `${cut(a.projectName, NAME)}: ` : ''}${title}.${detail > 1 && text && !isOver ? ` ${text}` : ''}${GONE[a.why] ?? ''}`);
     }
     if (all.length > LINES) lines.push(`And ${all.length - LINES} more.`);
   }
-  const end = last ? '\nThere were many messages in the last hour. The next one comes in an hour at the latest. The app shows everything.' : '';
-  return { title: 'Enriched Gravity', text: cut(lines.join('\n'), LONGEST) + end };
+  return lines.join('\n');
 }
