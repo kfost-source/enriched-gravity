@@ -66,13 +66,13 @@ export function channelForm(kind, { project, reload, done, old, off }) {
   const val = (el) => (el.value.trim() === '' ? undefined : el.valueAsNumber);
 
   const range = h('div.col.gap-lg', row(field('Unit', unit), field('Lowest', min), field('Highest', max), sensor ? null : field('Step', step)));
-  const warnings = sensor ? row(field('Warn below (optional)', warnLow), field('Warn above (optional)', warnHigh)) : null;
+  const warnRow = sensor ? row(field('Warn below (optional)', warnLow), field('Warn above (optional)', warnHigh)) : null;
   const usualField = h('div'), usualHint = 'Shown in Simulation, a little up and down, until a controller sends real readings.';
   const onOff = h('p.small.muted', 'An on/off sensor that you add yourself cannot warn about its state yet, for example that a leak was found. The dashboard and the history show it.');
   const draw = () => {
     onOff.classList.toggle('hidden', !sensor || type !== 'boolean' || old?.warnHigh != null || old?.warnLow != null);
     range.classList.toggle('hidden', type === 'boolean');
-    warnings?.classList.toggle('hidden', type === 'boolean');
+    warnRow?.classList.toggle('hidden', type === 'boolean');
     if (sensor) return usualField.replaceChildren(type === 'number' ? field('Usual value (optional)', usual, usualHint) : field('Usual state', usualOn, 'Shown in Simulation, until a controller sends real readings.'));
     const lo = val(min), hi = val(max), off = type === 'boolean' ? 0 : lo < hi ? safeValue({ type, min: lo, max: hi }) : null;
     offText.textContent = `It starts ${off === null ? 'at its “off” value' : type === 'boolean' || off === 0 ? 'off' : `at ${off}${unit.value.trim() ? ` ${unit.value.trim()}` : ''}, its “off” value`}, and nothing is sent until you switch it. An emergency stop sets the same value. You can change what “off” means, and set limits, on the Automation tab. This adds only the button: your controller has to know the output by its key, and a device found by the program at home has to be approved on that computer first.`;
@@ -147,7 +147,7 @@ export function channelForm(kind, { project, reload, done, old, off }) {
     field('Name', name),
     old ? null : h('div', types),
     range, onOff, sensor ? (simulated || fixed || !project().sim ? null : usualField) : old ? h('p.small.muted', type === 'number' ? 'The range and the step can change only while it is off. What “off” means, and limits, are on the Automation tab.' : 'What “off” means, and limits, are on the Automation tab.') : offText,
-    old ? [warnings, ...rest] : h('details.data', h('summary', sensor ? 'Warnings, group and key' : 'Group and key'), h('div.col.gap-lg.mt', warnings, ...rest)),
+    old ? [warnRow, ...rest] : h('details.data', h('summary', sensor ? 'Warnings, group and key' : 'Group and key'), h('div.col.gap-lg.mt', warnRow, ...rest)),
     !old && !sensor && project().aiControl ? h('div.notice.warn', icon('alert'), h('div', 'AI control is on in this project, so an AI connection with permission may switch this output, too.')) : null,
     datalist('units', UNITS), datalist('groups', [...new Set(project().channelDefs.map((c) => c.group))])),
   error: err, actions: [{ label: 'Cancel' }, { label: old ? 'Save' : sensor ? 'Add sensor' : 'Add output', kind: 'primary', run: save }] });

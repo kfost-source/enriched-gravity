@@ -13,7 +13,7 @@ const FILES = { daily: 'Daily summary of every sensor', hourly: 'Hourly summary 
 /** @param fit begin with the time that has readings, if that is only a small part of the period */
 export function historyView(body, { id, channelDefs, settings: { units } }, fit) {
   const channels = channelDefs.filter((c) => !(c.labels && c.type === 'number')).map((c) => ({ ...c, labels: undefined })); // a state has no average
-  if (!channels.length) return body.append(h('div.card', blank({ ic: 'chart', title: 'Nothing is measured yet', text: 'History fills by itself once this project has sensors.' }))), { add() {}, destroy() {} };
+  if (!channels.length) return body.append(h('div.card', blank({ ic: 'chart', title: 'Nothing is measured yet', text: 'History fills by itself once this project has sensors.' }))), { untouched: () => fit, add() {}, destroy() {} };
   const base = `/api/projects/${id}`;
   let channel = (channels.find((c) => c.kind === 'sensor') ?? channels[0]).key, chart = null, minutes = 30 * DAY, live = false; // live: it shows single readings, and grows with each
   const plot = h('div.mt');
@@ -43,5 +43,5 @@ export function historyView(body, { id, channelDefs, settings: { units } }, fit)
   body.append(
     h('section.card', field('Sensor or output', select(channels.map((c) => [c.key, c.label]), channel, (v) => { channel = v; draw(); })), plot),
     h('section.card.mt-lg', h('h2', 'Download for a spreadsheet'), h('div.form-grid.mt', field('What', select(Object.entries(FILES), what, (v) => { what = v; aim(); })), spanField), hint, h('div.mt', link)));
-  return { add(v, timeOf) { if (live && v[channel] !== undefined) chart.add(timeOf(channel), v[channel]); }, destroy: () => chart?.destroy() };
+  return { untouched: () => fit, add(v, timeOf) { if (live && v[channel] !== undefined) chart.add(timeOf(channel), v[channel]); }, destroy: () => chart?.destroy() };
 }

@@ -211,6 +211,14 @@ test('simulated and live readings are summed up apart, and only the source in us
   assert.deepEqual((await shown())[0], [hour, 90, 90, 90]);
   assert.match((await get(`${P()}/export?what=daily&tz=UTC`)).headers.get('content-disposition'), /-daily-simulated-/);
   assert.ok((await shown()).every((p) => p[0] !== hour + HOUR), 'no live reading among the simulated ones');
+  // An hour that is not summed up yet counts by its single readings, and a finished one only if it is of the source in use.
+  const only = (table, ...row) => withDb((db) => { db.exec('DELETE FROM samples; DELETE FROM hourly'); db.prepare(`INSERT INTO ${table} VALUES (${row.map(() => '?').join()})`).run(...row); });
+  only('samples', id, key, Date.now() - 5 * 60_000, 3);
+  assert.deepEqual([await older(Date.now() - 2 * 60_000), await older(Date.now() - 10 * 60_000)], [true, false]);
+  for (const [simulated, expected] of [[0, false], [1, true]]) {
+    only('hourly', id, key, simulated, thisHour - 3 * HOUR, 60, HOUR, 5, 4, 6);
+    assert.equal(await older(thisHour - HOUR), expected);
+  }
 });
 
 test('a chart keeps short peaks, gets a fair average, and finer readings when zoomed in', async () => {

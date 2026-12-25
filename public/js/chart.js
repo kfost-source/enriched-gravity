@@ -245,6 +245,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     if (!summary) {
       if (whole.older) return; // not the beginning but the end of a silence, and that has to be seen
       since = first;
+      whole.series.step = 10_000; // only a short time is shown, so each reading that the hub keeps counts here too
       return drawTools();
     }
     if (end - first > (minutes * MIN) / 10) return;

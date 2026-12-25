@@ -52,13 +52,14 @@ export async function tidyChecks(fx, check, shots, axe) {
         }
       });
       await check(`${size}: what is wrong is said beside the button, also in a low window`, async () => {
-        const low = await fx.page({ width: size === 'phone' ? 667 : 375, height: size === 'phone' ? 375 : 667, cookies: hub.cookies });
-        for (const [opens, saves, says] of [['Change password', 'Change password', /at least 12/], ['Restore from a file', 'Check and prepare', /Choose the backup file/]]) {
+        const low = await fx.page({ width: size === 'phone' ? 667 : 1024, height: 375, cookies: hub.cookies });
+        for (const [opens, saves, says] of [['Change password', 'Change password', /at least 12/], ['Make a backup', 'Make backup', /not the same/], ['Restore from a file', 'Check and prepare', /Choose the backup file/]]) {
           await low.goto(`${hub.origin}/#/`);
           await low.eval(`(location.hash = '#/security', 1)`);
           await low.until(`[...document.querySelectorAll('main button')].some((b) => b.innerText.trim() === '${opens}')`);
           await low.eval(`([...document.querySelectorAll('main button')].find((b) => b.innerText.trim() === '${opens}').click(), 1)`);
           await low.until(`document.querySelector('.modal')`);
+          await low.eval(`(() => { const e = document.querySelectorAll('.modal .input[type="password"]')[1]; e.value = 'x'; e.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
           await low.eval(`([...document.querySelectorAll('.modal .actions button')].find((b) => b.innerText.trim() === '${saves}').click(), 1)`);
           await low.until(`document.querySelector('.modal .error').textContent`);
           assert.match(await low.eval(`document.querySelector('.modal .error').textContent`), says);
@@ -148,6 +149,10 @@ export async function tidyChecks(fx, check, shots, axe) {
         await picture('first-day');
         const shape = await page.eval(`document.querySelector('.chart .line').getAttribute('d')`);
         await page.until(`document.querySelector('.chart .line').getAttribute('d') !== ${JSON.stringify(shape)}`, 'a new reading in the chart');
+        const design = (await hub.call('GET', `/api/projects/${fresh.id}`)).project;
+        await hub.call('PATCH', `/api/projects/${fresh.id}`, { settings: { ...design.settings, units: 'imperial' } });
+        await new Promise((r) => setTimeout(r, 1500));
+        await page.until(`${drawn} && document.querySelector('.chart-where').innerText.includes('Readings since')`, 'the same chart after a change elsewhere');
         await press('24 hours');
         await page.until(`document.querySelector('.chart-where').innerText.includes('Zoom with') && ${drawn}`);
         assert.equal(await marked(), '24 hours');
