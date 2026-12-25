@@ -5,7 +5,6 @@ import json
 import threading
 import time
 
-import eg_wifi
 from eg_topics import Claimed, Topics
 
 
@@ -19,8 +18,7 @@ class FakeIO:
         self.topics = FakeTopics(self)
         self.listeners = {}  # MQTT topic -> function(text) of the pretend device that takes commands there
         self.web = {}        # address -> function(method, path, body) of a pretend Wi-Fi device: its answer, or None if it knows no such path
-        self.wifis = eg_wifi.Wifi(background=False, fetch=self.fetch, clock=lambda: self.clock_ms() / 1000)
-        self.wifis.logins = {}
+        self._wifis = None
         self.entities = {}   # Home Assistant entity -> its state, "on" or "off"
         self.broken = False  # nothing answers
         self.garbled = None  # or a byte: answers from I2C and MQTT hold nothing else, as from a floating or shorted bus
@@ -67,7 +65,17 @@ class FakeIO:
     def mqtt(self, claim):
         return Claimed(self.topics, claim)
 
+    @property
+    def wifis(self):
+        """The connection to pretend Wi-Fi devices."""
+        import eg_wifi  # only when it is needed, because a board cannot load it
+        if self._wifis is None:
+            self._wifis = eg_wifi.Wifi(background=False, fetch=self.fetch, clock=lambda: self.clock_ms() / 1000)
+            self._wifis.logins = {}
+        return self._wifis
+
     def wifi(self, claim):
+        import eg_wifi
         return eg_wifi.Claimed(self.wifis, claim)
 
     def fetch(self, address, method, path, headers, body, seconds):
