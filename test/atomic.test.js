@@ -12,7 +12,7 @@ import path from 'node:path';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-test-'));
 process.env.EG_DATA_DIR = dataDir;
 process.env.EG_ORIGIN = '';
-const { col, db, auditTail, transaction } = await import('../server/store.js');
+const { col, db, auditTail, onceSaved, transaction } = await import('../server/store.js');
 const { registerProjects, validateSettings } = await import('../server/projects.js');
 const { registerAuth, initSetup } = await import('../server/auth.js');
 const { registerOAuth } = await import('../server/oauth.js');
@@ -264,6 +264,24 @@ test('a transaction undoes mixed changes in the right order', () => {
   }), /stop/);
   assert.deepEqual(everything(), before);
   assert.equal(col.tokens.get('t_x'), doc, 'the same object is back in place');
+});
+
+test('what waits for a change to be saved runs once, after it, and never turns it into a failure', (t) => {
+  const said = [], see = () => said.push(col.tokens.get('t_once')?.n), log = t.mock.method(process.stderr, 'write', () => true), out = t.mock.method(process.stdout, 'write', () => true);
+  onceSaved(see);
+  assert.deepEqual(said, [undefined], 'without a transaction: now');
+  assert.throws(() => transaction(() => { onceSaved(see); throw new Error('stop'); }), /stop/);
+  assert.equal(transaction(() => {
+    onceSaved(() => { throw new Error('simulated'); });
+    transaction(() => onceSaved(see));
+    onceSaved(see);
+    col.tokens.put('t_once', { id: 't_once', n: 1 });
+    return 'done';
+  }), 'done');
+  assert.deepEqual(said, [undefined, 1]);
+  const lines = [...log.mock.calls, ...out.mock.calls].map((c) => c.arguments[0]).join('');
+  t.mock.restoreAll();
+  assert.match(lines, /simulated/);
 });
 
 test('a step-up for a session that has just ended is refused', () => {

@@ -264,6 +264,20 @@ test('a sign-in that could not be saved leaves the browser trusted', async () =>
   assert.ok(col.sessions.get(s.session.hash));
 });
 
+test('a sign-in that could not be saved leaves the live views of that browser open', async () => {
+  const password = 'correct horse battery staple 42', p = setup(), s = signIn();
+  col.meta.put('owner', { username: 'kurt', pwHash: await S.hashPassword(password), recovery: [S.sha256(S.normalizeRecovery('AAAA-BBBB-CCCC'))] });
+  const view = watch(p.id, s), again = () => call('POST /api/auth/login', {}, { username: 'kurt', password, code: 'AAAA-BBBB-CCCC' }, s);
+  db.exec("CREATE TEMP TRIGGER broken BEFORE INSERT ON audit WHEN NEW.action = 'login' BEGIN SELECT RAISE(ABORT, 'simulated disk error'); END");
+  await assert.rejects(async () => again(), /simulated disk error/);
+  db.exec('DROP TRIGGER broken');
+  assert.equal(view.ended, false);
+  p.command(10);
+  assert.match(view.got.at(-1), /valve_open/);
+  await again();
+  assert.equal(view.ended, true, 'and once it is saved they end');
+});
+
 /* ----- audit log ----- */
 
 test('a flood of sign-in attempts does not flood the audit log', async () => {
