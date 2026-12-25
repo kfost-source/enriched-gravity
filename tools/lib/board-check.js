@@ -69,6 +69,17 @@ export async function boardChecks(fx, check, shots, axe) {
         }
         await report({ fan_0: 0 }, { refused: { [id]: 'the door is open' } });
         await page.until(`${card('fan_0')}.innerText.includes('The controller did not carry this out: the door is open')`);
+        // A reading that says itself that nobody knows how old it is.
+        await report({ level_3: [47, null] });
+        await page.until(`${card('level_3')}.classList.contains('stale') && ${card('level_3')}.innerText.includes('Age not known yet')`, 'the unknown age');
+        assert.match(await page.eval(`${card('level_3')}.innerText`), /47/);
+        assert.deepEqual(await edge('level_3'), ['solid', true]);
+        assert.ok(await page.eval(`${card('level_3')}.querySelector('.state').checkVisibility()`));
+        if (shots) await page.screenshot(path.join(shots, `${size}-board-unknown-age.png`));
+        if (source) await axeCheck(page, source);
+        await report({ level_3: 50 });
+        await page.until(`!${card('level_3')}.classList.contains('stale')`, 'a reading from now');
+
         // Made-up values: a dashed edge, no green light, and the page says that the equipment is ignored.
         await hub.call('PATCH', `/api/projects/${site.id}`, { sim: true });
         await page.until(`document.querySelector('.pretend .compact .widget[data-key="level_4"]:not(.stale)') && document.querySelector('main').innerText.includes('so what Shed computer sends is ignored')`, 'the simulation');

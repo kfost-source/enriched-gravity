@@ -494,6 +494,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     el,
     key: ch.key,
     add(t, v) {
+      if (!t) return; // nobody knows when that was
       for (const set of [whole, part]) {
         if (!set || t > set.to) continue;
         set.series.add(t, v);
