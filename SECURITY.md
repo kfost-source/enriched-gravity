@@ -472,7 +472,7 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   Python modules that a driver uses are not noticed; `approve` names them. No driver is
   confined, so read it before you test or approve it: see [hardware/DEVICES.md](hardware/DEVICES.md).
 
-- **The program at home** (`hardware/home.py`) offers the hub the names of sensors that it finds over MQTT or in Home Assistant, only after a yes on that
+- **The program at home** (`hardware/home.py`) offers the hub the names of sensors that it finds over MQTT, in your Wi-Fi, over Modbus and in Home Assistant, only after a yes on that
   computer, and sends readings only for the names that the owner added in the app. Whoever controls the hub could therefore read any sensor that was
   offered. They can't reach an output this way: outputs need `devices.json` and its approval on that computer. The pairing code goes only to the
   address that was typed, over HTTPS, and follows no redirect.
@@ -480,6 +480,11 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   used. Without TLS, the client connects only to addresses on a private network; whoever is on that network can then read the password
   and the messages. Whoever can write to the MQTT server can send false readings and switch its devices past every limit here. A limit
   on an MQTT switch also ends with the network, so the device needs one of its own.
+- **Wi-Fi devices without a server.** The program looks for them only after a yes on that computer, and only at private addresses. Each answer is checked
+  for the device's own number before it counts or anything is switched. That catches a changed address, not somebody in your network who
+  pretends to be the device. Answers have a size and time limit, and no redirect is followed. Passwords stay in `wifi-passwords.json` on that computer. First-generation
+  Shelly and Tasmota devices get theirs without encryption, so whoever is on that network can read it. A Shelly says who it is first; a Tasmota with a password can't,
+  so another device at its address could get that password once.
 - **Home Assistant.** Its access token stays in a file of its own on the computer at home, readable by that user only. It is never printed and never goes to the hub.
   The program sends it only to the address that was typed, follows no redirect, uses no proxy, and without HTTPS connects only to addresses on a private
   network; whoever is on that network can then read the token. The token can do whatever its user can in Home Assistant, so make one for a user without

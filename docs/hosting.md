@@ -30,12 +30,13 @@ is only valid on that computer.
 
 ## Connect your equipment
 
-Open a project and go to **Hardware**. There are three ways, and a project can use all of them:
+Open a project and go to **Hardware**. These are the ways, and a project can use all of them:
 
 | Your equipment | How it connects | Outputs |
 | --- | --- | --- |
 | Can use the internet by itself: Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, scripts, services with webhooks | It sends readings to a secret address that the hub makes for it | No, readings only |
 | Is on a network of its own: Zigbee2MQTT, ESPHome, Tasmota and others with MQTT, and solar inverters, batteries, power meters and controllers with Modbus, and whatever Home Assistant knows there | [A program on a computer there](../hardware/DEVICES.md#the-program-at-home) finds it and passes on the readings you pick. It is paired with a one-time code | Only those you approve on that computer |
+| Is in your Wi-Fi and answers there: Shelly, Tasmota, HomeWizard, AirGradient, Awair | The same program, [without a server](../hardware/DEVICES.md#wi-fi-devices-without-a-server) in between | Only those you approve on that computer |
 | Is a controller board you build yourself | With a key, over signed requests | Yes, within the limits you set |
 
 When readings arrive, the hub lists them. Tick those you want, and they are on the dashboard.

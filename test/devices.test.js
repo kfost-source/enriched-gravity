@@ -51,6 +51,26 @@ test('devices found over MQTT report to the hub and obey it (pretend MQTT server
   assert.match(said(), /refill\/set OFF[^]*refill\/set ON[^]*refill\/set OFF/);
 });
 
+test('Wi-Fi devices without a server: asking, finding and switching them (simulated)', { skip }, (t) => {
+  const run = spawnSync(python, [path.join(import.meta.dirname, 'wifi_test.py')], { encoding: 'utf8', timeout: 120_000 });
+  assert.equal(run.status, 0, run.stderr || String(run.error));
+  t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
+});
+
+test('Wi-Fi devices report to the hub and obey it, also with a password (pretend devices)', { skip }, async (t) => {
+  const { said } = await pretendHome(t, 'wifi_home.py');
+  const [water, refill] = said().split('\n')[0].trim().split(' ');
+  const setUp = (config, env) => {
+    fs.writeFileSync(path.join(path.dirname(config), 'wifi-passwords.json'), JSON.stringify({ a8032ab12345: ['admin', 'a-secret'] }), { mode: 0o600 });
+    const found = spawnSync(python, [program, 'find', 'wifi', '--out', config], { input: `${water} ${refill}\n1 8\nnone\n`, encoding: 'utf8', env, timeout: 30_000 });
+    assert.equal(found.status, 0, found.stderr + found.stdout);
+    assert.doesNotMatch(found.stdout + fs.readFileSync(config, 'utf8'), /a-secret/);
+  };
+  const log = await obeys(t, (config) => [program, 'run', config, '--interval', '0.5'], /./, true, setUp);
+  assert.doesNotMatch(log, /sensor fault|a-secret/);
+  assert.match(said(), /SET false -[^]*SET true 120[^]*SET false -/);
+});
+
 test('the program at home reports to the hub and obeys it (pretend MQTT server)', { skip }, async (t) => {
   const { port, said } = await pretendHome(t);
   const setUp = (config, env) => {
@@ -74,8 +94,8 @@ test('approved drivers report to the hub and obey it (simulated)', { skip }, (t)
 test('the MicroPython client talks to a real hub (ordinary Python, pretend parts)', { skip }, (t) =>
   obeys(t, () => [path.join(import.meta.dirname, 'support', 'board_run.py')], /signed link/));
 
-async function pretendHome(t) {
-  const home = spawn(python, [path.join(import.meta.dirname, 'support', 'mqtt_home.py')], { windowsHide: true });
+async function pretendHome(t, file = 'mqtt_home.py') {
+  const home = spawn(python, [path.join(import.meta.dirname, 'support', file)], { windowsHide: true });
   endWith(t, home);
   let said = '';
   home.stdout.on('data', (c) => (said += c));

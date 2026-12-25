@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """MQTT messages as drivers see them. The connection is in eg_mqtt.py, a pretend one in eg_fake.py."""
 import json
+from _thread import get_ident  # not from threading, which a board does not have
 
 
 def as_text(value):
@@ -45,6 +46,52 @@ def topic_ok(topic, wildcards=False):
     return topic
 
 
+class Taken:
+    """Remembers when the oldest value was true that a driver took from one source during its read()."""
+
+    reader = None  # the thread that runs read(). What another thread of the driver takes meanwhile says nothing about the result
+
+    def __init__(self):
+        self.times = []
+
+    def remember(self, when):
+        """None: nobody knows when, and that counts as the oldest."""
+        if self.reader in (None, get_ident()):
+            self.times[:] = [None if when is None or None in self.times else min([when] + self.times)]
+
+
+class Used:
+    """All the sources of one driver, by one clock."""
+
+    def __init__(self, seconds):
+        self.seconds, self.reader, self.all = seconds, None, []
+
+    def add(self, source):
+        source.taken.reader = self.reader
+        self.all.append(source)
+        return source
+
+    def begin(self):
+        self.reader = get_ident()
+        for source in self.all:
+            source.taken.reader = self.reader
+            source.taken.times.clear()
+
+    def ages(self):
+        """Of the oldest value that was taken since begin(), in seconds, in a list. None: nobody knows. Empty: none was taken."""
+        times = [when for source in self.all for when in source.taken.times]
+        return [] if not times else [None if None in times else max(0, self.seconds() - min(times))]
+
+    @staticmethod
+    def age(used):
+        """How old is what a driver gave? `used`: what it has of MQTT and of Wi-Fi. None: nobody knows. That is also the answer if
+        it has sources and took nothing, because then it gave something that it had kept."""
+        ages = [age for u in used for age in u.ages()]
+        if not ages:
+            return None if any(u.all for u in used) else 0
+        return None if None in ages else max(ages)
+
+
 class Source:
     """One value on one topic. `where` is TOPIC, or TOPIC#PATH for a value inside JSON."""
 
@@ -52,7 +99,7 @@ class Source:
         self.topics = topics
         self.topic, _, self.path = where.partition("#")
         self.age = 0  # of what get() gave last, in seconds. None: nobody knows
-        self.used = False
+        self.taken = Taken()
         topics.subscribe(topic_ok(self.topic))
 
     def count(self):
@@ -65,8 +112,8 @@ class Source:
         if message is None:
             raise OSError("no message on %s yet" % self.topic)
         payload, at, kept = message
-        self.used = True
         self.age = None if kept else (self.topics.clock_ms() - at) / 1000
+        self.taken.remember(None if kept else at / 1000)
         return pick(payload, self.path), (self.topics.clock_ms() - at) / 1000, kept
 
     def text(self):
@@ -153,26 +200,15 @@ class Claimed:
 
     def __init__(self, topics, claim):
         self.online = topics.online
-        self._topics, self._claim, self._used = topics, claim, []
+        self._topics, self._claim, self.used = topics, claim, Used(lambda: topics.clock_ms() / 1000)
 
     def source(self, where):
-        self._used.append(self._topics.source(where))
-        return self._used[-1]
+        return self.used.add(self._topics.source(where))
 
     def reading(self, where, online, stale_after):
         reading = self._topics.reading(where, online, stale_after)
-        self._used.append(reading.source)
+        self.used.add(reading.source)
         return reading
-
-    def begin(self):
-        for source in self._used:
-            source.age, source.used = 0, False
-
-    def age(self):
-        """Of the oldest value that was used since begin(), in seconds. None: nobody knows. That is also the answer if
-        nothing was used, because then the driver gave something that it had kept."""
-        ages = [source.age for source in self._used if source.used]
-        return None if None in ages or (self._used and not ages) else max(ages, default=0)
 
     def publish(self, topic, payload):
         self._claim(topic_ok(topic))
