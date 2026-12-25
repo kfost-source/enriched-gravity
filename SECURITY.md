@@ -372,11 +372,15 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
   the addresses in the own network that the owner confirmed, are not: they are in the database, the audit log, the log and the file `notified`, and the page shows the name. They are part of a backup; after a restore every place is off until the owner
   switches it on.
 - **No links, no line breaks, no hidden characters:** names and reasons in a message can come from an AI connection or a controller, so they are made harmless first.
-- **No flood:** each alert once, unless something goes wrong. A server that takes a message and does not answer, or a proxy that reports this (504), gets it up to five times,
-  for a webhook with the same `id` as long as the hub runs; after that it is not sent any more, and the app shows that messages do not arrive. After any other error it is
+- **An emergency stop comes first.** Messages about one have a queue of their own, which shares no try and no limit with other alerts. While a stop is on, and the owner has not
+  acknowledged or snoozed it, its message is tried until it arrives: every 5 minutes after the first tries, or every 15 if the server takes it and does not answer. Then it can arrive more
+  than once. There is a minute or more between two tries.
+- **No flood of other alerts:** each once, unless something goes wrong. If a server takes a message and does not answer, or a proxy reports this (504), an alert is given up after five tries
+  and an hour, and the app shows that messages do not arrive. The `id` for a webhook stays the same as long as the hub runs. After any other error it is
   tried again for as long as the alert is open, soon every hour only, also when a proxy reports an error for a message that did arrive. That an alert is over is tried for about a day.
-  20 messages, or tries that reached the server, an hour at most for each place. There are 10 more for an alert that was not sent within the last hour, and 5 of them also
-  for a stop that the hub pressed itself or a dosing pump that runs although it should be off. What was sent is written down in the file `notified` in the data folder, so that an update that is undone, or an older copy
+  20 messages, or tries that reached the server, an hour at most for each place, also over a restart. There are 10 more for an alert that was not sent within the last hour, and 5 of them also
+  for a dosing pump that runs although it should be off.
+- **Nothing twice after a restart.** What was sent is written down in the file `notified` in the data folder, so that an update that is undone, or an older copy
   of the database, does not send it again.
 
 ## Automation

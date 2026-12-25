@@ -78,8 +78,8 @@ const working = new Map(); // destination -> what only matters now
 const BOOT = uptime(), STARTED = now();
 /**
  * An emergency stop has a queue of its own, which shares nothing with that of all other alerts: whatever they do, and
- * whatever the server answers, an open stop is tried again soon, until it arrives. New messages of one queue are at
- * least a minute apart after a try, so the queue of stops needs no other limit.
+ * whatever the server answers, an open stop is tried again soon, until it arrives. Two tries of a stop are at
+ * least a minute apart, so its queue needs no other limit.
  */
 const QUEUES = ['stop', 'rest'];
 const queueOf = (key) => (key.split(' ')[1] === 'stop' ? 'stop' : 'rest');

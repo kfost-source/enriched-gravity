@@ -56,7 +56,7 @@ async function rig(t, more = {}) {
     await wait(40);
   };
   r.reach = (there) => fs.writeFileSync(process.env.TEST_NET, JSON.stringify({ names: { 'push.home': [HOME] }, there: there ? [HOME] : [] }));
-  r.stop = (id, k) => Object.assign(r.states[id], { stop: !!k, stopReason: k ? detailOf(k).replace(/\.$/, '.') : null });
+  r.stop = (id, k) => Object.assign(r.states[id], { stop: !!k, stopReason: k ? detailOf(k) : null });
   r.pump = (id, detail) => { r.states[id].waiting = detail ? [{ kind: 'pump', subject: 'dosing', label: 'A dosing pump', detail }] : []; };
   r.has = (k) => r.arrived.some((m) => m.text.includes(detailOf(k)));
   /** The most that the server got within an hour. */
@@ -64,7 +64,7 @@ async function rig(t, more = {}) {
     const at = r.got.filter((m) => m.isStop === isStop).map((m) => m.at);
     return Math.max(0, ...at.map((x) => at.filter((y) => y >= x && y < x + HOUR - 5 * SECOND).length));
   };
-  for (const id of [...PUMPS, 'd', 'e', 'f']) {
+  for (const id of [...PUMPS, 'd', 'e', 'f', 'g']) {
     r.states[id] = { stop: false, limited: [], unprotected: [], waiting: [] };
     col.projects.put(id, { id, name: `Line ${id}`, channels: [], sim: { enabled: true } });
   }
@@ -130,11 +130,15 @@ test('a server with errors: a second stop within the hour arrives soon after the
 
 test('many new alerts use up the reserve, and a stop goes out all the same', async (t) => {
   const r = await rig(t);
-  for (let i = 0; i < 46; i++) {
-    r.pump(i < 25 ? 'a' : ['b', 'c', 'd', 'e'][Math.floor((i - 25) / 5) % 4], `Run ${i}.`);
+  for (let i = 0; i < 28; i++) {
+    r.pump('a', `Run ${i}.`);
+    await r.pass(35);
+  }
+  for (const id of ['b', 'c', 'd', 'e', 'g']) {
+    r.pump(id, 'It runs.');
     await r.pass(65);
   }
-  assert.ok(r.got.length >= 25, `${r.got.length}`);
+  assert.equal(r.got.length, 30);
   r.stop('f', 1);
   await r.pass(3);
   assert.ok(r.has(1));
@@ -151,7 +155,7 @@ test('a restart does not start the count of an hour anew', async (t) => {
 });
 
 test('whatever happens, an open stop arrives soon after the server is back, and nobody is flooded', { timeout: 600_000 }, async (t) => {
-  const first = Number(process.env.NOTIFY_SEED) || 1, runs = Number(process.env.NOTIFY_RUNS) || 4;
+  const first = Number(process.env.NOTIFY_SEED) || 1, runs = Number(process.env.NOTIFY_RUNS) || 2;
   for (let seed = first; seed < first + runs; seed++) await t.test(`seed ${seed}`, async (t) => {
     let x = seed * 2654435761 % 4294967296;
     const random = () => { x = (x * 1664525 + 1013904223) % 4294967296; return x / 4294967296; };

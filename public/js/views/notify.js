@@ -6,7 +6,7 @@ import { message } from '../alert-words.js';
 
 const LAST = {
   refused: 'The server refused it. Check the address, the topic and the token.',
-  unanswered: 'The server took it, but it, or a proxy in front of it, gave no answer in time. The message may have arrived. The hub tries again, five times in all.',
+  unanswered: 'The server took it, but it, or a proxy in front of it, gave no answer in time. The message may have arrived. The hub tries again.',
   unreached: 'The server was not reached, or its certificate is not right.',
   blocked: 'The address leads to a place where the hub never sends messages.',
   private: 'The name now leads into your own network, which you have not confirmed. Remove it and add it again.',
