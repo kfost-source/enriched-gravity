@@ -683,9 +683,12 @@ def set_up(folder, ask, old):
                 settings, found = look_with_token(settings, folder, old, ask)
         except EOFError:
             raise DeviceError("no answer, so nothing was written")
-        except ssl.SSLCertVerificationError as e:
+        except (ssl.SSLError, FileNotFoundError) as e:
             if ca_file is None and "ca_file" in settings:
-                again = url, ""  # it may have a certificate now that everybody accepts
+                again = url, ""  # that file may be gone or damaged, or no longer needed
+                continue
+            if not isinstance(e, ssl.SSLCertVerificationError):
+                print("  That did not work: %s" % clean(e))
                 continue
             print("  Its certificate is not accepted: %s" % clean(e.verify_message))
             ca_file = ask("If it comes from a certificate authority of your own, put that one's certificate (PEM) into %s and type the name of the file (empty for another address): " % folder)

@@ -589,7 +589,8 @@ class Trust(WithPretend):
         self.assertEqual(self.set_up(url + "\n", kept), kept)
         # Later it has one that this computer accepts by itself, so the file is no longer needed.
         with unittest.mock.patch.dict(os.environ, SSL_CERT_FILE=own):
-            self.assertEqual(self.set_up(url + "\n", dict(kept, ca_file="other.pem")), {k: v for k, v in kept.items() if k != "ca_file"})
+            for name in ("other.pem", "missing.pem", "own.cnf"):
+                self.assertEqual(self.set_up(url + "\n", dict(kept, ca_file=name)), {k: v for k, v in kept.items() if k != "ca_file"})
 
     def test_a_token_goes_only_where_it_belongs(self):
         """devices.json may use the file of the token from before."""
