@@ -362,7 +362,9 @@ function act(news) {
     const done = fresh ? there && (since || a.stop) && !elsewhere : confirmed && !a.stop && !elsewhere;
     // A limit or a stop that steps in asks everybody anew, and then whoever runs it again, or seems to: a confirmation from before says nothing about that.
     const told = `${o.value} ${o.by}`, before = a.told[c.key], isNew = told !== before && ['limit', 'stop'].includes(o.by);
-    const again = ['limit', 'stop'].includes(o.by) && !project.sim?.enabled ? (node) => isNew || !!a.state.real[nameOf(c.key, node)] || (a.stop && !there && !!col.nodes.get(node)?.channels?.includes(c.key)) : null;
+    // During a stop, whoever could run it is asked again: the one that reports it, or everybody if nobody does.
+    const could = (node) => !!col.nodes.get(node)?.channels?.includes(c.key) || !nodesOf(project).some((n) => n.channels?.includes(c.key));
+    const again = ['limit', 'stop'].includes(o.by) && !project.sim?.enabled ? (node) => isNew || !!a.state.real[nameOf(c.key, node)] || (a.stop && !there && could(node)) : null;
     // An "off" from a person ends with a confirmation, whatever is reported after it. One from a limit goes by the reports.
     const enough = done || (o.by === 'idle' && ((a.state.outs[c.key].once && confirmed) || a.gaveUp[c.key]));
     if (enough && !first && o.by === 'idle' && !programmed(project, a, c.key)) {
@@ -1010,7 +1012,7 @@ export function checkDesign(project, channels, actor) {
     const b = next.get(c.key);
     return c.kind === 'actuator' && ((isOpen && a.state.outs[c.key]?.owed && (b?.kind !== c.kind || b.type !== c.type)) || (realOf(a, c.key).length && (b?.kind !== c.kind || b.type !== c.type || b.min !== c.min || b.max !== c.max)));
   });
-  if (on.length) throw new HttpError(409, 'output_running', `Switch these off first, and wait until that is confirmed, because the hub could not do it afterwards: ${on.map((c) => c.label).join(', ')}. If their controller no longer exists, delete it on the Hardware tab.`);
+  if (on.length) throw new HttpError(409, 'output_running', `Switch these off first, and wait until that is confirmed, because the hub could not do it afterwards: ${on.map((c) => c.label).join(', ')}. If their controller no longer exists, delete it on the Hardware tab. An output that is not connected to any controller can be changed or removed in Simulation.`);
   const was = new Map(project.channels.map((c) => [c.key, c]));
   const follow = channels.filter((c) => {
     const b = was.get(c.key);

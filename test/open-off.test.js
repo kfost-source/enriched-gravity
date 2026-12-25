@@ -26,7 +26,8 @@ async function setUp(t, channel = motor) {
   return {
     hub, owner, base, design, pair, A: await pair('A'), B: await pair('B'),
     live: async (on) => assert.equal((await owner.call('PATCH', base, { sim: !on })).status, 200),
-    press: async (value, more = { source: 'live hardware' }) => { const r = await owner.call('POST', `${base}/commands`, { channel: 'motor', value, ...more }); return r.status === 200 ? 200 : r.data.message; },
+    /** A report counts as an answer up to 50 ms before the "off", as clocks go. So a moment passes first, or that is what the hub sees. */
+    press: async (value, more = { source: 'live hardware' }) => { await hub.advance(100); const r = await owner.call('POST', `${base}/commands`, { channel: 'motor', value, ...more }); return r.status === 200 ? 200 : r.data.message; },
     limit: async (motor, more) => {
       await owner.stepUp();
       const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
@@ -265,4 +266,76 @@ test('a late answer to an earlier "off" is no answer to the emergency stop', asy
   await owner.call('POST', `${base}/stop`);
   await hub.live(1);
   assert.deepEqual(await B.told(40, ids), [0]);
+});
+
+test('an "off" of an AI connection is not answered by what a controller did before it', async (t) => {
+  for (const reports of [true, false]) await t.test(reports ? 'reported' : 'not reported', async (t) => {
+    const { hub, owner, base, A, B, press } = await setUp(t), say = (v) => (reports ? v : undefined);
+    await owner.call('DELETE', `/api/nodes/${B.id}`);
+    await owner.stepUp();
+    assert.equal((await owner.call('PATCH', base, { aiControl: true })).status, 200);
+    const { token } = await owner.token(['read', 'control']);
+    await press(40);
+    await A.confirm(say(0), say(40));
+    await press(0);
+    const ids = (await A.sync(say(40))).map((c) => c.id); // carried out, and the answer comes with the next sync
+    assert.equal(ids.length, 1);
+    await hub.live(1); // somebody starts it at the device
+    await hub.tool(token, 'send_command', { project_id: base.split('/').pop(), channel: 'motor', value: 0 });
+    const off = await A.sync(say(40), ids);
+    assert.deepEqual(off.map((c) => c.value), [0]);
+    await A.sync(say(0), off.map((c) => c.id));
+    await hub.live(12);
+    assert.deepEqual(await A.told(say(0)), [], 'and it ends');
+  });
+});
+
+test('during a stop, a controller that does not report its output is asked again, also while another one is away', async (t) => {
+  const { hub, owner, base, A, B } = await setUp(t);
+  await A.sync();
+  await B.sync();
+  await owner.call('POST', `${base}/stop`);
+  await B.confirm();
+  await A.sync(); // told, and gone
+  let told = 0;
+  for (let i = 0; i < 12; i++) {
+    await hub.live(10);
+    told += (await B.told()).length;
+  }
+  assert.ok(told >= 10, `${told} times in two minutes`);
+});
+
+test('an answer that is repeated because replies were lost does not end the "off" of a stop', async (t) => {
+  const { hub, owner, base, A, B, press } = await setUp(t);
+  await A.sync();
+  await B.sync();
+  await press(0);
+  const ids = (await B.sync()).map((c) => c.id);
+  await B.sync(undefined, ids); // the reply is lost
+  await hub.live(60);
+  await owner.call('POST', `${base}/stop`);
+  await hub.live(1);
+  await B.sync(undefined, ids); // and this one
+  let told = (await B.told(undefined, ids)).length;
+  for (let i = 0; i < 6; i++) {
+    await hub.live(10);
+    told += (await B.told()).length;
+  }
+  assert.ok(told >= 5, `${told} times in a minute`);
+});
+
+test('the refusal says how to take out an output that no controller has', async (t) => {
+  const { hub, owner, base, A, B, live, design } = await setUp(t);
+  await owner.call('DELETE', `/api/nodes/${A.id}`);
+  await B.sync(); // it only has sensors, and is away from now on
+  await owner.call('POST', `${base}/stop`);
+  await owner.stepUp();
+  assert.equal((await owner.call('POST', `${base}/stop/release`)).status, 200);
+  await hub.live(30);
+  const r = await owner.call('PUT', `${base}/design`, { channels: [] });
+  assert.equal(r.status, 409);
+  assert.match(r.data.message, /not connected to any controller can be changed or removed in Simulation/);
+  await live(false);
+  assert.equal(await design(), 200);
+  await live(true);
 });
