@@ -44,9 +44,9 @@ function view(link) {
   };
 }
 
-/** Take in one message. Returns how many readings reached the project. */
-function receive(link, project, found) {
-  const t = now(), byName = new Map(link.fields.map((f) => [f.name, f])), values = {}, old = {};
+/** Take in one message, which arrived at t. Returns how many readings reached the project. */
+function receive(link, project, found, t = now()) {
+  const byName = new Map(link.fields.map((f) => [f.name, f])), values = {}, old = {};
   let news = false;
   for (const [name, r] of found) {
     let f = byName.get(name);
@@ -105,8 +105,8 @@ function fromNode(node, project, body) {
   }
   if (!link) return { picked: [], find: true };
   const picked = link.fields.filter((f) => f.channel && sensorOf(project, f.channel));
-  const said = readings(body.readings, now()), mine = new Map(picked.filter((f) => said.has(f.name)).map((f) => [f.name, said.get(f.name)]));
-  if (mine.size) receive(link, project, mine);
+  const t = now(), said = readings(body.readings, t), mine = new Map(picked.filter((f) => said.has(f.name)).map((f) => [f.name, said.get(f.name)]));
+  if (mine.size) receive(link, project, mine, t); // the same time, or a reading from now would look like an old one
   return { picked: picked.map((f) => f.name) };
 }
 setLinks({ quietAfter, fromNode });

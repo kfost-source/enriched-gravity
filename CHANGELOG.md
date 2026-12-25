@@ -53,6 +53,8 @@ devices, controllers and AI connections.
   Node-RED, Python and more. The readings that arrive are listed, and you pick which ones go on the dashboard.
 - **A program at home** (`hardware/home.py`) finds Zigbee2MQTT, ESPHome, Tasmota and other devices that use MQTT, and passes on the readings you
   pick to a hub somewhere else. It is paired with a one-time code instead of a copied key.
+- **Drivers for more parts:** carbon dioxide (SCD40, SCD41), air pressure (BME280, BMP280) and the voltage, current and power of a battery or
+  panel (INA219). [All parts](hardware/DEVICES.md#parts-that-have-a-driver)
 - **Home Assistant:** the program at home also offers the sensors that Home Assistant knows, with an access token that the hub never gets. Its switches,
   lights and fans can be used after your approval on that computer. Only tested with a pretend Home Assistant. See [the steps](hardware/DEVICES.md#home-assistant).
 - **Wi-Fi devices without a server.** The program at home and `devices.py find wifi` find Shelly, Tasmota, HomeWizard, AirGradient and Awair in your own
@@ -62,6 +64,9 @@ devices, controllers and AI connections.
   themselves (SunSpec), has a list of other meters and car chargers, and takes registers that you enter. It only reads. See
   [hardware/DEVICES.md](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
 - **Download the programs for controllers** from the hub itself.
+- **Set up an ESP32 or Pico W with one command:** `python3 hardware/board.py` finds the board on the USB port, asks for the Wi-Fi and the connected parts,
+  copies what the board needs, and shows its first readings. Tested with a pretend board only.
+  See [its guide](hardware/micropython/README.md#set-it-up-with-one-command).
 - Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
   one stays away.
 - **The true age of a reading.** The program at home and the controllers say how old a reading is, also after a restart, a lost connection or a sleep of the
@@ -70,6 +75,7 @@ devices, controllers and AI connections.
 - **Dosing a tank:** pH and nutrients in small amounts with waiting times, limits per hour and per day, and a stop at anything that doesn't fit. It is an optional
   part, runs in Simulation only, and has only been tested with a simulated tank. See [docs/dosing.md](docs/dosing.md). The database is upgraded for it (version 7);
   a copy is saved first.
+- **Controllers with slow sensors** tell the hub how old a reading is by the time they send it. Update `eg_node.py` or `eg_board.py` on them.
 - **Controllers keep the most per day also when the hub's date jumps,** as the hub does. Update `eg_node.py` or `eg_limits.py` on them.
 - **Add, change or remove a sensor or an output by hand** on the dashboard, without an AI connection and without JSON. On live hardware an output, its range and
   its safe value change only while its controller confirms that it is off.

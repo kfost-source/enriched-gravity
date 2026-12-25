@@ -138,6 +138,7 @@ class BoardRig(Rig):
         super().__init__(*entries)
         self.devices = eg_devices.Devices(self.items, self.io)
         self.now, self.fed, self.restarts, self.slow = 0, 0, 0, 0
+        self.more = {}  # what else the hub says
         self.controller = eg_board.Board(self, self.devices, lambda: self.now, self.feed, self.restart)
         self.quiet(lambda: self.controller.make_safe("starting"))
         self.cycle()  # from now on the hub knows about the safe state at the start
@@ -160,7 +161,7 @@ class BoardRig(Rig):
     def sync(self, values, acks=(), limits=None, refused=None):
         self.now += self.slow
         self.controller.step()
-        return super().sync(values, acks)
+        return dict(super().sync(values, acks), **self.more)
 
     def cycle(self, *commands):
         self.hub = list(commands)
@@ -168,6 +169,41 @@ class BoardRig(Rig):
 
 
 class Loop(unittest.TestCase):
+    def test_a_reading_from_a_shared_measurement(self):
+        """The device gives (value, seconds) for it. The limits need the plain value. An older hub takes no ages, and must not take it for new."""
+        rig = BoardRig(RELAY, FAN, PH)
+        rig.devices.read = lambda: {"damp": lambda: (60.0, 3)}
+        for ages, sent in ((True, None), (True, [60.0, 3])):
+            rig.more = {"ages": ages}
+            rig.cycle()
+            self.assertEqual(rig.values[-1], {"damp": sent} if sent else {})
+            self.assertEqual(rig.controller.readings["damp"], (60.0, rig.now - 3000))
+
+    def test_a_slow_round_sends_how_old_its_first_readings_are(self):
+        rig = BoardRig(RELAY, FAN, PH)
+
+        def after(ms, value):
+            def read():
+                rig.now += ms
+                return value
+            return read
+
+        readings = [("first", after(0, 1.5)), ("pump_on", after(0, False)), ("ph", after(4000, 7.5)), ("last", after(4000, 3))]
+        rig.devices.read = lambda: types.SimpleNamespace(items=lambda: readings)  # a dict of MicroPython does not keep its order
+        plain = {"first": 1.5, "pump_on": False, "ph": 7.5, "last": 3}
+        for more, sent in (({}, plain), ({"ages": True}, plain), ({}, dict(plain, first=[1.5, 8], ph=[7.5, 4])), ({}, plain)):
+            rig.more = more  # an older hub does not say this, and would leave such readings out
+            rig.cycle()
+            self.assertEqual(rig.values[-1], sent)
+
+    def test_a_reading_of_an_unknown_age_is_none(self):
+        rig = BoardRig(RELAY, FAN, PH)
+        rig.devices.read = lambda: {"damp": lambda: (60.0, None)}
+        rig.cycle()
+        self.assertEqual(rig.values[-1], {})
+        self.assertNotIn("damp", rig.controller.readings)
+        self.assertIn("damp", rig.controller.faults)
+
     def test_readings_commands_and_acknowledgements(self):
         rig = BoardRig(RELAY, FAN, PH)
         self.assertEqual((rig.io.levels[17], rig.io.levels[18]), (False, True))
@@ -721,7 +757,7 @@ class Portable(unittest.TestCase):
     """The board has only a part of Python. This catches the likeliest slips, not all of them."""
 
     def test_board_files_use_only_modules_and_syntax_that_micropython_has(self):
-        known = {"binascii", "gc", "hashlib", "json", "os", "socket", "ssl", "time", "machine", "network", "ntptime", "onewire", "ds18x20", "eg_board", "eg_devices", "eg_limits"}
+        known = {"binascii", "struct", "gc", "hashlib", "json", "os", "socket", "ssl", "time", "machine", "network", "ntptime", "onewire", "ds18x20", "eg_board", "eg_devices", "eg_limits"}
         drivers = [os.path.join("drivers", n, "driver.py") for n in os.listdir(os.path.join(HARDWARE, "drivers"))]
         for name in [*DEVICES, *drivers]:
             with open(os.path.join(HARDWARE, name), encoding="utf-8") as fh:

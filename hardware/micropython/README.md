@@ -26,7 +26,37 @@ set in the hub, and remembers the hub's emergency stop.
 - **If it cannot save, outputs with a daily limit stay off.** If the board cannot save how long an output ran today,
   an output with a daily limit may not be switched on.
 
-## Set it up
+## Set it up with one command
+
+You need a computer with Python 3.8 or newer and a USB cable that also carries data. Your hub must have an address that begins with `https://`. A board
+cannot reach a hub that runs only on your computer.
+
+1. Put MicroPython on the board, if it is not there yet: [Pico W](https://micropython.org/download/RPI_PICO_W/),
+   [ESP32](https://micropython.org/download/ESP32_GENERIC/) or [another board](https://micropython.org/download/). This erases what is on the board.
+2. Connect the parts while the board has no power, then plug it in.
+3. In the hub: project → **Hardware** → **It is on a network of its own**. It shows the address and a one-time code. Run, in the folder above this one:
+
+   ```bash
+   python3 board.py https://hub.example.org CODE
+   ```
+
+   On Windows: `py board.py https://hub.example.org CODE`. The code works for 10 minutes, and only until the board is found: the rest has no time limit.
+
+It asks for everything else, tries the Wi-Fi, looks for sensors on the pins you name, and shows what the board will do. Nothing starts before you type
+yes. Then it copies the files, checks each of them on the board, reads the sensors once and starts the board.
+
+- **What it stores:** the Wi-Fi password and the key go to the board only. On your computer they are never written to a file or shown. On the board, anyone who
+  has it can read them. If you lose it, remove it in the hub (Hardware tab, Controllers) and change the Wi-Fi password.
+- **A board that is in use** is stopped for a few seconds while the program looks at it, then goes on until you say yes. After that its outputs go to
+  their safe state, and its approval is removed before anything is copied. If the copying breaks off or the cable is pulled, the board starts with
+  nothing approved, and the program for the hub touches no pin. Your own `boot.py`, if there is one, still runs at each start.
+- **Your own files** on the board, and those of this program that you changed, are never deleted. One that is in the way is kept as `NAME.before`, and
+  you are asked first. Only an old `node.env` with a key of a hub is removed, so that the key does not stay. The program keeps a list of what it wrote in `eg_setup.json`.
+- **To change a part or a pin,** run it again with a new code. The board gets a new key then, and the program names the old one to remove. The time that outputs ran today is
+  counted from 0 on the board. An output with a longest run begins with a break of about a minute, as after each start.
+- It cannot see what is connected to a pin. It asks, so check the number at relays: a wrong pin could switch something else. While it looks for sensors, it sends short signals on the pins you name.
+
+## Set it up by hand
 
 1. Install a current MicroPython on the board, and on your computer its tool `mpremote`.
 2. In the hub: project → **Hardware** → **Add controller**. Save the three lines as `node.env` and add your Wi-Fi:

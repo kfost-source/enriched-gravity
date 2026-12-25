@@ -844,7 +844,7 @@ export function registerTelemetry(route) {
       if (firstContact) broadcast(project.id, 'nodes', {});
     }
 
-    const reply = { ok: true, serverTime: t, mode: project.sim?.enabled ? 'simulation' : 'live', accepted, commands: commandsOut };
+    const reply = { ok: true, serverTime: t, mode: project.sim?.enabled ? 'simulation' : 'live', ages: true, accepted, commands: commandsOut };
     try {
       Object.assign(reply, links.fromNode(node, project, body));
     } catch (e) {

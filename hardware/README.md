@@ -6,7 +6,7 @@ repeated every few seconds. This folder holds the reference client and the proto
 small on purpose so it can be ported to any microcontroller.
 
 For common sensors and relays, and for devices on your network, you need no code of your own: see [DEVICES.md](DEVICES.md). For an ESP32
-or Pico W, see [micropython/README.md](micropython/README.md).
+or Pico W, see [micropython/README.md](micropython/README.md): `board.py` sets one up over its USB cable.
 
 ## Using the reference client
 
@@ -135,7 +135,9 @@ X-EG-Signature: <64 hex characters>
 
 - `values`: current readings and actuator states. Keys that are not channels of the project are ignored.
   A reading that is not from now goes with its age: `[21.5, 75]` was true 75 seconds ago, and `[21.5, null]` at a time nobody knows. The age is in whole seconds,
-  from 2 on, and one of more than 30 days counts as unknown. A reading without an age is from now.
+  from 2 on, and one of more than 30 days counts as unknown. A reading without an age is from now. If a round of your node can take longer than that,
+  work the age out just before sending. An older hub leaves a reading with an age out, so send one of a sensor of your own that way only after a reply with
+  `"ages": true`.
   For an output, leave the age out if you can read its state now. An "on" with an age counts like one from now. An "off" with an age is no sign that it has stopped:
   its running time ends with an "off" without an age, or when the node confirms a command to switch it off. Unless the output is meant to run, the hub sends that command.
 - `acks`: ids of commands this node has applied since its last sync.
@@ -164,6 +166,7 @@ The key is the `EG_NODE_KEY` string, used as UTF-8 bytes. The timestamp is the e
   "ok": true,
   "serverTime": 1797065251342,
   "mode": "live",
+  "ages": true,
   "accepted": 2,
   "commands": [ { "id": "c_9f2…", "channel": "valve_open", "value": 40, "issued": 1797065250100 } ]
 }
@@ -186,6 +189,7 @@ The key is the `EG_NODE_KEY` string, used as UTF-8 bytes. The timestamp is the e
   ```
 
   Refuse a set that is not signed, not newer, for another project, or has anything in it you do not know.
+- `ages` is `true` if the hub takes readings with their age, see above. An older hub leaves it out.
 - With `describe`, a `channels` array of `{key, kind, type, min, max, initial, warnLow, warnHigh}`.
 
 **Reply signature**, in the `X-EG-Signature` response header. **Verify it before acting:**
