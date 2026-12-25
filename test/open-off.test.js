@@ -26,7 +26,8 @@ async function setUp(t, channel = motor) {
   return {
     hub, owner, base, design, pair, A: await pair('A'), B: await pair('B'),
     live: async (on) => assert.equal((await owner.call('PATCH', base, { sim: !on })).status, 200),
-    press: async (value, more = { source: 'live hardware' }) => { const r = await owner.call('POST', `${base}/commands`, { channel: 'motor', value, ...more }); return r.status === 200 ? 200 : r.data.message; },
+    /** A report counts as an answer up to 50 ms before the "off", as clocks go. So a moment passes first, or that is what the hub sees. */
+    press: async (value, more = { source: 'live hardware' }) => { await hub.advance(100); const r = await owner.call('POST', `${base}/commands`, { channel: 'motor', value, ...more }); return r.status === 200 ? 200 : r.data.message; },
     limit: async (motor, more) => {
       await owner.stepUp();
       const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;

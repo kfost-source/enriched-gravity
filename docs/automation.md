@@ -258,14 +258,15 @@ After going back to Live hardware with a changed range, check the readings of th
 is no longer the safe value.
 
 An "off" that was still open when a project leaves Live hardware is sent on in Simulation, to each controller that may have the output, until that
-controller confirms it or reports it twice in a row. It also goes on, in either source, when its output is taken out of the design in Simulation.
-On live hardware, an output can only be taken out of the design, or get another kind or type, once its "off" is confirmed. One that no controller has
-can be taken out in Simulation.
+controller confirms it or reports it (twice in a row, if the hub does not know that it ran the output). It also goes on, in either source, when its
+output is taken out of the design in Simulation.
+On live hardware, an output can only be taken out of the design, or get another kind or type, once its "off" is over: confirmed, reported, or
+given up after a controller was told sixty times and never said anything about it. One that no controller has can be taken out in Simulation.
 
 A confirmed "off" is not said again to that controller, because somebody may have started the output there since. But when a limit or the emergency
-stop steps in, every controller is asked anew. While the stop is on, a controller that has confirmed is asked again unless a fresh report shows
-that the output is off. An "off" of an AI connection asks everybody anew, too. An "off" that the hub sends only to be sure, with nobody
-having asked for it, is dropped once the output clearly runs.
+stop steps in, every controller that may have the output is asked anew. While the stop is on, the controller that reports the output is asked again
+until it reports "off", and so is every controller if none reports it. An "off" of an AI connection is said anew to all who were told an earlier one
+of the owner that is still open. An "off" that the hub sends only to be sure, with nobody having asked for it, is dropped once the output clearly runs.
 
 When a project goes from Live hardware to Simulation, outputs that still run are told to go to their safe value, until their controller
 reports or confirms it, also after a restart of the hub. This is the safe value that held at the switch: nothing that is designed or set in
