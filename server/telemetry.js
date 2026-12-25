@@ -270,6 +270,10 @@ const commands = new Map(); // projectId -> [cmd]
 export function dropOff(pid, key) {
   for (const c of commands.get(pid) || []) if (c.channel === key && c.off && waiting(c)) c.status = 'superseded';
 }
+/** An "off" that the hub gave only to be sure is not wanted any more. */
+export function dropCheck(pid, key) {
+  for (const c of commands.get(pid) || []) if (c.channel === key && c.check && waiting(c)) c.status = 'superseded';
+}
 
 /**
  * When a button was pressed, in hubClock() time. The browser works it out from the last time the hub
@@ -306,7 +310,11 @@ export const stillRuns = (project, key) => guard.holders(project, key).length > 
 export const runWaits = (pid, key) => (commands.get(pid) || []).some((c) => c.channel === key && waiting(c) && !c.off);
 export const commandWaits = (pid, key) => (commands.get(pid) || []).some((c) => c.channel === key && waiting(c));
 
-export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source, overDay } = {}) {
+/**
+ * @param check automation only: the hub just wants to be sure that it is off
+ * @param again automation only: (node) => whether it has to confirm this "off" once more, although it has done so
+ */
+export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source, overDay, check = false, again = null } = {}) {
   const c = project.channels.find((x) => x.key === channelKey);
   if (!c) throw new HttpError(404, 'unknown_channel', `No channel called "${channelKey}".`);
   if (c.kind !== 'actuator') throw new HttpError(400, 'not_an_actuator', `"${channelKey}" is a sensor and cannot be commanded.`);
@@ -340,7 +348,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   // Nothing may hold up a command that makes an output safe.
   if (actor !== 'automation' && !isOff && !S.rateLimit(`cmd:${project.id}:${byAgent ? 'ai' : 'owner'}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
 
-  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending', off: isOff, forOwner: actor === 'owner', nodes: new Set(), to: new Set(), confirmed: new Set() };
+  const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending', off: isOff, check, forOwner: actor === 'owner', nodes: new Set(), to: new Set(), confirmed: new Set() };
   const note = () => audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
   if (actor !== 'automation' && !isOff) note(); // automation keeps its own log
   guard.sent(project, c, value, actor, actor === 'owner' || !!ofOwner);
@@ -348,9 +356,19 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   const same = actor === 'automation' && isOff && !project.sim?.enabled && commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.off);
   if (isOff && !same) offs[c.key] = created;
   else if (!isOff && actor === 'owner') presses[c.key] = created;
+  // This controller is asked again, and an answer to what it was told before is none to this.
+  const anew = (x, node) => { x.confirmed.delete(node); x.nodes.delete(node); };
+  if (same) {
+    if (!check) same.check = false; // now it is wanted
+    if (again) for (const node of [...same.confirmed]) if (again(node)) anew(same, node);
+  }
   if (same) return { id: same.id, status: same.status, source: sourceName(project) };
   if (ofOwner && isOff && actor !== 'owner') {
-    if (ofOwner.off) return { id: ofOwner.id, status: ofOwner.status, source: sourceName(project) }; // that "off" is on its way already
+    if (ofOwner.off) { // on its way already. But one that has carried it out may run again, whether its answer has arrived or not
+      ofOwner.confirmed.clear();
+      ofOwner.nodes.clear();
+      return { id: ofOwner.id, status: ofOwner.status, source: sourceName(project) };
+    }
     cmd.forOwner = true; // switched off instead: still not for an agent to undo before it is confirmed
   }
 
@@ -424,7 +442,10 @@ function sweepCommands() {
     for (const c of again) {
       try {
         const project = col.projects.get(pid);
-        queueCommand(project, c.channel, guard.safeOf(project, project.channels.find((x) => x.key === c.channel)), 'automation');
+        const { id } = queueCommand(project, c.channel, guard.safeOf(project, project.channels.find((x) => x.key === c.channel)), 'automation');
+        // Whoever has confirmed it is not asked again: somebody may have started it there since.
+        const next = commands.get(pid).find((x) => x.id === id);
+        for (const node of c.confirmed) next.confirmed.add(node);
       } catch {
         /* the automation tries again within a second */
       }

@@ -239,7 +239,7 @@ Everything here works through the project's channels, so a redesign must not be 
 | Refused | For the owner | For an AI connection |
 |---|---|---|
 | any change to outputs while the emergency stop is on | yes | yes |
-| any change to outputs of live hardware | while that output runs | always |
+| any change to outputs of live hardware | while that output runs. Removing it, or another type, also while its "off" is open (see below) | always |
 | removing or changing an output that has limits | if the limits no longer fit | always |
 | removing a sensor that an interlock depends on, or changing its type or unit | removing it, or type and unit | always, also its range |
 
@@ -257,13 +257,23 @@ stays in the document, switched off, until the owner deletes or repairs it.
 After going back to Live hardware with a changed range, check the readings of the outputs: an "off" that still waited is dropped if it
 is no longer the safe value.
 
-An "off" that was still open when a project leaves Live hardware is sent on in Simulation, until it is confirmed or reported twice in a row.
+An "off" that was still open when a project leaves Live hardware is sent on in Simulation, to each controller that may have the output, until that
+controller confirms it or reports it (twice in a row, if the hub does not know that it ran the output). It also goes on, in either source, when its
+output is taken out of the design in Simulation.
+On live hardware, an output can only be taken out of the design, or get another kind or type, once its "off" is over: confirmed, reported, or
+given up after a controller was told sixty times and never said anything about it. One that no controller has can be taken out in Simulation.
+
+A confirmed "off" is not said again to that controller, because somebody may have started the output there since. But when a limit or the emergency
+stop steps in, every controller that may have the output is asked anew. While the stop is on, the controller that reports the output is asked again
+until it reports "off", and so is every controller if none reports it. An "off" of an AI connection is said anew to all who were told an earlier one
+of the owner that is still open. An "off" that the hub sends only to be sure, with nobody having asked for it, is dropped once the output clearly runs.
+
 When a project goes from Live hardware to Simulation, outputs that still run are told to go to their safe value, until their controller
 reports or confirms it, also after a restart of the hub. This is the safe value that held at the switch: nothing that is designed or set in
 Simulation reaches the hardware. For the same reason controllers keep the set of limits from Live hardware meanwhile, and one that was never
 Live gets a set in which the safe value of every output is 0, so that only the emergency stop counts. An output "runs" as long as its controller has not said
 otherwise. The hub forgets about it if that controller is deleted from the project, or was told to switch it off sixty times and has never reported or confirmed
-anything about it. Back in Live hardware, what still runs is switched off by the design that holds then. This switch is refused during an
+anything about it. Other controllers are still asked. Back in Live hardware, what still runs is switched off by the design that holds then. This switch is refused during an
 emergency stop.
 
 Simulation and Live hardware have their own running times. Going back and forth neither uses up nor refreshes a limit.

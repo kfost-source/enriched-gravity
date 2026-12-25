@@ -3,7 +3,7 @@
 // An emergency stop, running times and what real hardware is doing are facts of today, so they stay.
 import path from 'node:path';
 import { OFF, STOPPED, checkSaved, isHubsReason, pressedAfter, stopReason, stoppedBecause } from './automation-format.js';
-import { SAVE_MS, endLater, hardwareView, newState, outOf, oweOff, oweRest, resumeOwed, safeOf } from './limits.js';
+import { SAVE_MS, describeOwed, endLater, forgetRest, hardwareView, newState, outOf, oweOff, oweRest, resumeOwed, safeOf } from './limits.js';
 import { migrate } from './migrations.js';
 
 const hasTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'automation'").get();
@@ -18,6 +18,10 @@ const parse = (text) => {
 };
 /** Nobody asked for these today: timers of controls set by hand, and what rules were in the middle of. */
 const forget = (state) => ({ ...newState(), ...state, manual: {}, rules: {} });
+/** Another stop than the last one that the owner has seen, and always the same one, however often this is done. */
+const nextPress = (state) => (Number.isSafeInteger(state?.press) ? state.press : 0) + 1;
+/** @param text the saved state. One that is damaged stays as it is */
+const pressedAnew = (text) => (parse(text) ? JSON.stringify({ ...parse(text), press: nextPress(parse(text)) }) : text);
 const notStarted = (outs) => {
   for (const o of Object.values(outs)) if (o && typeof o === 'object') Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
   return outs;
@@ -165,6 +169,7 @@ function keepTimes(was, now, project, tried) {
   if (!state || !Array.isArray(project?.channels)) return was.state;
   const before = JSON.stringify(state);
   if (now?.stop && Number.isSafeInteger(then?.press)) state.press = then.press; // the stop that is kept is that one
+  else if (was.stop && now && !now.stop) state.press = nextPress(then); // released meanwhile, so nobody expects it to be on again
   const isTime = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
   if (then?.closed !== true) delete state.closed; // it did not end properly, or does not say: the hub adds what can be missing
   for (const live of [true, false]) {
@@ -215,7 +220,7 @@ function keepOffs(was, now, project, tried) {
     const c = output(project, key), d = output(tried, key), before = outs[key];
     let same = false;
     try {
-      same = !!c && !!d && safeOf(doc, c) === safeOf(thenDoc, d); // "off" is the safe value, and it must mean the same in both
+      same = !!c && (!!d || !!o?.rest) && safeOf(doc, c) === (o?.rest ? o.rest.value : safeOf(thenDoc, d)); // "off" is the safe value, and it must mean the same in both
     } catch {
       /* settings in a form that is not known */
     }
@@ -278,7 +283,7 @@ export function carryAutomation(current, next, file) {
   carryContact(current, next);
   if (!hasTable(current)) return;
   const rows = current.prepare('SELECT * FROM automation').all();
-  if (!rows.length) return;
+  if (!rows.length && !hasTable(next)) return;
   if (!hasTable(next)) migrate(next, { backupDir: path.dirname(file) }); // an older backup: there is no place for a stop in it yet
   const projectOf = (db, id) => parse(db.prepare("SELECT data FROM docs WHERE col = 'projects' AND id = ?").get(id)?.data);
   const load = next.prepare('SELECT * FROM automation WHERE project = ?');
@@ -302,11 +307,15 @@ export function carryAutomation(current, next, file) {
       // A row that cannot be read counts as stopped, here as in the hub.
       const { set_print: _, enabled: __, ...values } = { ...to, stop: row.stop || to.stop || !state ? 1 : 0, revision: Math.max(row.revision, to.revision) };
       if (state) values.state = state;
+      if (to.stop && !row.stop) values.state = pressedAnew(values.state); // released since the backup, so nobody expects it to be on again
       // Who pressed the stop goes with the stop. Whether schedules wait depends on those of the backup.
       if (row.stop) values.off_reason = stopReason(row.off_reason) ? stoppedBecause(stopReason(row.off_reason), to) : pressedAfter(to.off_reason);
       else if (values.stop && !to.stop) values.off_reason = stoppedBecause(STOPPED.unreadable, to);
       save.run(values);
     }
+    // Of a project that was deleted since the backup, nothing is known today.
+    const today = new Set(rows.map((r) => r.project)), press = next.prepare('UPDATE automation SET state = ? WHERE project = ?');
+    for (const { project, state } of next.prepare('SELECT project, state FROM automation WHERE stop <> 0').all()) if (!today.has(project)) press.run(pressedAnew(state), project);
     next.exec('COMMIT');
   } catch (e) {
     try {
@@ -324,8 +333,13 @@ function carried(today, doc, was, will, then) {
   const restored = new Set(will.channels.filter((c) => c.kind === 'actuator').map((c) => c.key));
   state.kept = { ...Object.fromEntries(Object.entries(state.kept).filter(([key]) => !restored.has(key))), ...Object.fromEntries(Object.entries(then.kept || {}).filter(([key]) => restored.has(key))) };
   if (will.hadController) for (const c of was.channels) if (c.kind === 'actuator' && !restored.has(c.key)) state.kept[c.key] = { safe: safeOf(doc, c), type: c.type, known: true };
+  // An "off" that is still open may be for an output that the restored design does not have.
+  if (!was.sim?.enabled) describeOwed(state.outs, doc, was.channels);
   if (sim !== !!was.sim?.enabled) Object.assign(state, { outs: state.parked, parked: notStarted(state.outs), sensors: {}, locks: {} });
-  if (!sim) resumeOwed(state);
+  if (!sim) {
+    for (const key of restored) if (state.outs[key]?.owed) forgetRest(state.outs[key]);
+    resumeOwed(state);
+  }
   if (sim && !was.sim?.enabled) state.held = { live: hardwareView(doc, was.channels) };
   for (const x of Object.values(state.real)) {
     const c = was.channels.find((y) => y.key === x.key), n = will.channels.find((y) => y.key === x.key);

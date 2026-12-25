@@ -108,7 +108,6 @@ export async function wordsChecks(fx, check, shots) {
       await hub.call('PUT', `/api/projects/${project.id}/design`, { guide: { steps: [] } });
       await page.click('.modal .btn.primary');
       await page.until(says('changed meanwhile', '.modal'));
-      await new Promise((r) => setTimeout(r, 500));
       await page.click('.modal .btn.primary');
       await page.until(`!document.querySelector('.modal') && document.querySelector('.widget[data-key="heater"] .val')?.innerText.startsWith('20')`, 'the new output at its lowest value');
       await picture('added-by-hand');

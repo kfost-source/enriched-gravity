@@ -282,6 +282,21 @@ test('a picked reading stays picked while others take up the list', async (t) =>
   assert.equal((await owner.call('GET', `/api/projects/${id}/links`)).data.links[0].fields.length, 200);
 });
 
+test('after the clock was set back, the list goes by the times that it is told from then on', async (t) => {
+  const { hub, owner } = await Hub.claimed(t), { id } = await owner.project(), HOUR = 3_600_000;
+  await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
+  const node = await NodeClient.add(hub, owner, id, 'Home program');
+  const say = async (body) => assert.equal((await node.sync({ values: {}, ...body })).status, 200);
+  const links = async () => (await owner.call('GET', `/api/projects/${id}/links`)).data.links;
+  await say({ found: [{ name: 'soil', type: 'number' }] });
+  await owner.call('POST', `/api/links/${(await links())[0].id}/fields`, { add: [{ name: 'soil' }] });
+  await say({ readings: { soil: [20, 3 * 3600] } });
+  await hub.setClock(-2 * HOUR);
+  await say({ readings: { soil: [20, 3 * 3600] } });
+  const age = hub.now() - (await links())[0].fields[0].t;
+  assert.ok(Math.abs(age - 3 * HOUR) < 60_000, `${age / HOUR} hours old`);
+});
+
 test('a controller names what it has found, and sends readings only for what the owner picks', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const { id } = await owner.project();

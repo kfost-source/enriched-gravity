@@ -35,6 +35,7 @@ devices, controllers and AI connections.
   `eg_node.py` and the client for small boards also keep them without the hub.
 - **Emergency stop** on the pages of every project with outputs, always in sight and within reach, also while a dialog is open. Releasing it needs a code from your authenticator app.
 - **An "Off" button** next to every slider. It sends exactly the safe value of that output.
+  An "off" is kept for each controller until that one has carried it out, also when the design or the source changes meanwhile.
 - **Alerts in the app** for readings out of range, silent sensors, offline controllers, limits that stepped in and the emergency stop,
   for dosing, schedules and rules that the hub stopped and that wait for you, and for a dosing pump that runs although it should be off.
 - **Messages outside the app** about new alerts, through [ntfy](https://ntfy.sh) (open source, the public server or your own) or a webhook. Off until
