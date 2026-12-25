@@ -28,7 +28,17 @@ export const cleanEnv = (extra = {}) => ({
   ...extra,
 });
 export const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'eg-test-'));
-export const removeDir = (dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+/** Windows can hold a folder for a moment after its last program has ended, and Node.js 22 does not try again then. */
+export function removeDir(dir) {
+  for (let tries = 1; ; tries++) {
+    try {
+      return fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    } catch (e) {
+      if (tries === 50 || !['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+}
 
 function totp(secretB32, at) {
   let bits = '';
