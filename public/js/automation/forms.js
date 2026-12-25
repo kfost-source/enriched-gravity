@@ -38,7 +38,7 @@ const need = (v, label) => {
 const newId = () => `p${[...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
 const nameInput = (p, placeholder) => h('input.input', { maxlength: 60, value: p?.name ?? '', placeholder });
 
-export function scheduleDialog({ program: p, outputs, limits, save }) {
+export function scheduleDialog({ program: p, outputs, limits, save, zone }) {
   let output = outputs.find((c) => c.key === p?.output) || outputs[0];
   const name = nameInput(p, 'e.g. Run the circulation pump');
   const valueBox = h('div');
@@ -65,6 +65,7 @@ export function scheduleDialog({ program: p, outputs, limits, save }) {
       h('div.form-grid', field('Output', select(outputs.map((c) => [c.key, c.label]), output.key, (k) => { output = outputs.find((c) => c.key === k); drawValue(); })), valueBox),
       h('div.field', h('span', 'Days'), dayBox),
       h('div.form-grid', field('From', from), field('Until', to, 'Earlier than the start means the next day. The same time means 24 hours.')),
+      zone ? h('p.hint', `These times are in the time zone of the project, ${zone}.`) : null,
       h('div.field', h('span', 'During that time'), segmented([['all', 'Run all the time'], ['pulse', 'Run in turns']], pulses ? 'pulse' : 'all', (v) => { pulses = v === 'pulse'; pulseBox.classList.toggle('hidden', !pulses); })),
       pulseBox,
     ],
@@ -135,9 +136,9 @@ export function ruleDialog({ program: p, outputs, sensors, limits, batches, save
   });
 }
 
-export function limitsDialog({ output: c, limits: L = {}, channels, save }) {
+export function limitsDialog({ output: c, limits: L = {}, channels, save, zone }) {
   const maxOn = duration('Longest run', L.maxOnSec, 'Then it takes a break. Leave empty for no limit.'), rest = duration('Break after that', L.restSec, 'It must be off this long without a pause. 1 minute if left empty.');
-  const daily = duration('Most per day', L.maxDailySec, 'Starts over at midnight. Leave empty for no limit.');
+  const daily = duration('Most per day', L.maxDailySec, `Starts over at midnight${zone ? ` in the time zone ${zone}` : ''}. Leave empty for no limit.`);
   const minOn = duration('Shortest run', L.minOnSec, 'For schedules and rules.'), minOff = duration('Shortest pause', L.minOffSec, 'After every stop, for example to protect a compressor.');
   const safeDefault = restValue(c);
   const safe = valueInput(c, L.safe ?? safeDefault, 'Safe value');
@@ -182,7 +183,7 @@ export function limitsDialog({ output: c, limits: L = {}, channels, save }) {
       h('div.form-grid', maxOn.el, rest.el, daily.el, minOn.el, minOff.el),
       h('h3', 'Conditions'), list, h('div', add),
       h('h3', 'When nothing may run'), safe.el,
-      h('p.hint', 'The output goes to this value on an emergency stop, when a limit is reached and when a sensor it needs fails. A circulation pump that roots depend on may need to stay on. No limit will then switch it off.'),
+      h('p.hint', 'The output goes to this value on an emergency stop, when a limit is reached and when a sensor it needs fails. For equipment that must keep going, such as a circulation pump or a cooling fan, that may be on. No limit will then switch it off.'),
     ],
     save: () => {
       const maxOnSec = maxOn.get(), s = safe.get();

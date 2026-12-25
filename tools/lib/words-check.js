@@ -69,7 +69,8 @@ export async function wordsChecks(fx, check, shots) {
       await open(`#/p/${project.id}`, says('Nothing here yet'));
       assert.equal(await page.eval(`!!document.querySelector('.twin')`), false);
       await picture('project-empty');
-      await page.click('main .blank a.btn');
+      assert.deepEqual(await page.eval(`[...document.querySelectorAll('main .blank .btn')].map((b) => b.innerText.trim())`), ['Connect equipment', 'Add sensor', 'Add output', 'Go to the AI tab']);
+      await page.click('main .blank a.btn[href$="/ai"]');
       await page.until(`location.hash.endsWith('/ai') && document.querySelectorAll('main textarea').length === 2`);
       const paste = async (value) => {
         await page.eval(`(() => { const t = document.querySelectorAll('main textarea')[1]; t.value = ${JSON.stringify(value)}; const b = [...document.querySelectorAll('main button')].find((x) => x.innerText.trim() === 'Validate and apply'); b.id = 'apply'; return 1; })()`);
@@ -154,6 +155,19 @@ export async function wordsChecks(fx, check, shots) {
       await page.until(`/takes a break/.test(document.querySelector('.widget[data-key="${pump.key}"] .why:not(.hidden)')?.innerText)`, 'the reason', 20_000);
       await page.eval(`(document.querySelector('.widget[data-key="${pump.key}"]').scrollIntoView({ block: 'center' }), 1)`);
       await picture('dashboard-held-back');
+    });
+    await check('the preview tells times in the zone of the project, and names it', async () => {
+      const pump = tank.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean'), url = `/api/projects/${tank.id}/automation`;
+      const a = await hub.call('GET', url);
+      const programs = [{ id: 'early', name: 'Early', on: true, output: pump.key, value: 1, type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '06:00', to: '06:01' }];
+      await hub.call('PUT', url, { base: a.base, doc: { ...a.doc, timeZone: 'Asia/Tokyo', limits: {}, programs } });
+      await open(`${T}/automation`, says('Run a preview'));
+      await page.eval(`([...document.querySelectorAll('main button')].find((b) => b.innerText.includes('Run a preview')).id = 'preview', 1)`);
+      await page.click('#preview');
+      await page.until(`document.querySelector('.lanes')`, 'the preview', 20_000);
+      assert.match(await text(), /Times are in the time zone of the project, Asia\/Tokyo/);
+      assert.match(await page.eval(`document.querySelector('.lane[aria-label^="${pump.label}"]').getAttribute('aria-label')`), /First: \D*0?6:00/);
+      await picture('preview-zone');
     });
     await check('a new password is asked for twice', async () => {
       await open('#/security', `document.querySelector('.table')`);
