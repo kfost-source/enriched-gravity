@@ -39,6 +39,14 @@ function show(el) {
   el.setAttribute('aria-describedby', tip.id);
   place(tip, el, beside(el));
 }
+/** What a button says about itself changed, or the button is gone: the line beside it follows at once. */
+export function tipChanged() {
+  if (!on) return;
+  if (!on.isConnected || !on.dataset.tip) return hide();
+  if (tip.textContent === on.dataset.tip) return;
+  tip.textContent = on.dataset.tip;
+  place(tip, on, beside(on));
+}
 const target = (e) => (e.target instanceof Element ? e.target.closest('[data-tip]') : null);
 
 document.addEventListener('pointerover', (e) => {

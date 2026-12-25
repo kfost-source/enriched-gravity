@@ -33,10 +33,11 @@ export function homeView(main, projects) {
     return { el: h('div.card.flat.stat', h('span.round', icon(ic, 20)), h('div.grow', h('span.label', label), h('div.value', value, unit))), set(v, u = '') { value.textContent = String(v); unit.textContent = u; } };
   };
   const st = { projects: stat('Projects', 'cube'), nodes: stat('Equipment online', 'chip'), sim: stat('In simulation', 'wave'), ai: stat('AI connections', 'spark') };
+  const figures = h('section.stats', Object.values(st).map((x) => x.el)), title = h('h2.mt-lg', 'Projects');
   const grid = h('section.grid.mt');
-  const addTitle = h('h3');
+  const addTitle = h('h3'), addText = h('p.small', { style: { 'margin-top': '4px' } });
   const add = h('a.card.pcard.add', { href: '#/new' },
-    h('span.plus', icon('plus', 26)), h('div', addTitle, h('p.small', { style: { 'margin-top': '4px' } }, 'From one valve on a tank to an off-grid home.')));
+    h('span.plus', icon('plus', 26)), h('div', addTitle, addText));
   const machine = h('button.card.pcard.ready', { type: 'button', on: { click: busy(openMachine) } },
     h('span.eyebrow', 'Ready to open'), h('div', h('h2', MACHINE.name), h('p.desc', { style: { 'margin-top': '6px' } }, `${MACHINE.description} Detailed 3D model, live flow and build guide.`)), h('span.open', 'Open', icon('arrow', 16)));
   async function openMachine() {
@@ -53,12 +54,15 @@ export function homeView(main, projects) {
   /** Only cards whose content changed are replaced; the rest stay as they are. */
   function draw(list) {
     const nodes = list.reduce((n, p) => n + connected(p).all, 0);
+    figures.classList.toggle('hidden', !list.length); // four zeros tell nothing
+    title.classList.toggle('mt-lg', list.length > 0);
     st.projects.set(list.length);
     if (hubLost() && nodes) st.nodes.set('–', 'not known');
     else st.nodes.set(list.reduce((n, p) => n + connected(p).online, 0), nodes ? `of ${nodes}` : '');
     st.sim.set(list.filter((p) => p.sim).length);
     machine.classList.toggle('hidden', list.some((p) => p.name === MACHINE.name));
-    addTitle.textContent = list.length ? 'New project' : 'Create your first project';
+    addTitle.textContent = list.length ? 'New project' : 'Start here: create a project';
+    addText.textContent = list.length ? 'From one valve on a tank to an off-grid home.' : 'Give it a name, then connect your equipment to it. Equipment, dashboards and schedules each belong to a project.';
     const order = list.map((p) => {
       const sig = JSON.stringify([p, ago(p.updated), hubLost()]), old = cards.get(p.id);
       if (old?.sig === sig) return old.el;
@@ -72,7 +76,7 @@ export function homeView(main, projects) {
       return el;
     });
     for (const id of [...cards.keys()]) if (!list.some((p) => p.id === id)) { cards.get(id).el.remove(); cards.delete(id); }
-    order.push(machine, add);
+    order.push(...(list.length ? [machine, add] : [add, machine]));
     order.forEach((el, i) => { if (grid.children[i] !== el) grid.insertBefore(el, grid.children[i] || null); });
   }
 
@@ -90,8 +94,8 @@ export function homeView(main, projects) {
   main.append(
     h('header.page-head', h('div', h('span.crumb', `Signed in as ${session.state.username}`), h('h1', 'Overview'), h('p', TAGLINE)),
       h('a.btn.primary', { href: '#/new' }, icon('plus', 16), 'New project')),
-    h('section.stats', Object.values(st).map((x) => x.el)),
-    h('h2.mt-lg', 'Projects'),
+    figures,
+    title,
     grid,
     h('section.card.mt-lg',
       h('div.row.between.wrap.top',

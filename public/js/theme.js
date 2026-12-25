@@ -86,5 +86,7 @@
     root.dataset.logo = choice;
     window.dispatchEvent(new Event('eg:menu'));
   });
+  // How a long dashboard is shown. 'auto' goes by the number of sensors and controls (js/views/project.js).
+  window.egBoard = keep('eg-board', ['auto', 'cards', 'compact'], () => window.dispatchEvent(new Event('eg:board')));
   device.addEventListener('change', () => colours(window.egTheme.get()));
 })();

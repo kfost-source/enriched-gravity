@@ -127,7 +127,8 @@ function stepUp() {
     };
     const m = modal({
       title: 'Confirm it is you',
-      body: h('div.col', h('p.muted', 'This action changes who or what can reach your systems. Enter the current code from your authenticator app.'), input, err),
+      body: h('div.col', h('p.muted', 'This action changes who or what can reach your systems. Enter the current code from your authenticator app.'), input),
+      error: err,
       onClose: (r) => resolve(r === true),
       actions: [{ label: 'Cancel' }, { label: 'Confirm', kind: 'primary', run: submit }],
     });

@@ -102,3 +102,12 @@ while True:
     note: RHYTHM,
   },
 ];
+
+// How far a scale goes for a unit, as long as no value is known yet. Wide enough for a whole house or workshop, because
+// a reading at the end of its scale raises an alert. Counters (kWh, L) have no end, so they are not here.
+const USUAL = {
+  W: 10_000, kW: 100, VA: 10_000, V: 500, mV: 5000, A: 100, mA: 5000, Hz: 1000, bar: 16, mbar: 2000, psi: 300, kPa: 1000, 'L/min': 1000, 'L/h': 10_000, 'm³/h': 100,
+  'm/s': 75, 'km/h': 250, mph: 160, lx: 150_000, 'W/m²': 1500, 'µg/m³': 1000, 'mS/cm': 20, 'µS/cm': 20_000, rpm: 30_000, dB: 150, cm: 1000, mm: 10_000, 'mm/h': 300,
+};
+/** { min, max } instead of the hub's 0 to 1,000,000, which stands for "not known". */
+export const usualRange = ({ unit, min, max }) => (min === 0 && max === 1e6 && Object.hasOwn(USUAL, unit) ? { min, max: USUAL[unit] } : null);

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // One project: digital twin, live dashboard, build guide, hardware, AI, settings.
-import { h, clear, icon, field, toast, modal, confirmDialog, copyText, segmented, toggle, ago, clock, withUnit, money, blank, errorState, skeletonCards, loadingNote, busy, hubNow } from '../dom.js';
+import { h, clear, icon, field, toast, modal, confirmDialog, copyText, segmented, select, toggle, ago, clock, withUnit, money, blank, errorState, skeletonCards, loadingNote, busy, hubNow, stacked, part } from '../dom.js';
 import { api, session, remembered } from '../api.js';
 import { Twin2D } from '../twin2d.js';
 import { createWidget, safeValue, OWN_SAFE } from '../widgets.js';
 import { createChart } from '../chart.js';
-import { settingsForm } from '../catalog.js';
+import { settingsForm, chosen, TIERS } from '../catalog.js';
 import { stopButton } from '../automation/stop.js';
 import { noteReadings } from '../offline.js';
 import { dropdown } from '../popup.js';
 import { connected } from '../connected.js';
 
+const MANY = 12; // from here on, a dashboard has a search and a compact view
 const MAIN = [
   ['twin', 'cube', 'Twin', 'The 3D model with its live values.'],
   ['dashboard', 'gauge', 'Dashboard', 'Live readings, charts and controls.'],
@@ -54,9 +55,10 @@ const afterPaint = () => new Promise((r) => { requestAnimationFrame(() => reques
  */
 export function projectView(main, id, firstTab, known, saved = null) {
   const path = `/api/projects/${id}`;
-  const valid = (t) => (TABS.some(([x]) => x === t) ? t : 'twin');
-  let tab = valid(firstTab);
+  // Without a model there is nothing to see on the Twin tab, so such a project opens with its dashboard.
+  const valid = (t) => (TABS.some(([x]) => x === t) ? t : (project ? project.scene.objects.length : known?.objects) === 0 ? 'dashboard' : 'twin');
   let project = saved || remembered(path)?.project || null;
+  let wanted = firstTab, tab = valid(wanted);
   const values = {}, times = {};
   let ctl = null, alive = true, lastData = 0;
   const merge = (obj) => {
@@ -72,6 +74,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   // Nothing is ever kept to be sent later: a press either reaches the hub now or is refused.
   let locked = !!saved;
+  let boardFind = ''; // what is searched for on the dashboard; it stays when the tab is drawn anew
   let losses = 0; // counted here, because a press can outlive the card it was made on
   /** How long a sensor may say nothing. The hub knows it for equipment that speaks only now and then. */
   const quietFor = (key) => (!project?.sim && project?.quiet?.[key]) || 0;
@@ -135,8 +138,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
     if (mine < got) return true; // a later answer is already on screen
     got = mine;
     behind = false;
-    const switched = project && next.sim !== project.sim;
+    const switched = project && next.sim !== project.sim, first = !project;
     project = next;
+    if (first) tab = valid(wanted);
     if (switched) {
       // Simulated values must not stay on screen as live readings, or the other way round.
       for (const k of Object.keys(values)) { delete values[k]; delete times[k]; }
@@ -206,7 +210,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     body.classList.toggle('pretend', !!p.sim);
     const source = p.sim ? 'Simulation' : 'Live hardware';
     const about = { class: p.sim ? 'sim' : '', 'data-tip': p.sim ? 'The hub calculates the values itself. Nothing shown here comes from real equipment.' : 'Readings come from your own equipment, and commands go to your own controllers.' };
-    marks.append(...[h('span.mark.plain', { 'data-tip': `The size of this project.${by ? ` ${by}.` : ''}` }, p.tierName), saved ? h('span.mark', about, h('span.dot'), source) : sourceMark, project && !saved ? liveChip : null].filter(Boolean));
+    marks.append(...[p.tierName || by ? h('span.mark.plain', { 'data-tip': p.tierName ? `The size of this project.${by ? ` ${by}.` : ''}` : 'Who made the design.' }, p.tierName || by) : null, saved ? h('span.mark', about, h('span.dot'), source) : sourceMark, project && !saved ? liveChip : null].filter(Boolean));
     sourceText.textContent = source;
     sourceMark.className = `mark ${about.class}`;
     sourceMark.dataset.tip = about['data-tip'];
@@ -433,7 +437,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   /* ================= Full chart of one sensor ================= */
   let chart = null;
   function openChart(ch) {
-    const c = createChart(id, ch, { units: project.settings.units });
+    const c = createChart(id, ch, { units: project.settings.units, fit: true });
     modal({ title: ch.label, wide: true, body: h('div.mt', c.el), actions: [{ label: 'Close' }], onClose: () => { c.destroy(); chart = null; } });
     chart = c;
   }
@@ -444,7 +448,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     let trend = null;
     const holder = h('div.trend-chart'), draw = (key) => {
       trend?.destroy();
-      trend = createChart(id, project.channelDefs.find((c) => c.key === key), { units: project.settings.units, start: 360 });
+      trend = createChart(id, project.channelDefs.find((c) => c.key === key), { units: project.settings.units, start: 360, fit: true });
       clear(holder).append(trend.el);
     };
     const CHARTS = [['outlet_ec', 'Outlet EC'], ['outlet_ph', 'Outlet pH'], ['tank_m_level', 'Mixing tank'], ['tank_w_level', 'Water tank']].filter(([k]) => project.channelDefs.some((c) => c.key === k));
@@ -492,12 +496,42 @@ export function projectView(main, id, firstTab, known, saved = null) {
     drawNoData();
     body.append(noData);
     const channels = JSON.stringify(project.channelDefs);
+    const tools = project.channelDefs.length > MANY ? boardTools() : null;
     return {
-      ...channelWidgets(project.channelDefs),
+      ...channelWidgets(project.channelDefs, tools),
       onDesign: () => { if (JSON.stringify(project.channelDefs) !== channels) drawTab(); else drawNoData(); },
       onNodes: drawNoData,
       onSource: drawTab,
     };
+  }
+
+  /** Above a long dashboard: a search, and the choice between cards and one line for each sensor. */
+  function boardTools() {
+    const parts = []; // { el, heading, words }
+    const count = h('span.small.muted', { role: 'status' }), none = h('p.muted.mt-lg.hidden', 'Nothing here has that name.');
+    const find = h('input.input', { type: 'search', placeholder: 'Find by name', 'aria-label': 'Find a sensor or control by name', value: boardFind, on: { input: () => filter() } });
+    const board = h('div.board');
+    const compact = () => (window.egBoard.get() === 'auto' ? project.channelDefs.length > MANY * 2 : window.egBoard.get() === 'compact');
+    const views = segmented([['cards', 'Cards'], ['compact', 'Compact']], '', (v) => window.egBoard.set(v));
+    views.setAttribute('aria-label', 'How to show them');
+    const look = () => { board.classList.toggle('compact', compact()); views.set(compact() ? 'compact' : 'cards'); };
+    function filter() {
+      boardFind = find.value;
+      const words = boardFind.toLowerCase().split(/\s+/).filter(Boolean), inSight = new Set();
+      let n = 0;
+      for (const p of parts) {
+        const on = words.every((w) => p.words.includes(w));
+        p.el.classList.toggle('hidden', !on);
+        if (on) { n++; inSight.add(p.section); }
+      }
+      for (const { section } of parts) section.classList.toggle('hidden', !inSight.has(section));
+      count.textContent = words.length ? `${n} of ${parts.length}` : '';
+      none.classList.toggle('hidden', n > 0);
+    }
+    look();
+    window.addEventListener('eg:board', look);
+    body.append(h('div.row.wrap.board-tools', find, count, views, addButtons()), none, board);
+    return { board, add: (el, section, c) => parts.push({ el, section, words: `${c.label} ${c.key} ${c.group ?? ''}`.toLowerCase() }), filter, destroy: () => window.removeEventListener('eg:board', look) };
   }
 
   /** Add a sensor or an output by hand. A machine brings its own, and a saved copy cannot be changed. */
@@ -507,7 +541,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     try {
       const m = await import('./channel-form.js');
       m.channelForm(kind, { project: () => project, reload: () => reload(true), ...more,
-        done: () => { redrawn = { again, at: performance.now() }; return tab === 'dashboard' ? load(true) : (location.hash = `#/p/${id}/dashboard`); } });
+        done: () => { if (!more?.old) boardFind = ''; redrawn = { again, at: performance.now() }; return tab === 'dashboard' ? load(true) : (location.hash = `#/p/${id}/dashboard`); } });
     } catch (e) {
       toast(e.message, 'bad');
     }
@@ -522,21 +556,23 @@ export function projectView(main, id, firstTab, known, saved = null) {
   }
 
   /** A widget for each of these sensors and outputs, by group, and what keeps them up to date. */
-  function channelWidgets(defs) {
+  function channelWidgets(defs, tools = null) {
     const widgets = new Map();
     const groups = new Map();
     for (const c of defs) (groups.get(c.group) || groups.set(c.group, []).get(c.group)).push(c);
     for (const [group, chans] of groups) {
-      const grid = h('div.widgets');
+      const grid = h('div.widgets'), first = !tools && group === groups.keys().next().value && mayAdd();
+      const section = h('div', first ? h('div.row.between.wrap.mt-lg', h('h2', group), addButtons()) : h('h2.mt-lg', group), h('div.mt', grid));
       for (const c of chans) {
         const w = widget(c);
         widgets.set(c.key, w);
         if (values[c.key] !== undefined) w.update(values[c.key], times[c.key]);
         grid.append(w.el);
+        tools?.add(w.el, section, c);
       }
-      const first = group === groups.keys().next().value;
-      body.append(first && mayAdd() ? h('div.row.between.wrap.mt-lg', h('h2', group), addButtons()) : h('h2.mt-lg', group), h('div.mt', grid));
+      (tools?.board || body).append(section);
     }
+    tools?.filter();
     let open = true;
     /** A few at a time: quick on a slow connection without crowding out commands. */
     const loadHistory = (background) => {
@@ -589,13 +625,13 @@ export function projectView(main, id, firstTab, known, saved = null) {
           expired: off ? 'The controller never confirmed this. Check at the equipment that it is off.' : c.why ? `The controller did not carry this out: ${c.why}` : 'Not confirmed: cancelled, or the controller did not check in or did not carry it out' }[c.status];
         if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' && text !== OWN_SAFE ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired', c.id);
       },
-      destroy: () => (open = false),
+      destroy() { open = false; tools?.destroy(); },
     };
   }
 
   /* ================= History and Plants (loaded when first opened) ================= */
   function historyTab() {
-    let fit = true; // only the first time: never change the view under the owner's eyes
+    const kept = {}; // the sensor and the period that the owner chose: never change the view under the owner's eyes
     let inner = null, gone = false, shown = '';
     const draw = async () => {
       const now = JSON.stringify([project.sim, project.settings.units, project.channelDefs]);
@@ -606,14 +642,13 @@ export function projectView(main, id, firstTab, known, saved = null) {
         if (gone || now !== shown) return;
         inner?.destroy();
         clear(body);
-        inner = historyView(body, project, fit);
-        fit = false;
+        inner = historyView(body, project, kept);
       } catch (e) {
         if (!gone) toast(e.message, 'bad');
       }
     };
     draw();
-    return { onSource: draw, onDesign: draw, destroy() { gone = true; inner?.destroy(); } };
+    return { onSource: draw, onDesign: draw, onValues: (v, t) => inner?.add(v, () => t), onSync: () => inner?.add(values, (k) => times[k]), destroy() { gone = true; inner?.destroy(); } };
   }
   function plantsTab() {
     let inner = null, gone = false;
@@ -693,6 +728,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
       import('./connect.js').then((m) => (waysIn = m), (e) => { waysIn = {}; if (!gone) toast(e.message, 'bad'); }).then(() => gone || drawTab()).finally(() => { if (!waysIn?.connectSection) waysIn = null; });
       return { destroy() { gone = true; } };
     }
+    // A program that only brings readings is in the list of equipment already.
+    const boards = project.nodeList.filter((n) => n.channels.length || n.refusedLimits || !project.linkList?.some((l) => l.node === n.id));
     const setSource = async (v) => {
       // Pretend values would take the place of real ones, so this is asked first.
       const real = !project.sim && [...(project.linkList || []), ...project.nodeList].some((x) => x.lastSeen);
@@ -728,7 +765,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       } }] });
     };
     const removeNode = async (n) => {
-      if (!(await confirmDialog('Remove this controller?', `"${n.name}" will no longer be able to send data or receive commands.`, 'Remove'))) return;
+      if (!(await confirmDialog('Remove this controller?', `“${n.name}” can no longer send readings or receive commands. The sensors and their history stay in the project.`, 'Remove'))) return;
       try {
         await api.del(`/api/nodes/${n.id}`);
         await reload();
@@ -738,7 +775,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       }
     };
     const equipment = h('div');
-    waysIn.connectSection?.(equipment, { path, project: () => project, reload, addNode, lost: () => linkLost });
+    waysIn.connectSection?.(equipment, { path, project: () => project, reload, addNode, removeNode, lost: () => linkLost });
     body.append(
       equipment,
       h('div.split.mt',
@@ -748,21 +785,23 @@ export function projectView(main, id, firstTab, known, saved = null) {
             ? 'The hub is running the simulation models defined for each channel, so the twin and dashboard behave like the real system before you build it. Commands act on the simulation.'
             : 'The dashboard shows what your equipment reports, and commands are queued for them. Simulation is off.'),
           h('p.hint.mt', 'The two never mix: while simulating, readings from equipment are ignored and no commands are sent to hardware.')),
-        h('section.card', h('span.eyebrow', 'How controllers connect'), h('h2', { style: { margin: '6px 0 10px' } }, 'They call the hub, and every message is signed'),
-          h('ul.muted', { style: { margin: 0, 'padding-left': '18px' } },
-            h('li', 'Your controller calls the hub over HTTPS every few seconds. Nothing listens on the network your equipment uses, so there are no ports to open.'),
+        h('section.card', h('span.eyebrow', 'How controllers connect'), h('h2', { style: { margin: '6px 0 10px' } }, 'They call the hub, never the other way round'),
+          h('p.muted', 'Nothing listens on the network your equipment uses, so there are no ports to open. Every message is signed, and a command that arrives too late is dropped.'),
+          h('details.data', h('summary', 'How it works in detail'), h('ul.muted', { style: { margin: '10px 0 0', 'padding-left': '18px' } },
+            h('li', 'Your controller calls the hub over HTTPS every few seconds.'),
             h('li', 'Every request is signed with the key of the controller (HMAC-SHA256) with a timestamp and nonce, so it cannot be forged or replayed.'),
             h('li', 'Commands ride back in the signed reply, are limited to each channel’s range, and expire after 30 seconds if not delivered.'),
-            h('li', h('span', 'Reference client: '), h('code', 'hardware/eg_node.py'), h('span', ' (Python standard library only). Protocol: '), h('code', 'hardware/README.md'), '.')))),
+            h('li', h('span', 'Reference client: '), h('code', 'hardware/eg_node.py'), h('span', ' (Python standard library only). Protocol: '), h('code', 'hardware/README.md'), '.'))))),
       h('section.card.mt',
         h('div.row.between', h('div', h('span.eyebrow', 'Controllers'), h('h2', { style: { 'margin-top': '6px' } }, 'In this project')), h('button.btn', { type: 'button', on: { click: addNode } }, icon('plus', 16), 'Add controller')),
-        project.nodeList.length
-          ? h('div.table-wrap.mt', h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th', h('span.sr-only', 'Actions')))),
-            h('tbody', project.nodeList.map((n) => h('tr', h('td', n.name, h('div.small.faint.mono', n.id)),
+        boards.length
+          ? h('div.table-wrap.mt', stacked(h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th', h('span.sr-only', 'Actions')))),
+            h('tbody', boards.map((n) => h('tr', h('td', n.name, h('div.small.faint.mono', n.id)),
               h('td', linkLost ? h('span.chip.warn', h('span.dot'), 'Not known') : n.online ? h('span.chip.ok', h('span.dot.pulse'), 'Online') : h('span.chip', h('span.dot'), 'Offline'), refusedLimits(n)),
               h('td', ago(n.lastSeen)), h('td.small', n.channels.length ? n.channels.join(', ') : '–'),
-              h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => removeNode(n) } }, icon('trash', 14), 'Remove')))))))
-          : h('p.muted.mt', 'No controller yet. ', project.sim ? 'Add one when your controller is ready; until then the project runs in simulation.' : 'Without one, no output of this project can be switched. To try the project without a controller, choose Simulation above.')));
+              h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => removeNode(n) } }, icon('trash', 14), 'Remove'))))))))
+          : h('p.muted.mt', 'No controller yet. ', project.sim ? 'Add one when your controller is ready; until then the project runs in simulation.' : 'Without one, no output of this project can be switched. To try the project without a controller, choose Simulation above.'),
+        boards.length < project.nodeList.length ? h('p.hint.mt', 'Programs that only bring readings are listed above, under “Your equipment”.') : null));
     return { onDesign: drawTab, onNodes: drawTab, onLink: drawTab };
   }
 
@@ -776,10 +815,18 @@ export function projectView(main, id, firstTab, known, saved = null) {
     /** "channels[0].kind: is required" in words. */
     const designError = (text) => text.replace(/^(channels|objects|scene\.objects|links|scene\.links|steps|guide\.steps)\[(\d+)\](?:\.(\S+))?: /, (_, list, n, what) => `In ${{ channels: 'channel', objects: 'part', links: 'link', steps: 'step' }[list.split('.').at(-1)]} number ${Number(n) + 1}${what ? `, “${what}”` : ''}: `);
     const exportJson = () => JSON.stringify({ channels: project.channelDefs, scene: project.scene, guide: project.guide }, null, 2);
-    body.append(h('div.split',
+    const saveBrief = h('button.btn.sm.primary', { type: 'button', 'aria-disabled': 'true', on: { click: busy(async () => {
+      if (brief.value === savedBrief) return;
+      const sent = brief.value;
+      try { await form.save(() => api.patch(path, { brief: sent })); savedBrief = sent; drawSave(); toast('Brief saved', 'ok'); } catch (e) { toast(`Not saved: ${e.message}`, 'bad'); }
+    }) } }, 'Save');
+    let savedBrief = project.brief;
+    const drawSave = () => { saveBrief.setAttribute('aria-disabled', String(brief.value === savedBrief)); /* and it keeps the keyboard */ };
+    brief.addEventListener('input', drawSave);
+    body.append(h('div.split.late',
       h('section.card', h('div.row.between.wrap', h('div', h('span.eyebrow', 'Brief'), h('h2', { style: { 'margin-top': '6px' } }, 'What your AI reads first')),
         h('div.row', h('button.btn.sm', { type: 'button', on: { click: () => copyText(brief.value, 'Brief copied') } }, icon('copy', 14), 'Copy'),
-          h('button.btn.sm.primary', { type: 'button', on: { click: busy(async () => { try { await form.save(() => api.patch(path, { brief: brief.value })); toast('Brief saved', 'ok'); } catch (e) { toast(`Not saved: ${e.message}`, 'bad'); } }) } }, 'Save'))),
+          saveBrief)),
         h('div.mt', brief)),
       h('div.col.gap-lg',
         h('section.card', h('span.eyebrow', 'With a connection'), h('h2', { style: { margin: '6px 0 10px' } }, 'Design it with Claude or ChatGPT'),
@@ -815,18 +862,23 @@ export function projectView(main, id, firstTab, known, saved = null) {
           }) } }, 'Validate and apply'),
           h('button.btn', { type: 'button', on: { click: () => copyText(exportJson(), 'Design JSON copied') } }, icon('copy', 15), 'Copy current design'))))));
     const form = keepForm(() => [project.brief, project.name]);
-    return { onDesign: form.check };
+    return { onDesign() { savedBrief = project.brief; drawSave(); form.check(); } };
   }
 
   /* ================= Settings ================= */
   function settingsTab() {
     const draft = structuredClone(project.settings);
-    const forms = settingsForm(draft);
+    const marks = ['site', 'hardware', 'twin'].map((key) => [key, h('span.small.muted')]);
+    const count = () => { for (const [key, el] of marks) el.textContent = chosen(draft, key); };
+    const forms = settingsForm(draft, count);
+    count();
+    let { tier } = project;
+    const size = select([['', 'Not decided'], ...TIERS.slice(1).map((t, i) => [String(i + 1), t.name])], String(tier ?? ''), (v) => { tier = v ? Number(v) : null; });
     const name = h('input.input', { maxlength: 80, value: project.name });
     const desc = h('textarea.input', { rows: 3, maxlength: 600, value: project.description });
     const save = async () => {
       try {
-        await form.save(() => api.patch(path, { name: name.value, description: desc.value, settings: draft }));
+        await form.save(() => api.patch(path, { name: name.value, description: desc.value, tier, settings: draft }));
         window.dispatchEvent(new Event('eg:projects-changed'));
         toast('Settings saved', 'ok');
       } catch (e) {
@@ -864,19 +916,20 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const changes = h('div');
     let list;
     if (mayAdd()) import('./design-changes.js').then((m) => { list = m.changesCard(changes, id); }).catch((e) => changes.replaceChildren(h('p.error', e.message)));
-    const card = (title, ...kids) => h('section.card.mt', h('h2', { style: { 'margin-bottom': '14px' } }, title), ...kids);
-    body.append(
-      h('section.card', h('h2', { style: { 'margin-bottom': '14px' } }, 'Project'), h('div.col.gap-lg', field('Name', name), field('Description', desc))),
-      card('Site and system', forms.site), card('Hardware and budget', forms.hardware), card('Twin and dashboard', forms.twin), card('Principles', forms.principles),
-      h('div.row.mt', h('button.btn.primary', { type: 'button', on: { click: busy(save) } }, 'Save settings')),
+    const mark = Object.fromEntries(marks);
+    body.append(h('div', h('div.parts',
+      h('section.card', h('h2', { style: { 'margin-bottom': '14px' } }, 'Project'), h('div.col.gap-lg', field('Name', name), field('Description', desc), field('Size', size))),
+      part('Site and system', mark.site, null, forms.site), part('Hardware and budget', mark.hardware, null, forms.hardware),
+      part('Twin and dashboard', mark.twin, 'How long history is kept is set here, too.', forms.twin), part('Principles', null, 'Your AI keeps to these.', forms.principles)),
+      h('div.create-bar', h('button.btn.primary', { type: 'button', on: { click: busy(save) } }, 'Save settings'))),
       h('p.small.muted.mt', 'Colors and the menu are the same for every project: ', h('a.in-text', { href: '#/settings' }, 'Settings of the app'), '.'),
       h('section.card.mt-lg', h('div.row.between.top', h('div.grow', h('h2', 'Let AI agents send commands'),
-        h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Off by default. When on, a connection that also holds the “control” permission can set this project’s actuators within their limits. Every command is recorded in the audit log. Turning this on asks for your authenticator code.'),
+        h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Off by default. When on, a connection that also holds the “control” permission can set this project’s outputs within their limits. Every command is recorded in the audit log. Turning this on asks for your authenticator code.'),
         h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Turning it off only stops new commands from agents. What is already running keeps running: switch it off yourself', hasOutputs(project) ? ', or press “Emergency stop” at the top of this page' : '', '.', isMachine(project) ? ' This app cannot stop the machine: use the red button on it.' : '')), aiSwitch)),
       changes,
       h('section.card.mt', { style: { 'border-color': 'rgba(255,107,107,0.3)' } }, h('div.row.between.wrap', h('div', h('h2', 'Delete project'), h('p.muted', { style: { 'margin-top': '6px' } }, 'Removes the twin, history and controller keys from this hub.')),
         h('button.btn.danger', { type: 'button', on: { click: remove } }, icon('trash', 15), 'Delete'))));
-    const form = keepForm(() => [project.name, project.description, project.settings]);
+    const form = keepForm(() => [project.name, project.description, project.tier, project.settings]);
     return { onDesign() { aiSwitch.setAttribute('aria-checked', String(!!project.aiControl)); form.check(); list?.refresh(); } };
   }
 
@@ -990,6 +1043,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       }
       for (const k of Object.keys(v)) { values[k] = v[k]; times[k] = t; if (chart?.key === k && t) chart.add(t, v[k]); }
       lastData = old ? Math.max(lastData, t) : t;
+      if (!liveDot.classList.contains('pulse')) drawLive(); // the first one is said at once
       ctl?.onValues?.(v, t);
     });
     const refresh = (then) => async () => { try { const before = project.revision; await reload(true); if (!alive) return; then(project.revision !== before); ctl?.onTick?.(hubNow()); } catch { if (alive) tryAgainSoon(); } };
@@ -1039,8 +1093,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
   return {
     key: `p/${id}`,
     setTab(next) {
-      if (!alive || valid(next) === tab) return;
-      tab = valid(next);
+      if (!alive || valid(next) === tab) return void (wanted = next);
+      tab = valid(wanted = next);
       window.scrollTo(0, 0);
       drawTabs();
       drawHead();

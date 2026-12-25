@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Signed-out screens: first-run setup, sign in, and waiting for device approval.
-import { h, s, clear, icon, field, copyText } from '../dom.js';
+import { h, s, clear, icon, field, copyText, keepCodes } from '../dom.js';
 import { api } from '../api.js';
 import { TAGLINE } from '../catalog.js';
 import { qrMatrix, qrPath } from '../qr.js';
@@ -51,6 +51,14 @@ function setupPanel(done) {
     btn.disabled = false;
   };
 
+  /** A new step begins at its heading, also on a phone, where the first field is further down. */
+  const begin = () => {
+    const title = panel.querySelector('h2');
+    title.tabIndex = -1;
+    title.focus({ preventScroll: true });
+    panel.scrollIntoView({ block: 'start' });
+  };
+
   function step1() {
     const token = input({ autocomplete: 'off', spellcheck: 'false', required: true, placeholder: 'XXXXX-XXXXX-XXXXX-XXXXX' });
     const user = input({ autocomplete: 'username', required: true, minlength: 3, maxlength: 40 });
@@ -84,32 +92,33 @@ function setupPanel(done) {
         const out = await api.post('/api/setup/complete', { setupToken, code: code.value.trim(), deviceName: name.value });
         step3(out.recoveryCodes);
       }) } },
-        h('p.muted', 'Sign-in always needs a 6-digit code from an authenticator app on your phone. If you have none yet: Ente Auth (Android and iPhone) and Aegis (Android) are free and open source, and any other app for TOTP codes works too. Scan the code with the app. If you are doing this on the phone itself, press Open in authenticator app, or copy the key.'),
+        h('p.muted', 'Sign-in always needs a 6-digit code from an authenticator app on your phone. If you have none yet: Ente Auth (Android and iPhone) and Aegis (Android) are free and open source, and any other app for TOTP codes works too. Scan the code with the app. If you are doing this on the phone itself, press “Open in the app”, or copy the key.'),
         h('div.enrol',
           qrFigure(r.otpauth),
           h('div.col',
             h('span.eyebrow', 'Or enter this key'),
             h('div.secret', grouped),
             h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: () => copyText(r.totpSecret, 'Key copied') } }, icon('copy', 14), 'Copy key'),
-              h('a.btn.sm', { href: r.otpauth }, icon('device', 14), 'Open in authenticator app')),
+              h('a.btn.sm', { href: r.otpauth }, icon('device', 14), 'Open in the app')),
             h('p.hint', 'This key was generated at random for this setup and is drawn here in your browser. Treat the code like a password: anyone who scans it can produce your sign-in codes.'))),
         field('Current 6-digit code', code),
         field('Name this device', name, 'This browser becomes your first trusted device.'),
         err, btn));
-    code.focus();
+    begin();
   }
 
   function step3(codes) {
     const ack = h('input', { type: 'checkbox' });
-    const btn = h('button.btn.primary.block', { type: 'button', disabled: true, on: { click: done } }, 'Open my dashboard');
+    const btn = h('button.btn.primary.block', { type: 'button', disabled: true, on: { click: done } }, 'Go to my hub');
     ack.addEventListener('change', () => (btn.disabled = !ack.checked));
     clear(panel).append(h('span.eyebrow', 'First-run setup · 3 of 3'), h('h2.mt', 'Save your recovery codes'), steps(3),
       h('div.col.gap-lg',
-        h('p.muted', 'Each code works once, in place of the authenticator code, and also approves the device you use it on. They are shown only now. Store them offline.'),
+        h('p.muted', 'Each code works once, in place of the authenticator code, and also approves the device you use it on. They are shown only now.'),
         h('div.codes', codes.map((c) => h('span', c))),
-        h('button.btn.sm', { type: 'button', on: { click: () => copyText(codes.join('\n'), 'Recovery codes copied') } }, icon('copy', 14), 'Copy all'),
+        keepCodes(codes),
         h('label.check', ack, h('span', 'I have stored these codes somewhere safe.')),
         btn));
+    begin();
   }
 
   step1();
@@ -159,8 +168,8 @@ function pendingPanel(info, done) {
 
 /** Whoever restores a backup comes here next, and the sign-in may be an older one. */
 function restoring() {
-  return chosenRestore() === null ? '' : h('div.notice.mt', { role: 'status' }, icon('refresh'), h('div', h('b', 'You are restoring a backup.'),
-    h('div.small.muted', 'Once the hub has restarted, sign in with the password and the authenticator you had when it was made. A browser that the backup does not know needs a recovery code from then instead of the authenticator code.')));
+  return chosenRestore() === null ? '' : h('div.notice.mt', { role: 'status' }, icon('refresh'), h('div', h('b', 'You chose to go back to a backup.'),
+    h('div.small.muted', 'If the hub has restarted since, sign in with the password and the authenticator you had when the backup was made. A browser that the backup does not know needs a recovery code from then instead of the authenticator code. If it has not restarted yet, sign in as usual.')));
 }
 
 /** @param waiting the request of this device, when its owner uses a recovery code instead of waiting for the approval */
@@ -191,7 +200,7 @@ function loginPanel(done, waiting) {
     clear(panel).append(again);
     again.querySelector('button').focus();
   };
-  panel.append(h('span.eyebrow', waiting ? 'New device' : 'Private instance'), h('h2.mt', waiting ? 'Sign in with a recovery code' : 'Sign in'), restoring(),
+  panel.append(h('span.eyebrow', waiting ? 'New device' : 'Your own hub'), h('h2.mt', waiting ? 'Sign in with a recovery code' : 'Sign in'), restoring(),
     h('form.col.gap-lg.mt-lg', { on: { submit } },
       field('Username', user), field('Password', pw), waiting ? field('Recovery code', code, 'It works once, and approves this device.') : field('Authenticator code', code),
       waiting ? '' : field('Device name (optional)', name), err, btn, waiting ? h('button.btn.block', { type: 'button', on: { click: back } }, 'Back to the approval code') : ''),

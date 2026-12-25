@@ -1,25 +1,39 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Connecting equipment (js/views/connect.js). Colours come from app.css. */
-.choices.kinds { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.connect > h2 { margin: 6px 0 14px; }
+.connect > h3 { margin: 20px 0 10px; }
+.choices.kinds { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 8px; }
 .kinds .choice { padding: 10px 12px; }
 .choice small { color: var(--accent); font-size: 12.5px; }
 .steps { margin: 0; padding-left: 20px; display: grid; gap: 14px; }
 .steps .codeblock { max-height: 260px; overflow: auto; }
+.steps .whole { font-weight: inherit; white-space: nowrap; color: var(--accent); }
+.steps .one-word { word-break: break-all; }
+.steps .mt > .eyebrow { margin-bottom: 4px; }
 .modal h2 + .col > .notice:first-child { margin-top: 8px; }
 .notice.waiting { align-items: center; }
+/* The lower edge of a long dialog stays in sight: what it waits for, and what to press next. */
+.modal > .actions .notice.ok { align-items: center; flex-wrap: wrap; }
 .found { list-style: none; margin: 0; padding: 0; }
 .found > li { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .found > li:last-child { border-bottom: 0; }
-.found .check, .modal .found .check { margin: 0; }
+.found .row { align-items: flex-start; }
+.found .check, .modal .found .check, .modal .found-head .check { margin: 0; }
 .found .name { min-width: 0; overflow-wrap: anywhere; }
 .found .value { flex: none; font-variant-numeric: tabular-nums; }
+.found .unseen { visibility: hidden; }
+.found-head { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.found-head + .found { margin-top: -14px; }
+.found-head > .input { flex: 0 1 230px; }
 .found .form { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 10px; margin: 10px 0 4px 28px; }
 .found .form .field { margin: 0; }
 .found .form .wide { grid-column: 1 / -1; }
+.linked { list-style: none; margin: 0; padding: 0; }
+.linked > li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.linked > li > .grow { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.linked p { margin: 4px 0 0; }
 @media (max-width: 560px) {
-  .found .form { grid-template-columns: 1fr 1fr; margin-left: 0; }
+  .found .form { grid-template-columns: 1fr 1fr 1fr; margin-left: 0; }
   .found .form .label { grid-column: 1 / -1; }
 }
-/* On a phone the name keeps its width and the rest goes below it. */
-.found .row { flex-wrap: wrap; }
-.found .row .name { flex: 1 1 170px; }
+@media (max-width: 640px) { .steps .row.top { flex-wrap: wrap; } .steps .row.top > .codeblock { flex: 1 0 100%; } }

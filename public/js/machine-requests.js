@@ -33,8 +33,9 @@ export function machineRequests(id, getProject) {
       if (!z?.on) continue;
       const button = (label, refused, run) => h('button.btn.sm', { type: 'button', disabled: !!refused, title: refused || '', on: { click: run } }, label);
       const why = [z.goalRefused, z.kit ? null : z.sendRefused].find((x) => x && x !== common);
-      el.append(h('div.row.wrap', button('Change goal', z.goalRefused, () => changeGoal(z)), z.kit ? null : button('Send a batch', z.sendRefused, () => sendBatch(z))),
-        h('span.small.faint', why || (z.kit ? '' : 'No sensor in this tank.')));
+      if (!common) el.append(h('div.row.wrap', button('Change goal', z.goalRefused, () => changeGoal(z)), z.kit ? null : button('Send a batch', z.sendRefused, () => sendBatch(z))));
+      const says = why || (z.kit ? '' : 'No sensor in this tank.');
+      if (says) el.append(h('span.small.faint', says)); // gray buttons would add nothing to what is said at the top
     }
   }
   /** An answer that was overtaken by a newer one is not shown. */

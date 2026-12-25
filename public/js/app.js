@@ -90,7 +90,7 @@ let spokenFor = null; // the address whose page was named last
 function nameWindow() {
   const [, a, b, c] = (location.hash || '#/').replace(/\?.*$/, '').split('/');
   const project = a === 'p' && projects.find((p) => p.id === b);
-  const page = project ? `${tabName(c)}, ${project.name}` : a === 'p' ? 'Project' : a === 'online' ? 'Going online' : a === 'alerts' ? 'Alerts' : (NAV.find(([href]) => href === `#/${a ?? ''}`) ?? NAV[0])[2];
+  const page = project ? `${tabName(c || (project.objects ? 'twin' : 'dashboard'))}, ${project.name}` : a === 'p' ? 'Project' : a === 'online' ? 'Going online' : a === 'alerts' ? 'Alerts' : (NAV.find(([href]) => href === `#/${a ?? ''}`) ?? NAV[0])[2];
   const title = `${page} · ${APP}`;
   if (document.title !== title) spoken.textContent = ''; // never an old name
   document.title = title;
@@ -113,7 +113,7 @@ function drawProjectNav() {
   document.documentElement.style.setProperty('--tabs', NAV.length + projects.length); // for tabs of equal width
   for (const a of projectNavEl.children) mark(a, here === a.hash || here.startsWith(`${a.hash}/`));
   mark(flagEl, here === '#/alerts');
-  for (const a of navEl.children) mark(a, a.getAttribute('href') === (here === '#/online' ? '#/ai' : here)); // opened from there
+  for (const a of navEl.children) mark(a, a.getAttribute('href') === (here === '#/online' ? '#/ai' : here.split('/', 2).join('/'))); // going online is opened from there
   // With tabs on top, many projects do not fit: keep the open one in sight.
   const open = projectNavEl.querySelector('.active');
   if (open && projectNavEl.scrollWidth > projectNavEl.clientWidth && open !== shownTab) projectNavEl.scrollLeft = open.offsetLeft - projectNavEl.offsetLeft - Math.min(40, (projectNavEl.clientWidth - open.offsetWidth) / 2);
@@ -163,7 +163,7 @@ async function route() {
   if (a === 'p' && c === 'plants' && d === 'history') return location.replace(`#/p/${b}/history`); // its address until it got a tab of its own
   drawProjectNav();
   // Another tab of the open project: swap the tab, keep the live connection.
-  if (a === 'p' && b && current?.key === `p/${b}`) return current.setTab(c || 'twin');
+  if (a === 'p' && b && current?.key === `p/${b}`) return current.setTab(c);
 
   const mine = ++visit;
   leave();
@@ -178,7 +178,7 @@ async function route() {
   try {
     let next = null;
     if (!a) next = homeView(page, projects);
-    else if (a === 'p' && b) next = projectView(page, b, c || 'twin', projects.find((p) => p.id === b));
+    else if (a === 'p' && b) next = projectView(page, b, c, projects.find((p) => p.id === b));
     else if (a === 'alerts') { next = alertsView(page, refreshAlerts); next.onAlerts(alerts); refreshAlerts().catch(() => {}); }
     else if (a === 'new') next = await open(later.newproject, 'newProjectView');
     else if (a === 'ai') next = await open(later.ai, 'aiView');

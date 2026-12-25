@@ -12,7 +12,7 @@ import * as S from './security.js';
 import { mayClean } from './lived.js';
 import { HttpError } from './security.js';
 import { logPages } from './plants.js';
-import { fromCurrentSource, sourceName, windowOf } from './telemetry.js';
+import { fromCurrentSource, hasOlder, sourceName, windowOf } from './telemetry.js';
 import { unitsFor } from '../public/js/plants/units.js';
 
 const now = S.now;
@@ -220,7 +220,8 @@ export function registerHistory(route) {
     const part = windowOf(ctx.query, 62 * DAY); // always in hours: a zoomed chart asks because days are too coarse
     const rows = part ? hours(p, channel, hourOf(part[0])).filter((r) => r.hour <= part[1]) : by === 'hour' ? hours(p, channel, hourOf(now()) - days * DAY) : daily(p, channel, days, zone);
     const first = rows[0]?.began ?? rows[0]?.hour ?? null; // a day is placed at noon, its readings may begin earlier or later
-    return { channel, by: part ? 'hour' : by, source: sourceName(p), first, points: rows.map((r) => [r.hour, round(r.avg), r.min, r.max, r.ms]) };
+    const older = part ? undefined : hasOlder(p, channel, first ?? now());
+    return { channel, by: part ? 'hour' : by, source: sourceName(p), first, older, points: rows.map((r) => [r.hour, round(r.avg), r.min, r.max, r.ms]) };
   });
 
   route('GET', '/api/projects/:id/export', { auth: 'session' }, async (ctx) => {

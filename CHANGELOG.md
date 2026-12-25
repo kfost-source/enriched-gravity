@@ -77,6 +77,8 @@ devices, controllers and AI connections.
   a copy is saved first.
 - **Controllers with slow sensors** tell the hub how old a reading is by the time they send it. Update `eg_node.py` or `eg_board.py` on them.
 - **Controllers keep the most per day also when the hub's date jumps,** as the hub does. Update `eg_node.py` or `eg_limits.py` on them.
+- **Long dashboards:** from 13 sensors and controls on, a search and the choice between cards and one line each. An output that nobody has confirmed
+  lately says so, and old readings stand out as much as warnings in the compact view.
 - **Add, change or remove a sensor or an output by hand** on the dashboard, without an AI connection and without JSON. On live hardware an output, its range and
   its safe value change only while its controller confirms that it is off.
 - **Undo a design change:** "Undo" appears right after a change by hand, and the **Settings** tab of a project lists the last 20 changes of yours and
@@ -100,6 +102,9 @@ devices, controllers and AI connections.
   The choice is kept on each device.
 - **Clearer where people got stuck:** a new device without a trusted one at hand, restoring a backup, a new password, an empty project, a design that cannot be imported, and an output that is held back
   now say what is going on and what to do next.
+- **A new project needs only a name.** What an AI needs to design it is folded away, and the brief states only what you said. Whatever you have not decided is
+  shown as "Not decided", also to the AI, which then asks you. Projects from before keep their settings.
+- **Backups** are near the top of the Security page and linked from the Settings. Recovery codes can be saved as a file.
 - **Made-up values cannot be taken for real ones:** going to Simulation asks first when real equipment is connected. While its readings are ignored,
   every page of the project says so, and simulated cards look different.
 - **Honest about what does not run yet:** schedules on live hardware say that they are not running, limits say which controller has not confirmed them,
@@ -107,6 +112,9 @@ devices, controllers and AI connections.
 - **Simulation shows ordinary values** for sensors picked from equipment: a room at 21 °C and a leak sensor that is dry, not the middle of the range.
 - **A new device goes on by itself** once it is approved, in every page that waits for it.
 - **Settings** end with the version of the app and a link to what changed in it.
+- **Easier on a phone:** lists on the Security page are readable without scrolling sideways, the button that saves stays in sight in every dialog, and the
+  settings of a project are folded. A chart in a new project begins with its first reading.
+  No choice is cut off, and the overview shows its figures once there is a project.
 
 ### Safer
 

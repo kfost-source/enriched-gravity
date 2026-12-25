@@ -62,8 +62,8 @@ export function changesCard(host, id) {
     if (JSON.stringify(changes) === shown) return;
     shown = JSON.stringify(changes);
     const older = h('li.small.faint', 'Changes from in between or before are no longer kept.');
-    box.replaceChildren(changes.length ? h('ul.plain', changes.flatMap((c) => [
-      h('li.row.between.wrap', h('div.grow', h('div', sentence(c.what)), h('div.small.muted', `${who(c)}, `, h('span', { title: dateTime(c.ts), 'data-ago': c.ts }, ago(c.ts)))),
+    box.replaceChildren(changes.length ? h('ul.rows', changes.flatMap((c) => [
+      h('li', h('div.grow', h('div', sentence(c.what)), h('div.small.muted', `${who(c)}, `, h('span', { title: dateTime(c.ts), 'data-ago': c.ts }, ago(c.ts)))),
         h('button.btn.sm', { type: 'button', 'aria-label': `Go back to before this: ${c.what}`, on: { click: () => goBack(c) } }, 'Go back to before this')),
       c.gone ? older.cloneNode(true) : null])) : h('p.muted', 'No changes yet.'));
   }

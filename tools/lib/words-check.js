@@ -48,15 +48,12 @@ export async function wordsChecks(fx, check, shots) {
       const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
       const add = db.prepare('INSERT OR REPLACE INTO hourly (project, channel, simulated, hour, n, ms, avg, min, max) VALUES (?, ?, 1, ?, 60, 3600000, 50, 40, 60)');
       const key = tank.channelDefs.find((c) => c.kind === 'sensor').key, now = Math.floor(Date.now() / HOUR) * HOUR;
-      for (let i = 1; i <= 20; i++) add.run(tank.id, key, now - i * HOUR);
+      for (let i = 1; i <= 40; i++) add.run(tank.id, key, now - i * HOUR);
       db.close();
       const zoomed = `document.querySelector('.chart svg').classList.contains('zoomed')`;
-      // Seen from where it is late in the evening, all of these hours are on one day. A day is one point, placed at noon.
-      const ahead = ((22 - new Date().getUTCHours() + 36) % 24) - 12, zone = `Etc/GMT${ahead > 0 ? '-' : '+'}${Math.abs(ahead)}`;
-      await page.eval(`(() => { const real = Intl.DateTimeFormat.prototype.resolvedOptions; Intl.DateTimeFormat.prototype.resolvedOptions = function () { return { ...real.call(this), timeZone: '${zone}' }; }; return 1; })()`);
       await open(`${T}/history`, `document.querySelector('.chart .line')?.getAttribute('d').split('L').length > 15`);
-      assert.equal(await page.eval(zoomed), true, 'a day of readings was shown as a month');
-      await picture('history-first-day');
+      assert.equal(await page.eval(zoomed), true, 'two days of readings were shown as a month');
+      await picture('history-first-days');
       await page.click('.seg button:nth-child(3)');
       await page.until(`document.querySelector('.chart .line')?.getAttribute('d') && !${zoomed}`, 'the whole period');
       await page.eval(`(() => { const s = document.querySelector('main select'); s.value = s.options[1].value; s.dispatchEvent(new Event('change')); return 1; })()`);
@@ -66,7 +63,7 @@ export async function wordsChecks(fx, check, shots) {
     });
     await check('a new project says what to do, and a pasted design where it went', async () => {
       const { project } = await hub.call('POST', '/api/projects', { name: 'Empty', tier: 2 });
-      await open(`#/p/${project.id}`, says('Nothing here yet'));
+      await open(`#/p/${project.id}/twin`, says('Nothing here yet'));
       assert.equal(await page.eval(`!!document.querySelector('.twin')`), false);
       await picture('project-empty');
       assert.deepEqual(await page.eval(`[...document.querySelectorAll('main .blank .btn')].map((b) => b.innerText.trim())`), ['Connect equipment', 'Add sensor', 'Add output', 'Go to the AI tab']);
@@ -248,7 +245,7 @@ export async function wordsChecks(fx, check, shots) {
       await picture('restore-ready');
       await hub.stop();
       await hub.start();
-      await page.until(`${says('You are restoring a backup')} && document.querySelector('form')`, 'the sign-in page', 30_000);
+      await page.until(`${says('You chose to go back to a backup')} && document.querySelector('form')`, 'the sign-in page', 30_000);
       assert.doesNotMatch(await text('body'), /20\d\d/, 'nobody who is not signed in learns when');
       await picture('restore-sign-in');
       // A code works once, so the one from the last half minute may be refused.

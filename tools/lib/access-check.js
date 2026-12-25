@@ -74,6 +74,8 @@ const tidy = (wrong) => { if (wrong.length) assert.fail([...new Set(wrong)].join
 /** What axe-core finds wrong on this page. `source` is the text of axe.min.js. */
 export async function axeCheck(page, source) {
   await page.eval(`window.axe || (() => { ${source}; })(); 1`);
+  // While a message is still fading in, its words are fainter than they stay.
+  await page.eval(`Promise.allSettled(document.getAnimations().filter((a) => a.playState === 'running' && a.effect.getComputedTiming().endTime < Infinity).map((a) => a.finished)).then(() => 1)`);
   const wrong = await page.eval(`axe.run(document, { resultTypes: ['violations'], runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] }).then((r) => r.violations.flatMap((v) => v.nodes.map((n) => { const c = n.any[0]?.data; return v.id + ' (' + v.impact + '): ' + n.target.join(' ') + (v.id === 'color-contrast' ? ' ' + c?.fgColor + ' on ' + c?.bgColor + ' = ' + c?.contrastRatio : ''); })))`);
   tidy(wrong.filter((x) => !KEPT.some((k) => k.test(x))));
 }
@@ -106,6 +108,8 @@ async function checksOn([desktop, small, resized, checked], { fx, check, axe }) 
   const tab = (page, back) => fx.send('input.performActions', { context: page.context, actions: [{ type: 'key', id: 'k', actions: [...(back ? [{ type: 'keyDown', value: SHIFT }] : []), { type: 'keyDown', value: TAB }, { type: 'keyUp', value: TAB }, ...(back ? [{ type: 'keyUp', value: SHIFT }] : [])] }] });
 
   /** Go through everything with Tab, and back up again with Shift + Tab. */
+  // The emergency stop finds its place when the page has scrolled, which the browser tells before the next picture.
+  const NOW = 'new Promise((done) => requestAnimationFrame(() => done(__keys.now())))';
   async function walk(page) {
     await fx.send('browsingContext.activate', { context: page.context }); // focus is drawn only in the active window
     assert.ok(await page.eval('document.hasFocus()'), 'another window is active');
@@ -114,7 +118,7 @@ async function checksOn([desktop, small, resized, checked], { fx, check, axe }) 
     let steps = 0;
     for (let i = 0; i < 300; i++) {
       await tab(page);
-      const now = await page.eval('__keys.now()');
+      const now = await page.eval(NOW);
       if (now?.again || (!now && steps)) break; // around once, or past the last one
       if (!now) continue;
       steps++;
@@ -123,7 +127,7 @@ async function checksOn([desktop, small, resized, checked], { fx, check, axe }) 
     wrong.push(...await page.eval('__keys.rest()'));
     for (let i = 0; i < steps; i++) {
       await tab(page, true);
-      wrong.push(...((await page.eval('__keys.now()'))?.wrong ?? []).map((x) => `on the way back, ${x}`));
+      wrong.push(...((await page.eval(NOW))?.wrong ?? []).map((x) => `on the way back, ${x}`));
     }
     assert.ok(steps, 'nothing can be reached');
     tidy(wrong);
