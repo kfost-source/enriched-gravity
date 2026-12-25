@@ -24,7 +24,7 @@ const BUNDLE = MINUTE; // what comes within a minute is one message
 const PER_HOUR = 20, RESERVE = 10; // the reserve is for what was not said in the last hour, and for a stop pressed by the hub
 const UNANSWERED = 5; // tries that a server took, and said nothing. It has most likely passed them on
 const RETRY = [MINUTE, 5 * MINUTE, 30 * MINUTE]; // then every hour, for as long as the alert is open
-const OVER_TRIES = 26; // about a day. After that, nobody needs to hear any more that something is over
+const OVER_TRIES = 24, OVER_FOR = 24 * HOUR; // both, as a computer can sleep. After that, nobody needs to hear any more that something is over
 const SAVE_AGAIN = 10_000;
 const FAILING = 3; // tries in a row, then there is an alert in the app
 const SETTLE = 10 * MINUTE; // after a start, until everything that is still wrong has been noticed again
@@ -76,7 +76,7 @@ const working = new Map(); // destination -> what only matters now
 const BOOT = uptime(), STARTED = now();
 function of(d) {
   let w = working.get(d.id);
-  if (!w) working.set(d.id, (w = { first: new Map(), tried: new Map(), unanswered: new Map(), seen: new Map(), over: new Map(), said: new Map(), sent: [], busy: false, fails: 0, next: 0, tryAt: -Infinity, last: null }));
+  if (!w) working.set(d.id, (w = { first: new Map(), tried: new Map(), marks: new Map(), unanswered: new Map(), seen: new Map(), over: new Map(), said: new Map(), sent: [], busy: false, fails: 0, next: 0, tryAt: -Infinity, last: null }));
   return w;
 }
 const secretOf = (d) => JSON.parse(S.unseal(d.secret, `notify:${d.id}`));
@@ -99,10 +99,10 @@ function ago(t) {
 /** The alert is not there any more. That is only good news if the problem is over. */
 function ended(d, w, key, a) {
   const why = d.over ? howEnded(a.id) : null;
-  if (why) w.over.set(key, { a: { ...a, why }, up: uptime(), tries: 0, unanswered: 0 });
+  if (why) w.over.set(key, { a: { ...a, why }, up: uptime(), tries: 0, unanswered: 0, id: S.rid(9) });
 }
 /** The same for each try of the same message, so that a program that gets it twice can tell. */
-const idOf = (d, due, again, over, told) => crypto.createHash('sha256').update(JSON.stringify([d.id, due.map(([k, a]) => [k, a.id, reasonOf(a)]), again.map(([k, a]) => [k, a.id, told[k].at]), [...over].map(([k, x]) => [k, x.a.id])])).digest('hex').slice(0, 24);
+const idOf = (d, w, due, again, over, told) => crypto.createHash('sha256').update(JSON.stringify([d.id, due.map(([k]) => w.marks.get(k).id), again.map(([k, a]) => [k, a.id, told[k].at]), [...over.values()].map((x) => x.id)])).digest('hex').slice(0, 24);
 
 function consider(d, open, t, up) {
   const w = of(d), told = (known.told[d.id] ??= {}), there = new Map(open.map((a) => [keyOf(a), a]));
@@ -125,8 +125,9 @@ function consider(d, open, t, up) {
   const due = news.filter(([key, a]) => !told[key] || (reasonOf(a) && reasonOf(a) !== told[key].detail));
   const again = d.remind ? news.filter(([key, a]) => !due.some(([k]) => k === key) && t - told[key].at >= d.remind * MINUTE) : [];
   // What ended, or was seen by the owner, is new if it comes back.
-  for (const m of [w.first, w.tried]) for (const key of m.keys()) if (!due.some(([k]) => k === key)) m.delete(key);
+  for (const m of [w.first, w.tried, w.marks]) for (const key of m.keys()) if (!due.some(([k]) => k === key)) m.delete(key);
   for (const [key] of due) if (!w.first.has(key)) w.first.set(key, up);
+  for (const [key, a] of due) if (w.marks.get(key)?.reason !== reasonOf(a)) w.marks.set(key, { reason: reasonOf(a), id: S.rid(9) });
   for (const key of w.unanswered.keys()) if (![...due, ...again].some(([k]) => k === key)) w.unanswered.delete(key);
   if (changed) save();
   if (w.busy || !(due.length || again.length || w.over.size)) return;
@@ -149,24 +150,28 @@ function consider(d, open, t, up) {
   for (const x of over.values()) x.tries++;
   w.busy = true;
   w.tryAt = up;
-  deliver(d, { due: due.map((x) => x[1]), open: again.map((x) => x[1]), over: ends((why) => why === 'over'), gone: ends((why) => why !== 'over') }, {
-    id: idOf(d, due, again, over, told), last: [PER_HOUR - 1, PER_HOUR + RESERVE - 1].includes(w.sent.length), still: () => working.get(d.id) === w && isOn(d),
-  }).then(() => {
+  const counts = () => { // the server has it
     w.sent.push(up);
     for (const [key] of due) w.said.set(key, up);
+  };
+  deliver(d, { due: due.map((x) => x[1]), open: again.map((x) => x[1]), over: ends((why) => why === 'over'), gone: ends((why) => why !== 'over') }, {
+    id: idOf(d, w, due, again, over, told), last: [PER_HOUR - 1, PER_HOUR + RESERVE - 1].includes(w.sent.length), still: () => working.get(d.id) === w && isOn(d),
+  }).then(() => {
+    counts();
     result(d, w, null);
     settle(d, w, [...due, ...again], over);
   }, (e) => {
     if (working.get(d.id) !== w) return; // switched off meanwhile
     result(d, w, e);
     const taken = e instanceof NotSent && e.code === 'unanswered', enough = [];
+    if (taken) counts();
     if (taken) for (const x of [...due, ...again]) {
       const n = (w.unanswered.get(x[0]) ?? 0) + 1;
       w.unanswered.set(x[0], n);
       if (n >= UNANSWERED) enough.push(x);
     }
     for (const x of over.values()) if (taken) x.unanswered++;
-    settle(d, w, enough, new Map([...over].filter(([, x]) => x.tries >= OVER_TRIES || x.unanswered >= UNANSWERED)));
+    settle(d, w, enough, new Map([...over].filter(([, x]) => (x.tries >= OVER_TRIES && uptime() - x.up >= OVER_FOR) || x.unanswered >= UNANSWERED)));
   }).catch((error) => log.error('messages_failed', 'Messages outside the app could not be worked out.', { error })).finally(() => (w.busy = false));
 }
 /** These arrived, or are not tried any more. */
@@ -223,6 +228,9 @@ export function startNotify() {
       log.warn('messages_off_not_saved', 'That could not be written into the database. It holds all the same.', { error });
     }
   }
+  let news = false;
+  for (const d of col.notify.all()) if (isOn(d) && !Object.hasOwn(known.on, d.id)) { known.on[d.id] = d.host; news = true; } // the file was lost
+  if (news) save();
   for (const [id, host] of lostOn()) log.warn('messages_off', `Messages to ${host} had been switched on, but this database does not know that: it is an older copy, or a restored backup. They are off until the owner switches them on again.`);
   setInterval(tick, 1000).unref();
 }
@@ -348,6 +356,7 @@ export function registerNotify(route) {
       // What is open already is on the page in front of the owner.
       known.told[d.id] = Object.fromEntries(openAlerts().filter((a) => !(a.snoozed > now())).map((a) => [keyOf(a), { at: now(), detail: reasonOf(a), quiet: true }]));
       known.off = known.off.filter((x) => x !== d.id);
+      for (const [id, host] of Object.entries(known.on)) if (host === d.host && !col.notify.get(id)) delete known.on[id]; // this one takes its place
       known.on[d.id] = d.host;
       try {
         // First the file: with an old one, the next start would switch it off again.

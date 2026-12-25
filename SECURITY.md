@@ -371,7 +371,7 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
 - **Topic, address and token** are encrypted like other secrets, and not shown again. They are part of a backup; after a restore every place is off until the owner
   switches it on.
 - **No links, no line breaks, no hidden characters:** names and reasons in a message can come from an AI connection or a controller, so they are made harmless first.
-- **No flood:** each alert once, unless the server takes a message and does not answer: then up to five times, with the same `id` for a webhook. 20 messages an hour at most for each place, and 10 more
+- **No flood:** each alert once, unless the server takes a message and does not answer: then up to five times, for a webhook with the same `id` as long as the hub runs. 20 messages an hour at most for each place, and 10 more
   for an alert that was not sent within the last hour, or a stop that the hub pressed itself. What was sent is written down in the file `notified` in the data folder, so that an update that is undone, or an older copy
   of the database, does not send it again.
 

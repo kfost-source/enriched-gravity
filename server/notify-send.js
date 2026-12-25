@@ -16,7 +16,7 @@ const WAIT = 10_000; // for everything together
 /**
  * Why a message did not go out. code: 'refused' (the server said no), 'unreached', 'blocked' (never allowed),
  * 'private' (in the home network, and nobody confirmed that), 'mixed' (there and on the internet), 'changed' (it leads to another computer than the owner
- * confirmed), 'plain' (not encrypted, on the internet), 'unanswered' (the server took it, and said nothing in time) or 'off'
+ * confirmed), 'plain' (not encrypted, on the internet), 'unanswered' (the server took it, and hung up or said nothing in time) or 'off'
  * (not wanted any more)
  */
 export class NotSent extends Error {
@@ -110,7 +110,7 @@ export async function post({ href, lan, headers = {}, still = () => true }, body
         res.on('error', () => {});
         resolve(res.statusCode);
       });
-      req.on('close', () => reject(new NotSent('unreached'))); // changes nothing once there is an answer
+      req.on('close', () => reject(new NotSent(sent ? 'unanswered' : 'unreached'))); // changes nothing once there is an answer
       // Only once there is a connection: until then, the owner can still switch it off.
       req.on('socket', (socket) => socket.once(url.protocol === 'https:' ? 'secureConnect' : 'connect', () => {
         if (!still()) return reject(new NotSent('off'));
@@ -119,7 +119,7 @@ export async function post({ href, lan, headers = {}, still = () => true }, body
     }), () => (sent ? 'unanswered' : 'unreached'));
     if (status < 200 || status > 299) throw new NotSent('refused');
   } catch (e) {
-    throw e instanceof NotSent ? e : new NotSent('unreached');
+    throw e instanceof NotSent ? e : new NotSent(sent ? 'unanswered' : 'unreached');
   } finally {
     req?.on('error', () => {});
     req?.destroy();

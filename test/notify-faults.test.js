@@ -222,6 +222,8 @@ test('names and reasons cannot add lines or links to a message', () => {
   assert.match(said, /It read 7\.24 pH\./);
   const hidden = message({ due: [{ ...a, kind: 'high', label: 'evil.\u200Bcom e\u00ADvil.\u00ADcom \u{E0041}\u3164x mailto:a tel:+1 <!channel> @everyone', value: 1, bound: 2 }] }, { detail: 1 }).text;
   assert.match(hidden, /: evil\. com evil\. com x mailto: a tel: \+1 ‹!channel› @ everyone is too high\.$/);
+  for (const label of ['نمی‌خواهم', 'ශ්‍රී', '👩‍🌾 9 p.m.', 'pH 7.2: 12:30', 'Straße, 水 No. 3']) assert.ok(message({ due: [{ ...a, label, kind: 'high' }] }, { detail: 1 }).text.includes(`: ${label} is`), label);
+  assert.doesNotMatch(message({ due: [{ ...a, label: 'evil.c\u200Dom', kind: 'high' }] }, { detail: 1 }).text, /\.c/);
   assert.match(message({ due: [{ ...a, kind: 'high', label: 'www.evil.com', value: 7.24, bound: 6.5, unit: 'pH\nx' }] }, { detail: 2 }).text, /www\. evil\. com is too high\. Reached 7\.24 pH x; the limit is 6\.5 pH x\.$/);
 });
 
@@ -260,9 +262,17 @@ test('switched on, and the database does not know it any more: the owner hears a
   await s.owner.stepUp();
   assert.equal((await s.owner.call('POST', `/api/notify/${first.id}/on`)).status, 200);
   assert.deepEqual(await lost(), []);
-  await s.hub.restart();
+  await s.hub.restart(() => fs.rmSync(file('notified'))); // a start without the file writes down what is on
   assert.deepEqual(await lost(), []);
   assert.equal((await s.list())[0].enabled, true);
+  await s.hub.restart(() => {
+    const db = openDatabase(file(DB));
+    db.exec("DELETE FROM docs WHERE col = 'notify'");
+    db.close();
+  });
+  assert.deepEqual(await lost(), [first.id]);
+  await s.on();
+  assert.deepEqual(await lost(), [], 'added again, as the alert says');
 });
 
 test('a server that takes the message and never answers gets it five times, always with the same id', async (t) => {
@@ -331,4 +341,44 @@ test('an alert that was snoozed before messages were switched on is sent when th
   assert.equal(s.got.length, 0);
   await s.pass(15 * MINUTE, 5 * MINUTE);
   await s.until(1);
+});
+
+test('a server that takes messages and hangs up gets no more than others', async (t) => {
+  const s = await setUp(t), a = await s.real('Line A');
+  await s.on();
+  s.answer = (req) => req.socket.destroy();
+  await s.press(a);
+  await s.pass(8 * HOUR, 20 * MINUTE);
+  assert.equal(s.got.length, 5);
+  assert.equal(new Set(s.got.map((x) => x.body.id)).size, 1);
+  await s.owner.signIn(await s.hub.code());
+  await s.owner.refresh();
+  for (let i = 0; i < 24; i++) {
+    await s.release(a);
+    await s.press(a);
+    await s.hub.advance(61 * SECOND);
+    await s.hub.live(1);
+    await wait(80);
+  }
+  assert.equal(s.got.length, 25, 'twenty in this hour');
+  assert.ok(new Set(s.got.map((x) => x.body.id)).size > 10, 'another alert has another id');
+});
+
+test('other alerts that come and go do not use up the tries of one that is over', async (t) => {
+  const s = await setUp(t), a = await s.real('Line A'), b = await s.real('Line B');
+  await s.on({ over: true });
+  await s.press(a);
+  await s.pass(MINUTE);
+  await s.until(1);
+  s.net(s.names, []);
+  await s.release(a);
+  for (let i = 0; i < 30; i++) {
+    await s.press(b);
+    await s.pass(MINUTE);
+    await s.release(b);
+  }
+  s.net(s.names);
+  await s.pass(65 * MINUTE, 5 * MINUTE);
+  await s.until(2);
+  assert.match(text(s.got[1]), /over in .*Line A/);
 });
