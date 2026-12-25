@@ -219,8 +219,8 @@ class Home:
     # -- called by eg_node.Node for each message and each signed reply ------- #
 
     def outgoing(self):
-        if not self.share or not (self.mqtt or self.sources):
-            return {}
+        if not self.share:
+            return {}  # without any source, the hub hears that too: the last one may have been removed
         now = time.monotonic()
         if not self.looked or not self.offered or now - self.looked >= LOOK_SECONDS:
             self.looked = now
