@@ -546,26 +546,34 @@ class Running(Case):
 
     def test_a_reading_wanted_while_others_are_read_keeps_its_value(self):
         device = self.device({1: sunspec(*HOUSE)})
-        d = self.found(device)
-        self.soon(EVERY=0.05)
-        it = self.running(d)
+        it = self.running(self.found(device))
+        (line, w), = it.devices.values()
+        it.close()
+        line.join()  # from here on this test makes each round itself
+        w.looked = None
+        line.visit(w)
         it.results()
-        power, grid = "modbus:roof/1.ac.power", "modbus:roof/2.meter.power"
-        w, at = it.names[power][1], 40002 + 68 + 52 + 68
-        real, seen = w.device.fetch, []
+        power, grid, at = "modbus:roof/1.ac.power", "modbus:roof/2.meter.power", 40002 + 68 + 52 + 68
+        it.value(power)
+        real = w.device.fetch
 
         def fetch(bus, wanted=None, first=()):
             got = real(bus, wanted, first)
-            if wanted == {"1.ac.power"} and not seen:
-                seen.append(it.value(grid))  # wanted for the first time just now, and lost from here on
-                device.refuse = lambda address, count: 6 if address == at and count > 2 else 0
+            it.value(grid)  # wanted for the first time while the round is under way
             return got
 
-        w.values = real(self.bus(device))
         w.device.fetch = fetch
-        it.value(power)
-        self.assertTrue(until(lambda: seen))
-        self.assertTrue(until(lambda: it.value(grid)[1] > 0.3))
+        line.visit(w)
+        w.device.fetch = real
+        before = it.value(grid)[1]
+        device.refuse = lambda address, count: 6 if address == at and count > 2 else 0
+        time.sleep(0.05)
+        line.visit(w)
+        self.assertGreater(it.value(grid)[1], before, "the lost one stays, with its age")
+        device.units[1], device.refuse = sunspec(*HOUSE[:2]), None
+        w.looked = None
+        line.visit(w)
+        self.assertRaises(OSError, it.value, grid)
 
     def test_a_meter_that_comes_to_the_place_of_another(self):
         roof, a, b = [common("Sunny", "Roof 5", "S1"), inverter()], [common("A", "Meter", "SA"), meter(power=100)], [common("A", "Meter", "SB"), meter(power=200)]
