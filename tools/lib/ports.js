@@ -6,7 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
-const dir = path.join(os.tmpdir(), `eg-test-ports-${os.userInfo().username.replace(/\W/g, '_')}`), mine = [];
+const dir = path.join(os.tmpdir(), `eg-test-ports-${process.getuid?.() ?? 'user'}`), mine = [];
 const lives = (pid) => {
   try {
     return process.kill(pid, 0);
@@ -21,6 +21,7 @@ function reserve(port) {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(file, String(process.pid), { flag: 'wx' });
   } catch (e) {
+    if (e.code === 'EPERM') return false; // Windows is still deleting it
     if (e.code !== 'EEXIST') throw e;
     // Left behind by a process that was ended at once: the next one who asks can have it. An empty one is just being written.
     try {
