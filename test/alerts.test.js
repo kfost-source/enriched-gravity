@@ -12,9 +12,10 @@ const dir = tempDir();
 for (const k of Object.keys(process.env)) if (k.startsWith('EG_')) delete process.env[k];
 process.env.EG_DATA_DIR = dir;
 const { col, db } = await import('../server/store.js');
-const { ingest, latest, outdate, switchSource } = await import('../server/telemetry.js');
-const { watch, prune } = await import('../server/alerts.js');
+const { ingest, latest, switchSource } = await import('../server/telemetry.js');
+const { look, watch, prune } = await import('../server/alerts.js');
 const { registerLinks } = await import('../server/links.js'); // says how long equipment on a link may be quiet
+const { hear, newestAlert, outdate } = await import('../server/last-words.js');
 const { EMPTY } = await import('../server/automation-format.js');
 const { newState } = await import('../server/limits.js');
 after(() => { db.close(); removeDir(dir); });
@@ -39,7 +40,7 @@ function rig(channels, sim = false) {
         if (talks) {
           if (!sim) { const box = col.nodes.get(node); box.lastSeen = clock; box.channels = Object.keys(values); }
           ingest(project, values);
-          if (!sim) for (const l of col.links.all()) if (l.projectId === id) outdate(l, (f) => f.channel in values); // as when a controller reports
+          if (!sim) outdate(project, new Set(Object.keys(values))); // as when a controller reports
         }
         watch();
       }
@@ -124,6 +125,7 @@ test('an on/off sensor on a link says once that it is open, and once that it is 
   const say = (v) => {
     const link = col.links.get(`l${r.id}`);
     link.lastSeen = link.fields[0].t = clock;
+    link.fields[0].value = v;
     ingest(r.project, { door: v });
     for (let i = 0; i < 70; i++) { clock += SECOND; watch(); }
   };
@@ -145,10 +147,10 @@ function found(channels, sim = false) {
       clock += SECOND;
       if (i % s === 0) {
         col.nodes.get(r.node).lastSeen = clock;
-        const link = col.links.get(`l${r.id}`);
-        outdate(link, (f) => !r.project.channels.some((c) => c.key === f.channel)); // as when a controller reports
         if (value !== undefined) {
-          Object.assign(link.fields[0], { t: clock, past: undefined });
+          const [f] = col.links.get(`l${r.id}`).fields;
+          hear(f, value, clock, newestAlert()); // as when a controller reports
+          Object.assign(f, { value, t: clock });
           ingest(r.project, { [key]: value });
         }
       }
@@ -202,7 +204,7 @@ test('a door that says only once that it is open still warns after hours, while 
 
 test('a link that once brought a sensor does not make the last word of its controller hold', () => {
   const r = rig([onOff('door', { warnAfterSec: 600 }), onOff('leak')]);
-  col.links.put(`l${r.id}`, { id: `l${r.id}`, projectId: r.id, name: 'Old', created: clock, lastSeen: clock, fields: ['door', 'leak'].map((k) => ({ name: k, type: 'boolean', channel: k, t: clock })) });
+  col.links.put(`l${r.id}`, { id: `l${r.id}`, projectId: r.id, name: 'Old', created: clock, lastSeen: clock, fields: ['door', 'leak'].map((k) => ({ name: k, type: 'boolean', channel: k, value: 0, t: clock })) });
   r.run(100, {});
   r.run(15, { door: 1, leak: 1 });
   assert.ok(r.open().includes('high leak'));
@@ -214,18 +216,10 @@ test('a link that once brought a sensor does not make the last word of its contr
   r.done();
 });
 
-test('a clock that is set back does not bring an old word back to life', () => {
-  const r = found([onOff('door', { warnAfterSec: 600 })]);
-  r.every(5, 5, 1);
-  clock -= HOUR;
-  r.every(5, 10);
-  r.pass(3300);
-  r.every(5, 3000);
-  assert.ok(!r.has('high door'), 'the controller was away since');
-  r.done();
+test('a clock that is set back does not bring an old word of a link back to life', () => {
   // An old link that once brought the sensor is ahead of the clock now, and still not where the reading came from.
   const s = rig([onOff('leak')]);
-  col.links.put(`l${s.id}`, { id: `l${s.id}`, projectId: s.id, name: 'Old', created: clock, lastSeen: clock, fields: [{ name: 'leak', type: 'boolean', channel: 'leak', t: clock }] });
+  col.links.put(`l${s.id}`, { id: `l${s.id}`, projectId: s.id, name: 'Old', created: clock, lastSeen: clock, fields: [{ name: 'leak', type: 'boolean', channel: 'leak', value: 0, t: clock }] });
   clock -= HOUR;
   s.run(15, { leak: 1 });
   s.run(1, { leak: 0 });
@@ -274,7 +268,7 @@ test('a leak on a link still warns after a look at Simulation', () => {
   assert.deepEqual(r.open(), []);
   const before = samples();
   go(false);
-  assert.deepEqual(latest(r.id), { leak: { v: 1, t: said }, ph: { v: 6.1235, t: said } });
+  assert.deepEqual(latest(r.id), { leak: { v: 1, t: said } }, 'a number has to be measured again');
   pass(15);
   assert.ok(r.open().includes('high leak'));
   assert.equal(samples(), before, 'the history has it already');
@@ -284,7 +278,7 @@ test('a leak on a link still warns after a look at Simulation', () => {
 
 test('after a look at Simulation, a leak that a controller found still warns, but nothing that is out of date', () => {
   const go = (r, on) => { clock += SECOND; col.projects.update(r.id, { sim: { enabled: on }, sourceLog: [...(r.project.sourceLog || []), [clock, on]] }); switchSource(r.project); };
-  for (const away of [0, HOUR / SECOND]) {
+  for (const away of [0, 1, HOUR / SECOND]) {
     const r = found([onOff('leak')]);
     col.links.get(`l${r.id}`).fields[0].value = 1;
     r.every(5, 20, 1);
@@ -295,7 +289,9 @@ test('after a look at Simulation, a leak that a controller found still warns, bu
     r.every(5, 10);
     go(r, false);
     r.every(5, 60);
-    assert.equal(r.has('high leak'), !away, 'only while the controller was there all the time');
+    assert.ok(r.has('high leak'), 'its last word holds, also when the controller was away since');
+    r.every(5, 15, 0);
+    assert.ok(!r.has('high leak'));
     r.done();
   }
   // A link that once brought the sensor, before a controller did.
@@ -308,7 +304,8 @@ test('after a look at Simulation, a leak that a controller found still warns, bu
   assert.deepEqual(latest(s.id), {});
   // And the other way round: the controller is still there, but the link brings it now.
   clock += SECOND;
-  Object.assign(col.links.get(`l${s.id}`).fields[0], { t: clock, past: undefined });
+  hear(col.links.get(`l${s.id}`).fields[0], 1, clock, newestAlert());
+  Object.assign(col.links.get(`l${s.id}`).fields[0], { value: 1, t: clock });
   ingest(s.project, { leak: 1 });
   s.pass(5);
   go(s, true);
@@ -318,17 +315,35 @@ test('after a look at Simulation, a leak that a controller found still warns, bu
   s.done();
 });
 
-test('what a controller said about a sensor that was deleted does not come back with a second choice', () => {
-  const r = found([onOff('leak')]);
-  col.links.get(`l${r.id}`).fields[0].value = 1;
-  r.every(5, 10, 1);
-  col.projects.update(r.id, { channels: [onOff('b'), onOff('c')] });
-  r.every(5, 600);
+test('a sensor that a controller found and that goes elsewhere takes its last word along, and leaves no alert behind', () => {
+  const r = found([onOff('leak'), onOff('b'), onOff('c')]);
+  r.every(5, 15, 1);
+  assert.deepEqual(r.open().filter((x) => x.startsWith('high')), ['high leak']);
   for (const to of ['b', 'c']) {
     pick(r, { add: [{ name: 'leak', to }] });
     r.every(5, 30);
-    assert.ok(!r.has(`high ${to}`));
+    assert.deepEqual(r.open().filter((x) => x.startsWith('high')), [`high ${to}`]);
   }
+  pick(r, { remove: ['leak'] });
+  assert.ok(!r.open().some((x) => x.startsWith('high')), 'nobody would hear that it is dry again');
+  r.done();
+});
+
+test('a state of unknown age can warn, but does not end an alert', () => {
+  const r = found([onOff('leak')]), [f] = col.links.get(`l${r.id}`).fields;
+  const say = (value, t) => { hear(f, value, t, newestAlert()); Object.assign(f, { value, t }); };
+  say(1, null);
+  r.every(5, 15);
+  assert.ok(r.has('high leak'));
+  say(0, null);
+  r.every(5, 60);
+  assert.ok(r.has('high leak'));
+  say(0, null);
+  r.every(5, 60);
+  assert.ok(r.has('high leak'));
+  say(0, clock);
+  r.every(5, 15);
+  assert.ok(!r.has('high leak'));
   r.done();
 });
 
@@ -355,20 +370,16 @@ test('a clock that is set right by a moment does not start the time of a door ag
   r.done();
 });
 
-test('what a controller said before it was away says nothing about a door or a leak afterwards', () => {
+test('a door that was open before its controller was away counts as open until there is a new word', () => {
   const r = found([onOff('door', { warnAfterSec: 600 })]);
   r.every(5, 5, 1);
   r.pass(HOUR / SECOND);
+  assert.ok(r.has('high door'));
   r.every(5, 900); // back, but without a word from the door
-  assert.ok(!r.has('high door'));
-  r.every(5, 610, 1);
   assert.ok(r.has('high door'));
   r.every(5, 1, 0);
-  r.pass(HOUR / SECOND);
-  r.every(5, 900);
-  assert.ok(r.has('high door'), 'one "closed" just before it went away does not end it');
-  r.every(5, 20, 0);
-  assert.ok(!r.has('high door'));
+  r.pass(15);
+  assert.ok(!r.has('high door'), 'one word is enough');
   r.done();
 });
 
@@ -404,6 +415,12 @@ test('a silent sensor and an offline controller are told apart', () => {
   r.run(125, { ph: 6, ec: 1 });
   assert.deepEqual(r.open(), []);
   r.done();
+});
+
+test('a sensor that came back gets its time to report, but not from a clock that was set back since', () => {
+  const t = clock, p = { id: 'x', name: 'x', channels: [sensor('ph')] }, node = [{ id: 'n', name: 'Box', online: true, lastSeen: t, channels: ['ph'] }];
+  const state = (back) => look(p, {}, node, t, () => t - HOUR, null, [], {}, {}, () => back).find((x) => x.kind === 'silent').state;
+  assert.deepEqual([state(undefined), state(t - MINUTE), state(t - 3 * MINUTE), state(t + HOUR)], ['bad', 'between', 'bad', 'bad']);
 });
 
 test('a sensor that never reported raises nothing', () => {
@@ -755,9 +772,9 @@ test('the emergency stop raises an alert at once, and releasing it ends the aler
   Date.now = real;
   const { hub, owner } = await Hub.claimed(t);
   const p = await owner.project(), url = `/api/projects/${p.id}`;
-  const until = async (kind, there) => {
+  const until = async (kind, there, not = null) => {
     for (let i = 0; i < 80; i++) {
-      const a = (await owner.call('GET', '/api/alerts')).data.open.find((x) => x.kind === kind);
+      const a = (await owner.call('GET', '/api/alerts')).data.open.find((x) => x.kind === kind && x.id !== not);
       if (!!a === there) return a;
       await new Promise((r) => setTimeout(r, 50));
     }
@@ -766,9 +783,121 @@ test('the emergency stop raises an alert at once, and releasing it ends the aler
   assert.equal((await owner.call('POST', `${url}/stop`, {})).status, 200);
   assert.equal((await until('stop', true)).simulated, true);
   await owner.stepUp();
+  // Released and pressed again between two looks: that is another stop, and the owner has not seen it. Also over a restart.
+  const { id } = await until('stop', true);
+  assert.equal((await owner.call('POST', `/api/alerts/${id}/acknowledge`, {})).status, 200);
+  assert.equal((await owner.call('POST', `${url}/stop/release`, {})).status, 200);
+  assert.equal((await owner.call('POST', `${url}/stop`, {})).status, 200);
+  const second = await until('stop', true, id);
+  assert.deepEqual([second.acked, second.value], [null, null]);
+  await hub.restart();
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal((await until('stop', true)).id, second.id, 'a restart alone makes no other stop');
   const released = await owner.call('POST', `${url}/stop/release`, {});
   assert.equal(released.status, 200, JSON.stringify(released.data));
   await until('stop', false);
+});
+
+test('a dosing pump that nobody stops is an alert, whatever dosing is switched to', async () => {
+  Date.now = () => clock;
+  let { run, waitsForOwner } = await import('../server/dosing-hub.js');
+  const pump = (output) => ({ output, mlPerSec: 0.5, doseMl: 5, dailyMl: 60 });
+  const plan = { version: 1, sensors: { ph: 'ph', ec: 'ec', level: 'level' }, mixer: 'mixer', batch: 'b', litres: 100, acid: pump('acid'), base: pump('base'), feeds: [pump('feed')], mixSec: 120, steadySec: 30, oppositeSec: 14_400, maxDoses: 10, calibrateDays: 30 };
+  const act = (key) => ({ key, label: key, kind: 'actuator', type: 'boolean', unit: '', min: 0, max: 1 });
+  const p = rig([sensor('ph'), sensor('ec'), sensor('level'), act('mixer'), act('acid'), act('base'), act('feed')], true), other = rig([sensor('ph')], true);
+  const doc = { ...EMPTY, limits: {} };
+  let stop = false, gap = SECOND;
+  const go = (seconds, on = {}) => {
+    for (let i = 0; i < seconds; i++) {
+      clock += SECOND;
+      const readings = Object.fromEntries(Object.entries({ ph: 6, ec: 1.5, level: 80, mixer: 1, acid: 0, base: 0, feed: 0, ...on }).filter(([, v]) => v !== null).map(([k, v]) => [k, { v, age: 500 }]));
+      run(p.project, { elapsed: gap, stop, byHub: false, readings, usable: Object.fromEntries(Object.keys(readings).map((k) => [k, { ok: true }])), outs: {}, manual: {}, doc });
+      gap = SECOND;
+      watch((x) => (x.id === p.id ? { stop, limited: [], unprotected: [], waiting: waitsForOwner(x) } : null));
+    }
+  };
+  const acknowledge = async (id) => {
+    let fn;
+    const { registerAlerts } = await import('../server/alerts.js');
+    registerAlerts((method, where, _, f) => (where.endsWith('/acknowledge') ? (fn = f) : null));
+    fn({ params: { id: String(id) } });
+    return db.prepare('SELECT acked FROM alerts WHERE id = ?').get(id);
+  };
+  const pumps = () => db.prepare("SELECT * FROM alerts WHERE project = ? AND kind = 'pump' AND cleared IS NULL").all(p.id);
+  db.prepare("INSERT INTO dosing (project, plan, state, enabled, off_reason) VALUES (?, ?, ?, NULL, 'You switched it off.')").run(p.id, JSON.stringify(plan), '{"phase":"x"}');
+  // What is saved is no state yet, so dosing is stopped already, for another reason, and off. Nothing of that waits for the owner.
+  go(5);
+  assert.deepEqual(p.open(), []);
+  go(40, { acid: 1 });
+  assert.match(pumps()[0].detail, /"acid" runs although it should be off\. Cut its power/);
+  assert.deepEqual(p.open(), ['pump dosing']);
+  stop = true;
+  go(20, { acid: 1 });
+  assert.deepEqual(p.open(), ['pump dosing', 'stop project'].sort(), 'a stop does not hide it');
+  stop = false;
+  go(5, { acid: 0 });
+  go(5, { acid: 1 });
+  go(20, { acid: 0 });
+  assert.equal(pumps().length, 1, 'a relay that chatters is one alert');
+  go(65);
+  assert.deepEqual(p.open(), []);
+  // And one that begins during the emergency stop.
+  stop = true;
+  go(40, { base: 1 });
+  assert.equal(pumps().length, 1);
+  stop = false;
+  // Not heard from is not off.
+  go(200, { base: null });
+  assert.equal(pumps().length, 1, 'it ran when it was last heard from');
+  // A second one that chatters is said once. What the owner has seen stays seen.
+  go(20, { acid: 1, base: 1 });
+  assert.match(pumps()[0].detail, /"acid" runs[^]*"base" runs/);
+  assert.ok((await acknowledge(pumps()[0].id)).acked);
+  for (let i = 0; i < 6; i++) go(20, { acid: i % 2, base: 1 });
+  assert.ok(pumps()[0].acked);
+  clock += 70 * SECOND; // the computer slept
+  gap = 70 * SECOND;
+  go(60, { acid: 1, base: 1 });
+  assert.ok(pumps()[0].acked, 'a sleep changes nothing');
+  go(70, { base: 1 });
+  assert.doesNotMatch(pumps()[0].detail, /acid/);
+  // Dosing stopped because of one pump, another runs on as well, and the hub starts again. At first it has no readings.
+  const first = { run, waitsForOwner }, { runsOn } = await import('../server/dosing.js');
+  const { state } = db.prepare('SELECT state FROM dosing WHERE project = ?').get(p.id);
+  const saved = state === '{"phase":"x"}' ? (await import('../server/dosing.js')).newDosing() : JSON.parse(state);
+  db.prepare('UPDATE dosing SET state = ? WHERE project = ?').run(JSON.stringify({ ...saved, plan: JSON.stringify(plan), phase: 'stopped', why: runsOn('acid') }), p.id);
+  for (const start of ['one', 'two']) {
+    ({ run, waitsForOwner } = await import(`../server/dosing-hub.js?${start}`));
+    go(3, { acid: null, base: null });
+    if (start === 'two') assert.ok(pumps()[0].acked, 'a restart changes nothing');
+    go(40, { acid: 1, base: 1 });
+    assert.match(pumps()[0].detail, /"acid" runs[^]*"base" runs[^]*Continue/);
+    if (start === 'one') await acknowledge(pumps()[0].id);
+    else assert.ok(pumps()[0].acked);
+  }
+  ({ run, waitsForOwner } = first);
+  go(70, { base: 1 });
+  // Out of the plan, nobody would watch it. Without a plan, somebody still does.
+  const { registerDosing } = await import('../server/dosing-hub.js'), { sha256 } = await import('../server/security.js');
+  const held = (sec) => ({ safe: 0, maxOnSec: sec, restSec: 60, maxDailySec: 130, interlocks: [{ sensor: 'mixer', block: 'off' }, { sensor: 'level', block: 'below', at: 30, clear: 35 }] });
+  const routes = new Map(), limits = Object.fromEntries(['acid', 'base', 'feed'].map((k) => [k, held(25)]));
+  registerDosing((method, where, _, fn) => routes.set(`${method} ${where}`, fn), { docOf: () => ({ ...doc, limits }), stopped: () => stop, look: () => {} });
+  db.prepare("INSERT INTO batches (id, project, plant, name, variety, place, notes, stages, stage, stage_started, started, created) VALUES ('b', ?, 'x', 'x', '', '', '', '[]', '', 0, 0, 0)").run(p.id);
+  const put = (from, next) => routes.get('PUT /api/projects/:id/dosing')({ params: { id: p.id }, ip: '', body: { base: sha256(JSON.stringify(from)), plan: next } });
+  const { base: _, ...without } = plan;
+  assert.throws(() => put(plan, without), (e) => e.code === 'pump_running' && /"base" still runs/.test(e.message));
+  go(70, { base: null });
+  assert.throws(() => put(plan, without), (e) => e.code === 'pump_running', 'nobody knows that it is off');
+  go(40, { base: 1 });
+  put(plan, null);
+  go(130, { base: 1 });
+  assert.equal(pumps().length, 1, 'the last plan still counts');
+  assert.throws(() => put(null, without), (e) => e.code === 'pump_running');
+  go(70);
+  assert.deepEqual(p.open(), []);
+  put(null, without);
+  p.done();
+  other.done();
 });
 
 test('reading, acknowledging and snoozing over the network', async (t) => {

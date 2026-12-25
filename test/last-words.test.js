@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A leak that was reported stays an alert, whatever happens to the project meanwhile: a look at Simulation, readings that go to
-// another sensor, a clock that is set, a hub that starts again. Cases that went wrong once, and random runs.
+// another sensor, a clock that is set, a hub that starts again. And no alert stays once the sensor has said that it is dry.
+// Cases that went wrong once, and random runs.
 //
 // The hub's own routes and watcher run in a worker with a clock that the test moves. A worker is one life of the hub: at a restart
 // the next one goes on with the same data. The equipment: "drop" calls a web address, and only when it changes. "wet" was found by
@@ -34,16 +35,26 @@ else {
     return world.wrong ? `${world.wrong}\nafter ${JSON.stringify(world.done)}` : null;
   };
   const CASES = {
-    'a wet reading that goes to another sensor during Simulation': [['take', 'kitchen'], ['run', 5], ['say', 'drop', 1], ['run', 1], ['sim', true], ['run', 1], ['pick', 'drop', 'kitchen'], ['run', 1], ['sim', false], ['run', 5]],
-    'a leak that begins during Simulation, after the clock was set back': [['say', 'drop', 0], ['run', 5], ['sim', true], ['clock', -HOUR], ['run', 1], ['say', 'drop', 1], ['run', 1], ['sim', false], ['run', 5]],
-    'an old word, once a controller has the sensor, does not come back': [['say', 'drop', 1], ['run', 5], ['take', 'cellar'], ['run', 5], ['sim', true], ['sim', false], ['sim', true], ['restart'], ['sim', false], ['quiet', 5, 'cellar']],
-    'a sensor that is deleted and made again does not get its old word back': [['say', 'wet', 1], ['run', 70], ['delete', 'kitchen'], ['run', 5], ['make', 'kitchen'], ['sim', true], ['sim', false], ['run', 5], ['dry', 'kitchen']],
-    'an old "dry" on the disk does not end the alert of a leak': [['say', 'drop', 0], ['run', 1], ['disk', false], ['say', 'drop', 1], ['run', 5], ['restart'], ['run', 5], ['wet', 'cellar']],
+    'a wet reading of a controller that goes to another sensor while its program leaves it out': [['say', 'wet', 1], ['run', 70], ['pick', 'wet', 'attic'], ['run', 5], ['wet', 'attic'], ['dry', 'kitchen']],
+    'a leak that was reported before a look at Simulation': [['say', 'drop', 1], ['run', 5], ['sim', true], ['run', 1], ['sim', false], ['run', 5], ['wet', 'cellar'], ['say', 'drop', 0], ['run', 5]],
+    'a wet reading that goes to another sensor during Simulation': [['take', 'kitchen'], ['run', 5], ['say', 'drop', 1], ['run', 1], ['sim', true], ['run', 1], ['pick', 'drop', 'kitchen'], ['run', 1], ['sim', false], ['run', 5], ['wet', 'kitchen']],
+    'a leak that begins during Simulation, after the clock was set back': [['say', 'drop', 0], ['run', 5], ['sim', true], ['clock', -HOUR], ['run', 1], ['say', 'drop', 1], ['run', 1], ['sim', false], ['run', 5], ['wet', 'cellar']],
+    'an old word, once a controller has the sensor, does not come back': [['say', 'drop', 1], ['run', 5], ['take', 'cellar'], ['run', 5], ['sim', true], ['sim', false], ['sim', true], ['restart'], ['sim', false], ['there', 'box', false], ['run', 5], ['dry', 'cellar']],
+    'a wet sensor of a controller that is deleted and made again warns until it says that it is dry': [['say', 'wet', 1], ['run', 70], ['delete', 'kitchen'], ['run', 5], ['make', 'kitchen'], ['sim', true], ['sim', false], ['run', 5], ['wet', 'kitchen'], ['say', 'wet', 0], ['run', 5]],
+    'a wet sensor that comes back when a change of the design is undone': [['say', 'wet', 1], ['say', 'drop', 1], ['run', 70], ['delete', 'kitchen'], ['run', 1], ['undo'], ['run', 5], ['wet', 'kitchen'], ['delete', 'cellar'], ['undo'], ['run', 5], ['wet', 'cellar'], ['shown', 'cellar'], ['shown', 'kitchen']],
+    'an old leak, a controller that is away, and one second of Simulation': [['say', 'wet', 1], ['run', 70], ['there', 'home', false], ['run', 3], ['sim', true], ['seconds', 1], ['sim', false], ['there', 'home', true], ['run', 5], ['wet', 'kitchen']],
+    'a sensor that is dry just before a restart, after the clock was set back': [['say', 'drop', 1], ['run', 5], ['wet', 'cellar'], ['clock', -HOUR], ['say', 'drop', 0], ['restart'], ['run', 5], ['dry', 'cellar']],
+    'the same for the sensor of a controller': [['say', 'wet', 1], ['run', 5], ['clock', -HOUR], ['say', 'wet', 0], ['seconds', 41], ['restart'], ['there', 'home', false], ['run', 5], ['dry', 'kitchen']],
+    'a wet reading that nobody picks any more leaves no alert': [['say', 'drop', 1], ['say', 'wet', 1], ['run', 5], ['pick', 'drop', null], ['pick', 'wet', null], ['restart'], ['run', 5], ['dry', 'cellar'], ['dry', 'kitchen']],
+    'nor does equipment that is removed': [['say', 'drop', 1], ['say', 'wet', 1], ['run', 5], ['wet', 'cellar'], ['wet', 'kitchen'], ['remove', 'drop'], ['remove', 'home'], ['run', 5], ['dry', 'cellar'], ['dry', 'kitchen']],
+    'an old "dry" on the disk does not end the alert of a leak': [['say', 'drop', 0], ['run', 1], ['disk', false], ['say', 'drop', 1], ['run', 5], ['restart'], ['run', 5], ['wet', 'cellar'], ['sim', true], ['sim', false], ['restart'], ['run', 5], ['wet', 'cellar'], ['say', 'drop', 0], ['run', 5], ['dry', 'cellar']],
     'a word that could not be saved is saved later': [['say', 'drop', 0], ['run', 1], ['disk', false], ['say', 'drop', 1], ['disk', true], ['run', 1], ['restart'], ['sim', true], ['sim', false], ['run', 5]],
-    'a number that feeds an on/off sensor is saved at once, too': [['number'], ['say', 'drop', 0], ['say', 'drop', 1], ['restart'], ['run', 5]],
+    'a number that feeds an on/off sensor is saved at once, too': [['number'], ['say', 'drop', 0], ['say', 'drop', 1], ['restart'], ['run', 5], ['wet', 'cellar']],
     'a leak that was reported just before the clock was set right': [['say', 'drop', 1], ['clock', 27 * HOUR], ['run', 5]],
+    'a leak that is older than the last "dry", going by a clock that was set back': [['say', 'wet', 0], ['run', 1], ['clock', -HOUR], ['say', 'wet', 1], ['there', 'home', false], ['run', 58], ['there', 'home', true], ['run', 5], ['wet', 'kitchen']],
+    'a leak of unknown age, and a "dry" of unknown age': [['say', 'wet', 1, true], ['run', 5], ['wet', 'kitchen'], ['say', 'wet', 0, true], ['run', 5], ['wet', 'kitchen'], ['sim', true], ['sim', false], ['restart'], ['run', 5], ['wet', 'kitchen'], ['say', 'wet', 0], ['run', 5], ['dry', 'kitchen']],
     'a leak that was known before its controller was away for a moment': [['say', 'wet', 1], ['run', 70], ['there', 'home', false], ['run', 3], ['there', 'home', true], ['sim', true], ['run', 1], ['sim', false], ['run', 5], ['wet', 'kitchen']],
-    'a sensor on a link that is deleted and made again': [['say', 'drop', 1], ['run', 5], ['delete', 'cellar'], ['run', 1], ['make', 'cellar'], ['run', 5]],
+    'a sensor on a link that is deleted and made again': [['say', 'drop', 1], ['run', 5], ['delete', 'cellar'], ['run', 1], ['make', 'cellar'], ['run', 5], ['wet', 'cellar']],
   };
   for (const [name, steps] of Object.entries(CASES)) test(name, async () => assert.equal(await run({ steps }), null));
 
@@ -65,15 +76,18 @@ async function life({ world: w }) {
   const { watch, startAlerts } = await import('../server/alerts.js');
   const { registerLinks, saveAgain } = await import('../server/links.js');
   const { applyDesign } = await import('../server/projects.js');
+  const { registerDesignBack } = await import('../server/design-back.js');
   const routes = {};
   const route = (method, path, options, fn) => { routes[`${method} ${path}`] = fn; };
   registerLinks(route);
   telemetry.registerTelemetry(route);
+  registerDesignBack(route);
 
   const channel = (key) => ({ key, label: key, kind: 'sensor', type: 'boolean', warnHigh: 0.5 });
   if (!w.said) {
-    // `said` is the last word of each reading as the hub can know it, `from` where each sensor's readings come from.
-    Object.assign(w, { said: {}, from: { cellar: 'drop', kitchen: 'wet', attic: 'box' }, box: { attic: 0 }, program: null, there: { home: true, box: true }, silent: 0, sim: false, secret: 'x'.repeat(40), key: 'k'.repeat(43), offset: 0 });
+    // `said` is what each reading can be, going by the words that reached the hub: { on, off }. `picked` is the sensor it goes to,
+    // and `from` what spoke last about each sensor: a reading or the box.
+    Object.assign(w, { said: {}, picked: { drop: 'cellar', wet: 'kitchen' }, from: { cellar: 'drop', kitchen: 'wet', attic: 'box' }, box: { attic: 0 }, program: null, there: { home: true, box: true }, sim: false, secret: 'x'.repeat(40), key: 'k'.repeat(43), offset: 0 });
     col.projects.put('p', { id: 'p', name: 'House', channels: [], scene: { objects: [], links: [] }, guide: { steps: [] }, revision: 1, sim: { enabled: false }, sourceLog: [] });
     applyDesign(col.projects.get('p'), { channels: SENSORS.map(channel) }, 'owner');
     for (const id of ['home', 'box']) col.nodes.put(id, { id, projectId: 'p', name: id, key: S.seal(w.key, `node:${id}`), created: w.clock, lastSeen: null, channels: [] });
@@ -96,23 +110,28 @@ async function life({ world: w }) {
     const id = name === 'drop' ? 'drop' : col.links.find((l) => l.node === 'home').id;
     routes['POST /api/links/:id/fields']({ params: { id }, body: to ? { add: [{ name, to }] } : { remove: [name] }, ip: 'test' });
   }
-  const sensorOf = (name) => SENSORS.find((s) => w.from[s] === name);
+  function heard(name, v, doubtful) {
+    const was = w.said[name];
+    w.said[name] = doubtful && was ? { on: was.on || !!v, off: was.off || !v } : { on: !!v, off: !v };
+    if (w.picked[name]) w.from[w.picked[name]] = name;
+  }
   const exists = (key) => p.channels.some((c) => c.key === key);
   const alerts = () => new Set(db.prepare("SELECT subject FROM alerts WHERE project = 'p' AND kind = 'high' AND simulated = 0 AND cleared IS NULL").all().map((a) => a.subject));
 
   function second(i) {
     w.clock += SECOND;
     up += SECOND;
-    w.silent = w.there.home ? 0 : w.silent + 1;
-    if (w.silent > 120 && (w.sim || !alerts().has(sensorOf('wet')))) delete w.said.wet; // it may have changed unheard
     if (i % 40 === 0) {
       if (w.there.home) {
-        const asked = exists(sensorOf('wet')), known = w.program && w.program.age < 3600;
-        sync('home', { readings: asked && known ? { wet: !!w.program.v } : {} });
-        if (!asked) delete w.said.wet;
-        else if (known) w.said.wet = w.program.v;
+        const { program: x } = w, told = exists(w.picked.wet) && x && x.age < 3600;
+        sync('home', { readings: told ? { wet: x.doubtful ? [!!x.v, null] : x.age ? [!!x.v, x.age] : !!x.v } : {} });
+        if (told) heard('wet', x.v, x.doubtful);
       }
-      if (w.there.box) sync('box', { values: Object.fromEntries(Object.entries(w.box).filter(([k]) => exists(k))) });
+      if (w.there.box) {
+        const values = Object.fromEntries(Object.entries(w.box).filter(([k]) => exists(k)));
+        sync('box', { values });
+        for (const k of Object.keys(values)) w.from[k] = 'box';
+      }
     }
     if (w.program) w.program.age++;
     watch();
@@ -123,24 +142,28 @@ async function life({ world: w }) {
     if (w.sim) return;
     const on = alerts();
     for (const s of SENSORS.filter(exists)) {
-      const from = w.from[s], told = from === 'box' ? (w.there.box ? w.box[s] : undefined) : w.said[from];
-      if (told === 1) assert.ok(on.has(s), `${s} is wet, says ${from}, and there is no alert`);
-      if (told === 0 && (from !== 'wet' || (w.there.home && w.program?.age < 3500))) assert.ok(!on.has(s), `${s} is dry, says ${from}, and there is an alert`);
+      const from = w.from[s];
+      if (from === 'box' && !w.there.box) continue; // it is offline, which is an alert of its own
+      const can = from === 'box' ? { on: !!w.box[s] } : (from && w.said[from]) || { on: false };
+      assert.equal(on.has(s), can.on, `${s} ${can.on ? 'may be wet and has no alert' : 'is dry and has an alert'}, going by ${from}`);
     }
   }
   const STEPS = {
     run(minutes) { for (let i = 0; i < minutes * 60; i++) second(i); if (minutes >= 5) check(); },
-    say(name, v) {
-      if (name === 'wet') return void (w.program = { v, age: 0 });
+    seconds(n) { for (let i = 0; i < n; i++) second(i); },
+    say(name, v, doubtful) {
+      if (name === 'wet') return void (w.program = { v, age: 0, doubtful });
       routes['POST /api/in/:secret']({ params: { secret: w.secret }, raw: Buffer.from(JSON.stringify({ drop: w.number ? v : !!v })), query: new URLSearchParams() });
-      w.said.drop = v;
+      heard('drop', v);
     },
     box(s, v) { w.box[s] = v; },
     /** A new controller, or a new sensor at the one there is, takes the place of what brought it. */
-    take(s) { w.box[s] ??= 0; w.from[s] = 'box'; second(0); },
+    take(s) { w.box[s] ??= 0; second(0); },
     pick(name, s) {
       pick(name, s);
       for (const k of SENSORS) if (w.from[k] === name) w.from[k] = null;
+      for (const k of Object.keys(w.picked)) if (w.picked[k] === s) w.picked[k] = null;
+      w.picked[name] = s;
       if (s) { w.from[s] = name; delete w.box[s]; }
     },
     sim(on) {
@@ -153,13 +176,22 @@ async function life({ world: w }) {
     there(id, is) { w.there[id] = is; },
     delete(s) { applyDesign(p, { channels: p.channels.filter((c) => c.key !== s) }, 'owner'); },
     make(s) { applyDesign(p, { channels: [...p.channels, channel(s)] }, 'owner'); },
-    /** The box is gone, and what others said before it had the sensor does not count. */
-    quiet(minutes, s) { w.there.box = false; for (let i = 1; i < minutes * 60; i++) second(i); STEPS.dry(s); },
+    undo() {
+      const [last] = db.prepare('SELECT id FROM design_changes ORDER BY id DESC LIMIT 1').all();
+      routes['POST /api/projects/:id/changes/:change/back']({ params: { id: 'p', change: String(last.id) }, body: { revision: p.revision }, ip: 'test' });
+    },
+    remove(id) {
+      if (id === 'home') { routes['DELETE /api/nodes/:id']({ params: { id }, ip: 'test' }); w.there.home = false; } else routes['DELETE /api/links/:id']({ params: { id }, ip: 'test' });
+      const name = id === 'home' ? 'wet' : id;
+      w.from[w.picked[name]] = null;
+      w.picked[name] = null;
+    },
+    shown(s) { assert.equal(telemetry.latest('p')[s]?.v, 1); },
     wet(s) { assert.ok(alerts().has(s), `the alert of ${s} is gone`); },
     /** Whether links can be saved. */
     disk(works) { if (works) delete col.links.put; else col.links.put = () => { throw new Error('disk is full'); }; },
     number() { w.number = true; col.links.update('drop', { fields: [{ name: 'drop', type: 'number', channel: 'cellar' }] }); },
-    dry(s) { assert.ok(!alerts().has(s), `an old word about ${s} came back`); },
+    dry(s) { assert.ok(!alerts().has(s), `${s} has an alert`); },
   };
 
   /** Numbers that are the same for the same seed. */
@@ -169,7 +201,7 @@ async function life({ world: w }) {
     if (w.done.at(-1)?.[0] !== 'run' && random() < 0.5) return ['run', one([1, 5, 5, 6, 12, 70])];
     const gone = SENSORS.find((s) => !exists(s));
     const steps = [
-      ...Array(3).fill(() => ['say', 'drop', one([0, 1, 1])]), ...Array(3).fill(() => ['say', 'wet', one([0, 1, 1])]),
+      ...Array(3).fill(() => ['say', 'drop', one([0, 1, 1])]), ...Array(3).fill(() => ['say', 'wet', one([0, 1, 1])]), () => ['say', 'wet', one([0, 1]), true], () => ['seconds', one([1, 3, 11, 45])],
       ...Array(4).fill(() => ['sim', !w.sim]), ...Array(2).fill(() => ['restart']),
       () => ['pick', one(['drop', 'wet']), one([...SENSORS, ...SENSORS, null].filter((s) => s === null || exists(s)))],
       () => ['pick', one(['drop', 'wet']), one(SENSORS.filter(exists))],

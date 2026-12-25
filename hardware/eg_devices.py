@@ -9,7 +9,7 @@ import hashlib
 import json
 
 INTERFACE = 1
-ACCESS = ("gpio", "pulses", "i2c", "onewire", "mqtt")
+ACCESS = ("gpio", "pulses", "i2c", "onewire", "mqtt", "wifi", "homeassistant")
 LETTERS = "abcdefghijklmnopqrstuvwxyz"
 MAX_SEC = 86400
 ALWAYS_ALLOWED = ("math", "struct", "binascii", "json")  # modules every driver may import
@@ -189,10 +189,10 @@ def check_devices(config, declaration_of):
         raise DeviceError("devices.json: \"interface\" must be %d" % INTERFACE)
     if not isinstance(config["devices"], list) or not 0 < len(config["devices"]) <= 40:
         raise DeviceError("devices.json: list 1 to 40 devices")
-    io = fields(config.get("io", {}), "devices.json: io", (), ("gpiochip", "i2c_bus", "scl", "sda", "onewire_pin", "mqtt"))
+    io = fields(config.get("io", {}), "devices.json: io", (), ("gpiochip", "i2c_bus", "scl", "sda", "onewire_pin", "mqtt", "homeassistant"))
     for key, value in io.items():
-        if key == "mqtt":
-            continue  # devices.py checks it: a board has no MQTT
+        if key in ("mqtt", "homeassistant"):
+            continue  # devices.py checks it: a board has neither
         if key == "gpiochip":
             if not isinstance(value, str) or value[:13] != "/dev/gpiochip" or not value[13:].isdigit():
                 raise DeviceError("io.gpiochip must look like /dev/gpiochip0")
@@ -332,6 +332,8 @@ class DeviceIO:
         self._io, self._owner, self._uses, self._taken = io, owner, declaration["uses"], taken
         self._group = "driver " + declaration["name"] if declaration.get("shares_address") else owner
         self.sleep, self.clock_ms = io.sleep, io.clock_ms
+        self.heard = None  # what it uses of MQTT
+        self.asked = None  # and of the Wi-Fi devices
 
     def _need(self, access):
         if access not in self._uses:
@@ -364,7 +366,23 @@ class DeviceIO:
         self._need("mqtt")
         if not hasattr(self._io, "mqtt"):
             raise DeviceError("%s: MQTT works on a computer, not on this board" % self._owner)
-        return self._io.mqtt(lambda topic: self._claim("mqtt", "MQTT topic " + topic))
+        if self.heard is None:  # one for the device, however often the driver asks
+            self.heard = self._io.mqtt(lambda topic: self._claim("mqtt", "MQTT topic " + topic))
+        return self.heard
+
+    def wifi(self):
+        self._need("wifi")
+        if not hasattr(self._io, "wifi"):
+            raise DeviceError("%s: Wi-Fi devices work on a computer, not on this board" % self._owner)
+        if self.asked is None:
+            self.asked = self._io.wifi(lambda what: self._claim("wifi", what))
+        return self.asked
+
+    def homeassistant(self, entity):
+        self._claim("homeassistant", entity)
+        if not hasattr(self._io, "homeassistant"):
+            raise DeviceError("%s: Home Assistant can be used from a computer, not from this board" % self._owner)
+        return self._io.homeassistant(entity)
 
     def onewire(self, serial):
         self._claim("onewire", "1-Wire serial " + serial)
@@ -380,6 +398,7 @@ class Device:
         self.outputs = {k: p["safe"] for k, p in self.points.items() if p["kind"] == "actuator"}
         self.io = DeviceIO(io, self.id, item["declaration"], taken)
         self.handle = None
+        self.age = 0          # of what read() gave last, in seconds. None: nobody knows
         self.busy = []        # what is being done right now; more than one after a hang
         self.safe_count = 0   # so that a command can tell that safe() ran in the meantime
 
@@ -395,11 +414,26 @@ class Device:
 
     def open(self):
         if self.handle is None:
-            self.handle = self.doing("connecting", lambda: self.driver(dict(self.settings), self.io))
+            def connect():
+                self.io.heard = self.io.asked = None  # what an earlier attempt had asked for does not count
+                return self.driver(dict(self.settings), self.io)
+            self.handle = self.doing("connecting", connect)
         return self.handle
 
     def read(self):
-        return self.doing("reading", lambda: self.open().read())
+        self.open()
+
+        def used():
+            return [n.used for n in (self.io.heard, self.io.asked) if n]
+
+        def ask():  # a call that is refused, because an earlier one is stuck, must not touch the ages of that one
+            for n in used():
+                n.begin()
+            got = self.handle.read()
+            now = used()  # also what the driver asked for only now
+            return got, now[0].age(now) if now else 0
+        got, self.age = self.doing("reading", ask)
+        return got
 
     def state(self):
         """What the outputs are doing, checked."""
@@ -471,7 +505,8 @@ class Devices:
         return out
 
     def read(self):
-        """{channel: function}. Points of one device share one reading for this round."""
+        """{channel: function}. Points of one device share one reading for this round. A function gives the value, or
+        (value, age in seconds) for one that came over the network a while ago."""
         seen = {}
         return {c: self._reader(d, p, seen) for c, (d, p) in self.by_channel.items()}
 
@@ -486,7 +521,7 @@ class Devices:
                     seen[device.id] = device.read()
                 except Exception as e:
                     seen[device.id] = e
-            got = seen[device.id]
+            got, age = seen[device.id], device.age
             if isinstance(got, Exception):
                 raise got
             value = got.get(point) if isinstance(got, dict) else None
@@ -494,7 +529,7 @@ class Devices:
                 raise DeviceError("%s: no reading for \"%s\"" % (device.id, point))
             if not fits(value, spec):
                 raise DeviceError("%s: %r is not a possible reading for \"%s\"" % (device.id, value, point))
-            return value
+            return value if age is not None and age < 2 else (value, age)
 
         return read
 

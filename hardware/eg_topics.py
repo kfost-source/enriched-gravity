@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """MQTT messages as drivers see them. The connection is in eg_mqtt.py, a pretend one in eg_fake.py."""
 import json
+from _thread import get_ident  # not from threading, which a board does not have
 
 
 def as_text(value):
@@ -45,12 +46,60 @@ def topic_ok(topic, wildcards=False):
     return topic
 
 
+class Taken:
+    """Remembers when the oldest value was true that a driver took from one source during its read()."""
+
+    reader = None  # the thread that runs read(). What another thread of the driver takes meanwhile says nothing about the result
+
+    def __init__(self):
+        self.times = []
+
+    def remember(self, when):
+        """None: nobody knows when, and that counts as the oldest."""
+        if self.reader in (None, get_ident()):
+            self.times[:] = [None if when is None or None in self.times else min([when] + self.times)]
+
+
+class Used:
+    """All the sources of one driver, by one clock."""
+
+    def __init__(self, seconds):
+        self.seconds, self.reader, self.all = seconds, None, []
+
+    def add(self, source):
+        source.taken.reader = self.reader
+        self.all.append(source)
+        return source
+
+    def begin(self):
+        self.reader = get_ident()
+        for source in self.all:
+            source.taken.reader = self.reader
+            source.taken.times.clear()
+
+    def ages(self):
+        """Of the oldest value that was taken since begin(), in seconds, in a list. None: nobody knows. Empty: none was taken."""
+        times = [when for source in self.all for when in source.taken.times]
+        return [] if not times else [None if None in times else max(0, self.seconds() - min(times))]
+
+    @staticmethod
+    def age(used):
+        """How old is what a driver gave? `used`: what it has of MQTT and of Wi-Fi. None: nobody knows. That is also the answer if
+        it has sources and took nothing, because then it gave something that it had kept."""
+        ages = [age for u in used for age in u.ages()]
+        if not ages:
+            return None if any(u.all for u in used) else 0
+        return None if None in ages else max(ages)
+
+
 class Source:
     """One value on one topic. `where` is TOPIC, or TOPIC#PATH for a value inside JSON."""
 
     def __init__(self, topics, where):
         self.topics = topics
         self.topic, _, self.path = where.partition("#")
+        self.age = 0  # of what get() gave last, in seconds. None: nobody knows
+        self.taken = Taken()
         topics.subscribe(topic_ok(self.topic))
 
     def count(self):
@@ -58,11 +107,13 @@ class Source:
         return self.topics.counts.get(self.topic, 0)
 
     def get(self):
-        """(value, its age in seconds, was it an old message that the server had kept)."""
+        """(value, seconds since it came, was it an old message that the server had kept)."""
         message = self.topics.last(self.topic)
         if message is None:
             raise OSError("no message on %s yet" % self.topic)
         payload, at, kept = message
+        self.age = None if kept else (self.topics.clock_ms() - at) / 1000
+        self.taken.remember(None if kept else at / 1000)
         return pick(payload, self.path), (self.topics.clock_ms() - at) / 1000, kept
 
     def text(self):
@@ -104,10 +155,19 @@ class Topics:
     """What drivers see. `claim` makes sure that no two devices share a command topic."""
 
     def __init__(self, clock_ms):
-        self.clock_ms, self.messages, self.counts = clock_ms, {}, {}
+        self.clock_ms, self.messages, self.counts, self.before = clock_ms, {}, {}, {}
+
+    def forget(self):
+        """The connection is gone: nothing counts until it comes again."""
+        self.before.update(self.messages)
+        self.messages.clear()
 
     def deliver(self, topic, payload, kept=False):
-        self.messages[topic] = (payload, self.clock_ms(), kept)
+        before = self.messages.get(topic) or self.before.get(topic)
+        if kept and before and before[0] == payload:
+            self.messages[topic] = before  # the same one again: it has not become newer
+        else:
+            self.messages[topic] = (payload, self.clock_ms(), kept)
         self.counts[topic] = self.counts.get(topic, 0) + 1
 
     def last(self, topic):
@@ -139,8 +199,16 @@ class Claimed:
     """The topics for one device."""
 
     def __init__(self, topics, claim):
-        self.source, self.reading, self.online = topics.source, topics.reading, topics.online
-        self._topics, self._claim = topics, claim
+        self.online = topics.online
+        self._topics, self._claim, self.used = topics, claim, Used(lambda: topics.clock_ms() / 1000)
+
+    def source(self, where):
+        return self.used.add(self._topics.source(where))
+
+    def reading(self, where, online, stale_after):
+        reading = self._topics.reading(where, online, stale_after)
+        self.used.add(reading.source)
+        return reading
 
     def publish(self, topic, payload):
         self._claim(topic_ok(topic))

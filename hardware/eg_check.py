@@ -143,7 +143,8 @@ class Bench:
                 raise AssertionError("%s takes %.1f s, and may take 5" % (what, took / 1000))
 
     def read(self, point):
-        return self.timed("a reading", self.devices.read()[point])
+        got = self.timed("a reading", self.devices.read()[point])
+        return got[0] if isinstance(got, tuple) else got
 
     def apply(self, point, value):
         self.timed("a command", lambda: self.devices.apply(point, value))
@@ -260,6 +261,7 @@ def check_driver(folder, settings=None):
             io.parts.clear()
             io.celsius.clear()
             io.topics.messages.clear()
+            io.web.clear()
         b = bench(unplug)
         for point in sensors:
             if not fails(lambda: b.read(point)):
@@ -347,7 +349,7 @@ def check_driver(folder, settings=None):
         check("sensors report what the fake device has", readings)
         if d["uses"]:
             check("no reading when nothing answers, and it works again afterwards", dead_bus)
-        if any(name in d["uses"] for name in ("i2c", "onewire", "mqtt")):
+        if any(name in d["uses"] for name in ("i2c", "onewire", "mqtt", "wifi")):
             check("no reading when the device is missing", missing)
             check("no reading from garbage", garbled)
     if outputs:

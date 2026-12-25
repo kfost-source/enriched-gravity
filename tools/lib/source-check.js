@@ -46,6 +46,8 @@ export async function sourceChecks(fx, check, shots, axe) {
         await go('dashboard');
         await sync({ values: { fan: 0 } });
         await page.until(`document.querySelector('.widget:not(.stale) .switch')`);
+        // The hub's answer to the press comes last here, as it can on a busy computer. It must not hide the reason.
+        await page.eval(`(() => { const real = window.fetch, held = new Promise((go) => { window.answer = go; }); window.fetch = async (...a) => { const r = await real(...a); if (/commands$/.test(String(a[0]))) await held; return r; }; return 1; })()`);
         await page.click('.widget .switch');
         let id;
         for (let i = 0; !id && i < 50; i++) {
@@ -53,6 +55,9 @@ export async function sourceChecks(fx, check, shots, axe) {
           await new Promise((r) => setTimeout(r, 100));
         }
         await sync({ values: { fan: 0 }, refused: { [id]: 'the door is open' } });
+        await says('The controller did not carry this out: the door is open', '.widget');
+        await page.eval('(window.answer(), 1)');
+        await new Promise((r) => setTimeout(r, 300));
         await says('The controller did not carry this out: the door is open', '.widget');
         assert.equal(await page.eval(`document.querySelector('.widget .switch').getAttribute('aria-checked')`), 'false');
         await look('refused');

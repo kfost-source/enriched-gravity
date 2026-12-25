@@ -8,6 +8,7 @@ import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } 
 import { designFor, TIERS } from './templates.js';
 import { checkDesign, checkSource, hasLimits, saveDesign } from './automation.js';
 import { outputFacts } from './automation-format.js';
+import { keepBefore } from './design-history.js';
 import { hasDosing, reliesOn } from './dosing-hub.js';
 import { latest, broadcast, deleteProjectData, forgetProject, redesignSim, switchSource, linksOf, nodeView, quietOf, recall, safeUnknown, safeValues } from './telemetry.js';
 import { hubClock } from './clock.js';
@@ -178,6 +179,7 @@ export function applyDesign(p, design, actor, ip = '') {
   next.updated = now();
   if (actor !== 'owner') next.designedBy = actor;
   saveDesign(p, checked, () => {
+    keepBefore(p, next, { ts: next.updated, actor, how: 'design', what: `${changed.join(', ')} replaced` });
     col.projects.update(p.id, next);
     audit(actor, 'design_updated', `${p.name}: ${changed.join(', ')}`, ip);
   });

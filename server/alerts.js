@@ -2,13 +2,14 @@
 // Alerts: what is wrong right now, and what was. Once a second the latest readings are compared with
 // each project's own limits. A problem must last a while before it counts, and must be clearly over
 // before it ends, so a value that hovers around a limit does not raise the same alert again and again.
-// This only watches: it never sends a command, and it reaches nobody outside the app.
+// This only watches: it never sends a command. notify.js tells the owner outside the app, if they want that.
 import { log } from './log.js';
 import { col, db, dispensable } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
+import { arrivals, latest, broadcast, linksOf, nodeView, quietOf, readingEnds, recall } from './telemetry.js';
+import { doubt, wordsOf } from './last-words.js';
 import { warnStates } from './schema.js';
-import { latest, broadcast, linksOf, nodeView, outdate, quietOf, recall } from './telemetry.js';
 import { automationState } from './automation.js';
 import { JUST_STOPPED } from './limits.js';
 import { doubtfulDate, mayClean } from './lived.js';
@@ -21,7 +22,7 @@ const HOLD = MINUTE, HOLD_SWITCH = 10_000; // an on/off sensor (a leak, a door) 
 const HOLD_BACK = 2 * MINUTE; // on a poor connection, one word is not yet "back"
 const LIMIT_BACK = 15 * MINUTE; // an output that keeps running into its limit is one alert
 const GRACE = 3 * MINUTE; // after a start or a sleep, time for controllers to come back
-const WAITING = [['dosing', 'dosing', 'Dosing'], ['off', 'dosing', 'Dosing'], ['off', 'plan', 'Dosing'], ['off', 'schedules', 'Schedules and rules']];
+const WAITING = [['dosing', 'dosing', 'Dosing'], ['off', 'dosing', 'Dosing'], ['off', 'plan', 'Dosing'], ['off', 'schedules', 'Schedules and rules'], ['pump', 'dosing', 'A dosing pump']];
 const KEEP_DAYS = 365, KEEP_EACH = 5000;
 
 const q = {
@@ -48,7 +49,7 @@ const q = {
  * 'bad' (a problem), 'ok' (clearly none), 'between' (too close to call) or 'unknown' (nothing recent
  * to go by). What is not in the list at all does not exist any more.
  */
-export function look(project, readings, nodes, t, lastSeenOf = () => null, auto = null, links = [], quiet = {}) {
+export function look(project, readings, nodes, t, lastSeenOf = () => null, auto = null, links = [], quiet = {}, arrived = {}, backAt = () => undefined, words = {}) {
   const out = [];
   const live = !project.sim?.enabled;
   // A time in the future was written before the clock was set back, so it proves nothing about now.
@@ -57,29 +58,33 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
   const online = here.some((n) => n.online);
   for (const saved of project.channels) {
     if (saved.kind !== 'sensor') continue;
-    const warns = saved.type === 'boolean' ? warnStates(saved) : null; // saved by an older version, its limits can be any number
+    const onOff = saved.type === 'boolean', warns = onOff ? warnStates(saved) : null; // saved by an older version, its limits can be any number
     const c = warns ? { ...saved, warnLow: warns.low ? 0.5 : undefined, warnHigh: warns.high ? 0.5 : undefined } : saved;
     const silent = (live && quiet[c.key]) || SILENT; // equipment on a link may speak only now and then
-    const onOff = c.type === 'boolean';
-    const r = readings[c.key];
-    // Equipment may speak only when a switch changes, and then its last word holds. A controller repeats the state: once that
-    // stops, the switch may have changed unheard. One that found the sensor by itself leaves out what it has not heard again
-    // for long. Then the state that warns still holds, unless the controller was away since and no alert had begun.
-    const from = live && onOff && r ? links.filter((l) => l.said?.includes(c.key)) : [], once = from.some((l) => !l.node);
-    const holds = once || (from.length > 0 && (r.v ? c.warnHigh : c.warnLow) !== undefined);
-    // A state that warns holds at any age, because a clock that is set right can make a moment look like days.
-    const recent = !!r && ((holds && warns[r.v ? 'high' : 'low']) || ((holds || !ahead(r.t)) && t - r.t <= (onOff && !holds ? SILENT : silent)));
-    const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, onOff, at: r?.t };
-    // `whole`: the owner named a time, and it has to pass without a break. `once`: it speaks only when it changes.
-    const state = onOff ? { hold: (c.warnAfterSec ?? 0) * SECOND || HOLD_SWITCH, whole: c.warnAfterSec * SECOND > HOLD_SWITCH, once } : {};
-    const named = (v) => (onOff ? { detail: c.labels?.[v] || (v ? 'On' : 'Off') } : {});
+    const r = readings[c.key], heard = arrived[c.key]?.heard ?? r?.t, repeated = arrived[c.key]?.repeated;
+    // A program that repeats its readings vouches for an old one, too: some sensors speak once an hour. It leaves out those that are gone.
+    const recent = !!r && r.t !== null && !ahead(r.t) && !arrived[c.key]?.gone && (t - r.t <= (onOff ? SILENT : silent) || (repeated && t - heard <= SILENT));
+    // Equipment on a link may speak only when a switch changes: its last word holds at any age (last-words.js).
+    const word = live && onOff ? words[c.key] : undefined;
+    const doubtful = onOff && !!r && !arrived[c.key]?.gone && r.t === null && repeated && t - heard <= SILENT; // of unknown age, it can warn, but not end an alert
+    const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, onOff, at: heard };
     const v = r?.v, span = c.max - c.min;
     // To end, a value has to be back inside by a margin: 2% of the scale, or less in a narrow band.
     const band = c.warnLow !== undefined && c.warnHigh !== undefined ? c.warnHigh - c.warnLow : span;
-    const margin = onOff ? 0 : Math.max(0, Math.min(span * 0.02, band * 0.25));
-    const judge = (bad, ok) => (!recent ? 'unknown' : bad ? 'bad' : ok ? 'ok' : 'between');
-    if (c.warnLow !== undefined) out.push({ ...about, ...state, ...named(0), kind: 'low', value: v, bound: c.warnLow, state: judge(v < c.warnLow, v >= Math.min(c.warnLow + margin, c.max)) });
-    if (c.warnHigh !== undefined) out.push({ ...about, ...state, ...named(1), kind: 'high', value: v, bound: c.warnHigh, state: judge(v > c.warnHigh, v <= Math.max(c.warnHigh - margin, c.min)) });
+    const margin = Math.max(0, Math.min(span * 0.02, band * 0.25));
+    const judge = (bad, ok) => (!recent ? (bad && doubtful ? 'bad' : 'unknown') : bad ? 'bad' : ok ? 'ok' : 'between');
+    if (onOff) {
+      // `whole`: the owner named a time, and it has to pass without a break. `once`: it may speak only when it changes, so the clock counts.
+      const hold = (c.warnAfterSec ?? 0) * SECOND || HOLD_SWITCH, more = { ...about, hold, whole: hold > HOLD_SWITCH, once: !!word };
+      for (const [kind, state, bound] of [['low', 0, c.warnLow], ['high', 1, c.warnHigh]]) {
+        if (bound === undefined) continue;
+        const bad = word ? (state ? word.on : word.off) : v === state;
+        out.push({ ...more, kind, value: word ? Number(bad ? state : !state) : v, bound, detail: c.labels?.[state] || (state ? 'On' : 'Off'), state: word ? (bad ? 'bad' : 'ok') : judge(bad, !bad) });
+      }
+    } else {
+      if (c.warnLow !== undefined) out.push({ ...about, kind: 'low', value: v, bound: c.warnLow, state: judge(v < c.warnLow, v >= Math.min(c.warnLow + margin, c.max)) });
+      if (c.warnHigh !== undefined) out.push({ ...about, kind: 'high', value: v, bound: c.warnHigh, state: judge(v > c.warnHigh, v <= Math.max(c.warnHigh - margin, c.min)) });
+    }
     // A reading at the very end of the scale is often a broken or saturated sensor. Zero and percentages
     // are left out: dark at night, no flow, a full tank and damp air are ordinary. So is an end that a
     // limit above already covers.
@@ -89,23 +94,24 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
       out.push({ ...about, kind: 'end', value: v, bound: v >= c.max ? c.max : c.min, state: judge(top || bottom, (!watchTop || v < c.max - margin) && (!watchBottom || v > c.min + margin)) });
     }
     if (live) {
-      const seen = r && !ahead(r.t) ? r.t : Math.max(r?.t || 0, lastSeenOf(c.key) || 0);
+      const seen = r && !ahead(heard) ? heard : Math.max(heard || 0, lastSeenOf(c.key) || 0), gone = repeated ? SILENT : silent;
       // When the controller it came from is away, that is the alert. An old controller that listed the
       // sensor once, before another took over, does not count. (After a restart, its time can be a minute old.)
       const away = !online || here.some((n) => !n.online && n.channels.includes(c.key) && !(seen > n.lastSeen + (n.quiet ?? SILENT)));
-      if (seen) out.push({ ...about, kind: 'silent', hold: 0, back: HOLD_BACK, onOff: false, at: seen, value: Math.min(seen, t), bound: null, unit: '', state: ahead(seen) ? (away ? 'unknown' : 'bad') : t - seen <= FRESH ? 'ok' : away ? 'unknown' : t - seen > silent ? 'bad' : 'between' });
+      if (seen) out.push({ ...about, kind: 'silent', hold: 0, back: HOLD_BACK, onOff: false, at: seen, value: Math.min(seen, t), bound: null, unit: '', state: ahead(seen) ? (away ? 'unknown' : 'bad') : t - seen <= FRESH ? 'ok' : away ? 'unknown' : t - seen > gone && !(t - backAt(c.key) <= gone && !ahead(backAt(c.key))) ? 'bad' : 'between' });
     }
   }
   if (live) for (const n of here) if (n.lastSeen && !n.node) out.push({ kind: 'offline', subject: n.id, label: n.name, unit: '', hold: 0, back: HOLD_BACK, at: n.lastSeen, value: Math.min(n.lastSeen, t), bound: null, state: n.online ? 'ok' : ahead(n.lastSeen) || t - n.lastSeen > (n.quiet ?? SILENT) ? 'bad' : 'between' });
   if (auto) {
     // What automation says about itself. Nothing is worked out a second time here.
     const about = { unit: '', value: null, bound: null, at: t };
-    out.push({ ...about, kind: 'stop', subject: 'project', label: 'Emergency stop', hold: 0, back: 0, atOnce: true, state: auto.stop ? 'bad' : 'ok', detail: auto.unreadable ? 'The saved automation settings cannot be read, so the hub stopped everything.' : auto.stopReason ? `${auto.stopReason} So the hub stopped every output. Look at your hardware before you release the stop.` : null });
+    out.push({ ...about, value: auto.press ?? null, kind: 'stop', subject: 'project', label: 'Emergency stop', hold: 0, back: 0, atOnce: true, state: auto.stop ? 'bad' : 'ok', detail: auto.unreadable ? 'The saved automation settings cannot be read, so the hub stopped everything.' : auto.stopReason ? `${auto.stopReason} So the hub stopped every output. Look at your hardware before you release the stop.` : null });
     // What the hub switched off or stopped, and what does not go on by itself. While the emergency stop is on, that is the alert:
     // no other one opens. One about something that is off ends if the owner leaves it off; one about a dose that was cut off stays.
     for (const [kind, subject, label] of WAITING) {
       const x = auto.waiting?.find((w) => w.kind === kind && w.subject === subject);
-      out.push({ ...about, kind, subject, label, hold: 0, back: 0, atOnce: true, state: x && !auto.stop ? 'bad' : x || auto.unreadable || (auto.stop && kind === 'dosing') ? 'unknown' : 'ok', detail: x?.detail ?? null });
+      const isPump = kind === 'pump'; // one that nobody stops is worse than a stop, and a relay that chatters is one alert
+      out.push({ ...about, kind, subject, label, hold: 0, back: isPump ? HOLD : 0, atOnce: true, state: x && !x.isUnsure && (isPump || !auto.stop) ? 'bad' : x || (!isPump && auto.unreadable) || (auto.stop && kind === 'dosing') ? 'unknown' : 'ok', detail: x?.detail ?? null });
     }
     const limited = new Map(auto.limited.map((x) => [x.key, x.reason]));
     for (const c of project.channels) {
@@ -124,7 +130,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
 
 const open = new Map(); // "project kind subject" -> row
 // For each project: score is how long each problem has lasted (or, once open, has been over).
-const watched = new Map(); // project -> { source, score: Map(kind subject -> { ms, at, pro }), known: Map(channel -> time), away: Map(link of a controller -> { seen, ms }) }
+const watched = new Map(); // project -> { source, score: Map(kind subject -> { ms, at, pro }), known: Map(channel -> time), back: Map(channel -> time) }
 for (const a of q.open.all()) open.set(keyOf(a.project, a), a);
 function keyOf(pid, x) {
   return `${pid} ${x.kind} ${x.subject}`;
@@ -153,19 +159,30 @@ function lastLiveReading(p, channel) {
   return null;
 }
 
+/** Whatever brought these sensors does so no more. Nobody would hear when one of them is dry again, so its alert ends, and a new source starts anew. */
+export function sourceGone(pid, keys) {
+  const p = col.projects.get(pid);
+  if (!p) return;
+  for (const c of p.channels) {
+    if (c.kind !== 'sensor' || c.type !== 'boolean' || !keys.includes(c.key)) continue;
+    if (!p.sim?.enabled) readingEnds(pid, c.key);
+    for (const kind of ['low', 'high']) {
+      const k = keyOf(pid, { kind, subject: c.key }), row = open.get(k);
+      watched.get(pid)?.score.delete(k);
+      if (row && !row.simulated) close(row, now(), 'removed'); // in Simulation, too: a short look at it may have gone unnoticed here
+    }
+  }
+}
+
+/** A sensor is in the design again. Nobody took its readings meanwhile, so it gets time to report before it is called silent. */
+export function sensorIsBack(pid, channel) {
+  const w = watched.get(pid);
+  w?.known.delete(channel); // its last reading can be newer than what was looked up at the start
+  w?.back.set(channel, now());
+}
+
 function watchProject(p, w, t, dt, save, auto) {
   const nodes = col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView);
-  // `said`: the sensors for which the last word of a link holds. A controller that is away may have missed a change. Only time that
-  // the hub was awake counts, and no clock: rather one warning too many than a leak that nobody hears of.
-  const links = linksOf(p.id).map((l) => {
-    const link = col.links.get(l.id);
-    if (l.node) {
-      const x = w.away.get(l.id), ms = x?.seen === l.lastSeen ? x.ms + dt : 0;
-      w.away.set(l.id, { seen: l.lastSeen, ms });
-      if (ms > SILENT) outdate(link, (f) => !['low', 'high'].some((kind) => open.has(keyOf(p.id, { kind, subject: f.channel })))); // an alert stands until a new word
-    }
-    return { ...l, said: link.fields.filter((f) => f.channel && f.t && !f.past).map((f) => f.channel) };
-  });
   const lastSeenOf = (channel) => {
     if (!w.known.has(channel)) w.known.set(channel, lastLiveReading(p, channel));
     // Single readings are not kept for ever, but an open alert remembers.
@@ -173,10 +190,15 @@ function watchProject(p, w, t, dt, save, auto) {
   };
   const exists = new Set();
   let changed = false;
-  for (const x of look(p, latest(p.id), nodes, t, lastSeenOf, auto, links, quietOf(p.id))) {
+  for (const x of look(p, latest(p.id), nodes, t, lastSeenOf, auto, linksOf(p.id), quietOf(p.id), arrivals(p.id), (channel) => w.back.get(channel), wordsOf(p))) {
     const k = keyOf(p.id, x);
     let row = open.get(k);
     exists.add(k);
+    if (row && x.kind === 'stop' && x.state === 'bad' && x.value !== null && x.value !== row.value) { // released and pressed again since the last look
+      close(row, t, 'over');
+      w.score.delete(k);
+      row = undefined;
+    }
     if (row && row.recovering !== (x.state === 'ok')) {
       row.recovering = x.state === 'ok';
       changed = true;
@@ -241,7 +263,7 @@ function watchProject(p, w, t, dt, save, auto) {
     }
     w.score.delete(k);
   }
-  const kept = (row) => !auto && ['stop', 'limited', 'unprotected', 'dosing', 'off'].includes(row.kind); // not known now is not over
+  const kept = (row) => !auto && ['stop', 'limited', 'unprotected', 'dosing', 'off', 'pump'].includes(row.kind); // not known now is not over
   for (const [k, row] of open) if (row.project === p.id && !exists.has(k) && !kept(row)) close(row, t, 'removed');
   if (changed) broadcast(p.id, 'alerts', {});
 }
@@ -270,7 +292,7 @@ export function watch(stateOf = automationState) {
       dispensable(() => {
         const source = `${simulated(p)} ${p.sourceLog?.length || 0}`;
         let w = watched.get(p.id);
-        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map(), away: w?.away ?? new Map() }));
+        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map(), back: new Map() }));
         if (jumped) w.score.clear();
         // The other data source has its own problems: nothing carries over.
         for (const row of open.values()) if (row.project === p.id && row.simulated !== simulated(p)) close(row, t, 'source');
@@ -297,9 +319,11 @@ export function prune() {
 }
 
 export function startAlerts() {
-  // An alert that began after a word that all is well proves that there was a later one, which did not reach the disk.
-  const disproved = (l) => (f) => ['low', 'high'].some((kind) => open.get(keyOf(l.projectId, { kind, subject: f.channel }))?.opened > f.t && !!f.value !== (kind === 'high'));
-  for (const l of col.links.all()) outdate(l, disproved(l));
+  try {
+    doubt([...open.values()]);
+  } catch (e) {
+    log.error('save_failed', 'A link could not be saved.', { error: e }); // the hub knows it all the same
+  }
   for (const p of col.projects.all()) recall(p);
   watch();
   setInterval(() => watch(), SECOND).unref();
@@ -311,7 +335,7 @@ export function startAlerts() {
 
 const view = (a) => ({
   id: a.id, project: a.project, projectName: col.projects.get(a.project)?.name || '', kind: a.kind, subject: a.subject, simulated: !!a.simulated,
-  label: a.label, value: a.value, bound: a.bound, unit: a.unit, opened: a.opened, cleared: a.cleared, reason: a.reason, acked: a.acked, snoozed: a.snoozed, detail: a.detail, recovering: !!a.recovering,
+  label: a.label, value: a.kind === 'stop' ? null : a.value, bound: a.bound, unit: a.unit, opened: a.opened, cleared: a.cleared, reason: a.reason, acked: a.acked, snoozed: a.snoozed, detail: a.detail, recovering: !!a.recovering,
 });
 
 /** About the hub itself, not a project. It is over once the owner has confirmed the date, or it is set right. */
@@ -320,8 +344,15 @@ function dateAlert() {
   return d ? [{ id: 'date', project: null, projectName: 'Hub', kind: 'date', subject: 'hub', label: 'Date', simulated: false, value: minute, bound: d.last, unit: '', opened: minute, acked: null, snoozed: null, detail: null, recovering: false }] : [];
 }
 
+/** Why an alert ended: 'over' (the problem is), 'limit', 'removed' or 'source' (nobody knows). Nothing if its project was deleted. */
+export const howEnded = (id) => (typeof id === 'number' ? q.one.get(id)?.reason : 'over');
+/** All that is open now, for messages outside the app. */
+export const openAlerts = () => [...dateAlert(), ...[...open.values()].map(view)];
+const more = []; // others that have something to say about the hub itself
+export const alsoShow = (fn) => more.push(fn);
+
 export function registerAlerts(route) {
-  route('GET', '/api/alerts', { auth: 'session' }, () => ({ open: [...dateAlert(), ...[...open.values()].sort((a, b) => b.id - a.id).map(view)] }));
+  route('GET', '/api/alerts', { auth: 'session' }, () => ({ open: [...more.flatMap((fn) => fn()), ...dateAlert(), ...[...open.values()].sort((a, b) => b.id - a.id).map(view)] }));
 
   route('GET', '/api/alerts/history', { auth: 'session' }, (ctx) => {
     const before = Number(ctx.query.get('before')) || Number.MAX_SAFE_INTEGER;

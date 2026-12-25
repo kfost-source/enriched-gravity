@@ -14,7 +14,7 @@ const { col, db, auditTail } = await import('../server/store.js');
 const { registerProjects } = await import('../server/projects.js');
 const { registerChannels } = await import('../server/channels.js');
 const { registerAutomation } = await import('../server/automation.js');
-const { commandWaits, latest, queueCommand, registerTelemetry, startTelemetry } = await import('../server/telemetry.js');
+const { commandWaits, ingestOld, latest, queueCommand, registerTelemetry, startTelemetry } = await import('../server/telemetry.js');
 
 after(() => {
   db.close();
@@ -96,6 +96,12 @@ test('a key that had a history is refused, also when only the hub remembers it',
   design(id, []);
   assert.throws(() => add(id, pump), (e) => e.code === 'key_used' && /earlier/.test(e.message));
   add(id, { ...pump, key: 'pump_2' });
+
+  // Readings of unknown age are not in the history, but the last one is still there.
+  add(id, { ...level, key: 'cellar' });
+  assert.equal(ingestOld(col.projects.get(id), { cellar: { v: 7, t: null } }), 1);
+  design(id, []);
+  assert.throws(() => add(id, { ...level, key: 'cellar' }), (e) => e.code === 'key_used' && /earlier/.test(e.message));
 });
 
 test('what an earlier output left for the other data source, or a schedule, is not taken over', () => {

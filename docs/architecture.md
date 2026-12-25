@@ -20,7 +20,7 @@ is in the [README](../README.md#project-layout), and the security rules are in
   almost any message, and the owner picks which ones become sensors. A link can never reach an output.
 - **A controller** (`hardware/`) calls the hub every few seconds. The hub never calls a controller, so
   nothing on the network your equipment uses has to be reachable. `devices.py` runs drivers that you approved on the
-  controller, `micropython/` does the same on small boards, and `home.py` offers sensors found over MQTT to a hub somewhere else. The hub never sends code. See
+  controller, `micropython/` does the same on small boards, and `home.py` offers sensors found over MQTT, over Modbus, in your Wi-Fi and in Home Assistant to a hub somewhere else (`eg_sources.py` is where more kinds plug in). The hub never sends code. See
   [DEVICES.md](../hardware/DEVICES.md).
 
 ## The way of a request
@@ -59,6 +59,9 @@ handler: switching AI control on or off.
 - **Small documents** (projects, sessions, devices, tokens, controllers) are in `col.*`. They are kept in
   memory and written at once. Use `transaction()` when several have to change together.
 - **Rows** (readings, hourly summaries, batches, grow log, photos, audit) are ordinary tables, read with SQL.
+- **Earlier designs** (`design_changes`) hold what each design change replaced, for "Undo" and the list on the Settings tab. Every
+  change of `channels`, `scene` or `guide` has to call `keepBefore()` in `server/design-history.js` in its own transaction, or the
+  way back is wrong. They are for the owner's browser only: never give them to an AI connection.
 
 Tables are changed only by adding a numbered upgrade in `server/migrations.js`; the rules are at the
 top of that file. The folder also holds `master.key`, which encrypts the few secrets the hub has to be

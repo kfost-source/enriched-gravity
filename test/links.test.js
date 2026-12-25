@@ -3,6 +3,9 @@
 // pairing a controller with a code.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { createBackup, keptData, prepareRestore, restoreNow, undoRestore } from '../server/backup.js';
 import { flatten, offered, readingOf, readings, suggest } from '../server/link-format.js';
 import { validateChannels } from '../server/schema.js';
 import { Browser, DAY, HOUR, Hub, MINUTE, NodeClient, SECOND, begin, hmac, sha256 } from './support/hub.js';
@@ -216,24 +219,29 @@ test('a message that was still arriving counts for nothing once its address, pro
   await gone(secret);
 });
 
-test('picking a sensor of a controller again does not show what it said long ago', async (t) => {
+test('a sensor that is picked again shows its last word, with its own time, and the history keeps it once', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const { id } = await owner.project();
   await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
   const node = await NodeClient.add(hub, owner, id), say = (values) => node.sync({ values: {}, readings: values });
   await node.sync({ values: {}, found: [{ name: 'door', type: 'boolean' }] });
   const { project } = (await owner.call('GET', `/api/projects/${id}`)).data, url = `/api/links/${project.linkList[0].id}/fields`;
-  const values = async () => (await owner.call('GET', `/api/projects/${id}`)).data.project.values;
-  assert.equal((await owner.call('POST', url, { add: [{ name: 'door' }] })).status, 200);
+  const { revision } = (await owner.call('POST', url, { add: [{ name: 'door' }] })).data;
+  assert.ok(revision);
   await say({ door: true });
-  assert.equal((await values()).door.v, 1);
-  await owner.call('POST', url, { remove: ['door'] });
-  await say({});
-  assert.equal((await owner.call('POST', url, { add: [{ name: 'door', label: 'Gate' }] })).status, 200);
-  const later = await values(), key = (await owner.call('GET', `/api/projects/${id}`)).data.project.channelDefs.find((c) => c.label === 'Gate').key;
-  assert.equal(later[key], undefined);
+  const now = async () => (await owner.call('GET', `/api/projects/${id}`)).data.project, first = (await now()).values.door;
+  assert.equal(first.v, 1);
+  for (let i = 0; i < 2; i++) {
+    await owner.call('POST', url, { remove: ['door'] });
+    assert.deepEqual((await now()).values.door, first, 'still shown');
+    await say({});
+    assert.equal((await owner.call('POST', url, { add: [{ name: 'door', to: 'door' }] })).status, 200);
+    assert.deepEqual((await now()).values.door, first);
+  }
+  const { points } = (await owner.call('GET', `/api/projects/${id}/history?channel=door&minutes=60`)).data;
+  assert.equal(points.filter(([ts]) => ts === first.t).length, 1);
   await say({ door: false });
-  assert.equal((await values())[key].v, 0);
+  assert.equal((await now()).values.door.v, 0);
 });
 
 test('a device gone wild is held back, and the owner can still sign in from the same address', async (t) => {
@@ -337,6 +345,31 @@ test('a controller names what it has found, and sends readings only for what the
   assert.deepEqual(await links(), []);
 });
 
+test('links whose controller or project was removed by a version that knew no links are gone after a start', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const here = (await owner.project()).id, gone = (await owner.project()).id;
+  const nodes = [];
+  for (const name of ['Stays', 'Goes']) {
+    nodes.push(await NodeClient.add(hub, owner, here, name));
+    await nodes.at(-1).sync({ values: {}, found: [{ name: 'kitchen/temperature', type: 'number' }] });
+  }
+  const kept = await make(owner, here), left = await make(owner, gone);
+  const names = async () => (await owner.call('GET', `/api/projects/${here}/links`)).data.links.map((l) => l.name).sort();
+  assert.deepEqual(await names(), ['Goes', 'Stays', 'Weather station']);
+  const inData = (sql, ...values) => { const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db')); try { return db.prepare(sql).all(...values); } finally { db.close(); } };
+  await hub.restart(() => {
+    inData("DELETE FROM docs WHERE col = 'nodes' AND id = ?", nodes[1].id);
+    inData("DELETE FROM docs WHERE col = 'projects' AND id = ?", gone);
+    inData("CREATE TRIGGER full BEFORE DELETE ON docs WHEN OLD.col = 'links' BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+  });
+  assert.deepEqual(await names(), ['Goes', 'Stays', 'Weather station'], 'the hub starts all the same');
+  await hub.restart(() => { inData('DROP TRIGGER full'); });
+  assert.deepEqual(await names(), ['Stays', 'Weather station']);
+  assert.equal(inData("SELECT id FROM docs WHERE col = 'links' AND id = ?", left.link.id).length, 0);
+  assert.equal((await send(hub, left.secret, { a: 1 })).status, 404);
+  assert.equal((await send(hub, kept.secret, { a: 1 })).status, 200);
+});
+
 test('pairing: a code works once, for ten minutes, and guessing is held back', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const { id } = await owner.project();
@@ -377,4 +410,75 @@ test('links are in a backup', async (t) => {
   // Everything in the table "docs" is; only sign-ins and AI tokens are left out.
   const { readFileSync } = await import('node:fs');
   assert.match(readFileSync(new URL('../server/backup.js', import.meta.url), 'utf8'), /DELETE FROM docs WHERE col IN \('sessions', 'tokens'\)/);
+});
+
+test('an address that ended does not work on another computer either, once that has the newer data', async (t) => {
+  const { hub, owner } = await Hub.claimed(t), two = await Hub.start(t);
+  const { id } = await owner.project(), { link, secret } = await make(owner, id, 'Shelly'), away = await make(owner, id, 'Tasmota');
+  const passphrase = 'purple tractor seventeen lamps';
+  const backup = async (name) => { const out = path.join(hub.dataDir, `${name}.egbackup`); await createBackup({ dataDir: hub.dataDir, out, passphrase, app: 'test', N: 1024 }); return out; };
+  const restore = async (file) => { await two.stop(); restoreNow(two.dataDir, await prepareRestore({ dataDir: two.dataDir, file, passphrase })); await two.boot(); };
+  const works = async (...secrets) => { const out = []; for (const s of secrets) out.push((await send(two, s, { temperature: 5 })).status === 200); return out; };
+  const older = await backup('older');
+  const next = (await owner.call('POST', `/api/links/${link.id}/secret`)).data.secret;
+  assert.equal((await owner.call('DELETE', `/api/links/${away.link.id}`)).status, 200);
+  const newer = await backup('newer');
+  await restore(older);
+  assert.deepEqual(await works(secret, next, away.secret), [true, false, true]);
+  await restore(newer);
+  assert.deepEqual(await works(secret, next, away.secret), [false, true, false]);
+  await restore(older);
+  assert.deepEqual(await works(secret, next, away.secret), [false, true, false], 'and the older one again');
+});
+
+test('an address that was removed stays removed, whichever data is put back', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const passphrase = 'purple tractor seventeen lamps';
+  const secrets = {}, ids = {};
+  const backup = async (name) => { const out = path.join(hub.dataDir, `${name}.egbackup`); await createBackup({ dataDir: hub.dataDir, out, passphrase, app: 'test', N: 1024 }); return out; };
+  const works = async (name) => (await send(hub, secrets[name], { temperature: 5 })).status === 200;
+  const back = async (put) => {
+    hub.offset += 120 * SECOND; // for a new code
+    await hub.restart(put);
+    assert.equal((await owner.signIn(await hub.code())).data.status, 'ok');
+    await owner.refresh();
+    await owner.stepUp();
+  };
+  const restore = (file) => back(async () => restoreNow(hub.dataDir, await prepareRestore({ dataDir: hub.dataDir, file, passphrase })));
+  const remove = async (name) => assert.equal((await owner.call('DELETE', `/api/links/${ids[name]}`)).status, 200);
+  const nothing = path.join(hub.dataDir, 'nothing.egbackup');
+  await createBackup({ dataDir: hub.dataDir, out: nothing, passphrase, app: 'test', N: 1024 });
+  const { id } = await owner.project();
+  const empty = await backup('empty');
+  for (const name of ['stays', 'goes']) {
+    const { link, secret } = await make(owner, id, name);
+    [secrets[name], ids[name]] = [secret, link.id];
+    assert.ok(await works(name));
+  }
+  const both = await backup('both');
+  await restore(both);
+  const [first] = keptData(hub.dataDir);
+  assert.deepEqual([await works('stays'), await works('goes')], [true, true]);
+  await remove('goes');
+  await restore(both);
+  assert.deepEqual([await works('stays'), await works('goes')], [true, false], 'the same backup again');
+  const before = secrets.stays;
+  const renewed = secrets.stays = (await owner.call('POST', `/api/links/${ids.stays}/secret`)).data.secret;
+  await restore(empty);
+  assert.deepEqual([await works('stays'), await works('goes')], [false, false], 'from before both');
+  await back(() => undoRestore(hub.dataDir, first));
+  assert.deepEqual([await works('stays'), await works('goes')], [true, false], 'the data from the beginning');
+  secrets.stays = before;
+  assert.equal(await works('stays'), false, 'the owner made a new address since');
+
+  // Also if the project was gone in between.
+  secrets.stays = renewed;
+  assert.ok(await works('stays'));
+  await restore(nothing);
+  await restore(both);
+  assert.deepEqual([await works('stays'), await works('goes')], [true, false], 'from before the project');
+  await remove('stays');
+  assert.equal((await owner.call('DELETE', `/api/projects/${id}`)).status, 200);
+  await restore(both);
+  assert.deepEqual([await works('stays'), await works('goes')], [false, false], 'the project was deleted');
 });

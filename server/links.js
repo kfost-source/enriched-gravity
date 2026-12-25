@@ -12,7 +12,9 @@ import { col, audit, dispensable, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { addChannels, keyInUse, keyUsedOnce } from './channels.js';
-import { broadcast, ingest, linkView, outdate, setLinks } from './telemetry.js';
+import { broadcast, ingest, ingestOld, isNews, linkView, recall, setLinks } from './telemetry.js';
+import { hear, newestAlert, turned } from './last-words.js';
+import { sourceGone } from './alerts.js';
 
 const now = S.now;
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
@@ -68,8 +70,8 @@ export function saveAgain() {
 
 /** Take in one message. Returns how many readings reached the project. */
 function receive(link, project, found) {
-  const t = now(), byName = new Map(link.fields.map((f) => [f.name, f])), values = {};
-  let news = false, last = false;
+  const t = now(), byName = new Map(link.fields.map((f) => [f.name, f])), values = {}, old = {}, alert = newestAlert();
+  let news = false, must = false;
   for (const [name, r] of found) {
     let f = byName.get(name);
     if (!f) {
@@ -78,21 +80,24 @@ function receive(link, project, found) {
       byName.set(name, f);
       news = true;
     }
-    if (f.t && t > f.t) f.gap = f.gap ? f.gap * 0.7 + Math.min(t - f.t, f.gap * 10) * 0.3 : t - f.t;
+    const at = r.t === undefined ? t : r.t, sensor = f.channel && sensorOf(project, f.channel); // when it was measured; null: nobody knows
+    if (sensor && at !== t) old[f.channel] = { v: r.value, t: at };
+    // On or off: the state that arrives last is the last one, whatever the clocks say. It may be the only word for hours, so it is saved before the answer goes out.
+    const onOff = f.type === 'boolean' || sensor?.type === 'boolean', other = onOff && at !== null && turned(f, r.value);
+    if (onOff && hear(f, r.value, at, alert)) must = true;
+    if (!other && at !== t && !isNews(f.value === undefined ? null : { v: f.value, t: f.t ?? null }, { v: r.value, t: at })) continue;
+    if (f.t && at > f.t) f.gap = f.gap ? f.gap * 0.7 + Math.min(at - f.t, f.gap * 10) * 0.3 : at - f.t;
     if (r.type !== f.type && !f.channel) f.type = r.type;
     for (const k of ['unit', 'label']) if (r[k] && r[k] !== f[k]) { f[k] = r[k]; news = true; }
-    // It may be the only word for hours, so it is on the disk before the answer goes out.
-    if (f.past || (f.value !== r.value && (f.type === 'boolean' || sensorOf(project, f.channel)?.type === 'boolean'))) last = true;
     f.value = r.value;
-    f.t = t;
-    delete f.past;
-    if (f.channel && sensorOf(project, f.channel)) values[f.channel] = r.value;
+    f.t = at;
+    if (sensor && at === t) values[f.channel] = r.value;
   }
   const back = !link.node && !linkView(link).online;
   link.lastSeen = t;
   // Simulation and live readings never mix. The names are still remembered, so that everything can be set up first.
-  const accepted = project.sim?.enabled || !Object.keys(values).length ? 0 : ingest(project, values);
-  if (last || news || back || !(t - (link.saved || 0) < MINUTE)) save(link, last);
+  const accepted = project.sim?.enabled ? 0 : (Object.keys(values).length && ingest(project, values, {}, t, !!link.node)) + ingestOld(project, old);
+  if (must || news || back || !(t - (link.saved || 0) < MINUTE)) save(link, must);
   if (back) broadcast(project.id, 'nodes', {});
   return accepted;
 }
@@ -120,12 +125,30 @@ function fromNode(node, project, body) {
   }
   if (!link) return { picked: [], find: true };
   const picked = link.fields.filter((f) => f.channel && sensorOf(project, f.channel));
-  outdate(link, (f) => !picked.includes(f)); // it does not say when one of those changes
-  const said = readings(body.readings), mine = new Map(picked.filter((f) => said.has(f.name)).map((f) => [f.name, said.get(f.name)]));
+  const said = readings(body.readings, now()), mine = new Map(picked.filter((f) => said.has(f.name)).map((f) => [f.name, said.get(f.name)]));
   if (mine.size) receive(link, project, mine);
   return { picked: picked.map((f) => f.name) };
 }
-setLinks({ quietAfter, fromNode });
+setLinks({ quietAfter, fromNode, sourceGone });
+
+/**
+ * Links go together with their controller or project. A version of the hub from before links, started on the same data,
+ * leaves them behind, and nobody could remove them afterwards.
+ */
+export function startLinks() {
+  const left = col.links.all().filter((l) => !col.projects.get(l.projectId) || (l.node && !col.nodes.get(l.node)));
+  if (!left.length) return;
+  try {
+    transaction(() => left.forEach((l) => col.links.del(l.id)));
+  } catch (e) {
+    log.warn('links_not_removed', 'Links of a controller or project that is gone could not be removed. The next start tries again.', { error: e }); // the hub starts all the same
+  }
+}
+
+/** Its address must not work again, whichever backup is restored: see carryLinks() in backup.js. Call it in the transaction that ends it. */
+function endAddress(link, next = null) {
+  if (link.hash) col.meta.put('ended', { id: 'ended', links: { ...col.meta.get('ended')?.links, [link.hash]: next } });
+}
 
 export function registerLinks(route) {
   setInterval(saveAgain, 10_000).unref();
@@ -160,6 +183,7 @@ export function registerLinks(route) {
     const link = linkOf(ctx), secret = S.rid(32);
     if (link.node) throw new HttpError(400, 'not_a_link', 'A controller has a key of its own.');
     transaction(() => {
+      endAddress(link, S.sha256(secret));
       col.links.update(link.id, { hash: S.sha256(secret) });
       audit('owner', 'link_renewed', `"${link.name}"`, ctx.ip);
     });
@@ -170,9 +194,11 @@ export function registerLinks(route) {
     const link = linkOf(ctx);
     if (link.node) throw new HttpError(400, 'not_a_link', 'Remove the controller instead.');
     transaction(() => {
+      endAddress(link);
       col.links.del(link.id);
       audit('owner', 'link_removed', `"${link.name}"`, ctx.ip);
     });
+    sourceGone(link.projectId, link.fields.filter((f) => !f.past).map((f) => f.channel));
     broadcast(link.projectId, 'nodes', {});
     return { ok: true };
   });
@@ -207,13 +233,19 @@ export function registerLinks(route) {
       added.push(c);
       goes.set(f.name, key);
     }
-    const taken = new Set(goes.values());
-    const without = (f) => { const { channel: _, ...rest } = f; return rest; };
+    const taken = new Set(goes.values()), changed = new Set(); // sensors that get their readings from somewhere else now, or from nowhere
+    const without = (f) => { const { channel: _, past, ...rest } = f; if (!past) changed.add(f.channel); return rest; };
+    const goesTo = (f, to) => {
+      if (f.channel === to && !f.past) return f;
+      if (f.channel && !f.past) changed.add(f.channel);
+      changed.add(to);
+      return { ...f, channel: to, past: undefined };
+    };
     const write = () => {
       // One sensor, one origin: whatever brought it before no longer does.
       for (const l of allOf(p.id)) {
         const fields = l.fields.map((f) => {
-          if (l === link && goes.has(f.name)) return { ...f, past: f.past && !!link.node, channel: goes.get(f.name) }; // from now on this is where the sensor's readings come from
+          if (l === link && goes.has(f.name)) return goesTo(f, goes.get(f.name));
           return taken.has(f.channel) || (l === link && remove.includes(f.name)) ? without(f) : f;
         });
         if (fields.some((f, i) => f !== l.fields[i])) col.links.update(l.id, { fields });
@@ -223,7 +255,9 @@ export function registerLinks(route) {
     if (added.length) addChannels(p, added, ctx.ip, write); // checks every field
     else transaction(write);
     // Show what is known at once, with its own time: some devices speak only a few times a day.
-    if (!p.sim?.enabled) for (const f of link.fields) if (goes.has(f.name) && f.t && !f.past) ingest(p, { [f.channel]: f.value }, {}, f.t);
+    sourceGone(p.id, [...changed]);
+    if (!p.sim?.enabled) for (const f of link.fields) if (goes.has(f.name) && f.t && f.t <= now()) ingest(p, { [f.channel]: f.value }, {}, f.t);
+    recall(p);
     broadcast(p.id, 'nodes', {});
     return { link: view(link), revision: p.revision };
   });

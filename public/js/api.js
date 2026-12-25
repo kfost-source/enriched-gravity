@@ -58,8 +58,8 @@ async function send(method, path, body, background) {
   if (session.state?.csrf) headers['X-EG-CSRF'] = session.state.csrf;
   let res;
   try {
-    // A connection can die without a word. Reads and commands must not wait for it for ever.
-    const signal = method === 'GET' || path.endsWith('/commands') ? AbortSignal.timeout(path === '/api/state' || method !== 'GET' ? 10_000 : 20_000) : undefined;
+    // A connection can die without a word. Reads, commands and a page that waits for approval must not wait for it for ever.
+    const signal = method === 'GET' || path.endsWith('/commands') || path === '/api/auth/continue' ? AbortSignal.timeout(path === '/api/state' || method !== 'GET' ? 10_000 : 20_000) : undefined;
     res = await fetch(path, { signal, method, headers, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}), credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
   } catch {
     throw new ApiError(0, 'offline', 'Cannot reach the hub.');
@@ -74,7 +74,7 @@ async function send(method, path, body, background) {
   // Something in front of the hub answered in its place.
   if (!data?.error && [502, 503, 504].includes(res.status)) throw new ApiError(0, 'offline', 'Cannot reach the hub.');
   if (data !== null) answered = Date.now();
-  if (!res.ok) throw new ApiError(res.status, data?.error, data?.message);
+  if (!res.ok) throw Object.assign(new ApiError(res.status, data?.error, data?.message), { addresses: data?.addresses });
   if (data === null) throw new ApiError(0, 'offline', 'The answer from the hub was cut short.');
   if (!passive) window.dispatchEvent(new Event('eg:used'));
   return data;
