@@ -2,7 +2,9 @@
 // Loaded into a hub under test. The hub thinks it reaches computers on the internet and in a home network, and always
 // ends up at this computer, so no test sends anything to a real server. Each address that the hub tried is written down.
 // TEST_NET is a file: { names: { name: [answers, one after another] }, there: [addresses with a server],
-// mine: [more addresses of the hub's own computer], slow: ms until a name is found, hurry: true if the hub should not wait 10 s for an answer }. A test can change it.
+// mine: [more addresses of the hub's own computer], slow: ms until a name is found, hurry: true if the hub should not wait its full time for an answer,
+// dead: [names that never get an answer], other: { name: what a name server says itself, or null if it says nothing } }. A test can change it.
+// As in Node.js, two names at most are looked up at once, and the others wait for their turn. A name server that is asked directly is not part of that.
 import dns from 'node:dns';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -11,18 +13,42 @@ import os from 'node:os';
 const FILE = process.env.TEST_NET;
 const read = () => JSON.parse(fs.readFileSync(FILE, 'utf8'));
 const note = (text) => fs.appendFileSync(`${FILE}.log`, `${text}\n`);
-const asked = {};
-const real = dns.lookup;
+const asked = {}, { setTimeout: later } = globalThis;
+const pack = (text) => text.split(' ').map((address) => ({ address, family: net.isIP(address) }));
+const real = dns.lookup, queue = [];
+let running = 0;
+function next() {
+  if (running >= 2 || !queue.length) return;
+  const { host, options, done } = queue.shift();
+  running++;
+  const finish = () => {
+    const { names, dead, slow } = read();
+    if (dead?.includes(host)) return later(finish, 100).unref();
+    const answers = names[host], n = (asked[host] = (asked[host] ?? -1) + 1), list = answers && pack(answers[n % answers.length]);
+    (slow ? later : process.nextTick)(() => {
+      running--;
+      next();
+      if (!list) done(Object.assign(new Error('no such name'), { code: 'ENOTFOUND' }));
+      else if (options.all) done(null, list);
+      else done(null, list[0].address, list[0].family);
+    }, slow);
+  };
+  finish();
+  next();
+}
 dns.lookup = (host, options, done) => {
   if (net.isIP(host)) return real(host, options, done); // the hub's own address
-  const answers = read().names[host], n = (asked[host] = (asked[host] ?? -1) + 1);
   note(`name ${host}`);
-  if (!answers) return process.nextTick(done, Object.assign(new Error('no such name'), { code: 'ENOTFOUND' }));
-  const { slow } = read(), list = answers[n % answers.length].split(' ').map((address) => ({ address, family: net.isIP(address) }));
-  (slow ? setTimeout : process.nextTick)(() => (options.all ? done(null, list) : done(null, list[0].address, list[0].family)), slow);
+  queue.push({ host, options, done });
+  next();
 };
-const { setTimeout: later } = globalThis;
-globalThis.setTimeout = (fn, ms, ...args) => later(fn, ms > 9000 && ms <= 10_000 && read().hurry ? 500 : ms, ...args);
+for (const family of [4, 6]) dns.Resolver.prototype[`resolve${family}`] = (host, done) => {
+  const { names, dead, other = {} } = read(), says = Object.hasOwn(other, host) ? other[host] : dead?.includes(host) ? null : names[host]?.[0];
+  if (says === null) return later(() => done(Object.assign(new Error('no answer'), { code: 'ETIMEOUT' })), 300).unref();
+  const list = says && pack(says).filter((x) => x.family === family).map((x) => x.address);
+  process.nextTick(() => (list?.length ? done(null, list) : done(Object.assign(new Error('none'), { code: says ? 'ENODATA' : 'ENOTFOUND' }))));
+};
+globalThis.setTimeout = (fn, ms, ...args) => later(fn, (ms === 2000 || (ms > 5000 && ms <= 10_000)) && read().hurry ? ms / 20 : ms, ...args);
 const cards = os.networkInterfaces;
 os.networkInterfaces = () => ({ ...cards(), pretend: (read().mine || []).map((address) => ({ address, family: `IPv${net.isIP(address)}`, internal: false })) });
 const connect = net.Socket.prototype.connect;

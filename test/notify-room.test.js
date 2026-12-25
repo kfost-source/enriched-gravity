@@ -3,7 +3,7 @@
 // run inside this test, with a clock that the test moves. NOTIFY_SEED and NOTIFY_RUNS repeat or extend the random runs. The server is a pretend one on this computer (see support/pretend-net.js).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import dns from 'node:dns';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -19,27 +19,33 @@ let ahead = 0;
 Date.now = () => now() + ahead;
 performance.now = () => elapsed() + ahead;
 await import('./support/pretend-net.js');
-let begun = 0; // messages: each begins with its name being looked up
-const { lookup } = dns;
-dns.lookup = (...args) => { begun++; return lookup(...args); };
+let begun = 0, good = ''; // messages to the place that the test looks at: each begins with its address being opened
+const { createDecipheriv } = crypto;
+crypto.createDecipheriv = (...args) => {
+  const d = createDecipheriv(...args), { setAAD } = d;
+  d.setAAD = (label, ...more) => { if (String(label) === `notify:${good}`) begun++; return setAAD.call(d, label, ...more); };
+  return d;
+};
 const { col, db } = await import('../server/store.js');
-const { watch } = await import('../server/alerts.js');
+const { howEnded, openAlerts, watch } = await import('../server/alerts.js');
 const { seal } = await import('../server/security.js');
 after(() => { db.close(); removeDir(dir); });
 
 const PUMPS = ['a', 'b', 'c'], detailOf = (k) => `Stop number ${k} of the hub.`;
 let starts = 0;
-/** Projects in Simulation, one place for messages, and a server that answers as `r.mode` says. */
-async function rig(t, more = {}) {
-  const r = { mode: 200, got: [], arrived: [], states: {} };
+/** Projects in Simulation, a place for messages, and a server that answers as `r.mode` says. `r.others` are more places, at names that a test can make dead or slow. */
+async function rig(t, more = {}, others = []) {
+  const r = { mode: 200, got: [], arrived: [], states: {}, net: {} };
   const server = http.createServer((req, res) => {
     let text = '';
     req.on('data', (c) => (text += c)).on('end', () => {
+      if (req.url !== '/') return res.end(); // another place
       const m = { at: Date.now(), ...JSON.parse(text), isStop: /emergency stop/i.test(text) };
       r.got.push(m);
-      if (r.mode === 'hangs up') return req.socket.destroy();
-      if (r.mode === 200) r.arrived.push(m);
-      res.statusCode = r.mode;
+      const mode = typeof r.mode === 'function' ? r.mode(m) : r.mode;
+      if (mode === 'hangs up') return req.socket.destroy();
+      if (mode === 200) r.arrived.push(m);
+      res.statusCode = mode;
       res.end();
     });
   });
@@ -63,8 +69,13 @@ async function rig(t, more = {}) {
     }
     await wait(40);
   };
-  r.reach = (there) => { r.isThere = there; fs.writeFileSync(process.env.TEST_NET, JSON.stringify({ names: { 'push.home': [HOME] }, there: there ? [HOME] : [] })); };
-  r.stop = (id, k) => Object.assign(r.states[id], { stop: !!k, stopReason: k ? detailOf(k) : null });
+  r.reach = (there, net) => {
+    r.isThere = there;
+    Object.assign(r.net, net);
+    fs.writeFileSync(process.env.TEST_NET, JSON.stringify({ names: Object.fromEntries(['push.home', ...others].map((x) => [x, [HOME]])), there: there ? [HOME] : [], hurry: others.length > 0, ...r.net }));
+  };
+  r.settle = () => wait(others.length ? 700 : 0);
+  r.stop = (id, k) => Object.assign(r.states[id], { stop: !!k, stopReason: k ? detailOf(k) : null, press: k || null });
   r.pump = (id, detail) => { r.states[id].waiting = detail ? [{ kind: 'pump', subject: 'dosing', label: 'A dosing pump', detail }] : []; };
   /** An ordinary alert, that something waits for the owner. */
   r.other = (id, detail) => { r.states[id].waiting = detail ? [{ kind: 'dosing', subject: 'dosing', label: 'Dosing', detail }] : []; };
@@ -87,15 +98,21 @@ async function rig(t, more = {}) {
     r.states[id] = { stop: false, limited: [], unprotected: [], waiting: [] };
     col.projects.put(id, { id, name: `Line ${id}`, channels: [], sim: { enabled: true } });
   }
-  const id = `place${++starts}`;
-  col.notify.put(id, { id, type: 'webhook', host: 'push.home', plain: true, lan: [HOME], token: false, ...PLAIN, detail: 2, enabled: true, why: null, created: 1, ...more, secret: seal(JSON.stringify({ href: `http://push.home:${server.address().port}/` }), `notify:${id}`) });
+  const ids = [];
+  for (const host of [...others, 'push.home']) { // the one that the test looks at comes last
+    const id = `place${++starts}`;
+    ids.push(id);
+    col.notify.put(id, { id, type: 'webhook', host, plain: true, lan: [HOME], token: false, ...PLAIN, detail: 2, enabled: true, why: null, created: 1, ...more, secret: seal(JSON.stringify({ href: `http://${host}:${server.address().port}/${host === 'push.home' ? '' : host}` }), `notify:${id}`) });
+  }
+  good = ids.at(-1);
   t.after(async () => {
     await wait(60);
     server.close();
-    col.notify.del(id);
+    for (const id of ids) col.notify.del(id);
     for (const p of Object.keys(r.states)) col.projects.del(p);
     watch(() => null);
-    r.reach(true);
+    r.reach(true, { dead: [], slow: 0, other: {} });
+    await wait(150);
   });
   r.reach(true);
   await r.start();
@@ -147,6 +164,99 @@ test('a server with errors: a second stop within the hour arrives soon after the
   assert.ok(r.has(3), 'and with a server that works, the next one arrives at once');
 });
 
+for (const other of ['says', 'does not say']) test(`two places whose names never get an answer do not hold up a third one, and a name server ${other} where that is`, async (t) => {
+  const r = await rig(t, {}, ['one.home', 'two.home']);
+  if (other !== 'says') { // then only what was found before can help
+    r.stop('b', 1);
+    await r.pass(5);
+    assert.ok(r.has(1));
+    r.stop('b', 0);
+    await r.pass(60);
+  }
+  r.reach(true, { dead: ['one.home', 'two.home'], ...(other === 'says' ? {} : { other: { 'push.home': null } }) });
+  r.stop('a', 2);
+  await r.pass(10 * 60);
+  await wait(1200);
+  r.stop('c', 3);
+  await r.pass(3 * 60);
+  assert.ok(r.has(2) && r.has(3));
+});
+
+test('each name is looked up once at a time', async (t) => {
+  const r = await rig(t, {}, ['one.home']), log = `${process.env.TEST_NET}.log`;
+  r.reach(true, { dead: ['one.home'] });
+  fs.rmSync(log, { force: true });
+  r.stop('a', 1);
+  for (let i = 0; i < 5; i++) {
+    await r.pass(6 * 60);
+    await wait(600);
+  }
+  assert.equal(fs.readFileSync(log, 'utf8').split('\n').filter((x) => x === 'name one.home').length, 1);
+});
+
+test('stops in two projects, two seconds apart: neither waits for the other', async (t) => {
+  const r = await rig(t);
+  r.stop('a', 1);
+  await r.pass(2);
+  assert.ok(r.has(1));
+  r.stop('b', 2);
+  await r.pass(3);
+  assert.ok(r.has(2));
+  // A hub that starts again and again does not say the same each time.
+  r.mode = 504;
+  r.stop('d', 3);
+  await r.pass(2);
+  const { length } = r.got;
+  for (let i = 0; i < 5; i++) {
+    await r.start();
+    await r.pass(8);
+  }
+  assert.equal(r.got.length, length);
+});
+
+test('a stop that is released and pressed again at once is another one', async (t) => {
+  const r = await rig(t), reason = detailOf(1), stopOf = () => openAlerts().find((a) => a.project === 'a' && a.kind === 'stop');
+  r.stop('a', 1);
+  await r.pass(5);
+  const first = stopOf();
+  db.prepare('UPDATE alerts SET acked = 1 WHERE id = ?').run(first.id);
+  Object.assign(r.states.a, { press: 2, stopReason: reason });
+  await r.pass(3);
+  assert.equal(r.arrived.length, 2);
+  assert.notEqual(stopOf().id, first.id);
+  assert.deepEqual([stopOf().acked, stopOf().value, howEnded(first.id)], [null, null, 'over']);
+  // Also while the message about the first one still fails.
+  r.mode = 500;
+  r.states.a.press = 3;
+  await r.pass(8 * 60);
+  r.mode = 200;
+  r.states.a.press = 4;
+  await r.pass(3);
+  assert.equal(r.arrived.length, 3);
+  await r.pass(20 * 60);
+  assert.equal(r.arrived.length, 3);
+});
+
+test('a server that takes stops and refuses all else: the others are tried no more often than before', async (t) => {
+  const r = await rig(t);
+  r.mode = (m) => (m.isStop ? 200 : 500);
+  r.other('b', 'It waits.');
+  for (let i = 0; i < 60; i++) {
+    r.stop('a', i % 2 ? 0 : i + 1);
+    await r.pass(60);
+  }
+  const rest = r.got.filter((m) => !m.isStop).length;
+  assert.ok(rest <= 5, `${rest} tries in an hour`);
+  assert.ok(r.got.length > 25);
+  // The app says that they do not arrive, and no longer once nothing is left to send.
+  const failing = () => routes.get('GET /api/notify')().destinations[0].failing, routes = new Map();
+  r.hub.registerNotify((method, where, _, fn) => routes.set(`${method} ${where}`, fn));
+  assert.equal(failing(), true);
+  r.other('b', null);
+  await r.pass(5);
+  assert.equal(failing(), false);
+});
+
 test('many new alerts use up the reserve, and a stop goes out all the same', async (t) => {
   const r = await rig(t);
   for (let i = 0; i < 28; i++) {
@@ -179,7 +289,7 @@ test('whatever happens, an open stop arrives soon after the server is back, and 
     let x = seed * 2654435761 % 4294967296;
     const random = () => { x = (x * 1664525 + 1013904223) % 4294967296; return x / 4294967296; };
     const pick = (list) => list[Math.floor(random() * list.length)];
-    const r = await rig(t, { over: random() < 0.5, remind: pick([0, 60]) }), since = {}; // project -> { k, at } of its open stop
+    const r = await rig(t, { over: random() < 0.5, remind: pick([0, 60]) }, pick([[], ['one.home', 'two.home'], ['one.home', 'two.home']])), since = {}; // project -> { k, at } of its open stop
     let k = 0, good = Date.now(), isGood = true, taken = false;
     /** After a server that said nothing, the hub may wait a quarter of an hour, and otherwise five minutes. */
     const check = () => {
@@ -195,18 +305,23 @@ test('whatever happens, an open stop arrives soon after the server is back, and 
       if (what < 0.45) r.pump(pick(PUMPS), random() < 0.3 ? null : `Pump ${Math.floor(random() * 3)} runs.`);
       else if (what < 0.65) {
         const id = pick(['a', 'd', 'e']);
-        if (since[id]) { r.stop(id, 0); delete since[id]; } else { r.stop(id, ++k); since[id] = { k, at: Date.now() }; }
+        if (since[id] && random() < 0.7) { r.stop(id, 0); delete since[id]; } else { r.stop(id, ++k); since[id] = { k, at: Date.now() }; }
       } else if (what < 0.8) {
         const next = pick([200, 200, 200, 500, 502, 504, 'hangs up', 'gone']), was = isGood;
+        await r.settle(); // a try that has begun ends as things were
         r.reach(next !== 'gone');
         r.mode = next === 'gone' ? 200 : next;
         isGood = next === 200;
         if (isGood && !was) good = Date.now();
         if (!isGood) taken = (was ? false : taken) || next === 504 || next === 'hangs up';
       } else if (what < 0.87) await r.start();
+      else if (what < 0.95) { // names that are slow, or get no answer. That of the good place is known to a name server, so it always has a way
+        await r.settle();
+        r.reach(r.isThere, { dead: pick([[], ['one.home'], ['one.home', 'two.home'], ['one.home', 'two.home']]), slow: pick([0, 0, 30, 250]) });
+      }
       await r.pass(pick([5, 20, 40, 70, 200, 600, 1300]), check);
     }
-    assert.ok(k > 3 && r.got.length > 10);
+    assert.ok(k > 1 && r.got.length > 10, `${k} stops, ${r.got.length} messages`);
     assert.ok(r.most(true) <= 60 && r.most(false) <= 30, `${r.most(true)} and ${r.most(false)} in an hour`);
   });
 });

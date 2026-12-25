@@ -472,9 +472,9 @@ test('the emergency stop raises an alert at once, and releasing it ends the aler
   Date.now = real;
   const { hub, owner } = await Hub.claimed(t);
   const p = await owner.project(), url = `/api/projects/${p.id}`;
-  const until = async (kind, there) => {
+  const until = async (kind, there, not = null) => {
     for (let i = 0; i < 80; i++) {
-      const a = (await owner.call('GET', '/api/alerts')).data.open.find((x) => x.kind === kind);
+      const a = (await owner.call('GET', '/api/alerts')).data.open.find((x) => x.kind === kind && x.id !== not);
       if (!!a === there) return a;
       await new Promise((r) => setTimeout(r, 50));
     }
@@ -483,6 +483,16 @@ test('the emergency stop raises an alert at once, and releasing it ends the aler
   assert.equal((await owner.call('POST', `${url}/stop`, {})).status, 200);
   assert.equal((await until('stop', true)).simulated, true);
   await owner.stepUp();
+  // Released and pressed again between two looks: that is another stop, and the owner has not seen it. Also over a restart.
+  const { id } = await until('stop', true);
+  assert.equal((await owner.call('POST', `/api/alerts/${id}/acknowledge`, {})).status, 200);
+  assert.equal((await owner.call('POST', `${url}/stop/release`, {})).status, 200);
+  assert.equal((await owner.call('POST', `${url}/stop`, {})).status, 200);
+  const second = await until('stop', true, id);
+  assert.deepEqual([second.acked, second.value], [null, null]);
+  await hub.restart();
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal((await until('stop', true)).id, second.id, 'a restart alone makes no other stop');
   const released = await owner.call('POST', `${url}/stop/release`, {});
   assert.equal(released.status, 200, JSON.stringify(released.data));
   await until('stop', false);

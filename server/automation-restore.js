@@ -163,7 +163,9 @@ const outsOf = (state, project, live) => (live === !project.sim?.enabled ? state
 function keepTimes(was, now, project, tried) {
   const state = parse(was.state), then = parse(now?.state);
   if (!state || !Array.isArray(project?.channels)) return was.state;
-  const before = JSON.stringify(state), isTime = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+  const before = JSON.stringify(state);
+  if (now?.stop && Number.isSafeInteger(then?.press)) state.press = then.press; // the stop that is kept is that one
+  const isTime = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
   if (then?.closed !== true) delete state.closed; // it did not end properly, or does not say: the hub adds what can be missing
   for (const live of [true, false]) {
     const outs = outsOf(state, project, live), seen = then && isMap(tried) && outsOf(then, tried, live);

@@ -167,17 +167,18 @@ test('switched off, removed or signed out while a name is looked up: nothing goe
   const s = await setUp(t), a = await s.real('Line A'), { destination: d } = await s.on(), other = (await s.add({ address: `http://push.home:${s.port}/other` })).data.destination;
   s.net(s.names, [HOME], { slow: 1500 });
   s.forget();
-  const asked = (n) => until(() => s.tried().length === n, 'the name');
+  const asked = (n) => until(() => s.tried().length === n, 'the name'), found = () => wait(1600); // whoever asks before that gets the same answer
   await s.press(a);
   await s.pass(MINUTE);
   await asked(1);
   assert.equal((await s.owner.call('POST', `/api/notify/${d.id}/off`)).status, 200);
+  await found();
   const test = s.owner.call('POST', `/api/notify/${other.id}/test`);
   await asked(2);
   assert.equal((await s.owner.call('DELETE', `/api/notify/${other.id}`)).status, 200);
   assert.equal((await test).status, 404);
   const add = s.add(), last = s.owner.call('POST', `/api/notify/${d.id}/test`);
-  await asked(4);
+  await asked(3);
   assert.equal((await s.owner.call('POST', '/api/auth/logout')).status, 200);
   assert.deepEqual([(await add).status, (await last).status], [401, 401]);
   await wait(300);
@@ -212,6 +213,35 @@ test('every address of this computer, and names that lead home and to the intern
   assert.equal((await s.owner.call('POST', `/api/notify/${d.id}/test`)).data.destination.last.code, 'mixed');
   assert.deepEqual(s.tried(), ['name push.home']);
   for (const more of [{ token: 12345 }, { token: ['abc'] }, { type: 'ntfy', address: `http://push.home:${s.port}/`, topic: 12345 }]) assert.equal((await s.add(more)).status, 400, JSON.stringify(more));
+});
+
+test('an address from a name server, or from an earlier message, is checked like any other', async (t) => {
+  const s = await setUp(t), { destination: d } = await s.on(), dead = ['push.home'], there = [HOME, '127.0.0.1', '192.168.7.66', WEB];
+  const test = async (more) => {
+    s.net(s.names, there, { hurry: true, ...more });
+    s.forget();
+    const { code } = (await s.owner.call('POST', `/api/notify/${d.id}/test`)).data.destination.last;
+    return [code, s.tried().filter((x) => x.startsWith('to '))];
+  };
+  assert.deepEqual(await test({}), [null, [`to ${HOME}`]]);
+  assert.deepEqual(await test({ dead, other: { 'push.home': null } }), [null, [`to ${HOME}`]], 'found earlier');
+  assert.deepEqual(await test({ dead, other: { 'push.home': null }, mine: [HOME] }), ['blocked', []], 'it belongs to this computer now');
+  assert.deepEqual(await test({ dead, other: { 'push.home': '127.0.0.1' } }), ['blocked', []]);
+  await s.pass(MINUTE); // five tests a minute at most
+  assert.deepEqual(await test({ dead, other: { 'push.home': `${HOME} ${WEB}` } }), ['mixed', []]);
+  assert.deepEqual(await test({ dead, other: { 'push.home': '192.168.7.66' } }), ['changed', []]);
+  // An address that is to be saved has to be found now.
+  assert.deepEqual(await test({ dead, other: { 'push.home': HOME } }), [null, [`to ${HOME}`]]);
+  s.net(s.names, there, { hurry: true, dead, other: { 'push.home': null } });
+  assert.equal((await s.add()).status, 400);
+  s.net(s.names, there, { hurry: true, dead, other: { 'push.home': HOME } });
+  assert.equal((await s.add({ lan: undefined })).status, 409);
+  assert.equal((await s.add()).status, 200);
+  // Once there is no such name any more, the earlier address does not count.
+  await s.pass(MINUTE);
+  s.names = {};
+  assert.deepEqual(await test({}), ['unreached', []]);
+  assert.deepEqual(await test({ dead, other: { 'push.home': null } }), ['unreached', []]);
 });
 
 test('names and reasons cannot add lines or links to a message', () => {

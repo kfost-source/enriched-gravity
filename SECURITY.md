@@ -367,7 +367,8 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
 - **What leaves the hub:** by default, that something needs attention and the names of the projects. The kind of alert, and readings, only if the owner
   chooses them. Never a link, the hub's address, or a key other than the topic or token of that server itself. The server sees the
   internet address that the message comes from. The public ntfy.sh can read what is sent there, and so can anybody who knows the topic.
-- **Not a way into the network.** The hub looks a name up once, checks every address it leads to, and connects to exactly those. An address in a private
+- **Not a way into the network.** The hub looks a name up, checks every address it leads to, and connects to exactly those. If the computer does not find a name at once, the hub also asks
+  the name server itself, and then goes by the address found last, for a day at most. These are checked in the same way, each time. A place is only saved with an address found just then. An address in a private
   network works only after the owner has confirmed it, and stops working when the name leads elsewhere. This computer itself (each of its addresses, on every port), link-local
   addresses and names that lead into the own network and to the internet at once are always refused. A public IPv6 address counts as the internet, also when the
   computer that has it stands in your home: it needs no confirmation, but HTTPS with a valid certificate. On the internet, only HTTPS with a valid certificate. No redirect is followed, and the page never
@@ -378,7 +379,7 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
 - **No links, no line breaks, no hidden characters:** names and reasons in a message can come from an AI connection or a controller, so they are made harmless first.
 - **An emergency stop comes first.** Messages about one have a queue of their own, which shares no try and no limit with other alerts. While a stop is on, and the owner has not
   acknowledged or snoozed it, its message is tried until it arrives: every 5 minutes after the first tries, or every 15 if the server takes it and does not answer. Then it can arrive more
-  than once. There is a minute or more between two tries. If the hub cannot write into its database, for example because the disk is full, no new alert opens, and no message about one is sent.
+  than once. There is a minute or more between two tries, except that a stop which the hub pressed itself is sent at once. A stop that is released and pressed again is a new one. Each place is on its own: one that cannot be found holds up no other. If the hub cannot write into its database, for example because the disk is full, no new alert opens, and no message about one is sent.
 - **No flood of other alerts:** each once, unless something goes wrong. If a server takes a message and does not answer, or a proxy reports this (504), an alert is given up after five tries
   and an hour, and the app shows that messages do not arrive. The `id` for a webhook stays the same as long as the hub runs. After any other error it is
   tried again for as long as the alert is open, soon every hour only, also when a proxy reports an error for a message that did arrive. That an alert is over is tried for about a day.

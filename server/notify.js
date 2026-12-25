@@ -68,6 +68,8 @@ const isOn = (d) => d.enabled && !known.off.includes(d.id);
 const keyOf = (a) => `${a.project ?? ''} ${a.kind} ${a.subject} ${Number(a.simulated)}`;
 /** These say with their detail what stopped. If that changes, it is news. */
 const reasonOf = (a) => (['stop', 'dosing', 'off', 'pump'].includes(a.kind) ? a.detail || null : null);
+/** What makes an open alert another one than before. For a stop, that is also when it began. */
+const markOf = (a) => (a.kind === 'stop' ? `${a.opened} ${reasonOf(a) ?? ''}` : reasonOf(a));
 const isNews = (a, t) => (!a.simulated || waits(a)) && !a.acked && !(a.snoozed > t);
 /** The hub itself pressed the emergency stop, or a dosing pump runs that nobody stops. That does not wait for others. */
 const isUrgent = (a) => a.kind === 'pump' || (a.kind === 'stop' && !!a.detail);
@@ -78,11 +80,13 @@ const working = new Map(); // destination -> what only matters now
 const BOOT = uptime(), STARTED = now();
 /**
  * An emergency stop has a queue of its own, which shares nothing with that of all other alerts: whatever they do, and
- * whatever the server answers, an open stop is tried again soon, until it arrives. Two tries of a stop are at
- * least a minute apart, so its queue needs no other limit.
+ * whatever the server answers, an open stop is tried again soon, until it arrives. Tries are at least a minute
+ * apart, except the first one for a stop that the hub pressed, so its queue needs no other limit.
  */
 const QUEUES = ['stop', 'rest'];
 const queueOf = (key) => (key.split(' ')[1] === 'stop' ? 'stop' : 'rest');
+/** For `sent`: also after a restart, a stop is not taken for one before it. */
+const nameOf = ([key, a]) => (a.kind === 'stop' ? `${key} ${a.opened}` : key);
 function of(d) {
   let o = working.get(d.id);
   if (o) return o;
@@ -95,10 +99,10 @@ function of(d) {
     const before = sent.filter((x) => x[1] === name).map(([at, , keys]) => ({ up: up - (t - at), keys }));
     return { name, first: new Map(), tried: new Map(), marks: new Map(), unanswered: new Map(), seen: new Map(), over: new Map(), sent: before, busy: false, fails: 0, next: 0, tryAt: Math.max(-Infinity, ...before.map((x) => x.up)) };
   };
-  working.set(d.id, (o = { last: null, queues: QUEUES.map(queue) }));
+  working.set(d.id, (o = { last: null, arrived: -Infinity, queues: QUEUES.map(queue) }));
   return o;
 }
-const worksAgain = (o) => { for (const w of o.queues) Object.assign(w, { fails: 0, next: 0 }); };
+const worksAgain = (w) => Object.assign(w, { fails: 0, next: 0 });
 const secretOf = (d) => JSON.parse(S.unseal(d.secret, `notify:${d.id}`));
 
 /** @param still is asked again just before it goes out: looking up the name takes a while */
@@ -150,12 +154,16 @@ function consider(d, o, w, open, t, up) {
   // What ended, or was seen by the owner, is new if it comes back.
   for (const m of [w.first, w.tried, w.marks]) for (const key of m.keys()) if (!due.some(([k]) => k === key)) m.delete(key);
   for (const [key] of due) if (!w.first.has(key)) w.first.set(key, up);
-  for (const [key, a] of due) if (w.marks.get(key)?.reason !== reasonOf(a)) w.marks.set(key, { reason: reasonOf(a), id: S.rid(9) });
+  for (const [key, a] of due) if (w.marks.get(key)?.mark !== markOf(a)) w.marks.set(key, { mark: markOf(a), id: S.rid(9) });
   for (const key of w.unanswered.keys()) if (![...due, ...again].some(([k]) => k === key)) w.unanswered.delete(key);
   if (changed) save();
-  if (w.busy || !(due.length || again.length || w.over.size)) return;
+  if (w.busy) return;
+  if (!(due.length || again.length || w.over.size)) {
+    if (w.fails && o.arrived > w.tryAt) worksAgain(w); // nothing is left to try, and other messages have arrived since
+    return;
+  }
 
-  const untried = ([key, a]) => !w.tried.has(key) || w.tried.get(key) !== reasonOf(a);
+  const untried = ([key, a]) => !w.tried.has(key) || w.tried.get(key) !== markOf(a);
   const urgent = due.some((x) => isUrgent(x[1]) && untried(x));
   const waited = again.length > 0 || due.some(([key]) => up - w.first.get(key) >= BUNDLE) || [...w.over.values()].some((x) => up - x.up >= BUNDLE);
   if (!urgent && !waited) return;
@@ -163,7 +171,9 @@ function consider(d, o, w, open, t, up) {
   const isNew = due.some(untried) && up - w.tryAt >= MINUTE;
   w.sent = w.sent.filter((x) => up - x.up < HOUR);
   if (w.name === 'stop') {
-    if (up - w.tryAt < MINUTE || (up < w.next && !isNew)) return;
+    // One that the hub pressed, and that the server never got, waits for no other. Each has to be released by the owner before there can be another.
+    const got = new Set(w.sent.flatMap((x) => x.keys)), atOnce = due.some((x) => isUrgent(x[1]) && untried(x) && !got.has(nameOf(x)));
+    if (!atOnce && (up - w.tryAt < MINUTE || (up < w.next && !isNew))) return;
   } else {
     if (up < w.next && !urgent && !isNew) return;
     // One alert that comes and goes must not keep the others back. Also not a pump, although it is urgent each time that it runs.
@@ -173,12 +183,12 @@ function consider(d, o, w, open, t, up) {
   }
 
   const over = new Map(w.over), ends = (which) => [...over.values()].map((x) => x.a).filter((a) => which(a.why));
-  for (const [key, a] of due) w.tried.set(key, reasonOf(a));
+  for (const [key, a] of due) w.tried.set(key, markOf(a));
   for (const x of over.values()) x.tries++;
   w.busy = true;
   w.tryAt = up;
   const counts = () => { // the server has it, or can have it
-    w.sent.push({ up, keys: due.map(([key]) => key) });
+    w.sent.push({ up, keys: due.map(nameOf) });
     const at = (x) => now() - (uptime() - x.up);
     known.sent[d.id] = o.queues.flatMap((q) => q.sent.filter((x) => up - x.up < HOUR).map((x) => [Math.round(at(x)), q.name, x.keys]));
   };
@@ -221,7 +231,10 @@ function settle(d, w, alerts, over) {
 function result(d, o, w, error) {
   const code = error ? (error instanceof NotSent ? error.code : 'failed') : null;
   o.last = { at: now(), code };
-  if (!error) return worksAgain(o);
+  if (!error) {
+    o.arrived = uptime();
+    return worksAgain(w); // the other queue can still fail: the server may not take those, or not as many
+  }
   const after = w.name === 'rest' ? RETRY : code === 'unanswered' ? RETRY_STOP_TAKEN : RETRY_STOP;
   w.next = uptime() + (after[w.fails] ?? after.at(-1));
   w.fails++;
@@ -377,7 +390,7 @@ export function registerNotify(route) {
     const o = of(d);
     if (error && !(error instanceof NotSent)) log.error('message_test_failed', 'A test message could not be made.', { error });
     o.last = { at: now(), code: error ? (error instanceof NotSent ? error.code : 'failed') : null };
-    if (!error) worksAgain(o);
+    if (!error) o.queues.forEach(worksAgain);
     return { destination: view(d) };
   });
 

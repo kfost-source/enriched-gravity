@@ -8,10 +8,13 @@ import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import { reachOf } from './address.js';
+import { uptime } from './clock.js';
 import { cfg } from './config.js';
 import { HttpError } from './security.js';
 
 const WAIT = 10_000; // for everything together
+const SOON = 2000; // an address is mostly found at once. After that, there are other ways
+const REMEMBER = 24 * 3_600_000; // how long an address that was found can help out
 
 /**
  * Why a message did not go out. code: 'refused' (the server said no), 'unreached', 'blocked' (never allowed),
@@ -50,13 +53,64 @@ export function checkAddress(text, type) {
 
 const hostOf = (url) => url.hostname.replace(/^\[|\]$/g, '');
 const portOf = (url) => Number(url.port) || (url.protocol === 'https:' ? 443 : 80);
-const lookUp = (host) => new Promise((resolve, reject) => dns.lookup(host, { all: true }, (e, list) => (e ? reject(e) : resolve(list))));
+
+/* Node.js looks up only a few names at once, so names that get no answer hold up all others. Each name is therefore
+ * looked up once at a time, however often it is asked for, and what is found late counts for the next try. A name that
+ * has to wait is also asked from the name server directly, which waits for nobody, but does not know the names that only this
+ * computer knows. If that does not help, the hub goes by what was found last. Wherever an address comes from, find() checks it. */
+const looking = new Map(); // name -> the look-up on its way
+const found = new Map(); // name -> { list, up }
+function remember(host, list) {
+  for (const [k, x] of found) if (uptime() - x.up >= REMEMBER) found.delete(k);
+  if (list.length) found.set(host, { list, up: uptime() });
+  return list;
+}
+function lookUp(host) {
+  if (!looking.has(host)) {
+    const answer = new Promise((resolve, reject) => dns.lookup(host, { all: true }, (e, list) => {
+      looking.delete(host);
+      if (e?.code === 'ENOTFOUND') found.delete(host); // there is no such name any more
+      if (e) reject(e);
+      else resolve(remember(host, list));
+    }));
+    answer.catch(() => {}); // whoever asked may have stopped waiting
+    looking.set(host, answer);
+  }
+  return looking.get(host);
+}
+/** From the name server. Both kinds of address, or it could hide one that is not allowed. */
+async function askDirectly(host) {
+  const resolver = new dns.Resolver({ timeout: SOON, tries: 2 });
+  const lists = await Promise.all([4, 6].map((family) => new Promise((resolve, reject) => resolver[`resolve${family}`](host, (e, list) => {
+    if (e && e.code !== 'ENODATA') reject(e);
+    else resolve((list || []).map((address) => ({ address, family })));
+  }))));
+  if (!lists.flat().length) throw new NotSent('unreached');
+  return remember(host, lists.flat());
+}
+/** @param known may it be an address that was found earlier? */
+async function addressesOf(host, known) {
+  const asked = lookUp(host), late = Symbol('late');
+  const soon = (promise) => {
+    let timer;
+    return Promise.race([promise, new Promise((resolve) => (timer = setTimeout(resolve, SOON, late)))]).finally(() => clearTimeout(timer));
+  };
+  const first = await soon(asked).catch((e) => {
+    if (e.code === 'ENOTFOUND') throw e;
+    return late; // the name server could not be asked
+  });
+  if (first !== late) return first;
+  const any = Promise.any([asked, askDirectly(host)]), second = await soon(any).catch(() => late);
+  if (second !== late) return second;
+  const before = known ? found.get(host) : null;
+  return before && uptime() - before.up < REMEMBER ? before.list : any;
+}
 
 /** The addresses behind a URL, all of them allowed. @returns {{ list, isPrivate }} */
-async function find(url) {
+async function find(url, known) {
   const host = hostOf(url), family = net.isIP(host), own = new URL(cfg.origin);
   if (host.replace(/\.$/, '') === hostOf(own) && portOf(url) === portOf(own)) throw new NotSent('blocked');
-  const list = family ? [{ address: host, family }] : await lookUp(host);
+  const list = family ? [{ address: host, family }] : await addressesOf(host, known);
   if (!list.length) throw new NotSent('unreached');
   const mine = new Set(Object.values(os.networkInterfaces()).flat().map((x) => x.address));
   // Other programs on this computer may trust whoever calls from it, on every address that it has.
@@ -81,7 +135,7 @@ function mayGo(url, { list, isPrivate }, lan) {
 export async function confirmAddress(href, confirmed) {
   const url = new URL(href);
   try {
-    const found = await within(WAIT, find(url)), all = found.list.map((x) => x.address);
+    const found = await within(WAIT, find(url, false)), all = found.list.map((x) => x.address);
     const lan = found.isPrivate && all.every((x) => confirmed.includes(x)) ? all : null; // others are shown to the owner first
     mayGo(url, found, lan);
     return lan;
@@ -95,7 +149,7 @@ export async function post({ href, lan, headers = {}, still = () => true }, body
   const url = new URL(href), data = Buffer.from(JSON.stringify(body)), start = performance.now();
   let req = null, sent = false;
   try {
-    const found = await within(WAIT, find(url));
+    const found = await within(WAIT, find(url, true));
     mayGo(url, found, lan);
     if (!still()) throw new NotSent('off');
     // To the addresses that were just looked at, not to the result of another look-up.
