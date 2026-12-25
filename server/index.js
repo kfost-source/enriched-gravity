@@ -16,6 +16,7 @@ import { HttpError } from './security.js';
 import { registerAuth, loadSession, allowanceOf, initSetup } from './auth.js';
 import { registerProjects } from './projects.js';
 import { registerChannels } from './channels.js';
+import { registerDesignBack } from './design-back.js';
 import { registerTelemetry, startTelemetry } from './telemetry.js';
 import { registerPlants } from './plants.js';
 import { registerPhotos } from './photos.js';
@@ -58,6 +59,7 @@ function route(method, pattern, opts, handler) {
 registerAuth(route);
 registerProjects(route);
 registerChannels(route);
+registerDesignBack(route);
 registerTelemetry(route);
 registerPlants(route);
 registerPhotos(route);
