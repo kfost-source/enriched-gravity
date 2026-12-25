@@ -10,6 +10,7 @@ import { checkDesign, offWouldMove, programsWith, saveDesign, whyNotOff } from '
 import { fromMachine, mustHaveNoLimits } from './channels.js';
 import { before, changesOf, keepBefore, wasOther } from './design-history.js';
 import { inPlan } from './dosing-hub.js';
+import { sensorIsBack } from './alerts.js';
 import { view } from './projects.js';
 import { safeOf } from './limits.js';
 import { broadcast, commandWaits, forgetReading, noPressBefore, restSimulated, runWaits, safeValues, stillRuns } from './telemetry.js';
@@ -133,6 +134,7 @@ export function registerDesignBack(route) {
     for (const c of [...removed, ...added.filter((x) => !isOutput(x))]) forgetReading(p.id, c.key); // nor does an old reading come back
     noPressBefore(p, rest); // a press from before the output was removed can still be on its way
     if (p.sim?.enabled) for (const c of rest) restSimulated(p, c);
+    for (const c of added) if (!isOutput(c)) sensorIsBack(p.id, c.key);
     broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
     return { project: view(p), change };
   });
