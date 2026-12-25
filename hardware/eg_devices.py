@@ -516,9 +516,7 @@ class Devices:
             if not fits(value, spec):
                 raise DeviceError("%s: %r is not a possible reading for \"%s\"" % (device.id, value, point))
             if age is not None:
-                late = (self.clock_ms() - when) // 1000  # slow devices may have been read in between
-                if late >= 2:
-                    age += late
+                age += (self.clock_ms() - when) / 1000  # slow devices may have been read in between
             return value if age is not None and age < 2 else (value, age)
 
         return read

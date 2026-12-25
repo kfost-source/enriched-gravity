@@ -116,6 +116,8 @@ class WLAN:
         return [(n.encode(), b"\0" * 6, 1, -40 - 10 * i, 3, False) for i, n in enumerate(sorted(SETTINGS["networks"]))] + [(b"", b"", 1, -30, 3, True)]
 
     def connect(self, name, password):
+        if SETTINGS.get("echo"):
+            raise OSError("cannot join " + name + " with " + password)
         WLAN.joined, self.name = SETTINGS["networks"].get(name) == password, name
         WLAN.trying = not WLAN.joined
 
@@ -154,7 +156,7 @@ class Module:
             setattr(self, name, names[name])
 
 
-sys.modules["machine"] = Module(Pin=Pin, I2C=I2C, WDT=WDT, reset=leave)
+sys.modules["machine"] = Module(unique_id=lambda: SETTINGS["id"].encode(), Pin=Pin, I2C=I2C, WDT=WDT, reset=leave)
 sys.modules["network"] = Module(WLAN=WLAN, IF_STA=0, STAT_WRONG_PASSWORD=-3, STAT_NO_AP_FOUND=-2)
 sys.modules["ntptime"] = Module(settime=lambda: None)
 sys.modules["ds18x20"] = Module(DS18X20=DS18X20)

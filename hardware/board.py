@@ -18,7 +18,9 @@ import argparse
 import base64
 import getpass
 import hashlib
+import http.client
 import json
+import math
 import os
 import re
 import socket
@@ -136,13 +138,23 @@ def eg_join(name, password):
         except Exception:
             pass
     print(json.dumps([good, [s for s in ("STAT_WRONG_PASSWORD", "STAT_NO_AP_FOUND") if getattr(network, s, None) == status]]))
+def eg_free(*pins):
+    from machine import Pin
+    for pin in pins:
+        Pin(pin, Pin.IN, None)  # something else may be connected there, so nothing holds it up or down
 def eg_i2c(bus, scl, sda):
     from machine import I2C, Pin
-    print(json.dumps(I2C(bus, scl=Pin(scl), sda=Pin(sda), freq=100000).scan()))
+    try:
+        print(json.dumps(I2C(bus, scl=Pin(scl), sda=Pin(sda), freq=100000).scan()))
+    finally:
+        eg_free(scl, sda)
 def eg_onewire(pin):
     import ds18x20, onewire
     from machine import Pin
-    print(json.dumps(["%02x-%s" % (r[0], binascii.hexlify(bytes([r[i] for i in range(6, 0, -1)])).decode()) for r in ds18x20.DS18X20(onewire.OneWire(Pin(pin))).scan()]))
+    try:
+        print(json.dumps(["%02x-%s" % (r[0], binascii.hexlify(bytes([r[i] for i in range(6, 0, -1)])).decode()) for r in ds18x20.DS18X20(onewire.OneWire(Pin(pin))).scan()]))
+    finally:
+        eg_free(pin)
 '''
 # Loaded into a board that has just started, so that there is as much room as when it runs by itself.
 READ = '''
@@ -163,7 +175,10 @@ def eg_read():
     for channel, read in eg_sensors.read().items():
         try:
             value = read()
-            values[channel] = value[0] if isinstance(value, tuple) else value  # the other one is its age
+            value, age = value if isinstance(value, tuple) else (value, 0)
+            if age is None:
+                raise OSError("nobody knows how old this reading is")
+            values[channel] = [value, age]
         except Exception as e:
             problems[channel] = "%s: %s" % (type(e).__name__, e)
     print(json.dumps([values, problems]))
@@ -189,10 +204,13 @@ def eg_look(names):
             start = fh.read(4000)
     if eg_there("node.env"):
         with open("node.env", "rb") as fh:
-            for line in fh.read(4000).decode().split("\\n"):
-                name, _, value = line.strip().partition("=")
-                if name in ("EG_URL", "EG_NODE_ID"):
-                    link[name] = value
+            for line in fh.read(4000).split(b"\\n"):
+                name, _, value = line.strip().partition(b"=")
+                if name in (b"EG_URL", b"EG_NODE_ID"):
+                    try:
+                        link[name.decode()] = value.decode()
+                    except ValueError:  # MicroPython's UnicodeError is one
+                        link[name.decode()] = "?"
     record = None
     try:
         with open("eg_setup.json", "rb") as fh:
@@ -205,8 +223,19 @@ def eg_look(names):
     print(json.dumps({
         "name": sys.implementation[0], "version": list(sys.implementation[1])[:3], "platform": sys.platform, "machine": getattr(sys.implementation, "_machine", ""),
         "safe": safe, "wifi": wifi, "ours": b"eg_board" in main, "record": record, "start": any(line.strip() and line.strip()[:1] != b"#" for line in start.split(b"\\n")),
-        "link": link, "root": os.listdir(), "drivers": os.listdir("drivers") if eg_there("drivers") else [], "room": room and room[0] * room[3],
+        "link": link, "root": os.listdir(), "room": room and room[0] * room[3],
         "files": {n: eg_sha(n) for n in names if eg_there(n)}}))
+'''
+
+
+WHO = '''
+import binascii, json
+try:
+    import machine
+    eg_id = binascii.hexlify(machine.unique_id()).decode()
+except (ImportError, AttributeError):
+    eg_id = ""
+print(json.dumps(eg_id))
 '''
 
 
@@ -218,12 +247,53 @@ class NoAnswer(Help):
     """The board says nothing, or something else than it should."""
 
 
+class OtherBoard(DeviceError):
+    """Not the board that the owner agreed to."""
+
+
+def is_text(answer):
+    return isinstance(answer, str)
+
+
+def is_sha(answer):
+    return answer is None or is_text(answer)
+
+
+def is_yes_or_no(answer):
+    return isinstance(answer, bool)
+
+
+def list_of(kind):
+    return lambda answer: isinstance(answer, list) and all(type(one) is kind for one in answer)
+
+
+def is_look(info):
+    """What eg_look() prints, as the rest of this program needs it."""
+    texts = lambda d: isinstance(d, dict) and all(isinstance(v, str) for v in d.values())
+    return (isinstance(info, dict) and all(isinstance(info[k], str) for k in ("name", "platform", "machine")) and list_of(int)(info["version"]) and texts(info["link"])
+            and list_of(str)(info["root"]) and (info["record"] is None or list_of(str)(info["record"])) and (info["room"] is None or type(info["room"]) is int)
+            and isinstance(info["files"], dict) and all(v is None or isinstance(v, str) for v in info["files"].values()) and all(type(info[k]) is bool for k in ("safe", "wifi", "ours", "start")))
+
+
+def are_networks(seen):
+    return isinstance(seen, list) and all(isinstance(n, list) and len(n) == 2 and re.fullmatch("([0-9a-f]{2})*", n[0]) and type(n[1]) is int for n in seen)
+
+
+def are_readings(answer):
+    """[{channel: [value, age]}, {channel: what went wrong}]"""
+    good, bad = answer
+    number = lambda v: type(v) in (int, float) and math.isfinite(v)
+    return (isinstance(answer, list) and all(isinstance(v, list) and len(v) == 2 and (type(v[0]) is bool or number(v[0])) and number(v[1]) for v in good.values())
+            and all(isinstance(v, str) for v in bad.values()))
+
+
 class Board:
     """A board on the other end of the cable, through MicroPython's raw REPL."""
 
     def __init__(self, open_port, sleep=time.sleep):
         self.open_port, self.sleep, self.port = open_port, sleep, None
         self.buffer, self.secrets = b"", []
+        self.id = None  # of the board that the owner agreed to
         self.port = open_port()
 
     def hide(self, text):
@@ -301,8 +371,14 @@ class Board:
         """Run it, and return what it printed. The code is never in a message: it can hold a password."""
         data = code.encode()
         self.port.write(b"\x05A\x01")
-        if self.take(2) != b"R\x01":
-            raise Help("The board's MicroPython is too old. Install a current one:\n%s\n%s" % (NEW_PICO, NEW_ESP32))
+        end = time.monotonic() + 5
+        while b"R\x01" not in self.buffer:  # something on the board may have printed a line before
+            if b"R\x00" in self.buffer or BANNER in self.buffer:
+                raise Help("The board's MicroPython is too old. Install a current one:\n%s\n%s" % (NEW_PICO, NEW_ESP32))
+            if time.monotonic() > end:
+                raise NoAnswer("the board stopped answering")
+            self.fill()
+        self.buffer = self.buffer.partition(b"R\x01")[2]
         window = left = int.from_bytes(self.take(2), "little")
         sent = 0
         while sent < len(data):
@@ -328,16 +404,33 @@ class Board:
             raise DeviceError("the board says: " + self.hide(lines[-1].strip())[:300])
         return out.decode("utf-8", "replace")
 
-    def ask(self, code, seconds=LINE_SECONDS):
-        """Run it, and return the JSON on the last line it printed."""
-        said = self.run(code, seconds).strip().split("\n")[-1]
-        try:
-            return json.loads(said)
-        except ValueError:
-            raise DeviceError("the board answered something unexpected: " + self.hide(said)[:200])
+    def ask(self, code, seconds=LINE_SECONDS, proper=lambda answer: True):
+        """Run it, and return the JSON it printed: the last line that is a `proper` answer. The board can say anything."""
+        lines = self.run(code, seconds).strip().split("\n")
+        for line in reversed(lines):
+            try:
+                answer = json.loads(line)
+                if proper(answer):
+                    return answer
+            except (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError):
+                continue
+        raise DeviceError("the board answered something unexpected: " + self.hide(lines[-1])[:200])
+
+    def check(self):
+        """Is it still the board that the owner agreed to? Another one may be on the same port by now."""
+        found = self.ask(WHO, proper=is_text)
+        if self.id is not None and found != self.id:
+            try:
+                self.run("import machine\nmachine.reset()", 1)  # its own program goes on
+            except (NoAnswer, eg_serial.Gone):
+                pass
+            self.close()
+            raise OtherBoard("this is another board than the one you said yes to. Nothing was changed on it. Connect only one board, and start again")
+        return found
 
     def ready(self):
         said = self.enter()
+        self.check()
         self.run(TOOLS)
         return said
 
@@ -373,7 +466,7 @@ class Board:
             for n in range(0, len(data), 1024):
                 self.run("_ = eg_file.write(binascii.a2b_base64(%r))" % base64.b64encode(data[n:n + 1024]))
             self.run("eg_file.close()\neg_kept()")
-            if self.ask("print(json.dumps(eg_sha(%a)))" % TEMPORARY) == sha:
+            if self.ask("print(json.dumps(eg_sha(%a)))" % TEMPORARY, proper=is_sha) == sha:
                 self.run("eg_place(%a, %a)" % (TEMPORARY, path))
                 return
             if last:
@@ -392,7 +485,11 @@ def secret(question):
     """An answer that does not appear on the screen."""
     if sys.stdin.isatty():
         return getpass.getpass(question)
-    return ask("(This window cannot hide what you type.) " + question)
+    print("(This window cannot hide what you type.) " + question, end="", flush=True)
+    line = sys.stdin.readline()
+    if not line:
+        raise DeviceError("no answer, so nothing was written")
+    return line.rstrip("\r\n")  # spaces can belong to it
 
 
 def one_of(most, others=()):
@@ -488,6 +585,14 @@ def root_for(url):
     return left[0]
 
 
+def name_of(certificate):
+    """Whose certificate it is, for the owner to see."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cadata=certificate)
+    known = {k: v for part in (context.get_ca_certs() or [{}])[0].get("subject", ()) for k, v in part}
+    return clean(", ".join(known[k] for k in ("organizationName", "commonName") if k in known) or "an authority without a name")
+
+
 class Extra:
     """What goes along with a message to the hub, see eg_node.py."""
 
@@ -508,16 +613,22 @@ class Hub:
         self.node.extra = Extra()
 
     def send(self, **more):
-        self.node.extra.more = more
+        """What is a function is asked again at each attempt, for readings that must be from now."""
         while True:
+            self.node.extra.more = {name: value() if callable(value) else value for name, value in more.items()}
             try:
                 reply = self.node.sync({}, describe=True)
+                if not isinstance(reply, dict):
+                    raise eg_node.NodeError("its answer is not in order")
                 # Checked here, because they are shown.
                 given = reply.get("channels")
                 reply["channels"] = [c for c in given if isinstance(c, dict) and is_name(c.get("key"))] if isinstance(given, list) else []
+                picked = reply.get("picked")
+                reply["picked"] = [n for n in picked if isinstance(n, str)] if isinstance(picked, list) else []
                 return reply
-            except eg_node.NodeError as e:
-                print("The hub: %s" % clean(e))
+            except (eg_node.NodeError, http.client.HTTPException, AttributeError, KeyError, TypeError, ValueError, RecursionError) as e:
+                # The others come from an answer that is none, such as from a web server whose hub restarts.
+                print("The hub: %s" % (clean(e) if isinstance(e, eg_node.NodeError) else "its answer is not in order"))
                 ask("Press Enter to try again: ")
 
     def channels(self):
@@ -533,7 +644,7 @@ def set_up_wifi(board):
     while True:
         print("\nLooking for Wi-Fi networks ...")
         try:
-            seen, names = board.ask("print(json.dumps([[binascii.hexlify(n[0]).decode(), n[3]] for n in eg_wlan().scan()]))", 40), []
+            seen, names = board.ask("print(json.dumps([[binascii.hexlify(n[0]).decode(), n[3]] for n in eg_wlan().scan()]))", 40, are_networks), []
         except DeviceError as e:
             print(e)
             ask("Press Enter to try again: ")
@@ -557,7 +668,7 @@ def set_up_wifi(board):
             board.secrets.append(password)
         print("The board tries it ...")
         try:
-            good, why = board.ask("eg_join(%a, %a)" % (name, password), 40)
+            good, why = board.ask("eg_join(%a, %a)" % (name, password), 40, lambda a: type(a[0]) is bool and list_of(str)(a[1]))
         except DeviceError as e:
             print(e)
             continue
@@ -569,6 +680,12 @@ def set_up_wifi(board):
             why[0] if why else "", "The board could not connect. The password may be wrong, or the signal too weak."))
 
 
+# {chip: (not free: memory, USB cable or not there at all; not for outputs: they decide how it starts, or it writes there while it starts)}
+# From the makers' pages "GPIO & RTC GPIO" at docs.espressif.com, and the data sheets, "Boot Configurations".
+NEWER_ESP32 = {"S2": ((19, 20) + tuple(range(22, 33)), (0, 43, 44, 45, 46)), "S3": ((19, 20) + tuple(range(22, 33)), (0, 3, 43, 44, 45, 46)),
+               "C3": (tuple(range(12, 20)), (2, 8, 9, 20, 21)), "C6": ((12, 13) + tuple(range(24, 31)), (4, 5, 8, 9, 15, 16, 17))}
+
+
 class Pins:
     """Which GPIO numbers may be used on this board, and what for."""
 
@@ -576,7 +693,15 @@ class Pins:
         self.machine, self.pico, self.used = info["machine"], info["platform"] == "rp2", {}
         self.pico_w = "Pico W" in self.machine or "Pico 2 W" in self.machine
         # The first ESP32. Its successors have other pins, and MicroPython names them in one word.
-        self.esp32 = info["platform"] == "esp32" and not any(k in self.machine.upper().replace("-", "") for k in ("ESP32S", "ESP32C", "ESP32H", "ESP32P"))
+        newer = re.search("ESP32([SCHP][0-9]+)", self.machine.upper().replace("-", "")) if info["platform"] == "esp32" else None
+        self.esp32 = info["platform"] == "esp32" and not newer
+        self.newer = newer and newer[1]
+        self.fixed, self.moves = NEWER_ESP32.get(self.newer, ((), ()))
+        if self.newer == "S3" and "OCT" in self.machine.upper():
+            self.fixed += tuple(range(33, 38))
+        if self.newer and self.newer not in NEWER_ESP32:
+            print("\nThis program does not know which pins of an ESP32-%s are free. Look at the maker's page before you name one: some belong to its memory or to the USB cable," % self.newer)
+            print("and some move by themselves when it is switched on.")
 
     def check(self, pin, output=False, wire=False):
         """Raises ValueError with the reason if it cannot be used."""
@@ -584,6 +709,10 @@ class Pins:
             raise ValueError("GPIO %d is already used: %s." % (pin, self.used[pin]))
         if self.pico_w and pin not in tuple(range(23)) + (26, 27, 28):
             raise ValueError("A Pico W has GPIO 0 to 22 and 26 to 28 for you. These are the GP numbers, not the places along the edge.")
+        if pin in self.fixed or (self.fixed and pin > max(self.fixed + self.moves + (48 if self.newer == "S3" else 0,))):
+            raise ValueError("GPIO %d of an ESP32-%s is not free: it belongs to the memory or to the USB cable, or does not exist." % (pin, self.newer))
+        if output and pin in self.moves:
+            raise ValueError("GPIO %d of an ESP32-%s moves by itself, or decides how it starts, each time it is switched on. An output there could run for a moment. Take another." % (pin, self.newer))
         if self.esp32 and (pin > 39 or 6 <= pin <= 11 or pin in (1, 3, 20, 24, 28, 29, 30, 31)):
             raise ValueError("GPIO %d of an ESP32 is not free: it belongs to the memory or to the USB cable, or does not exist." % pin)
         if self.esp32 and "SPIRAM" in self.machine and pin in (16, 17):
@@ -706,7 +835,7 @@ def find_parts(board, pins):
         if not found:
             break
         try:
-            there = board.ask("eg_i2c(%d, %d, %d)" % (found["i2c_bus"], found["scl"], found["sda"]), 40)
+            there = board.ask("eg_i2c(%d, %d, %d)" % (found["i2c_bus"], found["scl"], found["sda"]), 40, list_of(int))
         except DeviceError as e:
             print(e)
             continue
@@ -739,7 +868,7 @@ def find_parts(board, pins):
         if found is None:
             break
         try:
-            there = [s for s in board.ask("eg_onewire(%d)" % found, 40) if s[:3] == "28-"]
+            there = [s for s in board.ask("eg_onewire(%d)" % found, 40, list_of(str)) if s[:3] == "28-"]
         except DeviceError as e:
             print(e)
             continue
@@ -856,7 +985,9 @@ class Setup:
     def __init__(self, args):
         self.args = args
         self.board = self.info = None
-        self.state = "untouched"  # then "stopped", "clearing", "cleared", "approved", "done"
+        self.state = "untouched"  # then "stopped", "clearing", "cleared", "approved", "started", "done"
+        self.said = None  # what the board said when it was stopped
+        self.own = []     # programs of the owner that still start with the board
         self.paired = self.pairing = self.old = None
         self.wanted = {name: approved.read_file(os.path.join(HERE, *path.split("/"))) for name, path in PROGRAM.items()}
 
@@ -884,9 +1015,19 @@ class Setup:
             for file, data in zip(("driver.json", "driver.py"), approved.read_files(approved.folder_of(DRIVERS, name), "driver.json", "driver.py")):
                 self.sha["drivers/%s/%s" % (name, file)] = hashlib.sha256(data).hexdigest()
         self.state = "stopped"
-        self.said = self.board.ready()
-        self.board.run(LOOK)
-        info = self.info = self.board.ask("eg_look(%r)" % (sorted(self.sha) + list(SETTINGS) + [RECORD, TEMPORARY]), 30)
+        for last in (False, True):
+            try:
+                self.said = (self.said or "") + self.board.enter()
+                self.board.id = self.board.check()
+                self.board.run(TOOLS)
+                self.board.run(LOOK)
+                info = self.info = self.board.ask("eg_look(%r)" % (sorted(self.sha) + list(SETTINGS) + [RECORD, TEMPORARY]), 30, is_look)
+                break
+            except (NoAnswer, eg_serial.Gone):  # its watchdog may have restarted it in the middle
+                if last or self.said is None:
+                    raise
+                self.board.reopen()
+        self.own = (["boot.py"] if info["start"] else []) + (["main.py"] if "main.py" in self.theirs() else [])
         print("Found: %s, MicroPython %s" % (clean(info["machine"] or info["platform"]), clean(".".join(str(n) for n in info["version"]))))
         if info["name"] != "micropython":
             raise Help("It runs %s, not MicroPython. Install that:\n%s\n%s" % (clean(info["name"]), NEW_PICO, NEW_ESP32))
@@ -937,25 +1078,28 @@ class Setup:
             ask("Press Enter when that is done: ")
 
     def clear(self):
-        """First the approval goes. Without it, the board touches no pin when it starts."""
+        """First the approval goes. Without it, the program for the hub touches no pin when the board starts."""
         if self.state == "untouched":
+            self.state = "stopped"
             self.board.reopen()
-        self.state = "clearing"
         controller, theirs, said = self.info["ours"] or self.old, self.theirs(), ""
         for last in (False, False, True):
             try:
                 said += self.board.ready()
-                if "approved.json" in theirs and self.board.ask("print(json.dumps(eg_there('approved.json')))"):
-                    print("approved.json is now %s" % clean(self.board.ask("eg_aside('approved.json')")))
-                if self.board.ask("eg_remove(['approved.json'])"):
+                if self.state == "stopped":
+                    self.state = "clearing"
+                if "approved.json" in theirs and self.board.ask("print(json.dumps(eg_there('approved.json')))", proper=is_yes_or_no):
+                    print("approved.json is now %s" % clean(self.board.ask("eg_aside('approved.json')", proper=is_text)))
+                if self.board.ask("eg_remove(['approved.json'])", proper=list_of(str)):
                     raise DeviceError("the old approval cannot be removed from the board")
                 self.state = "cleared"
                 # A controller may have written these since the look. Its main.py comes last, because it shows that they are not the owner's.
-                if self.board.ask("eg_remove(%r)" % (([] if "node.env" in theirs else ["node.env"]) + (["limits.a", "limits.b"] if controller else []))):
+                if self.board.ask("eg_remove(%r)" % (([] if "node.env" in theirs else ["node.env"]) + (["limits.a", "limits.b"] if controller else [])), proper=list_of(str)):
                     raise DeviceError("the old key cannot be removed from the board")
                 for name in ("limits.a", "limits.b", "main.py"):
-                    if name in theirs and self.board.ask("print(json.dumps(eg_there(%a)))" % name):
-                        print("%s is now %s" % (name, clean(self.board.ask("eg_aside(%a)" % name))))
+                    if name in theirs and self.board.ask("print(json.dumps(eg_there(%a)))" % name, proper=is_yes_or_no):
+                        print("%s is now %s" % (name, clean(self.board.ask("eg_aside(%a)" % name, proper=is_text))))
+                self.own = [name for name in self.own if name != "main.py"]
                 break
             except (NoAnswer, eg_serial.Gone):  # its watchdog may have restarted it in the middle
                 if last:
@@ -971,17 +1115,17 @@ class Setup:
         aside = self.theirs() + ["devices.json"]
         for path in (TEMPORARY, RECORD):
             if path in aside:
-                print("  %s was kept as %s" % (path, clean(self.board.ask("eg_aside(%a)" % path))))
+                print("  %s was kept as %s" % (path, clean(self.board.ask("eg_aside(%a)" % path, proper=is_text))))
         # Before the files, so that none of them is taken for the owner's after a run that breaks off.
         known = {hashlib.sha256(data).hexdigest()[:16] for path, data in files.items() if path not in SETTINGS or path == "devices.json"}
         self.board.write(RECORD, json.dumps(sorted(known) + sorted(set(self.info["record"] or ()) - known)[:100]).encode())
         for path, data in files.items():
-            sha, there = hashlib.sha256(data).hexdigest(), self.board.ask("print(json.dumps(eg_sha(%a)))" % path)
+            sha, there = hashlib.sha256(data).hexdigest(), self.board.ask("print(json.dumps(eg_sha(%a)))" % path, proper=is_sha)
             if there == sha:
                 print("  %s is there already" % path)
                 continue
-            if path in aside and (there or self.board.ask("print(json.dumps(eg_there(%a)))" % path)):  # or a folder
-                print("  %s was kept as %s" % (path, clean(self.board.ask("eg_aside(%a)" % path))))
+            if path in aside and (there or self.board.ask("print(json.dumps(eg_there(%a)))" % path, proper=is_yes_or_no)):  # or a folder
+                print("  %s was kept as %s" % (path, clean(self.board.ask("eg_aside(%a)" % path, proper=is_text))))
             folder = ""
             for name in path.split("/")[:-1]:
                 folder += name
@@ -995,16 +1139,17 @@ class Setup:
         print("\nThe first readings:")
         self.board.restart()  # it has no approval yet, so its program only loads and ends
         self.board.enter()
+        self.board.check()
         self.board.run(READ)
         self.board.run("eg_open(%r)" % approval, 40)
         values, problems = {}, {}
         while True:
             for _ in range(5):
-                values, problems = self.board.ask("eg_read()", 60)
+                values, problems = self.board.ask("eg_read()", 60, are_readings)
                 if not problems:
                     break
                 self.board.sleep(2)  # some need a while for the first one
-            for channel, value in values.items():
+            for channel, (value, _) in values.items():
                 print("  %-32s %s" % (channel, {True: "on", False: "off"}.get(value, value) if isinstance(value, bool) else "%.6g %s" % (value, channels.get(channel, ""))))
             if not problems:
                 return values
@@ -1013,6 +1158,27 @@ class Setup:
             print("Check the wires of these parts. While a sensor gives no reading, the board keeps its outputs safe.")
             if ask("Enter tries again, go goes on without: ").lower() == "go":
                 return values
+
+    def show_hub(self, hub, added):
+        """Each new sensor twice, so that the hub sees how often they come, and does not wait for hours before it says that one is missing."""
+        left = {name: 2 for name in added}
+
+        def readings():
+            """Only what is from now: these have no age."""
+            values = self.board.ask("eg_read()", 60, are_readings)[0]
+            sent.clear()
+            sent.update({name: values[channel][0] for name, channel in added.items() if left[name] and channel in values and values[channel][1] < 2})
+            return dict(sent)
+
+        for _ in range(12):  # some have a new one only every 5 seconds
+            sent = {}
+            reply = hub.send(readings=readings)
+            for name in sent:
+                left[name] -= 1
+            if not any(left.values()):
+                break
+            self.board.sleep(1)
+        return reply
 
     def wait(self):
         """Listen to the starting board until it reports to the hub."""
@@ -1026,9 +1192,9 @@ class Setup:
                 continue
             *whole, line = line.split(b"\n")
             for one in whole:
-                text = self.board.hide(one.decode("utf-8", "replace").strip())
-                if "[board] connected to the hub" in text:
+                if b"[board] connected to the hub" in one:
                     return True
+                text = self.board.hide(one.decode("utf-8", "replace").strip())
                 if text:
                     print("  the board: %s" % text[:300])
                 if "MemoryError" in text and "sync failed" not in text:  # at a sync, it tries again by itself
@@ -1044,6 +1210,8 @@ class Setup:
         if HTTPS_ONLY and not url.startswith("https://"):
             raise DeviceError("a board needs a hub whose address begins with https://. It cannot reach one that runs only on this computer")
         authority = root_for(url)
+        if authority:
+            print("The certificate of your hub comes from: %s. The board will trust only hubs with one from there." % name_of(authority))
         device = choose_port(args.port)
         self.board = Board(opener(device))
         self.look()
@@ -1089,16 +1257,12 @@ class Setup:
         self.copy(files)
         units = {c: i["points"][p].get("unit", "") for i in items for p, c in i["channels"].items()}
         values = self.first_readings(approval, units)
+        reply = self.show_hub(hub, {name: channel for name, channel in added.items() if channel in values})
         self.board.restart()  # frees the memory that they took
-        # Twice, so that the hub sees how often they come, and does not wait for hours before it says that one is missing.
-        first = {name: values[channel] for name, channel in added.items() if channel in values}
-        reply = hub.send(readings=first)
-        self.board.sleep(2)
-        hub.send(readings=first)
-
         self.board.ready()
         self.state = "approved"
         self.board.write("approved.json", approval)
+        self.state = "started"
         print("\nThe board starts. It joins the Wi-Fi and calls your hub ...")
         self.board.restart()
         good = self.wait()
@@ -1123,27 +1287,51 @@ class Setup:
 
     def give_up(self):
         """Something went wrong, or Ctrl+C. Leave the board in a state that is safe, and say which."""
-        if self.state == "stopped" and self.board and self.board.port and self.info:
+        if self.state == "stopped" and self.said is None:
+            print("If a program runs on that device, it may be stopped now. Unplug it and plug it in again.", file=sys.stderr)
+        elif self.state == "stopped" and not self.board.port:
+            print("The board was not changed. If it does not go on with its program, unplug it and plug it in again.", file=sys.stderr)
+        elif self.state == "stopped":
+            goes_on = False
             try:
                 self.board.enter()
                 self.board.run("import machine\nmachine.reset()", 1)
+            except (NoAnswer, eg_serial.Gone):
+                goes_on = True  # it restarts, so it gives no answer
             except (DeviceError, Help, eg_serial.SerialError):
                 pass
-            print("The board was not changed. If it does not go on with its program, unplug it and plug it in again.", file=sys.stderr)
+            if goes_on:
+                print("The board was not changed. If it does not go on with its program, unplug it and plug it in again.", file=sys.stderr)
+            else:
+                print("The board was not changed, but its program may be stopped, and an output that was on may still be on. Unplug it and plug it in again.", file=sys.stderr)
         elif self.state == "untouched" and self.info:
             print("The board was not changed. It goes on with its own program.", file=sys.stderr)
         elif self.state == "clearing":
-            print("The board may have lost its approval, and then it touches no pin. Nothing else on it was changed. Start this program again when you are ready.", file=sys.stderr)
+            print("The board may have lost its approval. Without it, the program for your hub touches no pin. Nothing else on it was changed. Start this program again when you are ready.", file=sys.stderr)
         elif self.state == "cleared":
-            print("Nothing on the board is approved, so it touches no pin. Start this program again when you are ready.", file=sys.stderr)
+            print("Nothing on the board is approved, so the program for your hub touches no pin. Start this program again when you are ready.", file=sys.stderr)
         elif self.state == "approved":
             print("If the approval has arrived, the board begins when it is plugged in again. To stop that, start this program again.", file=sys.stderr)
-        if self.state in ("cleared", "approved"):
+        elif self.state == "started":
+            print("The board is running now and may switch its outputs. To stop it, unplug it.", file=sys.stderr)
+        if self.own and self.state in ("clearing", "cleared"):
+            print("Your own %s may still be there and start with the board, with whatever pins it uses." % " and ".join(self.own), file=sys.stderr)
+        if self.state in ("cleared", "approved", "started"):
             self.old_key(sys.stderr)
         if self.pairing and not self.paired:
             print("If \"%s\" is listed in the app all the same (Hardware tab, Controllers), remove it there and make a new code." % self.pairing, file=sys.stderr)
-        if self.paired and self.state != "approved":
+        if self.paired and self.state not in ("approved", "started"):
             print("The code is used up: make a new one. In the app, remove \"%s\" on the Hardware tab, under Controllers." % self.paired, file=sys.stderr)
+
+
+def last_line(trace):
+    """Where in this file it happened."""
+    line = None
+    while trace:
+        if trace.tb_frame.f_code.co_filename == __file__:
+            line = trace.tb_lineno
+        trace = trace.tb_next
+    return line
 
 
 def main():
@@ -1169,6 +1357,9 @@ def main():
     except (KeyboardInterrupt, EOFError):
         print("\nStopped.", file=sys.stderr)
         code = 130
+    except Exception as e:  # its text could hold anything, so only its kind is shown
+        print("\nStopped by a mistake in this program (%s in line %s)." % (type(e).__name__, e.__traceback__ and last_line(e.__traceback__)), file=sys.stderr)
+        code = 1
     finally:
         if setup.state not in ("done",):
             try:

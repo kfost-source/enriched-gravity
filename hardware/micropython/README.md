@@ -49,12 +49,12 @@ yes. Then it copies the files, checks each of them on the board, reads the senso
   has it can read them. If you lose it, remove it in the hub (Hardware tab, Controllers) and change the Wi-Fi password.
 - **A board that is in use** is stopped for a few seconds while the program looks at it, then goes on until you say yes. After that its outputs go to
   their safe state, and its approval is removed before anything is copied. If the copying breaks off or the cable is pulled, the board starts with
-  nothing approved and touches no pin.
+  nothing approved, and the program for the hub touches no pin. Your own `boot.py`, if there is one, still runs at each start.
 - **Your own files** on the board, and those of this program that you changed, are never deleted. One that is in the way is kept as `NAME.before`, and
   you are asked first. Only an old `node.env` with a key of a hub is removed, so that the key does not stay. The program keeps a list of what it wrote in `eg_setup.json`.
 - **To change a part or a pin,** run it again with a new code. The board gets a new key then, and the program names the old one to remove. The time that outputs ran today is
   counted from 0 on the board. An output with a longest run begins with a break of about a minute, as after each start.
-- It cannot see what is connected to a pin. It asks, so check the number at relays: a wrong pin could switch something else.
+- It cannot see what is connected to a pin. It asks, so check the number at relays: a wrong pin could switch something else. While it looks for sensors, it sends short signals on the pins you name.
 
 ## Set it up by hand
 

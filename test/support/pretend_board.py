@@ -33,13 +33,15 @@ class PretendBoard:
         os.makedirs(self.folder, exist_ok=True)
         self.log = self.folder + ".log"
         self.settings = {"networks": {"Shed": "right password", "Yard": "x y z 1 2 3"}, "i2c": [["sht31", {"address": 68}]], "bus": [0, 4, 5], "wire": 15,
-                         "machine": "Raspberry Pi Pico W with RP2040", "platform": "rp2", "log": self.log, "drivers": os.path.join(HARDWARE, "drivers")}
+                         "machine": "Raspberry Pi Pico W with RP2040", "platform": "rp2", "log": self.log, "id": "one", "drivers": os.path.join(HARDWARE, "drivers")}
         self.settings.update(changes)
         self.micropython = os.environ.get("MICROPYTHON")
         self.lock = threading.RLock()
         self.device, self.renames = "COM5", renames
         self.port, self.restarts, self.ran, self.problems = None, 0, [], []
+        self.change = lambda code: code  # what the cable makes of this code
         self.cut = lambda code: False  # is the cable pulled before this code runs?
+        self.noise = b""  # what something on the board prints at any time
         self.process, self.away = None, 0
         self.power()
 
@@ -79,9 +81,10 @@ class PretendBoard:
 
     # ----- what the board says -----
 
-    def say(self, data):
+    def say(self, data, room=0):
+        """`room`: how many bytes more the computer may send once it has read this."""
         if self.port:
-            self.port.arrived(data)
+            self.port.arrived(data, room)
 
     def listen(self, process):
         while True:
@@ -166,22 +169,24 @@ class PretendBoard:
                     assert self.inbox[:2] == b"A\x01", self.inbox
                     self.inbox = self.inbox[2:]
                     self.mode, self.code, self.room = "paste", b"", WINDOW
-                    self.say(b"R\x01" + WINDOW.to_bytes(2, "little"))
+                    # As the real one: there is room for two windows at first.
+                    self.port.room = 0
+                    self.say(self.noise + b"R\x01" + WINDOW.to_bytes(2, "little"), WINDOW)
+                    self.say(b"\x01", WINDOW)
                 elif byte == b"\x04":
                     self.problems.append("an unexpected Ctrl+D")
 
     def paste(self, byte):
         if byte != b"\x04":
             self.room -= 1
-            if self.room < 0:
-                self.problems.append("more was sent than there is room for")
             self.code += byte
             if self.room == 0:
                 self.room = WINDOW
-                self.say(b"\x01")
+                self.say(b"\x01", WINDOW)
             return
         self.mode, self.busy = "raw", True
-        code = self.code.decode()
+        code = self.change(self.code.decode())
+        self.code = code.encode()
         self.ran.append(code)
         if self.cut(code):
             self.off()
@@ -208,11 +213,14 @@ class PretendBoard:
 
 class Port:
     def __init__(self, board):
+        self.room, self.read_so_far, self.promised = 0, 0, []  # what the computer may send, by what it has read
         self.board, self.gone, self.data, self.news = board, False, b"", threading.Condition(board.lock)
 
-    def arrived(self, data):
+    def arrived(self, data, room=0):
         with self.news:
             self.data += data
+            if room:
+                self.promised.append((self.read_so_far + len(self.data), room))
             self.news.notify_all()
 
     def read(self):
@@ -221,12 +229,20 @@ class Port:
                 self.news.wait(0.05)
             if self.gone and not self.data:
                 raise eg_serial.Gone(eg_serial.GONE)
-            data, self.data = self.data, b""
+            most = 4 if self.board.mode == "paste" else 4096  # it can come in small pieces
+            data, self.data = self.data[:most], self.data[most:]
+            self.read_so_far += len(data)
+            while self.promised and self.promised[0][0] <= self.read_so_far:
+                self.room += self.promised.pop(0)[1]
             return data
 
     def write(self, data):
         if self.gone:
             raise eg_serial.Gone(eg_serial.GONE)
+        if self.board.mode == "paste" and data != b"\x04":
+            self.room -= len(data)
+            if self.room < 0:
+                self.board.problems.append("more was sent than there is room for")
         self.board.take_in(data)
 
     def close(self):

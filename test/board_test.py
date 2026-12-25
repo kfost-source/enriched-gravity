@@ -170,13 +170,13 @@ class BoardRig(Rig):
 
 class Loop(unittest.TestCase):
     def test_a_reading_from_a_shared_measurement(self):
-        """The device gives (value, seconds) for it. An older hub and the limits need the plain value."""
+        """The device gives (value, seconds) for it. The limits need the plain value. An older hub takes no ages, and must not take it for new."""
         rig = BoardRig(RELAY, FAN, PH)
         rig.devices.read = lambda: {"damp": lambda: (60.0, 3)}
-        for ages, sent in ((True, 60.0), (True, [60.0, 3])):
+        for ages, sent in ((True, None), (True, [60.0, 3])):
             rig.more = {"ages": ages}
             rig.cycle()
-            self.assertEqual(rig.values[-1], {"damp": sent})
+            self.assertEqual(rig.values[-1], {"damp": sent} if sent else {})
             self.assertEqual(rig.controller.readings["damp"], (60.0, rig.now - 3000))
 
     def test_a_slow_round_sends_how_old_its_first_readings_are(self):
