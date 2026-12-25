@@ -223,11 +223,67 @@ class Parts(unittest.TestCase):
         b.read("co2")
         self.assertEqual((b.fake.altitude, b.fake.starts), (1500, 2))
 
+    def test_a_slow_bus_does_not_make_carbon_dioxide_look_newer_or_start_it_again(self):
+        b = self.carbon_dioxide()
+        write, slow = b.fake.write, {b"\x21\xb1": [7]}
+
+        def late(data):
+            write(data)
+            for seconds in slow.pop(data, ()):
+                b.io.sleep(seconds)
+        b.fake.write = late
+        self.assertEqual(self.aged(b), (900, 5.004), "it is 2 seconds old: measured after 5 of the 7 seconds that the start took")
+        b.io.sleep(4)
+        slow[b"\xe4\xb8"] = [9]
+        for _ in range(4):
+            eg_check.fails(lambda: self.aged(b))
+            b.io.sleep(0.5)
+        self.assertEqual(b.fake.starts, 1)
+
+    def test_carbon_dioxide_that_stays_away_is_no_reading(self):
+        b = self.carbon_dioxide()
+        eg_check.fails(lambda: b.read("co2"))
+        b.io.sleep(5.1)
+        self.assertEqual(b.read("co2"), 900)
+        b.fake.set("co2", 0)  # it answers, and measures nothing
+        given = []
+        for _ in range(20):
+            b.io.sleep(2.1)
+            eg_check.fails(lambda: given.append(self.aged(b)))
+        self.assertLess(max(age for _, age in given), 18.5)
+        self.assertNotIn(0, [value for value, _ in given])
+        self.assertRaises(OSError, b.read, "co2")
+
+    def test_the_altitude_has_to_arrive(self):
+        b = self.bench("scd4x")
+        b.devices.devices[0].settings["altitude"] = 1500
+        write = b.fake.write
+        b.fake.write = lambda data: write(data) if data[:2] != b"\x24\x27" else None
+        self.assertRaisesRegex(OSError, "altitude", b.read, "co2")
+
+    def test_the_current_is_from_a_new_measurement(self):
+        b = self.bench("ina219")
+        self.assertEqual(b.read("current"), 0.5)
+        b.fake.set("current", 2)
+        measured = b.fake.measured
+        b.fake.measured = lambda: None  # the chip never gets there
+        self.assertRaisesRegex(OSError, "not finished", b.read, "current")
+        b.fake.measured = measured
+        self.assertEqual(b.read("current"), 2)
+        read = b.fake.read
+
+        def reset(length):  # just before the current is asked for
+            if b.fake.pointer == 1:
+                b.fake.registers.update({0: 0x399F, 1: 0, 2: 0})
+            return read(length)
+        b.fake.read = reset
+        self.assertRaisesRegex(OSError, "was reset", b.read, "current")
+
     def test_an_age_that_is_none(self):
         b = self.bench("scd4x")
         b.read("co2")
         handle = b.devices.devices[0].handle
-        for wrong in (-1, "5", True, float("nan"), float("inf")):
+        for wrong in (-1, 31 * 86400, "5", True, float("nan"), float("inf")):
             handle.age = lambda: wrong
             self.assertRaisesRegex(eg_check.DeviceError, "not an age", b.read, "co2")
         handle.age = lambda: None

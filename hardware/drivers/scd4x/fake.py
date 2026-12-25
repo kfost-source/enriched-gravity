@@ -17,6 +17,7 @@ class Fake:
 
     def __init__(self, io, settings):
         self.io, self.now = io, {"co2": 900, "temperature": 21.5, "humidity": 60}
+        self.left = False  # a measurement from before it was stopped that nobody fetched
         self.running, self.ready, self.answer, self.starts, self.altitude = False, True, None, 0, 0
         self.begun = self.fetched = self.silent = 0  # the start, the number of the last measurement that was fetched, and until when it does not answer
         io.parts[98] = self
@@ -25,24 +26,26 @@ class Fake:
         self.now[point] = value
 
     def power_off_and_on(self):
-        self.running, self.altitude = False, 0
+        self.running, self.left, self.altitude = False, False, 0
 
     def new(self):
         """Is there a measurement that was not fetched yet?"""
-        return self.running and self.ready and (not self.every or (self.io.clock_ms() - self.begun) // self.every > self.fetched)
+        return self.left or self.running and self.ready and (not self.every or (self.io.clock_ms() - self.begun) // self.every > self.fetched)
 
     def write(self, data):
         if self.io.clock_ms() < self.silent:
             raise OSError("pretend sensor: it is still stopping")
         self.answer = None
         if data == b"\x3f\x86":
+            self.left = bool(self.every) and self.new()
             self.running, self.silent = False, self.io.clock_ms() + 500
         elif data == b"\xe4\xb8":
             self.answer = [0x8006 if self.new() else 0x8000]
         elif data == b"\xec\x05":
             if self.new():
                 self.answer = [self.now["co2"], round((self.now["temperature"] + 45) / 175 * 65535), round(self.now["humidity"] / 100 * 65535)]
-                if self.every:
+                self.left = False
+                if self.every and self.running:
                     self.fetched = (self.io.clock_ms() - self.begun) // self.every
         elif self.running:
             raise OSError("pretend sensor: it is measuring and takes no such command")
