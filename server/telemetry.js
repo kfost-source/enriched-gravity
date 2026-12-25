@@ -314,9 +314,10 @@ function stillAllowed(project, cmd) {
   return project.aiControl || !cmd.by.startsWith('ai:');
 }
 
-function expire(pid, c) {
+/** @param why what the controller said, when it refused */
+function expire(pid, c, why) {
   c.status = 'expired';
-  broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by });
+  broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by, ...(why && { why }) });
 }
 
 /** The project now uses its other data source: nothing from the old one may carry over, except an "off" on its way to real hardware. */
@@ -725,6 +726,12 @@ export function registerTelemetry(route) {
             confirm(c);
           }
         }
+      }
+      // It has just said why it did not. An "off" goes on until it is confirmed.
+      const declined = body.refused && typeof body.refused === 'object' && !Array.isArray(body.refused) ? Object.entries(body.refused).slice(0, 50) : [];
+      for (const [id, why] of declined) {
+        const c = q.find((x) => x.id === id && x.status === 'sent' && !x.off && x.nodes.has(node.id));
+        if (c) expire(project.id, c, S.cleanText(why, 160, 'no reason given'));
       }
       sweepCommands();
       // Deliver each command to the node that reports that channel (or to the only node). If nobody

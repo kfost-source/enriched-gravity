@@ -22,7 +22,9 @@ export async function boardChecks(fx, check, shots, axe) {
     await hub.start();
     await hub.claim();
     const site = await hub.project('Site', { design: { channels } }), small = await hub.project('Small', { design: { channels: channels.slice(0, 6) } });
-    const report = await hub.controller(site);
+    await hub.call('PATCH', `/api/projects/${site.id}`, { sim: false });
+    const { node, key } = await hub.call('POST', `/api/projects/${site.id}/nodes`, { name: 'Shed computer' }), sync = hub.node(node.id, key);
+    const report = (values, more) => sync({ values, ...more });
     // The last room is silent, and nothing was ever heard of its outputs.
     await report(Object.fromEntries(channels.filter((c) => !c.key.endsWith('_4')).map((c) => [c.key, c.key === 'level_1' ? 5 : c.type === 'boolean' ? c.kind === 'actuator' : 50])));
 
@@ -52,6 +54,31 @@ export async function boardChecks(fx, check, shots, axe) {
         assert.doesNotMatch(await page.eval(`${card('fan_4')}.querySelector('.val').innerText`), /Off/);
         if (shots) await page.screenshot(path.join(shots, `${size}-board-compact.png`));
         if (source) await axeCheck(page, source);
+
+        // The card of an old value has an edge of its own. A dashed one means something else: made up.
+        const edge = (key) => page.eval(`(() => { const c = getComputedStyle(${card(key)}); return [c.borderTopStyle, parseFloat(c.borderLeftWidth) > parseFloat(c.borderTopWidth)]; })()`);
+        assert.deepEqual(await edge('level_4'), ['solid', true]);
+        // Why a controller refused is said here as well.
+        await report({ fan_0: 0 });
+        await page.until(`${card('fan_0')}.querySelector('.switch').getAttribute('aria-checked') === 'false'`);
+        await page.eval(`(${card('fan_0')}.querySelector('.switch').click(), 1)`);
+        let id;
+        for (let i = 0; !id && i < 50; i++) {
+          id = (await report({ fan_0: 0 })).commands.find((c) => c.value === 1)?.id; // not an "off" that is still owed
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        await report({ fan_0: 0 }, { refused: { [id]: 'the door is open' } });
+        await page.until(`${card('fan_0')}.innerText.includes('The controller did not carry this out: the door is open')`);
+        // Made-up values: a dashed edge, no green light, and the page says that the equipment is ignored.
+        await hub.call('PATCH', `/api/projects/${site.id}`, { sim: true });
+        await page.until(`document.querySelector('.pretend .compact .widget[data-key="level_4"]:not(.stale)') && document.querySelector('main').innerText.includes('so what Shed computer sends is ignored')`, 'the simulation');
+        assert.equal((await edge('level_4'))[0], 'dashed');
+        assert.equal(await page.eval(`getComputedStyle(${card('level_4')}.querySelector('.dot')).backgroundColor`), 'rgba(0, 0, 0, 0)');
+        if (shots) await page.screenshot(path.join(shots, `${size}-board-simulated.png`));
+        if (source) await axeCheck(page, source);
+        await hub.call('PATCH', `/api/projects/${site.id}`, { sim: false });
+        await report({ level_1: 5, fan_0: 1 });
+        await page.until(`!document.querySelector('.pretend') && ${card('level_1')}.classList.contains('warn')`, 'the real readings');
 
         await type('PUMP lev');
         assert.deepEqual(await page.eval(`${seen}.map((w) => w.dataset.key)`), ['level_1']);

@@ -13,7 +13,7 @@ const sheets = ['plants', 'automation'].filter((n) => ![...document.querySelecto
 
 const isDosing = (c) => /^(ph|ec|orp|ms\/cm|[µμu]s\/cm)$/i.test(c.unit.trim()) || /^(ph|ec|orp)(_|$)|_(ph|ec|orp)$/.test(c.key);
 
-export async function automationTab(body, getProject, values, onStopChange, press, machine) {
+export async function automationTab(body, getProject, values, onStopChange, press, machine, addOutput) {
   const project = getProject(), base = `/api/projects/${project.id}`;
   const channels = () => getProject().channelDefs;
   const channel = (k) => channels().find((c) => c.key === k);
@@ -54,7 +54,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
       if (e.code === 'automation_changed') await refresh();
       throw e;
     }
-    toast(was && !a.enabled ? 'Saved. Automation is off until you preview it and switch it on again.' : ok || 'Saved', was && !a.enabled ? '' : 'ok');
+    toast(was && !a.enabled ? 'Saved. Automation is off until you preview it and switch it on again.' : (typeof ok === 'function' ? ok() : ok) || (patch.programs && !a.simulation ? 'Saved. It does not run on live hardware yet.' : 'Saved'), was && !a.enabled ? '' : 'ok');
   }
   const putProgram = (p) => save({ programs: a.doc.programs.some((x) => x.id === p.id) ? a.doc.programs.map((x) => (x.id === p.id ? p : x)) : [...a.doc.programs, p] });
 
@@ -72,7 +72,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
     }
     if (nothing()) {
       return h('section.card', blank(machine ? { ic: 'bolt', title: 'The machine runs by itself', text: 'Its own controller decides when to mix, check and deliver. There is nothing to schedule here.', action: h('a.btn', { href: `#/p/${project.id}/dashboard` }, 'See what it is doing') }
-        : { ic: 'bolt', title: 'Nothing to switch yet', text: 'Schedules, rules and limits are for outputs such as a pump or a fan, and this project has none. Ask your AI to add them, or paste a design on the AI tab.', action: h('a.btn', { href: `#/p/${project.id}/ai` }, 'Go to the AI tab') }));
+        : { ic: 'bolt', title: 'Nothing to switch yet', text: 'Schedules, rules and limits are for outputs such as a pump or a fan, and this project has none. ' + (addOutput ? 'Add one here, or ask your AI to design them.' : 'Ask your AI to design them, or paste a design on the AI tab.'), action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, addOutput ? h('button.btn.primary', { type: 'button', on: { click: addOutput } }, icon('plus', 14), 'Add output') : null, h('a.btn', { href: `#/p/${project.id}/ai` }, 'Go to the AI tab')) }));
     }
     const programs = a.doc.programs.filter((p) => p.on);
     const text = a.enabled ? 'Your schedules and rules are running, in Simulation.'
@@ -104,8 +104,9 @@ export async function automationTab(body, getProject, values, onStopChange, pres
     };
     show();
     chips.push(show);
+    const ran = !L ? '' : a.simulation ? ` · Ran ${duration(o.todayMs / 1000)} today` : o.todayMs ? ` · Counted as on for ${duration(o.todayMs / 1000)} today` : '';
     return h('li.auto-out', h('div.grow', h('div.row.wrap', h('b', c.label), chip), h('div.small', why),
-      h('div.small.faint', a.broken ? 'Limits unknown' : lines.length ? lines.join(' · ') : 'No limits', L ? ` · Ran ${duration(o.todayMs / 1000)} today` : '')),
+      h('div.small.faint', a.broken ? 'Limits unknown' : lines.length ? lines.join(' · ') : 'No limits', ran)),
     h('div.row.wrap', o.manualLeftMs !== null ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: back to automatic`, on: { click: () => run('automation/manual', { channel: c.key }, 'Automatic again') } }, 'Back to automatic')
       : o.automatic ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: set by hand`, on: { click: () => manualDialog({ output: c, current: v, save: async (value, minutes) => {
         const pressed = press();
@@ -118,15 +119,17 @@ export async function automationTab(body, getProject, values, onStopChange, pres
           take(await (await import('../dosing/ask.js')).askAndSend(e, () => send({ ...press(), source: pressed.source, overDay: pressed.pressed })));
         }
       } }) } }, 'By hand') : null,
-    a.broken ? null : h('button.btn.sm', { type: 'button', 'aria-label': `Limits for ${c.label}`, on: { click: () => limitsDialog({ output: c, limits: L, channels: channels(), zone: projectClock(zoneOf()).name, save: (next) => { const limits = { ...a.doc.limits, [c.key]: next }; if (!next) delete limits[c.key]; return save({ limits }, 'Limits saved. They hold from now on.'); } }) } }, 'Limits')));
+    a.broken ? null : h('button.btn.sm', { type: 'button', 'aria-label': `Limits for ${c.label}`, on: { click: () => limitsDialog({ output: c, limits: L, channels: channels(), zone: projectClock(zoneOf()).name, save: (next) => { const limits = { ...a.doc.limits, [c.key]: next }; if (!next) delete limits[c.key]; return save({ limits }, () => (a.unprotected.length ? `Limits saved in the hub. Not confirmed yet by: ${a.unprotected.join(', ')}` : 'Limits saved. They hold from now on.')); } }) } }, 'Limits')));
   }
 
   function programRow(p) {
     const fault = a.enabled && p.on ? a.faults[p.id] : null;
     const edit = () => (p.type === 'schedule' ? scheduleDialog : ruleDialog)({ program: p, outputs: outputs(), sensors: sensors(), limits: a.doc.limits, batches, save: putProgram });
     const usable = channel(p.output) && (p.type === 'schedule' || channel(p.sensor));
-    return h('li.auto-out', toggle(p.on, (on) => putProgram({ ...p, on }).catch((e) => { say(e); draw(); }), `${p.name} is on`),
-      h('div.grow', h('b', p.name), h('div.small.muted', describe(p, channel, batches)), fault ? h('div.small.warn-text', `Not running: ${fault}`) : null),
+    // The switch means "include it". It is green only while it really runs.
+    const idle = p.on && !a.enabled ? a.simulation ? 'Not running: automation is off.' : 'Not running: schedules and rules do not switch live hardware yet.' : null;
+    return h('li.auto-out', { class: idle ? 'idle' : '' }, toggle(p.on, (on) => putProgram({ ...p, on }).catch((e) => { say(e); draw(); }), `${p.name} is on`),
+      h('div.grow', h('b', p.name), h('div.small.muted', describe(p, channel, batches)), fault ? h('div.small.warn-text', `Not running: ${fault}`) : idle ? h('div.small.faint', idle) : null),
       h('div.row', usable ? h('button.btn.sm.ghost', { type: 'button', 'aria-label': `Edit ${p.name}`, on: { click: edit } }, icon('cog', 15)) : null,
         h('button.btn.sm.ghost', { type: 'button', 'aria-label': `Delete ${p.name}`, on: { click: async () => {
           if (await confirmDialog('Delete this?', `“${p.name}” will be removed.`, 'Delete')) await save({ programs: a.doc.programs.filter((x) => x.id !== p.id) }, 'Deleted').catch(say);
@@ -183,6 +186,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
     clear(list).append(h('section.card.mt-lg', h('div.row.between.wrap', h('h2', 'Schedules and rules'),
       outputs().length && !a.broken ? h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: () => add(scheduleDialog) } }, icon('plus', 14), 'Schedule'),
         sensors().length ? h('button.btn.sm', { type: 'button', on: { click: () => add(ruleDialog, { sensors: sensors() }) } }, icon('plus', 14), 'Rule') : null) : null),
+    !a.simulation ? h('p.small.warn-text.mt', 'These do not switch live hardware yet. You can prepare them here and try them in Simulation, which shows made-up values instead of your real ones.') : null,
     a.doc.programs.length ? h('ul.plain.mt', a.doc.programs.map(programRow)) : h('p.muted.mt', 'A schedule switches something by the clock. A rule follows a sensor.'),
     a.doc.programs.length ? h('p.small.faint.mt', `Times are in the time zone ${a.doc.timeZone.replaceAll('_', ' ')}.`) : null));
     if (previewFor !== a.base + a.previewed) drawPreviewCard();
