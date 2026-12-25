@@ -33,6 +33,7 @@ SILENT_SECONDS = 8         # longer than this, it says nothing at all
 LARGEST = 8 * 1024 * 1024  # bytes in an answer
 ROUND_SECONDS = 5          # between looks at the sensors that were picked
 LOOK_SECONDS = 60          # between looks at everything there is
+GAP_SECONDS = 120          # not looked for longer than this: what happened meanwhile is not known
 WANTED_SECONDS = 60        # a sensor that was not asked for in this time was given up
 GONE_SECONDS = 30          # without an answer from Home Assistant, a reading counts for this long
 MOST_KEPT = 10_000         # names of what is gone
@@ -386,6 +387,7 @@ class Source:
         self.heard, self.wanted, self.listed, self.known_from = {}, {}, None, None
         self.before = {}    # name -> Report
         self.returned = {}  # those that were away: None, or when the first report after that was made
+        self.gap = False    # was there no look for a while before the last one?
         self.closing, self.hurry = threading.Event(), threading.Event()
         threading.Thread(target=self.run, name=KEY, daemon=True).start()
 
@@ -453,12 +455,14 @@ class Source:
         now, clock = time.monotonic(), time.time()
         wanted = [name for name, at in list(self.wanted.items()) if now - at < WANTED_SECONDS]
         # By both clocks: one of them stops while the computer sleeps.
-        due = self.listed is None or max(now - self.listed[0], abs(clock - self.listed[1])) >= LOOK_SECONDS or len(wanted) > SINGLE
+        passed = max(now - self.listed[0], abs(clock - self.listed[1])) if self.listed else GAP_SECONDS  # also after an error
+        due = passed >= LOOK_SECONDS or len(wanted) > SINGLE
         with self.server.connection(LOOK_LIMIT) as connection:
             connection.running()
             if due:
+                self.gap = passed >= GAP_SECONDS
                 self.take_all(*connection.states(), now, clock)
-                self.listed = now, clock
+                self.listed, self.gap = (now, clock), False
                 return
             for name in wanted:
                 at, clock = time.monotonic(), time.time()
@@ -516,8 +520,8 @@ class Source:
             flaps = before.flaps + 1
             if flaps < ENOUGH_FLAPS:
                 real, since, known = before.real, before.since, ok and before.known
-        elif not before and ok and moment(changed) == said and their_time - said < MEMORY_SECONDS:
-            self.returned.setdefault(name, None)  # it may have come back just before this program looked
+        elif (self.gap or not before) and ok and moment(changed) == said and their_time - said < MEMORY_SECONDS:
+            self.returned[name] = None  # it may have been away and come back while nobody looked
         if known:
             since = min(since, at - max(0, their_time - real))  # how old it was already
         first = name in self.returned and self.returned[name] in (None, said)  # after it was away
@@ -657,12 +661,16 @@ def look_with_token(settings, folder, old, ask):
 
 
 def set_up(folder, ask, old):
+    again = None  # the same address, with a file for its certificate
     while True:
-        url = ask("\nAddress of your Home Assistant, such as homeassistant.local (empty if you have none): ", lambda answer: address_from(answer) if answer else None)
+        url, ca_file = again or (ask("\nAddress of your Home Assistant, such as homeassistant.local (empty if you have none): ", lambda answer: address_from(answer) if answer else None), None)
+        again = None
         if url is None:
             return old
         here = bool(old) and old["url"] == url
         settings, found = dict(old) if here else {"url": url, "token_file": "none yet"}, None
+        if ca_file:
+            settings["ca_file"] = ca_file
         try:
             if here:
                 try:
@@ -673,6 +681,11 @@ def set_up(folder, ask, old):
                 settings, found = look_with_token(settings, folder, old, ask)
         except EOFError:
             raise DeviceError("no answer, so nothing was written")
+        except ssl.SSLCertVerificationError as e:
+            print("  Its certificate is not accepted: %s" % clean(e.verify_message))
+            ca_file = ask("If it comes from a certificate authority of your own, put that one's certificate (PEM) into %s and type the name of the file (empty for another address): " % folder)
+            again = (url, ca_file) if ca_file else None
+            continue
         except (OSError, ValueError) as e:
             print("  That did not work: %s" % clean(e))
             continue

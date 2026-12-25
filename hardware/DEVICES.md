@@ -118,7 +118,7 @@ Whatever [Home Assistant](https://www.home-assistant.io/) already knows can go o
 
 **The token stays on this computer**, in a file such as `homeassistant-token-1a2b3c.txt` in the program's folder. Whoever has it can do everything that user can, so treat
 it like a password. You can delete it in the same place where you made it. The program sends it only to the address you gave. Plain `http://` works only
-on your own network, where others on that network could read it. With `https://`, the certificate must be valid, or add `"ca_file"` in `home.json`.
+on your own network, where others on that network could read it. With `https://`, the certificate must be valid. If it comes from a certificate authority of your own, the program asks for that one's certificate.
 
 **What is offered:** sensors with a number (`sensor`) and on/off sensors (`binary_sensor`). Batteries, signal strength and the like come last, and texts are left out.
 If there are more than fit in the list, disable those you don't need in Home Assistant, or let it send single ones to a secret address (**Connect equipment** on the Hardware tab).
@@ -129,7 +129,7 @@ right as what Home Assistant reports. Three things to know:
 - Some integrations tell Home Assistant only about changes. A door that nobody opens for a day then has a reading that is a day old.
 - After a start, Home Assistant repeats old states from its memory, and they look new. So the age counts as unknown for whatever was
   reported in the first 10 minutes, until the device reports again. It is also unknown after a device was away, until it has reported twice.
-  The same goes for a state that first appeared less than 10 minutes before this program started.
+  The same goes for a state that first appeared in the 10 minutes before this program started, or before it could reach Home Assistant again.
   If it was away so briefly that the program could not see it, the reading counts as old as the one before.
 - After this computer slept or its clock was set forward, the age counts as unknown until the device reports again.
 

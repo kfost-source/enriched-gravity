@@ -7,7 +7,9 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -241,6 +243,24 @@ class Readings(WithPretend):
         self.there.states["sensor.tank"]["last_reported"] = self.there.stamp(0)
         self.assertTrue(until(lambda: source.value(name)[1] is not None))
         self.assertLess(source.value(name)[1], 3)
+
+    def test_the_same_after_nobody_could_look_for_a_while(self):
+        self.tank()
+        source, name = self.ready(), "homeassistant:0a1b2c:sensor.tank"
+        self.assertIsNotNone(source.value(name)[1])
+        self.there.instead = (500, {})
+        self.assertTrue(until(lambda: self.fails(source, name)))
+        self.tank("20", steady=False)  # another state than before, from memory
+        self.there.instead = None
+        self.assertTrue(until(lambda: source.value(name)[0] == 20))
+        for _ in range(3):
+            self.assertEqual(source.value(name), (20, None))
+            time.sleep(0.3)
+        self.there.states["sensor.tank"]["last_reported"] = self.there.stamp(0)
+        self.assertTrue(until(lambda: source.value(name)[1] is not None))
+        self.tank("21", steady=False)  # while it is looked at, a new state is a new reading
+        self.assertTrue(until(lambda: source.value(name)[0] == 21))
+        self.assertIsNotNone(source.value(name)[1])
 
     def test_what_comes_from_its_memory_has_no_age(self):
         self.tank(steady=False)
@@ -543,6 +563,22 @@ class Trust(WithPretend):
             self.assertRaises(ValueError, source.value, before)
         for wrong in ("", "ABCDEF", "abc", 5, None):
             self.assertRaises(ValueError, ha.check_settings, dict(first, id=wrong))
+
+    @unittest.skipUnless(shutil.which("openssl"), "openssl makes the certificate")
+    def test_a_certificate_of_your_own(self):
+        self.tank()
+        own, key = os.path.join(self.folder, "own.pem"), os.path.join(self.folder, "own.key")
+        with open(os.path.join(self.folder, "own.cnf"), "w", encoding="utf-8") as fh:
+            fh.write("[req]\ndistinguished_name=n\nx509_extensions=x\nprompt=no\n[n]\nCN=home\n[x]\nsubjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:true\n")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", fh.name, "-keyout", key, "-out", own], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(own, key)
+        self.there.server.socket = context.wrap_socket(self.there.server.socket, server_side=True)
+        url = self.there.url.replace("http:", "https:")
+        kept = self.set_up("%s\n\n%s\nmissing.pem\n%s\nown.pem\n" % (url, url, url), None)
+        self.assertEqual((kept["url"], kept["ca_file"]), (url, "own.pem"))
+        self.assertEqual([f["label"] for f in ha.look(kept, self.folder)], ["Tank"])
+        self.assertEqual(self.set_up(url + "\n", kept), kept)
 
     def test_a_token_goes_only_where_it_belongs(self):
         """devices.json may use the file of the token from before."""
