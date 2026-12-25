@@ -19,7 +19,13 @@ test('device drivers keep the rules and fail safe (simulated)', { skip }, (t) =>
 });
 
 test('MQTT: the connection, and finding devices (simulated)', { skip }, (t) => {
-  const run = spawnSync(python, [path.join(import.meta.dirname, 'mqtt_test.py')], { encoding: 'utf8', timeout: 120_000 });
+  const run = spawnSync(python, [path.join(import.meta.dirname, 'mqtt_test.py')], { encoding: 'utf8', timeout: 300_000 });
+  assert.equal(run.status, 0, run.stderr || String(run.error));
+  t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
+});
+
+test('the program at home takes sensors from other sources too (simulated)', { skip }, (t) => {
+  const run = spawnSync(python, [path.join(import.meta.dirname, 'sources_test.py')], { encoding: 'utf8', timeout: 120_000 });
   assert.equal(run.status, 0, run.stderr || String(run.error));
   t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
 });

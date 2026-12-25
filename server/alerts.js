@@ -7,7 +7,7 @@ import { log } from './log.js';
 import { col, db, dispensable } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
-import { latest, broadcast, linksOf, nodeView, quietOf } from './telemetry.js';
+import { arrivals, latest, broadcast, linksOf, nodeView, quietOf } from './telemetry.js';
 import { automationState } from './automation.js';
 import { JUST_STOPPED } from './limits.js';
 import { doubtfulDate, mayClean } from './lived.js';
@@ -47,7 +47,7 @@ const q = {
  * 'bad' (a problem), 'ok' (clearly none), 'between' (too close to call) or 'unknown' (nothing recent
  * to go by). What is not in the list at all does not exist any more.
  */
-export function look(project, readings, nodes, t, lastSeenOf = () => null, auto = null, links = [], quiet = {}, backAt = () => undefined) {
+export function look(project, readings, nodes, t, lastSeenOf = () => null, auto = null, links = [], quiet = {}, arrived = {}, backAt = () => undefined) {
   const out = [];
   const live = !project.sim?.enabled;
   // A time in the future was written before the clock was set back, so it proves nothing about now.
@@ -57,9 +57,11 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
   for (const c of project.channels) {
     if (c.kind !== 'sensor') continue;
     const silent = (live && quiet[c.key]) || SILENT; // equipment on a link may speak only now and then
-    const r = readings[c.key], recent = !!r && !ahead(r.t) && t - r.t <= silent;
+    const r = readings[c.key], heard = arrived[c.key]?.heard ?? r?.t, repeated = arrived[c.key]?.repeated;
+    // A program that repeats its readings vouches for an old one, too: some sensors speak once an hour. It leaves out those that are gone.
+    const recent = !!r && r.t !== null && !ahead(r.t) && (t - r.t <= silent || (repeated && t - heard <= SILENT));
     const onOff = c.type === 'boolean';
-    const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, onOff, at: r?.t };
+    const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, onOff, at: heard };
     const v = r?.v, span = c.max - c.min;
     // To end, a value has to be back inside by a margin: 2% of the scale, or less in a narrow band.
     const band = c.warnLow !== undefined && c.warnHigh !== undefined ? c.warnHigh - c.warnLow : span;
@@ -76,11 +78,11 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
       out.push({ ...about, kind: 'end', value: v, bound: v >= c.max ? c.max : c.min, state: judge(top || bottom, (!watchTop || v < c.max - margin) && (!watchBottom || v > c.min + margin)) });
     }
     if (live) {
-      const seen = r && !ahead(r.t) ? r.t : Math.max(r?.t || 0, lastSeenOf(c.key) || 0);
+      const seen = r && !ahead(heard) ? heard : Math.max(heard || 0, lastSeenOf(c.key) || 0), gone = repeated ? SILENT : silent;
       // When the controller it came from is away, that is the alert. An old controller that listed the
       // sensor once, before another took over, does not count. (After a restart, its time can be a minute old.)
       const away = !online || here.some((n) => !n.online && n.channels.includes(c.key) && !(seen > n.lastSeen + (n.quiet ?? SILENT)));
-      if (seen) out.push({ ...about, kind: 'silent', hold: 0, back: HOLD_BACK, onOff: false, at: seen, value: Math.min(seen, t), bound: null, unit: '', state: ahead(seen) ? (away ? 'unknown' : 'bad') : t - seen <= FRESH ? 'ok' : away ? 'unknown' : t - seen > silent && !(t - backAt(c.key) <= silent) ? 'bad' : 'between' });
+      if (seen) out.push({ ...about, kind: 'silent', hold: 0, back: HOLD_BACK, onOff: false, at: seen, value: Math.min(seen, t), bound: null, unit: '', state: ahead(seen) ? (away ? 'unknown' : 'bad') : t - seen <= FRESH ? 'ok' : away ? 'unknown' : t - seen > gone && !(t - backAt(c.key) <= gone) ? 'bad' : 'between' });
     }
   }
   if (live) for (const n of here) if (n.lastSeen && !n.node) out.push({ kind: 'offline', subject: n.id, label: n.name, unit: '', hold: 0, back: HOLD_BACK, at: n.lastSeen, value: Math.min(n.lastSeen, t), bound: null, state: n.online ? 'ok' : ahead(n.lastSeen) || t - n.lastSeen > (n.quiet ?? SILENT) ? 'bad' : 'between' });
@@ -156,7 +158,7 @@ function watchProject(p, w, t, dt, save, auto) {
   };
   const exists = new Set();
   let changed = false;
-  for (const x of look(p, latest(p.id), nodes, t, lastSeenOf, auto, linksOf(p.id), quietOf(p.id), (channel) => w.back.get(channel))) {
+  for (const x of look(p, latest(p.id), nodes, t, lastSeenOf, auto, linksOf(p.id), quietOf(p.id), arrivals(p.id), (channel) => w.back.get(channel))) {
     const k = keyOf(p.id, x);
     let row = open.get(k);
     exists.add(k);

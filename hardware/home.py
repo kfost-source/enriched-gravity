@@ -31,6 +31,7 @@ import eg_node  # noqa: E402
 from eg_devices import DeviceError, clean  # noqa: E402
 from eg_find import TOPICS, Finder  # noqa: E402
 from eg_mqtt import Mqtt, check_settings  # noqa: E402
+from eg_sources import SOURCES  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOST_FOUND = 200           # sensors offered to the hub
@@ -87,6 +88,13 @@ def pair(url, code, name):
     return "EG_URL=%s\nEG_NODE_ID=%s\nEG_NODE_KEY=%s\n" % (url, *values)
 
 
+def possible(number):
+    number = float(number)
+    if not abs(number) <= 1e9:
+        raise ValueError("not a possible reading")
+    return number
+
+
 class Home:
     """Offers the sensors that were found, and reads the ones that the owner has added in the app."""
 
@@ -96,6 +104,7 @@ class Home:
         self.offered, self.confirmed, self.sent_at, self.turn = {}, None, None, True
         self.found, self.told, self.started = [], False, time.monotonic()
         self.looked, self.picked, self.readings, self.left_out = 0, [], {}, 0
+        self.sources, self.lists = {}, {}  # of the modules in eg_sources.py, by their KEY; "" is MQTT
 
     def feed(self, topic, payload):
         with self.lock:
@@ -105,13 +114,29 @@ class Home:
         """What can be offered now, by name."""
         with self.lock:
             heard = self.finder.fresh()
-        if heard is None:
-            return
+        news = heard is not None
         try:
-            self.offer(self.finder.results(heard))  # without the lock, so that messages go on arriving
+            if news:
+                self.lists[""] = self.finder.results(heard)  # without the lock, so that messages go on arriving
+            for key, source in self.sources.items():
+                news = self.look_at(key, source) or news
+            if news:
+                self.offer([f for found in self.lists.values() for f in found])
         except Exception:
             self.finder.news = True  # look at it again
             raise
+
+    def look_at(self, key, source):
+        """One source that fails doesn't hide what the others have found."""
+        try:
+            found = source.results()
+            if found is None:
+                return False
+            self.lists[key] = [dict(f, source=key) for f in found if "problem" in f or f["name"].startswith(key + ":")]
+            return True
+        except Exception as e:
+            self.log("[home] %s: %s" % (key, clean(str(e) or type(e).__name__)[:200]))
+            return False
 
     def offer(self, found):
         """Make the list for the hub. Picked ones go first, so that none of them is cut off."""
@@ -135,22 +160,25 @@ class Home:
         return {k: f[k] for k in ("name", "label", "unit", "type")}
 
     def value(self, name):
+        """What is sent for this name: the reading, or [reading, its age] if it is not from just now."""
         f = self.offered[name]
-        s = f["settings"]
-        if name not in self.readings:
-            self.readings[name] = self.mqtt.reading(s["value"], [s.get("online"), s.get("online_too")], s["stale_after"])
-        reading = self.readings[name]
-        if f["type"] == "boolean":
-            return reading.one_of(s["on"], s["off"])
-        number = float(reading.number())
-        if not abs(number) <= 1e9:
-            raise ValueError("not a possible reading")
-        return number
+        if f.get("source"):
+            value, age = self.sources[f["source"]].value(name)
+            if f["type"] == "boolean" and not isinstance(value, bool):
+                raise ValueError("neither on nor off")
+        else:
+            s = f["settings"]
+            if name not in self.readings:
+                self.readings[name] = self.mqtt.reading(s["value"], [s.get("online"), s.get("online_too")], s["stale_after"])
+            reading = self.readings[name]
+            value = reading.one_of(s["on"], s["off"]) if f["type"] == "boolean" else reading.number()
+            age = reading.source.age
+        return eg_node.with_age(value if f["type"] == "boolean" else possible(value), age)
 
     # -- called by eg_node.Node for each message and each signed reply ------- #
 
     def outgoing(self):
-        if not self.share or not self.mqtt:
+        if not self.share or not (self.mqtt or self.sources):
             return {}
         now = time.monotonic()
         if not self.looked or not self.offered or now - self.looked >= LOOK_SECONDS:
@@ -233,31 +261,51 @@ def set_up_mqtt(folder):
 
 def set_up(folder):
     """The questions of the first start. Returns what is kept in home.json."""
-    server, share = set_up_mqtt(folder), False
-    if server:
-        finder = Finder()
-        client = Mqtt(server, folder, print, finder.feed)
-        for topic in TOPICS:
-            client.subscribe(topic)
-        print("Looking for devices ...", flush=True)
-        client.wait(8)
-        time.sleep(6)
-        client.close()
-        found = finder.results()
-        sensors = [f for f in found if "problem" not in f and not f["output"]]
-        switches = [f for f in found if "problem" not in f and f["output"]]
-        for f in sensors:
-            print("  %s%s" % (f["label"], " (%s)" % f["unit"] if f["unit"] else ""))
-        for f in found:
-            if "problem" in f:
-                print("  not usable: %s: %s" % (f["label"], f["problem"]))
-        if not sensors:
-            print("No sensors found yet. They are added when they appear.")
-        print("\nThe hub needs these names, so that you can choose in the app. No reading is sent before you add it there.")
-        share = ask("Send the names of the sensors found, now and later, to your hub? (yes or no): ", yes_or_no)
-        if switches:
-            print("\n%d switches were found too. For safety, those are approved on this computer: see DEVICES.md, \"The program at home\"." % len(switches))
-    return {"mqtt": server, "share": share}
+    server = set_up_mqtt(folder)
+    switches = look_for_mqtt(server, folder) if server else []
+    settings = {"mqtt": server, "share": False}
+    for source in SOURCES:
+        settings[source.KEY] = source.set_up(folder, ask, None)
+    ask_to_share(settings)
+    if switches:
+        print("\n%d switches were found too. For safety, those are approved on this computer: see DEVICES.md, \"The program at home\"." % len(switches))
+    return settings
+
+
+def ask_to_share(settings):
+    if not settings["share"] and any(settings.get(key) for key in ["mqtt"] + [source.KEY for source in SOURCES]):
+        print("\nThe hub needs the names of the sensors, so that you can choose in the app. No reading is sent before you add it there.")
+        settings["share"] = ask("Send the names of the sensors found, now and later, to your hub? (yes or no): ", yes_or_no)
+
+
+def set_up_more(settings, folder, wanted):
+    """The questions of one source (--add), or of those that this program did not know yet when home.json was made."""
+    for source in SOURCES:
+        if source.KEY == wanted or (wanted is None and source.KEY not in settings):
+            settings[source.KEY] = source.set_up(folder, ask, settings.get(source.KEY))
+    ask_to_share(settings)
+
+
+def look_for_mqtt(server, folder):
+    """Print what is there. Returns the switches."""
+    finder = Finder()
+    client = Mqtt(server, folder, print, finder.feed)
+    for topic in TOPICS:
+        client.subscribe(topic)
+    print("Looking for devices ...", flush=True)
+    client.wait(8)
+    time.sleep(6)
+    client.close()
+    found = finder.results()
+    sensors = [f for f in found if "problem" not in f and not f["output"]]
+    for f in sensors:
+        print("  %s%s" % (f["label"], " (%s)" % f["unit"] if f["unit"] else ""))
+    for f in found:
+        if "problem" in f:
+            print("  not usable: %s: %s" % (f["label"], f["problem"]))
+    if not sensors:
+        print("No sensors found yet. They are added when they appear.")
+    return [f for f in found if "problem" not in f and f["output"]]
 
 
 def read_settings(path):
@@ -267,6 +315,9 @@ def read_settings(path):
         raise ValueError("home.json is not in order. Delete it to answer the questions again")
     if settings.get("mqtt") is not None:
         check_settings(settings["mqtt"])
+    for source in SOURCES:
+        if settings.get(source.KEY) is not None:
+            source.check_settings(settings[source.KEY])
     return settings
 
 
@@ -283,11 +334,21 @@ def start(args):
         print("Connected to your hub. The key is in %s" % env)
     if not os.path.exists(env):
         raise DeviceError("not connected to a hub yet. Copy the line from the Hardware tab of your project")
-    if not os.path.exists(kept):
+    first = not os.path.exists(kept)
+    if first:
         write_private(kept, json.dumps(set_up(folder), indent=2) + "\n")
     settings = read_settings(kept)
+    # Outputs must be made safe without waiting for answers, so with devices.json it asks only for --add.
+    new = not first and any(source.KEY not in settings for source in SOURCES) and not os.path.exists(listed) and sys.stdin and sys.stdin.isatty()
+    if (args.add and not first) or new:
+        set_up_more(settings, folder, args.add)
+        write_private(kept, json.dumps(settings, indent=2) + "\n")
 
     home = Home(settings["share"])
+    if home.share:
+        for source in SOURCES:
+            if settings.get(source.KEY) is not None:
+                home.sources[source.KEY] = source.start(settings[source.KEY], folder, eg_node.log)
     if settings.get("mqtt"):
         home.mqtt = Mqtt(settings["mqtt"], folder, eg_node.log, home.feed)
         if home.share:
@@ -319,6 +380,9 @@ def main():
     ap.add_argument("code", nargs="?", help="the one-time code from the Hardware tab, the first time only")
     ap.add_argument("--name", default=clean(socket.gethostname()) or "Home", help="how the hub calls this computer (default: its own name)")
     ap.add_argument("--folder", default=os.path.join(os.path.expanduser("~"), "enriched-gravity-home"), help="where the key and the settings are kept (default: enriched-gravity-home in your user folder)")
+    if SOURCES:
+        ap.add_argument("--add", choices=[source.KEY for source in SOURCES], help="ask again about one kind of device: " + ", ".join("%s (%s)" % (source.KEY, source.TITLE) for source in SOURCES))
+    ap.set_defaults(add=None)
     ap.add_argument("--interval", type=float, default=2.0, help="seconds between messages to the hub (default 2)")
     args = ap.parse_args()
     for stream in (sys.stdout, sys.stderr):

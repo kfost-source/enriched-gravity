@@ -6,7 +6,7 @@ const drivers = ['analog', 'ds18b20', 'ezo_ec', 'ezo_ph', 'flow_pulse', 'level_s
  */
 export const HARDWARE_FILES = [
   'DEVICES.md', 'README.md', 'devices.py', 'eg_check.py', 'eg_devices.py', 'eg_fake.py', 'eg_find.py', 'eg_io.py', 'eg_mqtt.py',
-  'eg_node.py', 'eg_topics.py', 'home.py',
+  'eg_node.py', 'eg_sources.py', 'eg_topics.py', 'home.py',
   'micropython/README.md', 'micropython/eg_board.py', 'micropython/eg_limits.py', 'micropython/main.py',
   ...drivers.flatMap((d) => ['driver.json', 'driver.py', 'fake.py'].map((f) => `drivers/${d}/${f}`)),
 ];
