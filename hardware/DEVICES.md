@@ -116,7 +116,7 @@ Whatever [Home Assistant](https://www.home-assistant.io/) already knows can go o
    `python3 hardware/home.py --add homeassistant`.
 5. Pick the sensors on the **Hardware** tab of your project.
 
-**The token stays on this computer**, in `homeassistant-token.txt` in the program's folder. Whoever has it can do everything that user can, so treat
+**The token stays on this computer**, in a file such as `homeassistant-token-1a2b3c.txt` in the program's folder. Whoever has it can do everything that user can, so treat
 it like a password. You can delete it in the same place where you made it. The program sends it only to the address you gave. Plain `http://` works only
 on your own network, where others on that network could read it. With `https://`, the certificate must be valid, or add `"ca_file"` in `home.json`.
 
@@ -129,6 +129,7 @@ right as what Home Assistant reports. Three things to know:
 - Some integrations tell Home Assistant only about changes. A door that nobody opens for a day then has a reading that is a day old.
 - After a start, Home Assistant repeats old states from its memory, and they look new. So the age counts as unknown for whatever was
   reported in the first 10 minutes, until the device reports again. It is also unknown after a device was away, until it has reported twice.
+  The same goes for a state that first appeared less than 10 minutes before this program started.
   If it was away so briefly that the program could not see it, the reading counts as old as the one before.
 - After this computer slept or its clock was set forward, the age counts as unknown until the device reports again.
 
@@ -136,12 +137,13 @@ right as what Home Assistant reports. Three things to know:
 
 **What a sensor or switch is called:** this program goes by the entity ID, as Home Assistant itself does. If you give the entity ID of one device to another there,
 that one takes its place here too, so remove the old one from your project first, or from `devices.json`. If you change to another Home Assistant, say so when
-`--add homeassistant` asks. Its sensors then count as new ones.
+`--add homeassistant` asks. Its sensors then count as new ones, and so does everything after `home.json` was deleted: add them again in the app.
+Switches in `devices.json` keep the address and the token from before. To use those of the new one, find and approve them again.
 
-**Switches, lights and fans** need your approval on this computer, like all outputs:
+**Switches, lights and fans** need your approval on this computer, like all outputs. `--add homeassistant` shows the name of the file with the token:
 
 ```bash
-python3 hardware/devices.py find homeassistant.local --token-file homeassistant-token.txt --out ~/enriched-gravity-home/devices.json
+python3 hardware/devices.py find homeassistant.local --token-file homeassistant-token-1a2b3c.txt --out ~/enriched-gravity-home/devices.json
 python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json
 ```
 
@@ -152,7 +154,7 @@ What [the section about MQTT](#devices-on-your-network) says about switches on a
 One `devices.json` can have outputs from Home Assistant and from an MQTT server. `find` writes the file for one of them; add the other by hand:
 
 ```json
-"io": { "homeassistant": { "url": "http://homeassistant.local:8123", "token_file": "homeassistant-token.txt" } }
+"io": { "homeassistant": { "url": "http://homeassistant.local:8123", "token_file": "homeassistant-token-1a2b3c.txt" } }
 ```
 
 All of this was tested with a pretend Home Assistant only.

@@ -26,6 +26,7 @@ import eg_io  # noqa: E402
 import home  # noqa: E402
 
 TOKEN = "a-secret.token_1"
+TOKEN_FILE = "homeassistant-token.txt"
 DAY = 86400
 
 
@@ -137,8 +138,8 @@ class WithPretend(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = folder.name
-        ha.save_token(os.path.join(self.folder, ha.TOKEN_FILE), TOKEN)
-        self.settings = {"url": self.there.url, "token_file": ha.TOKEN_FILE}
+        ha.save_token(os.path.join(self.folder, TOKEN_FILE), TOKEN)
+        self.settings = {"url": self.there.url, "token_file": TOKEN_FILE, "id": "0a1b2c"}
         self.patch(ha, "ROUND_SECONDS", 0.1)
         self.patch(ha, "LOOK_SECONDS", 0.3)
         self.patch(ha, "SILENT_SECONDS", 1)
@@ -158,8 +159,11 @@ class WithPretend(unittest.TestCase):
         self.assertTrue(until(lambda: source.results() is not None), source.problem)
         return source
 
-    def tank(self, state="19.5", age=0, **more):
+    def tank(self, state="19.5", age=0, steady=True, **more):
+        """`steady`: it had reported this state for an hour already."""
         self.there.set("sensor.tank", state, age, **{"unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Tank", **more})
+        if steady:
+            self.there.states["sensor.tank"]["last_changed"] = self.there.stamp(age + 3600)
 
 
 class Readings(WithPretend):
@@ -177,8 +181,8 @@ class Readings(WithPretend):
         listed = []
         self.assertTrue(until(lambda: listed.extend(source.results() or ()) or listed))
         self.assertEqual([(f["name"], f["label"], f["unit"], f["type"], f["output"]) for f in listed], [
-            ("homeassistant:binary_sensor.door", "Door", "", "boolean", False), ("homeassistant:sensor.tank", "Tank", "°C", "number", False),
-            ("homeassistant:sensor.b", "?[2J", "", "number", False), ("homeassistant:sensor.phone", "A phone", "%", "number", False)])
+            ("homeassistant:0a1b2c:binary_sensor.door", "Door", "", "boolean", False), ("homeassistant:0a1b2c:sensor.tank", "Tank", "°C", "number", False),
+            ("homeassistant:0a1b2c:sensor.b", "?[2J", "", "number", False), ("homeassistant:0a1b2c:sensor.phone", "A phone", "%", "number", False)])
         self.assertIsNone(source.results(), "nothing new")
         found = {f["name"]: f for f in ha.look(self.settings, self.folder)}
         self.assertEqual(found["homeassistant:switch.pump"]["settings"], {"entity": "switch.pump"})
@@ -188,25 +192,25 @@ class Readings(WithPretend):
         self.tank(age=75)
         self.there.set("binary_sensor.door", "on", age=3 * DAY)
         source = self.ready()
-        value, age = source.value("homeassistant:sensor.tank")
+        value, age = source.value("homeassistant:0a1b2c:sensor.tank")
         self.assertEqual(value, 19.5)
         self.assertTrue(74 <= age <= 80, age)
-        value, age = source.value("homeassistant:binary_sensor.door")
+        value, age = source.value("homeassistant:0a1b2c:binary_sensor.door")
         self.assertIs(value, True)
         self.assertGreaterEqual(age, 3 * DAY - 1)
         self.tank("20.25")
-        self.assertTrue(until(lambda: source.value("homeassistant:sensor.tank")[0] == 20.25))
-        self.assertLess(source.value("homeassistant:sensor.tank")[1], 3)
+        self.assertTrue(until(lambda: source.value("homeassistant:0a1b2c:sensor.tank")[0] == 20.25))
+        self.assertLess(source.value("homeassistant:0a1b2c:sensor.tank")[1], 3)
         self.assertIn(("GET", "/api/states/sensor.tank"), self.there.asked)
         for word in ("unavailable", "unknown", "warm", "", "nan", None, ["on"], True):
             self.tank(word)
             with self.subTest(word):
-                self.assertTrue(until(lambda: self.fails(source, "homeassistant:sensor.tank")))
+                self.assertTrue(until(lambda: self.fails(source, "homeassistant:0a1b2c:sensor.tank")))
         self.tank("21")
-        self.assertTrue(until(lambda: source.value("homeassistant:sensor.tank")[0] == 21))
+        self.assertTrue(until(lambda: source.value("homeassistant:0a1b2c:sensor.tank")[0] == 21))
         del self.there.states["sensor.tank"]
-        self.assertTrue(until(lambda: self.fails(source, "homeassistant:sensor.tank")))
-        self.assertRaises(KeyError, source.value, "homeassistant:switch.none")
+        self.assertTrue(until(lambda: self.fails(source, "homeassistant:0a1b2c:sensor.tank")))
+        self.assertRaises(KeyError, source.value, "homeassistant:0a1b2c:switch.none")
 
     def fails(self, source, name):
         try:
@@ -217,23 +221,35 @@ class Readings(WithPretend):
     def test_the_age_goes_on_while_nobody_answers(self):
         self.tank()
         source = self.ready()
-        name = "homeassistant:sensor.tank"
-        begin = source.heard[name][:3]
+        name = "homeassistant:0a1b2c:sensor.tank"
+        inside = "homeassistant:sensor.tank"
+        begin = source.heard[inside][:3]
         source.closing.set()
         time.sleep(0.6)
-        source.heard[name] = begin + (5, time.monotonic() - 20, time.time() - 20)
+        source.heard[inside] = begin + (5, time.monotonic() - 20, time.time() - 20)
         self.assertGreaterEqual(source.value(name)[1], 25)
-        source.heard[name] = begin + (5, time.monotonic(), time.time() - 100)
+        source.heard[inside] = begin + (5, time.monotonic(), time.time() - 100)
         self.assertTrue(self.fails(source, name), "the computer has slept")
 
+    def test_a_state_that_appeared_just_before_has_no_age_until_the_next_report(self):
+        """It may have come from memory when an integration was loaded again."""
+        self.tank(age=5, steady=False)
+        source, name = self.ready(), "homeassistant:0a1b2c:sensor.tank"
+        for _ in range(3):
+            self.assertEqual(source.value(name), (19.5, None))
+            time.sleep(0.3)
+        self.there.states["sensor.tank"]["last_reported"] = self.there.stamp(0)
+        self.assertTrue(until(lambda: source.value(name)[1] is not None))
+        self.assertLess(source.value(name)[1], 3)
+
     def test_what_comes_from_its_memory_has_no_age(self):
-        self.tank()
+        self.tank(steady=False)
         self.there.set("zone.home", "0", age=60)  # it started a minute ago
         source = self.ready()
-        self.assertEqual(source.value("homeassistant:sensor.tank"), (19.5, None))
+        self.assertEqual(source.value("homeassistant:0a1b2c:sensor.tank"), (19.5, None))
         self.there.set("zone.home", "0", age=ha.MEMORY_SECONDS + 5)
         self.tank("20")
-        self.assertTrue(until(lambda: source.value("homeassistant:sensor.tank")[1] is not None))
+        self.assertTrue(until(lambda: source.value("homeassistant:0a1b2c:sensor.tank")[1] is not None))
 
     def test_the_first_state_after_being_away_has_no_age(self):
         self.tank()
@@ -245,7 +261,7 @@ class Readings(WithPretend):
         self.comes_back(self.ready())
 
     def comes_back(self, source):
-        name = "homeassistant:sensor.tank"
+        name = "homeassistant:0a1b2c:sensor.tank"
         self.assertIsNotNone(source.value(name)[1])
         for away in ("unavailable", None):
             if away:
@@ -263,14 +279,14 @@ class Readings(WithPretend):
     def test_a_state_that_changed_unseen_counts_as_old_as_before(self):
         """Away and back between two looks: the same state, but "changed" again."""
         self.tank(age=500)
-        source, name = self.ready(), "homeassistant:sensor.tank"
+        source, name = self.ready(), "homeassistant:0a1b2c:sensor.tank"
         self.assertGreaterEqual(source.value(name)[1], 498)
         self.tank()
-        self.assertTrue(until(lambda: source.before[name].flaps == 1))
+        self.assertTrue(until(lambda: source.before["homeassistant:sensor.tank"].flaps == 1))
         time.sleep(0.5)
         self.assertGreaterEqual(source.value(name)[1], 498)
         self.tank()  # once more
-        self.assertTrue(until(lambda: source.before[name].flaps == 2))
+        self.assertTrue(until(lambda: source.before["homeassistant:sensor.tank"].flaps == 2))
         self.assertGreaterEqual(source.value(name)[1], 498)
         self.there.states["sensor.tank"]["last_reported"] = self.there.stamp(0)  # another report: the device is there
         self.assertTrue(until(lambda: source.value(name)[1] < 5))
@@ -306,16 +322,17 @@ class Readings(WithPretend):
     def test_after_sleep_everything_is_looked_at_again(self):
         self.tank()
         self.patch(ha, "LOOK_SECONDS", 60)
-        source, name = self.ready(), "homeassistant:sensor.tank"
+        source, name = self.ready(), "homeassistant:0a1b2c:sensor.tank"
         self.assertIsNotNone(source.value(name)[1])
         self.there.set("zone.home", "0", age=60)  # Home Assistant started anew meanwhile
+        self.there.states["sensor.tank"]["last_changed"] = self.there.stamp(0)
         source.listed = (source.listed[0], source.listed[1] - 100)  # only one of the clocks went on
         self.assertTrue(until(lambda: source.value(name)[1] is None))
 
     def test_answers_that_trickle_in_end(self):
         self.tank()
         self.patch(ha, "LOOK_LIMIT", 1)
-        source, name = self.ready(), "homeassistant:sensor.tank"
+        source, name = self.ready(), "homeassistant:0a1b2c:sensor.tank"
         for more in (b"", b"Connection: close\r\n"):
             self.there.trickle = b"HTTP/1.1 200 OK\r\nContent-Length: 9000\r\n" + more + b"\r\n"
             self.assertTrue(until(lambda: self.fails(source, name) and "too long to answer" in source.problem))
@@ -326,9 +343,9 @@ class Readings(WithPretend):
         self.tank()
         self.there.ends = True
         source = self.ready()
-        self.assertEqual(source.value("homeassistant:sensor.tank")[0], 19.5)
+        self.assertEqual(source.value("homeassistant:0a1b2c:sensor.tank")[0], 19.5)
         self.tank("20")
-        self.assertTrue(until(lambda: source.value("homeassistant:sensor.tank")[0] == 20))
+        self.assertTrue(until(lambda: source.value("homeassistant:0a1b2c:sensor.tank")[0] == 20))
 
     def test_while_it_starts_nothing_counts(self):
         self.tank()
@@ -336,7 +353,7 @@ class Readings(WithPretend):
         before = source.found
         self.there.running = "NOT_RUNNING"
         self.there.states.clear()
-        self.assertTrue(until(lambda: self.fails(source, "homeassistant:sensor.tank")))
+        self.assertTrue(until(lambda: self.fails(source, "homeassistant:0a1b2c:sensor.tank")))
         self.assertIn("still starting", source.problem)
         self.assertEqual(source.found, before, "nothing is taken off the list meanwhile")
 
@@ -345,7 +362,7 @@ class Readings(WithPretend):
         self.there.set("zone.home", "0", age=30 * DAY)
         self.tank(age=50)
         source = self.ready()
-        name = "homeassistant:sensor.tank"
+        name = "homeassistant:0a1b2c:sensor.tank"
         self.assertTrue(48 <= source.value(name)[1] <= 56)
         self.there.ahead -= DAY  # it goes back
         self.assertTrue(until(lambda: source.value(name)[1] is None))
@@ -367,7 +384,7 @@ class Readings(WithPretend):
 
     def test_a_new_unit_waits_until_the_hub_knows(self):
         self.tank()
-        source, name = self.ready(), "homeassistant:sensor.tank"
+        source, name = self.ready(), "homeassistant:0a1b2c:sensor.tank"
         self.tank("67", unit_of_measurement="°F")
         self.assertTrue(until(lambda: self.fails(source, name)))
         self.assertTrue(until(lambda: [f for f in source.results() or () if f["unit"] == "°F"]))
@@ -384,7 +401,7 @@ class Readings(WithPretend):
 
     def test_a_lost_connection_ends_every_reading_and_comes_back(self):
         self.tank()
-        source, name = self.ready(), "homeassistant:sensor.tank"
+        source, name = self.ready(), "homeassistant:0a1b2c:sensor.tank"
         for instead in ((500, {}), (200, b"[" * 100_000), (200, b"<html>"), (200, []), (200, b"\xff"), (404, {}), (200, b"{}", [("Content-Length", "50")]), (200, b"[1]", [("Transfer-Encoding", "chunked")])):
             self.there.instead = instead
             with self.subTest(str(instead)[:60]):
@@ -402,11 +419,11 @@ class Readings(WithPretend):
         self.patch(ha, "LOOK_SECONDS", 60)
         source = self.ready()
         for i in range(30):
-            source.value("homeassistant:sensor.s%d" % i)
+            source.value("homeassistant:0a1b2c:sensor.s%d" % i)
         time.sleep(0.5)
         self.there.asked.clear()
         self.there.set("sensor.s29", "77")
-        self.assertTrue(until(lambda: source.value("homeassistant:sensor.s29")[0] == 77))
+        self.assertTrue(until(lambda: source.value("homeassistant:0a1b2c:sensor.s29")[0] == 77))
         self.assertLessEqual({path for _, path in self.there.asked}, {"/api/states", "/api/config"})
 
 
@@ -445,7 +462,7 @@ class Trust(WithPretend):
         self.assertEqual(self.there.asked, [])
 
     def test_settings_with_mistakes(self):
-        good = {"url": "http://ha.local:8123", "token_file": "t"}
+        good = {"url": "http://ha.local:8123", "token_file": "t", "id": "0a1b2c"}
         self.assertEqual(ha.check_settings(good), good)
         for change in ({"url": "ha.local"}, {"url": "ftp://ha.local"}, {"url": "http://"}, {"url": "http://a:b@ha.local"}, {"url": "http://ha.local/lovelace"}, {"url": "http://ha.local:x"},
                        {"url": "http://ha.local\r\nX: y"}, {"url": "http://ha.local?x"}, {"url": 5}, {"token": "x"}, {"token_file": ""}, {"ca_file": "x"}):
@@ -464,25 +481,28 @@ class Trust(WithPretend):
                 ha.Server(dict(self.settings, token_file="bad"), self.folder)
             self.assertNotIn(text or "?", str(raised.exception))
         if os.name == "posix":
-            os.chmod(os.path.join(self.folder, ha.TOKEN_FILE), 0o644)
+            os.chmod(os.path.join(self.folder, TOKEN_FILE), 0o644)
             self.assertRaisesRegex(ValueError, "read by others", ha.Server, self.settings, self.folder)
 
     def test_the_questions(self):
         self.tank()
         self.there.set("switch.pump", "off")
-        os.unlink(os.path.join(self.folder, ha.TOKEN_FILE))
+        os.unlink(os.path.join(self.folder, TOKEN_FILE))
         with socket.create_server(("127.0.0.1", 0)) as free:
             closed = free.getsockname()[1]
         answers, tokens = "127.0.0.1:%d\n%s/lovelace/0\n%s\n" % (closed, self.there.url, self.there.url), ["wrong", TOKEN]
         out = io.StringIO()
         with unittest.mock.patch("sys.stdin", io.StringIO(answers)), unittest.mock.patch.object(ha.getpass, "getpass", lambda text: tokens.pop(0)), contextlib.redirect_stdout(out):
-            self.assertEqual(ha.set_up(self.folder, home.ask, None), self.settings)
+            settings = ha.set_up(self.folder, home.ask, None)
+        self.assertEqual(settings, {"url": self.there.url, "id": settings["id"], "token_file": "homeassistant-token-%s.txt" % settings["id"]})
         self.assertEqual(tokens, [], "no token is asked for before something answers there")
         said = out.getvalue()
         self.assertIn("Tank (°C)", said)
         self.assertIn("1 switches", said)
         self.assertNotIn(TOKEN, said)
-        path = os.path.join(self.folder, ha.TOKEN_FILE)
+        path = os.path.join(self.folder, settings["token_file"])
+        self.assertIn(settings["token_file"], said)
+        self.settings = settings
         with open(path, encoding="utf-8") as fh:
             self.assertEqual(fh.read().strip(), TOKEN)
         if os.name == "posix":
@@ -499,36 +519,45 @@ class Trust(WithPretend):
 
     def set_up(self, answers, old):
         """What the questions come to, with a new token, kept the way home.py keeps it."""
-        with unittest.mock.patch("sys.stdin", io.StringIO(answers)), unittest.mock.patch.object(ha.getpass, "getpass", lambda text: TOKEN), contextlib.redirect_stdout(io.StringIO()):
+        with unittest.mock.patch("sys.stdin", io.StringIO(answers)), unittest.mock.patch.object(ha.getpass, "getpass", lambda text: self.there.token), contextlib.redirect_stdout(io.StringIO()):
             return json.loads(json.dumps(ha.check_settings(ha.set_up(self.folder, home.ask, old))))
 
     def test_another_home_assistant_never_gets_the_names_of_the_one_before(self):
         self.tank()
         first, other = self.settings, self.there.url.replace("127.0.0.1", "localhost")
-        self.assertEqual(self.set_up(other + "\nyes\n", first), dict(first, url=other), "it only moved")
+        moved = self.set_up(other + "\nyes\n", first)
+        self.assertEqual((moved["url"], moved["id"]), (other, first["id"]), "it keeps its names when it moves")
         second = self.set_up(other + "\nno\n", first)
-        self.assertRegex(second["id"], "^[0-9a-f]{6}$")
-        self.assertEqual(self.set_up(first["url"] + "\nyes\n", second), dict(second, url=first["url"]), "it keeps its names when it moves")
-        third = self.set_up(first["url"] + "\nno\n", second)
-        self.assertNotIn(third["id"], ("", second["id"]))
-        self.assertIn("id", self.set_up(first["url"] + "\nno\n", None), "home.json was deleted, but there was one before")
+        again = self.set_up(self.there.url + "\n", None)  # home.json was deleted or damaged
+        self.assertEqual(len({first["id"], second["id"], again["id"]}), 3)
         # The same address and token, so nothing is asked.
-        self.assertEqual(self.set_up(first["url"] + "\n", third), third)
-        # Its token is refused: it may have been set up anew.
-        ha.save_token(os.path.join(self.folder, ha.TOKEN_FILE), "wrong")
-        self.assertNotEqual(self.set_up(first["url"] + "\nno\n", third)["id"], third["id"])
+        self.assertEqual(self.set_up(self.there.url + "\n", first), first)
 
-        source = ha.start(third, self.folder, self.said.append)
+        name, picked = "homeassistant:%s:sensor.tank" % second["id"], []
+        source = ha.start(second, self.folder, self.said.append)
         self.addCleanup(source.close)
-        found = []
-        self.assertTrue(until(lambda: found.extend(source.results() or ()) or found))
-        name = "homeassistant:%s:sensor.tank" % third["id"]
-        self.assertEqual([f["name"] for f in found], [name])
+        self.assertTrue(until(lambda: picked.extend(f["name"] for f in source.results() or ()) or picked))
+        self.assertEqual(picked, [name])
         self.assertTrue(until(lambda: source.value(name)[0] == 19.5))
-        for old in ("homeassistant:sensor.tank", "homeassistant:%s:sensor.tank" % second["id"]):
-            self.assertRaises(ValueError, source.value, old)
+        for before in ("homeassistant:sensor.tank", "homeassistant:0a1b2c:sensor.tank"):
+            self.assertRaises(ValueError, source.value, before)
         for wrong in ("", "ABCDEF", "abc", 5, None):
             self.assertRaises(ValueError, ha.check_settings, dict(first, id=wrong))
+
+    def test_a_token_goes_only_where_it_belongs(self):
+        """devices.json may use the file of the token from before."""
+        def kept(settings):
+            with open(os.path.join(self.folder, settings["token_file"]), encoding="utf-8") as fh:
+                return fh.read().strip()
+
+        self.there.token = "another.token_2"  # at the same address, as after a new installation
+        anew = self.set_up(self.there.url + "\nno\n", self.settings)
+        moved = self.set_up(self.there.url.replace("127.0.0.1", "localhost") + "\nyes\n", self.settings)
+        self.assertEqual([kept(self.settings), kept(anew), kept(moved)], [TOKEN, "another.token_2", "another.token_2"])
+        self.assertRaises(ha.WrongToken, ha.look, {"url": self.there.url, "token_file": TOKEN_FILE}, self.folder)
+        # A new token of the same one is for its switches too.
+        self.assertEqual(self.set_up(self.there.url + "\nyes\n", self.settings), self.settings)
+        self.assertEqual(kept(self.settings), "another.token_2")
 
 
 class Switching(WithPretend):
@@ -672,7 +701,7 @@ class Switching(WithPretend):
         config = os.path.join(self.folder, "devices.json")
         program = [sys.executable, os.path.join(HERE, "..", "hardware", "devices.py")]
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
-        found = subprocess.run(program + ["find", self.there.url, "--token-file", ha.TOKEN_FILE, "--out", config], input=b"all\n60\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=60)
+        found = subprocess.run(program + ["find", self.there.url, "--token-file", TOKEN_FILE, "--out", config], input=b"all\n60\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=60)
         self.assertEqual(found.returncode, 0, found.stdout.decode())
         shown = subprocess.run(program + ["approve", config], input=b"yes\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=60)
         self.assertEqual(shown.returncode, 0, shown.stdout.decode())

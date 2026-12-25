@@ -27,7 +27,6 @@ from eg_topics import as_number
 KEY = "homeassistant"
 TITLE = "the sensors that Home Assistant knows"
 MORE = "Those that you don't need can be disabled in Home Assistant, in the settings of each entity. Or let it send single ones to a secret address: see Connect equipment on the Hardware tab"
-TOKEN_FILE = "homeassistant-token.txt"
 LOOK_LIMIT = 20            # seconds for one look, all of it
 SWITCH_PAUSE = 10          # like REFUSED_SECONDS, for switches: they may have to go off
 SILENT_SECONDS = 8         # longer than this, it says nothing at all
@@ -45,22 +44,27 @@ REFUSED_SECONDS = 300      # it can lock out an address that tries a wrong token
 LESS = ("battery", "signal_strength", "duration", "data_size", "data_rate", None)  # what a device tells about itself, or what nobody named. These go last
 SWITCHES = ("switch", "light", "fan")
 ENTITY = re.compile(r"[a-z0-9_]{1,60}\.[a-z0-9_]{1,200}")
-INSTALLATION = re.compile(r"[0-9a-f]{6}")
+ID = re.compile(r"[0-9a-f]{6}")
 TOKEN = re.compile(r"[A-Za-z0-9._~+/=-]{1,2000}")
 
 
 def check_settings(value):
-    """io.homeassistant in devices.json, and "homeassistant" in home.json. The token is in a file of its own.
-    home.json may have an "id" too. It is part of the names of the sensors, so that those of another Home Assistant are never taken for them."""
-    if not isinstance(value, dict) or any(k not in ("url", "token_file", "ca_file", "id") for k in value) or not all(isinstance(value.get(k), str) for k in ("url", "token_file")):
+    """"homeassistant" in home.json. Its "id" is part of the names of the sensors: another Home Assistant gets another one, so
+    that the hub never takes a sensor there for one that was picked here."""
+    if not isinstance(value, dict) or not isinstance(value.get("id"), str) or not ID.fullmatch(value["id"]):
+        raise ValueError("homeassistant.id is not one that this program made")
+    return dict(check_server({k: v for k, v in value.items() if k != "id"}), id=value["id"])
+
+
+def check_server(value):
+    """io.homeassistant in devices.json. The token is in a file of its own."""
+    if not isinstance(value, dict) or any(k not in ("url", "token_file", "ca_file") for k in value) or not all(isinstance(value.get(k), str) for k in ("url", "token_file")):
         raise ValueError("homeassistant needs \"url\" and \"token_file\", and may have \"ca_file\"")
     if any(not isinstance(v, str) or not v or len(v) > 300 or any(ord(c) < 32 for c in v) for v in value.values()):
         raise ValueError("homeassistant: every value must be plain text")
     tls, _, _ = place(value["url"])
     if "ca_file" in value and not tls:
         raise ValueError("homeassistant.ca_file has no effect without https")
-    if "id" in value and not INSTALLATION.fullmatch(value["id"]):
-        raise ValueError("homeassistant.id is not one that this program made")
     return dict(value)
 
 
@@ -114,7 +118,7 @@ class Server:
     """An address and its token. `pause` is how long it asks nothing after a refusal."""
 
     def __init__(self, settings, folder=".", token=None, pause=REFUSED_SECONDS):
-        self.settings, self.refused, self.pause = check_settings(settings), None, pause
+        self.settings, self.refused, self.pause = check_server({k: v for k, v in settings.items() if k != "id"}), None, pause
         self.token = self.read_token(settings, folder) if token is None else token
         self.secure, self.host, self.port = place(self.settings["url"])
         self.tls = ssl.create_default_context(cafile=os.path.join(folder, self.settings["ca_file"]) if "ca_file" in self.settings else None) if self.secure else None
@@ -323,7 +327,7 @@ def describe(state):
             out["problem"] = "Home Assistant only assumes its state, so nobody could tell that it is off"
     elif kind != "binary_sensor":
         return None
-    if len(out["name"]) > 120 - 7:  # there may be an "id" in it too
+    if len(out["name"]) > 120 - 7:  # an "id" comes into it too
         out["problem"] = "its name is too long"
     return out
 
@@ -377,7 +381,7 @@ class Source:
 
     def __init__(self, settings, folder, log):
         self.server, self.log, self.problem = Server(settings, folder), log, "Home Assistant has not answered yet"
-        self.prefix = "%s:%s" % (KEY, settings["id"] + ":" if "id" in settings else "")
+        self.prefix = "%s:%s:" % (KEY, settings["id"])
         self.found, self.given, self.offered = None, None, {}
         self.heard, self.wanted, self.listed, self.known_from = {}, {}, None, None
         self.before = {}    # name -> Report
@@ -512,6 +516,8 @@ class Source:
             flaps = before.flaps + 1
             if flaps < ENOUGH_FLAPS:
                 real, since, known = before.real, before.since, ok and before.known
+        elif not before and ok and moment(changed) == said and their_time - said < MEMORY_SECONDS:
+            self.returned.setdefault(name, None)  # it may have come back just before this program looked
         if known:
             since = min(since, at - max(0, their_time - real))  # how old it was already
         first = name in self.returned and self.returned[name] in (None, said)  # after it was away
@@ -633,17 +639,21 @@ def yes(answer):
     return answer.lower() in ("yes", "y")
 
 
-def look_with_token(settings, folder, path, ask, before):
-    """Asks for a token, and keeps it only once it has worked. Was there one `before`, this may be another Home Assistant."""
+def look_with_token(settings, folder, old, ask):
+    """Asks for a token, and keeps it only once it has worked. Returns the settings that go with it, and what was found."""
     Server(settings, folder, "none").connection(5).close()  # is anything there?
-    if before and not ask("Is this the same Home Assistant as before? After a no, its sensors count as new, and you add them again in the app (yes or no): ", yes):
-        settings["id"] = secrets.token_hex(3)
+    same = bool(old) and ask("Is this the same Home Assistant as before? After a no, its sensors count as new, and you add them again in the app (yes or no): ", yes)
     print("It needs an access token. In Home Assistant, open your profile (your name, at the bottom left), then Security,\n"
           "and make one under \"Long-lived access tokens\". Better: do that as a user of its own who is no administrator.")
     token = a_token(getpass.getpass("Access token (it is not shown): ").strip())
     found = look(settings, folder, token)
-    save_token(path, token)
-    return found
+    if not same or settings["url"] != old["url"]:
+        # A file of its own: devices.json may use the one before, and that token goes to no other place. It also makes no
+        # difference then if the program ends before home.json is written.
+        new = secrets.token_hex(3)
+        settings = dict(settings, id=old["id"] if same else new, token_file="homeassistant-token-%s.txt" % new)
+    save_token(os.path.join(folder, settings["token_file"]), token)
+    return settings, found
 
 
 def set_up(folder, ask, old):
@@ -651,19 +661,16 @@ def set_up(folder, ask, old):
         url = ask("\nAddress of your Home Assistant, such as homeassistant.local (empty if you have none): ", lambda answer: address_from(answer) if answer else None)
         if url is None:
             return old
-        settings, found = {"url": url, "token_file": TOKEN_FILE}, None
-        if old and "id" in old:
-            settings["id"] = old["id"]
+        here = bool(old) and old["url"] == url
+        settings, found = dict(old) if here else {"url": url, "token_file": "none yet"}, None
         try:
-            if old and old["url"] == url:
-                settings = dict(old)
+            if here:
                 try:
                     found = look(settings, folder)
                 except (WrongToken, FileNotFoundError, ValueError) as e:
                     print("  %s" % clean(e))
             if found is None:
-                found = look_with_token(settings, folder, os.path.join(folder, settings["token_file"]), ask,
-                                        old or os.path.lexists(os.path.join(folder, TOKEN_FILE)))
+                settings, found = look_with_token(settings, folder, old, ask)
         except EOFError:
             raise DeviceError("no answer, so nothing was written")
         except (OSError, ValueError) as e:
@@ -678,5 +685,7 @@ def set_up(folder, ask, old):
             print("No sensors found yet. They are added when they appear.")
         switches = sum(1 for f in found if f["output"] and "problem" not in f)
         if switches:
-            print("%d switches were found too. For safety, those are approved on this computer: see DEVICES.md, \"Home Assistant\"." % switches)
+            print("%d switches were found too. For safety, those are approved on this computer: see DEVICES.md, \"Home Assistant\". The token is in %s." % (switches, settings["token_file"]))
+        if old and old["token_file"] != settings["token_file"]:
+            print("If devices.json has switches of Home Assistant, they still use the address and the token from before. To change that, find and approve them again.")
         return settings

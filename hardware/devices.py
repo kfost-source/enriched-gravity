@@ -151,7 +151,7 @@ def check_server(io):
             raise DeviceError("devices.json: %s" % e)
     if "homeassistant" in io:
         try:
-            eg_homeassistant.check_settings(io["homeassistant"])
+            eg_homeassistant.check_server(io["homeassistant"])
         except ValueError as e:
             raise DeviceError("devices.json: %s" % e)
 
