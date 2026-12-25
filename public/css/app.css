@@ -406,7 +406,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .page-head:has(.title) { margin-bottom: 8px; align-items: center; }
 .page-head:has(.estop-place:not(.hidden)) { flex-wrap: nowrap; }
 
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .stat { display: flex; align-items: center; gap: 14px; padding: 16px; min-width: 0; }
 .stat .sub { display: block; font-size: 12px; color: var(--faint); }
 .round { flex: none; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: var(--panel-3); color: var(--text-2); }
@@ -740,7 +740,9 @@ details.data summary { cursor: pointer; color: var(--muted); }
 
 /* ---------- responsive ---------- */
 @media (max-width: 1100px) {
-  .two { grid-template-columns: 1fr; }
+  .two, .split.late { grid-template-columns: minmax(0, 1fr); }
+  main > .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tabs .prefix { display: none; } /* or the marks beside them slip into a row of their own */
   .tier-detail { grid-template-columns: 1fr; }
 }
 @media (max-width: 860px) {
@@ -776,9 +778,9 @@ details.data summary { cursor: pointer; color: var(--muted); }
   .side-foot .drop, .menu-choice { display: none; } /* here the menu is the bar at the bottom */
   .tabbar { margin: 0 -14px 14px; padding: 0 6px; }
   .tabs > a, .tabs .more { padding: 13px 12px; }
-  .tabs .prefix { display: none; }
   .marks { width: 100%; margin: 0; padding: 0 12px 10px; order: -1; }
   .twin { height: calc(100vh - var(--bar) - 396px); min-height: 380px; }
+  .seg { flex-wrap: wrap; } .seg button { flex: 1 1 auto; } .twin-tools .seg { flex-wrap: nowrap; } /* no choice is cut off */
   .twin-tools { gap: 6px; } .twin-tools .btn { padding: 0 9px; } .twin-tools .icon { display: none; }
   .twin-panel { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 56%; }
   .twin:has(.twin-panel:not(.hidden)) .twin-tools { right: 12px; }

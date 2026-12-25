@@ -191,7 +191,7 @@ function loginPanel(done, waiting) {
     clear(panel).append(again);
     again.querySelector('button').focus();
   };
-  panel.append(h('span.eyebrow', waiting ? 'New device' : 'Private instance'), h('h2.mt', waiting ? 'Sign in with a recovery code' : 'Sign in'), restoring(),
+  panel.append(h('span.eyebrow', waiting ? 'New device' : 'Your own hub'), h('h2.mt', waiting ? 'Sign in with a recovery code' : 'Sign in'), restoring(),
     h('form.col.gap-lg.mt-lg', { on: { submit } },
       field('Username', user), field('Password', pw), waiting ? field('Recovery code', code, 'It works once, and approves this device.') : field('Authenticator code', code),
       waiting ? '' : field('Device name (optional)', name), err, btn, waiting ? h('button.btn.block', { type: 'button', on: { click: back } }, 'Back to the approval code') : ''),

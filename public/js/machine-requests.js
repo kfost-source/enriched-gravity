@@ -31,6 +31,7 @@ export function machineRequests(id, getProject) {
       clear(el);
       const z = on?.linked && on.zones[n - 1];
       if (!z?.on) continue;
+      if (common && z.kit) continue; // a row of gray buttons adds nothing to that line
       const button = (label, refused, run) => h('button.btn.sm', { type: 'button', disabled: !!refused, title: refused || '', on: { click: run } }, label);
       const why = [z.goalRefused, z.kit ? null : z.sendRefused].find((x) => x && x !== common);
       el.append(h('div.row.wrap', button('Change goal', z.goalRefused, () => changeGoal(z)), z.kit ? null : button('Send a batch', z.sendRefused, () => sendBatch(z))),

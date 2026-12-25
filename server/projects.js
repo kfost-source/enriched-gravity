@@ -261,7 +261,7 @@ export function registerProjects(route) {
     p.scene.view = p.settings.viz;
     transaction(() => {
       col.projects.put(p.id, p);
-      audit('owner', 'project_created', `${p.name}${isOpen(p, 'tier') ? '' : ` (tier ${p.tier})`}`, ctx.ip);
+      audit('owner', 'project_created', `${p.name}${isOpen(p, 'tier') ? '' : ` (${TIERS[p.tier]})`}`, ctx.ip);
     });
     return { project: view(p) };
   });

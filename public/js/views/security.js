@@ -66,6 +66,7 @@ export async function securityView(main) {
       h('p.hint.mt', `You are signed out after ${p.idleMinutes % 60 ? `${p.idleMinutes} minutes` : p.idleMinutes === 60 ? 'an hour' : `${p.idleMinutes / 60} hours`} without use, and after ${p.maxDays} days in any case. Important changes ask for a new code from the authenticator app.`));
 
     /* ----- devices ----- */
+    const from = (dev) => (dev.ua === 'unknown' ? dev.ip : `${dev.ip} · ${dev.ua}`);
     const pending = d.devices.filter((x) => x.status === 'pending');
     const approve = (dev) => {
       const code = h('input.input.code', { maxlength: 7, placeholder: 'ABC-123', autocomplete: 'off', autocapitalize: 'characters' });
@@ -88,11 +89,11 @@ export async function securityView(main) {
     };
     const devices = h('section.card.mt',
       h('span.eyebrow', 'Devices'), h('h2', { style: { margin: '6px 0 14px' } }, 'Trusted device list'),
-      pending.length ? h('div.col', pending.map((dev) => h('div.notice.warn', icon('device'), h('div.grow', h('b', `“${dev.name}” wants to sign in`), h('div.small.muted', `${dev.ip} · ${dev.ua}`)),
+      pending.length ? h('div.col', pending.map((dev) => h('div.notice.warn', icon('device'), h('div.grow', h('b', `“${dev.name}” wants to sign in`), h('div.small.muted', from(dev))),
         h('div.row', h('button.btn.sm.primary', { type: 'button', on: { click: () => approve(dev) } }, 'Review'), h('button.btn.sm.danger', { type: 'button', on: { click: act(() => api.post(`/api/devices/${dev.id}/revoke`)) } }, 'Decline'))))) : null,
       h('div.table-wrap.mt', stacked(h('table.table', h('thead', h('tr', h('th', 'Device'), h('th', 'Status'), h('th', 'Last active'), h('th', 'Added'), h('th', h('span.sr-only', 'Actions')))),
         h('tbody', d.devices.filter((x) => x.status !== 'pending').map((dev) => h('tr',
-          h('td', h('b', dev.name), dev.current ? h('span.chip.ok', { style: { 'margin-left': '8px' } }, 'This device') : null, h('div.small.faint', `${dev.ip} · ${dev.ua}`)),
+          h('td', h('b', dev.name), dev.current ? h('span.chip.ok', { style: { 'margin-left': '8px' } }, 'This device') : null, h('div.small.faint', from(dev))),
           h('td', dev.status === 'trusted' ? h('span.chip.ok', 'Trusted') : h('span.chip.bad', 'Revoked')),
           h('td', ago(dev.lastSeen)), h('td', dateTime(dev.created)),
           h('td', h('div.row', dev.status === 'trusted'

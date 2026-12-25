@@ -816,10 +816,17 @@ export function projectView(main, id, firstTab, known, saved = null) {
     /** "channels[0].kind: is required" in words. */
     const designError = (text) => text.replace(/^(channels|objects|scene\.objects|links|scene\.links|steps|guide\.steps)\[(\d+)\](?:\.(\S+))?: /, (_, list, n, what) => `In ${{ channels: 'channel', objects: 'part', links: 'link', steps: 'step' }[list.split('.').at(-1)]} number ${Number(n) + 1}${what ? `, “${what}”` : ''}: `);
     const exportJson = () => JSON.stringify({ channels: project.channelDefs, scene: project.scene, guide: project.guide }, null, 2);
-    body.append(h('div.split',
+    const saveBrief = h('button.btn.sm.primary', { type: 'button', disabled: true, on: { click: busy(async () => {
+      const sent = brief.value;
+      try { await form.save(() => api.patch(path, { brief: sent })); savedBrief = sent; drawSave(); toast('Brief saved', 'ok'); } catch (e) { toast(`Not saved: ${e.message}`, 'bad'); }
+    }) } }, 'Save');
+    let savedBrief = project.brief;
+    const drawSave = () => { saveBrief.disabled = brief.value === savedBrief; };
+    brief.addEventListener('input', drawSave);
+    body.append(h('div.split.late',
       h('section.card', h('div.row.between.wrap', h('div', h('span.eyebrow', 'Brief'), h('h2', { style: { 'margin-top': '6px' } }, 'What your AI reads first')),
         h('div.row', h('button.btn.sm', { type: 'button', on: { click: () => copyText(brief.value, 'Brief copied') } }, icon('copy', 14), 'Copy'),
-          h('button.btn.sm.primary', { type: 'button', on: { click: busy(async () => { try { await form.save(() => api.patch(path, { brief: brief.value })); toast('Brief saved', 'ok'); } catch (e) { toast(`Not saved: ${e.message}`, 'bad'); } }) } }, 'Save'))),
+          saveBrief)),
         h('div.mt', brief)),
       h('div.col.gap-lg',
         h('section.card', h('span.eyebrow', 'With a connection'), h('h2', { style: { margin: '6px 0 10px' } }, 'Design it with Claude or ChatGPT'),
@@ -855,7 +862,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
           }) } }, 'Validate and apply'),
           h('button.btn', { type: 'button', on: { click: () => copyText(exportJson(), 'Design JSON copied') } }, icon('copy', 15), 'Copy current design'))))));
     const form = keepForm(() => [project.brief, project.name]);
-    return { onDesign: form.check };
+    return { onDesign() { savedBrief = project.brief; drawSave(); form.check(); } };
   }
 
   /* ================= Settings ================= */
@@ -914,7 +921,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       h('div.create-bar', h('button.btn.primary', { type: 'button', on: { click: busy(save) } }, 'Save settings'))),
       h('p.small.muted.mt', 'Colors and the menu are the same for every project: ', h('a.in-text', { href: '#/settings' }, 'Settings of the app'), '.'),
       h('section.card.mt-lg', h('div.row.between.top', h('div.grow', h('h2', 'Let AI agents send commands'),
-        h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Off by default. When on, a connection that also holds the “control” permission can set this project’s actuators within their limits. Every command is recorded in the audit log. Turning this on asks for your authenticator code.'),
+        h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Off by default. When on, a connection that also holds the “control” permission can set this project’s outputs within their limits. Every command is recorded in the audit log. Turning this on asks for your authenticator code.'),
         h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Turning it off only stops new commands from agents. What is already running keeps running: switch it off yourself', hasOutputs(project) ? ', or press “Emergency stop” at the top of this page' : '', '.', isMachine(project) ? ' This app cannot stop the machine: use the red button on it.' : '')), aiSwitch)),
       h('section.card.mt', { style: { 'border-color': 'rgba(255,107,107,0.3)' } }, h('div.row.between.wrap', h('div', h('h2', 'Delete project'), h('p.muted', { style: { 'margin-top': '6px' } }, 'Removes the twin, history and controller keys from this hub.')),
         h('button.btn.danger', { type: 'button', on: { click: remove } }, icon('trash', 15), 'Delete'))));
