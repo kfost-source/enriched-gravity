@@ -99,7 +99,9 @@ interlock that depends on it blocks.
   limit instead of hiding from it. It also counts for the first 30 seconds after a command to run, and for as
   long as that command stands without a fresh report.
 - A number output that **reports** a value within 1 % of its range from the safe value counts as being there, because hardware rarely
-  reports a dial back exactly. If it confirms "off" and then settles a little higher, such as a valve
+  reports a dial back exactly. This does not hold for an output whose last command was itself that close to the safe value: then any other report counts as
+  running, until its controller confirms "off" or reports it exactly. So if a controller stops it by itself and the device never reads exactly "off", the time goes
+  on counting in the hub until it is switched off there. If it confirms "off" and then settles a little higher, such as a valve
   at 2 %, the hub sends "off" once more. If it comes back to the same value, that counts as being there too, up to 5 % of its range and no more than 1 % above where it settled. This does not hold during an
   emergency stop. A **command** has to be exactly the safe value.
 - The break and `minOffSec` begin when the output has really stopped.

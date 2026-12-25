@@ -653,7 +653,9 @@ class HubLimits:
             fresh = reading is not None and 0 <= reading[1] <= self.REPORT
             o["sent_age"] += elapsed
             sent_on = o["sent"] is not None and o["sent"] != safe
-            said_on = reading is not None and not self.same(key, reading[0], safe)
+            # Close to "off" counts as off, unless it was told to do just that.
+            slow = sent_on and self.same(key, o["sent"], safe)
+            said_on = reading is not None and (reading[0] != safe if slow else not self.same(key, reading[0], safe))
             running = said_on or (sent_on and (not fresh or reading[1] >= o["sent_age"] or o["sent_age"] < self.TRUST_SENT))
             self.count_day(o, date, elapsed)
             # The time since the last look belongs to what the output was doing then.

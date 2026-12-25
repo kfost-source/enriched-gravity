@@ -233,8 +233,10 @@ export class Page {
   hover(x, y) {
     return this.browser.send('input.performActions', { context: this.context, actions: [{ type: 'pointer', id: 'p-mouse', parameters: { pointerType: 'mouse' }, actions: [{ type: 'pointerMove', x, y }] }] });
   }
-  key(value) {
-    return this.browser.send('input.performActions', { context: this.context, actions: [{ type: 'key', id: 'k', actions: [{ type: 'keyDown', value }, { type: 'keyUp', value }] }] });
+  /** Press a key, with another one held down if wanted. */
+  key(value, held) {
+    const keys = held ? [held, value] : [value];
+    return this.browser.send('input.performActions', { context: this.context, actions: [{ type: 'key', id: 'k', actions: [...keys.map((k) => ({ type: 'keyDown', value: k })), ...keys.reverse().map((k) => ({ type: 'keyUp', value: k }))] }] });
   }
   async screenshot(file, full = false) {
     const r = await this.browser.send('browsingContext.captureScreenshot', { context: this.context, origin: full ? 'document' : 'viewport' });

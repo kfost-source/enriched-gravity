@@ -19,7 +19,7 @@ import { readSettings } from '../tools/service/supervisor.js';
 import { ROOT, cleanEnv, freePort, removeDir, tempDir } from './support/hub.js';
 
 const DB = 'enriched-gravity.db';
-const SHARED = ['automation-format.js', 'automation-restore.js', 'dosing.js', 'dosing-restore.js', 'limits.js', 'migrations.js', 'text.js'];
+const SHARED = ['automation-format.js', 'automation-restore.js', 'dosing.js', 'dosing-restore.js', 'limits.js', 'migrations.js', 'older-copy.js', 'text.js'];
 
 // Like the hub: refuses a newer database, saves a copy before an upgrade, uses WAL mode.
 const app = ({ schema, after = '' }) => `
