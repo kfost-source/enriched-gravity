@@ -243,8 +243,8 @@ test('before a run by hand goes over the amount for 24 hours, the owner is asked
   assert.equal((await send({ overDay: first })).data.error, 'overtaken', 'the "off" came later than the press that was asked about');
   assert.equal(await value('acid'), 0);
   await hub.live(1);
+  assert.equal((await send({ pressed: first })).data.error, 'overtaken', 'an old press gets no question');
   first = await clock();
-  assert.equal((await send({ pressed: first - 1500 })).data.error, 'overtaken', 'an old press gets no question');
   ok(await send({ pressed: first, overDay: first }));
   await hub.live(40);
   assert.equal(await value('acid'), 0, 'the longest run still holds');
