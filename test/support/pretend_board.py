@@ -31,7 +31,7 @@ class PretendBoard:
     def __init__(self, folder, vanishes=True, renames=False, env=(), **changes):
         self.folder, self.vanishes, self.env = os.path.abspath(folder), vanishes, dict(env)
         os.makedirs(self.folder, exist_ok=True)
-        self.log = self.folder + ".log"
+        self.log, self.seen = self.folder + ".log", 0  # what the board did, and how much of it was looked at
         self.settings = {"networks": {"Shed": "right password", "Yard": "x y z 1 2 3"}, "i2c": [["sht31", {"address": 68}]], "bus": [0, 4, 5], "wire": 15,
                          "machine": "Raspberry Pi Pico W with RP2040", "platform": "rp2", "log": self.log, "id": "one", "drivers": os.path.join(HARDWARE, "drivers")}
         self.settings.update(changes)
@@ -72,12 +72,15 @@ class PretendBoard:
     def pins(self):
         """What the pins did since the last look: [[pin, level]]. Anything else in the log is left out."""
         try:
-            with open(self.log, encoding="utf-8") as fh:
-                lines = [json.loads(line) for line in fh]
-            os.remove(self.log)
+            with open(self.log, "rb") as fh:
+                fh.seek(self.seen)
+                new = fh.read()
         except FileNotFoundError:
             return []
-        return [line[1:] for line in lines if line[0] == "pin"]
+        # The board may be writing just now: the file stays, as Windows refuses to delete it then, and a line that is not finished waits.
+        new = new[:new.rfind(b"\n") + 1]
+        self.seen += len(new)
+        return [line[1:] for line in map(json.loads, new.splitlines()) if line[0] == "pin"]
 
     # ----- what the board says -----
 
