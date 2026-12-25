@@ -9,12 +9,13 @@ import zlib from 'node:zlib';
 import { promisify } from 'node:util';
 import { cfg } from './config.js';
 import { log } from './log.js';
-import { col, db } from './store.js';
+import { col, db, markDatabase } from './store.js';
 import { stopOnSignal } from './shutdown.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { registerAuth, loadSession, allowanceOf, initSetup } from './auth.js';
 import { registerProjects } from './projects.js';
+import { registerChannels } from './channels.js';
 import { registerTelemetry, startTelemetry } from './telemetry.js';
 import { registerPlants } from './plants.js';
 import { registerPhotos } from './photos.js';
@@ -56,6 +57,7 @@ function route(method, pattern, opts, handler) {
 }
 registerAuth(route);
 registerProjects(route);
+registerChannels(route);
 registerTelemetry(route);
 registerPlants(route);
 registerPhotos(route);
@@ -291,7 +293,7 @@ server.on('clientError', (_e, socket) => socket.destroy());
 
 server.listen(cfg.port, cfg.host, () => {
   log.info('listening', `v${cfg.version} listening on ${cfg.host}:${cfg.port}, serving ${cfg.origin}`);
-  if (!cfg.secure) log.info('plain_http', 'loopback development mode (plain HTTP). Use HTTPS for anything reachable from a network.');
+  if (!cfg.secure) log.info('plain_http', 'Only this computer can open the app, which is the normal start. "Going online" in README.md says how to reach it from elsewhere.');
   initSetup();
   startLinks();
   startTelemetry();
@@ -307,4 +309,4 @@ server.on('error', (e) => {
   process.exit(1);
 });
 // The running times come right before the end: outputs still count while the hub waits.
-stopOnSignal({ server, live, finish: [stopBackups, () => removalsEnded(3000), saveRunningTimes, saveClock, () => db.close()] });
+stopOnSignal({ server, live, finish: [stopBackups, () => removalsEnded(3000), saveRunningTimes, saveClock, markDatabase, () => db.close()] });

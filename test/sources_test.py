@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import types
 import unittest
 import unittest.mock
@@ -122,8 +123,26 @@ class Sources(unittest.TestCase):
             for name, text in (("node.env", ""), ("home.json", json.dumps({"mqtt": None, "share": True, "one": "bad", "two": "good"}))):
                 with open(os.path.join(folder, name), "w", encoding="utf-8") as fh:
                     fh.write(text)
-            home.start(types.SimpleNamespace(folder=folder, hub=None, code=None, add=None, interval=2.0))
-        self.assertEqual((main.call_count, closed, self.log), (1, ["good"], ["[home] one did not start: broken"]))
+            args = types.SimpleNamespace(folder=folder, hub=None, code=None, add=None, interval=2.0)
+            home.start(args)
+            self.assertEqual((main.call_count, closed, self.log), (1, ["good"], ["[home] one did not start: broken"]))
+            # Damaged settings stop no other either, and are asked for again.
+            sources[0].check_settings, self.log[:] = unittest.mock.Mock(side_effect=ValueError("odd")), []
+            home.start(args)
+            self.assertEqual((main.call_count, closed, self.log), (2, ["good"] * 2, ["[home] one is left out: odd. Answer its questions again with --add one"]))
+            sources[0].set_up = unittest.mock.Mock(return_value=None)
+            home.start(types.SimpleNamespace(**dict(vars(args), add="one")))
+            self.assertIsNone(sources[0].set_up.call_args[0][2])
+            # Sources are closed also if the program can't start, and one that hangs doesn't hold it up.
+            waiting = threading.Event()
+            self.addCleanup(waiting.set)
+            sources[0].check_settings, sources[0].start = lambda v: None, lambda *a: types.SimpleNamespace(close=waiting.wait)
+            with open(os.path.join(folder, "home.json"), "w", encoding="utf-8") as fh:
+                json.dump({"mqtt": {"host": "127.0.0.1", "password_file": "missing.txt", "username": "u"}, "share": True, "one": 1, "two": "good"}, fh)
+            before = len(closed)
+            with unittest.mock.patch.object(home, "CLOSE_SECONDS", 0.2):
+                self.assertRaises((OSError, ValueError), home.start, args)
+            self.assertEqual(len(closed), before + 1)
 
     def test_what_is_not_described_in_full_is_left_out(self):
         good, odd = Pretend(**{"good:x": (1, 0)}), unittest.mock.Mock()

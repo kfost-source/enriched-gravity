@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import socket
 import sys
 import time
 import unittest
@@ -307,6 +308,54 @@ class Running(Case):
         self.assertTrue(until(lambda: it.value("modbus:roof/1.ac.power")[0] == 500))
         self.assertTrue(until(lambda: it.value("modbus:roof/2.meter.power")[0] == -1500))
 
+    def test_another_device_behind_a_gateway(self):
+        sdm = {**{i: 0 for i in range(0x160)}, 0x0C: 0x447A, 0xFC02: 0x20}  # 1000 W
+        for before, after, kind, name, watts in ((sunspec(common("M", "X", "S1"), inverter()), sunspec(common("Other", "Y", "S9"), inverter(7777)), "sunspec", "1.ac.power", 432.1),
+                                                 (sdm, {**sdm, 0x0C: 0x4479, 0xFC02: 0x99}, "eastron_sdm120", "power", 1000)):
+            for away in (True, False):
+                if kind != "sunspec" and not away:
+                    continue  # nothing but the first look tells what it is, so only every tenth minute
+                with self.subTest(kind=kind, away=away):
+                    device = self.device({1: before}, functions=(3, 4))
+                    d = self.found(device) if kind == "sunspec" else {"id": "roof", "name": "Meter", "host": "127.0.0.1", "port": device.port, "unit": 1, "type": kind}
+                    self.soon(EVERY=0.05, LONGEST_PAUSE=0.1)
+                    it = self.running(d)
+                    it.results()
+                    w = it.devices["roof"][1]
+                    self.assertTrue(until(lambda: it.value("modbus:roof/" + name)[0] == watts))
+                    if away:
+                        del device.units[1]  # the gateway answers 11 for it
+                        self.assertTrue(until(lambda: "behind the gateway" in (w.problem or "")))
+                    device.units[1] = after
+                    self.assertTrue(until(lambda: "another" in (w.problem or "")))
+                    self.assertEqual(w.values.get(name, (0, 0, watts))[2], watts, "nothing of the other one was taken")
+                    it.close()
+
+    def test_a_slow_device_leaves_time_for_the_others(self):
+        point = {"key": "a", "label": "A", "unit": "", "function": 3, "register": 0, "format": "uint16", "swapped": False, "factor": 1}
+        device = self.device({1: sunspec(common("M", "X", "S1"), *[model(120, 26)] * 60, inverter()), 2: {0: 5}})
+        base = {"host": "127.0.0.1", "port": device.port}
+        slow = dict(base, id="slow", name="Slow", unit=1, type="sunspec", parts=[{"maker": "M", "model": "X", "serial": "S1"}], points=[["1.ac.power", "Inverter power", "W"]])
+        device.refuse = lambda address, count: time.sleep(0.1 if address >= 40000 else 0) or 0
+        self.soon(LOOK_SECONDS=0.5)
+        it = self.running(slow, dict(base, id="there", name="There", unit=2, type="own", points=[point]))
+        it.results()
+        self.assertTrue(until(lambda: it.value("modbus:there/a")[0] == 5, 3))
+        self.assertTrue(it.devices["slow"][1].fails)
+
+    def test_what_was_busy_is_looked_at_again_soon(self):
+        device = self.device({1: sunspec(*HOUSE)})
+        d = self.found(device)
+        d["points"] = [p for p in d["points"] if not p[0].startswith("2.")]
+        at = 40002 + 68 + 52 + 68
+        device.refuse = lambda address, count: 6 if address == at else 0
+        self.soon(EVERY=0.05, FIND_AGAIN=0.2)
+        it = self.running(d)
+        self.assertNotIn("modbus:roof/2.meter.power", [f["name"] for f in it.results()])
+        self.assertTrue(until(lambda: it.devices["roof"][1].looked))
+        device.refuse = None
+        self.assertTrue(until(lambda: "modbus:roof/2.meter.power" in [f["name"] for f in it.results() or []]))
+
     def test_asleep_at_the_start(self):
         device = self.device({1: sunspec(*HOUSE)})
         d = self.found(device)
@@ -518,7 +567,15 @@ class Questions(Case):
         self.assertEqual([(d["id"], d["port"]) for d in settings["devices"]], [("sunny_roof_5", moved.port), ("sunny_roof_5_2", other.port)])
         settings = self.set_up("1", "", old=settings)
         self.assertEqual([d["id"] for d in settings["devices"]], ["sunny_roof_5_2"])
-        self.assertIsNone(self.set_up("all", "no", old=settings))
+        self.assertEqual(settings["used"], ["sunny_roof_5"])
+        third = self.device({1: sunspec(common("Sunny", "Roof 5", "S8"), inverter())})
+        settings = self.set_up("", "127.0.0.1:%d" % third.port, "", old=json.loads(json.dumps(settings)))
+        self.assertEqual([d["id"] for d in settings["devices"]], ["sunny_roof_5_2", "sunny_roof_5_3"], "the hub may still have readings of the forgotten one picked")
+        none = self.set_up("all", "no", old=settings)
+        self.assertEqual(none, {"devices": [], "used": ["sunny_roof_5", "sunny_roof_5_2", "sunny_roof_5_3"]})
+        it = source.start(none, ".", None)
+        self.assertIsNone(it.results())
+        it.close()
 
     def test_a_part_that_is_away_keeps_its_number(self):
         device = self.device({1: sunspec(*HOUSE)})
@@ -610,6 +667,14 @@ class Questions(Case):
         self.assertEqual(settings["devices"][0]["points"], [{"key": "water_temperature", "label": "Water temperature", "unit": "°C", "function": 3, "register": 100, "format": "int32", "swapped": False, "factor": 0.1}])
         self.assertIn("Water temperature: 21.5 °C", self.said.getvalue())
 
+    def test_the_reason_is_that_of_the_right_port(self):
+        silent = self.device({})
+        silent.silent = True
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            gone = server.getsockname()[1]
+        self.assertIn("Port %d takes a connection" % silent.port, source.why_not("127.0.0.1", (gone, silent.port)))
+        self.assertIn("No connection on port %d" % gone, source.why_not("127.0.0.1", (gone,)))
+
     def test_addresses(self):
         self.assertEqual([source.place_from(a) for a in ("10.0.0.2", "roof.local:1502", "10.0.0.2:502/126", "10.0.0.2/3", "[fd12::1]:502")], [("10.0.0.2", None), ("roof.local", 1502), ("10.0.0.2", 502, 126), ("10.0.0.2", None, 3), ("fd12::1", 502)])
         for wrong in ("http://10.0.0.2", "a b", "10.0.0.2:0", "10.0.0.2:70000", "10.0.0.2/256", "fd12::1", "10.0.0.2\u200b"):
@@ -623,7 +688,7 @@ class Questions(Case):
                        {"type": "own", "points": [{"key": "a", "label": "A", "unit": "", "function": 3, "register": 0, "format": ["int16"], "swapped": False, "factor": 1}]}):
             with self.subTest(change), self.assertRaises(ValueError):
                 source.check_settings({"devices": [dict(good, **change)]})
-        for wrong in (None, [], {}, {"devices": 5}, {"devices": [good, good]}, {"devices": [5]}):
+        for wrong in (None, [], {}, {"devices": 5}, {"devices": [good, good]}, {"devices": [5]}, {"devices": [good], "used": ["A"]}, {"devices": [good], "used": 5}):
             self.assertRaises(ValueError, source.check_settings, wrong)
 
 

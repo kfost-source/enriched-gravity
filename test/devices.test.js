@@ -4,10 +4,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Hub, ROOT, cleanEnv, removeDir, tempDir } from './support/hub.js';
+import { Hub, ROOT, cleanEnv, removeDir, tempDir, atEnd, endWith } from './support/hub.js';
 
 const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys; sys.exit(sys.version_info < (3, 8))']).status === 0);
 const skip = python ? false : 'Python 3.8 or newer is not available';
@@ -20,7 +19,7 @@ test('device drivers keep the rules and fail safe (simulated)', { skip }, (t) =>
 });
 
 test('MQTT: the connection, and finding devices (simulated)', { skip }, (t) => {
-  const run = spawnSync(python, [path.join(import.meta.dirname, 'mqtt_test.py')], { encoding: 'utf8', timeout: 120_000 });
+  const run = spawnSync(python, [path.join(import.meta.dirname, 'mqtt_test.py')], { encoding: 'utf8', timeout: 300_000 });
   assert.equal(run.status, 0, run.stderr || String(run.error));
   t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
 });
@@ -77,7 +76,7 @@ test('the MicroPython client talks to a real hub (ordinary Python, pretend parts
 
 async function pretendHome(t) {
   const home = spawn(python, [path.join(import.meta.dirname, 'support', 'mqtt_home.py')], { windowsHide: true });
-  t.after(() => home.kill());
+  endWith(t, home);
   let said = '';
   home.stdout.on('data', (c) => (said += c));
   for (let i = 0; i < 200 && !said.includes('\n'); i++) await new Promise((r) => setTimeout(r, 50));
@@ -96,11 +95,7 @@ async function obeys(t, command, words, keepsLimits = false, find = null) {
   await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
   const { node, key } = (await owner.call('POST', `/api/projects/${id}/nodes`, { name: 'Pretend board' })).data;
   const dir = tempDir();
-  let end = () => {};
-  t.after(async () => {
-    await end(); // first: it runs in that folder
-    removeDir(dir);
-  });
+  atEnd(t, () => removeDir(dir));
   const config = path.join(dir, 'devices.json');
   if (!find) fs.writeFileSync(config, JSON.stringify({
     interface: 1,
@@ -114,14 +109,9 @@ async function obeys(t, command, words, keepsLimits = false, find = null) {
   const approve = spawnSync(python, [program, 'approve', config], { input: 'yes\n', encoding: 'utf8', env });
   assert.equal(approve.status, 0, approve.stderr);
 
-  const run = spawn(python, command(config), { env, cwd: dir, windowsHide: true });
+  const run = endWith(t, spawn(python, command(config), { env, cwd: dir, windowsHide: true }));
   let log = '';
   for (const s of [run.stdout, run.stderr]) s.on('data', (c) => (log += c));
-  const gone = once(run, 'exit');
-  end = async () => {
-    run.kill();
-    await gone;
-  };
   const values = async () => (await owner.call('GET', `/api/projects/${id}`)).data.project.values;
   const until = async (check) => {
     for (let i = 0; i < 200; i++) {

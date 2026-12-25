@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { Hub, NodeClient } from './support/hub.js';
+import { Hub, NodeClient, endWith } from './support/hub.js';
 
 const sha256 = (x) => crypto.createHash('sha256').update(x).digest('hex');
 
@@ -77,6 +77,25 @@ test('a design made in Simulation never reaches the controller', async (t) => {
   assert.equal(JSON.parse((await held(live.revision)).limits.set).limits.valve_open.safe, 100, 'once it is live again, it does');
 });
 
+test('what a controller refuses is shown with its reason, but an "off" goes on until it is confirmed', async (t) => {
+  const { hub, owner, id, node, put } = await setUp(t);
+  await put({ valve_open: { maxOnSec: 600 } });
+  const ids = async () => (await node.sync({ values: { valve_open: 0 } })).data.commands.map((c) => c.id);
+  const send = async (value) => (await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value, pressed: (await owner.call('GET', `/api/projects/${id}`)).data.clock, source: 'live hardware' })).status;
+  const heard = await owner.listen(t, id);
+  assert.equal(await send(40), 200);
+  const [on] = await ids();
+  assert.deepEqual((await node.sync({ values: {}, refused: { [on]: 'it is <b>too</b> warm\u0007', c_other: 'x' } })).status, 200);
+  const last = await heard.until(() => heard.all.find((e) => e.event === 'command' && e.data.status === 'expired'));
+  assert.deepEqual([last.data.id, last.data.why.includes('\u0007'), last.data.why.startsWith('it is')], [on, false, true]);
+  assert.deepEqual(await ids(), [], 'not sent again');
+  assert.equal(await send(0), 200);
+  const [off] = await ids();
+  await node.sync({ values: {}, refused: { [off]: 'no' } });
+  assert.deepEqual(await ids(), [off]);
+  for (const odd of [null, 'x', [1], { [off]: null }, { [off]: {} }, { [off]: 7 }]) assert.equal((await node.sync({ values: {}, refused: odd })).status, 200);
+});
+
 test('the hardware client enforces a limit set in the hub after the hub is gone', { timeout: 60_000 }, async (t) => {
   const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys; sys.exit(sys.version_info < (3, 8))']).status === 0);
   if (!python) return t.skip('Python 3.8 or newer is not available');
@@ -89,15 +108,15 @@ import eg_node
 state = {"valve_open": 0}
 def apply(channel, value):
     state[channel] = value
-    print(channel, value, flush=True)
+    print(f"{channel} {value}\\n", end="", flush=True)  # in one piece: the client prints from another thread
 eg_node.read_sensors = lambda: dict(state)
 eg_node.apply_command = apply
-eg_node.fail_safe = lambda: state.update(valve_open=0) or print("safe", flush=True)
+eg_node.fail_safe = lambda: state.update(valve_open=0) or print("safe\\n", end="", flush=True)
 eg_node.FAIL_SAFE_AFTER = 1000
 sys.exit(eg_node.main())`;
   const client = spawn(python, ['-c', rig, path.join(import.meta.dirname, '..', 'hardware'), '--interval', '0.5', '--limits-file', path.join(hub.dataDir, 'node.limits.json')],
     { env: { ...process.env, EG_URL: hub.origin, EG_NODE_ID: node.id, EG_NODE_KEY: node.key }, stdio: ['ignore', 'pipe', 'pipe'] });
-  t.after(() => client.kill());
+  endWith(t, client);
   let out = '';
   for (const stream of [client.stdout, client.stderr]) stream.on('data', (d) => (out += d));
   const until = async (what) => {

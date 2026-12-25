@@ -167,7 +167,10 @@ what it found, and writes `devices.json` for what you choose. It is a list to ch
 | Any other device that uses MQTT | Fill in the drivers `mqtt_sensor`, `mqtt_contact` and `mqtt_switch` by hand. This works for Shelly, for example |
 
 If nothing comes from the MQTT server for 10 seconds, the program connects again. Until then its sensors have no reading, and the outputs of this
-controller go to their safe state, so give it a good connection. Some programs send values that they had remembered once more when they start. Those look new, and MQTT gives no way to tell.
+controller go to their safe state, so give it a good connection. After each new connection, messages may still have waited in a server that stood still, and nothing in
+them says when they were sent. So the age of what comes then counts as unknown for at least 5 seconds, and as long as the server was silent before, up to 2 minutes, until the server has
+answered promptly all that time. A shorter standstill is not noticed, so a reading can be about 10 seconds older than it says. How long a message
+was held up on its way to the server, such as by poor Wi-Fi, nobody can see. Some programs send values that they had remembered once more when they start. Those look new, and MQTT gives no way to tell.
 
 What `find` can't use, it lists with the reason. It knows sensors, on/off sensors and switches, not yet lights, heating or covers.
 All of this was tested with a pretend MQTT server and pretend devices only.
@@ -184,8 +187,8 @@ addresses on your own network. On Linux and Mac, the password file must be reada
 **When a reading counts.** An MQTT server repeats old messages, so a value alone doesn't show that a device is still there. Each sensor needs
 `online` (a topic and the word that means "here") or `stale_after` (the longest age in seconds). Otherwise it is refused.
 The program tells the hub how old each reading is, and counts from the moment the message came. The server's kept messages have no date, so nobody knows the
-age of a reading that is only there because the server had kept it: after a start of this program, that holds until the device sends again.
-If the MQTT server itself stands still for a moment, a message that waited in it can look new for up to about 10 seconds.
+age of a reading that is only there because the server had kept it: after a start of this program, that holds until the device sends again, and
+until the first seconds of the connection are over.
 
 For a condition in the hub, such as "no pump while the tank is low", a reading may be 60 seconds old, and an hour if you allow that. A sensor that reports less
 often, or only when something changes, does not fit such a condition: the output would stay off.
@@ -227,7 +230,7 @@ Good to know:
 - For a KEBA P40 with software older than 1.2.1 don't pick P30: it counts energy in another unit.
 - If another device gets the address one day, nothing is read from it as long as the program can tell them apart: that works for devices that describe
   themselves and for the EM24 and SDM120. For all others it can't, so the fixed address matters. For a device that describes itself with a serial number,
-  `--add modbus` finds the new address and its readings keep their names.
+  `--add modbus` finds the new address and its readings keep their names. A device that you forget and add again counts as a new one.
 - For registers that you enter, the program can't know which number your device uses for "no value".
 
 The readings are fetched every 5 seconds, only those you picked. Every 10 minutes the program looks at the others, to see what the device has.

@@ -27,6 +27,7 @@ class Refused(OSError):
     def __init__(self, code):
         super().__init__(REFUSALS.get(code, "it refused with number %d" % code))
         self.no_such = code in (1, 2, 3)  # the device is there, only not this register
+        self.gone = code in (10, 11)  # the gateway answers for a device that does not
         self.later = code in (5, 6, 10, 11)  # it may well answer the next time
 
 

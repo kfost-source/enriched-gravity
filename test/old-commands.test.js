@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { Hub, NodeClient } from './support/hub.js';
+import { Hub, NodeClient, endWith } from './support/hub.js';
 
 const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys; sys.exit(sys.version_info < (3, 8))']).status === 0);
 const CLIENTS = {
@@ -27,7 +27,7 @@ for (const [name, [file, ready, refused]] of Object.entries(CLIENTS)) {
     const run = spawn(python, [path.join(import.meta.dirname, 'support', file)], {
       env: { ...process.env, EG_URL: hub.origin, EG_NODE_ID: node.id, EG_NODE_KEY: node.key, LIMITS_FILE: path.join(hub.dataDir, 'kept.limits'), SAFE_ON: '1', PYTHONUNBUFFERED: '1' }, windowsHide: true,
     });
-    t.after(() => run.kill());
+    endWith(t, run);
     let log = '';
     for (const s of [run.stdout, run.stderr]) s.on('data', (d) => (log += d));
     /** Waits for it, and forgets everything up to there. */

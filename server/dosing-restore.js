@@ -3,6 +3,7 @@
 // and what was given in the last 24 hours still counts. Where nobody knows that, the amounts count as used up.
 import path from 'node:path';
 import { isLasting, versionOf } from './automation-restore.js';
+import { OFF, isHubsReason } from './automation-format.js';
 import { outdated } from './dosing.js';
 import { migrate } from './migrations.js';
 
@@ -52,6 +53,8 @@ export function keepDosed(current, next, { undone }) {
         const now = from?.rows.find((x) => x.project === r.project);
         // After another plan, or an older version, where dosing was off anyway, nobody has said that this should go on.
         if (kept.has(r.project) && !from.isOlder && now.enabled !== null && now.plan === r.plan) again.run(r.enabled, r.off_reason, r.previewed, r.project);
+        // Switched off in the version that was tried: by whom, and why?
+        else if (kept.has(r.project) && !from.isOlder && now.enabled === null) again.run(null, isHubsReason(now.off_reason) ? now.off_reason : OFF.givenUp, null, r.project);
       }
       markUsedUp(next, kept);
     });
@@ -59,7 +62,7 @@ export function keepDosed(current, next, { undone }) {
     if (!isLasting(e)) throw e;
     // Trying again would not help, and this must not keep the hub from starting. So at least nothing goes on with old amounts.
     try {
-      next.exec("UPDATE dosing SET enabled = NULL, previewed = NULL, state = 'null', off_reason = 'Older data was restored.'");
+      next.exec("UPDATE dosing SET enabled = NULL, previewed = NULL, state = 'null', off_reason = CASE WHEN enabled IS NULL THEN off_reason ELSE 'Older data was restored.' END");
     } catch {
       /* then the hub cannot read it either */
     }
@@ -89,7 +92,7 @@ export function markUsedUp(next, kept = new Set()) {
 
 const logOf = (db, project) => db.prepare('SELECT ts, type, data FROM dosing_log WHERE project = ? ORDER BY id').all(project);
 function readAll(db) {
-  const rows = db.prepare('SELECT project, plan, state, enabled FROM dosing').all();
+  const rows = db.prepare('SELECT project, plan, state, enabled, off_reason FROM dosing').all();
   return { rows, logs: new Map(rows.map((r) => [r.project, logOf(db, r.project)])) };
 }
 /** Null when nobody can tell. A version from before dosing had no table for it. */
@@ -143,7 +146,7 @@ function carry({ rows, logs }, next) {
     if (to && !follows(row, to, today, had.at(-1))) continue; // the backup is not from here, or newer: its amounts count as used up
     // Without a plan the state is kept all the same: a plan that is saved soon after does not get a new amount.
     kept.add(row.project);
-    save.run(row.project, to?.plan ?? 'null', row.state, to ? 'Older data was restored.' : null);
+    save.run(row.project, to?.plan ?? 'null', row.state, to?.off_reason ?? null);
     const last = had.reduce((ts, r) => Math.max(ts, r.ts), -1);
     for (const r of today) if (r.ts > last) add.run(row.project, r.ts, r.type, r.data);
   }

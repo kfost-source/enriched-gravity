@@ -33,9 +33,10 @@ devices, controllers and AI connections.
 
 - **Limits for each output:** longest run and break, most per day, and conditions such as no pump while the tank is low.
   `eg_node.py` and the client for small boards also keep them without the hub.
-- **Emergency stop** on the pages of every project with outputs, always in sight. Releasing it needs a code from your authenticator app.
+- **Emergency stop** on the pages of every project with outputs, always in sight and within reach, also while a dialog is open. Releasing it needs a code from your authenticator app.
 - **An "Off" button** next to every slider. It sends exactly the safe value of that output.
-- **Alerts in the app** for readings out of range, silent sensors, offline controllers, limits that stepped in and the emergency stop.
+- **Alerts in the app** for readings out of range, silent sensors, offline controllers, limits that stepped in and the emergency stop,
+  and for dosing, schedules and rules that the hub stopped and that wait for you.
 - **Automation:** schedules and rules for outputs, with a preview first. They run in Simulation only for now.
 - **History for years:** hourly and daily summaries that stay after single readings are deleted, charts, and CSV downloads.
 - **Backup and restore** in the app and on the command line, encrypted with a passphrase you choose.
@@ -59,12 +60,14 @@ devices, controllers and AI connections.
 - Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
   one stays away.
 - **The true age of a reading.** The program at home and the controllers say how old a reading is, also after a restart, a lost connection or a sleep of the
-  computer. The dashboard, history, alerts and limits go by that age. When nobody knows it, the value is shown with "Age unknown", and nothing is switched
-  because of it. An MQTT server that stands still is noticed after 10 seconds. Update the programs from `hardware/` together with the hub.
+  computer. The dashboard, history, alerts and limits go by that age. When nobody knows it, as with a value from before the program was
+  started, the dashboard says that it waits for the next message, and nothing is switched because of it. An MQTT server that stands still is noticed after 10 seconds. Update the programs from `hardware/` together with the hub.
 - **Dosing a tank:** pH and nutrients in small amounts with waiting times, limits per hour and per day, and a stop at anything that doesn't fit. It is an optional
   part, runs in Simulation only, and has only been tested with a simulated tank. See [docs/dosing.md](docs/dosing.md). The database is upgraded for it (version 7);
   a copy is saved first.
 - **Controllers keep the most per day also when the hub's date jumps,** as the hub does. Update `eg_node.py` or `eg_limits.py` on them.
+- **Add, change or remove a sensor or an output by hand** on the dashboard, without an AI connection and without JSON. On live hardware an output, its range and
+  its safe value change only while its controller confirms that it is off.
 - **Start with the computer:** an installer for Windows and for Linux with systemd. It also updates the hub, puts the version
   before back if the new one does not start, and can undo the last update. Try it with `--dry-run` first.
 - **Install it as an app.** It then opens without the hub and shows the last known readings with their age. This needs
@@ -81,12 +84,19 @@ devices, controllers and AI connections.
 - **Your own colors:** choose the accent, "on and good", background, cards and text under **Settings**, for the dark and the light look separately.
   All text stays readable, dashboards and the twin keep their own colors, and warnings, alarms and the emergency stop stay yellow and red.
   The choice is kept on each device.
-- **Clearer where people got stuck:** restoring a backup, a new password, an empty project, a design that cannot be imported, and an output that is held back
+- **Clearer where people got stuck:** a new device without a trusted one at hand, restoring a backup, a new password, an empty project, a design that cannot be imported, and an output that is held back
   now say what is going on and what to do next.
+- **Made-up values cannot be taken for real ones:** going to Simulation asks first when real equipment is connected. While its readings are ignored,
+  every page of the project says so, and simulated cards look different.
+- **Honest about what does not run yet:** schedules on live hardware say that they are not running, limits say which controller has not confirmed them,
+  and a controller that refuses a command can tell why. Update `eg_node.py` on your controllers for that.
+- **Simulation shows ordinary values** for sensors picked from equipment: a room at 21 °C and a leak sensor that is dry, not the middle of the range.
 - **Settings** end with the version of the app and a link to what changed in it.
 
 ### Safer
 
+- **An older copy of the database** that somebody puts in place by hand is noticed at the start: the emergency stop is then on in every project with
+  outputs, and schedules, rules and dosing are off, because nobody can tell what was stopped since.
 - The controller client puts outputs in their safe state at start and stop, and when a sensor or a command fails. After
   a power cut it cannot, so the wiring has to be safe by itself.
 - Your "off", also from an emergency stop, is sent again until the controller confirms it, even after a restart of the hub.
@@ -102,6 +112,8 @@ devices, controllers and AI connections.
 - If the hub's date suddenly jumps ahead, old history is not deleted at first. After a jump of two weeks or more, the hub asks you
   under **Alerts**. When you update, it compares the date with your last reading. After weeks with the hub off it may ask you once, although the date is right.
 - In the hub, a daily limit does not start again because the hub's date was wrong for a while and is then set right. Sign-ins, codes and connections end in time even if the clock is set back.
+- Outputs that run at a very low value count as running, for limits, conditions, running time and the emergency stop. Update `eg_node.py` or
+  `eg_limits.py` on your controllers for it, too.
 - A project page also shows a controller, a design or a safe value that arrived just while the page was opening.
 - Simulated and live readings are kept apart everywhere.
 - While AI control is on, or the project uses live hardware, agents cannot change the limits, name, unit or step of an output. Each
