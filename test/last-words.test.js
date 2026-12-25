@@ -165,7 +165,7 @@ async function life({ dir, world: w }) {
     // `words` has, for each sensor, what each source can mean, going by what reached the hub: { on, off }. `last` has the same for each
     // reading and sensor of a box. `picked` is the sensor that a reading goes to.
     Object.assign(w, { words: { cellar: {}, kitchen: {}, attic: {} }, last: {}, picked: { drop: 'cellar', wet: 'kitchen' }, boxes: { box: { attic: { v: 0, age: 0 } }, box2: {} }, program: null, there: { home: true, box: true, box2: true }, sim: false, secret: 'x'.repeat(40), key: 'k'.repeat(43), offset: 0 });
-    col.projects.put('p', { id: 'p', name: 'House', channels: [], scene: { objects: [], links: [] }, guide: { steps: [] }, revision: 1, sim: { enabled: false }, sourceLog: [] });
+    col.projects.put('p', { id: 'p', name: 'House', channels: [], scene: { objects: [], links: [] }, guide: { steps: [] }, settings: {}, revision: 1, sim: { enabled: false }, sourceLog: [] });
     applyDesign(col.projects.get('p'), { channels: SENSORS.map(channel) }, 'owner');
     for (const id of ['home', 'box', 'box2']) col.nodes.put(id, { id, projectId: 'p', name: id, key: S.seal(w.key, `node:${id}`), created: w.clock, lastSeen: null, channels: [] });
     col.links.put('drop', { id: 'drop', projectId: 'p', name: 'Drop', hash: S.sha256(w.secret), created: w.clock, lastSeen: null, fields: [{ name: 'drop', type: 'boolean', channel: 'cellar' }] });
