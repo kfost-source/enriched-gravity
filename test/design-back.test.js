@@ -16,6 +16,7 @@ const { registerChannels } = await import('../server/channels.js');
 const { registerDesignBack } = await import('../server/design-back.js');
 const { KEEP } = await import('../server/design-history.js');
 const { registerAutomation } = await import('../server/automation.js');
+const { hubClock } = await import('../server/clock.js');
 const { latest, queueCommand, registerTelemetry, startTelemetry } = await import('../server/telemetry.js');
 
 after(() => {
@@ -318,6 +319,24 @@ test('a press that still waits for a first controller does not come back with it
   const gone = remove(id, 'motor');
   assert.throws(() => back(id, gone), { code: 'output_not_off' });
   assert.deepEqual(board(id).sync({ values: {}, acks: [] }).commands, []);
+});
+
+test('a press from before an output was removed is refused once it is back, and an old reading does not come back', () => {
+  for (const simulated of [true, false]) {
+    const { id } = create();
+    live(id, simulated);
+    add(id, motor);
+    add(id, plain);
+    if (!simulated) board(id).sync({ values: { motor: 0, level: 33 }, acks: [] });
+    const pressed = hubClock();
+    design(id, { channels: [] });
+    back(id, list(id)[0].id);
+    assert.deepEqual(keys(id), ['motor', 'level']);
+    if (!simulated) assert.equal(latest(id).level, undefined);
+    const send = (at) => call('POST /api/projects/:id/commands', { id }, { channel: 'motor', value: 70, source: simulated ? 'simulation' : 'live hardware', pressed: at });
+    assert.throws(() => send(pressed), { code: 'overtaken' });
+    assert.ok(send(hubClock() + 1), 'one from now counts');
+  }
 });
 
 test('the last tick of a step counts, also when the change that knew it is no longer kept', () => {

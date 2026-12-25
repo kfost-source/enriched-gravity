@@ -12,7 +12,7 @@ import { before, changesOf, keepBefore, wasOther } from './design-history.js';
 import { inPlan } from './dosing-hub.js';
 import { view } from './projects.js';
 import { safeOf } from './limits.js';
-import { broadcast, commandWaits, forgetReading, restSimulated, runWaits, safeValues, stillRuns } from './telemetry.js';
+import { broadcast, commandWaits, forgetReading, noPressBefore, restSimulated, runWaits, safeValues, stillRuns } from './telemetry.js';
 
 const refuse = (status, code, message) => { throw new HttpError(status, code, message); };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -121,7 +121,7 @@ export function registerDesignBack(route) {
     // The question named what an AI could switch again. If that has changed, it has to be asked anew.
     const other = ctx.body.aiControl !== undefined && ctx.body.aiControl !== !!p.aiControl;
     if (ctx.body.revision !== p.revision || other) refuse(409, 'design_changed', 'The project was changed meanwhile, in another window or by an AI. Look at it again, then try once more.');
-    const { said, channels, scene, guide, removed, rest, checked } = plan(p, id);
+    const { said, channels, scene, guide, added, removed, rest, checked } = plan(p, id);
     let change;
     saveDesign(p, checked, () => {
       change = keepBefore(p, { channels, scene, guide }, { ts: S.now(), how: 'back', what: said });
@@ -130,7 +130,8 @@ export function registerDesignBack(route) {
       audit('owner', 'design_updated', `${p.name}: ${said}`, ctx.ip);
     });
     if (change === null) return { project: view(p), change };
-    for (const c of removed) forgetReading(p.id, c.key);
+    for (const c of [...removed, ...added.filter((x) => !isOutput(x))]) forgetReading(p.id, c.key); // nor does an old reading come back
+    noPressBefore(p, rest); // a press from before the output was removed can still be on its way
     if (p.sim?.enabled) for (const c of rest) restSimulated(p, c);
     broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
     return { project: view(p), change };
