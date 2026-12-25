@@ -132,9 +132,9 @@ export function registerDesignBack(route) {
     });
     if (change === null) return { project: view(p), change };
     for (const c of [...removed, ...added.filter((x) => !isOutput(x))]) forgetReading(p.id, c.key); // nor does an old reading come back
-    for (const c of added) if (!isOutput(c)) sensorIsBack(p, c.key);
     noPressBefore(p, rest); // a press from before the output was removed can still be on its way
     if (p.sim?.enabled) for (const c of rest) restSimulated(p, c);
+    for (const c of added) if (!isOutput(c)) sensorIsBack(p.id, c.key);
     broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
     return { project: view(p), change };
   });

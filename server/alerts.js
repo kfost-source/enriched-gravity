@@ -47,7 +47,7 @@ const q = {
  * 'bad' (a problem), 'ok' (clearly none), 'between' (too close to call) or 'unknown' (nothing recent
  * to go by). What is not in the list at all does not exist any more.
  */
-export function look(project, readings, nodes, t, lastSeenOf = () => null, auto = null, links = [], quiet = {}) {
+export function look(project, readings, nodes, t, lastSeenOf = () => null, auto = null, links = [], quiet = {}, backAt = () => undefined) {
   const out = [];
   const live = !project.sim?.enabled;
   // A time in the future was written before the clock was set back, so it proves nothing about now.
@@ -80,7 +80,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
       // When the controller it came from is away, that is the alert. An old controller that listed the
       // sensor once, before another took over, does not count. (After a restart, its time can be a minute old.)
       const away = !online || here.some((n) => !n.online && n.channels.includes(c.key) && !(seen > n.lastSeen + (n.quiet ?? SILENT)));
-      if (seen) out.push({ ...about, kind: 'silent', hold: 0, back: HOLD_BACK, onOff: false, at: seen, value: Math.min(seen, t), bound: null, unit: '', state: ahead(seen) ? (away ? 'unknown' : 'bad') : t - seen <= FRESH ? 'ok' : away ? 'unknown' : t - seen > silent ? 'bad' : 'between' });
+      if (seen) out.push({ ...about, kind: 'silent', hold: 0, back: HOLD_BACK, onOff: false, at: seen, value: Math.min(seen, t), bound: null, unit: '', state: ahead(seen) ? (away ? 'unknown' : 'bad') : t - seen <= FRESH ? 'ok' : away ? 'unknown' : t - seen > silent && !(t - backAt(c.key) <= silent) ? 'bad' : 'between' });
     }
   }
   if (live) for (const n of here) if (n.lastSeen && !n.node) out.push({ kind: 'offline', subject: n.id, label: n.name, unit: '', hold: 0, back: HOLD_BACK, at: n.lastSeen, value: Math.min(n.lastSeen, t), bound: null, state: n.online ? 'ok' : ahead(n.lastSeen) || t - n.lastSeen > (n.quiet ?? SILENT) ? 'bad' : 'between' });
@@ -111,7 +111,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
 
 const open = new Map(); // "project kind subject" -> row
 // For each project: score is how long each problem has lasted (or, once open, has been over).
-const watched = new Map(); // project -> { source, score: Map(kind subject -> { ms, at, pro }), known: Map(channel -> time) }
+const watched = new Map(); // project -> { source, score: Map(kind subject -> { ms, at, pro }), known: Map(channel -> time), back: Map(channel -> time) }
 for (const a of q.open.all()) open.set(keyOf(a.project, a), a);
 function keyOf(pid, x) {
   return `${pid} ${x.kind} ${x.subject}`;
@@ -140,9 +140,11 @@ function lastLiveReading(p, channel) {
   return null;
 }
 
-/** A sensor is in the design again. It was not asked for its readings meanwhile, so its silence counts from now on. */
-export function sensorIsBack(p, channel) {
-  if (lastLiveReading(p, channel)) watched.get(p.id)?.known.set(channel, now()); // one that never reported raises nothing
+/** A sensor is in the design again. Nobody took its readings meanwhile, so it gets time to report before it is called silent. */
+export function sensorIsBack(pid, channel) {
+  const w = watched.get(pid);
+  w?.known.delete(channel); // its last reading can be newer than what was looked up at the start
+  w?.back.set(channel, now());
 }
 
 function watchProject(p, w, t, dt, save, auto) {
@@ -154,7 +156,7 @@ function watchProject(p, w, t, dt, save, auto) {
   };
   const exists = new Set();
   let changed = false;
-  for (const x of look(p, latest(p.id), nodes, t, lastSeenOf, auto, linksOf(p.id), quietOf(p.id))) {
+  for (const x of look(p, latest(p.id), nodes, t, lastSeenOf, auto, linksOf(p.id), quietOf(p.id), (channel) => w.back.get(channel))) {
     const k = keyOf(p.id, x);
     let row = open.get(k);
     exists.add(k);
@@ -249,7 +251,7 @@ export function watch(stateOf = automationState) {
       dispensable(() => {
         const source = `${simulated(p)} ${p.sourceLog?.length || 0}`;
         let w = watched.get(p.id);
-        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map() }));
+        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map(), back: new Map() }));
         if (jumped) w.score.clear();
         // The other data source has its own problems: nothing carries over.
         for (const row of open.values()) if (row.project === p.id && row.simulated !== simulated(p)) close(row, t, 'source');

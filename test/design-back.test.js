@@ -362,6 +362,8 @@ test('a sensor that comes back is silent only once it has had time to report, an
     assert.deepEqual(silent(), [], 'it has only just come back');
     pass(40, {});
     assert.deepEqual(silent(), ['level']);
+    const { value } = db.prepare("SELECT value FROM alerts WHERE project = ? AND kind = 'silent'").get(id);
+    assert.ok(clock - value > 700_000, 'and it still says when it really was last heard from');
   } finally {
     Date.now = real;
   }
