@@ -490,7 +490,7 @@ class Running(Case):
         device.refuse, device.units[1] = None, sunspec(*HOUSE[:2])
         self.assertEqual(got.fetch(bus, {"1.ac.power"})["1.ac.power"][2], 432.1)
         device.units[1] = sunspec(*HOUSE)
-        with unittest.mock.patch.object(got, "again", 0):
+        with unittest.mock.patch.object(got, "again", -1):
             self.assertEqual(got.fetch(bus, {"2.meter.power"})["2.meter.power"][2], -1500)
 
     def test_equal_parts_without_serial_numbers_are_never_mixed_up(self):
@@ -601,7 +601,7 @@ class Running(Case):
             got, bus = source.made(d), self.bus(device)
             self.assertEqual(got.fetch(bus)["1.ac.power"][2], 432.1)
             device.refuse = None
-            with unittest.mock.patch.object(got, "again", 0):
+            with unittest.mock.patch.object(got, "again", -1):
                 self.assertEqual(got.fetch(bus, {"2.meter.power"})["2.meter.power"][2], -1500)
             device.refuse = lambda address, count: code if address == 40002 + 68 else 0  # now the first model, while connected
             with contextlib.suppress(eg_modbus.Refused):
