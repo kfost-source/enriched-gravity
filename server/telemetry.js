@@ -90,13 +90,13 @@ export function ingestOld(project, old, out = {}) {
     if (v === undefined) continue;
     count++;
     out[c.key] = { v, t: old[c.key].t };
-    const prev = L.values[c.key];
+    const known = L.values[c.key], prev = known?.heard > heard ? null : known; // the clock was set back since: its time means nothing now
     let { t } = old[c.key];
     if (isNews(prev, { v, t })) {
       // Two readings within the same two seconds: the one that arrives later is the later one.
       if (t !== null && prev?.t < heard) t = Math.max(t, prev.t + 1);
       // After a start of the hub, it may be in the history already.
-      const { ts } = !prev && t !== null ? lastSample.get(project.id, c.key) : {};
+      const { ts } = !known && t !== null ? lastSample.get(project.id, c.key) : {};
       if (ts && t <= ts + ROUNDING) L.values[c.key] = { v, t, heard, since: heard, repeated: true };
       else keep(project, L, c, v, t, true);
       broadcast(project.id, 'telemetry', { t, clock: hubClock(), sim: !!project.sim?.enabled, v: { [c.key]: v }, old: true });

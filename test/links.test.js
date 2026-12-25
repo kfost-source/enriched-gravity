@@ -387,6 +387,25 @@ test('links are in a backup', async (t) => {
   assert.match(readFileSync(new URL('../server/backup.js', import.meta.url), 'utf8'), /DELETE FROM docs WHERE col IN \('sessions', 'tokens'\)/);
 });
 
+test('an address that ended does not work on another computer either, once that has the newer data', async (t) => {
+  const { hub, owner } = await Hub.claimed(t), two = await Hub.start(t);
+  const { id } = await owner.project(), { link, secret } = await make(owner, id, 'Shelly'), away = await make(owner, id, 'Tasmota');
+  const passphrase = 'purple tractor seventeen lamps';
+  const backup = async (name) => { const out = path.join(hub.dataDir, `${name}.egbackup`); await createBackup({ dataDir: hub.dataDir, out, passphrase, app: 'test', N: 1024 }); return out; };
+  const restore = async (file) => { await two.stop(); restoreNow(two.dataDir, await prepareRestore({ dataDir: two.dataDir, file, passphrase })); await two.boot(); };
+  const works = async (...secrets) => { const out = []; for (const s of secrets) out.push((await send(two, s, { temperature: 5 })).status === 200); return out; };
+  const older = await backup('older');
+  const next = (await owner.call('POST', `/api/links/${link.id}/secret`)).data.secret;
+  assert.equal((await owner.call('DELETE', `/api/links/${away.link.id}`)).status, 200);
+  const newer = await backup('newer');
+  await restore(older);
+  assert.deepEqual(await works(secret, next, away.secret), [true, false, true]);
+  await restore(newer);
+  assert.deepEqual(await works(secret, next, away.secret), [false, true, false]);
+  await restore(older);
+  assert.deepEqual(await works(secret, next, away.secret), [false, true, false], 'and the older one again');
+});
+
 test('an address that was removed stays removed, whichever data is put back', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const passphrase = 'purple tractor seventeen lamps';

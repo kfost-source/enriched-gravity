@@ -61,7 +61,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
     // A program that repeats its readings vouches for an old one, too: some sensors speak once an hour. It leaves out those that are gone.
     const recent = !!r && r.t !== null && !ahead(r.t) && (t - r.t <= silent || (repeated && t - heard <= SILENT));
     const onOff = c.type === 'boolean';
-    const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, onOff, at: r?.t };
+    const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, onOff, at: heard };
     const v = r?.v, span = c.max - c.min;
     // To end, a value has to be back inside by a margin: 2% of the scale, or less in a narrow band.
     const band = c.warnLow !== undefined && c.warnHigh !== undefined ? c.warnHigh - c.warnLow : span;

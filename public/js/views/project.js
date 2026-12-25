@@ -410,7 +410,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         for (const w of selWidgets) if (times[w.key] !== undefined && times[w.key] !== w.time) w.update(values[w.key], times[w.key]);
       },
       onValues(v, t) {
-        twin?.setValues(values, true);
+        twin?.setValues(values, isFresh());
         for (const w of selWidgets) if (v[w.key] !== undefined) w.update(v[w.key], t);
       },
       onDesign(changed) {
@@ -419,7 +419,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         const extent = extentKey(project.scene);
         twin?.setScene(project.scene, project.channelDefs, extent === lastExtent);
         lastExtent = extent;
-        twin?.setValues(values, true);
+        twin?.setValues(values, isFresh());
         select(project.scene.objects.some((o) => o.id === selected) ? selected : null);
         toast('The twin was updated', 'ok');
       },

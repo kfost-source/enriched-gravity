@@ -34,7 +34,8 @@ test('what counts as a reading with an age', () => {
   assert.deepEqual(timed(21.5, 9e5), { value: 21.5, t: 9e5 });
   assert.deepEqual(timed([21.5, 75], 9e5), { value: 21.5, t: 9e5 - 75_000 });
   assert.deepEqual(timed([true, null], 9e5), { value: true, t: null });
-  for (const bad of [[], [21.5], [21.5, -1], [21.5, 1.5], [21.5, '75'], [21.5, 31 * 86_400], [21.5, 1e300], [21.5, undefined], [21.5, [1]], [21.5, 1, 2]]) assert.equal(timed(bad, 9e5), null, JSON.stringify(bad));
+  assert.deepEqual(timed([true, 31 * 86_400], 9e5), { value: true, t: null }, 'too long ago to go by it');
+  for (const bad of [[], [21.5], [21.5, -1], [21.5, 1.5], [21.5, '75'], [21.5, 1e300], [21.5, undefined], [21.5, [1]], [21.5, 1, 2]]) assert.equal(timed(bad, 9e5), null, JSON.stringify(bad));
   const got = readings({ a: 1, b: [2, 5], c: [true, null], d: ['on', 5], e: [[1], 5], f: [3, -5], g: [{}, 1] }, 10_000);
   assert.deepEqual([...got].map(([k, r]) => [k, r.value, r.t]), [['a', 1, 10_000], ['b', 2, 5000], ['c', 1, null]]);
 });
@@ -152,6 +153,28 @@ test('silent is a sensor that its program no longer names, not one that speaks o
   assert.equal((await project()).values.shed_temperature.t, null);
 });
 
+test('one message is enough for an alert, if its program goes on repeating it', async (t) => {
+  const { hub, alerts } = await setUp(t);
+  const rest = { refill: false, water_temp: 21.5 };
+  await hub.advance(HOUR);
+  assert.deepEqual(await alerts(60, () => ({ values: { ...rest, tank_level: 60 } })), []);
+  assert.deepEqual(await alerts(40, (i) => ({ values: { ...rest, tank_level: [10, i + 2] } })), [], 'not for a moment');
+  assert.deepEqual(await alerts(60, (i) => ({ values: { ...rest, tank_level: [10, i + 42] } })), ['low tank_level']);
+  assert.deepEqual(await alerts(120, (i) => ({ values: { ...rest, tank_level: [60, i + 2] } })), [], 'and for its end');
+});
+
+test('a reading does not look newer after the clock was set back', async (t) => {
+  const { hub, owner, project, say, near } = await setUp(t);
+  await hub.advance(6 * HOUR);
+  const measured = hub.now() - 3 * HOUR, body = (at) => ({ values: { tank_level: 60, water_temp: [21.5, Math.round((hub.now() - at) / 1000)] } });
+  for (let i = 0; i < 3; i++) { await say(body(measured)); await hub.live(5); }
+  near((await project()).values.water_temp.t, measured);
+  await hub.setClock(-2 * HOUR);
+  await owner.refresh();
+  for (let i = 0; i < 3; i++) { await say(body(measured - 2 * HOUR)); await hub.live(5); }
+  near((await project()).values.water_temp.t, measured - 2 * HOUR, 'three hours old, as before');
+});
+
 test('an old report cannot show that an output has stopped, but may show that it runs', async (t) => {
   const { hub, owner, id, say } = await setUp(t);
   await hub.advance(HOUR);
@@ -247,6 +270,27 @@ test('an old "off" does not hide a pump that was switched on since', async (t) =
       assert.deepEqual(sent, [1]);
       await run(60, off, (list) => list.some((c) => c.value === 0));
       assert.deepEqual(sent, [1, 0], 'it may well be running');
+    });
+  }
+});
+
+test('an "off" that was confirmed before the clock was set back does not count for what comes after it', async (t) => {
+  for (const aged of [false, true]) {
+    await t.test(aged ? 'with an age' : 'from now', async (t) => {
+      const { hub, owner, command, run, sent } = await pump(t);
+      await run(10, () => false);
+      assert.equal(await command(1), 'ok');
+      await run(20, () => true);
+      assert.equal(await command(0), 'ok');
+      await run(20, () => false);
+      assert.deepEqual(sent.splice(0), [1, 0]);
+      await hub.setClock(-3 * HOUR);
+      await owner.refresh();
+      await run(10, () => false);
+      await run(100, () => (aged ? [true, 2] : true));
+      assert.deepEqual(sent, [], 'switched on at the device');
+      await run(60, () => (aged ? [true, 2] : true), (list) => list.length);
+      assert.deepEqual(sent, [0], 'after two minutes');
     });
   }
 });

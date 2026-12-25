@@ -223,7 +223,8 @@ function readingsOf(project) {
     }
     // A controller that confirmed "off" knows better than its last report from before that.
     if (!x?.safe || out[k].runs) continue;
-    if (t - x.t < out[k].age) Object.assign(out[k], { v: x.value, age: t - x.t });
+    const setBack = x.t > t && heard >= 0; // the clock was, after that and before the last report
+    if (!setBack && t - x.t < out[k].age) Object.assign(out[k], { v: x.value, age: t - x.t });
     else if (c && settledAt(a, c, v) && !slowOnes(project, a).includes(k)) out[k].v = x.value;
   }
   return out;

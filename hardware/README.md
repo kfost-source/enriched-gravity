@@ -135,7 +135,7 @@ X-EG-Signature: <64 hex characters>
 
 - `values`: current readings and actuator states. Keys that are not channels of the project are ignored.
   A reading that is not from now goes with its age: `[21.5, 75]` was true 75 seconds ago, and `[21.5, null]` at a time nobody knows. The age is in whole seconds,
-  from 2 on. A reading without one is from now.
+  from 2 on, and one of more than 30 days counts as unknown. A reading without an age is from now.
   For an output, leave the age out if you can read its state now. An "on" with an age counts like one from now. An "off" with an age is no sign that it has stopped:
   its running time ends with an "off" without an age, or when the node confirms a command to switch it off. Unless the output is meant to run, the hub sends that command.
 - `acks`: ids of commands this node has applied since its last sync.

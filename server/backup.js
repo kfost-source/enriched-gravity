@@ -573,7 +573,7 @@ function carryDevices(current, next, inUse) {
 /**
  * Whoever has the secret address of a link can send readings to it. One that the owner renewed or removed must not work again,
  * whichever backup or older data is put in place. So the hub keeps a list of the addresses that ended (as hashes, see links.js),
- * and the data that is put in place gets it: a link keeps the address it has today, or comes back with the one that took the
+ * and the data that is put in place gets it: a link keeps the address it has today, or comes back with the last one that took the
  * place of its own, or without any until the owner makes a new one. One that went with its project works again with the project.
  */
 function carryLinks(current, file) {
@@ -589,7 +589,7 @@ function carryLinks(current, file) {
     const today = all(from, 'links'), put = to.prepare("UPDATE docs SET data = ? WHERE col = 'links' AND id = ?");
     to.exec('PRAGMA synchronous = FULL; BEGIN');
     for (const [id, link] of all(to, 'links')) {
-      const hash = today.has(id) ? today.get(id).hash : latest(link.hash);
+      const hash = latest(today.get(id)?.hash ?? link.hash);
       if (hash !== link.hash) put.run(JSON.stringify({ ...link, hash }), id);
     }
     if (Object.keys(ended).length) to.prepare("INSERT OR REPLACE INTO docs (col, id, data) VALUES ('meta', 'ended', ?)").run(JSON.stringify({ id: 'ended', links: ended }));
