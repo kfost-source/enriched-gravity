@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cfg } from './config.js';
 import { log } from './log.js';
-import { col, audit, auditTail, dispensable, transaction } from './store.js';
+import { col, audit, auditTail, dispensable, onceSaved, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { closeEndedStreams } from './telemetry.js';
@@ -74,12 +74,18 @@ function deviceFromCookie(ctx) {
   const raw = ctx.cookies[cfg.cookie.device];
   if (!raw) return null;
   const h = S.sha256(raw);
-  return col.devices.find((d) => d.tokenHash === h) || null;
+  return col.devices.find((d) => d.tokenHash === h || d.lastHash === h) || null;
 }
 
-/** Issue (or rotate) the long-lived device token, or go on with the one it has. Only its hash is stored. */
+/**
+ * Issue (or rotate) the long-lived device token, or go on with the one it has. Only its hash is stored. Nobody knows yet
+ * whether the answer with a new one arrives. So until the browser has used it, the one it just sent still says which
+ * browser this is (lastHash). It opens nothing: a session needs the new one.
+ */
 function bindDevice(ctx, device, raw = S.rid(32)) {
-  const bound = { ...device, tokenHash: S.sha256(raw), lastSeen: now(), ip: ctx.ip, ua: ua(ctx) };
+  const sent = device.tokenHash && ctx.cookies[cfg.cookie.device], tokenHash = S.sha256(raw);
+  const lastHash = sent && sent !== raw ? S.sha256(sent) : null;
+  const bound = { ...device, tokenHash, lastHash, lastSeen: now(), ip: ctx.ip, ua: ua(ctx) };
   transaction(() => {
     col.devices.put(bound.id, bound);
     killSessions((s) => s.deviceId === bound.id); // one device has one sign-in
@@ -176,11 +182,15 @@ export function loadSession(ctx, passive = false) {
     return;
   }
   if (!passive) s.lastSeen = t;
-  if (!passive && t - s.saved > 60_000) {
-    s.saved = t;
-    s.ip = ctx.ip;
-    device.lastSeen = now();
-    device.ip = ctx.ip;
+  const arrived = !!device.lastHash; // the new token did, so the one before is worth nothing any more
+  if (arrived) device.lastHash = null;
+  if (arrived || (!passive && t - s.saved > 60_000)) {
+    if (!passive) {
+      s.saved = t;
+      s.ip = ctx.ip;
+      device.lastSeen = now();
+      device.ip = ctx.ip;
+    }
     try {
       // Not waiting for the disk: this comes before the request itself, which may be the emergency stop.
       dispensable(() => {
@@ -199,7 +209,7 @@ export function loadSession(ctx, passive = false) {
 /** The only way sessions end, so that their live views always end with them. */
 function killSessions(pred) {
   for (const s of col.sessions.all()) if (pred(s)) col.sessions.del(s.hash);
-  closeEndedStreams();
+  onceSaved(closeEndedStreams);
 }
 
 setInterval(() => {
@@ -291,7 +301,7 @@ export function registerAuth(route) {
 
   const checkSetup = (ctx) => {
     if (owner()) throw new HttpError(403, 'setup_closed', 'This instance already has an owner.');
-    if (!S.rateLimit(`setup:${ctx.ip}`, 12, 15 * 60_000)) throw new HttpError(429, 'rate_limited', 'Too many attempts. Wait 15 minutes.');
+    if (!S.rateLimit(`setup:${S.placeOf(ctx.ip)}`, 12, 15 * 60_000)) throw new HttpError(429, 'rate_limited', 'Too many attempts. Wait 15 minutes.');
     if (!setupToken || !S.safeEqual(normSetupToken(ctx.body.setupToken), setupToken)) {
       throw new HttpError(403, 'bad_setup_token', 'That setup token is not correct. Copy all of it from the window where you started the hub, or from setup-token.txt in its data folder (capitals and dashes do not matter).');
     }

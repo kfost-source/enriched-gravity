@@ -62,19 +62,21 @@ const delStmt = db.prepare('DELETE FROM docs WHERE col = ? AND id = ?');
 const loadStmt = db.prepare('SELECT id, data FROM docs WHERE col = ?');
 
 let undo = null; // inside a transaction: how to put memory back
+let after = new Set(); // and what to do once it is saved
 
 /**
  * Run several changes (documents, audit entries, samples) all or none, on disk and in
- * memory. fn must be synchronous. Do anything that cannot be undone after it returns.
+ * memory. fn must be synchronous. Do anything that cannot be undone after it returns, or give it to onceSaved().
  */
 export function transaction(fn) {
   if (undo) return fn(); // already part of a larger one
   undo = [];
+  after = new Set();
+  let out;
   try {
     db.exec('BEGIN IMMEDIATE');
-    const out = fn();
+    out = fn();
     db.exec('COMMIT');
-    return out;
   } catch (e) {
     try {
       db.exec('ROLLBACK');
@@ -86,6 +88,19 @@ export function transaction(fn) {
   } finally {
     undo = null;
   }
+  for (const todo of after) {
+    try {
+      todo();
+    } catch (error) {
+      log.error('after_saving', 'Something that follows a saved change went wrong. The change itself is saved.', { error });
+    }
+  }
+  return out;
+}
+/** Do this once the change is saved, and not at all if it is not. The same function runs once. Without a transaction: now. */
+export function onceSaved(todo) {
+  if (undo) after.add(todo);
+  else todo();
 }
 
 let relaxed = false;

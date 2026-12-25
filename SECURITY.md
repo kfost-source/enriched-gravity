@@ -47,6 +47,8 @@ device, physical access to controllers, and denial of service at the network lev
   type that code on a device that is already trusted (five attempts, 15 minutes). A recovery
   code also approves the device it is used on, so a lost phone or laptop cannot lock you out.
   Devices can be renamed and revoked; revoking ends their sign-ins immediately.
+  Signing in gives the browser a new token. The one before still names the browser, without opening anything, until the new one was used,
+  because an answer can get lost on its way.
 - **Sign-in limits.** 10 attempts in 15 minutes for each trusted browser, and for each place without one: an IPv4 address, or an
   IPv6 network (/64). New browsers share 120 attempts an hour, except in a place where the owner has a sign-in that has not
   ended. On a new browser, attempts with an unused recovery code count for neither: each code has 10 an hour, so whoever finds one cannot guess the
@@ -150,7 +152,7 @@ Strict-Transport-Security: max-age=63072000; includeSubDomains      (over HTTPS)
   to switch something off, even from the same address. Only a browser that is not trusted yet shares it.
   Accepted requests from controllers are limited one by one. App files, the health check and refused
   controller requests are not limited: they cost little.
-- Further rate limits apply per address and per action (sign-in, step-up, approval codes, tokens,
+- Further rate limits apply per address (first setup, tokens and connecting an app: per IPv6 network) and per action (sign-in, step-up, approval codes, tokens,
   agent calls, commands, node sync).
 
 ## AI agents

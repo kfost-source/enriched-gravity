@@ -14,6 +14,7 @@ const q = {
   from: db.prepare('SELECT id, how, what, channels, scene, guide, fresh FROM design_changes WHERE project = ? AND id >= ? ORDER BY id'),
   sizes: db.prepare("SELECT id, actor = 'owner' AS own, bytes FROM design_changes WHERE project = ? ORDER BY id DESC"),
   row: db.prepare('SELECT * FROM design_changes WHERE id = ?'),
+  guides: db.prepare('SELECT id, guide FROM design_changes WHERE project = ? AND id < ? AND guide IS NOT NULL ORDER BY id DESC'),
   older: db.prepare('SELECT * FROM design_changes WHERE project = ? AND id < ? ORDER BY id DESC LIMIT 1'),
   newer: db.prepare('SELECT id FROM design_changes WHERE project = ? AND id > ? ORDER BY id LIMIT 1'),
   channels: db.prepare('SELECT channels FROM design_changes WHERE project = ? AND channels IS NOT NULL'),
@@ -74,10 +75,15 @@ function prune(project, now) {
   for (const id of out) drop(project, id, now);
 }
 
-/** The older guide with the later ticks, because the last tick of a step is the one that counts. */
-function withTicks(older, later) {
-  const guide = JSON.parse(older), done = new Map(JSON.parse(later).steps.map((s) => [s.id, s.done]));
-  return JSON.stringify({ ...guide, steps: guide.steps.map((s) => (done.has(s.id) ? { ...s, done: done.get(s.id) } : s)) });
+/** The last tick of a step is the one that counts. So each goes to the next older guide that has this step. */
+function passTicks({ project, id, guide: later }) {
+  const done = new Map(JSON.parse(later).steps.map((s) => [s.id, s.done]));
+  for (const row of q.guides.all(project, id)) {
+    const guide = JSON.parse(row.guide), here = guide.steps.filter((s) => done.has(s.id));
+    if (here.some((s) => s.done !== done.get(s.id))) q.ticks.run(JSON.stringify({ ...guide, steps: guide.steps.map((s) => (done.has(s.id) ? { ...s, done: done.get(s.id) } : s)) }), row.id);
+    for (const s of here) done.delete(s.id);
+    if (!done.size) break;
+  }
 }
 
 /** Takes one row out. What it knew goes to the one before it, so that the way back to that one stays right. */
@@ -91,7 +97,7 @@ function drop(project, id, now) {
       for (const { channels } of q.channels.all(project)) for (const c of JSON.parse(channels)) known.add(c.key);
       for (const [key, natures] of more) if (known.has(key)) fresh[key] = [...new Set([...(fresh[key] || []), ...natures])];
     }
-    if (row.guide && older.guide) q.ticks.run(withTicks(older.guide, row.guide), older.id);
+    if (row.guide && older.guide) passTicks(row); // otherwise the older one takes the guide over, ticks and all
     q.merge.run({ id: older.id, channels: row.channels, scene: row.scene, guide: row.guide, fresh: JSON.stringify(fresh) });
   }
   if (newer) q.gap.run(newer.id);
