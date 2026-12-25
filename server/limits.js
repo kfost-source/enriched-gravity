@@ -332,8 +332,22 @@ export function resumeOwed(state) {
 }
 /** Write down what "off" means for each output whose "off" is still open, before a design without it, or Simulation, takes over. */
 export function describeOwed(outs, doc, channels) {
-  for (const c of channels) if (c.kind === 'actuator' && outs[c.key]?.owed) Object.assign(outs[c.key], { rest: { value: safeOf(doc, c), type: c.type, min: c.min, max: c.max }, to: {}, sure: false });
+  for (const c of channels) {
+    const o = outs[c.key], value = c.kind === 'actuator' ? safeOf(doc, c) : 0;
+    if (c.kind === 'actuator' && o?.owed) Object.assign(o, { rest: { value, type: c.type, min: c.min, max: c.max }, to: onlyOff(o, value), done: value, sure: false });
+  }
+}
+/** This controller has carried out the "off", which was this value. Of another value, that says nothing. */
+export function carriedOut(o, node, value) {
+  o.to = { ...(o.done === value && o.to), [node]: 'off' };
+  o.done = value;
+}
+/** Who has carried it out, if "off" is still this value. Who was only told is asked again. */
+export const onlyOff = (o, value) => (o.done === value ? Object.fromEntries(Object.entries(o.to || {}).filter(([, x]) => x === 'off')) : {});
+export function askAll(o) {
+  for (const k of ['to', 'done']) delete o[k];
 }
 export function forgetRest(o) {
-  for (const k of ['rest', 'to', 'sure']) delete o[k];
+  o.to = onlyOff(o, o.rest?.value);
+  for (const k of ['rest', 'sure']) delete o[k];
 }
