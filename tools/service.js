@@ -442,7 +442,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     if (act.dry) return say('  would wait until it works, and put the version before back if it does not');
     let told = false;
     const isDecided = () => {
-      if (!told && waits()) say(waits());
+      if (!told && waits()) say(`${waits()}${state.current ? ' Or press Ctrl+C here and use "back" to give the new version up.' : ''}`);
       told ||= !!waits();
       return report().done?.id === id;
     };
@@ -480,6 +480,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
     // From here on there is no verdict any more. One from just before holds: its database may be a newer one.
     const now = readState();
     if (!now.change) {
+      if (now.current !== state.change.to) now.service = state.change.before; // also what runs the hub, as it was
       sys.register(act, hookUp(now.service));
       await started(now);
       fail(now.current === state.change.to ? `Version ${now.current} was tried meanwhile, and works. Use "back" again to leave it.` : `Version ${state.change.to} was tried meanwhile, and did not work. Version ${now.current} runs again.`);
@@ -673,7 +674,7 @@ export function makeInstaller({ sys, act, say, source, node = fs.realpathSync(pr
       say(`Before:   ${state.previous?.version ?? 'none'}`);
       say(`Address:  ${address()}\nProgram:  ${layout.app}\nData:     ${layout.data}\nSettings: ${layout.settings}\nLog:      ${sys.logHint}`);
       const { notice } = report();
-      if (state.change && waits()) say(`Waiting:  ${waits()}`);
+      if (state.change && !isHeld(state) && waits()) say(`Waiting:  ${waits()}`);
       if (notice) say(`Note:     ${plain(notice)}`);
     },
 

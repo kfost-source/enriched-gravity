@@ -200,27 +200,29 @@ test('another program that holds the database is no reason to undo an update', a
 });
 
 test('while an update waits for another program, the owner is told and can give it up', async (t) => {
-  for (const freed of [false, true]) {
+  for (const verdict of [null, 'ok', 'failed']) {
     const c = await computer(t), one = c.release('1.0.0', { schema: 1 }), two = c.release('2.0.0', { schema: 2 });
     await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
     const { service, current } = c.state(), index = path.join(two, 'server/index.js'), held = c.at('held');
     fs.writeFileSync(path.join(two, 'server/real.js'), fs.readFileSync(index));
     fs.writeFileSync(index, `import fs from 'node:fs';\nif (fs.existsSync(${JSON.stringify(held)})) process.exit(75);\nawait import('./real.js');`);
     fs.writeFileSync(held, '');
-    await assert.rejects(c.using(two, { patience: 5000 }).update(), /no verdict yet[^]*Another program[^]*"back"/);
-    assert.equal(c.said.filter((x) => /^Another program/.test(x)).length, 1, 'said at once');
+    await assert.rejects(c.using(two, { patience: 15_000 }).update(), /no verdict yet[^]*Another program[^]*"back"/);
+    assert.equal(c.said.filter((x) => /^Another program.*Ctrl\+C/.test(x)).length, 1, 'said at once');
     c.using(two).status();
     assert.ok(c.said.some((x) => /^Waiting: +Another program/.test(x)));
     await assert.rejects(c.using(two).update(), /"back" to give it up/);
-    if (freed) { // the verdict came just before the hub was stopped for giving up
+    if (verdict) { // the verdict came just before the hub was stopped for giving up
       c.broken.stopped = () => {
         fs.rmSync(held);
         const file = path.join(c.layout.data, 'service.json'), { trial, waits, ...rest } = JSON.parse(fs.readFileSync(file, 'utf8'));
         assert.ok(trial && waits);
-        fs.writeFileSync(file, JSON.stringify({ ...rest, done: { id: trial.id, result: 'ok', copy: null } }));
+        fs.writeFileSync(file, JSON.stringify({ ...rest, done: { id: trial.id, result: verdict, copy: null } }));
       };
-      await assert.rejects(c.using(two).back(), /works\. Use "back" again/);
-      assert.match(c.state().current, /^2\./);
+      await assert.rejects(c.using(two).back(), verdict === 'ok' ? /works\. Use "back" again/ : /did not work\. Version 1/);
+      const { current: runs, change, service: by } = c.state();
+      if (verdict === 'ok') assert.deepEqual([runs, by.version, /^2\./.test(runs)], [by.version, runs, true]);
+      else assert.deepEqual([runs, change, by], [current, undefined, service]);
     } else {
       await c.using(two).back();
       assert.deepEqual([c.state().current, c.state().change, c.state().service], [current, undefined, service]);

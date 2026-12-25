@@ -330,7 +330,7 @@ If you have used the hub before, stop it and add `--data data` to take a copy of
 
 | Command after `npm run service --` | |
 |---|---|
-| `update` | Installs the version in this folder. If it does not work, the version before runs again, with your data as it was. The hub is off for a short time, up to 10 minutes if the new version hangs. If another program holds the database, the new version waits until that ends, or until you use `back` |
+| `update` | Installs the version in this folder. If it does not work, the version before runs again, with your data as it was. The hub is off for a short time, up to 10 minutes if the new version hangs. If another program holds the database, the new version waits until that ends, or until you press Ctrl+C and use `back` |
 | `back` | Goes back to the version before the last update, once. While an update waits for another program, gives that update up |
 | `status`, `start`, `stop`, `restart` | Use `restart` after changing the settings, and to put a chosen backup in place |
 | `remove` | Removes the program and keeps your data. With `--delete-data` everything in the data folder goes too, also the backups |

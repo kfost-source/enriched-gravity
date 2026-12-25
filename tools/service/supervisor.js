@@ -475,13 +475,15 @@ export async function supervise({ app, data, settings, write, timing, stopped })
         for (let tries = 1; !ending; ) {
           say(`trying version ${change.to}`);
           start(change.to);
-          problem = await hub.trial(timing);
+          // A hub that finds the database held ends within a minute. After that, it is the version itself that takes long.
+          const isFree = setTimeout(() => mine.waits && (delete mine.waits, tell()), 60 * timing.second);
+          problem = await hub.trial(timing).finally(() => clearTimeout(isFree));
           // Right after the computer started, an address or a disk may not be ready yet.
           if (!problem || !hub.ended) break;
           // The version is not at fault, so it is not undone for this, however long it takes.
           if ((await hub.gone) === BUSY_EXIT) {
             if (!mine.waits) {
-              mine.waits = 'Another program is using the database, most likely one that copies the data, or a hub that somebody started by hand. Stop it. Then the new version starts by itself.';
+              mine.waits = 'Another program is using the database, most likely one that copies the data, or a hub that somebody started by hand. Stop it, or wait for it if it restores a backup. Then the new version starts by itself.';
               tell();
             }
             say(mine.waits);

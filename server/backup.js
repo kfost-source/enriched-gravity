@@ -620,7 +620,7 @@ export function mustBeStopped(dataDir) {
     db.exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = DELETE; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT');
     return true;
   } catch (e) {
-    if (isBusy(e)) throw new BackupError('The hub is still running, or another program has its database open. Stop it first. Nothing was changed.');
+    if (isBusy(e)) throw Object.assign(new BackupError('The hub is still running, or another program has its database open. Stop it first. Nothing was changed.'), { isLocked: true });
     /* damaged: that may be why somebody restores a backup, so it is moved aside as it is */
     return false;
   } finally {

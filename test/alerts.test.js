@@ -490,12 +490,13 @@ test('a dosing pump that nobody stops is an alert, whatever dosing is switched t
   const act = (key) => ({ key, label: key, kind: 'actuator', type: 'boolean', unit: '', min: 0, max: 1 });
   const p = rig([sensor('ph'), sensor('ec'), sensor('level'), act('mixer'), act('acid'), act('base'), act('feed')], true), other = rig([sensor('ph')], true);
   const doc = { ...EMPTY, limits: {} };
-  let stop = false;
+  let stop = false, gap = SECOND;
   const go = (seconds, on = {}) => {
     for (let i = 0; i < seconds; i++) {
       clock += SECOND;
       const readings = Object.fromEntries(Object.entries({ ph: 6, ec: 1.5, level: 80, mixer: 1, acid: 0, base: 0, feed: 0, ...on }).filter(([, v]) => v !== null).map(([k, v]) => [k, { v, age: 500 }]));
-      run(p.project, { elapsed: SECOND, stop, byHub: false, readings, usable: Object.fromEntries(Object.keys(readings).map((k) => [k, { ok: true }])), outs: {}, manual: {}, doc });
+      run(p.project, { elapsed: gap, stop, byHub: false, readings, usable: Object.fromEntries(Object.keys(readings).map((k) => [k, { ok: true }])), outs: {}, manual: {}, doc });
+      gap = SECOND;
       watch((x) => (x.id === p.id ? { stop, limited: [], unprotected: [], waiting: waitsForOwner(x) } : null));
     }
   };
@@ -529,7 +530,7 @@ test('a dosing pump that nobody stops is an alert, whatever dosing is switched t
   go(40, { base: 1 });
   assert.equal(pumps().length, 1);
   stop = false;
-  // Not heard from is not off, and neither is a restart.
+  // Not heard from is not off.
   go(200, { base: null });
   assert.equal(pumps().length, 1, 'it ran when it was last heard from');
   // A second one that chatters is said once. What the owner has seen stays seen.
@@ -538,6 +539,10 @@ test('a dosing pump that nobody stops is an alert, whatever dosing is switched t
   assert.ok((await acknowledge(pumps()[0].id)).acked);
   for (let i = 0; i < 6; i++) go(20, { acid: i % 2, base: 1 });
   assert.ok(pumps()[0].acked);
+  clock += 70 * SECOND; // the computer slept
+  gap = 70 * SECOND;
+  go(60, { acid: 1, base: 1 });
+  assert.ok(pumps()[0].acked, 'a sleep changes nothing');
   go(70, { base: 1 });
   assert.doesNotMatch(pumps()[0].detail, /acid/);
   // Out of the plan, nobody would watch it. Without a plan, somebody still does.
@@ -549,6 +554,9 @@ test('a dosing pump that nobody stops is an alert, whatever dosing is switched t
   const put = (from, next) => routes.get('PUT /api/projects/:id/dosing')({ params: { id: p.id }, ip: '', body: { base: sha256(JSON.stringify(from)), plan: next } });
   const { base: _, ...without } = plan;
   assert.throws(() => put(plan, without), (e) => e.code === 'pump_running' && /"base" still runs/.test(e.message));
+  go(70, { base: null });
+  assert.throws(() => put(plan, without), (e) => e.code === 'pump_running', 'nobody knows that it is off');
+  go(40, { base: 1 });
   put(plan, null);
   go(130, { base: 1 });
   assert.equal(pumps().length, 1, 'the last plan still counts');

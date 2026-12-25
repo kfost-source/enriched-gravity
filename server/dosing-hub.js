@@ -41,7 +41,7 @@ function of(project) {
   d = {
     project: project.id, plan: null, state: r ? null : newDosing(), enabled: false, offReason: null, previewed: null, broken: false,
     restarted: true, wish: null, status: null, savedAt: -Infinity, unsaved: false, resume: false, rows: 0,
-    ranOn: {}, // output -> ms since it was last seen running although it should be off
+    ranOn: {}, // pumps that ran although they should be off: output -> ms since they were last not known to be off
     start: null, skipped: 0, // a dose that is to begin once it is written down, and the time not yet looked at because of it
     due: false, pending: [], offs: [], failed: null, // for flush(): lines for the log, and why it is off for the audit log
   };
@@ -171,7 +171,7 @@ export function run(project, x) {
     return wishes(d);
   }
   const news = r.events.length > 0 || r.state.phase !== d.state?.phase;
-  Object.assign(d, { state: r.state, skipped: 0, ranOn: Object.fromEntries([...Object.entries(d.ranOn).map(([k, ms]) => [k, ms + elapsed]).filter(([, ms]) => ms < LOOSE_MS), ...r.status.loose.map((k) => [k, 0])]) });
+  Object.assign(d, { state: r.state, skipped: 0, ranOn: stillNamed(project, d.ranOn, r.status, elapsed) });
   if (news || d.unsaved || uptime() - d.savedAt >= SAVE_MS) note(d, r.events);
   const said = d.status?.text;
   Object.assign(d, { restarted: false, resume: false, status: r.status, wish: r.outputs });
@@ -256,6 +256,12 @@ export function settle(project) {
   Object.assign(d, { restarted: true, resume: false, wish: null, status: null, ranOn: {}, start: null, skipped: 0 });
   return null;
 }
+/** Pumps that ran on, until they have been off for a while. One that is not known to be off stays. */
+function stillNamed(project, ranOn, { loose, running, unheard }, elapsed) {
+  const isThere = (k) => project.channels.some((c) => c.key === k);
+  const old = Object.entries(ranOn).filter(([k]) => isThere(k)).map(([k, ms]) => [k, running.includes(k) || unheard.includes(k) ? 0 : ms + Math.min(elapsed, 5000)]); // one look after a sleep says little
+  return Object.fromEntries([...old.filter(([, ms]) => ms < LOOSE_MS), ...loose.map((k) => [k, 0])]);
+}
 /** Only while it is on. After that, automation.js stops what it left running. */
 const wishes = (d) => (d.enabled ? Object.fromEntries(pumpKeys(d).map((k) => [k, { value: d.wish[k] || 0, name: NAME }])) : null);
 
@@ -299,7 +305,9 @@ export function waitsForOwner(project) {
   const texts = [...(isStopped ? [why] : []), ...named.map(runsOn)];
   // Not known to be off: right after a start, or without a report. That opens no alert, and ends none.
   const isUnsure = plan && (!d.status || [...d.status.running, ...d.status.unheard].some((k) => project.channels.some((c) => c.key === k)));
-  const loose = !texts.length ? (isUnsure ? [{ kind: 'pump', subject: 'dosing', isUnsure }] : []) : [{ kind: 'pump', subject: 'dosing', label: 'A dosing pump', detail: `${texts.join(' ')}${isStopped ? ' Nothing is dosed until you press Continue on the Dosing tab. First check the tank: nobody knows how much went in.' : ''}` }];
+  // After a restart, it takes a while to see which others run on. Until then, what the alert says stays as it is.
+  const isEarly = isStopped && (!d.status || d.status.running.some((k) => !named.includes(k) && !isLoose(why, [k])));
+  const loose = !texts.length ? (isUnsure ? [{ kind: 'pump', subject: 'dosing', isUnsure: true }] : []) : [{ kind: 'pump', subject: 'dosing', isUnsure: isEarly, label: 'A dosing pump', detail: `${texts.join(' ')}${isStopped ? ' Nothing is dosed until you press Continue on the Dosing tab. First check the tank: nobody knows how much went in.' : ''}` }];
   return [...loose, ...othersThatWait(d, isStopped)];
 }
 function othersThatWait(d, isTold) {
@@ -384,9 +392,10 @@ const stopId = (d) => `${d.state.stops} ${d.state.why}`;
 /** What the owner and AI connections may see. */
 export function dosingView(project, { log: rows = 60 } = {}) {
   const d = of(project), { plan } = d, used = plan ? usedOf(plan, d.state) : {};
+  const { running: _, unheard: __, ...status } = d.status ?? {}; // these two are only for the alert
   return {
     plan, enabled: d.enabled && !!project.sim?.enabled, offReason: d.enabled ? null : d.offReason, broken: d.broken, simulation: !!project.sim?.enabled, unsaved: d.unsaved,
-    status: plan ? d.status : null, stopId: d.state?.phase === 'stopped' ? stopId(d) : null, stopped: plan && project.sim?.enabled && d.state?.phase === 'stopped' ? d.state.why : null, targets: plan ? targetsOf(project, plan) : null,
+    status: plan && d.status ? status : null, stopId: d.state?.phase === 'stopped' ? stopId(d) : null, stopped: plan && project.sim?.enabled && d.state?.phase === 'stopped' ? d.state.why : null, targets: plan ? targetsOf(project, plan) : null,
     // Of the last 24 hours, without the time in which the hub was off. `ml` is never more than `of` when nobody knows how much it was.
     used: plan ? Object.fromEntries(pumpsOf(plan).map((p) => [p.output, { ml: used[p.output] >= 1e6 ? p.dailyMl : Math.round(used[p.output] * 10) / 10, of: p.dailyMl }])) : {},
     calibration: Object.fromEntries(['ph', 'ec'].map((k) => [k, q.calibrated.get(project.id, k) ?? null])),
@@ -421,8 +430,9 @@ export function registerDosing(route, { docOf, stopped, look }) {
     if (plan !== null) {
       fit(project, plan);
       // Out of the plan, nobody would watch it any more. Without a plan, those of the last one still are.
-      const last = countedPlan(d), key = last && d.status?.running.find((k) => pumpsOf(last).some((p) => p.output === k) && !pumpsOf(plan).some((p) => p.output === k));
-      if (key) refuse('pump_running', `The pump "${key}" still runs although it should be off. Cut its power and wait until it is off, then take it out of the plan.`);
+      const last = countedPlan(d), isOnOrLost = (k) => d.status?.running.includes(k) || (d.status?.unheard.includes(k) && Object.hasOwn(d.ranOn, k));
+      const key = last && pumpsOf(last).map((p) => p.output).find((k) => isOnOrLost(k) && !pumpsOf(plan).some((p) => p.output === k));
+      if (key) refuse('pump_running', `The pump "${key}" still runs, or ran on when it was last heard from. Cut its power and wait until it is off, then take it out of the plan.`);
     }
     if (d.broken || JSON.stringify(plan) !== JSON.stringify(d.plan)) {
       // The state stays: what was given in the last 24 hours counts for the new plan as well.
