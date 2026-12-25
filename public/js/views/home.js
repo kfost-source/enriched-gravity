@@ -10,7 +10,7 @@ const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 function projectCard(p) {
   const { all, online } = connected(p);
   const source = p.sim
-    ? h('span.chip.aqua', h('span.dot'), 'Simulation')
+    ? online ? h('span.chip.warn', h('span.dot'), 'Simulation, real readings ignored') : h('span.chip.aqua', h('span.dot'), 'Simulation')
     : hubLost()
       ? h('span.chip.warn', h('span.dot'), 'Hardware not known')
     : online

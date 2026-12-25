@@ -169,7 +169,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
     stale = old;
     card.classList.toggle('stale', old);
     dot.style.setProperty('color', old ? 'var(--faint)' : 'var(--good)');
-    dot.setAttribute('aria-label', old ? 'No recent reading' : 'Receiving readings');
+    dot.setAttribute('aria-label', old ? 'No recent reading' : to.sim?.() ? 'Made-up values' : 'Receiving readings');
   }
 
   freshness(hubNow());

@@ -183,7 +183,7 @@ export function limitsDialog({ output: c, limits: L = {}, channels, save, zone }
       h('div.form-grid', maxOn.el, rest.el, daily.el, minOn.el, minOff.el),
       h('h3', 'Conditions'), list, h('div', add),
       h('h3', 'When nothing may run'), safe.el,
-      h('p.hint', 'The output goes to this value on an emergency stop, when a limit is reached and when a sensor it needs fails. A circulation pump that roots depend on may need to stay on. No limit will then switch it off.'),
+      h('p.hint', 'The output goes to this value on an emergency stop, when a limit is reached and when a sensor it needs fails. For equipment that must keep going, such as a circulation pump or a cooling fan, that may be on. No limit will then switch it off.'),
     ],
     save: () => {
       const maxOnSec = maxOn.get(), s = safe.get();

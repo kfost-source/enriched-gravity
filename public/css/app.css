@@ -554,6 +554,12 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .widget .val small { font-size: 13px; color: var(--muted); margin-left: 5px; }
 .widget svg.sparkline { display: block; width: 100%; height: 38px; }
 .widget.warn { border-color: var(--warn-line); }
+/* Simulated values look different from real ones, also without reading anything. */
+.pretend .widget { border-style: dashed; }
+.pretend .widget:not(.warn) { border-color: var(--line-2); }
+.pretend .widget .head .dot { background: none; box-shadow: inset 0 0 0 1.5px var(--muted); }
+.ignored { margin-bottom: 14px; align-items: center; flex-wrap: wrap; }
+.ignored .grow { flex: 1 1 220px; }
 .widget.warn .val { color: var(--amber); }
 .widget.stale .val, .widget.stale .val small { color: var(--faint); }
 .widget.stale .gauge path.fg, .widget.stale .sparkline .line { stroke: var(--faint); }
@@ -586,7 +592,7 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .compact .widget .range, .compact .widget > .row:not(.foot) { order: 3; flex: 1 0 100%; margin: 6px 0; }
 
 /* An old value is as easy to spot here as a warning. */
-.compact .widget.stale { border: 1px dashed var(--line-3); } .compact .widget.stale .state { color: var(--text-2); font-weight: 600; }
+.compact .widget.stale { border-color: var(--line-3); border-left-width: 4px; } .compact .widget.stale .state { color: var(--text-2); font-weight: 600; }
 
 /* ---------- control screen of the dosing machine (js/ndm3.js) ---------- */
 .hmi { display: grid; gap: 16px; container: hmi / inline-size; }
@@ -672,6 +678,11 @@ svg.mimic { width: 100%; height: auto; font-family: var(--sans); font-variant-nu
 .modal { width: min(560px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; background: var(--panel); }
 .modal h2 { margin-bottom: 6px; }
 .modal .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+/* The emergency stop has a row of its own above the dialog, so neither ever covers the other. */
+.overlay.has-stop { grid-template-rows: auto minmax(0, 1fr); row-gap: 10px; padding-top: calc(10px + env(safe-area-inset-top)); }
+.reach { display: none; } .has-stop > .reach { display: block; order: -1; justify-self: end; }
+.has-stop > .modal { max-height: 100%; }
+.reach .btn { min-width: 152px; justify-content: center; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
 .toasts { position: fixed; right: 18px; bottom: 18px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: min(420px, calc(100vw - 36px)); }
 .toast { padding: 11px 14px; border-radius: 10px; background: var(--panel-3); border: 1px solid var(--line-2); box-shadow: var(--shadow); font-size: 13.5px; animation: rise 0.2s ease-out; }
 .toast.bad { border-color: var(--bad-line); }
@@ -776,6 +787,8 @@ details.data summary { cursor: pointer; color: var(--muted); }
   .create-bar > .btn { flex: 1 1 0; padding: 0 8px; white-space: nowrap; } .create-bar > .ghost, .create-bar .icon, .wide-only { display: none; }
 
   .overlay { padding: 0; place-items: end stretch; }
+  .overlay.has-stop { padding-top: calc(8px + env(safe-area-inset-top)); row-gap: 8px; }
+  .reach { padding-right: 14px; }
   .modal { width: 100% !important; max-height: 92vh; border-radius: var(--radius) var(--radius) 0 0; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
 }
 /* A small phone, or a window with the text at 400 %. */
