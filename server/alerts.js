@@ -20,7 +20,7 @@ const HOLD = MINUTE, HOLD_SWITCH = 10_000; // an on/off sensor (a leak, a door) 
 const HOLD_BACK = 2 * MINUTE; // on a poor connection, one word is not yet "back"
 const LIMIT_BACK = 15 * MINUTE; // an output that keeps running into its limit is one alert
 const GRACE = 3 * MINUTE; // after a start or a sleep, time for controllers to come back
-const WAITING = [['dosing', 'dosing', 'Dosing'], ['off', 'dosing', 'Dosing'], ['off', 'plan', 'Dosing'], ['off', 'schedules', 'Schedules and rules']];
+const WAITING = [['dosing', 'dosing', 'Dosing'], ['off', 'dosing', 'Dosing'], ['off', 'plan', 'Dosing'], ['off', 'schedules', 'Schedules and rules'], ['pump', 'dosing', 'A dosing pump']];
 const KEEP_DAYS = 365, KEEP_EACH = 5000;
 
 const q = {
@@ -92,7 +92,8 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
     // no other one opens. One about something that is off ends if the owner leaves it off; one about a dose that was cut off stays.
     for (const [kind, subject, label] of WAITING) {
       const x = auto.waiting?.find((w) => w.kind === kind && w.subject === subject);
-      out.push({ ...about, kind, subject, label, hold: 0, back: 0, atOnce: true, state: x && !auto.stop ? 'bad' : x || auto.unreadable || (auto.stop && kind === 'dosing') ? 'unknown' : 'ok', detail: x?.detail ?? null });
+      const isPump = kind === 'pump'; // one that nobody stops is worse than a stop, and a relay that chatters is one alert
+      out.push({ ...about, kind, subject, label, hold: 0, back: isPump ? HOLD : 0, atOnce: true, state: x && !x.isUnsure && (isPump || !auto.stop) ? 'bad' : x || (!isPump && auto.unreadable) || (auto.stop && kind === 'dosing') ? 'unknown' : 'ok', detail: x?.detail ?? null });
     }
     const limited = new Map(auto.limited.map((x) => [x.key, x.reason]));
     for (const c of project.channels) {
@@ -223,7 +224,7 @@ function watchProject(p, w, t, dt, save, auto) {
     }
     w.score.delete(k);
   }
-  const kept = (row) => !auto && ['stop', 'limited', 'unprotected', 'dosing', 'off'].includes(row.kind); // not known now is not over
+  const kept = (row) => !auto && ['stop', 'limited', 'unprotected', 'dosing', 'off', 'pump'].includes(row.kind); // not known now is not over
   for (const [k, row] of open) if (row.project === p.id && !exists.has(k) && !kept(row)) close(row, t, 'removed');
   if (changed) broadcast(p.id, 'alerts', {});
 }

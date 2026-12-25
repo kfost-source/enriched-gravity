@@ -482,6 +482,108 @@ test('the emergency stop raises an alert at once, and releasing it ends the aler
   await until('stop', false);
 });
 
+test('a dosing pump that nobody stops is an alert, whatever dosing is switched to', async () => {
+  Date.now = () => clock;
+  let { run, waitsForOwner } = await import('../server/dosing-hub.js');
+  const pump = (output) => ({ output, mlPerSec: 0.5, doseMl: 5, dailyMl: 60 });
+  const plan = { version: 1, sensors: { ph: 'ph', ec: 'ec', level: 'level' }, mixer: 'mixer', batch: 'b', litres: 100, acid: pump('acid'), base: pump('base'), feeds: [pump('feed')], mixSec: 120, steadySec: 30, oppositeSec: 14_400, maxDoses: 10, calibrateDays: 30 };
+  const act = (key) => ({ key, label: key, kind: 'actuator', type: 'boolean', unit: '', min: 0, max: 1 });
+  const p = rig([sensor('ph'), sensor('ec'), sensor('level'), act('mixer'), act('acid'), act('base'), act('feed')], true), other = rig([sensor('ph')], true);
+  const doc = { ...EMPTY, limits: {} };
+  let stop = false, gap = SECOND;
+  const go = (seconds, on = {}) => {
+    for (let i = 0; i < seconds; i++) {
+      clock += SECOND;
+      const readings = Object.fromEntries(Object.entries({ ph: 6, ec: 1.5, level: 80, mixer: 1, acid: 0, base: 0, feed: 0, ...on }).filter(([, v]) => v !== null).map(([k, v]) => [k, { v, age: 500 }]));
+      run(p.project, { elapsed: gap, stop, byHub: false, readings, usable: Object.fromEntries(Object.keys(readings).map((k) => [k, { ok: true }])), outs: {}, manual: {}, doc });
+      gap = SECOND;
+      watch((x) => (x.id === p.id ? { stop, limited: [], unprotected: [], waiting: waitsForOwner(x) } : null));
+    }
+  };
+  const acknowledge = async (id) => {
+    let fn;
+    const { registerAlerts } = await import('../server/alerts.js');
+    registerAlerts((method, where, _, f) => (where.endsWith('/acknowledge') ? (fn = f) : null));
+    fn({ params: { id: String(id) } });
+    return db.prepare('SELECT acked FROM alerts WHERE id = ?').get(id);
+  };
+  const pumps = () => db.prepare("SELECT * FROM alerts WHERE project = ? AND kind = 'pump' AND cleared IS NULL").all(p.id);
+  db.prepare("INSERT INTO dosing (project, plan, state, enabled, off_reason) VALUES (?, ?, ?, NULL, 'You switched it off.')").run(p.id, JSON.stringify(plan), '{"phase":"x"}');
+  // What is saved is no state yet, so dosing is stopped already, for another reason, and off. Nothing of that waits for the owner.
+  go(5);
+  assert.deepEqual(p.open(), []);
+  go(40, { acid: 1 });
+  assert.match(pumps()[0].detail, /"acid" runs although it should be off\. Cut its power/);
+  assert.deepEqual(p.open(), ['pump dosing']);
+  stop = true;
+  go(20, { acid: 1 });
+  assert.deepEqual(p.open(), ['pump dosing', 'stop project'].sort(), 'a stop does not hide it');
+  stop = false;
+  go(5, { acid: 0 });
+  go(5, { acid: 1 });
+  go(20, { acid: 0 });
+  assert.equal(pumps().length, 1, 'a relay that chatters is one alert');
+  go(65);
+  assert.deepEqual(p.open(), []);
+  // And one that begins during the emergency stop.
+  stop = true;
+  go(40, { base: 1 });
+  assert.equal(pumps().length, 1);
+  stop = false;
+  // Not heard from is not off.
+  go(200, { base: null });
+  assert.equal(pumps().length, 1, 'it ran when it was last heard from');
+  // A second one that chatters is said once. What the owner has seen stays seen.
+  go(20, { acid: 1, base: 1 });
+  assert.match(pumps()[0].detail, /"acid" runs[^]*"base" runs/);
+  assert.ok((await acknowledge(pumps()[0].id)).acked);
+  for (let i = 0; i < 6; i++) go(20, { acid: i % 2, base: 1 });
+  assert.ok(pumps()[0].acked);
+  clock += 70 * SECOND; // the computer slept
+  gap = 70 * SECOND;
+  go(60, { acid: 1, base: 1 });
+  assert.ok(pumps()[0].acked, 'a sleep changes nothing');
+  go(70, { base: 1 });
+  assert.doesNotMatch(pumps()[0].detail, /acid/);
+  // Dosing stopped because of one pump, another runs on as well, and the hub starts again. At first it has no readings.
+  const first = { run, waitsForOwner }, { runsOn } = await import('../server/dosing.js');
+  const { state } = db.prepare('SELECT state FROM dosing WHERE project = ?').get(p.id);
+  const saved = state === '{"phase":"x"}' ? (await import('../server/dosing.js')).newDosing() : JSON.parse(state);
+  db.prepare('UPDATE dosing SET state = ? WHERE project = ?').run(JSON.stringify({ ...saved, plan: JSON.stringify(plan), phase: 'stopped', why: runsOn('acid') }), p.id);
+  for (const start of ['one', 'two']) {
+    ({ run, waitsForOwner } = await import(`../server/dosing-hub.js?${start}`));
+    go(3, { acid: null, base: null });
+    if (start === 'two') assert.ok(pumps()[0].acked, 'a restart changes nothing');
+    go(40, { acid: 1, base: 1 });
+    assert.match(pumps()[0].detail, /"acid" runs[^]*"base" runs[^]*Continue/);
+    if (start === 'one') await acknowledge(pumps()[0].id);
+    else assert.ok(pumps()[0].acked);
+  }
+  ({ run, waitsForOwner } = first);
+  go(70, { base: 1 });
+  // Out of the plan, nobody would watch it. Without a plan, somebody still does.
+  const { registerDosing } = await import('../server/dosing-hub.js'), { sha256 } = await import('../server/security.js');
+  const held = (sec) => ({ safe: 0, maxOnSec: sec, restSec: 60, maxDailySec: 130, interlocks: [{ sensor: 'mixer', block: 'off' }, { sensor: 'level', block: 'below', at: 30, clear: 35 }] });
+  const routes = new Map(), limits = Object.fromEntries(['acid', 'base', 'feed'].map((k) => [k, held(25)]));
+  registerDosing((method, where, _, fn) => routes.set(`${method} ${where}`, fn), { docOf: () => ({ ...doc, limits }), stopped: () => stop, look: () => {} });
+  db.prepare("INSERT INTO batches (id, project, plant, name, variety, place, notes, stages, stage, stage_started, started, created) VALUES ('b', ?, 'x', 'x', '', '', '', '[]', '', 0, 0, 0)").run(p.id);
+  const put = (from, next) => routes.get('PUT /api/projects/:id/dosing')({ params: { id: p.id }, ip: '', body: { base: sha256(JSON.stringify(from)), plan: next } });
+  const { base: _, ...without } = plan;
+  assert.throws(() => put(plan, without), (e) => e.code === 'pump_running' && /"base" still runs/.test(e.message));
+  go(70, { base: null });
+  assert.throws(() => put(plan, without), (e) => e.code === 'pump_running', 'nobody knows that it is off');
+  go(40, { base: 1 });
+  put(plan, null);
+  go(130, { base: 1 });
+  assert.equal(pumps().length, 1, 'the last plan still counts');
+  assert.throws(() => put(null, without), (e) => e.code === 'pump_running');
+  go(70);
+  assert.deepEqual(p.open(), []);
+  put(null, without);
+  p.done();
+  other.done();
+});
+
 test('reading, acknowledging and snoozing over the network', async (t) => {
   Date.now = real; // the hub runs on real time
   const { hub, owner } = await Hub.claimed(t);
