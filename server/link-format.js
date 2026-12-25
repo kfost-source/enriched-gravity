@@ -42,32 +42,36 @@ export function readingOf(v) {
 const plainKey = (k) => k.toLowerCase().replace(/[^a-z0-9]/g, '');
 const WHO = [
   // `maybe` can also be those of a gateway, or a model, so a name beside them counts, too. `word`: this can hold a state, such as "online".
-  { kind: 'device', sure: ['deviceid', 'deveui', 'deviceeui', 'devid', 'deviceuid', 'deviceuuid', 'devicesn', 'deviceserial', 'deviceserialnumber', 'devicemac', 'ieeeaddr', 'ieeeaddress', 'eui', 'imei'],
-    maybe: ['macaddress', 'mac', 'serialnumber', 'serial'], word: 'device', names: ['devicename', 'friendlyname'] },
+  { kind: 'device', sure: ['deviceid', 'deveui', 'deviceeui', 'devid', 'deviceuid', 'deviceuuid', 'devicesn', 'deviceserial', 'deviceserialnumber', 'devicemac', 'ieeeaddr', 'ieeeaddress', 'eui', 'coreid', 'uniqueid'],
+    maybe: ['macaddress', 'mac', 'serialnumber', 'serial', 'imei'], word: 'device', names: ['devicename', 'friendlyname'] },
   { kind: 'node', sure: ['nodeid'], maybe: [], word: 'node', names: ['nodename'] },
-  { kind: 'sensor', sure: ['sensorid', 'entityid'], maybe: [], word: 'sensor', names: ['sensorname'] },
+  { kind: 'sensor', sure: ['sensorid', 'entityid', 'sensormac', 'sensoreui', 'sensoruid', 'sensoruuid', 'sensorserial', 'moduleid', 'probeid'], maybe: [], word: 'sensor', names: ['sensorname'] },
 ];
-const AROUND = [['enddeviceids', 'device'], ['deviceinfo', 'device'], ['device', 'device'], ['node', 'node'], ['sensor', 'sensor']];
-const THINGS = /(sensor|device|node|tag|probe|detector|module)s?$/i; // in a list of these, "id" and "name" are theirs
+const STATES = new Set(['alarm', 'alert', 'normal', 'ok', 'idle', 'triggered', 'fault', 'error', 'tamper', 'leak', 'no leak', 'present', 'absent', 'low', 'high', 'connected', 'disconnected', 'unknown', 'unavailable']);
+// Parts beside the readings that say who it was. With a kind, "id" and "name" in them are the device's, too.
+const AROUND = [['enddeviceids', 'device'], ['deviceinfo', 'device'], ['device', 'device'], ['node', 'node'], ['sensor', 'sensor'], ['meta'], ['metadata'], ['tags'], ['labels'], ['header']];
+const THINGS = /(sensor|device|node|tag|probe|detector|module)s?$/i; // in a list of these, too
+const kindOf = (list) => { const what = THINGS.exec(list)?.[1].toLowerCase(); return what && (what === 'device' || what === 'node' ? what : 'sensor'); };
 const SAYS_WHO = new Set(WHO.flatMap(({ sure, maybe, word, names }) => [...sure, ...maybe, word, ...names]));
 const LONGEST = 64;
-const nameIn = (v) => (typeof v === 'string' || Number.isSafeInteger(v) ? cleanText(String(v), LONGEST).replace(/\s+/g, ' ') : '');
+const nameIn = (v) => (typeof v === 'string' || Number.isInteger(v) ? cleanText(String(v), LONGEST).replace(/\s+/g, ' ') : '');
 const short = (id, shown = id) => (id.length > LONGEST ? `${shown.slice(0, 40)}…${sha256(id).slice(0, 16)}` : shown); // two long ones may begin alike
 const idIn = (v) => (nameIn(v) === '__proto__' ? '(__proto__)' : short(String(v), nameIn(v)));
-const isState = (key, v) => (key === 'sensor' ? readingOf(v) !== null : typeof v === 'string' && WORDS.has(v.trim().toLowerCase()));
+const isState = (key, v) => (key === 'sensor' && readingOf(v) !== null) || (typeof v === 'string' && [WORDS, STATES].some((x) => x.has(v.trim().toLowerCase())));
 
-/** What this part of a message says about who sent it, as [{ kind, id, name }]. @param bare which of "id" and "name" are the device's, too. @param of its kind, for a part that is only about it */
-function whoIn(o, bare = [], of = undefined) {
+/** What this part of a message says about who sent it, as [{ kind, id, name }]. @param of the kind of thing that this part describes: its "id" and "name" count, too. @param titled whether "name" is that of a reading */
+function whoIn(o, { of, titled = false, deeper = true } = {}) {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return [];
   const keys = new Map(Object.keys(o).slice(0, MAX_FIELDS).map((k) => [plainKey(k.slice(0, 40)), k])), at = (k) => (keys.has(k) ? o[keys.get(k)] : undefined);
   const first = (list) => { const k = list.find((x) => nameIn(at(x))); return k && at(k); }, parts = [];
   for (const { kind, sure, maybe, word, names } of WHO) {
-    const id = first(sure), name = first(names);
-    const ids = id !== undefined ? [id] : [first(maybe), isState(word, at(word)) || !nameIn(at(word)) ? undefined : at(word), name].filter((x) => x !== undefined);
+    const other = first(maybe), name = first(kind === of && !titled ? [...names, 'name'] : names);
+    // A bare "id" beside an id of the same kind is the number of a message. rtl_433 sends { model, id }.
+    const bare = other === undefined && (kind === of || (!of && kind === 'device' && typeof at('model') === 'string')) ? first(['id']) : undefined, id = first(sure) ?? bare;
+    const ids = id !== undefined ? [id] : [other, isState(word, at(word)) || !nameIn(at(word)) ? undefined : at(word), name].filter((x) => x !== undefined);
     if (ids.length) parts.push({ kind, id: ids.map(idIn).join(' / '), name: nameIn(name) || ids.map(idIn).join(' ') });
   }
-  if (!of) for (const [k, what] of AROUND) parts.push(...whoIn(at(k), ['id', 'name'], what));
-  if (!parts.length && first(bare) !== undefined) parts.push({ kind: of ?? 'sensor', id: idIn(first(bare)), name: (bare.includes('name') && nameIn(at('name'))) || idIn(first(bare)) });
+  if (deeper) for (const [k, what] of AROUND) parts.push(...whoIn(at(k), { of: what, deeper: false }));
   if (!parts.length && /^shelly/i.test(nameIn(at('src')))) parts.push({ kind: 'device', id: idIn(at('src')), name: idIn(at('src')) });
   return parts;
 }
@@ -99,17 +103,17 @@ function collector() {
     others.delete(who?.id ?? '');
     out.set(clean, { ...r, ...(unit && { unit }), ...(who && { device: who }), ...(others.size && { others }) });
   };
-  const walk = (v, name = '', depth = 0, from = undefined, bare = undefined) => {
+  const walk = (v, name = '', depth = 0, from = undefined, of = undefined) => {
     if (v === null || typeof v !== 'object') return put(name || 'value', v, undefined, from);
     if (depth > MAX_DEPTH || full(name)) return;
-    const device = deviceOf(whoIn(v, bare), from); // in a list, each part can name its own
+    const device = deviceOf(whoIn(v, { of }), from); // in a list, each part can name its own
     const at = (k) => (name ? `${name}.${k}` : String(k));
     if (Array.isArray(v)) {
-      const things = THINGS.test(name);
+      const kind = kindOf(name);
       v.slice(0, MAX_FIELDS).forEach((x, i) => {
         const title = own(x, 'name') ?? own(x, 'n') ?? own(x, 'key'), value = own(x, 'value') ?? own(x, 'v');
-        if (typeof title === 'string' && value !== undefined && typeof value !== 'object') put(at(title), value, cleanText(own(x, 'unit') ?? own(x, 'u'), 12), deviceOf(whoIn(x, things ? ['id'] : []), device)); // "name" is that of the reading
-        else walk(x, at(i + 1), depth + 1, device, things ? ['id', 'name'] : []);
+        if (typeof title === 'string' && value !== undefined && typeof value !== 'object') put(at(title), value, cleanText(own(x, 'unit') ?? own(x, 'u'), 12), deviceOf(whoIn(x, { of: kind, titled: true }), device)); // "name" is that of the reading
+        else walk(x, at(i + 1), depth + 1, device, kind);
       });
       return;
     }
@@ -119,6 +123,12 @@ function collector() {
   /** Names with values, in their order, as in a form. One that names its device anew is about another one from there on. */
   const list = (pairs, around) => {
     if (!pairs.length) return around;
+    // What is said once, at the beginning, is about all of them.
+    const keyOf = ([k]) => plainKey(k.slice(0, 40)), lead = pairs.findIndex((x) => !isWho(x));
+    if (lead > 0 && isWho(pairs.at(-1)) && !pairs.slice(lead).some((x) => pairs.slice(0, lead).some((y) => keyOf(x) === keyOf(y)))) {
+      const all = list(pairs.slice(0, lead), around);
+      return list(pairs.slice(lead), all);
+    }
     // "leak=1&device=a&leak=0&device=b": the device comes after its values.
     const after = isWho(pairs.at(-1)) && !isWho(pairs[0]), order = after ? [...pairs].reverse() : pairs, whose = [];
     let about = [], device = around;
@@ -144,8 +154,9 @@ function collector() {
   /** A form: one line, a line for each value, or a line for each device. */
   const form = (text, around) => {
     const lines = text.split(/[\r\n]+/).map((line) => [...new URLSearchParams(line)].map(([k, v]) => [k.trim(), v])).filter((x) => x.length);
-    if (lines.length < 2 || !lines.some((x) => x.some(isWho) && !x.every(isWho))) return void list(lines.flat(), around);
-    const all = deviceOf(whoIn(Object.fromEntries(lines.filter((x) => x.every(isWho)).flat())), around);
+    const heads = lines.filter((x) => x.every(isWho)).flat(), isOne = new Set(heads.map(([k]) => plainKey(k))).size === new Set(heads.map(([k, v]) => `${plainKey(k)}=${v}`)).size;
+    if (lines.length < 2 || !isOne || !lines.some((x) => x.some(isWho) && !x.every(isWho))) return void list(lines.flat(), around);
+    const all = deviceOf(whoIn(Object.fromEntries(heads)), around);
     let last = all;
     for (const x of lines) last = list(x, x.some(isWho) ? all : last);
   };

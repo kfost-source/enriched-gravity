@@ -54,6 +54,15 @@ test('a message that names its device: which one sent each reading', () => {
     [[{ end_device_ids: { device_id: 'a' }, leak: true }], [{ end_device_ids: { device_id: 'b' }, leak: false }]],
     [{ device: 'hub', sensor: 'a', leak: true }, { device: 'hub', sensor: 'b', leak: false }],
     [{ src: 'shellyfloodg4-1', params: { 'flood:0': { alarm: true } } }, { src: 'shellyfloodg4-2', params: { 'flood:0': { alarm: false } } }],
+    [{ devices: [{ id: 'a', sensor: 'floor', leak: true }] }, { devices: [{ id: 'b', sensor: 'floor', leak: false }] }],
+    [{ sensors: [{ id: 12, deviceId: 'hub', leak: true }] }, { sensors: [{ id: 13, deviceId: 'hub', leak: false }] }],
+    [{ sensor: { id: 12, deviceId: 'hub' }, leak: true }, { sensor: { id: 13, deviceId: 'hub' }, leak: false }],
+    [{ device: { id: 'a', friendlyName: 'Water sensor' }, leak: true }, { device: { id: 'b', friendlyName: 'Water sensor' }, leak: false }],
+    [{ sensors: [{ id: 'a', node: { id: 'gw' }, leak: true }] }, { sensors: [{ id: 'b', node: { id: 'gw' }, leak: false }] }],
+    [{ meta: { device: 'a' }, params: { payload: { leak: true } } }, { meta: { device: 'b' }, params: { payload: { leak: false } } }],
+    [{ metrics: [{ tags: { device: 'a' }, fields: { leak: true } }] }, { metrics: [{ tags: { device: 'b' }, fields: { leak: false } }] }],
+    [{ event: 'leak', data: 'true', coreid: 'a' }, { event: 'leak', data: 'false', coreid: 'b' }],
+    [{ model: 'Govee-Water', id: 1, wet: 1 }, { model: 'Govee-Water', id: 2, wet: 0 }],
     ['device_id=hub&sensor_id=a&leak=1', 'device_id=hub&sensor_id=b&leak=0'],
   ]) {
     const [[name, one]] = Object.entries(from(a)), [[same, other]] = Object.entries(from(b));
@@ -70,6 +79,8 @@ test('a message that names its device: which one sent each reading', () => {
     [{ deviceId: 'a', leak: true }, { deviceId: 'a', mac: 'AC', leak: false }],
     [{ deviceId: 'a', device: 'online', leak: true }, { deviceId: 'a', device: 'offline', leak: false }],
     [{ mac: 'AC', device: 'online', leak: true }, { mac: 'AC', device: 'offline', leak: false }],
+    [{ deviceId: 'a', sensor: 'alarm', leak: true }, { deviceId: 'a', sensor: 'normal', leak: false }],
+    [{ devices: [{ id: 101, deviceId: 'a', leak: true }] }, { devices: [{ id: 102, deviceId: 'a', leak: false }] }],
     [{ mac: 'AC', sensor: 1, leak: true }, { mac: 'AC', sensor: 0, leak: false }],
     ['device_id=a&sensor=21.5&leak=1', 'device_id=a&sensor=22&leak=0'],
   ]) for (const [name, id] of Object.entries(from(a))) assert.ok(id && id === from(b)[name], `${JSON.stringify(a)}: ${id}, ${from(b)[name]}`);
@@ -92,6 +103,8 @@ test('a message that names its device: which one sent each reading', () => {
   assert.deepEqual(said('device_id=a&sensor_id=1&leak=1&device_id=b&leak=0'), { 'a / 1': 1, b: 0 });
   assert.deepEqual(said('mac=GW\nnode_id=1&leak=1\nnode_id=2&leak=0'), { 'GW / 1': 1, 'GW / 2': 0 });
   assert.deepEqual(said('device_id=a&temp=3\nleak=1'), { a: 1 });
+  assert.deepEqual(said('mac=GW&leak=1&sensor_id=1&leak=0&sensor_id=2'), { 'GW / 1': 1, 'GW / 2': 0 });
+  assert.deepEqual(said('device_id=a\nsensor_id=1&leak=1\ndevice_id=b\nsensor_id=1&leak=0'), { 'a / 1': 1, 'b / 1': 0 });
   assert.deepEqual(said('leak=1&leak=0'), { '': 0 });
   const { value, type } = flatten(Buffer.from(JSON.stringify([leak('a', 5), leak('b', 7)])), new URLSearchParams()).get('leak');
   assert.deepEqual([value, type], [7, 'number'], 'the last one is the reading, as ever');
