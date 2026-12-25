@@ -89,7 +89,7 @@ const TOOLS = [
     title: 'Read live values',
     annotations: READ,
     scope: 'read',
-    description: 'Latest value of every channel, plus recent history when a channel is named. A long history is thinned out to the lowest and highest reading of each stretch of time; history_averages then has [time, average, number of readings] for each stretch.',
+    description: 'Latest value of every channel with the time t it was measured, plus recent history when a channel is named. If t is null, nobody knows how old the value is, so do not rely on it. A long history is thinned out to the lowest and highest reading of each stretch of time; history_averages then has [time, average, number of readings] for each stretch.',
     inputSchema: {
       type: 'object',
       properties: { project_id: pid, channel: { type: 'string', description: 'Optional channel key for history.' }, minutes: { type: 'number', description: 'History window, default 60.' } },

@@ -7,9 +7,10 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 import { Invalid, validateChannels } from './schema.js';
 import { checkDesign, hasLimits, offWouldMove, programsWith, remembersOutput, saveDesign, whyNotOff } from './automation.js';
+import { keepBefore } from './design-history.js';
 import { inPlan } from './dosing-hub.js';
 import { restValue } from './limits.js';
-import { broadcast, commandWaits, forgetReading, restSimulated, safeValues } from './telemetry.js';
+import { arrivals, broadcast, commandWaits, forgetReading, restSimulated, safeValues } from './telemetry.js';
 import { view } from './projects.js';
 
 const FIELDS = ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'usual'];
@@ -107,14 +108,21 @@ function changed(old, input) {
   return c;
 }
 
+/** An output with limits of its own is not removed together with them. Says how the owner gets there. */
+export function mustHaveNoLimits(p, c, then = 'remove it') {
+  if (c.kind !== 'actuator' || !hasLimits(p, c.key)) return;
+  const rest = restValue(c), to = c.type === 'boolean' ? 'off' : rest, own = safeValues(p)[c.key] !== rest;
+  refuse(409, 'design_conflict', `${c.label} has limits of its own. Open “Limits” for it on the Automation tab, delete its conditions, empty the other fields${own ? `, choose ${to} as its safe value` : ''} and save. Then switch it off, and ${then}.`);
+}
+
 const named = (c) => `${c.kind === 'sensor' ? 'sensor' : 'output'} "${c.label}" (${c.key})`;
 export const keyInUse = (p, key) => p.channels.some((c) => c.key === key);
 /** Equipment whose reading once went to a sensor with this key would go on into the new one. */
 const fedByLink = (p, key) => col.links.all().some((l) => l.projectId === p.id && l.fields.some((f) => f.channel === key));
-/** Whether an earlier sensor or output had this key: its readings, its running time, its "off" and one that still waits stay its own. */
-export const keyUsedOnce = (p, key) => !!known.get({ p: p.id, k: key }).n || remembersOutput(p, key) || commandWaits(p.id, key) || fedByLink(p, key);
+/** Whether an earlier sensor or output had this key: its readings, also one that is not in the history, its running time, its "off" and one that still waits stay its own. */
+export const keyUsedOnce = (p, key) => !!known.get({ p: p.id, k: key }).n || remembersOutput(p, key) || commandWaits(p.id, key) || fedByLink(p, key) || Object.hasOwn(arrivals(p.id), key);
 
-/** Adds these to the project, in a transaction together with what `more` writes. */
+/** Adds these to the project, in a transaction together with what `more` writes. Returns the number of the change, for "Undo". */
 export function addChannels(p, added, ip, more) {
   if (p.channels.length + added.length > 80) refuse(409, 'too_many_channels', 'A project holds up to 80 sensors and outputs.');
   let channels;
@@ -124,13 +132,17 @@ export function addChannels(p, added, ip, more) {
     if (e instanceof Invalid) refuse(400, 'invalid_design', e.message.replace(/^channels\[\d+\]\.?/, ''));
     throw e;
   }
+  const what = `${added.map(named).join(', ')} added`;
+  let change;
   saveDesign(p, checkDesign(p, channels, 'owner'), () => {
+    change = keepBefore(p, { channels }, { ts: S.now(), how: 'hand', what });
     col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
-    audit('owner', 'design_updated', `${p.name}: ${added.map(named).join(', ')} added`, ip);
+    audit('owner', 'design_updated', `${p.name}: ${what}`, ip);
     more?.();
   });
   // The simulator goes on as it is, and gives the new ones their first value by itself.
   broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
+  return change;
 }
 
 export function registerChannels(route) {
@@ -149,11 +161,14 @@ export function registerChannels(route) {
     if (why) refuse(409, 'output_not_off', why);
   };
   const save = (p, channels, detail, ip) => {
+    let change;
     saveDesign(p, checkDesign(p, channels, 'owner'), () => {
+      change = keepBefore(p, { channels }, { ts: S.now(), how: 'hand', what: detail });
       col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
       audit('owner', 'design_updated', `${p.name}: ${detail}`, ip);
     });
     broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
+    return change;
   };
 
   route('PATCH', '/api/projects/:id/channels/:key', { auth: 'session' }, (ctx) => {
@@ -171,9 +186,9 @@ export function registerChannels(route) {
     if (range) mustBeOff(p, old);
     const moves = range && offWouldMove(p, old, c);
     if (moves) refuse(409, 'off_would_move', moves);
-    save(p, channels, `${named(c)} changed`, ctx.ip);
+    const change = save(p, channels, `${named(c)} changed`, ctx.ip);
     if (range && p.sim?.enabled) restSimulated(p, c);
-    return { project: view(p) };
+    return { project: view(p), change };
   });
 
   route('POST', '/api/projects/:id/channels/:key/remove', { auth: 'session' }, (ctx) => {
@@ -182,16 +197,13 @@ export function registerChannels(route) {
     if (inPlan(p, old.key)) refuse(409, 'channel_used', planned(old));
     const used = programsWith(p, old.key);
     if (used.length) refuse(409, 'channel_used', `${old.label} is used on the Automation tab, by: ${used.join(', ')}. Change or delete that first.`);
-    if (old.kind === 'actuator' && hasLimits(p, old.key)) {
-      const rest = restValue(old), to = old.type === 'boolean' ? 'off' : rest, own = safeValues(p)[old.key] !== rest;
-      refuse(409, 'design_conflict', `${old.label} has limits of its own. Open “Limits” for it on the Automation tab, delete its conditions, empty the other fields${own ? `, choose ${to} as its safe value` : ''} and save. Then switch it off, and remove it.`);
-    }
+    mustHaveNoLimits(p, old);
     const from = p.channels.filter((c) => SOURCES.some((f) => c.sim?.[f] === old.key)).map((c) => c.label);
     if (from.length) refuse(409, 'channel_used', `In Simulation, these are worked out from ${old.label}: ${from.join(', ')}. Remove them first, or ask your AI to change them.`);
     const channels = p.channels.filter((c) => c !== old);
-    save(p, channels, `${named(old)} removed`, ctx.ip);
+    const change = save(p, channels, `${named(old)} removed`, ctx.ip);
     forgetReading(p.id, old.key);
-    return { project: view(p) };
+    return { project: view(p), change };
   });
 
   route('POST', '/api/projects/:id/channels', { auth: 'session' }, (ctx) => {
@@ -203,7 +215,7 @@ export function registerChannels(route) {
     const c = channelFrom(channel);
     if (keyInUse(p, c.key)) refuse(409, 'key_used', `The key "${c.key}" is in use already. Choose another one.`);
     if (keyUsedOnce(p, c.key)) refuse(409, 'key_used', `The key "${c.key}" belonged to an earlier sensor or output, and its history is kept. Choose another one.`);
-    addChannels(p, [c], ctx.ip);
-    return { project: view(p), key: c.key };
+    const change = addChannels(p, [c], ctx.ip);
+    return { project: view(p), key: c.key, change };
   });
 }

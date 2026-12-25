@@ -415,6 +415,9 @@ Good to know:
 - Other things you removed after the backup was made come back, such as a controller, a device you removed
   from the list or a used recovery code. A device you revoked stays revoked, unless the
   database that is replaced is too damaged to read: then revoke it again. Look through the Security page after a restore.
+- An address for readings that you removed or renewed since the backup stays ended. Equipment with a renewed address goes on with the new one.
+  Equipment you removed is listed on the Hardware tab again, without an address: make a new one there, or remove it. If you deleted the whole
+  project since, its addresses work again with it.
 - Automation is off after a restore. Check your limits, run a preview and switch it on yourself. An emergency stop stays on until you release it.
 - With `EG_MASTER_KEY` set, only backups with the same key can be restored, and the key is not written to
   disk. The key is inside every backup all the same.

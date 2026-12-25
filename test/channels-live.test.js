@@ -632,3 +632,28 @@ test('a report from before the clock was set back does not count', async (t) => 
   await hub.setClock(-60 * MINUTE);
   assert.equal(await remove('motor'), 'output_not_off');
 });
+
+test('an open "off" is said on while its output is taken out of the design in Simulation and brought back, also after a restart', async (t) => {
+  const { hub, owner, base, add, command, sync } = await setUp(t), revision = async () => (await owner.call('GET', base)).data.project.revision;
+  const design = async (channels) => assert.equal((await owner.call('PUT', `${base}/design`, { channels })).status, 200);
+  await add(motor);
+  await sync({ motor: 0 });
+  await command('motor', 0);
+  await owner.call('PATCH', base, { sim: true });
+  await design([]);
+  const told = async (v) => (await toldIn(sync, 1, v))[0];
+  assert.deepEqual(await told(), [0]);
+  await hub.restart();
+  assert.deepEqual(await told(40), [0]);
+  const { changes: [gone] } = (await owner.call('GET', `${base}/changes`)).data;
+  assert.equal((await owner.call('POST', `${base}/changes/${gone.id}/back`, { revision: await revision() })).status, 200);
+  assert.equal((await owner.call('GET', base)).data.project.values.motor.v, 0);
+  assert.deepEqual(await told(40), [0]);
+  await owner.call('PATCH', base, { sim: false });
+  await sync({ motor: 40 });
+  await hub.live(1); // automation looks once a second
+  const { commands: [off] } = await sync({ motor: 40 });
+  assert.deepEqual([off?.channel, off?.value], ['motor', 0], 'on live hardware, too');
+  await sync({ motor: 0 }, { acks: [off.id] });
+  assert.deepEqual(await told(0), []);
+});

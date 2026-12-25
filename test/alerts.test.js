@@ -13,7 +13,7 @@ for (const k of Object.keys(process.env)) if (k.startsWith('EG_')) delete proces
 process.env.EG_DATA_DIR = dir;
 const { col, db } = await import('../server/store.js');
 const { ingest, switchSource } = await import('../server/telemetry.js');
-const { watch, prune } = await import('../server/alerts.js');
+const { look, watch, prune } = await import('../server/alerts.js');
 const { EMPTY } = await import('../server/automation-format.js');
 const { newState } = await import('../server/limits.js');
 after(() => { db.close(); removeDir(dir); });
@@ -115,6 +115,12 @@ test('a silent sensor and an offline controller are told apart', () => {
   r.run(125, { ph: 6, ec: 1 });
   assert.deepEqual(r.open(), []);
   r.done();
+});
+
+test('a sensor that came back gets its time to report, but not from a clock that was set back since', () => {
+  const t = clock, p = { id: 'x', name: 'x', channels: [sensor('ph')] }, node = [{ id: 'n', name: 'Box', online: true, lastSeen: t, channels: ['ph'] }];
+  const state = (back) => look(p, {}, node, t, () => t - HOUR, null, [], {}, {}, () => back).find((x) => x.kind === 'silent').state;
+  assert.deepEqual([state(undefined), state(t - MINUTE), state(t - 3 * MINUTE), state(t + HOUR)], ['bad', 'between', 'bad', 'bad']);
 });
 
 test('a sensor that never reported raises nothing', () => {

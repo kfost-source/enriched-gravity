@@ -98,6 +98,9 @@ def read_sensors():
 
         return {"tank_level": read_ultrasonic_percent, "valve_open": lambda: valve.position}
 
+    If a reading is not from now, give its age in seconds with it, as (value, age). (value, None)
+    means that nobody knows how old it is.
+
     A sensor that raises an error or hangs is logged and left out, and fail_safe() runs once
     when the fault appears. While any sensor is broken, outputs only accept their safe value.
     """
@@ -127,6 +130,7 @@ def fail_safe():
 # Protocol (see hardware/README.md). You should not need to edit below here.
 # --------------------------------------------------------------------------- #
 
+MAX_AGE = 30 * 86400  # seconds. The hub takes no larger age, so an older reading has an unknown one
 AGENT = "enriched-gravity-node/1"  # some web hosts turn away Python's own name
 
 
@@ -134,8 +138,41 @@ class NodeError(Exception):
     pass
 
 
+class Sleeps:
+    """Notices that the computer was asleep. On Linux and macOS, time.monotonic() stands still meanwhile, so a reading
+    from hours ago would look new. The time of day goes on, and is ahead afterwards."""
+
+    def __init__(self):
+        self.ahead, self.woke = time.time() - time.monotonic(), None
+
+    def true_age(self, age):
+        """The age, or None if the computer may have slept since: then nobody knows how old the reading is.
+        Setting the clock forward looks the same."""
+        now = time.monotonic()
+        ahead = time.time() - now
+        if ahead - self.ahead > 2:
+            self.woke = now
+        self.ahead = ahead
+        if age is None:
+            return None
+        if not usable(age) or age < 0:
+            raise ValueError("the age of the reading is not a number of seconds")
+        return None if age > MAX_AGE or (self.woke is not None and now - age < self.woke) else age
+
+
+SLEEPS = Sleeps()
+
+
+def with_age(value, age):
+    """How a reading goes to the hub: alone while it is new, otherwise [value, whole seconds], or [value, null]
+    if nobody knows how old it is."""
+    age = SLEEPS.true_age(age)
+    return [value, None] if age is None else value if age < 2 else [value, int(age)]
+
+
 class Node:
     extra = None  # home.py: something that adds to each message, and sees each signed reply
+    measuring = None  # when the program began to read what it now sends, by both clocks, and when it had read all of it
 
     def __init__(self, url, node_id, key, timeout=10):
         parsed = urlparse(url)
@@ -183,6 +220,10 @@ class Node:
         more = self.ask_extra("outgoing") or {}
         message.update(more)
         body = json.dumps(message, separators=(",", ":")).encode()
+        if self.measuring:
+            now, (began, date, ended) = time.monotonic(), self.measuring
+            if now - ended > 60 or now - began > 600 or time.time() - date - (now - began) > 2:
+                raise NodeError("the computer was asleep or paused, so these readings are old: measuring again")
         ts = str(int(time.time() * 1000) + self.clock_offset_ms)
         nonce = secrets.token_urlsafe(12)
         request = urllib.request.Request(self.endpoint, data=body, method="POST", headers={
@@ -1251,12 +1292,14 @@ class Controller:
             try:
                 if callable(value):
                     value = self.read_one(key, value)
+                value, age = value if isinstance(value, tuple) else (value, 0)
+                age = SLEEPS.true_age(age)
                 if not isinstance(key, str) or not usable(value):
                     raise ValueError("the reading is not a finite number or True/False")
-                values[key] = value
+                values[key] = with_age(value, age)
                 self.mine.add(key)
                 self.others.discard(key)
-                self.readings[key] = (value, time.monotonic())
+                self.readings[key] = (value, time.monotonic() - (math.inf if age is None else age))  # counts as too old
             except Exception as e:
                 self.readings.pop(key, None)
                 fault(str(key), e)
@@ -1282,7 +1325,9 @@ class Controller:
 
     def cycle(self):
         """One round: read, sync, apply. Returns True if all of it worked."""
+        clocks = time.monotonic(), time.time()
         values, faults = self.read_all()
+        self.node.measuring = clocks + (time.monotonic(),)
         for key in self.faults:
             if key not in faults:
                 log(f"[node] sensor working again: {key}")

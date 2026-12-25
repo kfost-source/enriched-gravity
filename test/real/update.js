@@ -364,6 +364,13 @@ async function useWhatIsNew(hub, owner, made) {
   const send = async (h) => h.json('POST', `/api/in/${link.data.secret}`, { outside: 7.5, door: true });
   must(await send(hub), 'equipment');
   must(await owner.call('POST', `/api/links/${link.data.link.id}/fields`, { add: [{ name: 'outside' }] }), 'a reading of the equipment');
+  // A change by hand, and the way back. In the end the design is as it was. An older version does not know where these are kept.
+  if ((await owner.call('GET', `${P}/changes`)).status === 200) {
+    const now = async () => (await read(owner, P)).project, before = (await now()).channelDefs;
+    const { change } = must(await owner.call('POST', `${P}/channels`, { revision: (await now()).revision, channel: { key: 'by_hand', label: 'By hand', kind: 'sensor', type: 'number', min: 0, max: 10 } }), 'a sensor by hand');
+    must(await owner.call('POST', `${P}/changes/${change}/back`, { revision: (await now()).revision }), 'undoing it');
+    check('a design change can be undone', same((await now()).channelDefs, before));
+  }
   const pair = must(await hub.json('POST', '/api/node/v1/pair', { code: code.data.code, name: 'Paired program' }), 'pairing');
   must(await new NodeClient(hub, { node: { id: pair.node }, key: pair.key }).sync({ values: {}, found: [{ name: 'soil', unit: '%', type: 'number' }] }), 'a paired program');
   return { send, node: pair.node };

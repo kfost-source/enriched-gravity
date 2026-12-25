@@ -47,6 +47,10 @@ device, physical access to controllers, and denial of service at the network lev
   type that code on a device that is already trusted (five attempts, 15 minutes). A recovery
   code also approves the device it is used on, so a lost phone or laptop cannot lock you out.
   Devices can be renamed and revoked; revoking ends their sign-ins immediately.
+- **Sign-in limits.** 10 attempts in 15 minutes for each trusted browser, and for each place without one: an IPv4 address, or an
+  IPv6 network (/64). New browsers share 120 attempts an hour, except in a place where the owner has a sign-in that has not
+  ended. On a new browser, attempts with an unused recovery code count for neither: each code has 10 an hour, so whoever finds one cannot guess the
+  password with it. Once the other attempts are used up, a different answer can tell whoever has such a code, or is in such a place, that it is one.
 - **Sessions.** Random 256-bit identifiers stored hashed on the server, bound to the device,
   ended after 8 hours idle or 14 days (configurable). Refreshes a page makes by itself do not count as activity. Signing in on several devices at once is
   supported; each sign-in is listed and can be ended individually. Sessions, codes and tokens end by the time
@@ -293,8 +297,8 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
   read only, two programs would not notice each other.
 - **After a restore**, and after undoing one, all sign-ins and agent connections have ended, so one that was removed since the
   backup cannot return. Devices in both the backup and the data it replaces keep their current state,
-  so a revoked one stays revoked (not if the replaced database is too damaged to read; the log of the hub says so then). The device used for a restore in the app stays trusted. Controllers,
-  recovery codes and other devices are as they were then: check them.
+  so a revoked one stays revoked (not if the replaced database is too damaged to read; the log of the hub says so then). The device used for a restore in the app stays trusted. A secret
+  address for readings that was removed or renewed since the backup does not work again, with the same exception. Controllers, recovery codes and other devices are as they were then: check them.
 - **Automation is off** after a restore, limits are those of the backup, and an emergency stop stays on if it was on in the backup or
   just before the restore. Today's running times stay, and real outputs that run are still put to rest where the restored project
   uses Simulation or describes them differently. If the data being replaced is too damaged to read, the hub cannot know about

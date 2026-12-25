@@ -26,6 +26,53 @@ test('strangers cannot lock the owner out, and cannot borrow the allowance of a 
   assert.equal((await guess(owner, 77)).status, 429, 'a trusted browser cannot guess for ever either');
 });
 
+test('the limits for signing in leave room for the owner on a new browser', async (t) => {
+  const { hub, owner } = await Hub.claimed(t, { EG_TRUST_PROXY: '1' });
+  const at = (ip) => ({ 'X-Forwarded-For': ip });
+  const signIn = (b, ip, code, password = PASSWORD) => b.call('POST', '/api/auth/login', { username: 'operator', password, code }, at(ip));
+  for (let i = 0; i < 120; i++) assert.equal((await signIn(new Browser(hub), `203.0.113.${i}`, '000000', 'x')).status, 401);
+  const refused = await signIn(new Browser(hub), '198.51.100.1', await hub.code());
+  assert.equal(refused.status, 429, 'a right code from an address nobody knows waits');
+  assert.match(refused.data.message, /recovery code/, 'and the answer says what still works');
+  assert.equal((await signIn(new Browser(hub), '198.51.100.1', 'aaaa-bbbb-cccc')).status, 429, 'an invented recovery code earns nothing');
+
+  assert.equal((await signIn(new Browser(hub), '198.51.100.2', hub.recovery[0])).data.status, 'ok');
+  assert.equal((await signIn(new Browser(hub), '198.51.100.3', hub.recovery[0])).status, 429, 'nor does a used one');
+
+  // Where the owner is signed in, another browser of theirs can ask for approval. Every device has an IPv6 address of its own.
+  owner.csrf = null;
+  assert.equal((await signIn(owner, '2001:db8:1:2:aaaa::1', await hub.code())).data.status, 'ok');
+  assert.equal((await signIn(new Browser(hub), '2001:db8:1:3::1', await hub.code())).status, 429, 'another network');
+  assert.equal((await signIn(new Browser(hub), '2001:db8:1:2:bbbb::7', await hub.code())).data.status, 'device_pending');
+  await owner.refresh();
+  await owner.call('POST', '/api/auth/logout', {});
+  assert.equal((await signIn(new Browser(hub), '2001:db8:1:2:bbbb::7', await hub.code())).status, 429, 'only while the owner is signed in there');
+});
+
+test('a recovery code gives no more tries for the password, wherever they come from', async (t) => {
+  const { hub } = await Hub.claimed(t, { EG_TRUST_PROXY: '1' });
+  const guess = (i, code, password = 'x') => new Browser(hub).call('POST', '/api/auth/login', { username: 'operator', password, code }, from(i));
+  const seen = [];
+  for (let i = 0; i < 40; i++) seen.push((await guess(i, hub.recovery[0])).status);
+  assert.deepEqual([seen.indexOf(429), seen.at(-1)], [10, 429]);
+  const waits = await guess(200, hub.recovery[0], PASSWORD);
+  assert.equal(waits.status, 429);
+  assert.match(waits.data.message, /Wait an hour/);
+  assert.equal((await guess(200, hub.recovery[1], PASSWORD)).data.status, 'ok', 'the other codes are not affected');
+});
+
+test('one network counts as one address when signing in, however many addresses it has', async (t) => {
+  const { hub } = await Hub.claimed(t, { EG_TRUST_PROXY: '1' });
+  const guess = async (ip) => (await new Browser(hub).call('POST', '/api/auth/login', { username: 'operator', password: 'x', code: '000000' }, { 'X-Forwarded-For': ip })).status;
+  for (let i = 0; i < 10; i++) assert.equal(await guess(`2001:db8::${i + 1}`), 401);
+  assert.equal(await guess('2001:0db8:0:0:ffff::1'), 429);
+  assert.equal(await guess('2001:db8:0:1::1'), 401);
+  for (let i = 0; i < 10; i++) assert.equal(await guess('192.0.2.1'), 401);
+  assert.equal(await guess('::ffff:192.0.2.1'), 429, 'the same address in another form');
+  assert.equal(await guess('0:0:0:0:0:ffff:c000:201'), 429);
+  assert.equal(await guess('::ffff:192.0.2.2'), 401);
+});
+
 test('a fresh code cannot be guessed from many addresses with one sign-in', async (t) => {
   const { owner } = await Hub.claimed(t, { EG_TRUST_PROXY: '1' });
   const guess = async (i) => (await owner.call('POST', '/api/auth/stepup', { code: '000000' }, from(i))).status;
