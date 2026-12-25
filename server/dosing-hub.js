@@ -15,6 +15,7 @@ import { OFF, isHubsReason } from './automation-format.js';
 
 const now = S.now;
 const LOOSE_MS = 60_000; // a pump that ran on is named for this long after it was seen last, so that one that chatters does not change the text
+const EARLY_MS = 45_000; // after a start, until it is known which pumps run on
 const SAVE_MS = 10_000; // while a pump runs or liquid mixes; a crash during a dose counts the most it could be
 const LOG_ROWS = 2000;
 const NAME = 'Dosing';
@@ -41,6 +42,7 @@ function of(project) {
   d = {
     project: project.id, plan: null, state: r ? null : newDosing(), enabled: false, offReason: null, previewed: null, broken: false,
     restarted: true, wish: null, status: null, savedAt: -Infinity, unsaved: false, resume: false, rows: 0,
+    loadedAt: uptime(),
     ranOn: {}, // pumps that ran although they should be off: output -> ms since they were last not known to be off
     start: null, skipped: 0, // a dose that is to begin once it is written down, and the time not yet looked at because of it
     due: false, pending: [], offs: [], failed: null, // for flush(): lines for the log, and why it is off for the audit log
@@ -305,8 +307,8 @@ export function waitsForOwner(project) {
   const texts = [...(isStopped ? [why] : []), ...named.map(runsOn)];
   // Not known to be off: right after a start, or without a report. That opens no alert, and ends none.
   const isUnsure = plan && (!d.status || [...d.status.running, ...d.status.unheard].some((k) => project.channels.some((c) => c.key === k)));
-  // After a restart, it takes a while to see which others run on. Until then, what the alert says stays as it is.
-  const isEarly = isStopped && (!d.status || d.status.running.some((k) => !named.includes(k) && !isLoose(why, [k])));
+  // Right after a start, nobody knows yet which others run on. Until then, what the alert says stays as it is.
+  const isEarly = isStopped && uptime() - d.loadedAt < EARLY_MS && (!d.status || [...d.status.running, ...d.status.unheard].some((k) => !named.includes(k) && !isLoose(why, [k])));
   const loose = !texts.length ? (isUnsure ? [{ kind: 'pump', subject: 'dosing', isUnsure: true }] : []) : [{ kind: 'pump', subject: 'dosing', isUnsure: isEarly, label: 'A dosing pump', detail: `${texts.join(' ')}${isStopped ? ' Nothing is dosed until you press Continue on the Dosing tab. First check the tank: nobody knows how much went in.' : ''}` }];
   return [...loose, ...othersThatWait(d, isStopped)];
 }

@@ -484,7 +484,7 @@ test('the emergency stop raises an alert at once, and releasing it ends the aler
 
 test('a dosing pump that nobody stops is an alert, whatever dosing is switched to', async () => {
   Date.now = () => clock;
-  const { run, waitsForOwner } = await import('../server/dosing-hub.js');
+  let { run, waitsForOwner } = await import('../server/dosing-hub.js');
   const pump = (output) => ({ output, mlPerSec: 0.5, doseMl: 5, dailyMl: 60 });
   const plan = { version: 1, sensors: { ph: 'ph', ec: 'ec', level: 'level' }, mixer: 'mixer', batch: 'b', litres: 100, acid: pump('acid'), base: pump('base'), feeds: [pump('feed')], mixSec: 120, steadySec: 30, oppositeSec: 14_400, maxDoses: 10, calibrateDays: 30 };
   const act = (key) => ({ key, label: key, kind: 'actuator', type: 'boolean', unit: '', min: 0, max: 1 });
@@ -545,6 +545,22 @@ test('a dosing pump that nobody stops is an alert, whatever dosing is switched t
   assert.ok(pumps()[0].acked, 'a sleep changes nothing');
   go(70, { base: 1 });
   assert.doesNotMatch(pumps()[0].detail, /acid/);
+  // Dosing stopped because of one pump, another runs on as well, and the hub starts again. At first it has no readings.
+  const first = { run, waitsForOwner }, { runsOn } = await import('../server/dosing.js');
+  const { state } = db.prepare('SELECT state FROM dosing WHERE project = ?').get(p.id);
+  const saved = state === '{"phase":"x"}' ? (await import('../server/dosing.js')).newDosing() : JSON.parse(state);
+  db.prepare('UPDATE dosing SET state = ? WHERE project = ?').run(JSON.stringify({ ...saved, plan: JSON.stringify(plan), phase: 'stopped', why: runsOn('acid') }), p.id);
+  for (const start of ['one', 'two']) {
+    ({ run, waitsForOwner } = await import(`../server/dosing-hub.js?${start}`));
+    go(3, { acid: null, base: null });
+    if (start === 'two') assert.ok(pumps()[0].acked, 'a restart changes nothing');
+    go(40, { acid: 1, base: 1 });
+    assert.match(pumps()[0].detail, /"acid" runs[^]*"base" runs[^]*Continue/);
+    if (start === 'one') await acknowledge(pumps()[0].id);
+    else assert.ok(pumps()[0].acked);
+  }
+  ({ run, waitsForOwner } = first);
+  go(70, { base: 1 });
   // Out of the plan, nobody would watch it. Without a plan, somebody still does.
   const { registerDosing } = await import('../server/dosing-hub.js'), { sha256 } = await import('../server/security.js');
   const held = (sec) => ({ safe: 0, maxOnSec: sec, restSec: 60, maxDailySec: 130, interlocks: [{ sensor: 'mixer', block: 'off' }, { sensor: 'level', block: 'below', at: 30, clear: 35 }] });
