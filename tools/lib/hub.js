@@ -5,31 +5,18 @@ import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { NDM3_START, NDM3_UNLINKED, readNdm3 } from '../../server/machines/ndm3.js';
 import { createNdm3 } from '../../server/machines/ndm3-sim.js';
 import { STATION } from './designs.js';
+import { freePort } from './ports.js';
 import { openDatabase } from './database.js';
 
+export { freePort };
 export const ROOT = path.resolve(import.meta.dirname, '../..');
 /** The name the owner of a test hub signs in with. */
 export const OWNER = 'operator';
-
-/** Free now, and below the ports that the system hands out by itself: another program could get one of those
- *  before the hub starts. */
-export async function freePort() {
-  for (let i = 0; i < 100; i++) {
-    const port = crypto.randomInt(11_000, 32_000); // not 10080, which fetch and browsers refuse
-    const free = await new Promise((resolve) => {
-      const s = net.createServer().on('error', () => resolve(false));
-      s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
-    });
-    if (free) return port;
-  }
-  throw new Error('No free port found.');
-}
 
 export function totp(secret, at = Date.now()) {
   let bits = '';
