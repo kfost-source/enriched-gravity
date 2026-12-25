@@ -58,6 +58,8 @@ async function outsideChecks(page, port, got, check, shots, size) {
     await press('Yes, it is mine', '.modal');
     await shown('Now on your phone');
     if (shots) await page.screenshot(path.join(shots, `${size}-messages-phone.png`));
+    await page.eval(`(document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), document.querySelector('.overlay').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })), 1)`);
+    await shown('Now on your phone'); // the topic cannot be shown again, so only the button closes it
     await press('I have it', '.modal');
     await page.until(`!document.querySelector('.modal')`);
     await press('Send a test');

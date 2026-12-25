@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Loaded into a hub under test. The hub thinks it reaches computers on the internet and in a home network, and always
 // ends up at this computer, so no test sends anything to a real server. Each address that the hub tried is written down.
-// TEST_NET is a file: { names: { name: [answers, one after another] }, there: [addresses with a server] }. A test can change it.
+// TEST_NET is a file: { names: { name: [answers, one after another] }, there: [addresses with a server],
+// mine: [more addresses of the hub's own computer], slow: ms until a name is found }. A test can change it.
 import dns from 'node:dns';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 
 const FILE = process.env.TEST_NET;
 const read = () => JSON.parse(fs.readFileSync(FILE, 'utf8'));
@@ -16,9 +18,11 @@ dns.lookup = (host, options, done) => {
   const answers = read().names[host], n = (asked[host] = (asked[host] ?? -1) + 1);
   note(`name ${host}`);
   if (!answers) return process.nextTick(done, Object.assign(new Error('no such name'), { code: 'ENOTFOUND' }));
-  const list = answers[n % answers.length].split(' ').map((address) => ({ address, family: net.isIP(address) }));
-  process.nextTick(() => (options.all ? done(null, list) : done(null, list[0].address, list[0].family)));
+  const { slow } = read(), list = answers[n % answers.length].split(' ').map((address) => ({ address, family: net.isIP(address) }));
+  (slow ? setTimeout : process.nextTick)(() => (options.all ? done(null, list) : done(null, list[0].address, list[0].family)), slow);
 };
+const cards = os.networkInterfaces;
+os.networkInterfaces = () => ({ ...cards(), pretend: (read().mine || []).map((address) => ({ address, family: `IPv${net.isIP(address)}`, internal: false })) });
 const connect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function (...args) {
   const o = Array.isArray(args[0]) ? args[0][0] : args[0];

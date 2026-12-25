@@ -93,6 +93,6 @@ export function alertsView(main, refresh) {
     lost, now, later, outside, h('h2.mt-lg', 'History'), h('section.card.mt', past, more));
   loadPast(true);
   let messages = null;
-  import('./notify.js').then((m) => { if (alive) messages = m.outsideSection(outside); }, (e) => { if (alive) outside.append(errorState(e)); });
+  import('./notify.js').then((m) => { if (alive) messages = m.outsideSection(outside, refresh); }, (e) => { if (alive) outside.append(errorState(e)); });
   return { key: 'alerts', onAlerts: draw, destroy: () => { alive = false; messages?.destroy(); } };
 }

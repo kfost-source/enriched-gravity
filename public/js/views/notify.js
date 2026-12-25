@@ -9,6 +9,7 @@ const LAST = {
   unreached: 'The server was not reached, or its certificate is not right.',
   blocked: 'The address leads to a place where the hub never sends messages.',
   private: 'The name now leads into your own network, which you have not confirmed. Remove it and add it again.',
+  mixed: 'The name now leads into your own network and to the internet at the same time. Remove it and add the address of the server itself.',
   changed: 'The name leads to another computer than the one you confirmed. If that is right, remove it and add it again.',
   plain: 'On the internet, messages only go to https:// addresses.',
   failed: 'The hub could not make the message. Remove it and add it again.',
@@ -32,7 +33,8 @@ function choices(o) {
     box('over', 'Also tell me when an alert is over'));
 }
 
-export function outsideSection(host) {
+/** @param refresh fetches the list of open alerts again: one of them can be about these messages */
+export function outsideSection(host, refresh) {
   let alive = true, state = null;
   const list = h('div.col');
   const change = (fn, done) => busy(async () => {
@@ -45,12 +47,13 @@ export function outsideSection(host) {
     }
   });
 
-  async function load() {
+  async function load(again = true) {
     try {
       state = await api.get('/api/notify', { background: true });
       if (alive) draw();
+      if (alive && again) refresh().catch(() => {});
     } catch (e) {
-      if (alive && !state && e.code !== 'unauthenticated') clear(list).append(errorState(e, load));
+      if (alive && !state && e.code !== 'unauthenticated') clear(list).append(errorState(e, () => load(false)));
     }
   }
   function card(d) {
@@ -67,8 +70,9 @@ export function outsideSection(host) {
           d.enabled ? h('button.btn.sm', { type: 'button', on: { click: change(() => api.post(`/api/notify/${d.id}/off`), 'Switched off') } }, 'Switch off')
             : h('button.btn.sm.primary', { type: 'button', on: { click: () => switchOn(d) } }, 'Switch on'),
           h('button.btn.sm', { type: 'button', on: { click: () => edit(d) } }, 'Change'),
-          h('button.btn.sm.danger', { type: 'button', on: { click: async () => { if (await confirmDialog('Remove this?', `The hub forgets ${d.host} with its topic, address and token.`, 'Remove')) await api.del(`/api/notify/${d.id}`).then(load).catch(failed); } } }, 'Remove'))),
-      d.why === 'restored' ? h('p.small.mt', 'It is off because a backup was restored. Switch it on again if this hub should send messages.') : null,
+          h('button.btn.sm.danger', { type: 'button', on: { click: async () => { if (await confirmDialog('Remove this?', `The hub forgets ${d.host} with its topic, address and token.`, 'Remove')) await api.del(`/api/notify/${d.id}`).then(() => load()).catch(failed); } } }, 'Remove'))),
+      d.why === 'restored' ? h('p.small.mt', 'It is off because a backup was restored. Switch it on again if this hub should send messages.')
+        : d.why === 'earlier' ? h('p.small.mt', 'It is off because you had switched it off earlier. The database of this hub did not know that yet.') : null,
       h('p.small.muted.mt', `${DETAIL[d.detail][1]}. ${d.remind ? `Reminder: ${REMIND.find(([m]) => Number(m) === d.remind)[1].toLowerCase()}.` : 'No reminders.'}`), last);
   }
   function draw() {
@@ -140,13 +144,16 @@ export function outsideSection(host) {
         error.textContent = '';
         const body = { type, address: own ? address.value.trim() : 'https://ntfy.sh', ...(own && token.value ? { token: token.value.trim() } : {}), ...o };
         try {
-          let r;
-          try {
-            r = await api.post('/api/notify', body);
-          } catch (e) {
-            if (e.code !== 'private_address') throw e;
-            if (!(await confirmDialog('Is this your own server?', `${e.message} Only go on if you know this computer. The hub will send its messages to exactly this address, and nowhere else in your network.`, 'Yes, it is mine', 'primary'))) return;
-            r = await api.post('/api/notify', { ...body, lan: true });
+          let r = null;
+          while (!r) {
+            try {
+              r = await api.post('/api/notify', body);
+            } catch (e) {
+              if (e.code !== 'private_address') throw e;
+              // The yes is for the addresses shown here. If the name leads elsewhere by then, the hub asks again.
+              if (!(await confirmDialog('Is this your own server?', `${e.message} Only go on if you know this computer. The hub will send its messages to exactly this address, and nowhere else in your network.`, 'Yes, it is mine', 'primary'))) return;
+              body.lan = e.addresses;
+            }
           }
           close();
           if (alive) await load();
@@ -164,7 +171,7 @@ export function outsideSection(host) {
     const server = `${d.plain ? 'http' : 'https'}://${d.host}`;
     const copy = (text) => h('div.row.top', h('pre.codeblock.grow', { tabindex: 0 }, text), h('button.btn.sm', { type: 'button', 'aria-label': 'Copy', on: { click: () => copyText(text) } }, icon('copy', 14)));
     modal({
-      title: 'Now on your phone', wide: true,
+      title: 'Now on your phone', wide: true, keep: true,
       body: h('div.col.gap-lg',
         h('div.notice.warn', icon('key'), h('span', 'The topic works like a password: whoever knows it can read your messages. It is shown only now.')),
         h('ol', { style: { margin: 0, 'padding-left': '20px', display: 'grid', gap: '12px' } },
@@ -182,6 +189,6 @@ export function outsideSection(host) {
       h('p.muted', 'The hub can tell you about a new alert while the app is closed. Nothing is sent until you add a place here and switch it on. Alerts of a simulation are only sent when something waits for you.'),
       h('div.notice.warn', icon('alert'), h('span', h('b', 'No message is not a sign that all is well. '), 'When the hub, its power or its internet connection is down, it cannot send anything. A message can also come late or get lost. Use an alarm of its own for anything that must not fail.')),
       list)));
-  load();
+  load(false);
   return { load, destroy: () => (alive = false) };
 }

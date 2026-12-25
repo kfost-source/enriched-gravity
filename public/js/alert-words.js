@@ -26,6 +26,9 @@ export const waits = (a) => ['dosing', 'off'].includes(a.kind) || (a.kind === 's
 
 const LINES = 8, LONGEST = 900; // characters: ntfy takes 4096 bytes
 const list = (names) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]);
+/** Names and reasons can come from others, such as an AI connection. In a message they stay on their line, and a phone finds no link in them. */
+const plain = (text) => String(text ?? '').replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/:(?=\/)/g, ': ').replace(/([.。．｡])(?=\p{L})/gu, '$1 ').replace(/\b(\d{1,3}\.\d{1,3}\.)(?=\d{1,3}\.\d{1,3}\b)/g, '$1 ');
+const tidy = (a) => ({ ...a, projectName: plain(a.projectName), label: plain(a.label), detail: a.detail && plain(a.detail), unit: a.unit && plain(a.unit) });
 const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
 /**
@@ -35,6 +38,7 @@ const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 1).trimEn
  *   last: no more messages for a while
  */
 export function message({ due = [], open = [], over = [] }, { detail = 0, named = true, when = String, last = false } = {}) {
+  [due, open, over] = [due, open, over].map((alerts) => alerts.map(tidy));
   const where = (alerts) => {
     const projects = [...new Set(alerts.filter((a) => a.project).map((a) => a.project))];
     if (!projects.length) return 'on the hub';

@@ -74,7 +74,7 @@ async function send(method, path, body, background) {
   // Something in front of the hub answered in its place.
   if (!data?.error && [502, 503, 504].includes(res.status)) throw new ApiError(0, 'offline', 'Cannot reach the hub.');
   if (data !== null) answered = Date.now();
-  if (!res.ok) throw new ApiError(res.status, data?.error, data?.message);
+  if (!res.ok) throw Object.assign(new ApiError(res.status, data?.error, data?.message), { addresses: data?.addresses });
   if (data === null) throw new ApiError(0, 'offline', 'The answer from the hub was cut short.');
   if (!passive) window.dispatchEvent(new Event('eg:used'));
   return data;

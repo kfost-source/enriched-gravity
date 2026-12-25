@@ -364,11 +364,13 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
   chooses them. Never a link, the hub's address, or a key other than the topic or token of that server itself. The server sees the
   internet address that the message comes from. The public ntfy.sh can read what is sent there, and so can anybody who knows the topic.
 - **Not a way into the network.** The hub looks a name up once, checks every address it leads to, and connects to exactly those. An address in a private
-  network works only after the owner has confirmed it, and stops working when the name leads elsewhere. This computer itself, link-local
-  addresses and the hub are always refused. On the internet, only HTTPS with a valid certificate. No redirect is followed, and the page never
+  network works only after the owner has confirmed it, and stops working when the name leads elsewhere. This computer itself (each of its addresses, on every port), link-local
+  addresses and names that lead into the own network and to the internet at once are always refused. A public IPv6 address counts as the internet, also when the
+  computer that has it stands in your home: it needs no confirmation, but HTTPS with a valid certificate. On the internet, only HTTPS with a valid certificate. No redirect is followed, and the page never
   shows an answer: only delivered, refused or not reached.
 - **Topic, address and token** are encrypted like other secrets, and not shown again. They are part of a backup; after a restore every place is off until the owner
   switches it on.
+- **No links, no line breaks:** names and reasons in a message can come from an AI connection or a controller, so they are made harmless first.
 - **No flood:** each alert once, 20 messages an hour at most for each place. What was sent is written down in the file `notified` in the data folder, so that an update that is undone, or an older copy
   of the database, does not send it again.
 

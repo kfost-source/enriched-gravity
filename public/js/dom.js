@@ -126,7 +126,8 @@ export function withinReach(sit) {
   return () => { if (reach === sit) reach = null; };
 }
 
-export function modal({ title, body, actions = [], onClose, wide }) {
+/** @param keep only its buttons close it: it shows something that cannot be shown again */
+export function modal({ title, body, actions = [], onClose, wide, keep = false }) {
   const opener = document.activeElement;
   let hidden = [];
   const close = (result) => {
@@ -141,7 +142,7 @@ export function modal({ title, body, actions = [], onClose, wide }) {
     if (opener?.isConnected) opener.focus?.({ preventScroll: true });
     onClose?.(result);
   };
-  const onKey = (e) => e.key === 'Escape' && dialogs.at(-1) === overlay && close();
+  const onKey = (e) => !keep && e.key === 'Escape' && dialogs.at(-1) === overlay && close();
   /** A second press while the first is being worked on does nothing. */
   const once = ({ run }) => {
     let going = false;
@@ -161,7 +162,7 @@ export function modal({ title, body, actions = [], onClose, wide }) {
   const reachPlace = h('div.reach');
   /** Beside the emergency stop: somebody missed it, and did not mean to close the dialog. */
   const near = (e) => { const r = reachPlace.getBoundingClientRect(); return r.width > 0 && e.clientX > r.left - 60 && e.clientX < r.right + 60 && e.clientY > r.top - 60 && e.clientY < r.bottom + 60; };
-  const overlay = h('div.overlay', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, on: { mousedown: (e) => e.target === overlay && !near(e) && close() } }, card, reachPlace);
+  const overlay = h('div.overlay', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, on: { mousedown: (e) => !keep && e.target === overlay && !near(e) && close() } }, card, reachPlace);
   document.addEventListener('keydown', onKey);
   window.addEventListener('hashchange', onLeave);
   window.addEventListener('eg:signed-out', onLeave);

@@ -1,89 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Messages outside the app: what is in them, when they go, and where the hub refuses to send them. Every server here is
-// a pretend one on this computer (see support/pretend-net.js).
+// a pretend one on this computer (see support/pretend-net.js). When something goes wrong on the way: notify-faults.test.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
-import https from 'node:https';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { pathToFileURL } from 'node:url';
 import { message } from '../public/js/alert-words.js';
 import { reachOf } from '../server/address.js';
 import { confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
-import { HOUR, Hub, MINUTE, SECOND, removeDir, tempDir } from './support/hub.js';
+import { openDatabase } from '../tools/lib/database.js';
+import { HOUR, MINUTE, SECOND, removeDir, tempDir } from './support/hub.js';
+import { DB, HOME, PLAIN, WEB, setUp, wait } from './support/messages.js';
 
-const HOME = '192.168.7.20', WEB = '93.184.215.14', DB = 'enriched-gravity.db';
-const PLAIN = { detail: 0, named: true, over: false, remind: 0 };
 const noOpenssl = spawnSync('openssl', ['version']).status === 0 ? false : 'openssl is needed to make a certificate';
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-
-/** A hub, and a server at `push.home` that keeps what it gets. `answer(req, res)` can be replaced. */
-async function setUp(t, { tls = null, names = {}, env = {} } = {}) {
-  const dir = tempDir(), file = path.join(dir, 'net.json');
-  t.after(() => removeDir(dir));
-  const got = [], s = { got, answer: (req, res) => res.end('ok') };
-  const take = (req, res) => {
-    let text = '';
-    req.on('data', (c) => (text += c)).on('end', () => {
-      got.push({ path: req.url, headers: req.headers, body: JSON.parse(text) });
-      s.answer(req, res);
-    });
-  };
-  const server = tls ? https.createServer(tls, take) : http.createServer(take), open = new Set();
-  server.on('connection', (c) => open.add(c.on('error', () => {})));
-  server.on('tlsClientError', () => {});
-  t.after(() => { for (const c of open) c.destroy(); server.close(); });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  s.port = server.address().port;
-  s.net = (names, there = [HOME, WEB]) => fs.writeFileSync(file, JSON.stringify({ names, there }));
-  s.names = { 'push.home': [HOME], 'push.example.org': [WEB], ...names };
-  s.net(s.names);
-  s.tried = () => (fs.existsSync(`${file}.log`) ? fs.readFileSync(`${file}.log`, 'utf8').trim().split('\n') : []);
-  s.forget = () => fs.rmSync(`${file}.log`, { force: true });
-  Object.assign(s, await Hub.claimed(t, { TEST_NET: file, NODE_OPTIONS: `--import ${pathToFileURL(path.join(import.meta.dirname, 'support/pretend-net.js')).href}`, ...env }));
-  await s.owner.stepUp();
-  s.add = (more = {}) => s.owner.call('POST', '/api/notify', { type: 'webhook', address: `http://push.home:${s.port}/hook?key=geheim`, lan: true, ...PLAIN, ...more });
-  s.on = async (more) => {
-    const r = await s.add(more);
-    assert.equal(r.status, 200, r.text);
-    assert.equal((await s.owner.call('POST', `/api/notify/${r.data.destination.id}/on`)).status, 200);
-    return r.data;
-  };
-  s.list = async () => (await s.owner.call('GET', '/api/notify')).data.destinations;
-  /** A project with real hardware, so that its alerts count. */
-  s.real = async (name) => {
-    const p = await s.owner.project({ name });
-    assert.equal((await s.owner.call('PATCH', `/api/projects/${p.id}`, { sim: false })).status, 200);
-    return p.id;
-  };
-  s.alerts = async () => (await s.owner.call('GET', '/api/alerts')).data.open;
-  s.press = async (id) => {
-    assert.equal((await s.owner.call('POST', `/api/projects/${id}/stop`)).status, 200);
-    await s.hub.live(2);
-    return (await s.alerts()).find((a) => a.kind === 'stop' && a.project === id);
-  };
-  s.release = async (id) => {
-    await s.owner.stepUp();
-    assert.equal((await s.owner.call('POST', `/api/projects/${id}/stop/release`)).status, 200);
-    await s.hub.live(2);
-  };
-  /** Let time pass, a stretch at a time, with a moment for messages after each. */
-  s.pass = async (ms, step = MINUTE) => {
-    for (let left = ms; left > 0; left -= step) {
-      await s.hub.advance(Math.min(step, left) - SECOND);
-      await s.hub.live(1);
-      await wait(60);
-    }
-  };
-  s.until = async (n) => {
-    for (let i = 0; i < 100 && got.length < n; i++) await wait(50);
-    assert.equal(got.length, n, JSON.stringify(got.map((x) => x.body)));
-  };
-  return s;
-}
 
 test('a message says no more than the owner chose', () => {
   const a = { kind: 'high', project: 'p', projectName: 'Pump station', label: 'pH', value: 7.24, bound: 6.5, unit: 'pH', simulated: false };
@@ -209,23 +139,6 @@ test('it fails: tried again more and more slowly, an alert in the app, and then 
   assert.equal(destination.failing, false);
 });
 
-test('a server that is gone for days: old alerts are given up, new ones are not', async (t) => {
-  const s = await setUp(t), [a, b] = [await s.real('Line A'), await s.real('Line B')];
-  await s.on();
-  s.net(s.names, []);
-  await s.press(a);
-  await s.pass(20 * HOUR, 30 * MINUTE);
-  await s.owner.signIn(await s.hub.code());
-  await s.owner.refresh();
-  await s.press(b);
-  await s.pass(6 * HOUR, 30 * MINUTE);
-  assert.equal(s.got.length, 0);
-  s.net(s.names);
-  await s.pass(65 * MINUTE, 5 * MINUTE);
-  await s.until(1);
-  assert.equal(s.got[0].body.text, 'Something needs attention in Line B.');
-});
-
 test('a flood: twenty messages an hour at most, and the last one says so', async (t) => {
   const s = await setUp(t), a = await s.real('Line A');
   await s.on();
@@ -278,7 +191,7 @@ test('addresses that the hub refuses', async (t) => {
     assert.deepEqual([status, code], [400, 'bad_address'], address);
     await s.hub.advance(MINUTE / 5);
   }
-  assert.deepEqual(await say(`http://push.home:${s.port}/`, { lan: false }), [409, 'private_address']);
+  assert.deepEqual(await say(`http://push.home:${s.port}/`, { lan: undefined }), [409, 'private_address']);
   assert.equal((await say('https://ntfy.example.org/topic', { type: 'ntfy' }))[0], 400, 'no topic in the address');
   for (const more of [{ detail: 3 }, { detail: '1' }, { named: 1 }, { over: null }, { remind: 1 }, { type: 'mail' }, { token: 'a b' }, { token: 'a\r\nX: y' }, { type: 'ntfy', address: `http://push.home:${s.port}/`, topic: 'a/b' }]) assert.equal((await s.add(more)).status, 400, JSON.stringify(more));
   assert.deepEqual(s.tried().filter((x) => x.startsWith('to ')), [], 'nothing was contacted');
@@ -287,7 +200,7 @@ test('addresses that the hub refuses', async (t) => {
 
 test('a name that leads elsewhere later is not followed there', async (t) => {
   const s = await setUp(t);
-  const lan = (await s.add()).data.destination, web = (await s.add({ address: 'https://push.example.org/x', lan: false })).data.destination;
+  const lan = (await s.add()).data.destination, web = (await s.add({ address: 'https://push.example.org/x', lan: undefined })).data.destination;
   const test = async (d) => (await s.owner.call('POST', `/api/notify/${d.id}/test`)).data.destination.last.code;
   assert.equal(await test(lan), null);
   s.forget();
@@ -308,12 +221,12 @@ test('ntfy: the topic, the token, and only a right certificate', { skip: noOpens
   const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '30', '-subj', '/CN=push.example.org', '-addext', 'subjectAltName=DNS:push.example.org', '-keyout', key, '-out', cert], { env: { ...process.env, MSYS2_ARG_CONV_EXCL: '*' } });
   assert.equal(made.status, 0, String(made.stderr));
   const s = await setUp(t, { tls: { key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, names: { 'wrong.example.org': [WEB] }, env: { NODE_EXTRA_CA_CERTS: cert } });
-  const { destination, topic } = (await s.add({ type: 'ntfy', address: `https://push.example.org:${s.port}`, lan: false, token: 'tk_geheim' })).data;
+  const { destination, topic } = (await s.add({ type: 'ntfy', address: `https://push.example.org:${s.port}`, lan: undefined, token: 'tk_geheim' })).data;
   assert.match(topic, /^eg-[a-z2-9]{24}$/);
   const test = async (d) => (await s.owner.call('POST', `/api/notify/${d.id}/test`)).data.destination.last.code;
   assert.equal(await test(destination), null);
   assert.deepEqual([s.got[0].path, s.got[0].headers.authorization, s.got[0].body.topic, s.got[0].body.title], ['/', 'Bearer tk_geheim', topic, 'Enriched Gravity']);
-  const wrong = (await s.add({ address: `https://wrong.example.org:${s.port}/`, lan: false })).data.destination;
+  const wrong = (await s.add({ address: `https://wrong.example.org:${s.port}/`, lan: undefined })).data.destination;
   assert.equal(await test(wrong), 'unreached');
   assert.equal(s.got.length, 1);
 
@@ -339,7 +252,7 @@ test('every change needs a fresh code, except switching off', async (t) => {
 test('an older copy of the database: what was sent is not sent again, and off stays off', async (t) => {
   const s = await setUp(t), a = await s.real('Line A'), { destination: d } = await s.on(), other = (await s.on({ address: `http://push.home:${s.port}/other` })).destination;
   const file = (n) => path.join(s.hub.dataDir, n);
-  const copy = () => { const db = new DatabaseSync(file(DB), { timeout: 5000 }); db.prepare('VACUUM INTO ?').run(file('before.db')); db.close(); };
+  const copy = () => { const db = openDatabase(file(DB)); db.prepare('VACUUM INTO ?').run(file('before.db')); db.close(); };
   await s.press(a);
   await s.pass(MINUTE);
   await s.until(2);
@@ -382,7 +295,7 @@ test('a stop that the hub pressed itself does not wait a minute', async (t) => {
   const s = await setUp(t), a = await s.real('Line A');
   await s.on({ detail: 2 });
   const file = (n) => path.join(s.hub.dataDir, n);
-  const db = new DatabaseSync(file(DB), { timeout: 5000 });
+  const db = openDatabase(file(DB));
   db.prepare('VACUUM INTO ?').run(file('before.db'));
   db.close();
   await s.hub.restart(); // moves the mark on

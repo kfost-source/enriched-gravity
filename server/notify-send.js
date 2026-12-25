@@ -15,8 +15,8 @@ const WAIT = 10_000; // for everything together
 
 /**
  * Why a message did not go out. code: 'refused' (the server said no), 'unreached', 'blocked' (never allowed),
- * 'private' (in the home network, and nobody confirmed that), 'changed' (it leads to another computer than the owner
- * confirmed) or 'plain' (not encrypted, on the internet)
+ * 'private' (in the home network, and nobody confirmed that), 'mixed' (there and on the internet), 'changed' (it leads to another computer than the owner
+ * confirmed), 'plain' (not encrypted, on the internet) or 'off' (not wanted any more)
  */
 export class NotSent extends Error {
   constructor(code, addresses = []) {
@@ -58,13 +58,11 @@ async function find(url) {
   const list = family ? [{ address: host, family }] : await lookUp(host);
   if (!list.length) throw new NotSent('unreached');
   const mine = new Set(Object.values(os.networkInterfaces()).flat().map((x) => x.address));
-  let isPrivate = false;
-  for (const { address } of list) {
-    const reach = reachOf(address), isMine = mine.has(address);
-    if (reach === 'never' || (isMine && portOf(url) === cfg.port)) throw new NotSent('blocked');
-    if (reach === 'private' || isMine) isPrivate = true;
-  }
-  return { list, isPrivate };
+  // Other programs on this computer may trust whoever calls from it, on every address that it has.
+  const reaches = new Set(list.map(({ address }) => (mine.has(address) ? 'never' : reachOf(address))));
+  if (reaches.has('never')) throw new NotSent('blocked');
+  if (reaches.size > 1) throw new NotSent('mixed'); // a name on the internet that also points at a computer at home is a known trick
+  return { list, isPrivate: reaches.has('private') };
 }
 
 function within(ms, promise) {
@@ -78,11 +76,12 @@ function mayGo(url, { list, isPrivate }, lan) {
   if (lan && (!isPrivate || addresses.some((a) => !lan.includes(a)))) throw new NotSent('changed', addresses);
   if (!isPrivate && url.protocol !== 'https:') throw new NotSent('plain');
 }
-/** Before an address is saved. @param confirmed did the owner say that it is in their own network? @returns the addresses to keep as `lan`, or null */
+/** Before an address is saved. @param confirmed the addresses that the owner knows as their own @returns the addresses to keep as `lan`, or null */
 export async function confirmAddress(href, confirmed) {
   const url = new URL(href);
   try {
-    const found = await within(WAIT, find(url)), lan = found.isPrivate && confirmed ? found.list.map((x) => x.address) : null;
+    const found = await within(WAIT, find(url)), all = found.list.map((x) => x.address);
+    const lan = found.isPrivate && all.every((x) => confirmed.includes(x)) ? all : null; // others are shown to the owner first
     mayGo(url, found, lan);
     return lan;
   } catch (e) {
@@ -90,13 +89,14 @@ export async function confirmAddress(href, confirmed) {
   }
 }
 
-/** @param to { href, lan, headers } @param body an object. Resolves once the server has taken it, and throws NotSent otherwise */
-export async function post({ href, lan, headers = {} }, body) {
+/** @param to { href, lan, headers, still }: still() says if it may go out after all @param body an object. Resolves once the server has taken it, and throws NotSent otherwise */
+export async function post({ href, lan, headers = {}, still = () => true }, body) {
   const url = new URL(href), data = Buffer.from(JSON.stringify(body)), start = performance.now();
   let req = null;
   try {
     const found = await within(WAIT, find(url));
     mayGo(url, found, lan);
+    if (!still()) throw new NotSent('off');
     // To the addresses that were just looked at, not to the result of another look-up.
     const lookup = (_host, options, done) => (options.all ? done(null, found.list) : done(null, found.list[0].address, found.list[0].family));
     const status = await within(Math.max(1000, WAIT - (performance.now() - start)), new Promise((resolve, reject) => {
