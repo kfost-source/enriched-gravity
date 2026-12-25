@@ -15,6 +15,9 @@ SETTINGS = json.loads(os.getenv("EG_PRETEND"))
 END = "\x04"
 fed = [None, 0]  # when the watchdog was last fed, and how long it waits
 running = [False]
+owed = [False]  # does the computer still wait for the end of what ran?
+failed = [None]
+begun = [False]
 
 
 def note(*what):
@@ -175,8 +178,8 @@ def report(error):
 
 
 def do(function, first=""):
-    error = None
-    running[0] = True
+    """An interrupt can come at any moment, also when the code has just ended. The computer hears of the end all the same."""
+    owed[0], running[0] = True, True
     try:
         if first:
             sys.stdout.write(first)
@@ -186,19 +189,17 @@ def do(function, first=""):
     except SystemExit:
         raise
     except BaseException as e:
-        error = e
-    written = False
-    while True:
-        try:
-            running[0] = False
-            if not written:
-                sys.stdout.write(END + (report(error) if error else "") + END)
-                written = True
-            if not MICRO:
-                sys.stdout.flush()
-            return
-        except KeyboardInterrupt:  # it came when the code had just ended. A real board stays there
-            pass
+        failed[0] = e
+    finish()
+
+
+def finish():
+    running[0] = False
+    text = END + (report(failed[0]) if failed[0] else "") + END
+    sys.stdout.write(text)
+    owed[0], failed[0] = False, None
+    if not MICRO:
+        sys.stdout.flush()
 
 
 def start():
@@ -219,19 +220,35 @@ def run(line):
     do(lambda: exec(source, space))
 
 
+def work(next_line):
+    if not begun[0]:
+        begun[0] = True
+        do(start, "\x05")
+    while True:
+        if owed[0]:
+            finish()
+        line = next_line()
+        if not line:
+            return
+        if line[0] == "X":
+            owed[0] = True
+            run(line[1:].strip())
+
+
+def work_on(next_line):
+    """Until there is no computer any more. An interrupt never ends it."""
+    while True:
+        try:
+            work(next_line)
+            return
+        except KeyboardInterrupt:
+            pass
+
+
 if MICRO:
     import socket
     sys.modules["socket"] = Module(socket=socket.socket, SOCK_STREAM=socket.SOCK_STREAM, getaddrinfo=lambda host, *more, real=socket.getaddrinfo: real("127.0.0.1" if host == "localhost" else host, *more))
-    do(start, "\x05")
-    while True:
-        try:
-            line = sys.stdin.readline()
-            if not line:
-                break
-            if line[0] == "X":
-                run(line[1:].strip())
-        except KeyboardInterrupt:
-            pass
+    work_on(sys.stdin.readline)
 else:
     import _thread
     import queue
@@ -274,7 +291,7 @@ else:
                 if running[0]:
                     _thread.interrupt_main()
             else:
-                waiting.put(line[1:].strip())
+                waiting.put(line)
         os._exit(0)
 
     def watch():
@@ -286,9 +303,12 @@ else:
 
     for each in (listen, watch):
         threading.Thread(target=each, daemon=True).start()
-    do(start, "\x05")
-    while True:
-        try:
-            run(waiting.get(timeout=0.1))
-        except (queue.Empty, KeyboardInterrupt):
-            pass
+
+    def next_line():
+        while True:
+            try:
+                return waiting.get(timeout=0.1)
+            except queue.Empty:
+                pass
+
+    work_on(next_line)
