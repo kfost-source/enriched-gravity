@@ -30,7 +30,7 @@ is only valid on that computer.
 
 ## Connect your equipment
 
-Open a project and go to **Hardware**. There are three ways, and a project can use all of them:
+Open a project and go to **Hardware**. These are the ways, and a project can use all of them:
 
 | Your equipment | How it connects | Outputs |
 | --- | --- | --- |

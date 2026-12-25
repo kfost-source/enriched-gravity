@@ -20,7 +20,7 @@ import threading
 import time
 
 from eg_mqtt import at_home
-from eg_topics import age_of, remember
+from eg_topics import Taken, Used
 from eg_wifi_kinds import KINDS, ODD
 
 LARGEST = 128 * 1024   # bytes in one answer
@@ -195,7 +195,7 @@ class Reading:
 
     def __init__(self, watch, key, stale_after=0):
         self.watch, self.key, self.stale_after = watch, key, stale_after
-        self.unit, self.taken = None, []  # taken: when the values were true that were used since Claimed.begin()
+        self.unit, self.taken = None, Taken()
 
     def get(self):
         """(value, age in seconds, or None if nobody knows)."""
@@ -206,7 +206,7 @@ class Reading:
         if not isinstance(value, (bool, int, float)) or value - value != 0:
             raise ValueError("the device has no reading there")
         age = None if age is None else age + waited
-        remember(self.taken, None if age is None else self.watch.device.clock() - age)
+        self.taken.remember(None if age is None else self.watch.device.clock() - age)
         return value, age
 
     def recent(self):
@@ -356,19 +356,10 @@ class Claimed:
     """The Wi-Fi devices for one driver: no two may have the same switch."""
 
     def __init__(self, wifi, claim):
-        self._wifi, self._claim, self._used = wifi, claim, []
+        self._wifi, self._claim, self.used = wifi, claim, Used(wifi.clock)
 
     def reading(self, kind, address, number, key, stale_after=0):
-        self._used.append(self._wifi.reading(kind, address, number, key, stale_after))
-        return self._used[-1]
-
-    def begin(self):
-        for reading in self._used:
-            reading.taken.clear()
-
-    def age(self):
-        """Of the oldest value that was used since begin(), in seconds. None: nobody knows, or the driver gave something that it had kept."""
-        return age_of(self._used, self._wifi.clock())
+        return self.used.add(self._wifi.reading(kind, address, number, key, stale_after))
 
     def output(self, kind, address, number, n):
         self._claim("switch %d of the Wi-Fi device %s" % (n, number))

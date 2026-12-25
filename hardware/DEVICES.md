@@ -240,7 +240,8 @@ All of this is written from the makers' documentation and was tested with preten
   once an hour. Until the right one is back and that hour is over, or you start the program again, the plug can't be switched from here.
 - **Devices that run on a battery** sleep and can't be asked. Let them report by themselves: over MQTT, or to an address from **Connect equipment** in the app.
 - **Each reading belongs to one device,** by its MAC address or serial number, and never goes to another one. Bluetooth sensors, and temperature probes that give their
-  number, are told apart in the same way. What is wired to an input or an add-on is known only by its place there. After you replace something, look for the devices again.
+  number, are told apart in the same way. Other things that are wired to a device are known only by their place there. With Tasmota, sensors without a number of their own, such as two BME280, get
+  other names when one is added or removed, so check their readings then. Temperatures from Tasmota come in °C and pressures in hPa, whatever is set there. After you replace something, look for the devices again.
 - **A reading that a device only passes on**, such as one from a Bluetooth thermometer or a gas meter, counts with its own age if the device gives that. If not, its age is
   shown as unknown, and the drivers `wifi_sensor` and `wifi_contact` refuse it. They also refuse readings older than `stale_after`, normally an hour.
 

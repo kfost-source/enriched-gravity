@@ -127,7 +127,14 @@ class Shelly2:
         d = ask("/rpc/Shelly.GetStatus")
         # What a Bluetooth sensor measures and which one it is are only in the settings. Numbers such as 200 are given out again.
         config = ask("/rpc/Shelly.GetConfig") if any(key.startswith("bthomesensor:") for key in d) else None
-        return dict(d, id=one(part(d, "sys", "mac")), config=config)
+        probes = None
+        if any(re.fullmatch(r"temperature:1\d\d", key) for key in d):  # on an add-on
+            try:
+                probes = part(ask("/rpc/SensorAddon.GetPeripherals"), "ds18b20")
+            except OSError as e:
+                if "HTTP" not in str(e):  # not every device with such numbers knows this question
+                    raise
+        return dict(d, id=one(part(d, "sys", "mac")), config=config, probes=probes)
 
     @staticmethod
     def look_outputs(ask):
@@ -154,9 +161,11 @@ class Shelly2:
             if kind not in PARTS or not number.isdigit():
                 continue
             title, inside = PARTS[kind]
+            probe = re.sub(r"[^0-9a-z]+", "-", str(part(data, "probes", key, "addr") or "").lower())  # numbers of one to three digits
+            place = "%s@%s" % (kind, probe) if probe else key
             own = called(part(names, key.replace("em1data", "em1").replace("emdata", "em"), "name"), title, number, kinds[kind] if inside.get("value", (1,))[0] else 0)
             for name, (label, unit, where) in inside.items():
-                out["%s.%s" % (key, name)] = (joined(own, label), unit, part(status, *where), 0)
+                out["%s.%s" % (place, name)] = (joined(own, label), unit, part(status, *where), 0)
         return out
 
     @staticmethod
@@ -251,7 +260,7 @@ class Tasmota:
 
     title, login = "Tasmota", "basic"
     CLOSED = "Tasmota doesn't answer other programs yet. Open its web page, then Tools and Console, and enter: SetOption128 1"
-    UNITS = {"Humidity": "%", "Power": "W", "ApparentPower": "VA", "ReactivePower": "var", "Voltage": "V", "Current": "A", "Frequency": "Hz", "Total": "kWh", "Today": "kWh",
+    UNITS = {"Power": "W", "ApparentPower": "VA", "ReactivePower": "var", "Voltage": "V", "Current": "A", "Frequency": "Hz", "Total": "kWh", "Today": "kWh",
              "Yesterday": "kWh", "Illuminance": "lx", "CarbonDioxide": "ppm", "Distance": "cm"}
 
     @staticmethod
@@ -274,16 +283,25 @@ class Tasmota:
         given = given if isinstance(given, list) else [given]
         return {"name": part(s, "DeviceName") or given[0], "relays": given if part(s, "DeviceName") != given[0] or len(given) > 1 else []}
 
+    def measured(self, name, value, values):
+        """(unit, value). Its owner can change °C to °F and hPa to mmHg in the device, but the hub goes on with one unit."""
+        number = isinstance(value, (int, float)) and not isinstance(value, bool)
+        if re.fullmatch(r"\w*Temperature\d*|DewPoint|HeatIndex|OBJTMP|AMBTMP", name):
+            given = values.get("TempUnit", "C")
+            return "°C", value if number and given == "C" else round((value - 32) / 1.8, 2) if number and given == "F" else None
+        if re.fullmatch(r"\w*Pressure\d*", name):
+            factor = {"hPa": 1, "mmHg": 1.333224, "inHg": 33.86389}.get(values.get("PressureUnit", "hPa"))
+            return "hPa", value if number and factor == 1 else round(value * factor, 1) if number and factor else None
+        return "%" if re.fullmatch(r"Humidity\d*", name) else self.UNITS.get(name, ""), value
+
     def points(self, data, names=None):
         out, values = {}, data.get("StatusSNS")
         values = values if isinstance(values, dict) else {}
-        degrees = "°" + str(values.get("TempUnit", "C"))[:1]
-        units = dict(self.UNITS, Temperature=degrees, DewPoint=degrees, Pressure=str(values.get("PressureUnit", "hPa")))
         for group, inside in values.items():
             if group in ("Time", "Epoch"):
                 continue
             if not isinstance(inside, dict):
-                out[group] = (group, units.get(group, ""), {"ON": True, "OFF": False}.get(inside) if isinstance(inside, str) else inside, 0)
+                out[group] = (group, *self.measured(group, {"ON": True, "OFF": False}.get(inside) if isinstance(inside, str) else inside, values), 0)
                 continue
             # A Bluetooth sensor that Tasmota only passes on: nobody says when it was heard.
             age = None if any(k.lower() in ("rssi", "mac") for k in inside) else 0
@@ -294,7 +312,7 @@ class Tasmota:
                 for i, v in numbered(value) or [(None, value)]:
                     where = name if i is None else "%s:%d" % (name, i)
                     if not isinstance(v, str):
-                        out["%s.%s" % (place, where)] = ("%s %s" % (group, where.replace(":", " ")), units.get(name, ""), v, age)
+                        out["%s.%s" % (place, where)] = ("%s %s" % (group, where.replace(":", " ")), *self.measured(name, v, values), age)
         for n, (label, on, _) in self.outputs(data, names).items():
             out["POWER%d" % n] = (joined(label, "on"), "", on, 0)
         return out

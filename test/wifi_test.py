@@ -93,6 +93,10 @@ class Makes(Base):
         self.assertEqual(keys(probes(DS18B20="02AA")), {"DS18B20@02aa.Temperature"})
         self.assertEqual(keys(probes(DS18B20_1="01AA", DS18B20_2="02AA")), {"DS18B20@01aa.Temperature", "DS18B20@02aa.Temperature"})
         self.assertIn("ext_temperature:28aa", keys(pretend.OldShelly()))
+        shelly = pretend.Shelly(parts={"temperature:100": {"tC": 5}, "temperature:101": {"tC": 6}, "temperature:0": {"tC": 7}})
+        self.assertEqual(keys(shelly), {"temperature:100.value", "temperature:101.value", "temperature:0.value"}, "it does not know the question")
+        shelly.addon = {"ds18b20": {"temperature:100": {"io": 0, "addr": "40:255:100:6:199:204:149:177"}}, "dht22": {}}
+        self.assertEqual(keys(shelly), {"temperature@40-255-100-6-199-204-149-177.value", "temperature:101.value", "temperature:0.value"})
         for nobody in ("00:00:00:00:00:00", "ffff", "", None):
             self.assertRaises(ValueError, eg_wifi_kinds.one, nobody)
 
@@ -485,20 +489,41 @@ class AtHome(Base):
             made = source.set_up(folder, lambda question, check: check(" ".join(d.address for d in devices) or "no"), old)
         return made
 
-    def test_a_changed_unit_is_no_reading(self):
+    def test_the_unit_stays_when_the_owner_changes_it_in_the_device(self):
         tasmota, folder = self.there(pretend.Tasmota()), self.folder()
+        tasmota.sensors.update({"BME280": {"Pressure": 1013.2, "SeaPressure": 1013.2, "Humidity": 50}, "ANALOG": {"Temperature1": 20}, "PressureUnit": "hPa"})
         made = self.settings(folder, tasmota)
-        name = "wifi:2c3ae8010203/DS18B20@011.Temperature"
         self.assertEqual(json.loads(json.dumps(made)), made, "kept as JSON")
-        for degrees in ("C", "F"):
-            tasmota.sensors["TempUnit"] = degrees
-            it = source.start(made, folder, print)
-            self.addCleanup(it.close)
-            it.wifi.background = False
-            if degrees == "C":
-                self.assertEqual(it.value(name)[0], 19.7)
-            else:
-                self.assertRaisesRegex(ValueError, "something else", it.value, name)
+        it = source.start(made, folder, print)
+        self.addCleanup(it.close)
+        it.wifi.background = False
+        names = {f["name"].rpartition("/")[2]: f for f in it.results()}
+        expected = {"BME280.Pressure": (1013.2, "hPa"), "BME280.SeaPressure": (1013.2, "hPa"), "ANALOG.Temperature1": (20, "°C"), "DS18B20@011.Temperature": (19.7, "°C")}
+        for values, units in (({}, {}), ({"BME280": {"Pressure": 759.96, "SeaPressure": 759.96, "Humidity": 50}, "ANALOG": {"Temperature1": 68}, "DS18B20": {"Id": "011", "Temperature": 67.46}}, {"TempUnit": "F", "PressureUnit": "mmHg"})):
+            tasmota.sensors.update(values, **units)
+            for key, (value, unit) in expected.items():
+                self.assertEqual(names[key]["unit"], unit)
+                self.assertAlmostEqual(it.value(names[key]["name"])[0], value, delta=0.02 if unit == "°C" else 0.1)
+        tasmota.sensors["TempUnit"] = "K"
+        self.assertRaises(ValueError, it.value, names["ANALOG.Temperature1"]["name"])
+
+    def test_a_silent_sensor_is_not_forgotten(self):
+        tasmota, folder = self.there(pretend.Tasmota()), self.folder()
+        first = self.settings(folder, tasmota)
+        tasmota.sensors["DS18B20"]["Temperature"] = None
+        tasmota.sensors["ENERGY"]["Power"] = [1, 2, 3]
+        points = self.settings(folder, tasmota, old=first)["devices"][0]["points"]
+        self.assertIn("DS18B20@011.Temperature", points)
+        self.assertIn("ENERGY.Power:2", points)
+
+    def test_a_damaged_passwords_file_does_not_end_the_questions(self):
+        folder, old = self.folder(), {"devices": []}
+        with open(os.path.join(folder, "wifi-passwords.json"), "w", encoding="utf-8") as fh:
+            fh.write("{")
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            self.assertIs(source.set_up(folder, lambda question, check: check(self.there(pretend.Air()).address), old), old)
+        self.assertIn("not in order", said.getvalue())
 
     def test_only_picked_readings(self):
         shelly, folder = self.there(pretend.Shelly()), self.folder()

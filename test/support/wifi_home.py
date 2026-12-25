@@ -109,6 +109,7 @@ class Web:
 
 class Shelly(Web):
     OPEN = ("/shelly", "/rpc/Shelly.GetDeviceInfo")
+    addon = None
 
     def __init__(self, mac="A8032AB12345", name="Refill", parts=None, config=None):
         super().__init__()
@@ -134,6 +135,8 @@ class Shelly(Web):
             return dict(out, **self.parts)
         if path == "/rpc/Shelly.GetConfig":
             return dict({"sys": {"device": {"name": self.name, "mac": self.mac}}}, **self.config)
+        if path == "/rpc/SensorAddon.GetPeripherals":
+            return self.addon
         if path == "/rpc/Switch.GetConfig" and query == {"id": "0"} and self.plug:
             return {"id": 0, "name": None, "auto_on": self.auto_on, "auto_on_delay": 60.0, "auto_off": self.auto_off, "auto_off_delay": 60.0}
         if path == "/rpc/Switch.Set" and query["id"] == "0" and self.plug:

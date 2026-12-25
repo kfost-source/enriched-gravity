@@ -26,7 +26,11 @@ def check_settings(settings):
 
 
 def set_up(folder, ask, old):
-    found = search(folder, ask)
+    try:
+        found = search(folder, ask)
+    except (OSError, ValueError) as e:  # such as a damaged file with passwords: the other questions go on
+        print("Wi-Fi devices are left out: %s. Put that right, and start this program once with --add wifi" % clean(str(e)))
+        return old
     if found is None:
         return old
     usable = [d for d in found if "problem" not in d]
@@ -34,6 +38,13 @@ def set_up(folder, ask, old):
     if switches:
         print("\n%d Wi-Fi switches were found. Their state can be shown, but for safety, switching them is approved on this computer: see DEVICES.md, \"Wi-Fi devices without a server\"." % switches)
     kept = {d["id"]: {k: d[k] for k in ("kind", "address", "id", "name", "points")} for d in usable if d["points"]}
+    for d in (old or {}).get("devices", []):  # a sensor behind a device may have nothing to say just now
+        now = kept.get(d["id"])
+        if now and now["kind"] == d["kind"]:
+            silent = {key: p for key, p in d["points"].items() if key not in now["points"]}
+            now["points"] = dict(list(dict(now["points"], **silent).items())[:MOST_POINTS])
+            if silent:
+                print("Kept, although they have no reading now: " + ", ".join("%s %s" % (d["name"], p["label"]) for p in silent.values()))
     away = [d for d in (old or {}).get("devices", []) if d["id"] not in kept]
     if away:
         print("Kept, although they did not answer now: " + ", ".join(d["name"] for d in away))
@@ -61,7 +72,7 @@ class Source:
         d, key = self.readings[name]
         reading = self.wifi.reading(d["kind"], d["address"], d["id"], key)
         value, age = reading.get()
-        # Its owner can change °C to °F in the device.
+        # A new version of its software may say it in another way.
         if isinstance(value, bool) != (d["points"][key]["type"] == "boolean") or clean(str(reading.unit)[:12]) != d["points"][key]["unit"]:
             raise ValueError("the device means something else by that now")
         return value, age

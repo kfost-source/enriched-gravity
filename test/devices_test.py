@@ -713,6 +713,22 @@ class Ages(unittest.TestCase):
         now[0] += 20
         self.assertEqual(read()["w"](), (5, 20))
 
+        class EitherWay:
+            def __init__(self, settings, io):
+                self.first, self.other = io.wifi().reading("shelly", "192.168.1.20", "a8032ab12345", "x"), io.mqtt().source("fallback")
+
+            def read(self):
+                try:
+                    return {"value": self.first.get()[0]}
+                except OSError:
+                    return {"value": float(self.other.text())}
+
+        either = eg_devices.Devices([dict(item, driver=EitherWay, declaration={"name": "x", "uses": ["wifi", "mqtt"]})], io).devices[0]
+        self.assertEqual((either.read(), either.age), ({"value": 5}, 20), "the one that was not needed doesn't count")
+        now[0] += 60
+        io.topics.deliver("fallback", b"7")
+        self.assertEqual((either.read(), either.age), ({"value": 7}, 0))
+
     def test_a_device_that_does_not_answer_costs_no_memory(self):
         io, seen = FakeIO(), []
 
@@ -726,7 +742,7 @@ class Ages(unittest.TestCase):
                                     "points": {"value": {"kind": "sensor", "type": "number", "min": 0, "max": 9}}}], io).read
         for _ in range(5):
             self.assertRaises(OSError, read()["x"])
-        self.assertEqual(len(seen[-1].heard._used), 1)
+        self.assertEqual(len(seen[-1].heard.used.all), 1)
 
     def test_a_second_thread_does_not_lose_the_age(self):
         io, entered, go = FakeIO(), threading.Event(), threading.Event()
@@ -800,6 +816,19 @@ class Ages(unittest.TestCase):
 
         says = device(OnlySays)
         self.assertEqual((says.read(), says.age), ({"value": 5}, 0))
+        class TakesElsewhere:
+            def __init__(self, settings, io):
+                self.one = io.mqtt().source("one")
+                self.kept = float(self.one.text())
+
+            def read(self):
+                other = threading.Thread(target=self.one.text)
+                other.start()
+                other.join()
+                return {"value": self.kept}
+
+        elsewhere = device(TakesElsewhere)
+        self.assertEqual((elsewhere.read(), elsewhere.age), ({"value": 5}, None), "what its own thread takes says nothing about the result")
         slow = device(HangsAfterwards)
         self.assertEqual((slow.read(), slow.age), ({"value": 6}, 12))
 
