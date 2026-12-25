@@ -292,9 +292,9 @@ class Tasmota:
             given = values.get("TempUnit", "C")
             return "°C", value if number and given == "C" else round((value - 32) / 1.8, 2) if number and given == "F" else None
         if name in ("OBJTMP", "AMBTMP"):  # these two come in °C, whatever is set
-            return "°C", value
+            return "°C", value if number and value >= -273.15 else None  # -999: it did not answer
         if re.fullmatch(r"\w*Pressure\d*", name):
-            factor = {"hPa": 1, "гПа": 1, "mmHg": 1.333224, "мм рт.ст.": 1.333224, "inHg": 33.86389}.get(values.get("PressureUnit", "hPa"))
+            factor = {"hPa": 1, "гПа": 1, "хПа": 1, "mmHg": 1.333224, "ммHg": 1.333224, "мм рт.ст.": 1.333224, "inHg": 33.86389}.get(values.get("PressureUnit", "hPa"))
             return "hPa", value if number and factor == 1 else round(value * factor, 1) if number and factor else None
         return "%" if re.fullmatch(r"Humidity\d*", name) else self.UNITS.get(name, ""), value
 

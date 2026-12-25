@@ -506,6 +506,8 @@ class AtHome(Base):
             for key, (value, unit) in expected.items():
                 self.assertEqual(names[key]["unit"], unit)
                 self.assertAlmostEqual(it.value(names[key]["name"])[0], value, delta=0.02 if unit == "°C" else 0.1)
+        tasmota.sensors["MLX90614"]["OBJTMP"] = -999
+        self.assertRaises(ValueError, it.value, names["MLX90614.OBJTMP"]["name"])
         tasmota.sensors["TempUnit"] = "K"
         self.assertRaises(ValueError, it.value, names["ANALOG.Temperature1"]["name"])
 
