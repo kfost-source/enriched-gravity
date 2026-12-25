@@ -5,7 +5,7 @@
 import { col, dispensable } from './store.js';
 import { log } from './log.js';
 import { warnStates } from './schema.js';
-import { canBe, hear, letGo, spoken, wordsIn } from './word.js';
+import { canBe, hear, letGo, spoken, wasOlder, wordOf, wordsIn } from './word.js';
 
 const onOff = (c) => c.kind === 'sensor' && c.type === 'boolean';
 const fieldId = (link, f, device) => `${link.id} ${f.name}${device ? `\n${device}` : ''}`; // no name has a line break
@@ -14,7 +14,7 @@ const fieldId = (link, f, device) => `${link.id} ${f.name}${device ? `\n${device
 function all(project, even = false) {
   const keys = new Set(project.channels.filter(onOff).map((c) => c.key)), out = [];
   for (const l of col.links.all()) if (l.projectId === project.id) for (const f of l.fields) if (keys.has(f.channel)) for (const [device, word] of wordsIn(f)) {
-    if (even || spoken(word)) out.push({ key: f.channel, id: fieldId(l, f, device), name: `${(l.node && col.nodes.get(l.node)?.name) || l.name} (${f.label || f.name}${device ? `, ${word.name || device}` : ''})`, word, in: [col.links, l] });
+    if (even || spoken(word)) out.push({ key: f.channel, id: fieldId(l, f, device), name: `${(l.node && col.nodes.get(l.node)?.name) || l.name} (${f.label || f.name}${device ? `, ${word.name || device}` : f.words ? ', unnamed device' : ''})`, word, in: [col.links, l] });
   }
   for (const n of col.nodes.all()) if (n.projectId === project.id) for (const [key, word] of Object.entries(n.words || {})) {
     if (keys.has(key) && (even || spoken(word))) out.push({ key, id: n.id, name: n.name, word, in: [col.nodes, n] });
@@ -79,6 +79,10 @@ export function forget(project, key, id) {
 
 /* ---------- after a start ---------- */
 
+export function mindOlder() {
+  for (const l of col.links.all()) if (l.fields.map(wasOlder).some(Boolean)) save(col.links, l, true); // each of them, not only the first
+}
+
 /**
  * An alert names the words it began with. One that has not come as far on the disk was lost, so its source may still mean what the
  * alert says. Returns the alerts that have no source any more. @param alerts { project, subject, kind, opened, by: [{ id, n }] or null }
@@ -101,7 +105,13 @@ export function doubt(alerts) {
     }
     let sources = a.by ? 0 : 1;
     for (const { id, n } of a.by || []) {
-      const found = words.find((x) => x.id === id), node = found ? null : col.nodes.get(id);
+      let found = words.find((x) => x.id === id);
+      if (!found) for (const l of col.links.all()) for (const f of l.fields) {
+        const start = `${l.id} ${f.name}\n`;
+        if (l.projectId !== project.id || f.channel !== c.key || !id.startsWith(start)) continue;
+        found = { word: wordOf(f, { id: id.slice(start.length) }, () => true)[0], in: [col.links, l] };
+      }
+      const node = found ? null : col.nodes.get(id);
       if (!found && !node) continue;
       const word = found?.word ?? ((node.words ??= {})[c.key] = { value: state }), [where, doc] = found?.in ?? [col.nodes, node];
       if (found && (word.n ?? 0) >= n) {

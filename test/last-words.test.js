@@ -100,9 +100,20 @@ else {
     // What a fourth reading found.
     'two devices that share an address: the "dry" of one does not end the leak of the other': [['lora', 'a', false], ['pickweb'], ['lora', 'a', true], ['lora', 'b', false], ['seconds', 30], ['wet', 'cellar'], ['by', 'cellar', ['Drop (uplink_message.decoded_payload.leak, a)']], ['restart'], ['lora', 'b', true], ['lora', 'a', false], ['seconds', 30], ['wet', 'cellar'], ['lora', 'b', false], ['seconds', 30], ['dry', 'cellar']],
     'an address whose messages begin to name their device': [['say', 'drop', 1], ['run', 5], ['say', 'drop', 0, false, 'a'], ['run', 5], ['wet', 'cellar'], ['say', 'drop', 0], ['run', 5], ['dry', 'cellar']],
-    'the same after an update from a version that did not ask': [['say', 'drop', 1], ['older'], ['restart'], ['raw_say', { device_id: 'a', drop: true }], ['raw_say', { device_id: 'a', drop: false }], ['seconds', 30], ['dry', 'cellar']],
+    'a leak from before an update, when nobody asked which device it was': [['say', 'drop', 1], ['older'], ['restart'], ['raw_say', { device_id: 'b', drop: false }], ['seconds', 30], ['wet', 'cellar'], ['forget', 'cellar', 'drop'], ['seconds', 30], ['dry', 'cellar']],
+    'a "dry" from before an update': [['say', 'drop', 0], ['older'], ['restart'], ['raw_say', { device_id: 'a', drop: true }], ['seconds', 30], ['wet', 'cellar'], ['raw_say', { device_id: 'a', drop: false }], ['seconds', 30], ['dry', 'cellar']],
+    'an older version that ran for a while': [['say', 'drop', 0, false, 'a'], ['between', 1], ['restart'], ['seconds', 30], ['wet', 'cellar']],
+    'several devices in one message': [['raw_say', [{ deviceId: 'a', name: 'drop', value: true }]], ['raw_say', [{ deviceId: 'b', name: 'drop', value: false }]], ['seconds', 30], ['wet', 'cellar'], ['raw_say', [{ deviceId: 'a', name: 'drop', value: false }, { deviceId: 'b', name: 'drop', value: true }]], ['seconds', 30], ['wet', 'cellar'], ['raw_say', [{ deviceId: 'b', name: 'drop', value: false }, { deviceId: 'a', name: 'drop', value: false }]], ['seconds', 30], ['dry', 'cellar']],
+    'a device with an odd name': [['raw_say', { device_id: '__proto__', drop: true }], ['raw_say', { device_id: 'constructor', drop: false }], ['seconds', 30], ['wet', 'cellar'], ['restart'], ['seconds', 30], ['wet', 'cellar']],
+    'the first word of a device, not saved before a restart': [['raw_say', { device_id: 'b', drop: false }], ['disk', false], ['say', 'drop', 1, false, 'a'], ['seconds', 30], ['wet', 'cellar'], ['restart'], ['seconds', 30], ['wet', 'cellar']],
+    'a device that is wet again during a snooze is told after it': [['raw_say', { device_id: 'a', drop: true }], ['raw_say', { device_id: 'b', drop: true }], ['seconds', 60], ['snooze', 'cellar', 60], ['ack', 'cellar'], ['raw_say', { device_id: 'b', drop: false }], ['seconds', 1800], ['raw_say', { device_id: 'b', drop: true }], ['seconds', 60], ['mark', 'cellar', { snoozed: true, acked: true, joined: false }], ['seconds', 1900], ['mark', 'cellar', { acked: false, joined: true }]],
+    'a snooze just after another device was dry': [['raw_say', { device_id: 'a', drop: true }], ['raw_say', { device_id: 'c', drop: true }], ['seconds', 60], ['raw_say', { device_id: 'a', drop: false }], ['seconds', 3], ['snooze', 'cellar'], ['raw_say', { device_id: 'a', drop: true }], ['seconds', 30], ['mark', 'cellar', { snoozed: false }]],
+    'a snooze from before sources were kept': [['pick', 'drop', 'attic'], ['box', 'box', 'attic', 1], ['seconds', 60], ['snooze', 'attic'], ['box', 'box', 'attic', 0], ['seconds', 60], ['dry', 'attic'], ['older'], ['restart'], ['say', 'drop', 1], ['run', 5], ['mark', 'attic', { snoozed: false }]],
+    'a page that did not show the second source yet': [['raw_say', { device_id: 'a', drop: true }], ['seconds', 60], ['page', 'cellar'], ['raw_say', { device_id: 'b', drop: true }], ['seconds', 30], ['ack', 'cellar', true], ['mark', 'cellar', { acked: true }], ['seconds', 30], ['mark', 'cellar', { acked: false }]],
+    'a source that was let go during a snooze, and speaks again': [['box', 'box', 'attic', 1], ['seconds', 60], ['snooze', 'attic'], ['there', 'box', false], ['forget', 'attic', 'box'], ['seconds', 30], ['dry', 'attic'], ['there', 'box', true], ['seconds', 60], ['mark', 'attic', { snoozed: false }]],
+    'a source that was let go stays so in a restored backup': [['box', 'box', 'attic', 1], ['seconds', 60], ['there', 'box', false], ['backup'], ['forget', 'attic', 'box'], ['restore'], ['seconds', 60], ['dry', 'attic']],
     'a number of a device that becomes an on/off sensor': [['number'], ['retype', 'cellar', 'number'], ['raw_say', { device_id: 'a', drop: 1 }], ['retype', 'cellar', 'boolean'], ['seconds', 30], ['wet', 'cellar'], ['raw_say', { device_id: 'a', drop: 0 }], ['seconds', 30], ['dry', 'cellar']],
-    'more devices than the hub keeps apart': [['crowd', 49, false], ['say', 'drop', 1, false, 'a'], ['crowd', 200, false], ['seconds', 30], ['wet', 'cellar'], ['by', 'cellar', ['Drop (drop, a)']], ['crowd', 60, true], ['crowd', 60, false, 50], ['seconds', 30], ['wet', 'cellar']],
+    'more devices than the hub keeps apart': [['crowd', 49, false], ['say', 'drop', 1, false, 'a'], ['crowd', 200, false], ['seconds', 30], ['wet', 'cellar'], ['by', 'cellar', ['Drop (drop, a)']], ['crowd', 60, true], ['crowd', 50, false], ['raw_say', { drop: false }], ['seconds', 30], ['wet', 'cellar']],
     'a snooze is for the source that warned': [['pick', 'drop', 'attic'], ['box', 'box', 'attic', 1], ['seconds', 60], ['snooze', 'attic'], ['box', 'box', 'attic', 0], ['seconds', 60], ['dry', 'attic'], ['say', 'drop', 1], ['seconds', 30], ['mark', 'attic', { snoozed: false }], ['say', 'drop', 0], ['seconds', 30], ['dry', 'attic'], ['box', 'box', 'attic', 1], ['seconds', 60], ['mark', 'attic', { snoozed: false }]],
     'a snooze goes on when the same source warns again, also after a restart': [['box', 'box', 'attic', 1], ['seconds', 60], ['snooze', 'attic'], ['box', 'box', 'attic', 0], ['seconds', 60], ['dry', 'attic'], ['restart'], ['box', 'box', 'attic', 1], ['run', 5], ['mark', 'attic', { snoozed: true }], ['box', 'box', 'attic', 0], ['seconds', 60], ['box', 'box', 'attic', 1], ['seconds', 60], ['mark', 'attic', { snoozed: true }]],
     'a snooze while another source begins': [['pick', 'drop', 'attic'], ['box', 'box', 'attic', 1], ['seconds', 60], ['snooze', 'attic'], ['say', 'drop', 1], ['seconds', 5], ['mark', 'attic', { snoozed: true }], ['seconds', 15], ['mark', 'attic', { snoozed: false }]],
@@ -269,17 +280,21 @@ async function life({ dir, world: w }) {
     pickweb() { pick('drop', null); routes['POST /api/links/:id/fields']({ params: { id: 'drop' }, body: { add: [{ name: 'uplink_message.decoded_payload.leak', to: 'cellar' }] }, ip: 'test' }); },
     crowd(n, v, from = 0) { for (let i = from; i < from + n; i++) STEPS.raw_say({ device_id: `d${i}`, drop: v }); },
     by(s, names) { assert.deepEqual(routes['GET /api/alerts']({}).open.find((a) => a.subject === s).by, names); },
-    snooze(s) { routes['POST /api/alerts/:id/snooze']({ params: { id: String(openOne(s).id) }, body: { minutes: 1440 } }); },
-    ack(s) { routes['POST /api/alerts/:id/acknowledge']({ params: { id: String(openOne(s).id) }, body: {} }); },
-    mark(s, want) { const a = openOne(s); for (const [k, is] of Object.entries(want)) assert.equal(!!a[k], is, `${k} of ${s}: ${a.detail}`); },
+    snooze(s, minutes = 1440) { routes['POST /api/alerts/:id/snooze']({ params: { id: String(openOne(s).id) }, body: { minutes } }); },
+    /** What the owner's page shows now, for a press that comes later. */
+    page(s) { w.page = routes['GET /api/alerts']({}).open.find((a) => a.subject === s).sources; },
+    ack(s, old) { routes['POST /api/alerts/:id/acknowledge']({ params: { id: String(openOne(s).id) }, body: old ? { sources: w.page } : {} }); },
+    /** The only thing that an older version writes. */
+    between(v) { const l = col.links.get('drop'); l.fields[0].value = v; col.links.put('drop', l); },
+    mark(s, want) { const a = openOne(s), state = { ...a, snoozed: a.snoozed > w.clock, joined: a.detail.includes('"joined"') }; for (const [k, is] of Object.entries(want)) assert.equal(!!state[k], is, `${k} of ${s}: ${a.detail}`); },
     /** The owner says that a source is gone. @param source without one, the first that the alert names, if there is an alert */
     forget(s, source) {
       if (!source) {
-        if (!alerts().has(s)) return;
+        if (w.sim || !exists(s) || !alerts().has(s)) return;
         const { name } = routes['GET /api/alerts']({}).open.find((a) => a.subject === s && a.kind === 'high' && !a.simulated).sources[0], device = /\(drop, (.*)\)$/.exec(name);
-        source = device ? `drop@${device[1]}` : name.endsWith('(drop)') ? 'drop' : name.endsWith('(wet)') ? 'wet' : name;
+        source = name.endsWith('(drop, unnamed device)') ? 'drop' : device ? `drop@${device[1]}` : name.endsWith('(drop)') ? 'drop' : name.endsWith('(wet)') ? 'wet' : name;
       }
-      const name = source.includes('@') ? `(drop, ${source.split('@')[1]})` : source === 'drop' ? 'Drop (drop)' : source === 'wet' ? '(wet)' : source;
+      const name = source.includes('@') ? `(drop, ${source.split('@')[1]})` : source === 'drop' ? (col.links.get('drop').fields[0].words ? '(drop, unnamed device)' : 'Drop (drop)') : source === 'wet' ? '(wet)' : source;
       const { id, sources } = routes['GET /api/alerts']({}).open.find((a) => a.subject === s && a.kind === 'high' && !a.simulated);
       routes['POST /api/alerts/:id/forget']({ params: { id: String(id) }, body: { source: sources.find((x) => x.name.endsWith(name)).id }, ip: 'test' });
       delete w.words[s][source];

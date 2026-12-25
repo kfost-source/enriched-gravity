@@ -23,24 +23,25 @@ export function hear(w, value, known) {
 /* ---------- several devices behind one reading ---------- */
 
 const MOST_DEVICES = 50;
-/** The words about a reading of a link, by device: as soon as a message names its device, each keeps its own, in `words`. '' is for messages that name none. */
+export const REST = '\n'; // no id has a line break
+/** The words about a reading of a link, by device: as soon as a message names its device, each keeps its own, in `words`. '' is for messages that name none, REST for all devices beyond the most that are kept apart. */
 export const wordsIn = (f) => (f.words ? Object.entries(f.words) : [['', f]]);
 const copyOf = ({ value, n, unsure }) => ({ value, n: n ?? 0, ...(unsure && { unsure }) });
 /** Where this device keeps its word. `from` in the field is the device that spoke last. @param warns (word) => whether it is needed for an alert. Returns [word, shared]; shared: too many devices, so nobody can tell whose it is */
-export function wordOf(f, device, warns) {
+export function wordOf(f, device, warns) { // `warns` of a reading that nobody has picked is not asked for its first word
   if (!device && !f.words) return [f, false];
   if (!f.words) {
     f.words = {};
     // What it said until now: from the same device, or from a version that did not ask. Otherwise nobody knows from which.
-    if (spoken(f)) f.words[f.n === undefined || f.from === device.id ? device.id : ''] = copyOf(f);
+    if (spoken(f)) f.words[f.from === device.id || (f.n === undefined && !(f.channel && warns(f))) ? device.id : ''] = copyOf(f);
     delete f.n;
     delete f.unsure;
   }
   const { id, name } = device ?? { id: '' };
   if (!Object.hasOwn(f.words, id)) {
-    if (id && Object.keys(f.words).length >= MOST_DEVICES) {
-      const spare = Object.keys(f.words).find((k) => k && (!spoken(f.words[k]) || !warns(f.words[k])));
-      if (spare === undefined) return [(f.words[''] ??= {}), true];
+    if (id && id !== REST && Object.keys(f.words).length >= MOST_DEVICES) {
+      const spare = Object.keys(f.words).find((k) => k && k !== REST && (!spoken(f.words[k]) || !warns(f.words[k])));
+      if (spare === undefined) return [(f.words[REST] ??= { name: 'other devices' }), true];
       delete f.words[spare];
     }
     f.words[id] = {};
@@ -57,7 +58,7 @@ export function letGo(w) {
 
 /** For data that is put in place of today's, such as a restored backup: what the source has said since holds. Without that, nobody knows. */
 export function carry(then, today) {
-  if (!today || !(spoken(today) || today.n > (then.n ?? 0))) return spoken(then) ? { ...then, unsure: true } : then;
+  if (!today || !(spoken(today) || today.n >= (then.n ?? 0))) return spoken(then) ? { ...then, unsure: true } : then;
   return { ...then, value: today.value, t: today.t, n: today.n, unsure: today.unsure };
 }
 function carryWords(then = {}, today = {}) {
@@ -68,9 +69,21 @@ function carryWords(then = {}, today = {}) {
 function carryField(then, today) {
   const f = carry(then, today);
   if (!then.words && !today?.words) return f;
+  if (!then.words) return withWords(f, today.words, today); // they go on from the word in `then`
   const apart = (x) => (x ? x.words ?? (spoken(x) ? { '': copyOf(x) } : {}) : undefined);
-  const { n, unsure, ...rest } = f;
-  return { ...rest, words: carryWords(apart(then), apart(today)) };
+  return withWords(f, carryWords(apart(then), apart(today)), today ?? then);
+}
+function withWords({ n, unsure, from: _, ...f }, words, { from }) {
+  return { ...f, words, ...(from !== undefined && { from }) };
+}
+/** An older version of the hub ran in between: it kept only the newest value, and did not ask from which device. Returns whether that was so. */
+export function wasOlder(f) {
+  const last = f.words?.[f.from ?? ''];
+  if (!last || !spoken(last) || !spoken(f) || isOn(last.value) === isOn(f.value)) return false;
+  for (const w of Object.values(f.words)) if (spoken(w)) w.unsure = true;
+  f.words[''] = { value: f.value, n: (f.words['']?.n ?? 0) + 1 };
+  delete f.from;
+  return true;
 }
 
 const docs = (db, col) => new Map(db.prepare('SELECT id, data FROM docs WHERE col = ?').all(col).map((r) => [r.id, JSON.parse(r.data)]));

@@ -36,7 +36,11 @@ test('a message that names its device: which one sent each reading', () => {
   assert.deepEqual(from('', 'flood=1&id=shellyflood-A1'), { flood: 'shellyflood-A1' });
   assert.deepEqual(from({ leak: true }, 'device=x'), { leak: 'x' });
   assert.deepEqual(from({ id: 'message 7', leak: true, gateway: { id: 'roof' } }), { leak: undefined }, 'a message or a gateway is no device');
-  assert.deepEqual(from({ device_id: '__proto__', leak: true }), { leak: '__proto__' });
+  assert.deepEqual(from({ device_id: '__proto__', leak: true }), { leak: '__proto' });
+  const long = (end) => from({ device_id: `${'x'.repeat(100)}${end}`, leak: true }).leak;
+  assert.ok(long('a') !== long('b') && long('a') === long('a') && long('a').length < 65);
+  const both = flatten(Buffer.from(JSON.stringify([{ deviceId: 'a', name: 'leak', value: true }, { deviceId: 'b', name: 'leak', value: false }])), new URLSearchParams()).get('leak');
+  assert.deepEqual([both.device.id, both.value, both.others], ['a', 1, [{ value: 0, device: { id: 'b', name: 'b' } }]]);
 });
 
 test('dates, versions, addresses and nonsense are not taken for readings', () => {

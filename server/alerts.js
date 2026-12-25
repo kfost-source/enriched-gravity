@@ -8,7 +8,7 @@ import { audit, col, db, dispensable } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { arrivals, latest, broadcast, forgetReading, linksOf, nodeView, quietOf, recall } from './telemetry.js';
-import { doubt, forget, wordsOf } from './last-words.js';
+import { doubt, forget, mindOlder, wordsOf } from './last-words.js';
 import { warnStates } from './schema.js';
 import { automationState } from './automation.js';
 import { JUST_STOPPED } from './limits.js';
@@ -186,7 +186,8 @@ function whoWarns(w, k, was, said, snoozed, hold, t, dt) {
   for (const s of said.by) {
     const id = of(s.id), left = w.left.get(id), y = was.by.find((o) => o.id === s.id) ?? (left && Math.abs(t - left.t) < HOLD_SWITCH ? left : null);
     w.left.delete(id);
-    if ((y && !y.fresh && covers([y], s)) || (snoozed && was.quiet && covers(was.quiet, s))) continue;
+    if (y && !y.fresh && covers([y], s)) continue;
+    if (snoozed && was.quiet && covers(was.quiet, s)) { s.fresh = true; continue; }
     const ms = w.fresh.has(id) ? w.fresh.get(id) + dt : 0;
     if (ms < hold) {
       w.fresh.set(id, ms);
@@ -301,7 +302,7 @@ function watchProject(p, w, t, dt, save, auto) {
       // A snooze lasts as long as promised, even if the problem goes away and comes back. But a new stop is never the old one.
       const last = x.atOnce ? null : q.snoozed.get(p.id, x.kind, x.subject, simulated(p)), quiet = last?.snoozed > t && (saidIn(last)?.quiet ?? saidIn(last)?.by);
       // For an on/off sensor it was given for its sources. Another one is news.
-      const said = quiet && saidIn(x), until = !said || said.by.every((s) => covers(quiet, s)) ? last?.snoozed : null;
+      const said = quiet && saidIn(x), until = !saidIn(x) || (quiet && said.by.every((s) => covers(quiet, s))) ? last?.snoozed : null;
       if (said && until) x.detail = JSON.stringify({ ...said, quiet });
       const { lastInsertRowid } = q.add.run(p.id, x.kind, x.subject, simulated(p), x.label, x.value, x.bound, x.unit, t, until > t ? until : null, x.detail ?? null);
       open.set(k, q.one.get(lastInsertRowid));
@@ -366,6 +367,7 @@ export function prune() {
 
 export function startAlerts() {
   try {
+    mindOlder();
     for (const a of doubt([...open.values()].filter((a) => !a.simulated && ['low', 'high'].includes(a.kind)).map((a) => ({ ...a, by: saidIn(a)?.by ?? null })))) sourceGone(a.project, [a.subject]);
   } catch (e) {
     log.error('save_failed', 'A link could not be saved.', { error: e }); // the hub knows it all the same
@@ -381,7 +383,7 @@ export function startAlerts() {
 
 function stateOf(a) {
   const said = saidIn(a);
-  return said && { detail: said.state, by: said.by.map((x) => (x.unsure && !said.maybe ? `${x.name} (not certain)` : x.name)), sources: said.by.map(({ id, name }) => ({ id, name })), maybe: !!said.maybe, joined: said.joined ?? null };
+  return said && { detail: said.state, by: said.by.map((x) => (x.unsure && !said.maybe ? `${x.name} (not certain)` : x.name)), sources: said.by.map(({ id, name, unsure }) => ({ id, name, ...(unsure && { unsure }) })), maybe: !!said.maybe, joined: said.joined ?? null };
 }
 const view = (a) => ({
   id: a.id, project: a.project, projectName: col.projects.get(a.project)?.name || '', kind: a.kind, subject: a.subject, simulated: !!a.simulated,
@@ -422,18 +424,24 @@ export function registerAlerts(route) {
     broadcast(row.project, 'alerts', {});
     return { alert: view(row) };
   };
-  /** The owner has seen all sources that are on the page now. */
-  const seen = (row, quiet) => {
+  /** The owner has seen the sources that were on the page. @param page what the page had, or nothing for all */
+  const seen = (row, quiet, page) => {
     const said = saidIn(row);
     if (!said) return;
-    const by = said.by.map(({ fresh, ...s }) => s), { quiet: _, ...rest } = said, detail = JSON.stringify({ ...rest, by, ...(quiet && { quiet: by }) });
+    const there = Array.isArray(page) ? page.filter((s) => typeof s?.id === 'string') : said.by;
+    const by = said.by.map(({ fresh, ...s }) => ({ ...s, ...(!covers(there, s) && { fresh: true }) })), { quiet: _, ...rest } = said, detail = JSON.stringify({ ...rest, by, ...(quiet && { quiet: by.filter((s) => !s.fresh) }) });
     q.detail.run(detail, row.acked, row.snoozed, row.id);
     row.detail = detail;
+    const w = watched.get(row.project), k = keyOf(row.project, row);
+    for (const id of w?.left.keys() ?? []) if (id.startsWith(`${k}\n`)) w.left.delete(id);
   };
   route('POST', '/api/alerts/:id/forget', { auth: 'session' }, (ctx) => {
     const row = current(ctx), p = col.projects.get(row.project), s = !row.simulated && saidIn(row)?.by.find((x) => x.id === ctx.body.source);
     if (!s || !forget(p, row.subject, s.id)) throw new HttpError(404, 'not_found', 'It does not report this any more.');
     audit('owner', 'source_forgotten', `${p.name}: ${row.label}, "${s.name}"`, ctx.ip);
+    const said = saidIn(row), without = (list) => list?.filter((x) => x.id !== s.id); // if it speaks again, that is news, also during a snooze
+    row.detail = JSON.stringify({ ...said, by: without(said.by), quiet: without(said.quiet ?? said.by) });
+    q.detail.run(row.detail, row.acked, row.snoozed, row.id);
     if (!wordsOf(p)[row.subject]) forgetReading(p.id, row.subject); // nothing is left that says so
     recall(p);
     sourceGone(p.id, [row.subject]);
@@ -442,14 +450,14 @@ export function registerAlerts(route) {
   });
   route('POST', '/api/alerts/:id/acknowledge', { auth: 'session', emptyOk: true }, (ctx) => {
     const row = current(ctx);
-    seen(row, !!saidIn(row)?.quiet);
+    seen(row, !!saidIn(row)?.quiet, ctx.body?.sources);
     return save(row, 'acked', q.ack, row.acked || now());
   });
   route('POST', '/api/alerts/:id/snooze', { auth: 'session' }, (ctx) => {
     const { minutes } = ctx.body;
     if (!Number.isInteger(minutes) || minutes < 0 || minutes > 7 * 24 * 60) throw new HttpError(400, 'bad_value', 'Snooze for up to 7 days, or 0 to end it.');
     const row = current(ctx);
-    seen(row, minutes > 0);
+    seen(row, minutes > 0, ctx.body.sources);
     return save(row, 'snoozed', q.snooze, minutes ? now() + minutes * MINUTE : null);
   });
 }

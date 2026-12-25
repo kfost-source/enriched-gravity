@@ -108,8 +108,8 @@ while True:
 ];
 
 /** For an on/off reading of an address that many devices can share: whose it is. `from` comes from the hub. */
-export const whose = ({ from }) => (from.length ? `Sent by ${from.slice(0, 5).join(', ')}${from.length > 5 ? ` and ${from.length - 5} more` : ''}.`
-  : 'The messages do not name the device that sent this. If several devices use this address, give each its own. Otherwise one of them can end the alert of another.');
+export const whose = ({ from, unnamed }) => [from.length ? `Sent by ${from.slice(0, 5).join(', ')}${from.length > 5 ? ` and ${from.length - 5} more` : ''}.` : '',
+  unnamed ? `${from.length ? 'Other messages did not name their device.' : 'No message has named the device that sent this.'} If several devices use this address, give each its own. Otherwise one of them can end the alert of another.` : ''].filter(Boolean).join(' ');
 
 // How far a scale goes for a unit, as long as no value is known yet. Wide enough for a whole house or workshop, because
 // a reading at the end of its scale raises an alert. Counters (kWh, L) have no end, so they are not here.

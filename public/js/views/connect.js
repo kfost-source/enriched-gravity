@@ -115,7 +115,7 @@ export function connectSection(host, app) {
       const value = h('span.value.muted', text(f));
       const by = f.from ? h('div.small.muted', whose(f)) : null;
       by?.classList.toggle('hidden', !f.channel && !f.from.length);
-      shows.set(f.name, (g) => { value.textContent = text(g); if (by) { by.textContent = whose(g); by.classList.toggle('hidden', !g.channel && !g.from.length && !tick.checked); } });
+      shows.set(f.name, (g) => { value.textContent = text(g); if (by && g.from) { by.textContent = whose(g); by.classList.toggle('hidden', !g.channel && !g.from.length && !tick.checked); } });
       const name = h('span.name.grow', h('b', f.suggest.label), h('div.small.faint.mono', f.name)), tick = h('input', { type: 'checkbox' });
       if (f.channel) {
         const c = app.project().channelDefs.find((x) => x.key === f.channel);

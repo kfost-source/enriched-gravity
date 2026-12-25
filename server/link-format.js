@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Makes sense of what equipment sends to a link (links.js): finds the readings in almost any JSON, form or
 // query, and suggests how to show each of them. Everything here comes from outside and is only data.
-import { HttpError } from './security.js';
+import { HttpError, sha256 } from './security.js';
 import { cleanText } from './text.js';
 
 export const MAX_FIELDS = 200;
@@ -42,12 +42,13 @@ const plainKey = (k) => k.toLowerCase().replace(/[^a-z0-9]/g, '');
 const IDS = ['deviceid', 'deveui', 'deviceeui', 'devid', 'deviceuid', 'deviceuuid', 'devicemac', 'macaddress', 'mac', 'sensorid', 'nodeid', 'deviceserial', 'serialnumber', 'device', 'devicename', 'sensorname', 'nodename'];
 const NAMES = ['devicename', 'sensorname', 'nodename'], AROUND = ['enddeviceids', 'deviceinfo', 'device', 'sensor'];
 const nameIn = (v) => (typeof v === 'string' || Number.isSafeInteger(v) ? cleanText(String(v), 64) : '');
+const idIn = (v) => (nameIn(v) === '__proto__' ? '__proto' : String(v).length > 64 ? `${nameIn(v).slice(0, 40)}…${sha256(String(v)).slice(0, 16)}` : nameIn(v)); // two long ones may begin alike
 /** { id, name } of the device in this part of a message, or undefined. */
 function deviceIn(o, deeper = true) {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return undefined;
-  const keys = new Map(Object.keys(o).slice(0, MAX_FIELDS).map((k) => [plainKey(k.slice(0, 40)), k])), first = (list) => { for (const k of list) { const v = keys.has(k) && nameIn(o[keys.get(k)]); if (v) return v; } return ''; };
-  const id = first(deeper ? IDS : [...IDS, 'id', 'eui', 'name']);
-  if (id) return { id, name: first(NAMES) || id };
+  const keys = new Map(Object.keys(o).slice(0, MAX_FIELDS).map((k) => [plainKey(k.slice(0, 40)), k])), first = (list, as) => { for (const k of list) if (keys.has(k) && nameIn(o[keys.get(k)])) return as(o[keys.get(k)]); return ''; };
+  const id = first(deeper ? IDS : [...IDS, 'id', 'eui', 'name'], idIn);
+  if (id) return { id, name: first(NAMES, nameIn) || id };
   if (deeper) for (const k of AROUND) {
     const inside = keys.has(k) && deviceIn(o[keys.get(k)], false);
     if (inside) return inside;
@@ -66,8 +67,10 @@ function collector() {
     if (full(name)) return;
     const clean = cleanText(name, MAX_NAME);
     if (!clean || TIME.test(clean)) return;
-    const r = readingOf(v);
-    if (r) out.set(clean, { ...r, ...(unit && { unit }), ...(device && { device }) });
+    const r = readingOf(v), was = out.get(clean);
+    // The same reading of several devices in one message.
+    if (r && was && device && was.device && was.device.id !== device.id && r.type === was.type) (was.others ??= []).push({ value: r.value, device });
+    else if (r) out.set(clean, { ...r, ...(unit && { unit }), ...(device && { device }) });
   };
   const walk = (v, name = '', depth = 0, from = undefined) => {
     if (v === null || typeof v !== 'object') return put(name || 'value', v, undefined, from);
@@ -77,7 +80,7 @@ function collector() {
     if (Array.isArray(v)) {
       v.slice(0, MAX_FIELDS).forEach((x, i) => {
         const title = own(x, 'name') ?? own(x, 'n') ?? own(x, 'key'), value = own(x, 'value') ?? own(x, 'v');
-        if (typeof title === 'string' && value !== undefined && typeof value !== 'object') put(at(title), value, cleanText(own(x, 'unit') ?? own(x, 'u'), 12), device);
+        if (typeof title === 'string' && value !== undefined && typeof value !== 'object') put(at(title), value, cleanText(own(x, 'unit') ?? own(x, 'u'), 12), deviceIn(x) ?? device);
         else walk(x, at(i + 1), depth + 1, device);
       });
       return;
@@ -122,12 +125,12 @@ export function readings(said, t) {
 }
 
 /**
- * Every reading in a message: Map(name -> { type, value, unit?, label?, device? }). Names show the way to the value, "sensor.temperature".
+ * Every reading in a message: Map(name -> { type, value, unit?, label?, device?, others? }). Names show the way to the value, "sensor.temperature".
  * A list of { name, value } is read by those names.
  */
 export function flatten(raw, query) {
   const { out, put, walk } = collector();
-  const asked = Object.fromEntries(query), shelly = /^shelly/i.test(asked.id ?? '') ? { id: nameIn(asked.id), name: nameIn(asked.id) } : undefined; // older ones add their id by themselves
+  const asked = Object.fromEntries(query), shelly = /^shelly/i.test(asked.id ?? '') ? { id: idIn(asked.id), name: nameIn(asked.id) } : undefined; // older ones add their id by themselves
   const sender = deviceIn(asked) ?? shelly;
   for (const [k, v] of query) put(k, v, undefined, sender);
   const text = raw?.length ? raw.toString('utf8').replace(/^\ufeff/, '').trim() : '';

@@ -44,7 +44,7 @@ function view(link) {
     ...linkView(link),
     connector: link.connector,
     full: link.fields.length >= MAX_FIELDS,
-    fields: link.fields.map((f) => ({ name: f.name, value: f.value ?? null, unit: f.unit, type: f.type, t: f.t ?? null, channel: sensorOf(project, f.channel)?.key ?? null, suggest: suggest(f), ...(f.type === 'boolean' && !link.node && { from: Object.entries(f.words ?? {}).filter(([id, w]) => id && spoken(w)).map(([id, w]) => w.name || id) }) })),
+    fields: link.fields.map((f) => ({ name: f.name, value: f.value ?? null, unit: f.unit, type: f.type, t: f.t ?? null, channel: sensorOf(project, f.channel)?.key ?? null, suggest: suggest(f), ...(f.type === 'boolean' && !link.node && { from: Object.entries(f.words ?? {}).filter(([id, w]) => id && spoken(w)).map(([id, w]) => w.name || id), unnamed: !f.words || spoken(f.words[''] ?? {}) }) })),
   };
 }
 
@@ -66,9 +66,11 @@ function receive(link, project, found, t = now()) {
     // On or off: the state that arrives last is the last one, whatever the clocks say. It may be the only word for hours, so it is saved before the answer goes out.
     const onOff = f.type === 'boolean' || sensor?.type === 'boolean', other = onOff && at !== null && turned(f, r.value);
     // Each device keeps its own word, or the "dry" of one would end the leak of another.
-    const [word, shared] = onOff || f.words ? wordOf(f, r.device, (w) => (sensor && warnStates(sensor).low ? canBe(w, false) : canBe(w, true))) : [f, false];
-    if (hear(word, r.value, at !== null && !shared) && onOff) must = true;
-    if (word !== f) word.value = r.value;
+    for (const { value, device } of [...(onOff && r.others || []), r]) {
+      const [word, shared] = onOff || f.words ? wordOf(f, device, (w) => (sensor && warnStates(sensor).low ? canBe(w, false) : canBe(w, true))) : [f, false];
+      if (hear(word, value, at !== null && !shared) && onOff) must = true;
+      if (word !== f) word.value = value;
+    }
     if (r.device) f.from = r.device.id;
     else delete f.from;
     if (!other && at !== t && !isNews(f.value === undefined || setBack ? null : { v: f.value, t: f.t ?? null }, { v: r.value, t: at })) continue;
