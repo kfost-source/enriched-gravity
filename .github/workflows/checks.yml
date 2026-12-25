@@ -74,7 +74,7 @@ jobs:
           node-version: '26'
       # With 32-bit pointers, with decimal numbers of only seven digits, and with the memory of the
       # encryption in MicroPython's own heap: all as on a Raspberry Pi Pico W.
-      # Without threads, which nothing here uses: with them, a Ctrl+C during an import can leave a lock closed for good.
+      # The pretend board that is set up over USB gets one without threads: with them, a Ctrl+C during an import can leave a lock closed for good.
       - name: Build MicroPython for this computer (MIT licence)
         env:
           VERSION: 1.29.0
@@ -89,9 +89,12 @@ jobs:
           tar -xJf micropython.tar.xz
           cd "micropython-$VERSION"
           make -s -j4 -C mpy-cross
-          make -s -j4 -C ports/unix CROSS_COMPILE=i686-linux-gnu- MICROPY_PY_FFI=0 MICROPY_PY_THREAD=0 \
-            CFLAGS_EXTRA='-DMICROPY_FLOAT_IMPL=MICROPY_FLOAT_IMPL_FLOAT -DMICROPY_MBEDTLS_CONFIG_BARE_METAL=1 -DMICROPY_TRACKED_ALLOC=1' LDFLAGS_EXTRA=-static
-          echo "MICROPYTHON=$PWD/ports/unix/build-standard/micropython" >> "$GITHUB_ENV"
+          for threads in 1 0; do
+            make -s -j4 -C ports/unix BUILD=build-threads$threads MICROPY_PY_THREAD=$threads CROSS_COMPILE=i686-linux-gnu- MICROPY_PY_FFI=0 \
+              CFLAGS_EXTRA='-DMICROPY_FLOAT_IMPL=MICROPY_FLOAT_IMPL_FLOAT -DMICROPY_MBEDTLS_CONFIG_BARE_METAL=1 -DMICROPY_TRACKED_ALLOC=1' LDFLAGS_EXTRA=-static
+          done
+          echo "MICROPYTHON=$PWD/ports/unix/build-threads1/micropython" >> "$GITHUB_ENV"
+          echo "MICROPYTHON_NO_THREADS=$PWD/ports/unix/build-threads0/micropython" >> "$GITHUB_ENV"
           echo "MPY_CROSS=$PWD/mpy-cross/build/mpy-cross" >> "$GITHUB_ENV"
       - name: Two names for this computer, to check certificates with
         run: echo '127.0.0.1 hub.test other.test' | sudo tee -a /etc/hosts

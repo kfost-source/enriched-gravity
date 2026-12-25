@@ -12,7 +12,8 @@ import { Hub, cleanEnv, removeDir, tempDir } from './support/hub.js';
 
 const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys; sys.exit(sys.version_info < (3, 8))']).status === 0);
 const skip = !python && 'needs Python 3.8+';
-const env = (more) => cleanEnv({ PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1', ...(process.env.MICROPYTHON && { MICROPYTHON: process.env.MICROPYTHON }), ...more });
+const micropython = process.env.MICROPYTHON_NO_THREADS || process.env.MICROPYTHON; // checks.yml says why without threads
+const env = (more) => cleanEnv({ PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1', ...(micropython && { MICROPYTHON: micropython }), ...more });
 
 test('setting up a small board: refusals, a pulled cable, files of the owner (pretend board)', { skip, timeout: 600_000 }, (t) => {
   const run = spawnSync(python, [path.join(import.meta.dirname, 'setup_test.py')], { encoding: 'utf8', timeout: 590_000, env: env() });
