@@ -46,6 +46,8 @@ RECORD = "eg_setup.json"              # on the board: the start of the SHA-256 o
 TEMPORARY = "eg_new.tmp"
 LEFT_OUT = ("template", "simulated")  # not parts that one can buy
 ADDRESSES = {"scd4x": 98}             # of drivers that have no setting for it
+FAILED = "[fail-safe] FAILED"           # eg_board.py says this when an output does not go off
+SHORT = "The board has too little memory for this. micropython/README.md says under \"MemoryError\" what helps."
 BANNER = b"raw REPL; CTRL-B to exit\r\n"
 
 NO_PORT = """No board found on the USB ports of this computer.
@@ -428,12 +430,6 @@ class Board:
             raise OtherBoard("this is another board than the one that this program looked at. Nothing was changed on it. Connect only one board, and start again")
         return found
 
-    def ready(self):
-        said = self.enter()
-        self.check()
-        self.run(TOOLS)
-        return said
-
     def restart(self):
         """Start the board afresh. The port of some boards goes away for a moment."""
         try:
@@ -441,6 +437,15 @@ class Board:
         except (NoAnswer, eg_serial.Gone):
             pass
         self.reopen()
+
+    def begin(self):
+        """Restart it too, but keep what it says from its first moment on, as far as its port stays."""
+        try:
+            self.run("import machine\nmachine.reset()", 1)
+        except NoAnswer:
+            pass  # what has arrived is in the buffer
+        except eg_serial.Gone:
+            self.reopen()
 
     def reopen(self):
         self.close()
@@ -821,6 +826,9 @@ def configure(name, d, pins, known):
         if pins.esp32 and given.get("pin", 0) >= 34 and given.get("pull", "none") != "none":
             print("  GPIO %d of an ESP32 has no built-in resistor. Answer none and fit one yourself, or take another pin. Once more:" % given["pin"])
             continue
+        if pins.newer == "S2" and given.get("pin") == 46 and given.get("pull") == "up":
+            print("  GPIO 46 of an ESP32-S2 is always pulled down. Take another pin. Once more:")
+            continue
         if "pin" in given:
             pins.used[given["pin"]] = d["title"]
         return {"driver": name, "settings": given, "declaration": d}
@@ -991,7 +999,8 @@ class Setup:
         self.board = self.info = None
         self.state = "untouched"  # then "stopped", "clearing", "cleared", "approved", "started", "failed", "done"
         self.halted = False  # was the program on the board stopped, and the board not restarted since? Its pins stay as they were
-        self.said = None  # what the board said when it was stopped
+        self.said = None  # what the board said when it was stopped, until the owner has seen a warning in it
+        self.short = False  # was there too little memory at times?
         self.own = []     # programs of the owner that still start with the board
         self.paired = self.pairing = self.old = None
         self.wanted = {name: approved.read_file(os.path.join(HERE, *path.split("/"))) for name, path in PROGRAM.items()}
@@ -1013,6 +1022,17 @@ class Setup:
                 out.append(path)
         return sorted(out)
 
+    def stop(self, tools=TOOLS):
+        """Stop what runs on the board. From here until a restart, its pins stay as they were."""
+        self.halted = True
+        self.said = (self.said or "") + self.board.enter()
+        try:
+            self.board.check()
+        except OtherBoard:
+            self.halted = False  # that one was restarted
+            raise
+        self.board.run(tools)
+
     def look(self):
         """Is it a board with MicroPython that can do this, and what is on it?"""
         self.sha = {name: hashlib.sha256(data).hexdigest() for name, data in self.wanted.items()}
@@ -1022,9 +1042,8 @@ class Setup:
         self.state = "stopped"
         for last in (False, True):
             try:
-                self.said = (self.said or "") + self.board.enter()
+                self.stop()
                 self.board.id = self.board.check()
-                self.board.run(TOOLS)
                 self.board.run(LOOK)
                 info = self.info = self.board.ask("eg_look(%r)" % (sorted(self.sha) + list(SETTINGS) + [RECORD, TEMPORARY]), 30, is_look)
                 break
@@ -1053,7 +1072,7 @@ class Setup:
                 print("Nothing on it is approved, so it does nothing now.")
             print("After your yes, its outputs go to their safe state once more, and its old key, its Wi-Fi password and the time that its outputs ran today are removed from it. The old key still works after that,")
             print("so remove its entry in the app too: Hardware tab, Controllers, the one with %s below its name." % clean(self.old))
-        self.look_out(self.said)
+        self.look_out()
         if theirs:
             print("\nThese files on the board are not from this program, or may have been changed:")
             for path in theirs:
@@ -1070,30 +1089,28 @@ class Setup:
         if self.old or info["ours"] or theirs or info["start"]:
             # An answer can take minutes, and a controller's watchdog restarts the board after seconds. So let it go on until then.
             self.board.restart()
+            self.halted = False
             self.board.close()
             self.state = "untouched"
             if not ask("\nSet it up anew? From then on it does nothing until this is finished. yes or no: ", yes_or_no):
                 raise DeviceError("nothing was changed on the board")
 
-    @staticmethod
-    def look_out(said):
+    def look_out(self):
         """Did the board say, when it was stopped, that an output may still be on?"""
-        if "[fail-safe] FAILED" in said:
+        if FAILED in self.said:
             print("\nATTENTION: the board says that it could not switch its outputs off. Switch off what is connected to them by hand, before you go on.")
             ask("Press Enter when that is done: ")
+        self.said = ""
 
     def clear(self):
         """First the approval goes. Without it, the program for the hub touches no pin when the board starts."""
         if self.state == "untouched":
             self.state = "stopped"
             self.board.reopen()
-        controller, theirs, said = self.info["ours"] or self.old, self.theirs(), ""
+        controller, theirs = self.info["ours"] or self.old, self.theirs()
         for last in (False, False, True):
             try:
-                self.halted = True
-                said += self.board.enter()
-                self.board.check()
-                self.board.run(TOOLS)
+                self.stop()
                 if self.state == "stopped":
                     self.state = "clearing"
                 if "approved.json" in theirs and self.board.ask("print(json.dumps(eg_there('approved.json')))", proper=is_yes_or_no):
@@ -1115,9 +1132,9 @@ class Setup:
                 self.board.reopen()
         # The watchdog of a controller that ran goes on until the board restarts.
         self.board.restart()
-        self.halted = False
-        self.board.ready()
-        self.look_out(said)
+        self.stop()
+        self.halted = "boot.py" in self.own  # nothing else could have switched something on
+        self.look_out()
 
     def copy(self, files):
         """All but the approval. What is the same already is left alone."""
@@ -1147,9 +1164,8 @@ class Setup:
         """What the sensors say, read on the board. Returns {channel: value}."""
         print("\nThe first readings:")
         self.board.restart()  # it has no approval yet, so its program only loads and ends
-        self.board.enter()
-        self.board.check()
-        self.board.run(READ)
+        self.stop(READ)
+        self.halted = "boot.py" in self.own
         self.board.run("eg_open(%r)" % approval, 40)
         values, problems = {}, {}
         while True:
@@ -1191,14 +1207,15 @@ class Setup:
 
     def wait(self):
         """Listen to the starting board until it reports to the hub."""
-        end, line = time.monotonic() + START_SECONDS, b""
+        end, line, runs = time.monotonic() + START_SECONDS, b"", False
         while time.monotonic() < end:
             try:
-                line += self.board.fill()
-                self.board.buffer = b""
+                self.board.fill()
             except eg_serial.Gone:
                 self.board.reopen()
+                line, runs = b"", False
                 continue
+            line, self.board.buffer = line + self.board.buffer, b""
             *whole, line = line.split(b"\n")
             for one in whole:
                 if b"[board] connected to the hub" in one:
@@ -1206,14 +1223,17 @@ class Setup:
                 text = self.board.hide(one.decode("utf-8", "replace").strip())
                 if text:
                     print("  the board: %s" % text[:300])
-                if "MemoryError" in text and "sync failed" not in text:  # at a sync, it tries again by itself
-                    self.state = "failed"
-                    raise DeviceError(text)
+                # Its program goes on after most of these, and tries again by itself.
+                self.short = self.short or "MemoryError" in text
                 if "[board] no connection to a hub" in text:  # it runs all the same, and keeps its outputs safe
                     raise DeviceError("the board cannot use what it was given to reach the hub")
                 if "[board] not started" in text:
                     self.state = "failed"
                     raise DeviceError("the board does not start its program")
+                if text.startswith("MemoryError") and not runs and "boot.py" not in self.own:  # it ended while it was loading
+                    self.state = "failed"
+                    raise DeviceError(text)
+                runs = runs or any(sign in text for sign in ("[board] ", "[fail-safe] ", "[limits] "))
             line = line[-4096:]
         return False
 
@@ -1272,12 +1292,12 @@ class Setup:
         values = self.first_readings(approval, units)
         reply = self.show_hub(hub, {name: channel for name, channel in added.items() if channel in values})
         self.board.restart()  # frees the memory that they took
-        self.board.ready()
+        self.stop()
         self.state = "approved"
         self.board.write("approved.json", approval)
         self.state = "started"
         print("\nThe board starts. It joins the Wi-Fi and calls your hub ...")
-        self.board.restart()
+        self.board.begin()
         good = self.wait()
         self.state = "done"
         if good:
@@ -1285,7 +1305,9 @@ class Setup:
             if any("limits" in p for p in listed):
                 print("It cannot know how long an output ran before it started, so an output with a longest run begins with a break of about a minute.")
         else:
-            print("\nThe board has started, but did not say that it reached the hub. Look at the Hardware tab of the project: if it is offline there, see micropython/README.md.")
+            print("\nThe board did not say that it reached the hub. Look at the Hardware tab of the project: if it is offline there, see micropython/README.md. Its program may not have started.")
+            if self.short:
+                print(SHORT)
         if reply.get("mode") == "simulation":
             print("The project is in Simulation, so the dashboard does not show the board's readings yet. Change that on the Hardware tab: Live hardware.")
         self.old_key()
@@ -1304,7 +1326,7 @@ class Setup:
             return False
         print("The board is started again. That can take 20 seconds ...", file=sys.stderr)
         try:
-            self.board.enter()
+            self.said += self.board.enter()
         except (KeyboardInterrupt, DeviceError, Help, eg_serial.SerialError):
             return False
         try:
@@ -1319,7 +1341,7 @@ class Setup:
         """Something went wrong, or Ctrl+C. Leave the board in a state that is safe, and say which."""
         if self.state == "stopped" and self.said is None:
             print("If a program runs on that device, it may be stopped now. Unplug it and plug it in again.", file=sys.stderr)
-        elif self.state == "stopped" and not self.board.port:
+        elif self.state == "stopped" and not self.board.port and not self.halted:
             print("The board was not changed. If it does not go on with its program, unplug it and plug it in again.", file=sys.stderr)
         elif self.state == "stopped":
             if self.let_go():
@@ -1333,20 +1355,26 @@ class Setup:
         elif self.state == "cleared":
             print("Nothing on the board is approved, so the program for your hub touches no pin. Start this program again when you are ready.", file=sys.stderr)
         elif self.state == "approved":
-            print("If the approval has arrived, the board begins when it is plugged in again. To stop that, start this program again.", file=sys.stderr)
+            print("If the approval has arrived, the board begins when it is plugged in again, and may switch its outputs then.", file=sys.stderr)
+            if self.halted:
+                print("ATTENTION: your own boot.py was stopped, and an output that it had switched on may still be on. Unplug the board to switch it off.", file=sys.stderr)
         elif self.state == "started":
-            print("The board is running now and may switch its outputs. To stop it, unplug it.", file=sys.stderr)
+            print("The board runs whenever it has power, and may switch its outputs. To stop it, unplug it.", file=sys.stderr)
         elif self.state == "failed":
             print("The program for your hub does not run now. The board tries again at each start, and may switch its outputs then.", file=sys.stderr)
         if self.halted and self.state in ("clearing", "cleared") and not self.let_go():
             print("ATTENTION: an output that was on may still be on. Unplug the board and plug it in again.", file=sys.stderr)
+        if FAILED in (self.said or ""):
+            print("ATTENTION: the board said that it could not switch its outputs off. Switch off what is connected to them by hand.", file=sys.stderr)
         if self.own and self.state in ("clearing", "cleared"):
             print("Your own %s may still be there and start with the board, with whatever pins it uses." % " and ".join(self.own), file=sys.stderr)
         if self.state in ("cleared", "approved", "started", "failed"):
             self.old_key(sys.stderr)
         if self.pairing and not self.paired:
             print("If \"%s\" is listed in the app all the same (Hardware tab, Controllers), remove it there and make a new code." % self.pairing, file=sys.stderr)
-        if self.paired and self.state not in ("approved", "started", "failed"):
+        if self.paired and self.state in ("approved", "started", "failed"):
+            print("To set it up again, make a new code first, and remove \"%s\" in the app: Hardware tab, Controllers." % self.paired, file=sys.stderr)
+        elif self.paired:
             print("The code is used up: make a new one. In the app, remove \"%s\" on the Hardware tab, under Controllers." % self.paired, file=sys.stderr)
 
 
@@ -1378,7 +1406,7 @@ def main():
     except (DeviceError, eg_node.NodeError, eg_serial.SerialError, OSError, ValueError) as e:
         print("\nStopped: %s" % (setup.board.hide(str(e)) if setup.board else clean(e)), file=sys.stderr)
         if "MemoryError" in str(e):
-            print("The board has too little memory for this. micropython/README.md says under \"MemoryError\" what helps.", file=sys.stderr)
+            print(SHORT, file=sys.stderr)
         code = 1
     except (KeyboardInterrupt, EOFError):
         print("\nStopped.", file=sys.stderr)
