@@ -835,13 +835,19 @@ const guard = {
   /** Those that have carried out the "off" that is open now. */
   done: (project, key) => Object.keys(onlyOff(of(project).state.outs[key] || {}, safeOf(of(project).doc, project.channels.find((c) => c.key === key)))),
   /** An "off" is asked anew: of those that carried it out, whoever `which` names has to do so again. @param have those that have to answer, whoever reports it now */
-  askAnew(project, key, which, have = []) {
+  askAnew(project, key, which, have = new Set()) {
     const a = of(project), o = a.state.outs[key];
     for (const node of Object.keys(o?.to || {})) if (which(node)) { delete o.to[node]; dirty(a); }
     for (const node of have) {
       if (a.state.real[nameOf(key, node)]) continue;
       a.state.real[nameOf(key, node)] = { key, node, unsure: true, open: true };
       dirty(a);
+    }
+    if (!have.size || a.broken) return;
+    try {
+      save(a); // like any "off" that somebody gives: a power cut right after it must not forget it
+    } catch {
+      a.unsaved = true;
     }
   },
   /** It says that it did not carry out this "on". So it runs only if it did before. */

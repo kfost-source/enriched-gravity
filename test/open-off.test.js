@@ -443,15 +443,16 @@ test('the emergency stop on live hardware reaches an output that is no longer in
 });
 
 test('an "off" of an AI connection is asked for until each controller has carried it out, also one that does not report', async (t) => {
-  for (const how of ['restart', 'wait']) await t.test(how, async (t) => {
+  for (const how of ['power cut', 'wait']) await t.test(how, async (t) => {
     const x = await setUp(t), { hub, A, B, press } = x, agent = await agentOf(x);
     await press(40);
     await A.confirm(0, 40);
     await B.sync(40);
     await press(0);
     await A.confirm();
+    await hub.live(1); // which is saved
     await agent(0); // somebody has started it at A
-    if (how === 'restart') await hub.restart();
+    if (how === 'power cut') await hub.cutOff(); // at once
     else for (let i = 0; i < 40; i++) await hub.live(10);
     await hub.live(2);
     assert.deepEqual(await A.told(), [0]);
