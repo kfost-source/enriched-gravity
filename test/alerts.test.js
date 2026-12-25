@@ -298,10 +298,19 @@ test('after a look at Simulation, a leak that a controller found still warns, bu
   // A link that once brought the sensor, before a controller did.
   const s = rig([onOff('leak')]);
   col.links.put(`l${s.id}`, { id: `l${s.id}`, projectId: s.id, name: 'Old', created: clock, lastSeen: clock, fields: [{ name: 'leak', type: 'boolean', channel: 'leak', value: 1, t: clock }] });
+  s.pass = (n) => { for (let i = 0; i < n; i++) { clock += SECOND; col.nodes.get(s.node).lastSeen = clock; watch(); } };
   s.run(20, { leak: 0 });
   go(s, true);
   go(s, false);
   assert.deepEqual(latest(s.id), {});
+  // And the other way round: the controller is still there, but the link brings it now.
+  clock += SECOND;
+  Object.assign(col.links.get(`l${s.id}`).fields[0], { t: clock });
+  ingest(s.project, { leak: 1 });
+  s.pass(5);
+  go(s, true);
+  go(s, false);
+  assert.equal(latest(s.id).leak?.v, 1);
   col.links.del(`l${s.id}`);
   s.done();
 });

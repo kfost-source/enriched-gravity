@@ -137,6 +137,7 @@ export function deleteProjectData(pid) {
 
 export function forgetProject(pid) {
   live.delete(pid);
+  lastReal.delete(pid);
   sim.delete(pid);
   lastOffs.delete(pid);
   lastPresses.delete(pid);
@@ -325,10 +326,13 @@ function expire(pid, c, why) {
   broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by, ...(why && { why }) });
 }
 
+const lastReal = new Map(); // for a project in Simulation: when each reading of real equipment came. { channel: time }
+
 /** The project now uses its other data source: nothing from the old one may carry over, except an "off" on its way to real hardware. */
 export function switchSource(project) {
   const pid = project.id;
   resetSim(pid);
+  if (project.sim?.enabled) lastReal.set(pid, Object.fromEntries(Object.entries(liveOf(pid).values).map(([k, x]) => [k, x.t])));
   live.delete(pid);
   // Nor may an "off" whose value is not the safe one any more: a design made in Simulation could have turned it into an "on".
   const safe = (c) => {
@@ -340,14 +344,13 @@ export function switchSource(project) {
   guard.switched(project);
   if (project.sim?.enabled) return trySimStep(project, 0.1); // show simulated values at once
   // Equipment on a link may not speak again for hours, so its last word counts, with its own time. It is not saved here: the
-  // history has it, unless it came during Simulation. A controller that has taken the sensor over since knows better.
-  const taken = (f) => col.nodes.all().some((n) => n.projectId === pid && n.lastSeen > f.t && n.channels?.includes(f.channel));
+  // history has it, unless it came during Simulation. Not if something else brought a later reading before Simulation.
   const { values } = liveOf(pid);
   for (const l of col.links.all()) {
     if (l.projectId !== pid) continue;
     for (const f of l.fields) {
       const c = f.channel && f.t && project.channels.find((x) => x.key === f.channel && x.kind === 'sensor'), v = c ? reading(c, f.value) : null;
-      if (v !== null && !(values[f.channel]?.t > f.t) && !taken(f)) values[f.channel] = { v, t: f.t };
+      if (v !== null && !(values[f.channel]?.t > f.t) && !(lastReal.get(pid)?.[f.channel] > f.t + 1000)) values[f.channel] = { v, t: f.t };
     }
   }
 }
