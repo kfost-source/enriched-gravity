@@ -154,8 +154,8 @@ function lastLiveReading(p, channel) {
 
 function watchProject(p, w, t, dt, save, auto) {
   const nodes = col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView);
-  // `said`: when a link last brought each sensor. For a controller, only what it said since it was last away (or since this
-  // watching began); compared with what it had said by then, not with the clock, which can be set back.
+  // `said`: when a link last brought each sensor. For a controller, only what it said since it was last away (or since the
+  // hub started); compared with what it had said by then, not with the clock, which can be set back.
   const links = linksOf(p.id).map((l) => {
     const fields = col.links.get(l.id).fields.filter((f) => f.t);
     if (l.node && (!w.before.has(l.id) || !(Math.abs(t - l.lastSeen) <= SILENT))) w.before.set(l.id, new Map(fields.map((f) => [f.name, f.t])));
@@ -246,8 +246,8 @@ function watchProject(p, w, t, dt, save, auto) {
 export function watch(stateOf = automationState) {
   const t = now();
   // The hub just started, or this computer slept, or its clock was changed: controllers need a moment. A clock that is
-  // set right by a moment, as computers do now and then, changes nothing.
-  const jumped = last - t > 5 * SECOND || t - last > 15_000, dt = jumped ? 0 : Math.max(0, t - last);
+  // set right by a moment, as computers do now and then, changes nothing. (Less than `ahead` in look() allows, or a contact just before would seem to be in the future.)
+  const jumped = last - t > 3 * SECOND || t - last > 15_000, dt = jumped ? 0 : Math.max(0, t - last);
   if (jumped) quietUntil = t + GRACE;
   last = t;
   const save = Math.abs(t - saved) >= MINUTE;
@@ -266,7 +266,7 @@ export function watch(stateOf = automationState) {
       dispensable(() => {
         const source = `${simulated(p)} ${p.sourceLog?.length || 0}`;
         let w = watched.get(p.id);
-        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map(), before: new Map() }));
+        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map(), before: w?.before ?? new Map() }));
         if (jumped) for (const m of [w.score, w.before]) m.clear();
         // The other data source has its own problems: nothing carries over.
         for (const row of open.values()) if (row.project === p.id && row.simulated !== simulated(p)) close(row, t, 'source');

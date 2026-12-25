@@ -194,7 +194,7 @@ export function registerLinks(route) {
       // One sensor, one origin: whatever brought it before no longer does.
       for (const l of allOf(p.id)) {
         const fields = l.fields.map((f) => {
-          if (l === link && goes.has(f.name)) return { ...f, channel: goes.get(f.name) };
+          if (l === link && goes.has(f.name)) return { ...(heard.has(f.name) ? f : without(l, f)), channel: goes.get(f.name) };
           return taken.has(f.channel) || (l === link && remove.includes(f.name)) ? without(l, f) : f;
         });
         if (fields.some((f, i) => f !== l.fields[i])) col.links.update(l.id, { fields });

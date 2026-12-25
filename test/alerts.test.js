@@ -279,6 +279,60 @@ test('a leak on a link still warns after a look at Simulation', () => {
   r.done();
 });
 
+test('after a look at Simulation, a leak that a controller found still warns, but nothing that is out of date', () => {
+  const go = (r, on) => { clock += SECOND; col.projects.update(r.id, { sim: { enabled: on }, sourceLog: [...(r.project.sourceLog || []), [clock, on]] }); switchSource(r.project); };
+  for (const away of [0, HOUR / SECOND]) {
+    const r = found([onOff('leak')]);
+    col.links.get(`l${r.id}`).fields[0].value = 1;
+    r.every(5, 20, 1);
+    r.every(5, 600); // the program at home leaves it out
+    assert.ok(r.has('high leak'));
+    go(r, true);
+    r.pass(away);
+    r.every(5, 10);
+    go(r, false);
+    r.every(5, 60);
+    assert.equal(r.has('high leak'), !away, 'only while the controller was there all the time');
+    r.done();
+  }
+  // A link that once brought the sensor, before a controller did.
+  const s = rig([onOff('leak')]);
+  col.links.put(`l${s.id}`, { id: `l${s.id}`, projectId: s.id, name: 'Old', created: clock, lastSeen: clock, fields: [{ name: 'leak', type: 'boolean', channel: 'leak', value: 1, t: clock }] });
+  s.run(20, { leak: 0 });
+  go(s, true);
+  go(s, false);
+  assert.deepEqual(latest(s.id), {});
+  col.links.del(`l${s.id}`);
+  s.done();
+});
+
+test('what a controller said about a sensor that was deleted does not come back with a second choice', () => {
+  const r = found([onOff('leak')]);
+  col.links.get(`l${r.id}`).fields[0].value = 1;
+  r.every(5, 10, 1);
+  col.projects.update(r.id, { channels: [onOff('b'), onOff('c')] });
+  r.every(5, 600);
+  for (const to of ['b', 'c']) {
+    pick(r, { add: [{ name: 'leak', to }] });
+    r.every(5, 30);
+    assert.ok(!r.has(`high ${to}`));
+  }
+  r.done();
+});
+
+test('a clock that goes back a few seconds does not call a controller offline', () => {
+  for (const back of [3000, 5500, 5900, 6500]) {
+    const r = rig([sensor('ph')]);
+    r.run(300, { ph: 6 });
+    clock += 950;
+    col.nodes.get(r.node).lastSeen = clock;
+    clock -= back - 50;
+    r.run(3, {}, false);
+    assert.deepEqual(r.open(), [], `${back} ms`);
+    r.done();
+  }
+});
+
 test('a clock that is set right by a moment does not start the time of a door again', () => {
   const r = found([onOff('door', { warnAfterSec: 600 })]);
   r.every(5, 10, 1);

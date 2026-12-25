@@ -339,13 +339,15 @@ export function switchSource(project) {
   commands.set(pid, (commands.get(pid) || []).filter(waiting));
   guard.switched(project);
   if (project.sim?.enabled) return trySimStep(project, 0.1); // show simulated values at once
-  // Equipment on a link may not speak again for hours, so its last word counts, with its own time. It is not saved a second time.
+  // Equipment on a link may not speak again for hours, so its last word counts, with its own time. It is not saved here: the
+  // history has it, unless it came during Simulation. A controller that has taken the sensor over since knows better.
+  const taken = (f) => col.nodes.all().some((n) => n.projectId === pid && n.lastSeen > f.t && n.channels?.includes(f.channel));
   const { values } = liveOf(pid);
   for (const l of col.links.all()) {
-    if (l.projectId !== pid || l.node) continue;
+    if (l.projectId !== pid) continue;
     for (const f of l.fields) {
       const c = f.channel && f.t && project.channels.find((x) => x.key === f.channel && x.kind === 'sensor'), v = c ? reading(c, f.value) : null;
-      if (v !== null && !(values[f.channel]?.t > f.t)) values[f.channel] = { v, t: f.t };
+      if (v !== null && !(values[f.channel]?.t > f.t) && !taken(f)) values[f.channel] = { v, t: f.t };
     }
   }
 }
