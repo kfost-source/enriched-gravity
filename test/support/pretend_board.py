@@ -49,7 +49,7 @@ class PretendBoard:
         """The board gets power, or starts again."""
         with self.lock:
             self.mode, self.busy, self.inbox, self.code, self.room = "friendly", True, b"", b"", 0
-            self.parts, self.starting = 0, True
+            self.parts, self.starting, self.awake, self.interrupt = 0, True, False, False
             env = dict(os.environ, EG_PRETEND=json.dumps(self.settings), PYTHONIOENCODING="utf-8", **self.env)
             program = [self.micropython] if self.micropython else [sys.executable, "-u"]
             self.process = subprocess.Popen(program + [os.path.join(HERE, "pretend_board_inside.py")], cwd=self.folder, env=env, stdin=subprocess.PIPE,
@@ -93,6 +93,11 @@ class PretendBoard:
                     break
                 for n in range(len(data)):
                     byte = data[n:n + 1]
+                    if byte == b"\x05":  # the program is there. A signal before this would have ended it, and a real board does not go away at a Ctrl+C
+                        self.awake = True
+                        if self.interrupt:
+                            self.interrupt_it()
+                        continue
                     if byte != b"\x04":
                         if not (byte == b"\r"):
                             self.say(b"\r\n" if byte == b"\n" else byte)
@@ -128,15 +133,21 @@ class PretendBoard:
         except OSError:
             pass  # it is restarting
 
+    def interrupt_it(self):
+        if self.micropython:
+            self.process.send_signal(signal.SIGINT)
+        else:
+            self.tell(b"I")
+
     def take_in(self, data):
         """The bytes from the computer. While something runs, only Ctrl+C gets through."""
         with self.lock:
             if self.busy and b"\x03" in data:
                 data = data.replace(b"\x03", b"")
-                if self.micropython:
-                    self.process.send_signal(signal.SIGINT)
+                if self.awake:
+                    self.interrupt_it()
                 else:
-                    self.tell(b"I")
+                    self.interrupt = True
             self.inbox += data
             while self.inbox and not self.busy:
                 byte, self.inbox = self.inbox[:1], self.inbox[1:]

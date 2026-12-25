@@ -3,7 +3,7 @@
 Python and for the real MicroPython. The pins, the Wi-Fi and the parts are pretend ones.
 
 It reads lines: X and base64 is code to run, I interrupts what runs. After each, and after starting, it writes a byte 4,
-the error if there was one, and another byte 4."""
+the error if there was one, and another byte 4. The first of all is a byte 5: from then on it can be interrupted."""
 import binascii
 import json
 import os
@@ -172,10 +172,14 @@ def report(error):
     return "".join(traceback.format_exception(type(error), error, error.__traceback__))
 
 
-def do(function):
+def do(function, first=""):
     wrong = ""
     running[0] = True
     try:
+        if first:
+            sys.stdout.write(first)
+            if not MICRO:
+                sys.stdout.flush()
         function()
     except SystemExit:
         raise
@@ -208,7 +212,7 @@ def run(line):
 if MICRO:
     import socket
     sys.modules["socket"] = Module(socket=socket.socket, SOCK_STREAM=socket.SOCK_STREAM, getaddrinfo=lambda host, *more, real=socket.getaddrinfo: real("127.0.0.1" if host == "localhost" else host, *more))
-    do(start)
+    do(start, "\x05")
     while True:
         try:
             line = sys.stdin.readline()
@@ -272,7 +276,7 @@ else:
 
     for each in (listen, watch):
         threading.Thread(target=each, daemon=True).start()
-    do(start)
+    do(start, "\x05")
     while True:
         try:
             run(waiting.get(timeout=0.1))
