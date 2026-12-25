@@ -176,6 +176,8 @@ only reads: it can't change anything in them. All of this was tested with preten
 Good to know:
 
 - A solar inverter sleeps at night. Its readings then stop, and come back in the morning.
+- A battery or meter that is part of a device and was off for long can take 10 minutes to come back. Two equal ones without a serial number give no
+  readings if the device doesn't say where its list of parts ends.
 - Some devices, such as SolarEdge inverters, accept one connection only. If another program reads it over Modbus too, one of the two gets nothing.
 - Energy counters at 0 are listed once they have counted something. The standard gives 0 the meaning "nothing counted".
 - Whether + means buying or selling differs between meters, and depends on how yours is built in. Compare it with the meter's display.
