@@ -123,7 +123,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
 
 const open = new Map(); // "project kind subject" -> row
 // For each project: score is how long each problem has lasted (or, once open, has been over).
-const watched = new Map(); // project -> { source, score: Map(kind subject -> { ms, at, pro }), known: Map(channel -> time), before: Map(link -> { channel: time }) }
+const watched = new Map(); // project -> { source, score: Map(kind subject -> { ms, at, pro }), known: Map(channel -> time), before: Map(link -> Map(name of a reading -> time)) }
 for (const a of q.open.all()) open.set(keyOf(a.project, a), a);
 function keyOf(pid, x) {
   return `${pid} ${x.kind} ${x.subject}`;
@@ -157,11 +157,10 @@ function watchProject(p, w, t, dt, save, auto) {
   // `said`: when a link last brought each sensor. For a controller, only what it said since it was last away (or since this
   // watching began); compared with what it had said by then, not with the clock, which can be set back.
   const links = linksOf(p.id).map((l) => {
-    const said = Object.fromEntries(col.links.get(l.id).fields.filter((f) => f.channel && f.t).map((f) => [f.channel, f.t]));
-    if (!l.node) return { ...l, said };
-    if (!w.before.has(l.id) || !(Math.abs(t - l.lastSeen) <= SILENT)) w.before.set(l.id, said);
-    const before = w.before.get(l.id);
-    return { ...l, said: Object.fromEntries(Object.entries(said).filter(([k, at]) => at !== before[k])) };
+    const fields = col.links.get(l.id).fields.filter((f) => f.t);
+    if (l.node && (!w.before.has(l.id) || !(Math.abs(t - l.lastSeen) <= SILENT))) w.before.set(l.id, new Map(fields.map((f) => [f.name, f.t])));
+    const before = l.node && w.before.get(l.id); // by the name of the reading, because it can go to another sensor
+    return { ...l, said: Object.fromEntries(fields.filter((f) => f.channel && !(before && before.get(f.name) === f.t)).map((f) => [f.channel, f.t])) };
   });
   const lastSeenOf = (channel) => {
     if (!w.known.has(channel)) w.known.set(channel, lastLiveReading(p, channel));
@@ -246,8 +245,9 @@ function watchProject(p, w, t, dt, save, auto) {
 /** Called once a second. */
 export function watch(stateOf = automationState) {
   const t = now();
-  // The hub just started, or this computer slept, or its clock was changed: controllers need a moment.
-  const jumped = t < last || t - last > 15_000, dt = jumped ? 0 : t - last;
+  // The hub just started, or this computer slept, or its clock was changed: controllers need a moment. A clock that is
+  // set right by a moment, as computers do now and then, changes nothing.
+  const jumped = last - t > 5 * SECOND || t - last > 15_000, dt = jumped ? 0 : Math.max(0, t - last);
   if (jumped) quietUntil = t + GRACE;
   last = t;
   const save = Math.abs(t - saved) >= MINUTE;

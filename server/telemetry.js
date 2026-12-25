@@ -24,15 +24,20 @@ export const latest = (pid) => Object.fromEntries(Object.entries(liveOf(pid).val
 
 const insertSample = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
 
+/** What arrived for a channel, as a number, or null. */
+function reading(c, v) {
+  if (typeof v === 'boolean') v = v ? 1 : 0;
+  if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > 1e9) return null;
+  if (c.type === 'boolean') return v ? 1 : 0;
+  return c.labels ? Math.round(v) : Math.round(v * 1e4) / 1e4; // names belong to whole numbers
+}
+
 /** @param t when they were measured, if that was not just now */
 export function ingest(project, values, out = {}, t = now()) {
   const L = liveOf(project.id);
   for (const c of project.channels) {
-    let v = values[c.key];
-    if (typeof v === 'boolean') v = v ? 1 : 0;
-    if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > 1e9) continue;
-    if (c.type === 'boolean') v = v ? 1 : 0;
-    v = c.labels ? Math.round(v) : Math.round(v * 1e4) / 1e4; // names belong to whole numbers
+    const v = reading(c, values[c.key]);
+    if (v === null) continue;
     const prev = L.values[c.key];
     L.values[c.key] = { v, t };
     out[c.key] = v;
@@ -333,7 +338,16 @@ export function switchSource(project) {
   for (const c of commands.get(pid) || []) if (waiting(c) && !(c.off && (project.sim?.enabled || safe(c)))) expire(pid, c);
   commands.set(pid, (commands.get(pid) || []).filter(waiting));
   guard.switched(project);
-  if (project.sim?.enabled) trySimStep(project, 0.1); // show simulated values at once
+  if (project.sim?.enabled) return trySimStep(project, 0.1); // show simulated values at once
+  // Equipment on a link may not speak again for hours, so its last word counts, with its own time. It is not saved a second time.
+  const { values } = liveOf(pid);
+  for (const l of col.links.all()) {
+    if (l.projectId !== pid || l.node) continue;
+    for (const f of l.fields) {
+      const c = f.channel && f.t && project.channels.find((x) => x.key === f.channel && x.kind === 'sensor'), v = c ? reading(c, f.value) : null;
+      if (v !== null && !(values[f.channel]?.t > f.t)) values[f.channel] = { v, t: f.t };
+    }
+  }
 }
 
 function sweepCommands() {

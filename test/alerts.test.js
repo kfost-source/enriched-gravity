@@ -12,9 +12,9 @@ const dir = tempDir();
 for (const k of Object.keys(process.env)) if (k.startsWith('EG_')) delete process.env[k];
 process.env.EG_DATA_DIR = dir;
 const { col, db } = await import('../server/store.js');
-const { ingest, switchSource } = await import('../server/telemetry.js');
+const { ingest, latest, switchSource } = await import('../server/telemetry.js');
 const { watch, prune } = await import('../server/alerts.js');
-await import('../server/links.js'); // says how long equipment on a link may be quiet
+const { registerLinks } = await import('../server/links.js'); // says how long equipment on a link may be quiet
 const { EMPTY } = await import('../server/automation-format.js');
 const { newState } = await import('../server/limits.js');
 after(() => { db.close(); removeDir(dir); });
@@ -230,6 +230,63 @@ test('a clock that is set back does not bring an old word back to life', () => {
   assert.ok(s.open().includes('high leak'));
   col.links.del(`l${s.id}`);
   s.done();
+});
+
+const routes = {};
+registerLinks((method, path, options, run) => { routes[`${method} ${path}`] = run; });
+const pick = (r, body) => routes['POST /api/links/:id/fields']({ params: { id: `l${r.id}` }, body, ip: 'test' });
+
+test('a leak that goes to another sensor still warns, unless its controller was away since', () => {
+  const r = found([onOff('leak'), onOff('cellar')]);
+  col.links.get(`l${r.id}`).fields[0].value = 1;
+  r.every(5, 10, 1);
+  r.every(5, 600); // the program at home leaves it out
+  pick(r, { add: [{ name: 'leak', to: 'cellar' }] });
+  r.every(5, 15);
+  assert.ok(r.has('high cellar'));
+  r.done();
+  const s = found([onOff('leak'), onOff('cellar')]);
+  col.links.get(`l${s.id}`).fields[0].value = 1;
+  s.every(5, 10, 1);
+  s.pass(HOUR / SECOND);
+  s.every(5, 15);
+  pick(s, { add: [{ name: 'leak', to: 'cellar' }] });
+  s.every(5, 60);
+  assert.ok(!s.has('high cellar'), 'it may have changed unheard');
+  s.done();
+});
+
+test('a leak on a link still warns after a look at Simulation', () => {
+  const r = rig([onOff('leak'), sensor('ph')]);
+  col.nodes.del(r.node);
+  col.links.put(`l${r.id}`, { id: `l${r.id}`, projectId: r.id, name: 'Leak', created: clock, lastSeen: clock, fields: [{ name: 'leak', type: 'boolean', channel: 'leak', value: 1, t: clock }, { name: 'ph', type: 'number', channel: 'ph', value: 6.123456, t: clock }, { name: 'free', type: 'number', value: 1, t: clock }] });
+  const said = clock, go = (on) => { clock += SECOND; col.projects.update(r.id, { sim: { enabled: on }, sourceLog: [...(r.project.sourceLog || []), [clock, on]] }); switchSource(r.project); };
+  const pass = (n, values) => { for (let i = 0; i < n; i++) { clock += SECOND; if (values) ingest(r.project, values); watch(); } };
+  const samples = () => db.prepare('SELECT COUNT(*) AS n FROM samples WHERE project = ?').get(r.id).n;
+  ingest(r.project, { leak: 1 });
+  pass(15);
+  assert.ok(r.open().includes('high leak'));
+  go(true);
+  pass(5, { leak: 0 });
+  assert.deepEqual(r.open(), []);
+  const before = samples();
+  go(false);
+  assert.deepEqual(latest(r.id), { leak: { v: 1, t: said }, ph: { v: 6.1235, t: said } });
+  pass(15);
+  assert.ok(r.open().includes('high leak'));
+  assert.equal(samples(), before, 'the history has it already');
+  col.links.del(`l${r.id}`);
+  r.done();
+});
+
+test('a clock that is set right by a moment does not start the time of a door again', () => {
+  const r = found([onOff('door', { warnAfterSec: 600 })]);
+  r.every(5, 10, 1);
+  r.every(5, 400); // it says no more
+  clock -= 1500;
+  r.every(5, 210);
+  assert.ok(r.has('high door'));
+  r.done();
 });
 
 test('what a controller said before it was away says nothing about a door or a leak afterwards', () => {

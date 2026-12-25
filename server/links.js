@@ -187,7 +187,7 @@ export function registerLinks(route) {
       added.push(c);
       goes.set(f.name, key);
     }
-    const taken = new Set(goes.values());
+    const taken = new Set(goes.values()), heard = new Set(link.fields.filter((f) => !link.node || sensorOf(p, f.channel)).map((f) => f.name));
     // A controller says nothing about a sensor while that is not picked, so its last word must not count when it is picked again.
     const without = (l, f) => { const { channel: _, ...rest } = f; if (l.node) for (const k of ['t', 'value']) delete rest[k]; return rest; };
     const write = () => {
@@ -204,8 +204,8 @@ export function registerLinks(route) {
     if (added.length) addChannels(p, added, ctx.ip, write); // checks every field
     else transaction(write);
     // Show what is known at once, with its own time: some devices speak only a few times a day.
-    // A controller tells its state in a moment.
-    if (!p.sim?.enabled && !link.node) for (const f of link.fields) if (goes.has(f.name) && f.t) ingest(p, { [f.channel]: f.value }, {}, f.t);
+    // What a controller said counts only for a sensor that was picked until now.
+    if (!p.sim?.enabled) for (const f of link.fields) if (goes.has(f.name) && heard.has(f.name) && f.t) ingest(p, { [f.channel]: f.value }, {}, f.t);
     broadcast(p.id, 'nodes', {});
     return { link: view(link), revision: p.revision };
   });
