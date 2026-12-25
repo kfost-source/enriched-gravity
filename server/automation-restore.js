@@ -227,6 +227,8 @@ function keepOffs(was, now, project, tried) {
     if (!same) continue;
     // Without "once" it is not the owner's, but hardware that going back would have put to rest.
     if (o?.owed === true && o.once === true && before?.owed !== true) Object.assign(oweOff({ outs }, key), { to: onlyOff(o, safeOf(doc, c)), done: safeOf(doc, c) });
+    // Given anew meanwhile, it has to be carried out anew.
+    else if (o?.owed === true && before?.owed === true) Object.assign(before, { to: onlyOff(o, safeOf(doc, c)), done: safeOf(doc, c) });
     else if (o?.owed === false && before?.owed === true) Object.assign(before, { owed: false, once: false, ending: false });
     else continue;
     news = true;

@@ -2,6 +2,11 @@
 // An "off" that no controller has confirmed yet, with several controllers, and what limits and the emergency stop do meanwhile.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { keepStops } from '../server/automation-restore.js';
+import { forgetLastUsed } from '../server/older-copy.js';
 import { Hub, MINUTE, NodeClient } from './support/hub.js';
 
 const motor = { key: 'motor', label: 'Motor', kind: 'actuator', type: 'number', min: 0, max: 100, step: 1 };
@@ -583,4 +588,71 @@ test('the emergency stop leaves alone what an AI connection made up in Simulatio
   await hub.live(1);
   const { commands } = (await A.node.sync({ values: { motor: 0, heater: 0 } })).data;
   assert.deepEqual(commands.filter((c) => c.channel === 'heater'), []);
+});
+
+// Somebody has started it again at a controller that carried out the "off" before.
+const OFFS = {
+  'an "off" of the owner': async ({ press }) => press(0),
+  'an "off" of an AI connection': async (x) => x.agent(0),
+  'the emergency stop': async ({ owner, base }) => owner.call('POST', `${base}/stop`),
+  'a stop that is released at once': async ({ owner, base }) => {
+    await owner.call('POST', `${base}/stop`);
+    await owner.stepUp();
+    assert.equal((await owner.call('POST', `${base}/stop/release`)).status, 200);
+  },
+};
+for (const [name, off] of Object.entries(OFFS)) {
+  test(`${name} also reaches a controller that carried out the one before and reports nothing`, async (t) => {
+    for (const how of ['at once', 'after a restart', 'later']) await t.test(how, async (t) => {
+      const x = await setUp(t), { hub, A, B, press, design } = x;
+      x.agent = await agentOf(x);
+      await press(40);
+      await A.confirm(0, 40);
+      await B.sync(40);
+      await press(0);
+      await A.confirm();
+      await hub.live(12);
+      if (how === 'after a restart') await hub.restart();
+      await off(x);
+      if (how === 'later') for (let i = 0; i < 38; i++) await hub.live(10);
+      await hub.live(2);
+      await B.confirm(40, 0); // the answer of the other one is not enough
+      assert.equal(await design(), 409);
+      assert.ok((await asked(x, A)).includes(0));
+      await A.confirm();
+      await hub.live(2);
+      if (name !== 'the emergency stop') assert.deepEqual(await asked(x, A), [], 'and it is over once it is carried out');
+    });
+  });
+  test(`${name}, given while an update was tried, still has to be carried out once the update is undone`, async (t) => {
+    const x = await setUp(t), { hub, B } = x;
+    x.agent = await agentOf(x);
+    await x.waitForA(x);
+    await hub.live(12);
+    const db = path.join(hub.dataDir, fs.readdirSync(hub.dataDir).find((n) => n.endsWith('.db'))), before = path.join(hub.dataDir, 'before.sqlite');
+    const using = (file, fn) => { const d = new DatabaseSync(file); try { return fn(d); } finally { d.close(); } };
+    await hub.restart(() => using(db, (d) => d.exec(`VACUUM INTO '${before}'`)));
+    await B.sync(40);
+    await hub.live(2);
+    await off(x);
+    await hub.live(2);
+    await hub.restart(() => {
+      using(before, (d) => keepStops(() => new DatabaseSync(db, { readOnly: true }), d));
+      for (const end of ['', '-wal', '-shm']) fs.rmSync(db + end, { force: true });
+      fs.renameSync(before, db);
+      forgetLastUsed(hub.dataDir);
+    });
+    await hub.live(2);
+    assert.ok((await asked(x, B, 40)).includes(0));
+  });
+}
+for (const answers of [true, false]) test(`what runs again on the way back from a short look at Simulation is switched off, ${answers ? 'also if the other controller answers first' : 'while the other controller is away'}`, async (t) => {
+  const x = await halfDone(t), { hub, A, B, live } = x;
+  await hub.live(12);
+  await B.sync(40);
+  await live(false);
+  await hub.live(3);
+  await live(true);
+  if (answers) await A.confirm(0);
+  assert.ok((await asked(x, B, 40)).includes(0));
 });

@@ -272,6 +272,13 @@ const commands = new Map(); // projectId -> [cmd]
 /** What a controller gets as the number of a command. Asked anew, it is another one, so that an answer from before does not count. */
 const numberOf = (c, node) => (c.times.has(node) ? `${c.id}.${c.times.get(node)}` : c.id);
 
+/** This controller is asked again, and an answer to what it was told before is none to this. */
+function askAnew(c, node) {
+  c.confirmed.delete(node);
+  c.nodes.delete(node);
+  c.times.set(node, (c.times.get(node) || 0) + 1); // so it gets another number
+}
+
 /** Real hardware has done it already, as it said while the project was in Simulation. */
 export function dropOff(pid, key) {
   for (const c of commands.get(pid) || []) if (c.channel === key && c.off && waiting(c)) c.status = 'superseded';
@@ -362,15 +369,9 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   const same = actor === 'automation' && isOff && !project.sim?.enabled && commands.get(project.id)?.find((x) => x.channel === c.key && waiting(x) && x.off);
   if (isOff && !same) offs[c.key] = created;
   else if (!isOff && actor === 'owner') presses[c.key] = created;
-  // This controller is asked again, and an answer to what it was told before is none to this.
-  const anew = (x, node) => {
-    x.confirmed.delete(node);
-    x.nodes.delete(node);
-    x.times.set(node, (x.times.get(node) || 0) + 1); // so it gets another number
-  };
   if (same) {
     if (!check) same.check = false; // now it is wanted
-    if (again) for (const node of [...same.confirmed]) if (again(node)) anew(same, node);
+    if (again) for (const node of [...same.confirmed]) if (again(node)) askAnew(same, node);
     guard.askAnew(project, c.key, (node) => !same.confirmed.has(node));
   } else if (actor === 'automation' && isOff) {
     // Whoever has carried it out is not asked again: somebody may have started it there since.
@@ -381,7 +382,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (ofOwner && isOff && actor !== 'owner') {
     if (ofOwner.off) { // on its way already. But one that has carried it out may run again, whether its answer has arrived or not
       guard.askAnew(project, c.key, () => true, ofOwner.confirmed);
-      for (const node of new Set([...ofOwner.confirmed, ...ofOwner.nodes])) anew(ofOwner, node);
+      for (const node of new Set([...ofOwner.confirmed, ...ofOwner.nodes])) askAnew(ofOwner, node);
       return { id: ofOwner.id, status: ofOwner.status, source: sourceName(project) };
     }
     cmd.forOwner = true; // switched off instead: still not for an agent to undo before it is confirmed
@@ -446,6 +447,8 @@ export function switchSource(project) {
   for (const c of commands.get(pid) || []) if (waiting(c) && !(c.off && (project.sim?.enabled || safe(c)))) expire(pid, c);
   commands.set(pid, (commands.get(pid) || []).filter(waiting));
   guard.switched(project);
+  // What runs on the way back has to go off again, whatever it answered before.
+  if (!project.sim?.enabled) for (const c of commands.get(pid)) for (const node of guard.holders(project, c.channel)) if (c.confirmed.has(node)) askAnew(c, node);
   if (project.sim?.enabled) trySimStep(project, 0.1); // show simulated values at once
   recall(project);
 }

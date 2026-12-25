@@ -655,6 +655,13 @@ function backInDesign(a, key, o) {
   oweOff(a.state, key);
   dirty(a);
 }
+/** These have the output, whoever reports it now, so an "off" is only over once they have carried it out. */
+function hasToAnswer(a, key, nodes) {
+  for (const node of nodes) if (!a.state.real[nameOf(key, node)]) {
+    a.state.real[nameOf(key, node)] = { key, node, unsure: true, open: true };
+    dirty(a);
+  }
+}
 /** Ask once more, because a report leaves a doubt. Nobody wants this "off" for itself, see dropCheck(). */
 function sayOff(project, c, node) {
   delete of(project).rests[c.key]; // only an answer to this one counts now
@@ -683,6 +690,8 @@ const guard = {
     delete a.acked[c.key];
     const o = outOf(a.state, c.key);
     if (actor !== 'automation' || (o.sent !== null && o.sent !== value)) { // another command, so nobody has carried it out
+      // An "off" anew is for those, too, that carried out the one before: somebody may have started it there since.
+      if (!project.sim?.enabled && value === safeOf(a.doc, c)) hasToAnswer(a, c.key, Object.keys(onlyOff(o, value)));
       askAll(o);
       delete a.rests[c.key];
     }
@@ -837,12 +846,9 @@ const guard = {
   /** An "off" is asked anew: of those that carried it out, whoever `which` names has to do so again. @param have those that have to answer, whoever reports it now */
   askAnew(project, key, which, have = []) {
     const a = of(project), o = a.state.outs[key];
-    for (const node of Object.keys(o?.to || {})) if (which(node)) { delete o.to[node]; dirty(a); }
-    for (const node of have) {
-      if (a.state.real[nameOf(key, node)]) continue;
-      a.state.real[nameOf(key, node)] = { key, node, unsure: true, open: true };
-      dirty(a);
-    }
+    const anew = Object.keys(o?.to || {}).filter((node) => which(node));
+    for (const node of anew) { delete o.to[node]; dirty(a); }
+    hasToAnswer(a, key, [...anew, ...have]);
   },
   /** It says that it did not carry out this "on". So it runs only if it did before. */
   refused(project, key, node, id) {
