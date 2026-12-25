@@ -295,6 +295,7 @@ class Board:
     def __init__(self, open_port, sleep=time.sleep):
         self.open_port, self.sleep, self.port = open_port, sleep, None
         self.buffer, self.secrets = b"", []
+        self.heard = ""  # what it said while it was stopped, until the owner has seen a warning in it
         self.id = None  # of the board that the owner agreed to
         self.port = open_port()
 
@@ -351,23 +352,26 @@ class Board:
         self.buffer, said = b"", b""
         begun = time.monotonic()
         asked = None
-        while time.monotonic() - begun < seconds:
-            # A controller that is stopped first makes its outputs safe. A second Ctrl+C would stop that too, so
-            # the next one comes only after the time in which its watchdog would have restarted it.
-            if asked is None or time.monotonic() - asked > 9:
-                asked = time.monotonic()
-                self.port.write(b"\r\x03")
-            self.port.write(b"\r\x01")
-            try:
-                said += self.until(BANNER, 1)
-            except NoAnswer:
-                continue
-            said += self.drop()
-            self.port.write(b"\r\x01")  # once more, because several may have been waiting
-            self.until(BANNER, 5)
-            self.until(b">", 5)
-            return said.decode("utf-8", "replace")
-        raise NoAnswer(NO_ANSWER)
+        try:
+            while time.monotonic() - begun < seconds:
+                # A controller that is stopped first makes its outputs safe. A second Ctrl+C would stop that too, so
+                # the next one comes only after the time in which its watchdog would have restarted it.
+                if asked is None or time.monotonic() - asked > 9:
+                    asked = time.monotonic()
+                    self.port.write(b"\r\x03")
+                self.port.write(b"\r\x01")
+                try:
+                    said += self.until(BANNER, 1)
+                except NoAnswer:
+                    continue
+                said += self.drop()
+                self.port.write(b"\r\x01")  # once more, because several may have been waiting
+                self.until(BANNER, 5)
+                self.until(b">", 5)
+                return said.decode("utf-8", "replace")
+            raise NoAnswer(NO_ANSWER)
+        finally:  # also when this is broken off: a warning may be in it
+            self.heard += (said + self.buffer).decode("utf-8", "replace")
 
     def run(self, code, seconds=LINE_SECONDS):
         """Run it, and return what it printed. The code is never in a message: it can hold a password."""
@@ -1097,10 +1101,10 @@ class Setup:
 
     def look_out(self):
         """Did the board say, when it was stopped, that an output may still be on?"""
-        if FAILED in self.said:
+        if FAILED in self.said + self.board.heard:
             print("\nATTENTION: the board says that it could not switch its outputs off. Switch off what is connected to them by hand, before you go on.")
             ask("Press Enter when that is done: ")
-        self.said = ""
+        self.said = self.board.heard = ""
 
     def clear(self):
         """First the approval goes. Without it, the program for the hub touches no pin when the board starts."""
@@ -1293,6 +1297,7 @@ class Setup:
         reply = self.show_hub(hub, {name: channel for name, channel in added.items() if channel in values})
         self.board.restart()  # frees the memory that they took
         self.stop()
+        self.halted = "boot.py" in self.own
         self.state = "approved"
         self.board.write("approved.json", approval)
         self.state = "started"
@@ -1364,7 +1369,7 @@ class Setup:
             print("The program for your hub does not run now. The board tries again at each start, and may switch its outputs then.", file=sys.stderr)
         if self.halted and self.state in ("clearing", "cleared") and not self.let_go():
             print("ATTENTION: an output that was on may still be on. Unplug the board and plug it in again.", file=sys.stderr)
-        if FAILED in (self.said or ""):
+        if FAILED in (self.said or "") + (self.board.heard if self.board else ""):
             print("ATTENTION: the board said that it could not switch its outputs off. Switch off what is connected to them by hand.", file=sys.stderr)
         if self.own and self.state in ("clearing", "cleared"):
             print("Your own %s may still be there and start with the board, with whatever pins it uses." % " and ".join(self.own), file=sys.stderr)
@@ -1405,7 +1410,7 @@ def main():
         code = 1
     except (DeviceError, eg_node.NodeError, eg_serial.SerialError, OSError, ValueError) as e:
         print("\nStopped: %s" % (setup.board.hide(str(e)) if setup.board else clean(e)), file=sys.stderr)
-        if "MemoryError" in str(e):
+        if "MemoryError" in str(e) or setup.short:
             print(SHORT, file=sys.stderr)
         code = 1
     except (KeyboardInterrupt, EOFError):

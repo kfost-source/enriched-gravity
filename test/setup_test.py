@@ -489,6 +489,7 @@ class TheWholeWay(Rig):
         for error in (board.NoAnswer("x"), KeyboardInterrupt()):
             one = board.Setup(mock.Mock())
             one.board, one.state, one.said, one.paired = mock.Mock(), "stopped", "", "Test"
+            one.board.heard = ""
             one.board.enter.side_effect = error
             with self.subTest(type(error)), contextlib.redirect_stderr(io.StringIO()) as out:
                 one.give_up()
@@ -588,6 +589,57 @@ class TheWholeWay(Rig):
         self.assertEqual(code, 130)
         self.assertIn("it could not switch its outputs off", said)
         self.assertNotIn("approved.json", self.files())
+
+    def test_a_warning_is_not_lost_when_the_stopping_itself_breaks_off(self):
+        for error in (KeyboardInterrupt(), eg_serial.Gone("x")):
+            for at in (1, 2):  # while it is looked at, and before it is changed
+                shutil.rmtree(self.folder, True)
+                self.installed()
+                pretend = self.start()
+                self.running()
+                drop, until, calls = board.Board.drop, board.Board.until, []
+
+                def dropping(it, *more):
+                    calls.append(1)
+                    said = drop(it, *more)
+                    if len(calls) == at:
+                        raise error
+                    return said
+
+                def warned(it, mark, seconds):
+                    said = until(it, mark, seconds)
+                    return said + b"[fail-safe] FAILED, will try again: OSError(5)" if mark == board.BANNER and len(calls) == at - 1 else said
+                with self.subTest(repr(error), at=at), self.no_waiting_for_a_pulled_cable(), mock.patch.object(board.Board, "drop", dropping), mock.patch.object(board.Board, "until", warned):
+                    _, said = self.set_up()
+                    self.assertGreaterEqual(len(calls), at)
+                    self.assertIn("could not switch its outputs off", said)
+                pretend.off()
+
+    def test_no_boot_file_is_blamed_where_there_is_none(self):
+        self.start()
+        write = board.Board.write
+
+        def writing(it, path, *more):
+            if path == "approved.json":
+                raise KeyboardInterrupt
+            write(it, path, *more)
+        with mock.patch.object(board.Board, "write", writing):
+            code, said = self.set_up()
+        self.assertEqual(code, 130)
+        self.assertIn("If the approval has arrived", said)
+        self.assertNotIn("your own boot.py", said)
+
+    def test_too_little_memory_to_reach_the_hub(self):
+        self.start(vanishes=False)
+        begin = board.Board.begin
+
+        def short(it):
+            begin(it)
+            it.buffer = b"[fail-safe] starting\n[board] no connection to a hub: MemoryError()\n"
+        with mock.patch.object(board.Board, "begin", short):
+            code, said = self.set_up()
+        self.assertEqual(code, 1)
+        self.assertIn(board.SHORT, said)
 
     def test_a_boot_file_that_was_cut_off(self):
         """It may have switched something on."""
