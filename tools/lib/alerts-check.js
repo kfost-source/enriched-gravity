@@ -216,7 +216,7 @@ export async function alertChecks(fx, check, shots, axe) {
         if (shots) await page.screenshot(path.join(shots, `${size}-alert-date.png`));
         if (size !== 'desktop') return;
         await page.click('.alert[data-id="date"] button');
-        await page.until(`!document.querySelector('.alert[data-id="date"]') && document.querySelectorAll('.alert').length === 3`);
+        await page.until(`!document.querySelector('.alert[data-id="date"]') && [...document.querySelectorAll('.alert')].some((x) => x.innerText.includes('The emergency stop is on'))`, 'only the alert about the date to go'); // others may end by themselves meanwhile
       });
       await page.close();
     }

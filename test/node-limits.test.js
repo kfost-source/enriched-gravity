@@ -134,5 +134,5 @@ sys.exit(eg_node.main())`;
   const ran = performance.now() - on;
   assert.ok(ran > 3_000 && ran < 6_000, `${ran} ms`);
   await until(/sync failed/);
-  assert.match(out, /it has run for as long as it may/);
+  await until(/it has run for as long as it may/); // the client logs from a thread of its own, so this can come a moment later
 });
