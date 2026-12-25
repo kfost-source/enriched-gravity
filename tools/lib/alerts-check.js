@@ -23,6 +23,7 @@ async function everyAlert(fx, hub, project, check, source) {
     .map((a, i) => ({ id: i + 1, ...a }));
   all.push({ ...one, id: 'date', project: null, projectName: 'Hub', kind: 'date', value: t, bound: at(-1500) });
   all.push({ ...one, id: 'notify-x', project: null, projectName: 'Hub', kind: 'notify', label: 'push.home', value: null, bound: null });
+  all.push({ ...one, id: 'notify-off-x', project: null, projectName: 'Hub', kind: 'notify-off', subject: 'x', label: 'push.home', value: null, bound: null });
   const quiet = all.filter((a) => a.snoozed);
   for (const [size, width, height] of [['desktop', 1280, 800], ['phone', 390, 844]]) for (const theme of ['dark', 'light']) {
     const page = await fx.page({ width, height, cookies: hub.cookies, preload: `() => { try { localStorage.setItem('eg-theme', '${theme}'); } catch {} }` });
