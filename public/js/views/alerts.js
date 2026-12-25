@@ -2,30 +2,11 @@
 // Alerts: what needs attention now, what is snoozed, and what happened before.
 import { h, clear, icon, blank, toast, busy, errorState, ago, dateTime, hubNow } from '../dom.js';
 import { api } from '../api.js';
+import { waits, words as say } from '../alert-words.js';
 
-const num = (v) => String(+Number(v).toFixed(2));
-const unit = (a) => (a.unit ? ` ${a.unit}` : '');
-/** One alert in words: [title, detail]. `over` puts it in the past. */
-export function words(a, over = !!a.recovering) {
-  const is = over ? 'was' : 'is';
-  const worst = a.unit || a.kind === 'end' ? `Reached ${num(a.value)}${unit(a)}; the limit is ${num(a.bound)}${unit(a)}.` : `Outside its limit of ${num(a.bound)}.`;
-  return {
-    low: [`${a.label} ${is} too low`, worst],
-    high: [`${a.label} ${is} too high`, worst],
-    end: [`${a.label} ${is} at the end of its scale`, `It ${over ? 'read' : 'reads'} ${num(a.value)}${unit(a)}, the end of what this sensor can show. Check the sensor and its wiring.`],
-    silent: [`${a.label} ${over ? 'was' : 'is'} silent`, `Last reading ${dateTime(a.value)}. Check the sensor and its wiring.`],
-    offline: [`${a.subject?.startsWith('l_') ? 'Equipment' : 'Controller'} “${a.label}” ${is} offline`, `Last heard from ${dateTime(a.value)}. Check its power and network.`],
-    stop: [over ? 'The emergency stop was pressed' : 'The emergency stop is on', a.detail || 'Every output is told to go to its safe value and stay there until you release the stop.'],
-    dosing: [over ? 'Dosing waited for you' : 'Dosing stopped and waits for you', a.detail || ''],
-    off: [`${a.label} ${over ? (a.subject === 'schedules' ? 'were' : 'was') : a.subject === 'schedules' ? 'are' : 'is'} switched off by the hub`, a.detail || ''],
-    limited: [over ? `A limit held back ${a.label}` : `A limit holds back ${a.label}`, a.detail ? `Reason: ${a.detail}.` : ''],
-    date: ['The date of the hub may be wrong', `The hub says it is ${dateTime(a.value)}, but its last records are from ${dateTime(a.bound)}. Until you confirm the date, no old history is deleted. If it is wrong, set the clock of the computer the hub runs on.`],
-    unprotected: [`Controller “${a.label}” ${over ? 'did' : 'does'} not confirm the limits`, 'It may not enforce them by itself, so they count there only while the hub is connected.'],
-  }[a.kind] || [a.label, ''];
-}
+/** One alert in words, with times as this browser writes them. */
+export const words = (a, over) => say(a, over, dateTime);
 export const isSnoozed = (a) => a.snoozed > hubNow();
-/** Something that the hub stopped, and that goes on only once the owner has looked. This counts in Simulation, too. */
-const waits = (a) => ['dosing', 'off'].includes(a.kind) || (a.kind === 'stop' && !!a.detail);
 /** Counted on the menu: real or waiting for the owner, not snoozed, not yet seen. */
 export const needsAttention = (a) => (!a.simulated || waits(a)) && !a.acked && !isSnoozed(a);
 
@@ -40,7 +21,7 @@ const REASON = { over: 'Back to normal', limit: 'Ended: its limit was changed', 
 export function alertsView(main, refresh) {
   let alive = true, sig = '', before = null, shown = [];
   const lost = h('div.notice.warn.hidden', { role: 'status' }, icon('offline'), 'The hub cannot be reached, so this list may be out of date.');
-  const now = h('section.col'), later = h('section.col'), past = h('div.table-wrap'), rows = h('tbody');
+  const now = h('section.col'), later = h('section.col'), outside = h('div'), past = h('div.table-wrap'), rows = h('tbody');
   const more = h('button.btn.sm.hidden', { type: 'button', on: { click: busy(() => loadPast()) } }, 'Show older');
 
   const act = (fn, done, looksAgain = false) => busy(async () => {
@@ -58,6 +39,7 @@ export function alertsView(main, refresh) {
     const [title, text] = words(a), quiet = isSnoozed(a);
     if (a.kind === 'date') return h('article.card.flat.alert.new', { 'data-id': a.id, tabindex: '-1' }, icon('alert'), h('div.grow', h('h3', title), h('p', text)),
       h('div.alert-acts', h('button.btn.sm.primary', { type: 'button', on: { click: act(() => api.post('/api/clock/confirm', { now: a.value }), 'Date confirmed') } }, 'The date is right')));
+    if (a.kind === 'notify') return h('article.card.flat.alert.new', { 'data-id': a.id, tabindex: '-1' }, icon('alert'), h('div.grow', h('h3', title), h('p', text)));
     const snooze = (minutes, done) => act(() => api.post(`/api/alerts/${a.id}/snooze`, { minutes }), done);
     const pick = h('details.snooze', h('summary.btn.sm', 'Snooze'), h('div.row.wrap', [[60, '1 hour'], [480, '8 hours'], [1440, '1 day'], [10080, '1 week']].map(([m, label]) =>
       h('button.btn.sm', { type: 'button', on: { click: snooze(m, `Snoozed for ${label}`) } }, label))));
@@ -107,8 +89,10 @@ export function alertsView(main, refresh) {
   }
   main.append(
     h('header.page-head', h('div', h('span.eyebrow', 'Alerts'), h('h1', { style: { 'margin-top': '6px' } }, 'What needs attention'),
-      h('p', 'Raised when a reading stays outside its limits, a sensor or controller goes quiet, a limit holds back an output, the emergency stop is on, or something that the hub stopped waits for you. To set the limits of a reading, press the gear on its card on the project’s dashboard, if it has one, and fill in “Warn below” or “Warn above”. An on/off sensor that you add yourself cannot warn about its state yet. Alerts show only here, inside the app: nothing is sent to your phone or email, and an alert never switches anything off.'))),
-    lost, now, later, h('h2.mt-lg', 'History'), h('section.card.mt', past, more));
+      h('p', 'Raised when a reading stays outside its limits, a sensor or controller goes quiet, a limit holds back an output, the emergency stop is on, or something that the hub stopped waits for you. To set the limits of a reading, press the gear on its card on the project’s dashboard, if it has one, and fill in “Warn below” or “Warn above”. An on/off sensor that you add yourself cannot warn about its state yet. Alerts show here, inside the app. Below you can have the hub send you a message as well. An alert never switches anything off.'))),
+    lost, now, later, outside, h('h2.mt-lg', 'History'), h('section.card.mt', past, more));
   loadPast(true);
-  return { key: 'alerts', onAlerts: draw, destroy: () => (alive = false) };
+  let messages = null;
+  import('./notify.js').then((m) => { if (alive) messages = m.outsideSection(outside); }, (e) => { if (alive) outside.append(errorState(e)); });
+  return { key: 'alerts', onAlerts: draw, destroy: () => { alive = false; messages?.destroy(); } };
 }

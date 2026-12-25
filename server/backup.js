@@ -157,6 +157,8 @@ function endAccess(db, action, detail) {
   db.exec("PRAGMA synchronous = FULL; BEGIN; DELETE FROM docs WHERE col IN ('sessions', 'tokens')");
   pauseAutomation(db);
   pauseDosing(db);
+  // Older settings must not send messages again, nor a copy on a second computer. The owner switches them on.
+  db.exec("UPDATE docs SET data = json_set(data, '$.enabled', json('false'), '$.why', 'restored') WHERE col = 'notify' AND json_extract(data, '$.enabled')");
   db.prepare("INSERT INTO audit (ts, actor, action, detail, ip) VALUES (?, 'system', ?, ?, '')").run(Date.now(), action, detail);
   db.exec('COMMIT');
 }

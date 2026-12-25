@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Sends one message to an address that the owner entered. The hub stands inside the owner's network, so this must not
+// become a way to reach other computers there: each address that a name leads to is checked, the connection goes to
+// exactly those, no redirect is followed, and of the answer only its number is looked at.
+import dns from 'node:dns';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
+import os from 'node:os';
+import { reachOf } from './address.js';
+import { cfg } from './config.js';
+import { HttpError } from './security.js';
+
+const WAIT = 10_000; // for everything together
+
+/**
+ * Why a message did not go out. code: 'refused' (the server said no), 'unreached', 'blocked' (never allowed),
+ * 'private' (in the home network, and nobody confirmed that), 'changed' (it leads to another computer than the owner
+ * confirmed) or 'plain' (not encrypted, on the internet)
+ */
+export class NotSent extends Error {
+  constructor(code, addresses = []) {
+    super(code);
+    Object.assign(this, { code, addresses });
+  }
+}
+
+const refuse = (message) => {
+  throw new HttpError(400, 'bad_address', message);
+};
+/** @param type 'ntfy' or 'webhook' @returns the address in one fixed form */
+export function checkAddress(text, type) {
+  let url = null;
+  if (typeof text === 'string' && text.length <= 1000) {
+    try {
+      url = new URL(text.trim());
+    } catch {
+      /* said below */
+    }
+  }
+  if (!url || !['https:', 'http:'].includes(url.protocol) || !url.hostname) refuse('Enter a full address that begins with https://');
+  if (url.username || url.password) refuse('Leave the name and password out of the address. There is a field for a token.');
+  if (url.hash) refuse('Leave out the part of the address that begins with #.');
+  // Below 1024 are the standard ports of other services, such as mail.
+  if (url.port && Number(url.port) < 1024 && !['80', '443'].includes(url.port)) refuse('This port belongs to another kind of service.');
+  if (type === 'ntfy' && (url.pathname !== '/' || url.search)) refuse('Enter only the address of the ntfy server, without a topic.');
+  return url.href;
+}
+
+const hostOf = (url) => url.hostname.replace(/^\[|\]$/g, '');
+const portOf = (url) => Number(url.port) || (url.protocol === 'https:' ? 443 : 80);
+const lookUp = (host) => new Promise((resolve, reject) => dns.lookup(host, { all: true }, (e, list) => (e ? reject(e) : resolve(list))));
+
+/** The addresses behind a URL, all of them allowed. @returns {{ list, isPrivate }} */
+async function find(url) {
+  const host = hostOf(url), family = net.isIP(host), own = new URL(cfg.origin);
+  if (host.replace(/\.$/, '') === hostOf(own) && portOf(url) === portOf(own)) throw new NotSent('blocked');
+  const list = family ? [{ address: host, family }] : await lookUp(host);
+  if (!list.length) throw new NotSent('unreached');
+  const mine = new Set(Object.values(os.networkInterfaces()).flat().map((x) => x.address));
+  let isPrivate = false;
+  for (const { address } of list) {
+    const reach = reachOf(address), isMine = mine.has(address);
+    if (reach === 'never' || (isMine && portOf(url) === cfg.port)) throw new NotSent('blocked');
+    if (reach === 'private' || isMine) isPrivate = true;
+  }
+  return { list, isPrivate };
+}
+
+function within(ms, promise) {
+  let timer;
+  return Promise.race([promise, new Promise((_, reject) => (timer = setTimeout(() => reject(new NotSent('unreached')), ms)))]).finally(() => clearTimeout(timer));
+}
+/** May a message go there? @param lan the addresses in the home network that the owner confirmed, or null */
+function mayGo(url, { list, isPrivate }, lan) {
+  const addresses = list.map((x) => x.address);
+  if (isPrivate && !lan) throw new NotSent('private', addresses);
+  if (lan && (!isPrivate || addresses.some((a) => !lan.includes(a)))) throw new NotSent('changed', addresses);
+  if (!isPrivate && url.protocol !== 'https:') throw new NotSent('plain');
+}
+/** Before an address is saved. @param confirmed did the owner say that it is in their own network? @returns the addresses to keep as `lan`, or null */
+export async function confirmAddress(href, confirmed) {
+  const url = new URL(href);
+  try {
+    const found = await within(WAIT, find(url)), lan = found.isPrivate && confirmed ? found.list.map((x) => x.address) : null;
+    mayGo(url, found, lan);
+    return lan;
+  } catch (e) {
+    throw e instanceof NotSent ? e : new NotSent('unreached');
+  }
+}
+
+/** @param to { href, lan, headers } @param body an object. Resolves once the server has taken it, and throws NotSent otherwise */
+export async function post({ href, lan, headers = {} }, body) {
+  const url = new URL(href), data = Buffer.from(JSON.stringify(body)), start = performance.now();
+  let req = null;
+  try {
+    const found = await within(WAIT, find(url));
+    mayGo(url, found, lan);
+    // To the addresses that were just looked at, not to the result of another look-up.
+    const lookup = (_host, options, done) => (options.all ? done(null, found.list) : done(null, found.list[0].address, found.list[0].family));
+    const status = await within(Math.max(1000, WAIT - (performance.now() - start)), new Promise((resolve, reject) => {
+      req = (url.protocol === 'https:' ? https : http).request(url, {
+        method: 'POST', agent: false, lookup, rejectUnauthorized: true, maxHeaderSize: 16 * 1024,
+        headers: { 'Content-Type': 'application/json', 'Content-Length': data.length, 'User-Agent': 'Enriched-Gravity', ...headers },
+      });
+      req.on('error', reject);
+      req.on('response', (res) => {
+        res.on('error', () => {});
+        resolve(res.statusCode);
+      });
+      req.on('close', () => reject(new NotSent('unreached'))); // changes nothing once there is an answer
+      req.end(data);
+    }));
+    if (status < 200 || status > 299) throw new NotSent('refused');
+  } catch (e) {
+    throw e instanceof NotSent ? e : new NotSent('unreached');
+  } finally {
+    req?.on('error', () => {});
+    req?.destroy();
+  }
+}

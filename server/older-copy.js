@@ -77,33 +77,37 @@ function markFile(db, dataDir) {
   atOnce(db, () => {
     // Not before anything in the database, also if the date of this computer was wrong, or is now.
     const time = Math.max(Date.now(), lastTime(db));
-    const file = fileOf(dataDir);
-    fs.rmSync(`${file}.new`, { force: true, maxRetries: 5, retryDelay: 20 }); // left by a start that failed here, perhaps as root
-    const fd = fs.openSync(`${file}.new`, 'wx', 0o600);
-    try {
-      if (process.getuid?.() === 0) { // started with "sudo" once: the hub has to be able to read it later, too
-        try {
-          const { uid, gid } = fs.statSync(dataDir);
-          fs.fchownSync(fd, uid, gid);
-        } catch {
-          /* some containers and network disks do not allow it, not even to root */
-        }
-      }
-      fs.writeSync(fd, `${inDatabase(db).now} ${time}\n`);
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-    for (let tries = 0; ; tries++) {
-      try {
-        fs.renameSync(`${file}.new`, file);
-        return syncDir(dataDir); // otherwise a power cut after the next mark can bring back the file from before this one
-      } catch (e) {
-        if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || tries >= 5) throw e;
-        pause(20); // on Windows a virus scanner may hold it for a moment
-      }
-    }
+    replaceFile(dataDir, 'last-used', `${inDatabase(db).now} ${time}\n`);
   });
+}
+/** Write a file of the data folder whole, or leave the one that is there. */
+export function replaceFile(dataDir, name, text) {
+  const file = path.join(dataDir, name);
+  fs.rmSync(`${file}.new`, { force: true, maxRetries: 5, retryDelay: 20 }); // left by a start that failed here, perhaps as root
+  const fd = fs.openSync(`${file}.new`, 'wx', 0o600);
+  try {
+    if (process.getuid?.() === 0) { // started with "sudo" once: the hub has to be able to read it later, too
+      try {
+        const { uid, gid } = fs.statSync(dataDir);
+        fs.fchownSync(fd, uid, gid);
+      } catch {
+        /* some containers and network disks do not allow it, not even to root */
+      }
+    }
+    fs.writeFileSync(fd, text); // goes on until all of it is written, unlike writeSync
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  for (let tries = 0; ; tries++) {
+    try {
+      fs.renameSync(`${file}.new`, file);
+      return syncDir(dataDir); // otherwise a power cut after the next mark can bring back the file from before this one
+    } catch (e) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || tries >= 5) throw e;
+      pause(20); // on Windows a virus scanner may hold it for a moment
+    }
+  }
 }
 
 /** Keep finished work through a power cut. Folders cannot be opened for this on Windows. */
