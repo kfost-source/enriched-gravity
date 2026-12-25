@@ -4,11 +4,11 @@
 // before it ends, so a value that hovers around a limit does not raise the same alert again and again.
 // This only watches: it never sends a command. notify.js tells the owner outside the app, if they want that.
 import { log } from './log.js';
-import { col, db, dispensable } from './store.js';
+import { audit, col, db, dispensable } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
-import { arrivals, latest, broadcast, linksOf, nodeView, quietOf, recall } from './telemetry.js';
-import { doubt, wordsOf } from './last-words.js';
+import { arrivals, latest, broadcast, forgetReading, linksOf, nodeView, quietOf, recall } from './telemetry.js';
+import { doubt, forget, wordsOf } from './last-words.js';
 import { warnStates } from './schema.js';
 import { automationState } from './automation.js';
 import { JUST_STOPPED } from './limits.js';
@@ -29,7 +29,7 @@ const q = {
   open: db.prepare('SELECT * FROM alerts WHERE cleared IS NULL ORDER BY id DESC'),
   one: db.prepare('SELECT * FROM alerts WHERE id = ?'),
   history: db.prepare('SELECT * FROM alerts WHERE cleared IS NOT NULL AND id < :before AND (:project IS NULL OR project = :project) ORDER BY id DESC LIMIT :limit'),
-  snoozed: db.prepare('SELECT snoozed FROM alerts WHERE project = ? AND kind = ? AND subject = ? AND simulated = ? ORDER BY id DESC LIMIT 1'),
+  snoozed: db.prepare('SELECT kind, snoozed, detail FROM alerts WHERE project = ? AND kind = ? AND subject = ? AND simulated = ? ORDER BY id DESC LIMIT 1'),
   add: db.prepare('INSERT INTO alerts (project, kind, subject, simulated, label, value, bound, unit, opened, snoozed, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
   detail: db.prepare('UPDATE alerts SET detail = ?, acked = ?, snoozed = ? WHERE id = ?'),
   update: db.prepare('UPDATE alerts SET value = ?, bound = ? WHERE id = ?'),
@@ -158,7 +158,8 @@ function lastLiveReading(p, channel) {
   return null;
 }
 
-/** The detail of an alert of an on/off sensor: { state, by: [{ id, name, n, unsure }], maybe, joined }, or null. `joined`: when a source began to warn for sure while the alert was open. */
+/** The detail of an alert of an on/off sensor: { state, by: [{ id, name, n, unsure, fresh }], maybe, joined, quiet }, or null.
+ *  `fresh`: it warns only since a moment, while the alert was open for others. `joined`: when that has lasted, and was news. `quiet`: those that the owner snoozed. */
 function saidIn(a) {
   try {
     const said = (a.kind === 'low' || a.kind === 'high') && a.detail?.startsWith('{') ? JSON.parse(a.detail) : null;
@@ -166,6 +167,37 @@ function saidIn(a) {
   } catch {
     return null;
   }
+}
+
+const covers = (list, s) => list.some((y) => y.id === s.id && (!y.unsure || s.unsure));
+/**
+ * The sources of an open alert have changed. What the owner has acknowledged or snoozed was about those that warned then. So another one is
+ * news, or one that was in doubt and is certain now, once that has lasted as long as it takes to begin an alert. One that was away for a moment is not.
+ * Returns [detail, whether it is news]
+ */
+function whoWarns(w, k, was, said, snoozed, hold, t, dt) {
+  const of = (id) => `${k}\n${id}`;
+  if (w.left.size > 500) w.left.clear();
+  for (const y of was.by) if (!said.by.some((s) => s.id === y.id)) {
+    w.fresh.delete(of(y.id));
+    if (!y.fresh) w.left.set(of(y.id), { ...y, t });
+  }
+  let news = false;
+  for (const s of said.by) {
+    const id = of(s.id), left = w.left.get(id), y = was.by.find((o) => o.id === s.id) ?? (left && Math.abs(t - left.t) < HOLD_SWITCH ? left : null);
+    w.left.delete(id);
+    if ((y && !y.fresh && covers([y], s)) || (snoozed && was.quiet && covers(was.quiet, s))) continue;
+    const ms = w.fresh.has(id) ? w.fresh.get(id) + dt : 0;
+    if (ms < hold) {
+      w.fresh.set(id, ms);
+      s.fresh = true;
+    } else {
+      w.fresh.delete(id);
+      news = true;
+    }
+  }
+  const joined = news ? t : was.joined, quiet = snoozed && !news ? was.quiet : undefined;
+  return [JSON.stringify({ ...said, ...(joined && { joined }), ...(quiet && { quiet }) }), news];
 }
 
 /** A source of these sensors is gone. If no other one warns, nobody would hear that one of them is dry again, so its alert ends. */
@@ -252,12 +284,7 @@ function watchProject(p, w, t, dt, save, auto) {
     }
     let more = false; // another source warns, too, or the one that was in doubt does now
     const was = row && x.onOff && x.state === 'bad' ? saidIn(row) : null;
-    if (was) {
-      const said = JSON.parse(x.detail);
-      more = said.by.some((s) => !s.unsure && !was.by.some((y) => y.id === s.id && !y.unsure));
-      const joined = more ? t : was.joined;
-      if (joined) x.detail = JSON.stringify({ ...said, joined });
-    }
+    if (was) [x.detail, more] = whoWarns(w, k, was, JSON.parse(x.detail), row.snoozed > t, x.hold, t, dt);
     if (row && x.state === 'bad' && (x.detail || x.kind === 'stop') && x.detail !== row.detail) {
       row.detail = x.detail;
       if (more || (x.atOnce && x.detail)) row.acked = row.snoozed = null; // what the owner has seen was something else
@@ -272,7 +299,10 @@ function watchProject(p, w, t, dt, save, auto) {
     if (row) close(row, t, 'over');
     else {
       // A snooze lasts as long as promised, even if the problem goes away and comes back. But a new stop is never the old one.
-      const until = x.atOnce ? null : q.snoozed.get(p.id, x.kind, x.subject, simulated(p))?.snoozed;
+      const last = x.atOnce ? null : q.snoozed.get(p.id, x.kind, x.subject, simulated(p)), quiet = last?.snoozed > t && (saidIn(last)?.quiet ?? saidIn(last)?.by);
+      // For an on/off sensor it was given for its sources. Another one is news.
+      const said = quiet && saidIn(x), until = !said || said.by.every((s) => covers(quiet, s)) ? last?.snoozed : null;
+      if (said && until) x.detail = JSON.stringify({ ...said, quiet });
       const { lastInsertRowid } = q.add.run(p.id, x.kind, x.subject, simulated(p), x.label, x.value, x.bound, x.unit, t, until > t ? until : null, x.detail ?? null);
       open.set(k, q.one.get(lastInsertRowid));
       changed = true;
@@ -308,7 +338,7 @@ export function watch(stateOf = automationState) {
       dispensable(() => {
         const source = `${simulated(p)} ${p.sourceLog?.length || 0}`;
         let w = watched.get(p.id);
-        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map(), back: new Map() }));
+        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), left: new Map(), fresh: new Map(), known: new Map(), back: new Map() }));
         if (jumped) w.score.clear();
         // The other data source has its own problems: nothing carries over.
         for (const row of open.values()) if (row.project === p.id && row.simulated !== simulated(p)) close(row, t, 'source');
@@ -351,7 +381,7 @@ export function startAlerts() {
 
 function stateOf(a) {
   const said = saidIn(a);
-  return said && { detail: said.state, by: said.by.map((x) => x.name), maybe: !!said.maybe, joined: said.joined ?? null };
+  return said && { detail: said.state, by: said.by.map((x) => (x.unsure && !said.maybe ? `${x.name} (not certain)` : x.name)), sources: said.by.map(({ id, name }) => ({ id, name })), maybe: !!said.maybe, joined: said.joined ?? null };
 }
 const view = (a) => ({
   id: a.id, project: a.project, projectName: col.projects.get(a.project)?.name || '', kind: a.kind, subject: a.subject, simulated: !!a.simulated,
@@ -392,13 +422,34 @@ export function registerAlerts(route) {
     broadcast(row.project, 'alerts', {});
     return { alert: view(row) };
   };
+  /** The owner has seen all sources that are on the page now. */
+  const seen = (row, quiet) => {
+    const said = saidIn(row);
+    if (!said) return;
+    const by = said.by.map(({ fresh, ...s }) => s), { quiet: _, ...rest } = said, detail = JSON.stringify({ ...rest, by, ...(quiet && { quiet: by }) });
+    q.detail.run(detail, row.acked, row.snoozed, row.id);
+    row.detail = detail;
+  };
+  route('POST', '/api/alerts/:id/forget', { auth: 'session' }, (ctx) => {
+    const row = current(ctx), p = col.projects.get(row.project), s = !row.simulated && saidIn(row)?.by.find((x) => x.id === ctx.body.source);
+    if (!s || !forget(p, row.subject, s.id)) throw new HttpError(404, 'not_found', 'It does not report this any more.');
+    audit('owner', 'source_forgotten', `${p.name}: ${row.label}, "${s.name}"`, ctx.ip);
+    if (!wordsOf(p)[row.subject]) forgetReading(p.id, row.subject); // nothing is left that says so
+    recall(p);
+    sourceGone(p.id, [row.subject]);
+    broadcast(p.id, 'alerts', {});
+    return { ok: true };
+  });
   route('POST', '/api/alerts/:id/acknowledge', { auth: 'session', emptyOk: true }, (ctx) => {
     const row = current(ctx);
+    seen(row, !!saidIn(row)?.quiet);
     return save(row, 'acked', q.ack, row.acked || now());
   });
   route('POST', '/api/alerts/:id/snooze', { auth: 'session' }, (ctx) => {
     const { minutes } = ctx.body;
     if (!Number.isInteger(minutes) || minutes < 0 || minutes > 7 * 24 * 60) throw new HttpError(400, 'bad_value', 'Snooze for up to 7 days, or 0 to end it.');
-    return save(current(ctx), 'snoozed', q.snooze, minutes ? now() + minutes * MINUTE : null);
+    const row = current(ctx);
+    seen(row, minutes > 0);
+    return save(row, 'snoozed', q.snooze, minutes ? now() + minutes * MINUTE : null);
   });
 }

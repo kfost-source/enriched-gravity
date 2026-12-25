@@ -46,6 +46,9 @@ export function alertsView(main, refresh) {
     const snooze = (minutes, done) => act(() => api.post(`/api/alerts/${a.id}/snooze`, { minutes }), done);
     const pick = h('details.snooze', h('summary.btn.sm', 'Snooze'), h('div.row.wrap', [[60, '1 hour'], [480, '8 hours'], [1440, '1 day'], [10080, '1 week']].map(([m, label]) =>
       h('button.btn.sm', { type: 'button', on: { click: snooze(m, `Snoozed for ${label}`) } }, label))));
+    // A source that is gone for good never says that all is well again.
+    const gone = !a.simulated && a.sources?.length ? h('details.snooze', h('summary.btn.sm', 'Is it gone?'), h('div.col', h('p.small', 'Only if it was removed or moved for good: the hub then forgets what it said last. Look at the place first. If it reports again, that counts.'), h('div.row.wrap', a.sources.map((s) =>
+      h('button.btn.sm', { type: 'button', on: { click: act(() => api.post(`/api/alerts/${a.id}/forget`, { source: s.id }), `Forgotten what “${s.name}” said`, true) } }, `Forget “${s.name}”`))))) : null;
     return h('article.card.flat.alert', { class: needsAttention(a) ? 'new' : '', 'data-id': a.id, tabindex: '-1' },
       icon(a.kind === 'offline' || a.kind === 'silent' ? 'offline' : 'alert'),
       h('div.grow', h('h3', title), h('p', text),
@@ -53,7 +56,7 @@ export function alertsView(main, refresh) {
         h('p.small.muted', h('a.in-text', { href: `#/p/${a.project}/${a.kind === 'offline' ? 'hardware' : ['dosing', 'off', 'pump'].includes(a.kind) && a.subject !== 'schedules' ? 'dosing' : ['stop', 'limited', 'unprotected', 'off'].includes(a.kind) ? 'automation' : 'dashboard'}` }, a.projectName), ` · Since ${dateTime(a.opened)} (`, h('span', { 'data-ago': a.opened }, ago(a.opened)), ')'),
         h('div.row.wrap', a.simulated ? h('span.chip.aqua', 'Simulation') : null, a.acked ? h('span.chip', icon('check', 13), h('span', 'Acknowledged ', h('span', { 'data-ago': a.acked }, ago(a.acked)))) : null, quiet ? h('span.chip', `Snoozed until ${dateTime(a.snoozed)}`) : null)),
       h('div.alert-acts', a.kind === 'off' && a.subject !== 'plan' ? h('button.btn.sm', { type: 'button', on: { click: act(() => api.post(`/api/projects/${a.project}/${a.subject === 'dosing' ? 'dosing' : 'automation'}/off`), 'It stays off', true) } }, 'Leave it off') : null, a.acked ? null : h('button.btn.sm.primary', { type: 'button', on: { click: act(() => api.post(`/api/alerts/${a.id}/acknowledge`), 'Acknowledged') } }, 'Acknowledge'),
-        quiet ? h('button.btn.sm', { type: 'button', on: { click: snooze(0, 'Snooze ended') } }, 'End snooze') : pick));
+        quiet ? h('button.btn.sm', { type: 'button', on: { click: snooze(0, 'Snooze ended') } }, 'End snooze') : pick, gone));
   }
   function draw(open, failed = false) {
     if (!alive) return;

@@ -170,7 +170,7 @@ test('a second device that reports the same leak is told, too', async (t) => {
   await s.until(1);
   await s.owner.call('POST', `/api/alerts/${(await alert()).id}/acknowledge`);
   await box.sync({ values: { leak: true } });
-  await s.hub.live(5);
+  await s.hub.live(15);
   await s.pass(3 * MINUTE);
   await s.until(2);
   assert.match(s.got[1].body.text, /reported by Sensors \(leak\), Box\. The alert ends when all of them/);

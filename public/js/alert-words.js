@@ -9,7 +9,7 @@ export function words(a, over = !!a.recovering, when = String, brief = false) {
   if (a.detail && a.bound === 0.5 && (a.kind === 'low' || a.kind === 'high')) {
     const state = a.detail === 'On' ? 'on' : a.detail === 'Off' ? 'off' : `“${a.detail}”`; // an on/off sensor
     const by = (a.by || []).join(', '), one = a.by?.length === 1;
-    return [`${a.label} ${a.maybe ? (over ? 'may have been' : 'may be') : is} ${state}`, `You are warned when it is in this state.${by ? ` ${a.maybe ? 'This is not certain. It comes from' : 'It is reported by'} ${by}.${brief ? '' : ` The alert ends when ${one ? 'that source reports' : 'all of them report'} the other state. If ${one ? 'it is' : 'one of them is'} gone for good, open Hardware in the project and remove it, or take its reading off this sensor.`}` : ''}`];
+    return [`${a.label} ${a.maybe ? (over ? 'may have been' : 'may be') : is} ${state}`, `You are warned when it is in this state.${by ? ` ${a.maybe ? 'This is not certain. It comes from' : 'It is reported by'} ${by}.${brief ? '' : ` The alert ends when ${one ? 'that source reports' : 'all of them report'} the other state. If ${one ? 'it' : 'one of them'} no longer has anything to do with this sensor, choose “Is it gone?” at this alert in the app.`}` : ''}`];
   }
   return {
     low: [`${a.label} ${is} too low`, worst],

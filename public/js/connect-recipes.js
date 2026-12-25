@@ -2,6 +2,8 @@
 // How to make equipment send its readings to a secret address of the hub (server/links.js). `steps(url)` gives
 // the steps in order; one that is a list has the text first and then what to copy. Nothing here is sent anywhere.
 
+// An old "all is well" that arrives late would end the alert of a leak.
+const LATEST = 'If a message could not be delivered, send what holds at that moment, not the old message again.';
 const RHYTHM = 'Send at least every few minutes. The dashboard learns the rhythm and shows when readings stay away.';
 
 export const RECIPES = [
@@ -57,8 +59,9 @@ interval:
     steps: (url) => [
       ['The Things Stack: open your application, add a custom webhook with the format JSON, paste this as the base URL, and switch on “Uplink message”. ChirpStack: open your application, add the HTTP integration with JSON, and paste this as the event endpoint URL.', url],
       'Give the device a payload formatter (codec), so that its messages hold readings and not only raw bytes.',
+      'For several devices, make an application and an address here for each, or their readings get mixed in one sensor.',
     ],
-    note: 'Messages also carry technical values such as signal strength. Pick only what you want to see.',
+    note: `Messages also carry technical values such as signal strength. Pick only what you want to see. For leak sensors and doors, switch off sending old messages again, if your service does that: ${LATEST[0].toLowerCase()}${LATEST.slice(1)}`,
   },
   {
     id: 'nodered', name: 'Node-RED', about: 'Flows from almost any source',
@@ -98,10 +101,15 @@ while True:
     steps: (url) => [
       ['Look for “webhook”, “HTTP push” or “web request” in the settings of your equipment or its service. Paste this address. JSON and forms are both understood.', url],
       ['If it can only open an address, put the readings at the end:', `${url}?temperature=21.5&humidity=40`],
+      'Make an address of its own for each device.',
     ],
-    note: RHYTHM,
+    note: `${RHYTHM} ${LATEST}`,
   },
 ];
+
+/** For an on/off reading of an address that many devices can share: whose it is. `from` comes from the hub. */
+export const whose = ({ from }) => (from.length ? `Sent by ${from.slice(0, 5).join(', ')}${from.length > 5 ? ` and ${from.length - 5} more` : ''}.`
+  : 'The messages do not name the device that sent this. If several devices use this address, give each its own. Otherwise one of them can end the alert of another.');
 
 // How far a scale goes for a unit, as long as no value is known yet. Wide enough for a whole house or workshop, because
 // a reading at the end of its scale raises an alert. Counters (kWh, L) have no end, so they are not here.

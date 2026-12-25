@@ -24,6 +24,21 @@ test('readings are found in what common equipment sends', () => {
   assert.throws(() => read('<html>'), /as JSON/);
 });
 
+test('a message that names its device: which one sent each reading', () => {
+  const from = (raw, query = '') => Object.fromEntries([...flatten(Buffer.from(typeof raw === 'string' ? raw : JSON.stringify(raw)), new URLSearchParams(query))].map(([k, r]) => [k, r.device?.id]));
+  assert.deepEqual(from({ end_device_ids: { device_id: 'cellar', dev_eui: '70B3' }, uplink_message: { decoded_payload: { leak: true } } }), { 'uplink_message.decoded_payload.leak': 'cellar' });
+  const { device } = flatten(Buffer.from(JSON.stringify({ deviceInfo: { deviceName: 'Cellar', devEui: '70b3d5' }, object: { leak: 1 } })), new URLSearchParams()).get('object.leak');
+  assert.deepEqual(device, { id: '70b3d5', name: 'Cellar' });
+  assert.deepEqual(from({ devEUI: 'a1', object: { leak: 1 } }), { 'object.leak': 'a1' });
+  assert.deepEqual(from([{ mac: 'aa:bb', leak: true }, { mac: 'cc:dd', leak: false }]), { '1.leak': 'aa:bb', '2.leak': 'cc:dd' });
+  assert.deepEqual(from({ device: { id: 'x' }, leak: true }), { leak: 'x' });
+  assert.deepEqual(from('device_id=x&leak=on'), { leak: 'x' });
+  assert.deepEqual(from('', 'flood=1&id=shellyflood-A1'), { flood: 'shellyflood-A1' });
+  assert.deepEqual(from({ leak: true }, 'device=x'), { leak: 'x' });
+  assert.deepEqual(from({ id: 'message 7', leak: true, gateway: { id: 'roof' } }), { leak: undefined }, 'a message or a gateway is no device');
+  assert.deepEqual(from({ device_id: '__proto__', leak: true }), { leak: '__proto__' });
+});
+
 test('dates, versions, addresses and nonsense are not taken for readings', () => {
   for (const v of ['2026-12-23', '1.2.3', '3c:71:bf', '0x10', '12abc', '', ' ', 'NaN', 'Infinity', '1e999', NaN, Infinity, 2e9, {}, null, 'x'.repeat(50)]) assert.equal(readingOf(v), null, String(v));
   assert.deepEqual(read({ ts: 1700000000, 'a.timestamp': 5, last_seen: 3, uptime: 5 }), { uptime: 5 });

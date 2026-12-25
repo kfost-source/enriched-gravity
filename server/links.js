@@ -14,7 +14,8 @@ import { HttpError } from './security.js';
 import { addChannels, keyInUse, keyUsedOnce } from './channels.js';
 import { broadcast, ingest, ingestOld, isNews, linkView, recall, setLinks } from './telemetry.js';
 import { isUnsaved, save, saveAgain } from './last-words.js';
-import { hear, turned } from './word.js';
+import { canBe, hear, letGo, spoken, turned, wordOf } from './word.js';
+import { warnStates } from './schema.js';
 import { sourceGone } from './alerts.js';
 
 const now = S.now;
@@ -43,7 +44,7 @@ function view(link) {
     ...linkView(link),
     connector: link.connector,
     full: link.fields.length >= MAX_FIELDS,
-    fields: link.fields.map((f) => ({ name: f.name, value: f.value ?? null, unit: f.unit, type: f.type, t: f.t ?? null, channel: sensorOf(project, f.channel)?.key ?? null, suggest: suggest(f) })),
+    fields: link.fields.map((f) => ({ name: f.name, value: f.value ?? null, unit: f.unit, type: f.type, t: f.t ?? null, channel: sensorOf(project, f.channel)?.key ?? null, suggest: suggest(f), ...(f.type === 'boolean' && !link.node && { from: Object.entries(f.words ?? {}).filter(([id, w]) => id && spoken(w)).map(([id, w]) => w.name || id) }) })),
   };
 }
 
@@ -64,7 +65,12 @@ function receive(link, project, found, t = now()) {
     if (sensor && at !== t) old[f.channel] = { v: r.value, t: at };
     // On or off: the state that arrives last is the last one, whatever the clocks say. It may be the only word for hours, so it is saved before the answer goes out.
     const onOff = f.type === 'boolean' || sensor?.type === 'boolean', other = onOff && at !== null && turned(f, r.value);
-    if (hear(f, r.value, at !== null) && onOff) must = true;
+    // Each device keeps its own word, or the "dry" of one would end the leak of another.
+    const [word, shared] = onOff || f.words ? wordOf(f, r.device, (w) => (sensor && warnStates(sensor).low ? canBe(w, false) : canBe(w, true))) : [f, false];
+    if (hear(word, r.value, at !== null && !shared) && onOff) must = true;
+    if (word !== f) word.value = r.value;
+    if (r.device) f.from = r.device.id;
+    else delete f.from;
     if (!other && at !== t && !isNews(f.value === undefined || setBack ? null : { v: f.value, t: f.t ?? null }, { v: r.value, t: at })) continue;
     if (f.t && at > f.t && !setBack) f.gap = f.gap ? f.gap * 0.7 + Math.min(at - f.t, f.gap * 10) * 0.3 : at - f.t;
     if (r.type !== f.type && !f.channel) f.type = r.type;
@@ -232,7 +238,9 @@ export function registerLinks(route) {
       }
       // A controller that is still there goes on saying what it knows.
       for (const n of col.nodes.all()) if (n.projectId === p.id && [...taken].some((key) => changed.has(key) && n.words?.[key])) {
-        col.nodes.update(n.id, { words: Object.fromEntries(Object.entries(n.words).filter(([key]) => !(taken.has(key) && changed.has(key)))) });
+        const words = structuredClone(n.words);
+        for (const [key, w] of Object.entries(words)) if (taken.has(key) && changed.has(key)) letGo(w);
+        col.nodes.update(n.id, { words });
       }
       if (goes.size || remove.length) audit('owner', 'link_readings', `${p.name}: "${link.name}", ${goes.size} added, ${remove.length} removed`, ctx.ip);
     };

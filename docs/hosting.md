@@ -59,6 +59,10 @@ takes up to 300 messages a minute and remembers up to 200 different readings.
 The hub keeps the last word about anything that is on or off until the next one, so a leak sensor may speak only when it changes. If the
 answer is 503, the reading could not be saved: send what the sensor says at that moment, not an older message from a queue.
 
+Give each device an address of its own. If several devices share one, their numbers get mixed in one sensor. For on/off readings the hub keeps
+devices apart if each message names its device, such as in `device_id`, `devEui`, `mac` or `device`: a sensor that warns then does so for each of
+them, up to 50 for a reading. Without such a name, the "dry" of one device ends the alert of another.
+
 ## Move a hub that you already have
 
 1. In the old hub, choose **Security**, *Make a backup*, and download it. Then stop the old hub, so that there are not two.

@@ -3,6 +3,7 @@
 import { h, field, icon, modal, segmented, select } from '../dom.js';
 import { api } from '../api.js';
 import { safeValue, span, stateName, warnsIn } from '../widgets.js';
+import { whose } from '../connect-recipes.js';
 import { undoToast } from './design-changes.js';
 
 const UNITS = ['%', '°C', '°F', 'W', 'V', 'A', 'L', 'L/min', 'bar', 'kPa', 'Pa', 'rpm', 'm/s', 'mm', 'cm', 'g', 'kg', 'ppm', 'pH', 'mS/cm', 'lx', 'dB'];
@@ -76,8 +77,9 @@ export function channelForm(kind, { project, reload, done, old, off }) {
   if (old?.warnAfterSec && !waits.includes(old.warnAfterSec)) waits.push(old.warnAfterSec);
   const warnAfter = select(waits.sort((a, b) => a - b).map((s) => [String(s), s === 10 ? 'A moment (10 seconds)' : span(s)]), '10');
   const afterField = field('For at least', warnAfter, 'A longer time has to pass without a break, so that a door may stand open for a while.');
-  const onOff = row(field('Warn when it is', warnWhen), afterField);
-  const drawAfter = () => afterField.classList.toggle('hidden', !warnWhen.value);
+  const sender = h('p.small.muted.hidden'); // which devices speak for it, if equipment sends it to an address
+  const onOff = h('div.col', row(field('Warn when it is', warnWhen), afterField), sender);
+  const drawAfter = () => { afterField.classList.toggle('hidden', !warnWhen.value); sender.classList.toggle('hidden', !warnWhen.value || !sender.textContent); };
   let ownUsual = old?.sim != null || old?.initial !== undefined;
   usualOn.addEventListener('change', () => { ownUsual = true; });
   warnWhen.addEventListener('change', () => { drawAfter(); if (!ownUsual) usualOn.value = warnWhen.value === '0' ? '1' : '0'; });
@@ -158,6 +160,11 @@ export function channelForm(kind, { project, reload, done, old, off }) {
   const shown = inputs();
   draw();
   drawAfter();
+  if (old && sensor && type === 'boolean') api.get(`/api/projects/${project().id}/links`, { background: true }).then(({ links }) => {
+    const f = links.flatMap((l) => l.fields).find((x) => x.channel === old.key && x.from);
+    if (f) sender.textContent = whose(f);
+    drawAfter();
+  }).catch(() => {}); // only a note
   const types = segmented(sensor ? [['number', 'A number'], ['boolean', 'On or off']] : [['boolean', 'On or off'], ['number', 'A range']], type, (v) => { type = v; draw(); });
   types.setAttribute('aria-label', sensor ? 'What it measures' : 'How it is set');
   const rest = [row(field('Group on the dashboard (optional)', group), old ? h('div.field', 'Key', h('p.mono', old.key), h('span.hint', 'Your controller uses this name.')) : field('Key', key, 'Your controller uses this name. It cannot be changed later.')),

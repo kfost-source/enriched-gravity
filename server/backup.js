@@ -17,7 +17,7 @@ import { carryDosing, markUsedUp, pauseDosing } from './dosing-restore.js';
 import { forgetLastUsed, syncDir } from './older-copy.js';
 import { log } from './log.js';
 import { MIGRATIONS } from './migrations.js';
-import { carryAll, wordsIn } from './word.js';
+import { carryAll, everyWord } from './word.js';
 
 export { BackupError };
 
@@ -583,7 +583,7 @@ export function carryWords(current, file) {
     let from;
     try {
       from = new DatabaseSync(current, { readOnly: true });
-      today = wordsIn(from);
+      today = everyWord(from);
     } catch (e) { // a damaged database is a reason to restore a backup. What it had is unknown then, not what the backup says
       log.warn('words_not_read', `What on/off sensors said since the backup could not be read (${e.message}). They may warn until they report again.`);
     } finally {

@@ -20,24 +20,67 @@ export function hear(w, value, known) {
   return other || unsure !== w.unsure;
 }
 
+/* ---------- several devices behind one reading ---------- */
+
+const MOST_DEVICES = 50;
+/** The words about a reading of a link, by device: as soon as a message names its device, each keeps its own, in `words`. '' is for messages that name none. */
+export const wordsIn = (f) => (f.words ? Object.entries(f.words) : [['', f]]);
+const copyOf = ({ value, n, unsure }) => ({ value, n: n ?? 0, ...(unsure && { unsure }) });
+/** Where this device keeps its word. `from` in the field is the device that spoke last. @param warns (word) => whether it is needed for an alert. Returns [word, shared]; shared: too many devices, so nobody can tell whose it is */
+export function wordOf(f, device, warns) {
+  if (!device && !f.words) return [f, false];
+  if (!f.words) {
+    f.words = {};
+    // What it said until now: from the same device, or from a version that did not ask. Otherwise nobody knows from which.
+    if (spoken(f)) f.words[f.n === undefined || f.from === device.id ? device.id : ''] = copyOf(f);
+    delete f.n;
+    delete f.unsure;
+  }
+  const { id, name } = device ?? { id: '' };
+  if (!Object.hasOwn(f.words, id)) {
+    if (id && Object.keys(f.words).length >= MOST_DEVICES) {
+      const spare = Object.keys(f.words).find((k) => k && (!spoken(f.words[k]) || !warns(f.words[k])));
+      if (spare === undefined) return [(f.words[''] ??= {}), true];
+      delete f.words[spare];
+    }
+    f.words[id] = {};
+  }
+  if (name && name !== id) f.words[id].name = name;
+  return [f.words[id], false];
+}
+/** The owner says that this source is gone, or it brings the sensor no more. `n` stays, so that a power cut in between does not bring it back. */
+export function letGo(w) {
+  for (const k of ['value', 'unsure', 't']) delete w[k];
+}
+
+/* ---------- other data in place of today's ---------- */
+
 /** For data that is put in place of today's, such as a restored backup: what the source has said since holds. Without that, nobody knows. */
 export function carry(then, today) {
-  if (!today || !spoken(today)) return spoken(then) ? { ...then, unsure: true } : then;
+  if (!today || !(spoken(today) || today.n > (then.n ?? 0))) return spoken(then) ? { ...then, unsure: true } : then;
   return { ...then, value: today.value, t: today.t, n: today.n, unsure: today.unsure };
+}
+function carryWords(then = {}, today = {}) {
+  const all = { ...today, ...then };
+  for (const id of Object.keys(all)) all[id] = carry(all[id], Object.hasOwn(today, id) ? today[id] : undefined);
+  return all;
+}
+function carryField(then, today) {
+  const f = carry(then, today);
+  if (!then.words && !today?.words) return f;
+  const apart = (x) => (x ? x.words ?? (spoken(x) ? { '': copyOf(x) } : {}) : undefined);
+  const { n, unsure, ...rest } = f;
+  return { ...rest, words: carryWords(apart(then), apart(today)) };
 }
 
 const docs = (db, col) => new Map(db.prepare('SELECT id, data FROM docs WHERE col = ?').all(col).map((r) => [r.id, JSON.parse(r.data)]));
-export const wordsIn = (db) => ({ links: docs(db, 'links'), nodes: docs(db, 'nodes') });
+export const everyWord = (db) => ({ links: docs(db, 'links'), nodes: docs(db, 'nodes') });
 /** All words in a database, by those of today. Without any, all of them are in doubt. */
 export function carryAll(db, today = { links: new Map(), nodes: new Map() }) {
-  const put = db.prepare('UPDATE docs SET data = ? WHERE col = ? AND id = ?'), then = wordsIn(db);
+  const put = db.prepare('UPDATE docs SET data = ? WHERE col = ? AND id = ?'), then = everyWord(db);
   for (const [id, link] of then.links) {
     const said = new Map((today.links.get(id)?.fields || []).map((f) => [f.name, f]));
-    put.run(JSON.stringify({ ...link, fields: (link.fields || []).map((f) => carry(f, said.get(f.name))) }), 'links', id);
+    put.run(JSON.stringify({ ...link, fields: (link.fields || []).map((f) => carryField(f, said.get(f.name))) }), 'links', id);
   }
-  for (const [id, node] of then.nodes) {
-    const said = today.nodes.get(id)?.words || {}, words = { ...said, ...node.words };
-    for (const key of Object.keys(words)) words[key] = carry(words[key], said[key]);
-    put.run(JSON.stringify({ ...node, words }), 'nodes', id);
-  }
+  for (const [id, node] of then.nodes) put.run(JSON.stringify({ ...node, words: carryWords(node.words, today.nodes.get(id)?.words) }), 'nodes', id);
 }

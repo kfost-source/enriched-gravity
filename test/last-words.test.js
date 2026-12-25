@@ -97,6 +97,23 @@ else {
     'the same with "dry"': [['box', 'box', 'attic', 1], ['run', 1], ['wet', 'attic'], ['delete', 'attic'], ['raw', 'box', { attic: false }], ['there', 'box', false], ['undo'], ['run', 5], ['dry', 'attic']],
     'a sensor that is a number while its controller says "wet"': [['box', 'box', 'attic', 0], ['run', 1], ['there', 'box', false], ['retype', 'attic', 'number'], ['raw', 'box', { attic: 1 }], ['retype', 'attic', 'boolean'], ['run', 5], ['wet', 'attic']],
     'an update from a version that kept no words of controllers': [['box', 'box', 'cellar', 1], ['say', 'drop', 0], ['run', 1], ['there', 'box', false], ['older'], ['restart'], ['run', 1], ['say', 'drop', 1], ['say', 'drop', 0], ['run', 1], ['wet', 'cellar']],
+    // What a fourth reading found.
+    'two devices that share an address: the "dry" of one does not end the leak of the other': [['lora', 'a', false], ['pickweb'], ['lora', 'a', true], ['lora', 'b', false], ['seconds', 30], ['wet', 'cellar'], ['by', 'cellar', ['Drop (uplink_message.decoded_payload.leak, a)']], ['restart'], ['lora', 'b', true], ['lora', 'a', false], ['seconds', 30], ['wet', 'cellar'], ['lora', 'b', false], ['seconds', 30], ['dry', 'cellar']],
+    'an address whose messages begin to name their device': [['say', 'drop', 1], ['run', 5], ['say', 'drop', 0, false, 'a'], ['run', 5], ['wet', 'cellar'], ['say', 'drop', 0], ['run', 5], ['dry', 'cellar']],
+    'the same after an update from a version that did not ask': [['say', 'drop', 1], ['older'], ['restart'], ['raw_say', { device_id: 'a', drop: true }], ['raw_say', { device_id: 'a', drop: false }], ['seconds', 30], ['dry', 'cellar']],
+    'a number of a device that becomes an on/off sensor': [['number'], ['retype', 'cellar', 'number'], ['raw_say', { device_id: 'a', drop: 1 }], ['retype', 'cellar', 'boolean'], ['seconds', 30], ['wet', 'cellar'], ['raw_say', { device_id: 'a', drop: 0 }], ['seconds', 30], ['dry', 'cellar']],
+    'more devices than the hub keeps apart': [['crowd', 49, false], ['say', 'drop', 1, false, 'a'], ['crowd', 200, false], ['seconds', 30], ['wet', 'cellar'], ['by', 'cellar', ['Drop (drop, a)']], ['crowd', 60, true], ['crowd', 60, false, 50], ['seconds', 30], ['wet', 'cellar']],
+    'a snooze is for the source that warned': [['pick', 'drop', 'attic'], ['box', 'box', 'attic', 1], ['seconds', 60], ['snooze', 'attic'], ['box', 'box', 'attic', 0], ['seconds', 60], ['dry', 'attic'], ['say', 'drop', 1], ['seconds', 30], ['mark', 'attic', { snoozed: false }], ['say', 'drop', 0], ['seconds', 30], ['dry', 'attic'], ['box', 'box', 'attic', 1], ['seconds', 60], ['mark', 'attic', { snoozed: false }]],
+    'a snooze goes on when the same source warns again, also after a restart': [['box', 'box', 'attic', 1], ['seconds', 60], ['snooze', 'attic'], ['box', 'box', 'attic', 0], ['seconds', 60], ['dry', 'attic'], ['restart'], ['box', 'box', 'attic', 1], ['run', 5], ['mark', 'attic', { snoozed: true }], ['box', 'box', 'attic', 0], ['seconds', 60], ['box', 'box', 'attic', 1], ['seconds', 60], ['mark', 'attic', { snoozed: true }]],
+    'a snooze while another source begins': [['pick', 'drop', 'attic'], ['box', 'box', 'attic', 1], ['seconds', 60], ['snooze', 'attic'], ['say', 'drop', 1], ['seconds', 5], ['mark', 'attic', { snoozed: true }], ['seconds', 15], ['mark', 'attic', { snoozed: false }]],
+    'what the owner has seen does not count for a source in doubt': [['every', 4], ['box', 'box2', 'kitchen', 0], ['say', 'wet', 0], ['seconds', 20], ['box', 'box2', 'kitchen', 1], ['seconds', 60], ['ack', 'kitchen'], ['mark', 'kitchen', { acked: true }], ['say', 'wet', 1, true], ['seconds', 20], ['mark', 'kitchen', { acked: false }], ['ack', 'kitchen'], ['box', 'box2', 'kitchen', 0], ['seconds', 60], ['mark', 'kitchen', { acked: true }]],
+    'one that changes for a moment is no news': [['pick', 'drop', 'attic'], ['box', 'box', 'attic', 1], ['seconds', 60], ['ack', 'attic'], ...Array(4).fill([['say', 'drop', 1], ['seconds', 2], ['say', 'drop', 0], ['seconds', 5]]).flat(), ['mark', 'attic', { acked: true }], ['say', 'drop', 1], ['seconds', 20], ['mark', 'attic', { acked: false }], ['ack', 'attic'], ['say', 'drop', 0], ['seconds', 5], ['say', 'drop', 1], ['seconds', 20], ['mark', 'attic', { acked: true }], ['say', 'drop', 0], ['seconds', 60], ['say', 'drop', 1], ['seconds', 20], ['mark', 'attic', { acked: false }]],
+    'a sensor that moved from one controller to another': [['box', 'box', 'attic', 1], ['seconds', 90], ['unplug', 'box', 'attic'], ['box', 'box2', 'attic', 0], ['run', 70], ['wet', 'attic'], ['forget', 'attic', 'box'], ['run', 5], ['dry', 'attic'], ['restart'], ['run', 5], ['dry', 'attic'], ['box', 'box', 'attic', 1], ['run', 5], ['wet', 'attic']],
+    'one of two devices that is gone': [['say', 'drop', 1, false, 'a'], ['say', 'drop', 1, false, 'b'], ['run', 5], ['forget', 'cellar', 'drop@a'], ['run', 5], ['wet', 'cellar'], ['forget', 'cellar', 'drop@b'], ['run', 5], ['dry', 'cellar'], ['hidden', 'cellar']],
+    'a power cut after a source was let go, before its alert was closed': [['box', 'box', 'attic', 1], ['seconds', 60], ['there', 'box', false], ['say', 'drop', 0], ['pick', 'drop', 'attic'], ['reopen', 'attic'], ['restart'], ['run', 5], ['dry', 'attic']],
+    'the very first word of a program, not saved before a restart': [['disk', false], ['say', 'wet', 1], ['seconds', 60], ['wet', 'kitchen'], ['there', 'home', false], ['restart'], ['seconds', 60], ['wet', 'kitchen']],
+    'a backup from before the messages named their device': [['say', 'drop', 0], ['run', 1], ['backup'], ['say', 'drop', 1, false, 'a'], ['restore'], ['run', 5], ['wet', 'cellar'], ['say', 'drop', 0, false, 'a'], ['run', 5], ['dry', 'cellar']],
+    'a backup from when they did': [['say', 'drop', 0, false, 'a'], ['say', 'drop', 0, false, 'b'], ['run', 1], ['backup'], ['say', 'drop', 1, false, 'b'], ['restore'], ['run', 5], ['wet', 'cellar'], ['say', 'drop', 0, false, 'b'], ['run', 5], ['dry', 'cellar'], ['backup'], ['restore', true], ['run', 5], ['wet', 'cellar'], ['say', 'drop', 0, false, 'b'], ['run', 5], ['wet', 'cellar'], ['say', 'drop', 0, false, 'a'], ['run', 5], ['dry', 'cellar']],
     'another reading for the sensor of a controller that is gone': [['box', 'box', 'attic', 1], ['run', 5], ['there', 'box', false], ['say', 'drop', 0], ['pick', 'drop', 'attic'], ['run', 5], ['dry', 'attic']],
   });
   for (const [name, steps] of Object.entries(CASES)) test(name, async () => assert.equal(await run({ steps }), null));
@@ -107,6 +124,9 @@ else {
     await Promise.all([next(), next(), next()]);
   });
 }
+
+/** "drop@a" is device a, which sends to the address of "drop". */
+function of(source) { return source.split('@')[0]; }
 
 /** Puts the backup in place. The world is again as it was then, except for what the equipment has said since. */
 function restore(w, dir, { carryWords, forgetLastUsed }, onNewComputer) {
@@ -122,8 +142,8 @@ function restore(w, dir, { carryWords, forgetLastUsed }, onNewComputer) {
   w.last = Object.fromEntries(Object.keys({ ...last, ...said }).map((k) => [k, said[k] ?? both]));
   w.words = Object.fromEntries(SENSORS.map((s) => {
     const boxes = Object.keys({ ...words[s], ...today[s] }).filter((k) => k.startsWith('box')).map((k) => [k, today[s]?.[k] ?? both]);
-    const link = Object.keys(picked).find((k) => picked[k] === s && w.last[k]);
-    return [s, { ...Object.fromEntries(boxes), ...(link && { [link]: w.last[link] }) }];
+    const links = Object.keys(w.last).filter((k) => picked[of(k)] === s);
+    return [s, { ...Object.fromEntries(boxes), ...Object.fromEntries(links.map((k) => [k, w.last[k]])) }];
   }));
   Object.assign(w, structuredClone({ picked, sim }));
 }
@@ -138,7 +158,7 @@ async function life({ dir, world: w }) {
   const { col, db } = await import('../server/store.js');
   const S = await import('../server/security.js');
   const telemetry = await import('../server/telemetry.js');
-  const { watch, startAlerts } = await import('../server/alerts.js');
+  const { registerAlerts, watch, startAlerts } = await import('../server/alerts.js');
   const { registerLinks } = await import('../server/links.js');
   const { carryWords } = await import('../server/backup.js');
   const { forgetLastUsed } = await import('../server/older-copy.js');
@@ -147,7 +167,7 @@ async function life({ dir, world: w }) {
   const { registerDesignBack } = await import('../server/design-back.js');
   // What a power cut would leave: only what was saved with a wait for the disk.
   const store = Object.getPrototypeOf(col.links), { put } = store, onDisk = new Map();
-  const wordsIn = (doc) => JSON.stringify(doc.words ?? doc.fields?.map(({ name, value, n, unsure }) => ({ name, value, n, unsure })));
+  const wordsIn = (doc) => JSON.stringify(doc.words ?? doc.fields?.map(({ name, value, n, unsure, words }) => ({ name, value, n, unsure, words })));
   store.put = function (id, doc) {
     const out = put.call(this, id, doc);
     if (db.prepare('PRAGMA synchronous').get().synchronous === 2) onDisk.set(id, wordsIn(doc));
@@ -159,6 +179,7 @@ async function life({ dir, world: w }) {
   telemetry.registerTelemetry(route);
   registerDesignBack(route);
   registerChannels(route);
+  registerAlerts(route);
 
   const channel = (key) => ({ key, label: key, kind: 'sensor', type: 'boolean', warnHigh: 0.5 });
   if (!w.words) {
@@ -189,14 +210,15 @@ async function life({ dir, world: w }) {
   }
   const isBox = (source) => source.startsWith('box');
   function heard(source, sensor, v, doubtful) {
-    const of = isBox(source) ? `${source} ${sensor}` : source, was = isBox(source) ? w.words[sensor][source] : w.last[of];
+    const was = isBox(source) ? w.words[sensor][source] : w.last[source];
     const word = doubtful && was ? { on: was.on || !!v, off: was.off || !v } : { on: !!v, off: !v };
-    if (!isBox(source)) w.last[of] = word;
+    if (!isBox(source)) w.last[source] = word;
     if (sensor) w.words[sensor][source] = word;
   }
   const exists = (key) => p.channels.some((c) => c.key === key);
   const alerts = () => new Set(db.prepare("SELECT subject FROM alerts WHERE project = 'p' AND kind = 'high' AND simulated = 0 AND cleared IS NULL").all().map((a) => a.subject));
 
+  const openOne = (s) => db.prepare("SELECT * FROM alerts WHERE subject = ? AND kind = 'high' AND simulated = 0 AND cleared IS NULL").get(s);
   const said = (x) => (x.doubtful ? [!!x.v, null] : x.age ? [!!x.v, x.age] : !!x.v);
   function second(i) {
     w.clock += SECOND;
@@ -229,27 +251,51 @@ async function life({ dir, world: w }) {
   const STEPS = {
     run(minutes) { for (let i = 0; i < minutes * 60; i++) second(i); if (minutes >= 5) check(); },
     seconds(n) { for (let i = 0; i < n; i++) second(i); },
-    say(name, v, doubtful) {
+    say(name, v, doubtful, device) {
       if (name === 'wet') return void (w.program = { v, age: 0, doubtful });
       try {
-        routes['POST /api/in/:secret']({ params: { secret: w.secret }, raw: Buffer.from(JSON.stringify({ drop: w.number ? v : !!v })), query: new URLSearchParams() });
+        routes['POST /api/in/:secret']({ params: { secret: w.secret }, raw: Buffer.from(JSON.stringify({ drop: w.number ? v : !!v, ...(device && { device_id: device }) })), query: new URLSearchParams() });
       } catch (e) {
         if (e.code !== 'not_saved') throw e; // on a full disk
         w.refused = (w.refused ?? 0) + 1;
       }
-      heard('drop', w.picked.drop, v);
+      heard(device ? `drop@${device}` : 'drop', w.picked.drop, v);
     },
     box(box, s, v, doubtful) { w.boxes[box][s] = { v, age: 0, doubtful }; },
+    /** Any message to the address of "drop". */
+    raw_say(body) { routes['POST /api/in/:secret']({ params: { secret: w.secret }, raw: Buffer.from(JSON.stringify(body)), query: new URLSearchParams() }); },
+    /** As The Things Stack sends it, for all devices of an application. */
+    lora(device, leak) { STEPS.raw_say({ end_device_ids: { device_id: device, application_ids: { application_id: 'house' } }, uplink_message: { f_port: 1, decoded_payload: { leak }, rx_metadata: [{ gateway_ids: { gateway_id: 'roof' }, rssi: -60 }] } }); },
+    pickweb() { pick('drop', null); routes['POST /api/links/:id/fields']({ params: { id: 'drop' }, body: { add: [{ name: 'uplink_message.decoded_payload.leak', to: 'cellar' }] }, ip: 'test' }); },
+    crowd(n, v, from = 0) { for (let i = from; i < from + n; i++) STEPS.raw_say({ device_id: `d${i}`, drop: v }); },
+    by(s, names) { assert.deepEqual(routes['GET /api/alerts']({}).open.find((a) => a.subject === s).by, names); },
+    snooze(s) { routes['POST /api/alerts/:id/snooze']({ params: { id: String(openOne(s).id) }, body: { minutes: 1440 } }); },
+    ack(s) { routes['POST /api/alerts/:id/acknowledge']({ params: { id: String(openOne(s).id) }, body: {} }); },
+    mark(s, want) { const a = openOne(s); for (const [k, is] of Object.entries(want)) assert.equal(!!a[k], is, `${k} of ${s}: ${a.detail}`); },
+    /** The owner says that a source is gone. @param source without one, the first that the alert names, if there is an alert */
+    forget(s, source) {
+      if (!source) {
+        if (!alerts().has(s)) return;
+        const { name } = routes['GET /api/alerts']({}).open.find((a) => a.subject === s && a.kind === 'high' && !a.simulated).sources[0], device = /\(drop, (.*)\)$/.exec(name);
+        source = device ? `drop@${device[1]}` : name.endsWith('(drop)') ? 'drop' : name.endsWith('(wet)') ? 'wet' : name;
+      }
+      const name = source.includes('@') ? `(drop, ${source.split('@')[1]})` : source === 'drop' ? 'Drop (drop)' : source === 'wet' ? '(wet)' : source;
+      const { id, sources } = routes['GET /api/alerts']({}).open.find((a) => a.subject === s && a.kind === 'high' && !a.simulated);
+      routes['POST /api/alerts/:id/forget']({ params: { id: String(id) }, body: { source: sources.find((x) => x.name.endsWith(name)).id }, ip: 'test' });
+      delete w.words[s][source];
+      delete w.last[source];
+    },
+    reopen(s) { db.prepare('UPDATE alerts SET cleared = NULL, reason = NULL WHERE subject = ?').run(s); },
     unplug(box, s) { delete w.boxes[box][s]; },
     /** A new sensor at the box, for one that may have a source already. */
     take(s) { w.boxes.box[s] ??= { v: 0, age: 0 }; second(0); },
     pick(name, s) {
       pick(name, s);
       if (w.picked[name] === s) return;
-      for (const k of SENSORS) delete w.words[k][name];
+      for (const k of SENSORS) for (const x of Object.keys(w.words[k])) if (of(x) === name) delete w.words[k][x];
       for (const k of Object.keys(w.picked)) if (s && w.picked[k] === s) w.picked[k] = null;
       w.picked[name] = s;
-      if (s) w.words[s] = w.last[name] ? { [name]: w.last[name] } : {}; // a box that is there says it again
+      if (s) w.words[s] = Object.fromEntries(Object.entries(w.last).filter(([k]) => of(k) === name)); // a box that is there says it again
     },
     sim(on) {
       w.sim = on;
@@ -267,7 +313,7 @@ async function life({ dir, world: w }) {
     once(s) { assert.equal(db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE subject = ? AND kind = 'high'").get(s).n, 1); },
     /** What a link said is saved as a version did that kept only the value and its time. */
     older() {
-      col.links.update('drop', { fields: col.links.get('drop').fields.map(({ n, unsure, ...f }) => f) });
+      col.links.update('drop', { fields: col.links.get('drop').fields.map(({ n, unsure, words, from, ...f }) => f) });
       for (const { words, ...n } of col.nodes.all()) col.nodes.put(n.id, n);
       db.prepare("UPDATE alerts SET detail = 'On'").run();
     },
@@ -294,7 +340,7 @@ async function life({ dir, world: w }) {
       }
       if (id === 'home') { routes['DELETE /api/nodes/:id']({ params: { id }, ip: 'test' }); w.there.home = false; } else routes['DELETE /api/links/:id']({ params: { id }, ip: 'test' });
       const name = id === 'home' ? 'wet' : id;
-      delete w.words[w.picked[name]][name];
+      for (const k of Object.keys(w.words[w.picked[name]] ?? {})) if (of(k) === name) delete w.words[w.picked[name]][k];
       w.picked[name] = null;
     },
     /** A power cut would not take back what this source said. */
@@ -321,7 +367,7 @@ async function life({ dir, world: w }) {
     if (w.done.at(-1)?.[0] !== 'run' && random() < 0.5) return ['run', one([1, 5, 5, 6, 12, 70])];
     const gone = SENSORS.find((s) => !exists(s));
     const steps = [
-      ...Array(3).fill(() => ['say', 'drop', one([0, 1, 1])]), ...Array(3).fill(() => ['say', 'wet', one([0, 1, 1])]), () => ['say', 'wet', one([0, 1]), true], () => ['seconds', one([1, 3, 11, 45])],
+      ...Array(3).fill(() => ['say', 'drop', one([0, 1, 1])]), ...Array(3).fill(() => ['say', 'drop', one([0, 1]), false, one(['a', 'b'])]), () => ['forget', one(SENSORS)], ...Array(3).fill(() => ['say', 'wet', one([0, 1, 1])]), () => ['say', 'wet', one([0, 1]), true], () => ['seconds', one([1, 3, 11, 45])],
       ...Array(4).fill(() => ['sim', !w.sim]), ...Array(2).fill(() => ['restart']),
       () => ['pick', one(['drop', 'wet']), one([...SENSORS, ...SENSORS, null].filter((s) => s === null || exists(s)))],
       () => ['pick', one(['drop', 'wet']), one(SENSORS.filter(exists))],

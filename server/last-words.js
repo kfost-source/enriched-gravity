@@ -5,19 +5,19 @@
 import { col, dispensable } from './store.js';
 import { log } from './log.js';
 import { warnStates } from './schema.js';
-import { canBe, hear, spoken } from './word.js';
+import { canBe, hear, letGo, spoken, wordsIn } from './word.js';
 
 const onOff = (c) => c.kind === 'sensor' && c.type === 'boolean';
-export const fieldId = (link, f) => `${link.id} ${f.name}`;
+const fieldId = (link, f, device) => `${link.id} ${f.name}${device ? `\n${device}` : ''}`; // no name has a line break
 
-/** Every word about a sensor in the design: [{ key, id, name, word, in: [collection, document] }] */
-function all(project) {
+/** Every word about a sensor in the design: [{ key, id, name, word, in: [collection, document] }] @param even those that have said nothing, or were let go */
+function all(project, even = false) {
   const keys = new Set(project.channels.filter(onOff).map((c) => c.key)), out = [];
-  for (const l of col.links.all()) if (l.projectId === project.id) for (const f of l.fields) {
-    if (keys.has(f.channel) && spoken(f)) out.push({ key: f.channel, id: fieldId(l, f), name: `${(l.node && col.nodes.get(l.node)?.name) || l.name} (${f.label || f.name})`, word: f, in: [col.links, l] });
+  for (const l of col.links.all()) if (l.projectId === project.id) for (const f of l.fields) if (keys.has(f.channel)) for (const [device, word] of wordsIn(f)) {
+    if (even || spoken(word)) out.push({ key: f.channel, id: fieldId(l, f, device), name: `${(l.node && col.nodes.get(l.node)?.name) || l.name} (${f.label || f.name}${device ? `, ${word.name || device}` : ''})`, word, in: [col.links, l] });
   }
   for (const n of col.nodes.all()) if (n.projectId === project.id) for (const [key, word] of Object.entries(n.words || {})) {
-    if (keys.has(key) && spoken(word)) out.push({ key, id: n.id, name: n.name, word, in: [col.nodes, n] });
+    if (keys.has(key) && (even || spoken(word))) out.push({ key, id: n.id, name: n.name, word, in: [col.nodes, n] });
   }
   return out;
 }
@@ -68,6 +68,15 @@ export function hearController(node, c, value, known) {
   return { news, must: news && (low || high) };
 }
 
+/** The owner says that this source is gone, or has nothing to do with the sensor any more. If it speaks again, that counts. Returns whether there was one. */
+export function forget(project, key, id) {
+  const x = all(project).find((y) => y.key === key && y.id === id);
+  if (!x) return false;
+  letGo(x.word);
+  save(...x.in, true);
+  return true;
+}
+
 /* ---------- after a start ---------- */
 
 /**
@@ -79,10 +88,10 @@ export function doubt(alerts) {
   for (const a of alerts) {
     const project = col.projects.get(a.project), c = project?.channels.find((x) => x.key === a.subject && onOff(x));
     if (!c) continue;
-    const words = all(project).filter((x) => x.key === c.key), state = Number(a.kind === 'high'), changed = new Map();
+    const words = all(project, true).filter((x) => x.key === c.key), state = Number(a.kind === 'high'), changed = new Map();
     // Older versions kept no number and no source. Then, only this once, the times have to do.
     if (!a.by) for (const { word, in: [where, doc] } of words) {
-      if (word.n !== undefined || canBe(word, !!state) || a.opened <= (word.t ?? 0)) continue;
+      if (word.n !== undefined || !spoken(word) || canBe(word, !!state) || a.opened <= (word.t ?? 0)) continue;
       word.unsure = true;
       changed.set(doc, where);
     }
@@ -94,9 +103,13 @@ export function doubt(alerts) {
     for (const { id, n } of a.by || []) {
       const found = words.find((x) => x.id === id), node = found ? null : col.nodes.get(id);
       if (!found && !node) continue;
-      sources++;
       const word = found?.word ?? ((node.words ??= {})[c.key] = { value: state }), [where, doc] = found?.in ?? [col.nodes, node];
-      if (found && (word.n ?? 0) >= n) continue;
+      if (found && (word.n ?? 0) >= n) {
+        if (spoken(word)) sources++; // otherwise it was let go
+        continue;
+      }
+      sources++;
+      if (!spoken(word)) word.value = state;
       word.n = n;
       word.unsure = true;
       changed.set(doc, where);
