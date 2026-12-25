@@ -58,8 +58,8 @@ async function send(method, path, body, background) {
   if (session.state?.csrf) headers['X-EG-CSRF'] = session.state.csrf;
   let res;
   try {
-    // A connection can die without a word. Reads and commands must not wait for it for ever.
-    const signal = method === 'GET' || path.endsWith('/commands') ? AbortSignal.timeout(path === '/api/state' || method !== 'GET' ? 10_000 : 20_000) : undefined;
+    // A connection can die without a word. Reads, commands and a page that waits for approval must not wait for it for ever.
+    const signal = method === 'GET' || path.endsWith('/commands') || path === '/api/auth/continue' ? AbortSignal.timeout(path === '/api/state' || method !== 'GET' ? 10_000 : 20_000) : undefined;
     res = await fetch(path, { signal, method, headers, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}), credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
   } catch {
     throw new ApiError(0, 'offline', 'Cannot reach the hub.');

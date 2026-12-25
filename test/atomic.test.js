@@ -205,6 +205,32 @@ test('finishing sign-in on an approved device is all or none', async () => {
   assert.equal(go().status, 'ok');
 });
 
+test('signing in is all or none, whatever the code and the browser', async () => {
+  const owner = col.meta.get('owner'), secret = S.b32decode(S.unseal(owner.totp, 'totp')), password = 'correct horse battery staple 42';
+  const spare = ['aaaa-bbbb-cccc', 'dddd-eeee-ffff'];
+  col.meta.update('owner', { totpLast: 0, recovery: spare.map((c) => S.sha256(S.normalizeRecovery(c))) });
+  const now = () => S.totpAt(secret, Math.floor(Date.now() / 30_000));
+  col.devices.put('d_known', { id: 'd_known', name: 'Laptop', status: 'trusted', tokenHash: S.sha256('known') });
+  col.devices.put('d_wait', { id: 'd_wait', name: 'Tablet', status: 'pending', tokenHash: S.sha256('wait'), approvalCode: 'ABC-DEF', expires: Date.now() + 600_000 });
+  const ways = [
+    [spare[0], {}, [saving('meta'), saving('devices'), saving('sessions'), AUDIT], 'ok'],
+    [spare[1], { [cfg.cookie.device]: 'wait' }, [saving('meta'), saving('devices'), saving('sessions'), AUDIT], 'ok'],
+    [now, { [cfg.cookie.device]: 'known' }, [saving('meta'), saving('devices'), saving('sessions'), AUDIT], 'ok'],
+    [now, {}, [saving('meta'), saving('devices'), AUDIT], 'device_pending'],
+  ];
+  for (const [i, [code, cookies, breaks, status]] of ways.entries()) {
+    if (code === now) col.meta.update('owner', { totpLast: 0 });
+    let ctx;
+    const go = () => routes.get('POST /api/auth/login')((ctx = context({ username: 'kurt', password, code: code === now ? now() : code, deviceName: 'New' }, cookies, { ip: `192.0.2.${i}` })));
+    for (const broken of breaks) {
+      await surviving(go, [broken]);
+      assert.equal(ctx.headers['Set-Cookie'], undefined, 'no cookie for something that was not saved');
+    }
+    assert.equal((await go()).status, status, 'the same code still works once the hub can save again');
+  }
+  assert.deepEqual(col.meta.get('owner').recovery, []);
+});
+
 test('account, device, connection and node changes are all or none', async () => {
   const owner = col.meta.get('owner');
   col.meta.update('owner', { totpLast: 0 });

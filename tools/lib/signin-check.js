@@ -64,6 +64,20 @@ export async function signInChecks(fx, check, shots, axe) {
       });
       await page.close();
     }
+    await check('every page that waits for the approval opens the app, also after a request that got lost', async () => {
+      const one = await fx.page(), two = await fx.page({ beside: one }), waits = `document.querySelector('.bigcode')`;
+      await one.goto(hub.origin);
+      await one.until(`document.querySelector('.gate-panel [type=submit]')`);
+      await one.eval(`(() => { const all = document.querySelectorAll('.gate-panel input'); ${JSON.stringify([OWNER, hub.password, await code()])}.forEach((v, i) => (all[i].value = v)); document.querySelector('.gate-panel [type=submit]').click(); })()`);
+      await one.until(waits, 'the approval code');
+      await two.goto(hub.origin);
+      await two.until(waits, 'the approval code on the second page');
+      await one.eval(`(() => { const real = window.fetch; let lost = false; window.fetch = (url, ...rest) => (!lost && String(url).endsWith('/auth/continue') ? ((lost = true), Promise.reject(new TypeError('lost'))) : real(url, ...rest)); })()`);
+      const { id } = (await hub.call('GET', '/api/security')).devices.find((d) => d.status === 'pending');
+      await hub.call('POST', `/api/devices/${id}/approve`, { code: await one.eval(`${waits}.innerText`) });
+      await Promise.all([one, two].map((page, i) => page.until(`document.querySelector('.side')`, `the app on page ${i + 1}`)));
+      await one.close(); // and with it the other, which shares its cookies
+    });
   } finally {
     await hub.destroy();
   }
