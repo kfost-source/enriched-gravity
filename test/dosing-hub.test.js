@@ -354,7 +354,9 @@ test('a sleep of the computer during a dose ends dosing, also where the stopwatc
   await hub.live(1);
   const d = await until((x) => x.status?.phase === 'stopped', 'stopped');
   assert.match(d.status.text, /was not running/);
-  assert.equal(d.used.acid.ml, 25, 'the most that the limits allow');
+  assert.equal(d.log.find((e) => e.type === 'dose').ml, 25, 'the most that the limits allow');
+  // Until the "off" shows in the report, the hub goes on counting. How long that is depends on when it noticed the sleep.
+  assert.ok(d.used.acid.ml >= 25 && d.used.acid.ml < 27, `${d.used.acid.ml} mL`);
 });
 
 test('a dose that a power cut ends counts as given in full, at whatever second it comes', async (t) => {
