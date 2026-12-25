@@ -47,12 +47,12 @@ test('a sensor that Home Assistant knows becomes a live reading (pretend Home As
   const kept = path.join(dir, 'kept'); // its token is typed on a terminal, which a test doesn't have
   fs.mkdirSync(kept, { mode: 0o700 });
   fs.writeFileSync(path.join(kept, 'homeassistant-token.txt'), 'a-secret.token_1\n', { mode: 0o600 });
-  fs.writeFileSync(path.join(kept, 'home.json'), JSON.stringify({ mqtt: null, modbus: null, share: true, homeassistant: { url: `http://127.0.0.1:${port}`, token_file: 'homeassistant-token.txt' } }));
+  fs.writeFileSync(path.join(kept, 'home.json'), JSON.stringify({ mqtt: null, modbus: null, share: true, homeassistant: { url: `http://127.0.0.1:${port}`, token_file: 'homeassistant-token.txt', id: '0a1b2c' } }));
   const program = start([path.join('enriched-gravity', 'hardware', 'home.py'), hub.origin, code, '--name', 'Cellar', '--folder', kept, '--interval', '0.5'], { cwd: dir });
   program.stdin.end();
 
   const link = await until('the list', async () => (await owner.call('GET', `/api/projects/${id}/links`)).data.links.find((l) => l.fields.length));
-  assert.deepEqual(link.fields.map((f) => [f.name, f.suggest.label, f.unit]), [['homeassistant:sensor.water', 'Water temp', '°C']], 'the switch is not offered');
+  assert.deepEqual(link.fields.map((f) => [f.name, f.suggest.label, f.unit]), [['homeassistant:0a1b2c:sensor.water', 'Water temp', '°C']], 'the switch is not offered');
   assert.equal(link.fields[0].value ?? null, null, 'no reading before the owner picks it');
   assert.equal((await owner.call('POST', `/api/links/${link.id}/fields`, { add: [{ name: link.fields[0].name }] })).status, 200);
   await until('the reading', async () => Object.values((await owner.call('GET', `/api/projects/${id}`)).data.project.values).some((v) => v.v === 19.5));

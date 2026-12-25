@@ -34,7 +34,7 @@ class NotUsable(Exception):
 def one(value):
     """An id as it is kept: a device writes its own in several ways."""
     value = re.sub(r"[^0-9a-z]", "", str(value).lower()) if isinstance(value, (str, int)) else ""
-    if not 4 <= len(value) <= 64:
+    if not 4 <= len(value) <= 64 or len(set(value)) == 1:  # 000000000000 is nobody
         raise ValueError("the device doesn't say who it is")
     return value
 
@@ -49,6 +49,11 @@ def part(value, *path):
         else:
             return None
     return value
+
+
+def own_number(value):
+    """The number that a sensor behind a device has of its own, or "". Its place in a list may go to another sensor one day."""
+    return re.sub(r"[^0-9a-z]", "", value.lower()) if isinstance(value, str) else ""
 
 
 def is_set(value):
@@ -120,22 +125,32 @@ class Shelly2:
     @staticmethod
     def look(ask):
         d = ask("/rpc/Shelly.GetStatus")
+        # What a Bluetooth sensor measures and which one it is are only in the settings. Numbers such as 200 are given out again.
+        config = ask("/rpc/Shelly.GetConfig") if any(key.startswith("bthomesensor:") for key in d) else None
+        return dict(d, id=one(part(d, "sys", "mac")), config=config)
+
+    @staticmethod
+    def look_outputs(ask):
+        d = ask("/rpc/Shelly.GetStatus")
         return dict(d, id=one(part(d, "sys", "mac")))
 
     @staticmethod
     def names(ask, data):
         if part(data, "devicepower:0", "external", "present") is not True and ("devicepower:0" in data or part(data, "sys", "wakeup_period")):
             raise NotUsable(SLEEPS)
-        return ask("/rpc/Shelly.GetConfig")
+        return data.get("config") or ask("/rpc/Shelly.GetConfig")
 
     def points(self, data, names=None):
         out, now, kinds = {}, part(data, "sys", "unixtime"), collections.Counter(key.partition(":")[0] for key in data)
         for key, status in data.items():
             kind, _, number = key.partition(":")
             if kind == "bthomesensor" and isinstance(status, dict):
-                label, unit = self.BTHOME.get(part(names, key, "obj_id"), ("sensor " + number, ""))
+                about = part(data, "config", key)
+                if not own_number(part(about, "addr")):
+                    continue
+                label, unit = self.BTHOME.get(part(about, "obj_id"), ("sensor " + number, ""))
                 # From a sensor that wakes up now and then. The documentation has both spellings.
-                out[key] = (part(names, key, "name") or "Bluetooth " + label, unit, status.get("value"), since(now, status.get("last_updated_ts", status.get("last_update_ts"))))
+                out["bthome:%s.%s.%s" % (own_number(about["addr"]), part(about, "obj_id"), part(about, "idx"))] = (part(about, "name") or "Bluetooth " + label, unit, status.get("value"), since(now, status.get("last_updated_ts", status.get("last_update_ts"))))
             if kind not in PARTS or not number.isdigit():
                 continue
             title, inside = PARTS[kind]
@@ -208,7 +223,7 @@ class Shelly1:
         for group, key, label, unit in (("ext_temperature", "tC", "Temperature", "°C"), ("ext_humidity", "hum", "Humidity", "%")):
             for i, s in (data[group].items() if isinstance(data.get(group), dict) else ()):
                 if i.isdigit():
-                    out["%s:%s" % (group, i)] = ("%s %s" % (label, i), unit, part(s, key), 0)
+                    out["%s:%s" % (group, own_number(part(s, "hwID")) or i)] = ("%s %s" % (label, i), unit, part(s, key), 0)
         out["temperature"] = ("Temperature inside", "°C", data.get("temperature"), 0)
         return out
 
@@ -272,11 +287,14 @@ class Tasmota:
                 continue
             # A Bluetooth sensor that Tasmota only passes on: nobody says when it was heard.
             age = None if any(k.lower() in ("rssi", "mac") for k in inside) else 0
+            # With two of a kind, Tasmota writes DS18B20-1 and DS18B20-2, and counts anew when one comes or goes.
+            own = next((n for n in (own_number(v) for k, v in inside.items() if k.lower() in ("id", "mac")) if n), "")
+            place = "%s@%s" % (re.sub(r"-\d+$", "", group), own) if own else group
             for name, value in inside.items():
                 for i, v in numbered(value) or [(None, value)]:
                     where = name if i is None else "%s:%d" % (name, i)
                     if not isinstance(v, str):
-                        out["%s.%s" % (group, where)] = ("%s %s" % (group, where.replace(":", " ")), units.get(name, ""), v, age)
+                        out["%s.%s" % (place, where)] = ("%s %s" % (group, where.replace(":", " ")), units.get(name, ""), v, age)
         for n, (label, on, _) in self.outputs(data, names).items():
             out["POWER%d" % n] = (joined(label, "on"), "", on, 0)
         return out

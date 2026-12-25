@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Sensors and outputs that the owner adds, changes or removes by hand, without an AI connection and
+// without JSON. Only a signed-in browser gets here. A design replaces the whole list of channels; this
+// changes one in the list as it is now, so two open pages or an AI at work cannot overwrite each other.
+import { col, db, audit } from './store.js';
+import * as S from './security.js';
+import { HttpError } from './security.js';
+import { Invalid, validateChannels } from './schema.js';
+import { checkDesign, hasLimits, offWouldMove, programsWith, remembersOutput, saveDesign, whyNotOff } from './automation.js';
+import { inPlan } from './dosing-hub.js';
+import { restValue } from './limits.js';
+import { arrivals, broadcast, commandWaits, forgetReading, restSimulated, safeValues } from './telemetry.js';
+import { view } from './projects.js';
+
+const FIELDS = ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'usual'];
+const known = db.prepare(`SELECT EXISTS (SELECT 1 FROM samples WHERE project = :p AND channel = :k) OR EXISTS (SELECT 1 FROM hourly WHERE project = :p AND channel = :k)
+  OR EXISTS (SELECT 1 FROM automation_log WHERE project = :p AND output = :k) OR EXISTS (SELECT 1 FROM alerts WHERE project = :p AND subject = :k) AS n`);
+
+const refuse = (status, code, message) => { throw new HttpError(status, code, message); };
+/** Decimals that show a step of this size. */
+const decimals = (step) => [0, 1, 2, 3].find((n) => Math.abs(Number(step.toFixed(n)) - step) < 1e-9) ?? 4;
+
+/** The machine's own list says what it has; a sensor made up beside it would not exist there. */
+export const fromMachine = (p) => p.scene.objects.some((o) => o.type === 'model') || p.channels.some((c) => c.sim?.model === 'machine');
+
+/** What the form asks for, as a channel of a design. */
+function channelFrom(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) refuse(400, 'bad_channel', 'Say what to add.');
+  const odd = Object.keys(input).find((k) => !FIELDS.includes(k));
+  if (odd) refuse(400, 'bad_channel', `"${odd.slice(0, 40)}" cannot be set here.`);
+  const { usual, ...c } = input;
+  if (!S.cleanText(c.label, 60, '')) refuse(400, 'bad_channel', 'Give it a name.');
+  if (typeof c.key !== 'string' || !/^[a-z][a-z0-9_]{0,39}$/.test(c.key)) refuse(400, 'bad_channel', 'The key begins with a small letter and has only a to z, 0 to 9 and _, up to 40 in all.');
+  if (c.kind === 'actuator' && c.type !== 'boolean' && c.step != null && !(c.step >= 1e-6)) refuse(400, 'bad_channel', 'The step has to be at least 0.000001.');
+  if (c.type !== 'boolean' && !(Number.isFinite(c.min) && Number.isFinite(c.max) && c.max > c.min)) refuse(400, 'bad_channel', 'The highest value has to be above the lowest.');
+  let made;
+  try {
+    [made] = validateChannels([c]);
+    const { type, min, max } = made;
+    if (made.kind === 'actuator') {
+      if (usual != null || c.warnLow != null || c.warnHigh != null) refuse(400, 'bad_channel', 'An output has no usual value and no warnings.');
+      if (type === 'number') {
+        if (made.step > max - min) refuse(400, 'bad_channel', 'The step is larger than the whole range.');
+        c.precision = Math.max(decimals(made.step), decimals(min), decimals(max));
+      }
+      c.initial = restValue(made); // it starts "off", whatever its range is
+    } else if (type === 'boolean') {
+      if (c.warnLow != null || c.warnHigh != null) refuse(400, 'bad_channel', 'An on/off sensor has no warnings.');
+      if (usual != null && ![0, 1, true, false].includes(usual)) refuse(400, 'bad_channel', 'The usual value is on or off.');
+      c.sim = { model: 'constant', value: usual ? 1 : 0 };
+    } else {
+      const base = usual ?? (min + max) / 2;
+      if (typeof base !== 'number' || !(base >= min && base <= max)) refuse(400, 'bad_channel', `The usual value has to be from ${min} to ${max}.`);
+      for (const w of [made.warnLow, made.warnHigh]) if (w !== undefined && (w < min || w > max)) refuse(400, 'bad_channel', `A warning has to be from ${min} to ${max}.`);
+      if (made.warnLow >= made.warnHigh) refuse(400, 'bad_channel', '"Warn below" has to be lower than "Warn above".');
+      c.precision = max - min <= 5 ? 2 : max - min <= 200 ? 1 : 0;
+      c.widget = 'gauge';
+      c.sim = { model: 'noise', base, amplitude: (max - min) * 0.02 };
+    }
+    return validateChannels([c])[0];
+  } catch (e) {
+    if (e instanceof Invalid) refuse(400, 'bad_channel', e.message.replace(/^channels\[0\]\.?/, ''));
+    throw e;
+  }
+}
+
+const CHANGES = ['label', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'usual'];
+const SOURCES = ['source', 'requires', 'fillBy', 'drainBy'];
+
+/** The channel `old` with what the owner changed. Fields that are not sent stay. With null, a warning goes, and the group and the usual value are the ordinary ones again. */
+function changed(old, input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) refuse(400, 'bad_channel', 'Say what to change.');
+  const odd = Object.keys(input).find((k) => !CHANGES.includes(k));
+  if (odd) refuse(400, 'bad_channel', `"${odd.slice(0, 40)}" cannot be changed here.`);
+  const { usual: asked, ...rest } = input, c = structuredClone({ ...old, ...rest }), sensor = old.kind === 'sensor';
+  const usual = asked === null && sensor && old.type === 'number' && ['noise', 'constant'].includes(c.sim?.model) ? (c.min + c.max) / 2 : asked;
+  if (!S.cleanText(c.label, 60, '')) refuse(400, 'bad_channel', 'Give it a name.');
+  const only = (names, why) => { if (names.some((k) => input[k] != null && input[k] !== old[k])) refuse(400, 'bad_channel', why); };
+  if (old.type === 'boolean') only(['unit', 'min', 'max', 'step', 'warnLow', 'warnHigh'], 'On or off has no range and no warnings.');
+  if (old.labels) only(['unit', 'min', 'max', 'step'], 'The range of this sensor comes from the names of its states.');
+  if (!sensor && ['usual', 'warnLow', 'warnHigh'].some((k) => input[k] != null)) refuse(400, 'bad_channel', 'An output has no usual value and no warnings.');
+  if (old.type === 'number') {
+    for (const k of ['min', 'max']) if (!Number.isFinite(c[k])) refuse(400, 'bad_channel', 'The highest value has to be above the lowest.');
+    if (c.max <= c.min) refuse(400, 'bad_channel', 'The highest value has to be above the lowest.');
+    const moved = ['min', 'max', 'step'].some((k) => c[k] !== old[k]);
+    if (sensor) {
+      const inside = (v) => typeof v === 'number' && v >= c.min && v <= c.max;
+      if (usual != null) {
+        if (c.sim && !['noise', 'constant'].includes(c.sim.model)) refuse(400, 'bad_channel', 'This sensor is simulated from others, so it has no usual value.');
+        if (!inside(usual)) refuse(400, 'bad_channel', `The usual value has to be from ${c.min} to ${c.max}.`);
+        c.sim = c.sim?.model === 'constant' ? { ...c.sim, value: usual } : { model: 'noise', amplitude: (c.max - c.min) * 0.02, ...c.sim, base: usual };
+      } else if (moved && ['noise', 'constant'].includes(c.sim?.model) && !inside(c.sim.base ?? c.sim.value ?? c.min)) refuse(400, 'bad_channel', `Its usual value has to be from ${c.min} to ${c.max}, too.`);
+      const warnings = ['warnLow', 'warnHigh'].filter((k) => c[k] != null);
+      for (const k of warnings) if ((moved || input[k] != null) && !inside(c[k])) refuse(400, 'bad_channel', `A warning has to be from ${c.min} to ${c.max}.`);
+      if (warnings.length === 2 && c.warnLow >= c.warnHigh) refuse(400, 'bad_channel', '"Warn below" has to be lower than "Warn above".');
+    } else if (moved) {
+      if (!(c.step >= 1e-6)) refuse(400, 'bad_channel', 'The step has to be at least 0.000001.');
+      if (c.step > c.max - c.min) refuse(400, 'bad_channel', 'The step is larger than the whole range.');
+      c.precision = Math.max(old.precision, decimals(c.step), decimals(c.min), decimals(c.max));
+    }
+    if (c.initial != null && !(c.initial >= c.min && c.initial <= c.max)) c.initial = sensor ? undefined : restValue(c);
+  } else if (sensor && usual != null) {
+    if (![0, 1, true, false].includes(usual)) refuse(400, 'bad_channel', 'The usual value is on or off.');
+    if (c.sim && c.sim.model !== 'constant') refuse(400, 'bad_channel', 'This sensor is simulated from others, so it has no usual value.');
+    c.sim = { model: 'constant', value: usual ? 1 : 0 };
+  }
+  return c;
+}
+
+const named = (c) => `${c.kind === 'sensor' ? 'sensor' : 'output'} "${c.label}" (${c.key})`;
+export const keyInUse = (p, key) => p.channels.some((c) => c.key === key);
+/** Equipment whose reading once went to a sensor with this key would go on into the new one. */
+const fedByLink = (p, key) => col.links.all().some((l) => l.projectId === p.id && l.fields.some((f) => f.channel === key));
+/** Whether an earlier sensor or output had this key: its readings, also one that is not in the history, its running time, its "off" and one that still waits stay its own. */
+export const keyUsedOnce = (p, key) => !!known.get({ p: p.id, k: key }).n || remembersOutput(p, key) || commandWaits(p.id, key) || fedByLink(p, key) || Object.hasOwn(arrivals(p.id), key);
+
+/** Adds these to the project, in a transaction together with what `more` writes. */
+export function addChannels(p, added, ip, more) {
+  if (p.channels.length + added.length > 80) refuse(409, 'too_many_channels', 'A project holds up to 80 sensors and outputs.');
+  let channels;
+  try {
+    channels = validateChannels([...p.channels, ...added]);
+  } catch (e) {
+    if (e instanceof Invalid) refuse(400, 'invalid_design', e.message.replace(/^channels\[\d+\]\.?/, ''));
+    throw e;
+  }
+  saveDesign(p, checkDesign(p, channels, 'owner'), () => {
+    col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
+    audit('owner', 'design_updated', `${p.name}: ${added.map(named).join(', ')} added`, ip);
+    more?.();
+  });
+  // The simulator goes on as it is, and gives the new ones their first value by itself.
+  broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
+}
+
+export function registerChannels(route) {
+  /** The project and one of its channels, if the page showed the design as it is now. */
+  const find = (ctx) => {
+    const p = col.projects.get(ctx.params.id), old = p?.channels.find((c) => c.key === ctx.params.key);
+    if (!p) throw new HttpError(404, 'not_found');
+    if (fromMachine(p)) refuse(409, 'from_machine', 'The sensors and outputs of this project come from the machine itself, so they cannot be changed here.');
+    if (ctx.body.revision !== p.revision) refuse(409, 'design_changed', 'The project was changed meanwhile, in another window or by an AI. Look at it again, then try once more.');
+    if (!old) refuse(404, 'unknown_channel', 'It is not in this project any more.');
+    return { p, old };
+  };
+  const planned = (c) => `${c.label} is used by the dosing plan. Change or delete the plan on the Dosing tab first.`;
+  const mustBeOff = (p, c) => {
+    const why = c.kind === 'actuator' && whyNotOff(p, c);
+    if (why) refuse(409, 'output_not_off', why);
+  };
+  const save = (p, channels, detail, ip) => {
+    saveDesign(p, checkDesign(p, channels, 'owner'), () => {
+      col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
+      audit('owner', 'design_updated', `${p.name}: ${detail}`, ip);
+    });
+    broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
+  };
+
+  route('PATCH', '/api/projects/:id/channels/:key', { auth: 'session' }, (ctx) => {
+    const { p, old } = find(ctx), draft = changed(old, ctx.body.channel);
+    let channels;
+    try {
+      channels = validateChannels(p.channels.map((c) => (c === old ? draft : c)));
+    } catch (e) {
+      if (e instanceof Invalid) refuse(400, 'bad_channel', e.message.replace(/^channels\[\d+\]\.?/, ''));
+      throw e;
+    }
+    const c = channels.find((x) => x.key === old.key);
+    if (inPlan(p, old.key) && ['unit', 'min', 'max'].some((k) => c[k] !== old[k])) refuse(409, 'channel_used', planned(old));
+    const range = c.kind === 'actuator' && ['min', 'max', 'step'].some((k) => c[k] !== old[k]);
+    if (range) mustBeOff(p, old);
+    const moves = range && offWouldMove(p, old, c);
+    if (moves) refuse(409, 'off_would_move', moves);
+    save(p, channels, `${named(c)} changed`, ctx.ip);
+    if (range && p.sim?.enabled) restSimulated(p, c);
+    return { project: view(p) };
+  });
+
+  route('POST', '/api/projects/:id/channels/:key/remove', { auth: 'session' }, (ctx) => {
+    const { p, old } = find(ctx);
+    mustBeOff(p, old);
+    if (inPlan(p, old.key)) refuse(409, 'channel_used', planned(old));
+    const used = programsWith(p, old.key);
+    if (used.length) refuse(409, 'channel_used', `${old.label} is used on the Automation tab, by: ${used.join(', ')}. Change or delete that first.`);
+    if (old.kind === 'actuator' && hasLimits(p, old.key)) {
+      const rest = restValue(old), to = old.type === 'boolean' ? 'off' : rest, own = safeValues(p)[old.key] !== rest;
+      refuse(409, 'design_conflict', `${old.label} has limits of its own. Open “Limits” for it on the Automation tab, delete its conditions, empty the other fields${own ? `, choose ${to} as its safe value` : ''} and save. Then switch it off, and remove it.`);
+    }
+    const from = p.channels.filter((c) => SOURCES.some((f) => c.sim?.[f] === old.key)).map((c) => c.label);
+    if (from.length) refuse(409, 'channel_used', `In Simulation, these are worked out from ${old.label}: ${from.join(', ')}. Remove them first, or ask your AI to change them.`);
+    const channels = p.channels.filter((c) => c !== old);
+    save(p, channels, `${named(old)} removed`, ctx.ip);
+    forgetReading(p.id, old.key);
+    return { project: view(p) };
+  });
+
+  route('POST', '/api/projects/:id/channels', { auth: 'session' }, (ctx) => {
+    const p = col.projects.get(ctx.params.id);
+    if (!p) throw new HttpError(404, 'not_found');
+    if (fromMachine(p)) refuse(409, 'from_machine', 'The sensors and outputs of this project come from the machine itself, so none can be added here.');
+    const { revision, channel } = ctx.body;
+    if (revision !== p.revision) refuse(409, 'design_changed', 'The project was changed meanwhile, in another window or by an AI. Look at it again, then add this once more.');
+    const c = channelFrom(channel);
+    if (keyInUse(p, c.key)) refuse(409, 'key_used', `The key "${c.key}" is in use already. Choose another one.`);
+    if (keyUsedOnce(p, c.key)) refuse(409, 'key_used', `The key "${c.key}" belonged to an earlier sensor or output, and its history is kept. Choose another one.`);
+    addChannels(p, [c], ctx.ip);
+    return { project: view(p), key: c.key };
+  });
+}

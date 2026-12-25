@@ -8,10 +8,10 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { NDM3_START, NDM3_UNLINKED, readNdm3 } from '../../server/machines/ndm3.js';
 import { createNdm3 } from '../../server/machines/ndm3-sim.js';
 import { STATION } from './designs.js';
+import { openDatabase } from './database.js';
 
 export const ROOT = path.resolve(import.meta.dirname, '../..');
 /** The name the owner of a test hub signs in with. */
@@ -31,11 +31,11 @@ export async function freePort() {
   throw new Error('No free port found.');
 }
 
-export function totp(secret) {
+export function totp(secret, at = Date.now()) {
   let bits = '';
   for (const ch of secret) bits += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(ch).toString(2).padStart(5, '0');
   const msg = Buffer.alloc(8);
-  msg.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  msg.writeBigUInt64BE(BigInt(Math.floor(at / 30000)));
   const d = crypto.createHmac('sha1', Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)))).update(msg).digest();
   return String((d.readUInt32BE(d[19] & 15) & 0x7fffffff) % 1e6).padStart(6, '0');
 }
@@ -134,7 +134,7 @@ export class Hub {
     this.password = crypto.randomBytes(18).toString('base64url');
     const r = await this.call('POST', '/api/setup/begin', { setupToken, username: OWNER, password: this.password });
     this.secret = r.totpSecret;
-    await this.call('POST', '/api/setup/complete', { setupToken, code: totp(this.secret), deviceName: 'This computer' });
+    this.recovery = (await this.call('POST', '/api/setup/complete', { setupToken, code: totp(this.secret), deviceName: 'This computer' })).recoveryCodes;
     this.confirmed = Date.now();
     this.csrf = (await this.call('GET', '/api/state')).csrf;
   }
@@ -177,7 +177,7 @@ export class Hub {
 
   /** Simulated past readings for a project's sensors, ending near their current values. */
   fillHistory(project, { minutes = 30, everySec = 10 } = {}) {
-    const db = new DatabaseSync(path.join(this.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+    const db = openDatabase(path.join(this.dataDir, 'enriched-gravity.db'));
     const add = db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, ?)');
     const end = Date.now() - 1000;
     db.exec('BEGIN');

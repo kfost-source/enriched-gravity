@@ -781,6 +781,25 @@ class Ages(unittest.TestCase):
                 self.io.sleep(12)
                 return {"value": value}
 
+        class WaitsBefore(HangsAfterwards):
+            def read(self):
+                self.io.sleep(12)
+                self.io._io.topics.deliver("two", b"8")
+                return {"value": float(self.two.text())}
+
+        waits = device(WaitsBefore)
+        self.assertEqual((waits.read(), waits.age), ({"value": 8}, 0), "what came while it waited is new")
+
+        class OnlySays:
+            def __init__(self, settings, io):
+                self.io, self.mqtt = io, io.mqtt()
+
+            def read(self):
+                self.io.sleep(3)
+                return {"value": 5}
+
+        says = device(OnlySays)
+        self.assertEqual((says.read(), says.age), ({"value": 5}, 0))
         slow = device(HangsAfterwards)
         self.assertEqual((slow.read(), slow.age), ({"value": 6}, 12))
 

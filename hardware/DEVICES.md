@@ -119,9 +119,9 @@ Whatever [Home Assistant](https://www.home-assistant.io/) already knows can go o
    `python3 hardware/home.py --add homeassistant`.
 5. Pick the sensors on the **Hardware** tab of your project.
 
-**The token stays on this computer**, in `homeassistant-token.txt` in the program's folder. Whoever has it can do everything that user can, so treat
+**The token stays on this computer**, in a file such as `homeassistant-token-1a2b3c.txt` in the program's folder. Whoever has it can do everything that user can, so treat
 it like a password. You can delete it in the same place where you made it. The program sends it only to the address you gave. Plain `http://` works only
-on your own network, where others on that network could read it. With `https://`, the certificate must be valid, or add `"ca_file"` in `home.json`.
+on your own network, where others on that network could read it. With `https://`, the certificate must be valid. If it comes from a certificate authority of your own, the program asks for that one's certificate.
 
 **What is offered:** sensors with a number (`sensor`) and on/off sensors (`binary_sensor`). Batteries, signal strength and the like come last, and texts are left out.
 If there are more than fit in the list, disable those you don't need in Home Assistant, or let it send single ones to a secret address (**Connect equipment** on the Hardware tab).
@@ -132,15 +132,21 @@ right as what Home Assistant reports. Three things to know:
 - Some integrations tell Home Assistant only about changes. A door that nobody opens for a day then has a reading that is a day old.
 - After a start, Home Assistant repeats old states from its memory, and they look new. So the age counts as unknown for whatever was
   reported in the first 10 minutes, until the device reports again. It is also unknown after a device was away, until it has reported twice.
+  The same goes for a state that first appeared in the 10 minutes before this program started, or before it could reach Home Assistant again.
   If it was away so briefly that the program could not see it, the reading counts as old as the one before.
 - After this computer slept or its clock was set forward, the age counts as unknown until the device reports again.
 
 "Unavailable" and "unknown" are never a reading.
 
-**Switches, lights and fans** need your approval on this computer, like all outputs:
+**What a sensor or switch is called:** this program goes by the entity ID, as Home Assistant itself does. If you give the entity ID of one device to another there,
+that one takes its place here too, so remove the old one from your project first, or from `devices.json`. If you change to another Home Assistant, say so when
+`--add homeassistant` asks. Its sensors then count as new ones, and so does everything after `home.json` was deleted: add them again in the app.
+Switches in `devices.json` keep the address and the token from before. To use those of the new one, find and approve them again.
+
+**Switches, lights and fans** need your approval on this computer, like all outputs. `--add homeassistant` shows the name of the file with the token:
 
 ```bash
-python3 hardware/devices.py find homeassistant.local --token-file homeassistant-token.txt --out ~/enriched-gravity-home/devices.json
+python3 hardware/devices.py find homeassistant.local --token-file homeassistant-token-1a2b3c.txt --out ~/enriched-gravity-home/devices.json
 python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json
 ```
 
@@ -151,7 +157,7 @@ What [the section about MQTT](#devices-on-your-network) says about switches on a
 One `devices.json` can have outputs from Home Assistant and from an MQTT server. `find` writes the file for one of them; add the other by hand:
 
 ```json
-"io": { "homeassistant": { "url": "http://homeassistant.local:8123", "token_file": "homeassistant-token.txt" } }
+"io": { "homeassistant": { "url": "http://homeassistant.local:8123", "token_file": "homeassistant-token-1a2b3c.txt" } }
 ```
 
 All of this was tested with a pretend Home Assistant only.
@@ -170,7 +176,10 @@ what it found, and writes `devices.json` for what you choose. It is a list to ch
 | Any other device that uses MQTT | Fill in the drivers `mqtt_sensor`, `mqtt_contact` and `mqtt_switch` by hand. This works for Shelly, for example |
 
 If nothing comes from the MQTT server for 10 seconds, the program connects again. Until then its sensors have no reading, and the outputs of this
-controller go to their safe state, so give it a good connection. Some programs send values that they had remembered once more when they start. Those look new, and MQTT gives no way to tell.
+controller go to their safe state, so give it a good connection. After each new connection, messages may still have waited in a server that stood still, and nothing in
+them says when they were sent. So the age of what comes then counts as unknown for at least 5 seconds, and as long as the server was silent before, up to 2 minutes, until the server has
+answered promptly all that time. A shorter standstill is not noticed, so a reading can be about 10 seconds older than it says. How long a message
+was held up on its way to the server, such as by poor Wi-Fi, nobody can see. Some programs send values that they had remembered once more when they start. Those look new, and MQTT gives no way to tell.
 
 What `find` can't use, it lists with the reason. It knows sensors, on/off sensors and switches, not yet lights, heating or covers.
 All of this was tested with a pretend MQTT server and pretend devices only.
@@ -187,8 +196,8 @@ addresses on your own network. On Linux and Mac, the password file must be reada
 **When a reading counts.** An MQTT server repeats old messages, so a value alone doesn't show that a device is still there. Each sensor needs
 `online` (a topic and the word that means "here") or `stale_after` (the longest age in seconds). Otherwise it is refused.
 The program tells the hub how old each reading is, and counts from the moment the message came. The server's kept messages have no date, so nobody knows the
-age of a reading that is only there because the server had kept it: after a start of this program, that holds until the device sends again.
-If the MQTT server itself stands still for a moment, a message that waited in it can look new for up to about 10 seconds.
+age of a reading that is only there because the server had kept it: after a start of this program, that holds until the device sends again, and
+until the first seconds of the connection are over.
 
 For a condition in the hub, such as "no pump while the tank is low", a reading may be 60 seconds old, and an hour if you allow that. A sensor that reports less
 often, or only when something changes, does not fit such a condition: the output would stay off.
@@ -230,6 +239,8 @@ All of this is written from the makers' documentation and was tested with preten
   If the address of such a Tasmota now belongs to another one with a password, that one gets the password once, and then at most
   once an hour. Until the right one is back and that hour is over, or you start the program again, the plug can't be switched from here.
 - **Devices that run on a battery** sleep and can't be asked. Let them report by themselves: over MQTT, or to an address from **Connect equipment** in the app.
+- **Each reading belongs to one device,** by its MAC address or serial number, and never goes to another one. Bluetooth sensors, and temperature probes that give their
+  number, are told apart in the same way. What is wired to an input or an add-on is known only by its place there. After you replace something, look for the devices again.
 - **A reading that a device only passes on**, such as one from a Bluetooth thermometer or a gas meter, counts with its own age if the device gives that. If not, its age is
   shown as unknown, and the drivers `wifi_sensor` and `wifi_contact` refuse it. They also refuse readings older than `stale_after`, normally an hour.
 
@@ -267,7 +278,7 @@ Good to know:
 - For a KEBA P40 with software older than 1.2.1 don't pick P30: it counts energy in another unit.
 - If another device gets the address one day, nothing is read from it as long as the program can tell them apart: that works for devices that describe
   themselves and for the EM24 and SDM120. For all others it can't, so the fixed address matters. For a device that describes itself with a serial number,
-  `--add modbus` finds the new address and its readings keep their names.
+  `--add modbus` finds the new address and its readings keep their names. A device that you forget and add again counts as a new one.
 - For registers that you enter, the program can't know which number your device uses for "no value".
 
 The readings are fetched every 5 seconds, only those you picked. Every 10 minutes the program looks at the others, to see what the device has.

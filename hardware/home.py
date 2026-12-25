@@ -39,6 +39,7 @@ MOST_FOUND = 200           # sensors offered to the hub
 FOUND_BYTES = 20 * 1024    # a whole message may have 32 KiB
 AGAIN_SECONDS = 10         # before an unanswered list is sent again
 EMPTY_SECONDS = 30         # after the start, before an empty list means that there is nothing
+CLOSE_SECONDS = 3          # for the sources to end
 LOOK_SECONDS = 5           # between looks at what devices say about themselves
 MQTT_MORE = "You can use them through devices.json: see DEVICES.md"
 
@@ -336,7 +337,7 @@ def set_up_more(settings, folder, wanted):
     """The questions of one source, for --add."""
     for source in SOURCES:
         if source.KEY == wanted:
-            settings[source.KEY] = source.set_up(folder, ask, settings.get(source.KEY))
+            settings[source.KEY] = source.set_up(folder, ask, in_order(source, settings))
             if settings[source.KEY] is not None:
                 source.check_settings(settings[source.KEY])  # before it is kept
     ask_to_share(settings)
@@ -371,10 +372,18 @@ def read_settings(path):
         raise ValueError("home.json is not in order. Delete it to answer the questions again")
     if settings.get("mqtt") is not None:
         check_settings(settings["mqtt"])
-    for source in SOURCES:
+    return settings
+
+
+def in_order(source, settings):
+    """The settings of a source, or None. If they are damaged, the rest goes on without it."""
+    try:
         if settings.get(source.KEY) is not None:
             source.check_settings(settings[source.KEY])
-    return settings
+        return settings.get(source.KEY)
+    except Exception as e:
+        eg_node.log("[home] %s is left out: %s. Answer its questions again with --add %s" % (source.KEY, clean(str(e) or type(e).__name__)[:200], source.KEY))
+        return None
 
 
 def start(args):
@@ -402,11 +411,19 @@ def start(args):
             print("New: this program can now read %s. Start it once with --add %s" % (source.TITLE, source.KEY))
 
     home = Home(settings["share"])
+    try:
+        return run(home, settings, folder, env, listed, args)
+    finally:
+        close(home.sources.values())
+
+
+def run(home, settings, folder, env, listed, args):
     if home.share:
         for source in SOURCES:
-            if settings.get(source.KEY) is not None:
+            wanted = in_order(source, settings)
+            if wanted is not None:
                 try:
-                    home.sources[source.KEY] = source.start(settings[source.KEY], folder, eg_node.log)
+                    home.sources[source.KEY] = source.start(wanted, folder, eg_node.log)
                 except Exception as e:  # the others go on
                     eg_node.log("[home] %s did not start: %s" % (source.KEY, clean(str(e) or type(e).__name__)[:200]))
     if settings.get("mqtt"):
@@ -427,14 +444,22 @@ def start(args):
     eg_node.Node.extra = home
     print("Running. Leave this window open; Ctrl+C stops it.", flush=True)
     sys.argv = [sys.argv[0], "--env", env, "--interval", str(args.interval)]
-    try:
-        return eg_node.main()  # it has made the outputs safe when it ends
-    finally:
-        for source in home.sources.values():
-            try:
-                source.close()
-            except Exception:
-                pass  # the others are closed too
+    return eg_node.main()  # it has made the outputs safe when it ends
+
+
+def close(sources):
+    """Every one at the same time, and none for longer than CLOSE_SECONDS."""
+    def quietly(source):
+        try:
+            source.close()
+        except Exception:
+            pass  # the program ends anyway
+    threads = [threading.Thread(target=quietly, args=(source,), daemon=True) for source in sources]
+    for thread in threads:
+        thread.start()
+    end = time.monotonic() + CLOSE_SECONDS
+    for thread in threads:
+        thread.join(max(0, end - time.monotonic()))
 
 
 def no_output(channel, value):

@@ -20,7 +20,7 @@ import threading
 import time
 
 from eg_mqtt import at_home
-from eg_topics import older
+from eg_topics import age_of, remember
 from eg_wifi_kinds import KINDS, ODD
 
 LARGEST = 128 * 1024   # bytes in one answer
@@ -195,18 +195,18 @@ class Reading:
 
     def __init__(self, watch, key, stale_after=0):
         self.watch, self.key, self.stale_after = watch, key, stale_after
-        self.used, self.oldest = False, 0  # since Claimed.begin()
+        self.unit, self.taken = None, []  # taken: when the values were true that were used since Claimed.begin()
 
     def get(self):
         """(value, age in seconds, or None if nobody knows)."""
         points, waited = self.watch.points()
         if self.key not in points:
             raise OSError("the device has no \"%s\"" % self.key)
-        value, age = points[self.key][2:4]
+        self.unit, value, age = points[self.key][1:4]
         if not isinstance(value, (bool, int, float)) or value - value != 0:
             raise ValueError("the device has no reading there")
         age = None if age is None else age + waited
-        self.used, self.oldest = True, older(age, self.oldest)
+        remember(self.taken, None if age is None else self.watch.device.clock() - age)
         return value, age
 
     def recent(self):
@@ -364,12 +364,11 @@ class Claimed:
 
     def begin(self):
         for reading in self._used:
-            reading.used, reading.oldest = False, 0
+            reading.taken.clear()
 
     def age(self):
         """Of the oldest value that was used since begin(), in seconds. None: nobody knows, or the driver gave something that it had kept."""
-        ages = [reading.oldest for reading in self._used if reading.used]
-        return None if None in ages or (self._used and not ages) else max(ages, default=0)
+        return age_of(self._used, self._wifi.clock())
 
     def output(self, kind, address, number, n):
         self._claim("switch %d of the Wi-Fi device %s" % (n, number))

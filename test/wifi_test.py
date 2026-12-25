@@ -21,6 +21,7 @@ import eg_fake  # noqa: E402
 import eg_wifi  # noqa: E402
 import eg_wifi_find as find  # noqa: E402
 import eg_wifi_home as source  # noqa: E402
+import eg_wifi_kinds  # noqa: E402
 import home  # noqa: E402
 import wifi_home as pretend  # noqa: E402
 
@@ -67,13 +68,33 @@ class Makes(Base):
         parts = {"em:0": {"total_act_power": 900.5, "a_act_power": 300, "b_act_power": None}, "emdata:0": {"total_act": 5000}, "input:0": {"state": None}, "input:1": {"state": True},
                  "input:2": {"counts": {"total": 17}}, "temperature:100": {"tC": 5.5}, "temperature:101": {"tC": None, "errors": ["read"]}, "bthomesensor:200": {"value": 21.5, "last_updated_ts": now - 7200.5},
                  "bthomesensor:201": {"value": True, "last_update_ts": now}, "bthomesensor:202": {"value": 7}, "script:1": {"running": True}, "odd": 5}
-        config = {"input:1": {"name": "Float"}, "bthomesensor:200": {"name": None, "obj_id": 69}, "bthomesensor:201": {"name": "Door"}}
+        config = {"input:1": {"name": "Float"}, "bthomesensor:200": {"name": None, "obj_id": 69, "idx": 0, "addr": "7c:c6:b6:00:00:01"}, "bthomesensor:201": {"name": "Door", "addr": "7c:c6:b6:00:00:02"},
+                  "bthomesensor:202": {"addr": "7c:c6:b6:00:00:03"}}
         found, values = self.one(self.there(pretend.Shelly(parts=parts, config=config)))
         self.assertEqual(found["outputs"], {})
         self.assertEqual({k: v[0] for k, v in values.items()}, {"power": 900.5, "phase A power": 300, "energy": 5000, "Float": True, "Input 2 count": 17, "Temperature 100": 5.5, "Bluetooth temperature": 21.5, "Door": True, "Bluetooth sensor 202": 7})
         self.assertAlmostEqual(values["Bluetooth temperature"][1], 7200, delta=5)
         self.assertLess(values["Door"][1], 5)
         self.assertIsNone(values["Bluetooth sensor 202"][1], "nobody knows when it was heard")
+
+    def test_a_name_never_goes_to_another_sensor(self):
+        """A place in a list is given out again. The hub may still have the name picked."""
+        def bluetooth(addr):
+            return pretend.Shelly(parts={"bthomesensor:200": {"value": 5, "last_updated_ts": time.time()}}, config={"bthomesensor:200": {"obj_id": 2, "idx": 0, "addr": addr}})
+
+        def probes(**ids):
+            return pretend.Tasmota(sensors={k.replace("_", "-"): {"Id": v, "Temperature": 5} for k, v in ids.items()})
+
+        def keys(device):
+            return set(self.one(self.there(device))[0]["points"]) - {"POWER1"}
+        self.assertEqual(keys(bluetooth("7c:c6:b6:00:00:01")), {"bthome:7cc6b6000001.2.0"})
+        self.assertEqual(keys(bluetooth("7C:C6:B6:00:00:02")), {"bthome:7cc6b6000002.2.0"})
+        self.assertEqual(self.search(self.folder(), self.there(bluetooth(None)))[0][0]["points"], {})
+        self.assertEqual(keys(probes(DS18B20="02AA")), {"DS18B20@02aa.Temperature"})
+        self.assertEqual(keys(probes(DS18B20_1="01AA", DS18B20_2="02AA")), {"DS18B20@01aa.Temperature", "DS18B20@02aa.Temperature"})
+        self.assertIn("ext_temperature:28aa", keys(pretend.OldShelly()))
+        for nobody in ("00:00:00:00:00:00", "ffff", "", None):
+            self.assertRaises(ValueError, eg_wifi_kinds.one, nobody)
 
     def test_one_that_sleeps(self):
         for power, usable in (({"battery": {"percent": 90}, "external": {"present": False}}, False), ({"battery": {"percent": 90}}, False), ({"external": {"present": True}}, True)):
@@ -95,7 +116,7 @@ class Makes(Base):
         self.assertEqual({k: v[0] for k, v in values.items()}, {"ENERGY Total": 3.185, "ENERGY Power 0": 5, "ENERGY Power 1": 6, "ENERGY Voltage": 221, "DS18B20 Temperature": 19.7, "LYWSD03-1c2b3c Temperature": 21.0,
                                                                "LYWSD03-1c2b3c RSSI": -70, "Switch1": False, "on": False})
         self.assertIsNone(values["LYWSD03-1c2b3c Temperature"][1])
-        self.assertEqual(found["points"]["DS18B20.Temperature"]["unit"], "°C")
+        self.assertEqual(found["points"]["DS18B20@011.Temperature"]["unit"], "°C")
         device.closed = True
         found, said = self.search(self.folder(), device)
         self.assertIn("SetOption128 1", said)
@@ -185,7 +206,7 @@ class Asking(Base):
         self.assertRaises(eg_wifi.Locked, self.device("shelly", shelly).look)
 
     def test_another_device_at_the_address(self):
-        shelly = self.there(pretend.Shelly("FFFFFFFFFFFF"))
+        shelly = self.there(pretend.Shelly("FFFFFFFFFFF0"))
         with self.assertRaisesRegex(OSError, "another device"):
             self.device("shelly", shelly).look()
         with self.assertRaisesRegex(OSError, "another device"):
@@ -463,6 +484,21 @@ class AtHome(Base):
         with contextlib.redirect_stdout(io.StringIO()), unittest.mock.patch("getpass.getpass", lambda question: "pw"):
             made = source.set_up(folder, lambda question, check: check(" ".join(d.address for d in devices) or "no"), old)
         return made
+
+    def test_a_changed_unit_is_no_reading(self):
+        tasmota, folder = self.there(pretend.Tasmota()), self.folder()
+        made = self.settings(folder, tasmota)
+        name = "wifi:2c3ae8010203/DS18B20@011.Temperature"
+        self.assertEqual(json.loads(json.dumps(made)), made, "kept as JSON")
+        for degrees in ("C", "F"):
+            tasmota.sensors["TempUnit"] = degrees
+            it = source.start(made, folder, print)
+            self.addCleanup(it.close)
+            it.wifi.background = False
+            if degrees == "C":
+                self.assertEqual(it.value(name)[0], 19.7)
+            else:
+                self.assertRaisesRegex(ValueError, "something else", it.value, name)
 
     def test_only_picked_readings(self):
         shelly, folder = self.there(pretend.Shelly()), self.folder()

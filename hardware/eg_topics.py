@@ -45,9 +45,16 @@ def topic_ok(topic, wildcards=False):
     return topic
 
 
-def older(a, b):
-    """The greater of two ages. None is an age that nobody knows, and counts as the greatest."""
-    return None if a is None or b is None else max(a, b)
+def remember(taken, when):
+    """Keep only the oldest time in the list `taken`. None: nobody knows when, and that counts as the oldest."""
+    taken[:] = [None if when is None or None in taken else min([when] + taken)]
+
+
+def age_of(sources, now):
+    """The time since the oldest value that a driver took from its sources, by their clock. None: nobody knows. That is also
+    the answer if it took none, because then it gave something that it had kept. 0 if it has no sources."""
+    times = [when for source in sources for when in source.taken]
+    return None if None in times or (sources and not times) else max(0, now - min(times, default=now))
 
 
 class Source:
@@ -57,7 +64,7 @@ class Source:
         self.topics = topics
         self.topic, _, self.path = where.partition("#")
         self.age = 0  # of what get() gave last, in seconds. None: nobody knows
-        self.used, self.oldest = False, 0  # since Claimed.begin()
+        self.taken = []  # when the messages came that were used since Claimed.begin()
         topics.subscribe(topic_ok(self.topic))
 
     def count(self):
@@ -71,7 +78,7 @@ class Source:
             raise OSError("no message on %s yet" % self.topic)
         payload, at, kept = message
         self.age = None if kept else (self.topics.clock_ms() - at) / 1000
-        self.used, self.oldest = True, older(self.age, self.oldest)
+        remember(self.taken, None if kept else at)
         return pick(payload, self.path), (self.topics.clock_ms() - at) / 1000, kept
 
     def text(self):
@@ -171,13 +178,13 @@ class Claimed:
 
     def begin(self):
         for source in self._used:
-            source.used, source.oldest = False, 0
+            source.taken.clear()
 
     def age(self):
         """Of the oldest value that was used since begin(), in seconds. None: nobody knows. That is also the answer if
         nothing was used, because then the driver gave something that it had kept."""
-        ages = [source.oldest for source in self._used if source.used]
-        return None if None in ages or (self._used and not ages) else max(ages, default=0)
+        age = age_of(self._used, self._topics.clock_ms())
+        return None if age is None else age / 1000
 
     def publish(self, topic, payload):
         self._claim(topic_ok(topic))

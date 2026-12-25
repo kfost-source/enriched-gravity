@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Wi-Fi devices for home.py: a source as eg_sources.py describes it. It only reads. What was found stays in home.json, so the
 names are the same after a restart, also when a device is away. `home.py --add wifi` looks again."""
-from eg_devices import fits
+from eg_devices import clean, fits
 from eg_wifi import KINDS, Wifi, place
 from eg_wifi_find import MOST_DEVICES, MOST_POINTS, search
 
@@ -22,7 +22,7 @@ def check_settings(settings):
     except (KeyError, TypeError, AttributeError):
         good = False
     if not good:
-        raise ValueError("the part \"wifi\" of home.json is not in order. Delete home.json to answer the questions again")
+        raise ValueError("the part \"wifi\" of home.json is not in order")
 
 
 def set_up(folder, ask, old):
@@ -59,8 +59,10 @@ class Source:
 
     def value(self, name):
         d, key = self.readings[name]
-        value, age = self.wifi.reading(d["kind"], d["address"], d["id"], key).get()
-        if isinstance(value, bool) != (d["points"][key]["type"] == "boolean"):
+        reading = self.wifi.reading(d["kind"], d["address"], d["id"], key)
+        value, age = reading.get()
+        # Its owner can change °C to °F in the device.
+        if isinstance(value, bool) != (d["points"][key]["type"] == "boolean") or clean(str(reading.unit)[:12]) != d["points"][key]["unit"]:
             raise ValueError("the device means something else by that now")
         return value, age
 

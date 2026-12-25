@@ -429,12 +429,9 @@ class Device:
         def ask():  # a call that is refused, because an earlier one is stuck, must not touch the ages of that one
             for n in used():
                 n.begin()
-            began = self.io.clock_ms()
             got = self.handle.read()
             ages = [n.age() for n in used()]  # also what the driver asked for only now
-            if None in ages:
-                return got, None
-            return got, max(ages) + (self.io.clock_ms() - began) / 1000 if ages else 0  # it may have hung after it had taken the value
+            return got, None if None in ages else max(ages, default=0)
         got, self.age = self.doing("reading", ask)
         return got
 

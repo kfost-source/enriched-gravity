@@ -6,6 +6,17 @@ export const dayNames = DAYS;
 export const amount = (c, v) => (c.type === 'boolean' ? (v ? 'on' : 'off') : `${Number(v.toFixed(c.precision ?? 1))}${c.unit ? ` ${c.unit}` : ''}`);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+/**
+ * Schedules follow the clock of the project, which may not be the clock of this device. Returns
+ * { name, text(t), long(t) }: the project's times in words, and the name of its zone if the two clocks differ around `times`.
+ */
+export function projectClock(timeZone, times = [Date.now()]) {
+  const make = (kind, zone) => new Intl.DateTimeFormat(undefined, { ...kind, timeZone: zone });
+  const short = { weekday: 'short', hour: '2-digit', minute: '2-digit' }, whole = { dateStyle: 'medium', timeStyle: 'short' };
+  const here = make(whole), there = make(whole, timeZone), brief = make(short, timeZone);
+  return { name: times.some((t) => here.format(t) !== there.format(t)) ? timeZone.replaceAll('_', ' ') : '', text: (t) => brief.format(t), long: (t) => there.format(t) };
+}
+
 /** 5400 → "1 h 30 min" */
 export function duration(sec) {
   const s = Math.max(0, Math.round(sec));
