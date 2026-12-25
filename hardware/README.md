@@ -134,6 +134,7 @@ X-EG-Signature: <64 hex characters>
 ```
 
 - `values`: current readings and actuator states. Keys that are not channels of the project are ignored.
+  Send on/off sensors every time, not only when they change.
   A reading that is not from now goes with its age: `[21.5, 75]` was true 75 seconds ago, and `[21.5, null]` at a time nobody knows. The age is in whole seconds,
   from 2 on, and one of more than 30 days counts as unknown. A reading without an age is from now. If a round of your node can take longer than that,
   work the age out just before sending. An older hub leaves a reading with an age out, so send one of a sensor of your own that way only after a reply with

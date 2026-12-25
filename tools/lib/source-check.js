@@ -87,6 +87,41 @@ export async function sourceChecks(fx, check, shots, axe) {
         await hub.call('PATCH', url, { sim: false });
         await page.until(`!document.querySelector('.pretend') && document.querySelector('.ignored.hidden')`, 'the real readings');
       });
+      await check(`${size}: an on/off sensor can warn in a state, and the alert says so`, async () => {
+        await go('dashboard');
+        await press('[data-add="sensor"]');
+        await page.until(`document.querySelector('.modal .field input')`);
+        const set = (label, value) => page.eval(`(() => { const e = [...document.querySelectorAll('.modal .field')].find((f) => f.innerText.startsWith(${JSON.stringify(label)})).querySelector('input, select'); e.value = ${JSON.stringify(value)}; for (const n of ['input', 'change']) e.dispatchEvent(new Event(n, { bubbles: true })); })()`);
+        await set('Name', 'Door');
+        await press('.modal .seg button', 'On or off');
+        await set('Warn when it is', '1');
+        await set('For at least', '10');
+        await look('warn-form');
+        await press('.modal .btn.primary', 'Add sensor');
+        await page.until(`document.querySelector('.widget[data-key="door"]')`);
+        await sync({ values: { fan: 0, door: 0 } });
+        await says('Warns when it is on', '.widget[data-key="door"]');
+        const until = Date.now() + 20_000;
+        let open;
+        while (!open && Date.now() < until) {
+          await sync({ values: { fan: 0, door: 1 } });
+          open = (await hub.call('GET', '/api/alerts')).open.find((a) => a.subject === 'door' && a.project === project.id);
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+        assert.ok(open, 'no alert');
+        await page.until(`document.querySelector('.widget.warn[data-key="door"]')`);
+        await page.eval(`(location.hash = '#/alerts', 1)`);
+        await says('Door is on');
+        await look('warn-alert');
+        // Changing it later shows what was chosen, and a time in words.
+        await go('dashboard');
+        await press('[data-edit="door"]');
+        await page.until(`document.querySelector('.modal .field select')?.value === '1'`);
+        await set('For at least', '600');
+        assert.ok(!(await page.eval(`document.querySelector('.modal').innerText`)).includes('undefined'));
+        await press('.modal .btn.primary', 'Save');
+        await says('Warns when it is on for 10 minutes', '.widget[data-key="door"]');
+      });
       await page.close();
     }
   } finally {

@@ -96,7 +96,7 @@ export function sparkline(ch, onOpen) {
     const [l, a] = shapes(series.pieces(from), (t) => ((t - from) / (SPARK_MINUTES * MIN)) * 100, y, 30);
     line.setAttribute('d', l);
     area.setAttribute('d', a);
-    for (const [node, v] of [[low, ch.warnLow], [high, ch.warnHigh]]) node.setAttribute('d', v > d[0] && v < d[1] ? `M0 ${y(v).toFixed(1)}H100` : '');
+    for (const [node, v] of [[low, ch.warnLow], [high, ch.warnHigh]]) if (ch.type !== 'boolean') node.setAttribute('d', v > d[0] && v < d[1] ? `M0 ${y(v).toFixed(1)}H100` : '');
     const vs = p.map((q) => q[1]), lo = fmtValue(ch, Math.min(...vs)), hi = fmtValue(ch, Math.max(...vs));
     text.textContent = p.length === 1 ? 'One reading so far' : lo === hi ? `Steady at ${lo} ${ch.unit}` : `${lo} to ${hi} ${ch.unit}`;
   });
@@ -161,7 +161,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   const grid = s('g'), line = s('path', { class: 'line' }), area = s('path', { class: 'area' }), spread = s('path', { class: 'spread' });
   const band = s('rect', { class: 'band' }), edges = s('path', { class: 'band-edge' });
   const inside = s('svg', {}, band, edges, area, spread, line); // cuts off what lies outside the window
-  const limits = [['warnLow', 'Low limit'], ['warnHigh', 'High limit']].map(([k, name]) => ({ v: ch[k], name, path: s('path', { class: 'limit' }), text: s('text', { class: 'limit-text', 'text-anchor': 'end' }) }));
+  const limits = [['warnLow', 'Low limit'], ['warnHigh', 'High limit']].map(([k, name]) => ({ v: ch.type === 'boolean' ? undefined : ch[k], name, path: s('path', { class: 'limit' }), text: s('text', { class: 'limit-text', 'text-anchor': 'end' }) }));
   const cross = s('path', { class: 'cross' }), mark = s('circle', { class: 'mark', r: 5 }), entries = s('g'), none = s('text', { 'text-anchor': 'middle' });
   const svg = s('svg', { role: 'img', 'aria-label': `${ch.label} chart`, tabindex: 0 }, grid, inside, limits.map((l) => [l.path, l.text]), cross, mark, entries, none);
   const tipValue = h('b'), tipTime = h('span'), tipMarks = h('div'), tip = h('div.tip.hidden', { role: 'status' }, tipValue, tipTime, tipMarks);

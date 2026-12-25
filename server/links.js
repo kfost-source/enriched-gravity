@@ -8,11 +8,15 @@
 // protocol in telemetry.js instead.
 import { flatten, offered, readings, suggest, MAX_FIELDS } from './link-format.js';
 import { log } from './log.js';
-import { col, audit, dispensable, transaction } from './store.js';
+import { col, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { addChannels, keyInUse, keyUsedOnce } from './channels.js';
-import { broadcast, ingest, ingestOld, isNews, linkView, setLinks } from './telemetry.js';
+import { broadcast, ingest, ingestOld, isNews, linkView, recall, setLinks } from './telemetry.js';
+import { isUnsaved, save, saveAgain } from './last-words.js';
+import { canBe, hear, letGo, spoken, turned, wordOf } from './word.js';
+import { warnStates } from './schema.js';
+import { sourceGone } from './alerts.js';
 
 const now = S.now;
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
@@ -40,14 +44,14 @@ function view(link) {
     ...linkView(link),
     connector: link.connector,
     full: link.fields.length >= MAX_FIELDS,
-    fields: link.fields.map((f) => ({ name: f.name, value: f.value ?? null, unit: f.unit, type: f.type, t: f.t ?? null, channel: sensorOf(project, f.channel)?.key ?? null, suggest: suggest(f) })),
+    fields: link.fields.map((f) => ({ name: f.name, value: f.value ?? null, unit: f.unit, type: f.type, t: f.t ?? null, channel: sensorOf(project, f.channel)?.key ?? null, suggest: suggest(f), ...(f.type === 'boolean' && !link.node && { from: Object.entries(f.words ?? {}).filter(([id, w]) => id && spoken(w)).map(([id, w]) => w.name || id), unnamed: !f.words || spoken(f.words[''] ?? {}) }) })),
   };
 }
 
 /** Take in one message, which arrived at t. Returns how many readings reached the project. */
 function receive(link, project, found, t = now()) {
   const byName = new Map(link.fields.map((f) => [f.name, f])), values = {}, old = {};
-  let news = false;
+  let news = false, must = isUnsaved(link);
   const setBack = link.lastSeen > t; // the clock was, since the last message: the times from before mean nothing now
   for (const [name, r] of found) {
     let f = byName.get(name);
@@ -59,7 +63,17 @@ function receive(link, project, found, t = now()) {
     }
     const at = r.t === undefined ? t : r.t, sensor = f.channel && sensorOf(project, f.channel); // when it was measured; null: nobody knows
     if (sensor && at !== t) old[f.channel] = { v: r.value, t: at };
-    if (at !== t && !isNews(f.value === undefined || setBack ? null : { v: f.value, t: f.t ?? null }, { v: r.value, t: at })) continue;
+    // On or off: the state that arrives last is the last one, whatever the clocks say. It may be the only word for hours, so it is saved before the answer goes out.
+    const onOff = f.type === 'boolean' || sensor?.type === 'boolean', other = onOff && at !== null && turned(f, r.value);
+    // Each device keeps its own word, or the "dry" of one would end the leak of another.
+    for (const { value, device } of [...(onOff && r.others?.values() || []), r]) {
+      const [word, shared] = onOff || f.words ? wordOf(f, device, (w) => (sensor && warnStates(sensor).low ? canBe(w, false) : canBe(w, true))) : [f, false];
+      if (hear(word, value, at !== null && !shared) && onOff) must = true;
+      if (word !== f) word.value = value;
+    }
+    if (r.device) f.from = r.device.id;
+    else delete f.from;
+    if (!other && at !== t && !isNews(f.value === undefined || setBack ? null : { v: f.value, t: f.t ?? null }, { v: r.value, t: at })) continue;
     if (f.t && at > f.t && !setBack) f.gap = f.gap ? f.gap * 0.7 + Math.min(at - f.t, f.gap * 10) * 0.3 : at - f.t;
     if (r.type !== f.type && !f.channel) f.type = r.type;
     for (const k of ['unit', 'label']) if (r[k] && r[k] !== f[k]) { f[k] = r[k]; news = true; }
@@ -71,14 +85,7 @@ function receive(link, project, found, t = now()) {
   link.lastSeen = t;
   // Simulation and live readings never mix. The names are still remembered, so that everything can be set up first.
   const accepted = project.sim?.enabled ? 0 : (Object.keys(values).length && ingest(project, values, {}, t, !!link.node)) + ingestOld(project, old);
-  if (news || back || !(t - (link.saved || 0) < MINUTE)) {
-    link.saved = t;
-    try {
-      dispensable(() => col.links.put(link.id, link));
-    } catch (e) {
-      log.error('save_failed', 'A link could not be saved.', { error: e }); // the readings are not held up by it
-    }
-  }
+  if (must || news || back || !(t - (link.saved || 0) < MINUTE)) save(col.links, link, must);
   if (back) broadcast(project.id, 'nodes', {});
   return accepted;
 }
@@ -110,7 +117,7 @@ function fromNode(node, project, body) {
   if (mine.size) receive(link, project, mine, t); // the same time, or a reading from now would look like an old one
   return { picked: picked.map((f) => f.name) };
 }
-setLinks({ quietAfter, fromNode });
+setLinks({ quietAfter, fromNode, sourceGone });
 
 /**
  * Links go together with their controller or project. A version of the hub from before links, started on the same data,
@@ -132,6 +139,7 @@ function endAddress(link, next = null) {
 }
 
 export function registerLinks(route) {
+  setInterval(saveAgain, 10_000).unref();
   const projectOf = (id) => {
     const p = col.projects.get(id);
     if (!p) throw new HttpError(404, 'not_found');
@@ -178,6 +186,7 @@ export function registerLinks(route) {
       col.links.del(link.id);
       audit('owner', 'link_removed', `"${link.name}"`, ctx.ip);
     });
+    sourceGone(link.projectId, link.fields.map((f) => f.channel));
     broadcast(link.projectId, 'nodes', {});
     return { ok: true };
   });
@@ -212,23 +221,37 @@ export function registerLinks(route) {
       added.push(c);
       goes.set(f.name, key);
     }
-    const taken = new Set(goes.values());
-    const without = (f) => { const { channel: _, ...rest } = f; return rest; };
+    const taken = new Set(goes.values()), changed = new Set(); // sensors that get their readings from somewhere else now, or from nowhere
+    const without = (f) => { const { channel: _, ...rest } = f; changed.add(f.channel); return rest; };
+    const goesTo = (f, to) => {
+      if (f.channel === to) return f;
+      if (f.channel) changed.add(f.channel);
+      changed.add(to);
+      return { ...f, channel: to };
+    };
     const write = () => {
       // One sensor, one origin: whatever brought it before no longer does.
       for (const l of allOf(p.id)) {
         const fields = l.fields.map((f) => {
-          if (l === link && goes.has(f.name)) return { ...f, channel: goes.get(f.name) };
+          if (l === link && goes.has(f.name)) return goesTo(f, goes.get(f.name));
           return taken.has(f.channel) || (l === link && remove.includes(f.name)) ? without(f) : f;
         });
         if (fields.some((f, i) => f !== l.fields[i])) col.links.update(l.id, { fields });
+      }
+      // A controller that is still there goes on saying what it knows.
+      for (const n of col.nodes.all()) if (n.projectId === p.id && [...taken].some((key) => changed.has(key) && n.words?.[key])) {
+        const words = structuredClone(n.words);
+        for (const [key, w] of Object.entries(words)) if (taken.has(key) && changed.has(key)) letGo(w);
+        col.nodes.update(n.id, { words });
       }
       if (goes.size || remove.length) audit('owner', 'link_readings', `${p.name}: "${link.name}", ${goes.size} added, ${remove.length} removed`, ctx.ip);
     };
     if (added.length) addChannels(p, added, ctx.ip, write); // checks every field
     else transaction(write);
     // Show what is known at once, with its own time: some devices speak only a few times a day.
-    if (!p.sim?.enabled) for (const f of link.fields) if (goes.has(f.name) && f.t) ingest(p, { [f.channel]: f.value }, {}, f.t);
+    sourceGone(p.id, [...changed]);
+    if (!p.sim?.enabled) for (const f of link.fields) if (goes.has(f.name) && f.t && f.t <= now()) ingest(p, { [f.channel]: f.value }, {}, f.t);
+    recall(p);
     broadcast(p.id, 'nodes', {});
     return { link: view(link), revision: p.revision };
   });
@@ -248,6 +271,7 @@ export function registerLinks(route) {
     const link = linkAt(ctx), project = projectOf(link.projectId);
     const found = flatten(ctx.raw, ctx.query);
     const accepted = found.size ? receive(link, project, found) : 0;
+    if (isUnsaved(link)) throw new HttpError(503, 'not_saved', 'The hub has the reading, but could not save it. Send it again.'); // it may be the only word for hours
     return { ok: true, readings: found.size, accepted, mode: project.sim?.enabled ? 'simulation' : 'live' };
   };
   route('POST', '/api/in/:secret', { auth: 'open', limit: 64 * 1024, before: known, anyType: true }, take);

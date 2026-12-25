@@ -7,9 +7,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { message } from '../public/js/alert-words.js';
 import { reachOf } from '../server/address.js';
-import { confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
+import { carryWords, confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
 import { openDatabase } from '../tools/lib/database.js';
-import { HOUR, MINUTE, SECOND } from './support/hub.js';
+import { HOUR, MINUTE, NodeClient, SECOND } from './support/hub.js';
 import { DB, HOME, PLAIN, WEB, certificate, noOpenssl, setUp, wait } from './support/messages.js';
 
 
@@ -21,6 +21,7 @@ test('a message says no more than the owner chose', () => {
   assert.equal(text({ detail: 1 }), 'Something needs attention in Pump station.\n- Pump station: pH is too high.');
   assert.match(text({ detail: 2 }), /too high\. Reached 7\.24 pH; the limit is 6\.5 pH\.$/);
   assert.doesNotMatch(text({ detail: 2, named: false }), /Pump/);
+  assert.match(text({ detail: 1 }, { due: [{ ...a, label: 'Door', value: 1, bound: 0.5, unit: '', detail: 'Open' }] }), /: Door is “Open”\.$/);
   assert.equal(text({}, { due: [a, { ...a, project: 'q', projectName: 'Tank' }], over: [a] }), '2 things need attention in Pump station and Tank.\nAn alert is over in Pump station.');
   assert.equal(text({}, { open: [{ ...a, project: null }] }), 'Something still needs attention on the hub.');
   const many = text({ detail: 2 }, { due: Array.from({ length: 500 }, (_, i) => ({ ...a, project: `${i}`, projectName: '水'.repeat(80), label: '水'.repeat(200) })) });
@@ -91,6 +92,110 @@ test('acknowledged, snoozed, over, and reminders', async (t) => {
   await s.pass(3 * MINUTE);
   await s.until(3);
   assert.deepEqual([s.got[2].body.type, s.got[2].body.text], ['over', 'An alert is over in Line B.'], 'only for one that was sent');
+});
+
+test('a leak is sent once, also after a restart, and so is its end', async (t) => {
+  const s = await setUp(t), id = await s.real('House');
+  await s.on({ detail: 2, over: true });
+  const { link, secret } = (await s.owner.call('POST', `/api/projects/${id}/links`, { name: 'Sensors' })).data;
+  const say = async (leak) => assert.equal((await s.hub.request('POST', `/api/in/${secret}`, { body: JSON.stringify({ leak }) })).status, 200);
+  await say(false);
+  const { revision } = (await s.owner.call('POST', `/api/links/${link.id}/fields`, { add: [{ name: 'leak' }] })).data;
+  assert.equal((await s.owner.call('PATCH', `/api/projects/${id}/channels/leak`, { revision, channel: { warnHigh: 0.5 } })).status, 200);
+  await say(true);
+  await s.hub.live(15);
+  await s.pass(2 * MINUTE);
+  await s.until(1);
+  assert.match(s.got[0].body.text, /^Something needs attention in House\.\n- House: \S+ is on\. You are warned when it is in this state\. It is reported by Sensors \(leak\)\./);
+  await s.pass(2 * HOUR, 30 * MINUTE);
+  await s.hub.restart();
+  await s.hub.live(15);
+  await s.pass(20 * MINUTE);
+  assert.equal(s.got.length, 1, 'it is still the same leak');
+  await say(false);
+  await s.hub.live(15);
+  await s.pass(2 * MINUTE);
+  await s.until(2);
+  assert.match(s.got[1].body.text, /^An alert is over in House\.\n- House: \S+ was on\.$/);
+  await s.hub.restart();
+  await s.pass(20 * MINUTE);
+  assert.equal(s.got.length, 2);
+});
+
+/** A house with a leak sensor on a link, which has said that it is dry. */
+async function leakSensor(t) {
+  const s = await setUp(t), id = await s.real('House'), file = (name) => path.join(s.hub.dataDir, name);
+  const { link, secret } = (await s.owner.call('POST', `/api/projects/${id}/links`, { name: 'Sensors' })).data;
+  const say = async (leak) => {
+    assert.equal((await s.hub.request('POST', `/api/in/${secret}`, { body: JSON.stringify({ leak }) })).status, 200);
+    await s.hub.live(15);
+  };
+  await say(false);
+  const { revision } = (await s.owner.call('POST', `/api/links/${link.id}/fields`, { add: [{ name: 'leak' }] })).data;
+  assert.equal((await s.owner.call('PATCH', `/api/projects/${id}/channels/leak`, { revision, channel: { warnHigh: 0.5 } })).status, 200);
+  const alert = async () => (await s.alerts()).find((a) => a.subject === 'leak' && a.kind === 'high');
+  return { s, id, say, alert, file };
+}
+
+test('a leak that is certain now is told, although the owner has seen that there may be one', async (t) => {
+  const { s, say, alert, file } = await leakSensor(t);
+  await s.on({ detail: 2 });
+  await s.hub.restart(() => carryWords(file('none'), file(DB))); // as when a backup is restored on a new computer
+  await s.hub.live(15);
+  await s.pass(3 * MINUTE);
+  await s.until(1);
+  assert.match(s.got[0].body.text, /may be on\..*This is not certain/);
+  const { id, maybe } = await alert();
+  assert.equal(maybe, true);
+  assert.equal((await s.owner.call('POST', `/api/alerts/${id}/acknowledge`)).status, 200);
+  await say(true);
+  await s.pass(3 * MINUTE);
+  await s.until(2);
+  assert.match(s.got[1].body.text, / is on\. .*It is reported by Sensors/);
+  const after = await alert();
+  assert.deepEqual([after.id, after.maybe, after.acked], [id, false, null]);
+  await say(true);
+  await s.pass(30 * MINUTE);
+  assert.equal(s.got.length, 2, 'once');
+});
+
+test('a second device that reports the same leak is told, too', async (t) => {
+  const { s, id, say, alert } = await leakSensor(t);
+  await s.owner.stepUp();
+  const box = new NodeClient(s.hub, (await s.owner.call('POST', `/api/projects/${id}/nodes`, { name: 'Box' })).data);
+  assert.equal((await box.sync({ values: { leak: false } })).status, 200);
+  await s.on({ detail: 2 });
+  await say(true);
+  await s.pass(3 * MINUTE);
+  await s.until(1);
+  await s.owner.call('POST', `/api/alerts/${(await alert()).id}/acknowledge`);
+  await box.sync({ values: { leak: true } });
+  await s.hub.live(15);
+  await s.pass(3 * MINUTE);
+  await s.until(2);
+  assert.match(s.got[1].body.text, /reported by Sensors \(leak\), Box\. The alert ends when all of them/);
+});
+
+test('an older copy of the data that is put in place by hand: a sensor that was dry then may be wet', async (t) => {
+  const { s, say, alert, file } = await leakSensor(t), db = openDatabase(file(DB));
+  db.prepare('VACUUM INTO ?').run(file('before.db'));
+  db.close();
+  await say(true);
+  assert.equal((await alert()).maybe, false);
+  await s.hub.restart();
+  await s.hub.restart(() => {
+    for (const end of ['', '-wal', '-shm']) fs.rmSync(file(DB + end), { force: true });
+    fs.copyFileSync(file('before.db'), file(DB));
+  });
+  await s.hub.live(30);
+  assert.equal((await alert()).maybe, true);
+});
+
+test('several leaks in one message: each is named, and what to do is left to the app', () => {
+  const leak = (i) => ({ kind: 'high', project: 'p', projectName: 'House', label: `Leak sensor in room ${i}`, value: 1, bound: 0.5, unit: '', detail: 'On', by: ['Zigbee at home (Water leak)'] });
+  const { text } = message({ due: [1, 2, 3, 4, 5, 6].map(leak) }, { detail: 2 });
+  for (const i of [1, 2, 3, 4, 5, 6]) assert.match(text, new RegExp(`room ${i} is on`));
+  assert.ok(!text.includes('Hardware'));
 });
 
 test('a simulation sends nothing, and an AI connection or a controller cannot reach any of it', async (t) => {

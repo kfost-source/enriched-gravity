@@ -43,17 +43,20 @@ export function alertsView(main, refresh) {
     if (a.kind === 'notify-off') return h('article.card.flat.alert.new', { 'data-id': a.id, tabindex: '-1' }, icon('alert'), h('div.grow', h('h3', title), h('p', text)),
       h('div.alert-acts', h('button.btn.sm', { type: 'button', on: { click: act(() => api.post(`/api/notify/${a.subject}/off`), 'It stays off') } }, 'Leave it off')));
     if (a.kind === 'notify') return h('article.card.flat.alert.new', { 'data-id': a.id, tabindex: '-1' }, icon('alert'), h('div.grow', h('h3', title), h('p', text)));
-    const snooze = (minutes, done) => act(() => api.post(`/api/alerts/${a.id}/snooze`, { minutes }), done);
+    const snooze = (minutes, done) => act(() => api.post(`/api/alerts/${a.id}/snooze`, { minutes, ...(a.sources && { sources: a.sources }) }), done);
     const pick = h('details.snooze', h('summary.btn.sm', 'Snooze'), h('div.row.wrap', [[60, '1 hour'], [480, '8 hours'], [1440, '1 day'], [10080, '1 week']].map(([m, label]) =>
       h('button.btn.sm', { type: 'button', on: { click: snooze(m, `Snoozed for ${label}`) } }, label))));
+    // A source that is gone for good never says that all is well again.
+    const gone = !a.simulated && a.sources?.length ? h('details.snooze', h('summary.btn.sm', 'Is it gone?'), h('div.col', h('p.small', 'Only if it was removed or moved for good: the hub then forgets what it said last. Look at the place first. If it reports again, that counts.'), h('div.row.wrap', a.sources.map((s) =>
+      h('button.btn.sm', { type: 'button', on: { click: act(() => api.post(`/api/alerts/${a.id}/forget`, { source: s.id }), `Forgotten what “${s.name}” said`, true) } }, `Forget “${s.name}”`))))) : null;
     return h('article.card.flat.alert', { class: needsAttention(a) ? 'new' : '', 'data-id': a.id, tabindex: '-1' },
       icon(a.kind === 'offline' || a.kind === 'silent' ? 'offline' : 'alert'),
       h('div.grow', h('h3', title), h('p', text),
         a.recovering ? h('p.small', 'Better now. The alert ends once this has lasted a little while.') : null,
         h('p.small.muted', h('a.in-text', { href: `#/p/${a.project}/${a.kind === 'offline' ? 'hardware' : ['dosing', 'off', 'pump'].includes(a.kind) && a.subject !== 'schedules' ? 'dosing' : ['stop', 'limited', 'unprotected', 'off'].includes(a.kind) ? 'automation' : 'dashboard'}` }, a.projectName), ` · Since ${dateTime(a.opened)} (`, h('span', { 'data-ago': a.opened }, ago(a.opened)), ')'),
         h('div.row.wrap', a.simulated ? h('span.chip.aqua', 'Simulation') : null, a.acked ? h('span.chip', icon('check', 13), h('span', 'Acknowledged ', h('span', { 'data-ago': a.acked }, ago(a.acked)))) : null, quiet ? h('span.chip', `Snoozed until ${dateTime(a.snoozed)}`) : null)),
-      h('div.alert-acts', a.kind === 'off' && a.subject !== 'plan' ? h('button.btn.sm', { type: 'button', on: { click: act(() => api.post(`/api/projects/${a.project}/${a.subject === 'dosing' ? 'dosing' : 'automation'}/off`), 'It stays off', true) } }, 'Leave it off') : null, a.acked ? null : h('button.btn.sm.primary', { type: 'button', on: { click: act(() => api.post(`/api/alerts/${a.id}/acknowledge`), 'Acknowledged') } }, 'Acknowledge'),
-        quiet ? h('button.btn.sm', { type: 'button', on: { click: snooze(0, 'Snooze ended') } }, 'End snooze') : pick));
+      h('div.alert-acts', a.kind === 'off' && a.subject !== 'plan' ? h('button.btn.sm', { type: 'button', on: { click: act(() => api.post(`/api/projects/${a.project}/${a.subject === 'dosing' ? 'dosing' : 'automation'}/off`), 'It stays off', true) } }, 'Leave it off') : null, a.acked ? null : h('button.btn.sm.primary', { type: 'button', on: { click: act(() => api.post(`/api/alerts/${a.id}/acknowledge`, { sources: a.sources }), 'Acknowledged') } }, 'Acknowledge'),
+        quiet ? h('button.btn.sm', { type: 'button', on: { click: snooze(0, 'Snooze ended') } }, 'End snooze') : pick, gone));
   }
   function draw(open, failed = false) {
     if (!alive) return;
@@ -94,7 +97,7 @@ export function alertsView(main, refresh) {
   }
   main.append(
     h('header.page-head', h('div', h('span.eyebrow', 'Alerts'), h('h1', { style: { 'margin-top': '6px' } }, 'What needs attention'),
-      h('p', 'Raised when a reading stays outside its limits, a sensor or controller goes quiet, a limit holds back an output, the emergency stop is on, or something that the hub stopped waits for you. To set the limits of a reading, press the gear on its card on the project’s dashboard, if it has one, and fill in “Warn below” or “Warn above”. An on/off sensor that you add yourself cannot warn about its state yet. Alerts show here, inside the app. Below you can have the hub send you a message as well. An alert never switches anything off.'))),
+      h('p', 'Raised when a reading stays outside its limits, a sensor or controller goes quiet, a limit holds back an output, the emergency stop is on, or something that the hub stopped waits for you. To set the limits of a reading, press the gear on its card on the project’s dashboard, if it has one, and fill in “Warn below” or “Warn above”, or choose the state of an on/off sensor that should warn you. Alerts show here, inside the app. Below you can have the hub send you a message as well. An alert never switches anything off.'))),
     lost, now, later, outside, h('h2.mt-lg', 'History'), h('section.card.mt', past, more));
   loadPast(true);
   import('./notify.js').then((m) => { if (alive) messages = m.outsideSection(outside, refresh); }, (e) => { if (alive) outside.append(errorState(e)); });

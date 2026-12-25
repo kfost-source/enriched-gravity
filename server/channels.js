@@ -11,9 +11,10 @@ import { keepBefore } from './design-history.js';
 import { inPlan } from './dosing-hub.js';
 import { restValue } from './limits.js';
 import { arrivals, broadcast, commandWaits, forgetReading, restSimulated, safeValues } from './telemetry.js';
+import { saveWords } from './last-words.js';
 import { view } from './projects.js';
 
-const FIELDS = ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'usual'];
+const FIELDS = ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual'];
 const known = db.prepare(`SELECT EXISTS (SELECT 1 FROM samples WHERE project = :p AND channel = :k) OR EXISTS (SELECT 1 FROM hourly WHERE project = :p AND channel = :k)
   OR EXISTS (SELECT 1 FROM automation_log WHERE project = :p AND output = :k) OR EXISTS (SELECT 1 FROM alerts WHERE project = :p AND subject = :k) AS n`);
 
@@ -46,9 +47,9 @@ function channelFrom(input) {
       }
       c.initial = restValue(made); // it starts "off", whatever its range is
     } else if (type === 'boolean') {
-      if (c.warnLow != null || c.warnHigh != null) refuse(400, 'bad_channel', 'An on/off sensor has no warnings.');
       if (usual != null && ![0, 1, true, false].includes(usual)) refuse(400, 'bad_channel', 'The usual value is on or off.');
-      c.sim = { model: 'constant', value: usual ? 1 : 0 };
+      // Without a word about it, the usual state is not the one that warns.
+      c.sim = { model: 'constant', value: Number(!!(usual ?? (made.warnLow !== undefined && made.warnHigh === undefined))) };
     } else {
       const base = usual ?? (min + max) / 2;
       if (typeof base !== 'number' || !(base >= min && base <= max)) refuse(400, 'bad_channel', `The usual value has to be from ${min} to ${max}.`);
@@ -65,7 +66,7 @@ function channelFrom(input) {
   }
 }
 
-const CHANGES = ['label', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'usual'];
+const CHANGES = ['label', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual'];
 const SOURCES = ['source', 'requires', 'fillBy', 'drainBy'];
 
 /** The channel `old` with what the owner changed. Fields that are not sent stay. With null, a warning goes, and the group and the usual value are the ordinary ones again. */
@@ -77,9 +78,12 @@ function changed(old, input) {
   const usual = asked === null && sensor && old.type === 'number' && ['noise', 'constant'].includes(c.sim?.model) ? (c.min + c.max) / 2 : asked;
   if (!S.cleanText(c.label, 60, '')) refuse(400, 'bad_channel', 'Give it a name.');
   const only = (names, why) => { if (names.some((k) => input[k] != null && input[k] !== old[k])) refuse(400, 'bad_channel', why); };
-  if (old.type === 'boolean') only(['unit', 'min', 'max', 'step', 'warnLow', 'warnHigh'], 'On or off has no range and no warnings.');
+  if (old.type === 'boolean') {
+    only(['unit', 'min', 'max', 'step'], 'On or off has no range.');
+    if (c.warnLow == null && c.warnHigh == null) delete c.warnAfterSec;
+  }
   if (old.labels) only(['unit', 'min', 'max', 'step'], 'The range of this sensor comes from the names of its states.');
-  if (!sensor && ['usual', 'warnLow', 'warnHigh'].some((k) => input[k] != null)) refuse(400, 'bad_channel', 'An output has no usual value and no warnings.');
+  if (!sensor && ['usual', 'warnLow', 'warnHigh', 'warnAfterSec'].some((k) => input[k] != null)) refuse(400, 'bad_channel', 'An output has no usual value and no warnings.');
   if (old.type === 'number') {
     for (const k of ['min', 'max']) if (!Number.isFinite(c[k])) refuse(400, 'bad_channel', 'The highest value has to be above the lowest.');
     if (c.max <= c.min) refuse(400, 'bad_channel', 'The highest value has to be above the lowest.');
@@ -167,6 +171,7 @@ export function registerChannels(route) {
       col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
       audit('owner', 'design_updated', `${p.name}: ${detail}`, ip);
     });
+    saveWords(p);
     broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
     return change;
   };

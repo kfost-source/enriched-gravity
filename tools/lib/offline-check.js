@@ -117,8 +117,9 @@ export async function offlineChecks(fx, check, shots) {
       assert.deepEqual(r.commands, []);
       // The same press, now that the hub is back, does arrive: the check above can fail.
       await page.click(SWITCH);
-      await wait(500);
-      assert.deepEqual((await report({ [sensor.key]: value, [pump.key]: 0 })).commands.map((c) => c.channel), [pump.key]);
+      let arrived = [];
+      for (const until = Date.now() + 10_000; !arrived.length && Date.now() < until; await wait(250)) arrived = (await report({ [sensor.key]: value, [pump.key]: 0 })).commands;
+      assert.deepEqual(arrived.map((c) => c.channel), [pump.key]);
     });
 
     await check('offline: a new version of the app replaces the old one whole', async () => {

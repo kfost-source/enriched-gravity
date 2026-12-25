@@ -3,7 +3,7 @@
 // readings that arrive become sensors on the dashboard. Loaded only when the tab is opened.
 import { h, clear, icon, ago, busy, confirmDialog, copyText, field, modal, select, toast, withUnit } from '../dom.js';
 import { api, session } from '../api.js';
-import { RECIPES, usualRange } from '../connect-recipes.js';
+import { RECIPES, usualRange, whose } from '../connect-recipes.js';
 
 // Whoever imports this gets it once it can be drawn as it stays, because a page that moves makes a press land on something else.
 await new Promise((done) => {
@@ -108,13 +108,15 @@ export function connectSection(host, app) {
       add.textContent = chosen.size ? `Add ${chosen.size} to the dashboard` : 'Add to the dashboard';
       add.disabled = !chosen.size;
     };
-    const shows = new Map(); // name -> the element with the value, so that a new one does not redraw what is being typed
+    const shows = new Map(); // name -> writes the value into its element, so that a new one does not redraw what is being typed
     const text = (f) => (f.value === null ? (f.type === 'boolean' ? 'On or off' : f.suggest.unit) : f.type === 'boolean' ? (f.value ? 'On' : 'Off') : withUnit({ ...f.suggest, unit: f.unit || f.suggest.unit }, f.value));
 
     function row(f) {
       const value = h('span.value.muted', text(f));
-      shows.set(f.name, value);
-      const name = h('span.name.grow', h('b', f.suggest.label), h('div.small.faint.mono', f.name));
+      const by = f.from ? h('div.small.muted', whose(f)) : null;
+      by?.classList.toggle('hidden', !f.channel && !f.from.length);
+      shows.set(f.name, (g) => { value.textContent = text(g); if (by && g.from) { by.textContent = whose(g); by.classList.toggle('hidden', !g.channel && !g.from.length && !tick.checked); } });
+      const name = h('span.name.grow', h('b', f.suggest.label), h('div.small.faint.mono', f.name)), tick = h('input', { type: 'checkbox' });
       if (f.channel) {
         const c = app.project().channelDefs.find((x) => x.key === f.channel);
         const stop = h('button.btn.sm', { type: 'button', 'aria-label': `Stop showing ${f.suggest.label}`, on: { click: busy(async () => {
@@ -125,9 +127,9 @@ export function connectSection(host, app) {
             cancelled(e);
           }
         }) } }, 'Stop');
-        return h('li', h('div.row', name, value, h('span.chip.ok', icon('check', 13), c && c.label !== f.suggest.label ? `Shown as ${c.label}` : 'On the dashboard'), stop));
+        return h('li', h('div.row', name, value, h('span.chip.ok', icon('check', 13), c && c.label !== f.suggest.label ? `Shown as ${c.label}` : 'On the dashboard'), stop), by);
       }
-      const s = { ...f.suggest, ...(f.value === null && usualRange(f.suggest)) }, form = h('div.form.hidden'), tick = h('input', { type: 'checkbox' });
+      const s = { ...f.suggest, ...(f.value === null && usualRange(f.suggest)) }, form = h('div.form.hidden');
       const change = h('button.btn.sm.unseen', { type: 'button', 'aria-expanded': 'false', 'aria-label': `Change ${s.label}`, on: { click: () => change.setAttribute('aria-expanded', String(!form.classList.toggle('hidden'))) } }, 'Change');
       const label = h('input.input', { maxlength: 60, value: s.label }), unit = h('input.input', { maxlength: 12, value: s.unit ?? '' });
       const low = h('input.input', { type: 'number', step: 'any', value: s.min ?? 0 }), high = h('input.input', { type: 'number', step: 'any', value: s.max ?? 1 });
@@ -138,13 +140,14 @@ export function connectSection(host, app) {
       form.append(...[where, ...own].filter(Boolean));
       const said = () => (to ? { name: f.name, to } : { name: f.name, label: label.value, ...(f.type === 'boolean' ? {} : { unit: unit.value, min: Number(low.value), max: Number(high.value) }) });
       tick.addEventListener('change', () => {
+        by?.classList.toggle('hidden', !tick.checked && !f.from.length);
         change.classList.toggle('unseen', !tick.checked); // it keeps its place, so that nothing moves
         if (!tick.checked) { form.classList.add('hidden'); change.setAttribute('aria-expanded', 'false'); }
         if (tick.checked) chosen.set(f.name, said);
         else chosen.delete(f.name);
         count();
       });
-      const li = h('li', h('div.row', h('label.check.grow', tick, name, value), change), form);
+      const li = h('li', h('div.row', h('label.check.grow', tick, name, value), change), by, form);
       rows.set(f.name, { li, tick });
       return li;
     }
@@ -154,7 +157,7 @@ export function connectSection(host, app) {
       link = next;
       if (anew) { clear(list); known.clear(); chosen.clear(); shows.clear(); rows.clear(); find.value = ''; }
       for (const f of link.fields) {
-        if (known.has(f.name)) shows.get(f.name).textContent = text(f);
+        if (known.has(f.name)) shows.get(f.name)(f);
         else {
           const li = row(f);
           li.dataset.words = `${f.suggest.label} ${f.name}`.toLowerCase();
