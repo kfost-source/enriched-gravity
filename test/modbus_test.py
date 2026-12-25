@@ -490,7 +490,7 @@ class Running(Case):
         device.refuse, device.units[1] = None, sunspec(*HOUSE[:2])
         self.assertEqual(got.fetch(bus, {"1.ac.power"})["1.ac.power"][2], 432.1)
         device.units[1] = sunspec(*HOUSE)
-        with unittest.mock.patch.object(got, "again", 0):
+        with unittest.mock.patch.object(got, "again", -1):
             self.assertEqual(got.fetch(bus, {"2.meter.power"})["2.meter.power"][2], -1500)
 
     def test_equal_parts_without_serial_numbers_are_never_mixed_up(self):
@@ -544,6 +544,37 @@ class Running(Case):
         self.assertLess(it.value(power)[1], 0.3)
         self.assertGreater(it.value(grid)[1], 0.3)
 
+    def test_a_reading_wanted_while_others_are_read_keeps_its_value(self):
+        device = self.device({1: sunspec(*HOUSE)})
+        it = self.running(self.found(device))
+        (line, w), = it.devices.values()
+        it.close()
+        line.join()  # from here on this test makes each round itself
+        w.looked = None
+        line.visit(w)
+        it.results()
+        power, grid, at = "modbus:roof/1.ac.power", "modbus:roof/2.meter.power", 40002 + 68 + 52 + 68
+        it.value(power)
+        real = w.device.fetch
+
+        def fetch(bus, wanted=None, first=()):
+            got = real(bus, wanted, first)
+            it.value(grid)  # wanted for the first time while the round is under way
+            return got
+
+        w.device.fetch = fetch
+        line.visit(w)
+        w.device.fetch = real
+        before = it.value(grid)[1]
+        device.refuse = lambda address, count: 6 if address == at and count > 2 else 0
+        time.sleep(0.05)
+        line.visit(w)
+        self.assertGreater(it.value(grid)[1], before, "the lost one stays, with its age")
+        device.units[1], device.refuse = sunspec(*HOUSE[:2]), None
+        w.looked = None
+        line.visit(w)
+        self.assertRaises(OSError, it.value, grid)
+
     def test_a_meter_that_comes_to_the_place_of_another(self):
         roof, a, b = [common("Sunny", "Roof 5", "S1"), inverter()], [common("A", "Meter", "SA"), meter(power=100)], [common("A", "Meter", "SB"), meter(power=200)]
         device = self.device({1: sunspec(*roof, *a, *b)})
@@ -570,7 +601,7 @@ class Running(Case):
             got, bus = source.made(d), self.bus(device)
             self.assertEqual(got.fetch(bus)["1.ac.power"][2], 432.1)
             device.refuse = None
-            with unittest.mock.patch.object(got, "again", 0):
+            with unittest.mock.patch.object(got, "again", -1):
                 self.assertEqual(got.fetch(bus, {"2.meter.power"})["2.meter.power"][2], -1500)
             device.refuse = lambda address, count: code if address == 40002 + 68 else 0  # now the first model, while connected
             with contextlib.suppress(eg_modbus.Refused):

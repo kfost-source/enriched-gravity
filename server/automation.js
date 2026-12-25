@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Runs schedules, rules and limits, and the emergency stop. docs/automation.md is the specification,
 // limits.js decides, and every command goes through telemetry.js like one from the owner.
+import crypto from 'node:crypto';
 import { log } from './log.js';
 import { col, db, audit, markDatabase, transaction } from './store.js';
 import * as S from './security.js';
@@ -244,7 +245,7 @@ function unprotected(project, a) {
 /**
  * How a project stands now, for alerts and health checks. It switches nothing.
  * limited: outputs a limit holds back or has just stopped. unprotected: controllers that do not confirm the limits, as { id, name }.
- * stopReason: why the hub itself pressed the emergency stop. waiting: what is off or stopped until the owner has looked, see dosing.waitsForOwner().
+ * stopReason: why the hub itself pressed the emergency stop. press: a number for each time that it was pressed. waiting: what is off or stopped until the owner has looked, see dosing.waitsForOwner().
  */
 export function automationState(project) {
   const a = of(project), sim = !!project.sim?.enabled;
@@ -252,7 +253,7 @@ export function automationState(project) {
     stop: a.stop, unsaved: a.unsaved, unreadable: a.broken, on: !!a.enabled, simulation: sim, offReason: a.enabled ? null : a.offReason,
     limited: project.channels.filter((c) => a.outputs[c.key]?.by === 'limit').map((c) => ({ key: c.key, label: c.label, reason: a.outputs[c.key].reason || '' })),
     unprotected: sim || !Object.keys(a.doc.limits).length ? [] : unprotected(project, a),
-    stopReason: a.stop ? stopReason(a.offReason) : null,
+    stopReason: a.stop ? stopReason(a.offReason) : null, press: a.stop ? a.state.press ?? null : null,
     waiting: [...(sim && !a.enabled && isHubsReason(a.offReason) && a.doc.programs.some((p) => p.on) ? [{ kind: 'off', subject: 'schedules', label: 'Schedules and rules', detail: `${a.offReason} Look at them, then preview them and switch them on again on the Automation tab.` }] : []), ...dosing.waitsForOwner(project)],
   };
 }
@@ -768,10 +769,10 @@ const guard = {
       }
     }
     dosing.settle(project);
-    const { real, parked, outs, follow, kept, held } = a.state;
+    const { real, parked, outs, follow, kept, held, press } = a.state;
     if (sim) for (const o of Object.values(outs)) if (o.owed) o.given ??= now() - (o.sent === null ? 0 : o.sentAge); // when the "off" that is still open was given
     for (const o of Object.values(outs)) Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
-    a.state = { ...newState(), real, follow, kept, outs: parked, parked: outs };
+    a.state = { ...newState(), real, follow, kept, outs: parked, parked: outs, press };
     if (sim) {
       a.state.held = { live: hardwareView(a.doc, project.channels) };
       toRest(project, a);
@@ -1261,6 +1262,7 @@ export function registerAutomation(route) {
     // Stop first and write it down second: a full disk must not keep the pumps running.
     const news = !a.stop;
     a.asked = {}; // now, not when the next repeat of an earlier "off" is due
+    if (news) a.state.press = crypto.randomInt(1, 2 ** 47); // tells this press from others, also after a restart
     if (news) Object.assign(a, { stop: true, enabled: null, offReason: a.enabled ? OFF.stop : pressedAfter(a.offReason), unsaved: !a.broken });
     noPressBefore(project); // whatever was pressed before it and is still on its way
     if (!project.sim?.enabled) for (const c of outputsOf(project)) oweOff(a.state, c.key);

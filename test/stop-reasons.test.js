@@ -14,11 +14,11 @@ const DOC = '{"version":1,"timeZone":"UTC","sensors":{},"limits":{},"programs":[
 const PROJECT = JSON.stringify({ channels: [{ key: 'light', label: 'light', kind: 'actuator', type: 'boolean', unit: '', min: 0, max: 1, initial: 0 }], sim: { enabled: true } });
 
 /** One project. @param x on, off, stop, doc: its schedules. dosing, dosingOff: is dosing on, and if not, why */
-function make({ on = null, off = null, stop = 0, doc = DOC, dosing = null, dosingOff = null } = {}) {
+function make({ on = null, off = null, stop = 0, doc = DOC, dosing = null, dosingOff = null, press = null } = {}) {
   const db = new DatabaseSync(':memory:');
   migrate(db);
   db.prepare("INSERT INTO docs (col, id, data) VALUES ('projects', 'p', ?)").run(PROJECT);
-  db.prepare("INSERT INTO automation (project, doc, state, enabled, off_reason, stop, previewed, set_print, revision) VALUES ('p', ?, ?, ?, ?, ?, NULL, '', 1)").run(doc, JSON.stringify(newState()), on, off, stop);
+  db.prepare("INSERT INTO automation (project, doc, state, enabled, off_reason, stop, previewed, set_print, revision) VALUES ('p', ?, ?, ?, ?, ?, NULL, '', 1)").run(doc, JSON.stringify({ ...newState(), ...(press ? { press } : {}) }), on, off, stop);
   db.prepare("INSERT INTO dosing (project, plan, state, enabled, off_reason) VALUES ('p', '{\"feeds\":[]}', ?, ?, ?)").run(JSON.stringify(newDosing()), dosing, dosingOff);
   return db;
 }
@@ -71,6 +71,8 @@ test('an update that was undone: who switched off or stopped what in the version
   assert.deepEqual(schedules(undo(make({ doc: 'x', stop: 1, off: OFF.stop }), make({ on: 'x' }))), [null, OFF.givenUp, 1], 'the owner pressed the stop');
   assert.deepEqual(schedules(undo(make({ stop: 1, off: OFF.stop }), make({ off: STOPPED.olderCopy }))), [null, pressedAfter(STOPPED.olderCopy), 1], 'an old reason is not the one for this stop, but schedules still wait');
   assert.deepEqual(schedules(undo(make({ stop: 1, off: OFF.stop }), make({ off: OFF.byOwner }))), [null, OFF.stop, 1]);
+  const press = (db) => JSON.parse(db.prepare('SELECT state FROM automation').get().state).press;
+  assert.deepEqual([press(undo(make({ stop: 1, press: 7 }), make({ stop: 1, press: 5 }))), press(undo(make({}), make({ stop: 1, press: 5 })))], [7, 5], 'it is known which stop it is');
   assert.equal(isHubsReason(schedules(undo(make({ stop: 1, off: STOPPED.olderCopy }), make({ off: OFF.byOwner })))[1]), false, 'they were off before');
   assert.deepEqual(schedules(undo(make({ stop: 1, off: STOPPED.olderCopy }), make({ on: 'x' }))), [null, STOPPED.olderCopy, 1], 'the hub pressed the stop');
 });

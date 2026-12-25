@@ -872,6 +872,6 @@ test('nothing in the data folder is unknown to the backup', async (t) => {
   const { hub } = await inUse(t);
   // When this fails: something new is kept in the data folder. Decide in server/backup.js whether a
   // backup has to hold it and a restore has to move it (LIVE, PHOTO and createBackup), then add it here.
-  const known = [DB, `${DB}-shm`, `${DB}-wal`, 'backups', 'last-used', 'master.key', 'photos'];
+  const known = [DB, `${DB}-shm`, `${DB}-wal`, 'backups', 'last-used', 'master.key', 'notified', 'photos'];
   assert.deepEqual(list(hub.dataDir).filter((f) => !known.includes(f)), []);
 });

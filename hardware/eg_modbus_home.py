@@ -361,7 +361,9 @@ class Line(threading.Thread):
             return bool(wanted)
         if w.problem:
             self.say("%s answers" % w.name)
-        kept = {key: old for key, old in w.values.items() if key not in got and w.device.waits(key)}
+        # Somebody may have begun to want a reading while the others were being read: it was not asked for yet.
+        late = set() if look else set(list(w.wanted)) - wanted
+        kept = {key: old for key, old in w.values.items() if key not in got and (key in late or w.device.waits(key))}
         w.fails, w.problem, w.values = 0, None, dict(kept, **got)
         if look:
             more = {key: (label, unit) for key, (label, unit, *_) in got.items() if key not in w.offered}
