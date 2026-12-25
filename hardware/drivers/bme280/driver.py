@@ -29,9 +29,10 @@ class Driver:
         name = self.registers(0xD0, 1)[0]
         if name not in (0x60, 0x58):
             raise OSError("this is no BME280 or BMP280 (it says %d)" % name)
-        kept, self.kept = self.kept, None  # after an error it may be another sensor
-        if not kept or kept[0] != name:
-            kept = name, self.factory(name)
+        kept, self.kept = self.kept, None  # after an error it may have lost its settings
+        found = name, self.factory(name)
+        if found != kept:  # the first reading, or another sensor
+            kept = found
             if kept[1] != self.factory(name):  # they have no checksum either
                 raise OSError("garbled answer")
             self.chip.write(b"\xf4\x00")  # it may ignore the next line unless it sleeps

@@ -15,14 +15,15 @@ class Driver:
         return data[0] << 8 | data[1]
 
     def read(self):
+        self.register(3)  # looking at the power takes the sign "finished" of the last measurement away
         self.chip.write(bytes([0, self.CONFIG >> 8, self.CONFIG & 255]))
         self.io.sleep(0.03)  # 17 ms
-        if self.register(0) != self.CONFIG:
-            raise OSError("the chip is missing or was reset")
         bus = self.register(2)
         if not bus & 2:
             raise OSError("the chip has not finished")
         across = self.register(1)
+        if self.register(0) != self.CONFIG:  # last, so that it holds for both
+            raise OSError("the chip is missing or was reset")
         across = (across - 65536 if across & 0x8000 else across) / 100000
         if abs(across) >= 0.32:
             raise OSError("more current than this board can measure")

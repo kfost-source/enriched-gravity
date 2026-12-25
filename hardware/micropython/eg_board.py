@@ -386,8 +386,12 @@ class Board:
         for channel, read in self.devices.read().items():
             self.step()
             try:
-                values[channel] = read()
-                self.readings[channel] = (values[channel], self.clock_ms())
+                value, when = read(), self.clock_ms()
+                if isinstance(value, tuple):  # (value, seconds): it was measured a while ago
+                    if value[1] is None:
+                        raise OSError("nobody knows how old this reading is")
+                    value, when = value[0], when - int(value[1] * 1000)
+                values[channel], self.readings[channel] = value, (value, when)
             except Exception as e:
                 first = channel not in self.faults and not any(c not in self.faults for c in faults)
                 faults[channel] = repr(e)

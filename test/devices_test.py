@@ -139,31 +139,127 @@ class Parts(unittest.TestCase):
     def test_a_pressure_sensor_that_does_not_measure_gives_no_reading(self):
         b = self.bench("bme280")
         b.fake.measure = lambda: None
+        self.assertRaisesRegex(OSError, "nothing was measured", b.read, "temperature")
+        write = b.fake.write
+        b.fake.write = lambda data: write(data) if data != b"\xf4\x25" else None
         self.assertRaisesRegex(OSError, "not finished", b.read, "temperature")
 
-    def test_carbon_dioxide_waits_for_the_sensor_and_starts_it_again(self):
+    def aged(self, b):
+        """(carbon dioxide, its age in seconds), as it goes on to the hub."""
+        got = b.devices.read()["co2"]()
+        return got if isinstance(got, tuple) else (got, 0)
+
+    def carbon_dioxide(self):
+        """A sensor that takes its time, and was measuring before the controller started."""
         b = self.bench("scd4x")
-        b.fake.running = True  # from before a restart of the controller
-        self.assertEqual((b.read("co2"), b.fake.starts), (900, 0))
-        for _ in range(3):  # a controller that reads less often than the sensor measures
-            b.io.sleep(15)
-            self.assertEqual((b.read("co2"), b.fake.starts), (900, 0))
-        b.fake.ready = False
-        b.io.sleep(9)
+        b.fake.running, b.fake.every, b.fake.begun = True, 5000, -60000
+        return b
+
+    def test_carbon_dioxide_from_before_the_start_does_not_count(self):
+        b = self.carbon_dioxide()
+        b.fake.set("co2", 5000)
         self.assertRaisesRegex(OSError, "no measurement yet", b.read, "co2")
-        b.io.sleep(5)
-        b.fake.ready = True
-        self.assertEqual(b.read("co2"), 900)
-        b.fake.ready = False
-        b.fake.set("co2", 1500)
+        b.fake.set("co2", 900)
         b.io.sleep(4)
-        self.assertEqual(b.read("co2"), 900, "until the next measurement")
-        self.assertEqual(b.fake.starts, 1)
-        b.fake.running = False  # its power was gone for a moment
-        b.io.sleep(5)
         self.assertRaisesRegex(OSError, "no measurement yet", b.read, "co2")
-        b.fake.ready = True
-        self.assertEqual((b.read("co2"), b.fake.starts), (1500, 2))
+        b.io.sleep(1.1)
+        self.assertEqual((b.read("co2"), b.fake.starts), (900, 1))
+
+    def test_carbon_dioxide_never_looks_newer_than_it_is(self):
+        """At different speeds of the controller, and after a break in the power."""
+        for pause in (0.7, 2.1, 4.9, 15, 61):
+            b, truth, given = self.carbon_dioxide(), [], 0
+            new = type(b.fake).write
+
+            def write(data, b=b, truth=truth):
+                if data == b"\xec\x05" and b.fake.new():  # the newest measurement
+                    truth[:] = [b.fake.begun + (b.io.clock_ms() - b.fake.begun) // 5000 * 5000]
+                new(b.fake, data)
+            b.fake.write = write
+            for n in range(60):
+                if n == 30:
+                    b.fake.power_off_and_on()
+                try:
+                    value, age = self.aged(b)
+                    real = (b.io.clock_ms() - truth[0]) / 1000
+                    self.assertGreaterEqual(age + 2, real, (pause, n))  # below 2 seconds it goes without
+                    self.assertLessEqual(age, real + 5.1, (pause, n))
+                    self.assertLess(age, 13.5)
+                    given += 1
+                except OSError:
+                    pass
+                b.io.sleep(pause)
+            self.assertGreater(given, 25, pause)
+            self.assertEqual(b.fake.starts, 2, "one for the start and one for the break")
+
+    def test_one_garbled_measurement_of_carbon_dioxide_costs_one_round(self):
+        b, right, bad = self.carbon_dioxide(), None, []
+        right = b.fake.read
+
+        def read(length):
+            data = right(length)
+            if length == 9 and len(bad) < 1:
+                bad.append(1)
+                return data[:-1] + bytes([data[-1] ^ 1])
+            return data
+        for _ in range(8):
+            fails = eg_check.fails(lambda: b.read("co2"))
+            b.io.sleep(2.1)
+        self.assertFalse(fails)
+        b.fake.read = read
+        failed = 0
+        for _ in range(10):
+            failed += eg_check.fails(lambda: b.read("co2"))
+            b.io.sleep(2.1)
+        self.assertEqual((failed, b.fake.starts), (1, 1))
+
+    def test_the_altitude_reaches_the_sensor_also_after_a_break(self):
+        b = self.bench("scd4x")
+        b.devices.devices[0].settings["altitude"] = 1500
+        b.read("co2")
+        self.assertEqual(b.fake.altitude, 1500)
+        b.fake.power_off_and_on()
+        b.io.sleep(9)
+        b.read("co2")
+        self.assertEqual((b.fake.altitude, b.fake.starts), (1500, 2))
+
+    def test_an_age_that_is_none(self):
+        b = self.bench("scd4x")
+        b.read("co2")
+        handle = b.devices.devices[0].handle
+        for wrong in (-1, "5", True, float("nan"), float("inf")):
+            handle.age = lambda: wrong
+            self.assertRaisesRegex(eg_check.DeviceError, "not an age", b.read, "co2")
+        handle.age = lambda: None
+        self.assertEqual(self.aged(b), (900, None))
+
+    def test_the_sensors_get_the_time_and_the_settings_they_need(self):
+        for name, point, old, new in (("bme280", "pressure", "self.io.sleep(0.015)", "self.io.sleep(0.005)"), ("ina219", "current", "self.io.sleep(0.03)", "self.io.sleep(0.01)"),
+                                      ("ina219", "current", "0x3E63", "0x2663"), ("scd4x", "co2", "self.io.sleep(0.5)", "self.io.sleep(0.4)")):
+            with open(os.path.join(DRIVERS, name, "driver.py"), encoding="utf-8") as fh:
+                source = fh.read()
+            self.assertIn(old, source)
+            for code, good in ((source, True), (source.replace(old, new), False)):
+                b = self.bench(name)
+                b.devices.devices[0].driver = eg_check.driver_class(name, code.encode())
+                b.fake.set("current", 2.5)
+                with self.subTest(new, good=good):
+                    got = []
+                    eg_check.fails(lambda: got.extend(b.read(point) for _ in range(2)))
+                    self.assertEqual(len(got) == 2 and (name != "ina219" or abs(got[1] - 2.5) < 0.01), good)
+
+    def test_another_pressure_sensor_in_its_place(self):
+        b = self.bench("bme280")
+        b.read("temperature")
+        b.fake.keep(0x88, struct.pack("<H", 28000))  # the new one's factory values
+        b.fake.measure = lambda: b.fake.registers.update({0xFA: 519888 >> 12, 0xFB: 519888 >> 4 & 255, 0xFC: (519888 & 15) << 4})
+        self.assertGreater(abs(b.read("temperature") - 25.08), 1)
+
+    def test_a_filter_from_another_program_is_switched_off(self):
+        b = self.bench("bme280")
+        b.fake.registers[0xF5] = 0x1C
+        b.read("temperature")
+        self.assertEqual(b.fake.registers[0xF5], 0)
 
     def test_a_garbled_answer_about_carbon_dioxide_is_no_reading(self):
         b = self.bench("scd4x")

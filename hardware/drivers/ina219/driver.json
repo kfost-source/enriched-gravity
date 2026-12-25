@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "title": "Voltage, current and power: TI INA219",
   "license": "AGPL-3.0-or-later",
-  "summary": "For direct current up to 26 V, such as a battery, a solar panel or a pump. Never for mains voltage. Many boards have a 0.1 ohm resistor and measure up to 3.2 A.",
+  "summary": "For direct current up to 26 V, such as a battery, a solar panel or a pump. Never for mains voltage. Many boards have a 0.1 ohm resistor and measure up to 3.2 A: beyond that there is no reading, also for the short moment in which a motor starts. Current from VIN+ to VIN- is positive, and the voltage is that of VIN-.",
   "uses": ["i2c"],
   "points": {
     "voltage": {"kind": "sensor", "type": "number", "label": "Voltage", "unit": "V", "min": 0, "max": 26},

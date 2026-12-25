@@ -4,13 +4,15 @@
   "version": "1.0.0",
   "title": "Carbon dioxide in air: Sensirion SCD40 or SCD41",
   "license": "AGPL-3.0-or-later",
-  "summary": "Also temperature and humidity. A new measurement every 5 seconds. The sensor corrects itself by the lowest values of the past days, so it needs fresh air now and then.",
+  "summary": "Also temperature and humidity. A new measurement every 5 seconds. The sensor corrects itself by the lowest values of the past days, so it needs fresh air at least once a week. In a room with added carbon dioxide it slowly goes wrong.",
   "uses": ["i2c"],
   "points": {
     "co2": {"kind": "sensor", "type": "number", "label": "Carbon dioxide", "unit": "ppm", "min": 0, "max": 40000},
     "temperature": {"kind": "sensor", "type": "number", "label": "Air temperature", "unit": "°C", "min": -10, "max": 60},
     "humidity": {"kind": "sensor", "type": "number", "label": "Relative humidity", "unit": "%", "min": 0, "max": 100}
   },
-  "settings": {},
+  "settings": {
+    "altitude": {"type": "integer", "min": 0, "max": 3000, "default": 0, "help": "Height above the sea in metres. In thin air the sensor shows too little without it"}
+  },
   "example": {}
 }
