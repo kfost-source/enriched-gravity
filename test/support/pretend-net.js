@@ -11,7 +11,16 @@ import net from 'node:net';
 import os from 'node:os';
 
 const FILE = process.env.TEST_NET;
-const read = () => JSON.parse(fs.readFileSync(FILE, 'utf8'));
+/** The test may be writing the file at this moment: then it is empty or cut off, and is read again. */
+function read() {
+  for (const start = performance.now(); ;) {
+    try {
+      return JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    } catch (e) {
+      if (!(e instanceof SyntaxError) || performance.now() - start > 2000) throw e;
+    }
+  }
+}
 const note = (text) => fs.appendFileSync(`${FILE}.log`, `${text}\n`);
 const asked = {}, { setTimeout: later } = globalThis;
 const pack = (text) => text.split(' ').map((address) => ({ address, family: net.isIP(address) }));
