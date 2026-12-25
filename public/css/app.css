@@ -497,7 +497,8 @@ button.brand:hover { color: var(--text-2); }
 .part { padding: 0; } .part > summary { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 8px 18px; border-radius: inherit; cursor: pointer; list-style: none; } .part > summary::-webkit-details-marker { display: none; }
 .part > summary .icon { flex: none; color: var(--muted); transform: rotate(-90deg); transition: transform 0.15s; } .part[open] > summary .icon { transform: none; } .part > summary > .small { margin-left: auto; text-align: right; }
 .part-body { padding: 4px 18px 18px; display: grid; gap: 14px; } .part .scale { padding: 6px 0 0; } .part .tier-detail:empty { display: none; }
-.create-bar { position: sticky; bottom: calc(var(--below) - 24px); z-index: 5; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 20px; padding: 12px 0; border-top: 1px solid var(--line); background: var(--bg); } .create-bar > .error { flex: 1 1 100%; } .create-bar > .error:empty { display: none; }
+.create-bar { position: sticky; bottom: calc(var(--below) - 24px); z-index: 5; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 20px; padding: 12px 0; border-top: 1px solid var(--line); background: var(--bg); } body:has(.create-bar) { --bar-below: 66px; } /* a message never covers the button that saves */
+.create-bar > .error { flex: 1 1 100%; } .create-bar > .error:empty { display: none; }
 .sparks { display: flex; flex-wrap: wrap; gap: 8px; }
 .spark { border: 1px solid var(--line-2); background: var(--well); color: var(--muted); border-radius: 99px; padding: 6px 12px; font-size: 12.5px; cursor: pointer; transition: all 0.15s; }
 .spark:hover { color: var(--text); border-color: var(--line-3); }
@@ -688,7 +689,7 @@ svg.mimic { width: 100%; height: auto; font-family: var(--sans); font-variant-nu
 .reach { display: none; } .has-stop > .reach { display: block; order: -1; justify-self: end; }
 .has-stop > .modal { max-height: 100%; }
 .reach .btn { min-width: 152px; justify-content: center; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
-.toasts { position: fixed; right: 18px; bottom: 18px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: min(420px, calc(100vw - 36px)); }
+.toasts { position: fixed; right: 18px; bottom: calc(18px + var(--bar-below, 0px)); z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: min(420px, calc(100vw - 36px)); }
 .toast { padding: 11px 14px; border-radius: 10px; background: var(--panel-3); border: 1px solid var(--line-2); box-shadow: var(--shadow); font-size: 13.5px; animation: rise 0.2s ease-out; }
 .toast.bad { border-color: var(--bad-line); }
 .toast.ok { border-color: var(--ok-line); }
@@ -743,6 +744,7 @@ details.data summary { cursor: pointer; color: var(--muted); }
   .two, .split.late { grid-template-columns: minmax(0, 1fr); }
   main > .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tabs .prefix { display: none; } /* or the marks beside them slip into a row of their own */
+  .tabbar .mark.plain { display: none; }
   .tier-detail { grid-template-columns: 1fr; }
 }
 @media (max-width: 860px) {
@@ -772,12 +774,13 @@ details.data summary { cursor: pointer; color: var(--muted); }
   .nav.primary a { flex-direction: column; justify-content: center; gap: 3px; height: 52px; padding: 0; font-size: 11px; white-space: nowrap; }
   .nav.primary a.active { color: var(--accent); background: none; box-shadow: none; }
   :root { --below: calc(76px + env(safe-area-inset-bottom)); }
-  .toasts { left: 14px; right: 14px; bottom: calc(72px + env(safe-area-inset-bottom)); max-width: none; }
+  .toasts { left: 14px; right: 14px; bottom: calc(72px + env(safe-area-inset-bottom) + var(--bar-below, 0px)); max-width: none; }
 
   .split { grid-template-columns: minmax(0, 1fr); }
   .side-foot .drop, .menu-choice { display: none; } /* here the menu is the bar at the bottom */
   .tabbar { margin: 0 -14px 14px; padding: 0 6px; }
   .tabs > a, .tabs .more { padding: 13px 12px; }
+  .tabbar .mark.plain { display: inline-flex; }
   .marks { width: 100%; margin: 0; padding: 0 12px 10px; order: -1; }
   .twin { height: calc(100vh - var(--bar) - 396px); min-height: 380px; }
   .seg { flex-wrap: wrap; } .seg button { flex: 1 1 auto; padding: 0 8px; } .twin-tools .seg { flex-wrap: nowrap; } /* no choice is cut off */

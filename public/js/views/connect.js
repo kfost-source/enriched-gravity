@@ -258,6 +258,8 @@ export function connectSection(host, app) {
     try {
       const r = await api.post(`/api/links/${link.id}/secret`);
       addressDialog(r.link, r.secret, RECIPES.find((x) => x.id === link.connector) || RECIPES.at(-1));
+      await changed();
+      draw();
     } catch (e) {
       cancelled(e);
     }

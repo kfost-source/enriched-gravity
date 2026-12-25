@@ -35,6 +35,7 @@ export async function boardChecks(fx, check, shots, axe) {
         const type = (text) => page.eval(`(() => { const e = document.querySelector('.board-tools input'); e.value = ${JSON.stringify(text)}; e.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
         const view = (name) => page.eval(`([...document.querySelectorAll('.board-tools button')].find((b) => b.innerText === '${name}').click(), 1)`);
         const card = (key) => `document.querySelector('.widget[data-key="${key}"]')`;
+        await report({ level_1: 5 }); // from now, however long the round before took
         await page.goto(`${hub.origin}/#/p/${site.id}/dashboard`);
         await page.until(`${card('level_1')}?.classList.contains('warn')`, 'the readings');
         assert.ok(await page.eval(`!!document.querySelector('.board.compact')`), 'so many are compact from the start');
@@ -102,7 +103,7 @@ export async function boardChecks(fx, check, shots, axe) {
 
         await view('Cards');
         assert.ok(await page.eval(`!document.querySelector('.board.compact') && document.documentElement.scrollHeight > ${height1} * 1.2`));
-        await page.eval('(location.reload(), 1)');
+        await page.reload();
         await page.until(`${card('level_1')}?.classList.contains('warn')`, 'the readings again');
         assert.ok(await page.eval(`!document.querySelector('.board.compact')`), 'the choice stays');
         await page.goto(`${hub.origin}/#/p/${small.id}/dashboard`);

@@ -631,7 +631,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /* ================= History and Plants (loaded when first opened) ================= */
   function historyTab() {
-    let fit = true; // until the owner chooses a period: never change the view under the owner's eyes
+    const kept = {}; // the sensor and the period that the owner chose: never change the view under the owner's eyes
     let inner = null, gone = false, shown = '';
     const draw = async () => {
       const now = JSON.stringify([project.sim, project.settings.units, project.channelDefs]);
@@ -640,10 +640,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
       try {
         const { historyView } = await import('./history.js');
         if (gone || now !== shown) return;
-        if (inner) fit = inner.untouched();
         inner?.destroy();
         clear(body);
-        inner = historyView(body, project, fit);
+        inner = historyView(body, project, kept);
       } catch (e) {
         if (!gone) toast(e.message, 'bad');
       }

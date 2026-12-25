@@ -15,6 +15,8 @@ export async function tidyChecks(fx, check, shots, axe) {
     const p = await hub.project('Pump station', { description: 'Two basins, a pump and its sensors, in the shed behind the house.' });
     hub.fillHistory(p, { minutes: 60 });
     const machine = await hub.project('Nutrient Dosing Machine', { start: 'ndm-v3', tier: 3 }), base = `#/p/${p.id}`;
+    const live = await hub.project('Shed');
+    await (await hub.controller(live))({ ph: 6 });
     await Promise.all([['desktop', 1024, 768], ['phone', 375, 812]].map(async ([size, width, height]) => {
       const page = await fx.page({ width, height, cookies: hub.cookies });
       const picture = (name) => shots && page.screenshot(path.join(shots, `${size}-tidy-${name}.png`));
@@ -113,9 +115,10 @@ export async function tidyChecks(fx, check, shots, axe) {
         await page.eval(`(${save}.click(), 1)`);
         await page.until(`document.querySelector('.toast.ok')?.innerText.includes('Settings saved')`);
         assert.equal((await hub.call('GET', `/api/projects/${p.id}`)).project.settings.environment, 'outdoor');
+        assert.ok(await inSight(save), 'the message that it is saved does not cover it');
       });
       await check(`${size}: no choice is cut off, and what stands beside the tabs stays in its row`, async () => {
-        for (const m of [p, machine]) {
+        for (const m of [p, machine, live]) {
           for (const tab of ['dashboard', 'hardware', 'guide', 'history']) {
             await go(`#/p/${m.id}/${tab}`, `document.querySelector('.tabs .active') && document.querySelector('.marks .mark') && document.querySelector('main .card, main .widget')`);
             assert.deepEqual(await page.eval(`[...document.querySelectorAll('main .seg')].filter((x) => x.scrollWidth > x.clientWidth + 1).map((x) => x.innerText)`), [], tab);
@@ -149,10 +152,17 @@ export async function tidyChecks(fx, check, shots, axe) {
         await picture('first-day');
         const shape = await page.eval(`document.querySelector('.chart .line').getAttribute('d')`);
         await page.until(`document.querySelector('.chart .line').getAttribute('d') !== ${JSON.stringify(shape)}`, 'a new reading in the chart');
-        const design = (await hub.call('GET', `/api/projects/${fresh.id}`)).project;
-        await hub.call('PATCH', `/api/projects/${fresh.id}`, { settings: { ...design.settings, units: 'imperial' } });
-        await new Promise((r) => setTimeout(r, 1500));
-        await page.until(`${drawn} && document.querySelector('.chart-where').innerText.includes('Readings since')`, 'the same chart after a change elsewhere');
+        // It is drawn again when the design is changed elsewhere, and keeps what the owner sees and has chosen.
+        const again = async (units, then) => {
+          const { settings } = (await hub.call('GET', `/api/projects/${fresh.id}`)).project;
+          await page.eval(`(document.querySelector('.chart').dataset.old = 1)`);
+          await hub.call('PATCH', `/api/projects/${fresh.id}`, { settings: { ...settings, units } });
+          await page.until(`document.querySelector('.chart') && !document.querySelector('.chart[data-old]') && ${drawn} && ${then}`, 'the same chart after a change elsewhere');
+        };
+        await again('imperial', `document.querySelector('.chart-where').innerText.includes('Readings since')`);
+        await press('6 hours');
+        await page.until(`document.querySelector('.chart-where').innerText.includes('Zoom with') && ${drawn}`);
+        await again('metric', `document.querySelector('.chart').parentElement.querySelector('.seg [aria-pressed="true"]')?.innerText === '6 hours'`);
         await press('24 hours');
         await page.until(`document.querySelector('.chart-where').innerText.includes('Zoom with') && ${drawn}`);
         assert.equal(await marked(), '24 hours');

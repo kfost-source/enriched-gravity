@@ -35,7 +35,7 @@ export class Series {
    */
   pieces(from, to = Infinity) {
     const waits = this.points.slice(1).map((p, i) => p[0] - this.points[i][0]).sort((a, b) => a - b);
-    const out = [], gap = this.gap ?? Math.max(2.5 * MIN, this.step * 5, (waits[waits.length >> 1] || 0) * 3);
+    const out = [], gap = this.gap ?? Math.max(2.5 * MIN, (this.sent ?? this.step) * 5, (waits[waits.length >> 1] || 0) * 3);
     let cur = null, prev = 0;
     for (const [i, p] of this.points.entries()) {
       if (this.points[i + 1]?.[0] < from || this.points[i - 1]?.[0] > to) continue;
@@ -245,7 +245,9 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     if (!summary) {
       if (whole.older) return; // not the beginning but the end of a silence, and that has to be seen
       since = first;
-      whole.series.step = 10_000; // only a short time is shown, so each reading that the hub keeps counts here too
+      // Only a short time is shown, so each reading that the hub keeps counts here too. Those it sent may lie further apart.
+      whole.series.sent = whole.series.step;
+      whole.series.step = 10_000;
       return drawTools();
     }
     if (end - first > (minutes * MIN) / 10) return;
