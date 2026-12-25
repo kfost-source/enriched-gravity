@@ -250,15 +250,15 @@ test('with two controllers and no reports, one confirmation is not enough, also 
   let [off] = await sync(undefined);
   await other();
   await sync(undefined, [off.id]);
-  await hub.restart();
+  await hub.live(2); // an answer is saved within a second
+  await hub.cutOff();
   await wait(1200);
   assert.match(await byAgent(1), WAITS);
   [off] = await other();
   assert.equal(off?.value, 0);
-  await sync(undefined);
-  await other([off.id]);
+  assert.deepEqual(await sync(undefined), [], 'it is saved who has done it');
   assert.match(await byAgent(1), WAITS);
-  await sync(undefined, [off.id]);
+  await other([off.id]);
   assert.match(await byAgent(1), /"status":"pending"/);
 });
 

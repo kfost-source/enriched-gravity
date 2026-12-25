@@ -3,7 +3,7 @@
 // An emergency stop, running times and what real hardware is doing are facts of today, so they stay.
 import path from 'node:path';
 import { OFF, STOPPED, checkSaved, isHubsReason, pressedAfter, stopReason, stoppedBecause } from './automation-format.js';
-import { SAVE_MS, describeOwed, endLater, forgetRest, hardwareView, newState, outOf, oweOff, oweRest, resumeOwed, safeOf } from './limits.js';
+import { SAVE_MS, describeOwed, endLater, forgetRest, hardwareView, newState, onlyOff, outOf, oweOff, oweRest, resumeOwed, safeOf } from './limits.js';
 import { migrate } from './migrations.js';
 
 const hasTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'automation'").get();
@@ -226,7 +226,13 @@ function keepOffs(was, now, project, tried) {
     }
     if (!same) continue;
     // Without "once" it is not the owner's, but hardware that going back would have put to rest.
-    if (o?.owed === true && o.once === true && before?.owed !== true) oweOff({ outs }, key);
+    if (o?.owed === true && o.once === true && before?.owed !== true) Object.assign(oweOff({ outs }, key), { to: onlyOff(o, safeOf(doc, c)), done: safeOf(doc, c) });
+    // Given anew meanwhile, it has to be carried out anew.
+    else if (o?.owed === true && before?.owed === true) {
+      const safe = safeOf(doc, c), to = onlyOff(o, safe);
+      for (const node of Object.keys(onlyOff(before, safe))) if (!to[node] && !project.sim?.enabled && isMap(state.real)) state.real[`${node} ${key}`] ??= { key, node, unsure: true, open: true };
+      Object.assign(before, { to, done: safe });
+    }
     else if (o?.owed === false && before?.owed === true) Object.assign(before, { owed: false, once: false, ending: false });
     else continue;
     news = true;
@@ -345,6 +351,7 @@ function carried(today, doc, was, will, then) {
     const c = was.channels.find((y) => y.key === x.key), n = will.channels.find((y) => y.key === x.key);
     if (!sim && n?.kind === 'actuator') {
       delete x.rest;
+      if (!x.open || !x.unsure) delete state.outs[x.key]?.to?.[x.node]; // it runs, whatever it has carried out before
       oweRest(state, x.key); // to the safe value of the restored design, which its controller is about to get
       continue;
     }
