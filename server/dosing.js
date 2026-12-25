@@ -17,6 +17,8 @@ const JUMP = { ph: 1, ec: 0.8 }; // more than one dose should ever do
 const FLAT = 0.03; // less than three doses should do
 const DAY = 86_400_000;
 const GRACE_DAYS = 7;
+const NEEDS_MS = DAY; // so long the same thing is missing before the owner hears of it
+const FINE_MS = 1_800_000; // and so long it is there again before that is over
 const BY_STOP = 'emergency stop', BY_SWITCH = 'dosing was switched off';
 /** The reason in `blocked` for a pump that the owner has switched off. */
 export const BY_OWNER = 'it was switched off by hand';
@@ -414,7 +416,7 @@ export function decide(plan, state, input) {
   if (s.away > plan.mixSec * 1000 && !s.dose) s.aim = null;
 
   // 5. Mixing, measuring or a new dose: one of them in each call.
-  let text = null;
+  let text = null, measured = null; // the readings, once they have been steady for long enough
   if (s.phase === 'mixing' && !foreign) {
     if (report(plan.mixer)?.v > 0) s.mixLeft = Math.max(0, s.mixLeft - step); // only while it is really mixed
     if (!s.mixLeft) Object.assign(s, { phase: 'idle', steady: null });
@@ -472,6 +474,7 @@ export function decide(plan, state, input) {
     }
 
     if (!isSteady(now)) return s.steady ? 'Measuring.' : 'Waiting: the readings are still moving.';
+    measured = now;
 
     if (s.aim?.check) {
       const { aim } = s, k = aim.what === 'ec' ? 'ec' : 'ph', way = aim.what === 'acid' ? -1 : 1;
@@ -553,6 +556,34 @@ export function decide(plan, state, input) {
     }
     return w.ms >= plan.steadySec * 1000;
   }
+
+  // 6. Only the owner can end some waits. After a day of the same one, it is worth a quiet alert.
+  /** What can be missing: { name: [is it?, text] }. The first is undefined if that cannot be told now. No numbers that move, or each would be news. */
+  function missing() {
+    const dark = stop || trouble, t = input.targets, targets = isRange(t?.ph) && isRange(t?.ec), out = {};
+    for (const k of ['ph', 'ec']) {
+      const days = (input.now - input.calibrated?.[k]) / DAY, name = `The ${k === 'ph' ? 'pH' : 'EC'} probe`;
+      out[`calibration-${k}`] = [dark ? undefined : !(days >= 0 && days <= plan.calibrateDays + GRACE_DAYS), `${name} ${days >= 0 ? 'was calibrated too long ago' : 'has not been calibrated'}. Nothing is dosed until you calibrate it and write that down on the Dosing tab.`];
+    }
+    out.range = [dark ? undefined : !targets, 'The batch has no pH and EC range for this stage, so nothing is dosed. Set both under “Plant records”, or choose another batch in the plan.'];
+    const is = (fn) => (dark || !measured || !targets ? undefined : fn(measured));
+    out.water = [is((m) => m.ec > t.ec[1]), 'EC is too high. Add fresh water: dosing cannot lower it.'];
+    if (!plan.feeds.length) out.feed = [is((m) => m.ec < t.ec[0]), 'EC is too low, and there is no nutrient pump. Add nutrients by hand, or a pump to the plan.'];
+    if (!plan.acid) out.acid = [is((m) => m.ph > t.ph[1]), `pH is too high, and there is no pump for ${NAMES.acid}. Correct it by hand, or add a pump to the plan.`];
+    if (!plan.base) out.base = [is((m) => m.ph < t.ph[0]), `pH is too low, and there is no pump for ${NAMES.base}. Correct it by hand, or add a pump to the plan.`];
+    return out;
+  }
+  const before = isObject(s.needs) ? s.needs : {}, needs = {};
+  if (on && s.phase !== 'stopped') for (const [name, [is, text]] of Object.entries(missing())) { // off, or an alert already
+    const old = isObject(before[name]) && isAmount(before[name].ms) && isAmount(before[name].fine) ? before[name] : null;
+    if (!is && !old) continue;
+    const ms = old ? old.ms + dt : 0, fine = is || !old || (is === undefined && !old.fine) ? 0 : old.fine + Math.max(dt, 1);
+    // A reading that hovers around the end of its range is one matter, so it has to be fine for a while.
+    if (is === false && (fine >= FINE_MS || !['water', 'feed', 'acid', 'base'].includes(name))) continue;
+    needs[name] = { text, ms, fine, isDue: old?.isDue === true || (!!is && ms >= NEEDS_MS) }; // begins only while it is certain
+  }
+  if (Object.keys(needs).length) s.needs = needs;
+  else delete s.needs;
 
   const outputs = Object.fromEntries([...Object.keys(s.leaving), ...pumps.map((p) => p.output)].map((key) => [key, s.phase === 'dosing' && !stop && s.dose.output === key ? 1 : 0]));
   text = { dosing: () => `Dosing ${NAMES[s.dose.role]}.`, ending: () => 'Waiting for the pump to stop.', mixing: () => (report(plan.mixer)?.v > 0 ? 'Mixing.' : 'Waiting: the mixer is off.'), stopped: () => s.why }[s.phase]?.() ?? text ?? 'Measuring.';
