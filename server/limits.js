@@ -328,5 +328,12 @@ export const oweOff = (state, key) => Object.assign(outOf(state, key), { ending:
 export const oweRest = (state, key) => Object.assign(outOf(state, key), { ending: true, owed: true });
 /** Back in Live hardware: what the owner switched off there, and nobody confirmed, is still to be done. */
 export function resumeOwed(state) {
-  for (const [key, o] of Object.entries(state.outs)) if (o.owed) oweOff(state, key);
+  for (const [key, o] of Object.entries(state.outs)) if (o.owed && !o.rest) oweOff(state, key);
+}
+/** Write down what "off" means for each output whose "off" is still open, before a design without it, or Simulation, takes over. */
+export function describeOwed(outs, doc, channels) {
+  for (const c of channels) if (c.kind === 'actuator' && outs[c.key]?.owed) Object.assign(outs[c.key], { rest: { value: safeOf(doc, c), type: c.type, min: c.min, max: c.max }, to: {}, sure: false });
+}
+export function forgetRest(o) {
+  for (const k of ['rest', 'to', 'sure']) delete o[k];
 }

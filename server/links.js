@@ -48,6 +48,7 @@ function view(link) {
 function receive(link, project, found, t = now()) {
   const byName = new Map(link.fields.map((f) => [f.name, f])), values = {}, old = {};
   let news = false;
+  const setBack = link.lastSeen > t; // the clock was, since the last message: the times from before mean nothing now
   for (const [name, r] of found) {
     let f = byName.get(name);
     if (!f) {
@@ -58,8 +59,8 @@ function receive(link, project, found, t = now()) {
     }
     const at = r.t === undefined ? t : r.t, sensor = f.channel && sensorOf(project, f.channel); // when it was measured; null: nobody knows
     if (sensor && at !== t) old[f.channel] = { v: r.value, t: at };
-    if (at !== t && !isNews(f.value === undefined ? null : { v: f.value, t: f.t ?? null }, { v: r.value, t: at })) continue;
-    if (f.t && at > f.t) f.gap = f.gap ? f.gap * 0.7 + Math.min(at - f.t, f.gap * 10) * 0.3 : at - f.t;
+    if (at !== t && !isNews(f.value === undefined || setBack ? null : { v: f.value, t: f.t ?? null }, { v: r.value, t: at })) continue;
+    if (f.t && at > f.t && !setBack) f.gap = f.gap ? f.gap * 0.7 + Math.min(at - f.t, f.gap * 10) * 0.3 : at - f.t;
     if (r.type !== f.type && !f.channel) f.type = r.type;
     for (const k of ['unit', 'label']) if (r[k] && r[k] !== f[k]) { f[k] = r[k]; news = true; }
     f.value = r.value;

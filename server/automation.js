@@ -7,8 +7,8 @@ import { col, db, audit, markDatabase, transaction } from './store.js';
 import * as S from './security.js';
 import { lived } from './lived.js';
 import { HttpError } from './security.js';
-import { arrivals, broadcast, commandWaits, dropOff, latest, noPressBefore, simulatedValue, queueCommand, setOutputGuard, simulate } from './telemetry.js';
-import { SAVE_MS, endLater, endManual, exactly, hardwareView, newState, noteSent, oweOff, oweRest, refusal, resumeOwed, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
+import { arrivals, broadcast, commandWaits, dropCheck, dropOff, latest, noPressBefore, simulatedValue, queueCommand, setOutputGuard, simulate } from './telemetry.js';
+import { SAVE_MS, describeOwed, endLater, endManual, exactly, forgetRest, hardwareView, newState, noteSent, oweOff, oweRest, refusal, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
 import { uptime } from './clock.js';
 import * as dosing from './dosing-hub.js';
 import { EMPTY, OFF, Refused, channelPrint, checkSaved, designConflict, isHubsReason, leftOff, loosened, otherSafe, pressedAfter, stopReason, validateAutomation } from './automation-format.js';
@@ -58,7 +58,7 @@ function of(project) {
     }
     a = {
       project: project.id, enabled: null, offReason: null, stop: false, previewed: null, setPrint: '', revision: 0, broken: false, ...saved,
-      clock: wallClock(saved.doc.timeZone), last: uptime(), outputs: {}, faults: {}, usable: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, rested: {}, quiet: {}, savedAt: 0, rows: 0, unsaved: false, offs: [], failed: null,
+      clock: wallClock(saved.doc.timeZone), last: uptime(), outputs: {}, faults: {}, usable: {}, asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, quiet: {}, savedAt: 0, rows: 0, unsaved: false, offs: [], failed: null,
     };
     loaded.set(project.id, a);
     // Saved before anything runs: cut off again within seconds, the next start must not take this for an ordinary stop.
@@ -68,7 +68,11 @@ function of(project) {
       dirty(a);
       log.warn('automation_not_saved', `The running times of project ${a.project} could not be saved.`, { error: e });
     }
-    if (project.sim?.enabled) toRest(project, a); // in case the hub stopped in the middle of a switch
+    if (project.sim?.enabled) {
+      const { live } = a.state.held;
+      if (live) describeOwed(a.state.parked, live, Object.values(live.channels).filter((c) => !a.state.parked[c.key]?.rest)); // saved by a version that did not write that down
+      toRest(project, a); // in case the hub stopped in the middle of a switch
+    }
   }
   return a;
 }
@@ -225,6 +229,7 @@ function readingsOf(project) {
     // A controller that confirmed "off" knows better than its last report from before that.
     if (!x?.safe || out[k].runs) continue;
     const setBack = x.t > t && heard >= 0; // the clock was, after that and before the last report
+    if (setBack) x.t = -Infinity; // nor once the clock is there again
     if (!setBack && t - x.t < out[k].age) Object.assign(out[k], { v: x.value, age: t - x.t });
     else if (c && settledAt(a, c, v) && !slowOnes(project, a).includes(k)) out[k].v = x.value;
   }
@@ -355,6 +360,9 @@ function act(news) {
     // Nor does an "off" from before show that nobody has started it since.
     const there = fresh && (a.stop && !confirmed ? !seen.old && exactly(c, seen.v, o.value) : same(c, seen.v, o.value));
     const done = fresh ? there && (since || a.stop) && !elsewhere : confirmed && !a.stop && !elsewhere;
+    // A limit or a stop that steps in asks everybody anew, and then whoever runs it again, or seems to: a confirmation from before says nothing about that.
+    const told = `${o.value} ${o.by}`, before = a.told[c.key], isNew = told !== before && ['limit', 'stop'].includes(o.by);
+    const again = ['limit', 'stop'].includes(o.by) && !project.sim?.enabled ? (node) => isNew || !!a.state.real[nameOf(c.key, node)] || (a.stop && !there && !!col.nodes.get(node)?.channels?.includes(c.key)) : null;
     // An "off" from a person ends with a confirmation, whatever is reported after it. One from a limit goes by the reports.
     const enough = done || (o.by === 'idle' && ((a.state.outs[c.key].once && confirmed) || a.gaveUp[c.key]));
     if (enough && !first && o.by === 'idle' && !programmed(project, a, c.key)) {
@@ -362,16 +370,15 @@ function act(news) {
       offConfirmed(a, c.key);
     }
     // What is owed is said at least once: a report from before does not show that the controller has heard it.
-    if (first ? a.state.outs[c.key].owed || !(there && sent === null) : asked >= RESEND_MS && !enough) {
+    if (first ? a.state.outs[c.key].owed || !(there && sent === null) : (isNew || asked >= RESEND_MS) && !enough) {
       a.asked[c.key] = t;
       try {
-        queueCommand(project, c.key, o.value, 'automation');
+        queueCommand(project, c.key, o.value, 'automation', '', null, { again });
       } catch (e) {
         warn(c.key, e); // and on to the next output, whatever it was
       }
     }
     // Note every change of value, and every time a limit or the emergency stop steps in.
-    const told = `${o.value} ${o.by}`, before = a.told[c.key];
     if (told !== before) {
       a.told[c.key] = told;
       changed = true;
@@ -454,9 +461,10 @@ let manualMs = MANUAL_MS; // set for the length of one call by the route below
 
 /**
  * Real outputs that run, as far as the hub knows: one entry for each controller and output, saved.
- *   { key, node, unsure, on, slow, offs, zeros, zero, rest }
+ *   { key, node, unsure, on, slow, offs, zeros, zero, rest, open }
  * unsure: it was told to run, but never confirmed it. offs: how often it was told to stop since.
- * rest: what it has to go back to, with the shape the output had, when the project is no longer Live.
+ * rest: what it has to go back to, with the shape the output had, when the project is no longer Live or the design no longer has it.
+ * open: it is not known to run. It is only here because it has to answer an "off" that somebody gave, see askToRest().
  */
 const nameOf = (key, node) => `${node} ${key}`;
 /**
@@ -491,7 +499,7 @@ export function whyNotOff(project, c, next = null) {
   if (a.broken) throw unreadable();
   if (a.stop) return 'Release the emergency stop first.';
   if (!live && simulatedValue(project, c.key) !== safe) return `${c.label} is on. Switch it off first.`;
-  const gone = 'If its controller no longer exists, delete it on the Hardware tab.', seen = latest(project.id)[c.key], age = seen ? now() - seen.t : -1;
+  const gone = 'If its controller no longer exists, delete it on the Hardware tab.', seen = arrivals(project.id)[c.key], age = seen && seen.t === seen.heard ? now() - seen.t : -1; // one that was measured before does not say how it is now
   const reports = (value) => live && age >= 0 && age < FRESH_MS && same(c, seen.v, value), open = a.state.outs[c.key]?.owed || commandWaits(project.id, c.key);
   const x = a.acked[c.key];
   if (next !== null && !open && reports(next) && (!x || x.value === next || x.t < seen.t) && realOf(a, c.key).every((x) => col.nodes.get(x.node).channels?.includes(c.key))) return null;
@@ -587,22 +595,59 @@ function offConfirmed(a, key) {
   delete o.given;
   dirty(a);
 }
-/** In Simulation, the real output is where it has to be: the "off" that was open when the project left Live is done. */
+/** The real output is where it has to be, so an "off" that was still open is done. */
 function restConfirmed(project, a, key) {
-  if (!project.sim?.enabled || realOf(a, key).length) return;
-  const o = a.state.parked[key];
+  const sim = !!project.sim?.enabled, o = (sim ? a.state.parked : a.state.outs)[key];
+  if (realOf(a, key).length || (!sim && !o?.rest)) return;
   if (o?.owed) {
     o.owed = false;
     delete o.given;
+    forgetRest(o);
   }
   dirty(a);
-  dropOff(project.id, key);
+  if (sim) dropOff(project.id, key);
 }
-/** Whether another controller is the one that reports this output. */
-const commandedElsewhere = (project, key, node) => nodesOf(project).some((n) => n.id !== node && n.channels?.includes(key));
+/**
+ * Every "off" of real hardware that is still open and that the design does not see to: all of them in Simulation, and on live
+ * hardware those of outputs that were taken out of the design meanwhile. { key: what limits.js keeps about the output }, where
+ *   rest: what "off" was, and the shape of the output (describeOwed).
+ *   to: { node: 'told' or 'off' }, the controllers that were asked, and what came of it. One that is 'told' and no longer among
+ *     the outputs that run was given up. sure: one that has the output has confirmed it, so the others need not.
+ */
+const openOffs = (project, a) => new Map(Object.entries(project.sim?.enabled ? a.state.parked : a.state.outs).filter(([, o]) => o.owed && o.rest));
+const reportedElsewhere = (project, key, node) => nodesOf(project).some((n) => n.id !== node && n.channels?.includes(key));
+/**
+ * This controller has to answer an open "off", if it may have the output: it reports it, or nobody is known to have it. From
+ * then on it counts like one that runs it, until it confirms "off" or is given up by itself. One that is new is asked, too.
+ */
+function askToRest(project, a, key, o, node, reports) {
+  const name = nameOf(key, node), was = o.to?.[node];
+  if (reports && a.state.real[name]?.open) a.state.real[name].unsure = false; // so it has it, and is never given up
+  if (a.state.real[name] || was === 'off' || (was && !reports)) return;
+  if (!reports && !col.nodes.get(node)?.channels?.includes(key) && (reportedElsewhere(project, key, node) || realOf(a, key).some((x) => !x.open))) return;
+  a.state.real[name] = { key, node, unsure: !reports, open: true, rest: { ...o.rest, given: o.given ?? now() } };
+  o.to = { ...o.to, [node]: 'told' };
+  dirty(a);
+}
+/** Has everybody who may have this output switched it off? Not if all were given up: then a new controller may be the one. */
+function allRest(project, a, key, o) {
+  if (realOf(a, key).length || !Object.values(o.to || {}).includes('off')) return false;
+  return o.sure || nodesOf(project).every((n) => !n.lastSeen || o.to[n.id] || reportedElsewhere(project, key, n.id));
+}
+/** The output is in the design of live hardware again, so its "off" goes on in the ordinary way. */
+function backInDesign(a, key, o) {
+  forgetRest(o);
+  delete o.given; // it is given again now
+  delete a.gaveUp[key]; // nor has everybody been asked about this one
+  delete a.unheard[key];
+  for (const x of realOf(a, key)) if (x.open && x.unsure) stopped(a, nameOf(key, x.node));
+  oweOff(a.state, key);
+  dirty(a);
+}
+/** Ask once more, because a report leaves a doubt. Nobody wants this "off" for itself, see dropCheck(). */
 function sayOff(project, c) {
   try {
-    queueCommand(project, c.key, safeOf(of(project).doc, c), 'automation');
+    queueCommand(project, c.key, safeOf(of(project).doc, c), 'automation', '', null, { check: true });
   } catch (e) {
     warn(c.key, e);
   }
@@ -621,7 +666,8 @@ const guard = {
   },
   /** @param forOwner the owner gave it, or it takes the place of something the owner gave */
   sent(project, c, value, actor, forOwner = actor === 'owner') {
-    const a = of(project);
+    const a = of(project), open = a.state.outs[c.key];
+    if (!project.sim?.enabled && open?.owed && open.rest) backInDesign(a, c.key, open); // or a controller that was only asked would count as the one that runs it
     delete a.acked[c.key];
     if (actor === 'automation') return noteSent(a.state, c.key, value);
     delete a.near[c.key];
@@ -644,7 +690,7 @@ const guard = {
       if (live) for (const x of realOf(a, c.key)) delete x.rest; // set since it came back into the design
       // Said again until it is done: the one reply that carries it can get lost.
       if (live && off) {
-        Object.assign(a.state.outs[c.key], { ending: true, once: true, ...(forOwner && { owed: true, given: now() }) });
+        Object.assign(a.state.outs[c.key], { ending: true, once: true, ...(forOwner && { owed: true, given: now(), sentAge: 0 }) }); // a report from before this press does not end it
         a.asked[c.key] = uptime();
       }
       // One that runs almost at "off" is known by its command alone, so that has to outlast a power cut.
@@ -665,7 +711,7 @@ const guard = {
     const a = of(project);
     if (value === safeOf(a.doc, c)) return toldOff(a, c.key, node);
     const x = a.state.real[nameOf(c.key, node)], slow = same(c, value, safeOf(a.doc, c));
-    if (x) Object.assign(x, { offs: 0, zeros: 0, rest: undefined });
+    if (x) Object.assign(x, { offs: 0, zeros: 0, rest: undefined, open: undefined });
     if (x) delete x.zero;
     if (!wasTold(x) || !!x.slow !== slow) { // that it runs almost at "off" shows in no report after a power cut
       dirty(a);
@@ -723,6 +769,8 @@ const guard = {
       const v = values[c.key] ?? old[c.key]?.v;
       if (c.kind !== 'actuator' || v === undefined) continue;
       const safe = safeOf(a.doc, c), x = a.acked[c.key];
+      // It clearly runs now, so there is no doubt left. Perhaps somebody has just started it at the device.
+      if (values[c.key] !== undefined && (c.type === 'boolean' ? v !== safe : Math.abs(v - safe) > (c.max - c.min) / 20)) dropCheck(project.id, c.key);
       if (x?.safe && x.settled === undefined && x.value === safe && c.type !== 'boolean') {
         const range = c.max - c.min, before = a.near[c.key];
         if (same(c, v, safe)) {
@@ -770,6 +818,7 @@ const guard = {
     }
     dosing.settle(project);
     const { real, parked, outs, follow, kept, held, press } = a.state;
+    if (sim) describeOwed(outs, a.doc, project.channels);
     if (sim) for (const o of Object.values(outs)) if (o.owed) o.given ??= now() - (o.sent === null ? 0 : o.sentAge); // when the "off" that is still open was given
     for (const o of Object.values(outs)) Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
     a.state = { ...newState(), real, follow, kept, outs: parked, parked: outs, press };
@@ -777,16 +826,17 @@ const guard = {
       a.state.held = { live: hardwareView(a.doc, project.channels) };
       toRest(project, a);
     } else {
-      for (const o of Object.values(a.state.outs)) delete o.given; // it is given again now
-      resumeOwed(a.state);
+      // Those that are no longer in the design go on by their `rest`.
+      for (const c of outputsOf(project)) if (a.state.outs[c.key]?.owed) backInDesign(a, c.key, a.state.outs[c.key]);
       for (const x of realOf(a)) {
         const c = project.channels.find((y) => y.key === x.key && y.kind === 'actuator');
         if (!c) continue; // not in the design any more: it goes on by `rest`
         delete x.rest;
+        delete x.open;
         oweRest(a.state, c.key); // from here on the design counts again, and nobody has set this output since
       }
     }
-    Object.assign(a, { asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, rested: {}, quiet: {}, outputs: {}, faults: {}, usable: {}, last: uptime() });
+    Object.assign(a, { asked: {}, acked: {}, near: {}, gaveUp: {}, unheard: {}, told: {}, quiet: {}, outputs: {}, faults: {}, usable: {}, last: uptime() });
     look(project, a); // a limit that was used up holds from the first command on
     try {
       // What was changed in Simulation has to reach the controllers before it runs.
@@ -809,15 +859,22 @@ const guard = {
    * controller reports or confirms it. In Simulation this is the only thing hardware is ever told.
    */
   rest(project, values, acks, node, old = {}) {
-    const a = of(project), out = [], id = (key) => `rest:${node}:${key}`;
+    const a = of(project), sim = !!project.sim?.enabled, out = [], id = (key, given) => `rest:${node}:${key}${given ? `:${given}` : ''}`; // `given`, so that a late answer to an earlier "off" does not end this one
     // As with any "off", only a controller that keeps the limits is told the real age.
     const aged = Number.isFinite(col.nodes.get(node)?.limits);
-    const tell = (key, value, given = now()) => out.push({ id: id(key), channel: key, value, issued: aged ? Math.min(given, now()) : now(), ...(a.broken && { safe: true }) });
+    const tell = (key, value, given) => out.push({ id: id(key, given), channel: key, value, issued: aged ? Math.min(given ?? now(), now()) : now(), ...(a.broken && { safe: true }) });
+    const inDesign = (key) => project.channels.some((c) => c.key === key && c.kind === 'actuator');
+    const open = openOffs(project, a);
+    for (const [key, o] of open) {
+      if (!sim && inDesign(key)) backInDesign(a, key, o);
+      else askToRest(project, a, key, o, node, isReading(values[key]) || old[key] !== undefined);
+    }
     for (const x of realOf(a)) {
       const { key, rest } = x;
       if (x.node !== node || !rest) continue;
-      if (!project.sim?.enabled && project.channels.some((c) => c.key === key && c.kind === 'actuator')) {
+      if (!sim && inDesign(key)) {
         delete x.rest; // it is back in the design, perhaps with another range
+        delete x.open;
         endLater(a.state, key);
         continue;
       }
@@ -825,43 +882,23 @@ const guard = {
       const v = values[key];
       if (isReading(v) && Number(v) !== rest.value) delete x.zero;
       // A report counts once it was told to rest: one from before may be older than an "on" that is still on its way.
-      // The reply that told it can have got lost, so a dial that was commanded has to say it twice in a row.
-      x.zeros = x.offs > 0 && isReading(v) && Number(v) === rest.value ? (x.zeros || 0) + 1 : isReading(v) ? 0 : x.zeros;
-      if (acks.includes(id(key)) || (x.offs > 0 && isReading(v) && (wasTold(x) && rest.type !== 'boolean' ? x.zeros > 1 : same(rest, Number(v), rest.value)))) {
+      // The reply that told it can have got lost, so a dial that was commanded has to say it twice in a row. So does whatever
+      // somebody has asked to be off: its first report may be from before the last command.
+      x.zeros = (x.offs > 0 || x.open) && isReading(v) && Number(v) === rest.value ? (x.zeros || 0) + 1 : isReading(v) ? 0 : x.zeros;
+      if (acks.includes(id(key, rest.given)) || (isReading(v) && (x.open ? x.zeros > 1 : x.offs > 0 && (wasTold(x) && rest.type !== 'boolean' ? x.zeros > 1 : same(rest, Number(v), rest.value))))) {
         stopped(a, nameOf(key, node));
-        restConfirmed(project, a, key);
+        const o = open.get(key);
+        if (!o) restConfirmed(project, a, key);
+        else {
+          o.to = { ...o.to, [node]: 'off' };
+          if (!x.open || !x.unsure || col.nodes.get(node)?.channels?.includes(key)) o.sure = true;
+        }
       } else {
         tell(key, rest.value, rest.given);
         toldOff(a, key, node);
       }
     }
-    // An "off" that was still open when the project left Live, for an output that did not run as far as the hub knew. Somebody
-    // asked for it, so it is said on, whatever is reported. It is done once it is confirmed, or reported exactly twice in a row:
-    // the first report may be from before the last command.
-    if (project.sim?.enabled && a.state.held.live) for (const [key, o] of Object.entries(a.state.parked)) {
-      const c = o.owed && a.state.held.live.channels[key], v = values[key];
-      if (!c) continue;
-      const asked = (a.unheard[key] ||= {}), isMine = isReading(v) || !!col.nodes.get(node)?.channels?.includes(key);
-      const answers = acks.includes(id(key));
-      if (answers) asked[node] = Infinity;
-      // While nobody reports the output, every controller may be the one that has it. So each has to answer, or to be given up.
-      // Asked at every sync, because the last one that is waited for may be deleted.
-      if (answers && isMine || !isMine && asked[node] === Infinity && nodesOf(project).every((n) => !n.lastSeen || asked[n.id] >= MAX_OFFS)) {
-        restConfirmed(project, a, key);
-        continue;
-      }
-      if (commandedElsewhere(project, key, node)) continue;
-      if (!isReading(v) && asked[node] === Infinity) continue; // it has answered, so only the others are asked on
-      if (!isReading(v) && a.gaveUp[key]) continue; // nobody has ever said anything about it
-      const safe = safeOf(a.state.held.live, c), rests = isReading(v) ? exactly(c, v, safe) : a.rested[key];
-      if (isReading(v) && rests && a.rested[key]) restConfirmed(project, a, key);
-      else if (!out.some((x) => x.channel === key)) {
-        tell(key, safe, o.given);
-        toldOff(a, key, node);
-        if (a.gaveUp[key] && Object.values(asked).includes(Infinity)) restConfirmed(project, a, key); // one has confirmed, the others never answer
-      }
-      a.rested[key] = rests;
-    }
+    for (const [key, o] of open) if (o.rest && allRest(project, a, key, o)) restConfirmed(project, a, key);
     // The emergency stop also reaches what somebody switched on at the device itself.
     if (!a.stop) a.quiet = {};
     if (a.stop && project.sim?.enabled) {
@@ -968,12 +1005,12 @@ export function checkDesign(project, channels, actor) {
   const why = designConflict({ ...a.doc, limits }, project.channels, channels, { agent, stop: a.stop, live });
   if (why) throw new HttpError(agent ? 403 : 409, 'design_conflict', why);
   if (!live) return { offs: keepOffs(project, a, channels, limits), follow: [] }; // real outputs that still run are remembered with what they need, whatever the design says now
-  const next = new Map(channels.map((c) => [c.key, c]));
+  const next = new Map(channels.map((c) => [c.key, c])), isOpen = nodesOf(project).some((n) => n.lastSeen); // without a controller, nobody can confirm an "off"
   const on = project.channels.filter((c) => {
     const b = next.get(c.key);
-    return c.kind === 'actuator' && realOf(a, c.key).length && (b?.kind !== c.kind || b.type !== c.type || b.min !== c.min || b.max !== c.max);
+    return c.kind === 'actuator' && ((isOpen && a.state.outs[c.key]?.owed && (b?.kind !== c.kind || b.type !== c.type)) || (realOf(a, c.key).length && (b?.kind !== c.kind || b.type !== c.type || b.min !== c.min || b.max !== c.max)));
   });
-  if (on.length) throw new HttpError(409, 'output_running', `Switch these off first, because the hub could not do it afterwards: ${on.map((c) => c.label).join(', ')}. If their controller no longer exists, delete it on the Hardware tab.`);
+  if (on.length) throw new HttpError(409, 'output_running', `Switch these off first, and wait until that is confirmed, because the hub could not do it afterwards: ${on.map((c) => c.label).join(', ')}. If their controller no longer exists, delete it on the Hardware tab.`);
   const was = new Map(project.channels.map((c) => [c.key, c]));
   const follow = channels.filter((c) => {
     const b = was.get(c.key);

@@ -34,13 +34,14 @@ function undo(tried, next) {
   const end = tried.close.bind(tried);
   tried.close = () => {}; // it is opened twice
   keepStops(() => tried, next);
-  const once = schedules(next);
+  const all = () => next.prepare('SELECT * FROM automation').get(), once = all();
   keepStops(() => tried, next);
-  assert.deepEqual(schedules(next), once, 'doing it again changes nothing');
+  assert.deepEqual(all(), once, 'doing it again changes nothing');
   keepDosed(() => tried, next, { undone: true });
   end();
   return next;
 }
+const press = (db) => JSON.parse(db.prepare('SELECT state FROM automation').get().state).press;
 function restore(now, backup) {
   pauseAutomation(backup);
   carryAutomation(now, backup, 'x');
@@ -71,8 +72,7 @@ test('an update that was undone: who switched off or stopped what in the version
   assert.deepEqual(schedules(undo(make({ doc: 'x', stop: 1, off: OFF.stop }), make({ on: 'x' }))), [null, OFF.givenUp, 1], 'the owner pressed the stop');
   assert.deepEqual(schedules(undo(make({ stop: 1, off: OFF.stop }), make({ off: STOPPED.olderCopy }))), [null, pressedAfter(STOPPED.olderCopy), 1], 'an old reason is not the one for this stop, but schedules still wait');
   assert.deepEqual(schedules(undo(make({ stop: 1, off: OFF.stop }), make({ off: OFF.byOwner }))), [null, OFF.stop, 1]);
-  const press = (db) => JSON.parse(db.prepare('SELECT state FROM automation').get().state).press;
-  assert.deepEqual([press(undo(make({ stop: 1, press: 7 }), make({ stop: 1, press: 5 }))), press(undo(make({}), make({ stop: 1, press: 5 })))], [7, 5], 'it is known which stop it is');
+  assert.deepEqual([press(undo(make({ stop: 1, press: 7 }), make({ stop: 1, press: 5 }))), press(undo(make({ press: 5 }), make({ stop: 1, press: 5 })))], [7, 6], 'it is known which stop it is, and one that was released meanwhile is a new one');
   assert.equal(isHubsReason(schedules(undo(make({ stop: 1, off: STOPPED.olderCopy }), make({ off: OFF.byOwner })))[1]), false, 'they were off before');
   assert.deepEqual(schedules(undo(make({ stop: 1, off: STOPPED.olderCopy }), make({ on: 'x' }))), [null, STOPPED.olderCopy, 1], 'the hub pressed the stop');
 });
@@ -81,10 +81,30 @@ test('a backup that is restored: the reason goes with the stop', () => {
   assert.deepEqual(restore(make({ stop: 1, off: STOPPED.olderCopy }), make({ on: 'x' })), [null, STOPPED.olderCopy, 1]);
   assert.deepEqual(restore(make({ stop: 1, off: OFF.stop }), make({ off: OFF.byOwner })), [null, OFF.stop, 1]);
   assert.deepEqual(restore(make({ stop: 1, off: OFF.stop }), make({ on: 'x' })), [null, pressedAfter('Older data was restored.'), 1], 'the restore switched schedules off');
+  const again = make({ stop: 1, press: 5 });
+  restore(make({ press: 5 }), again);
+  assert.equal(press(again), 6, 'released since the backup, so it is a new one');
+  const deleted = make(), kept = make({ stop: 1, press: 5 });
+  deleted.exec("DELETE FROM automation; DELETE FROM docs");
+  restore(deleted, kept);
+  assert.equal(press(kept), 6, 'its project was deleted since the backup');
+  const damaged = make({ press: 5 }), other = make({ stop: 1, press: 5 });
+  damaged.exec("UPDATE automation SET state = '{'");
+  restore(damaged, other);
+  assert.equal(press(other), 6, 'nobody can read what was on since the backup');
   const before = stoppedBecause(STOPPED.olderCopy, {});
   assert.deepEqual(restore(make({ stop: 1, off: before }), make({ on: 'x' })), [null, STOPPED.olderCopy, 1], 'those of the backup were on');
   assert.deepEqual(restore(make({ stop: 1, off: STOPPED.olderCopy }), make({ off: OFF.byOwner })), [null, before, 1], 'those of the backup were off');
   assert.deepEqual(restore(make({ doc: 'x' }), make({ on: 'x' })), [null, STOPPED.unreadable, 1]);
   assert.equal(stopReason(restore(make({ doc: 'x' }), make({ off: OFF.byOwner }))[1]), STOPPED.unreadable);
   assert.deepEqual(restore(make({ on: 'x' }), make({ on: 'x' })), [null, 'Older data was restored.', 0]);
+});
+
+test('an undone change keeps an open "off", also if another safe value was set in Simulation meanwhile', () => {
+  const next = make(), tried = make({ doc: DOC.replace('"limits":{}', '"limits":{"light":{"safe":1}}') });
+  next.prepare('UPDATE docs SET data = ?').run(PROJECT.replace('"enabled":true', '"enabled":false')); // it was on live hardware
+  const light = { sent: null, sentAge: 0, running: false, on: 0, run: 0, off: 0, date: '', daily: 0, by: null, ending: true, once: true, owed: true, given: 1, rest: { value: 0, type: 'boolean', min: 0, max: 1 }, to: {}, sure: false };
+  tried.prepare('UPDATE automation SET state = ?').run(JSON.stringify({ ...newState(), parked: { light } }));
+  undo(tried, next);
+  assert.equal(JSON.parse(next.prepare('SELECT state FROM automation').get().state).outs.light.owed, true);
 });
