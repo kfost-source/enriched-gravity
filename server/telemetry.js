@@ -364,8 +364,9 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   }
   if (same) return { id: same.id, status: same.status, source: sourceName(project) };
   if (ofOwner && isOff && actor !== 'owner') {
-    if (ofOwner.off) { // on its way already, but not to those that have confirmed it, and one of them may run again
-      for (const node of [...ofOwner.confirmed]) anew(ofOwner, node);
+    if (ofOwner.off) { // on its way already. But one that has carried it out may run again, whether its answer has arrived or not
+      ofOwner.confirmed.clear();
+      ofOwner.nodes.clear();
       return { id: ofOwner.id, status: ofOwner.status, source: sourceName(project) };
     }
     cmd.forOwner = true; // switched off instead: still not for an agent to undo before it is confirmed

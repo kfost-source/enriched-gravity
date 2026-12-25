@@ -239,7 +239,7 @@ Everything here works through the project's channels, so a redesign must not be 
 | Refused | For the owner | For an AI connection |
 |---|---|---|
 | any change to outputs while the emergency stop is on | yes | yes |
-| any change to outputs of live hardware | while that output runs | always |
+| any change to outputs of live hardware | while that output runs. Removing it, or another type, also while its "off" is open (see below) | always |
 | removing or changing an output that has limits | if the limits no longer fit | always |
 | removing a sensor that an interlock depends on, or changing its type or unit | removing it, or type and unit | always, also its range |
 
@@ -258,8 +258,15 @@ After going back to Live hardware with a changed range, check the readings of th
 is no longer the safe value.
 
 An "off" that was still open when a project leaves Live hardware is sent on in Simulation, to each controller that may have the output, until that
-controller confirms it or reports it twice in a row. On live hardware, an output can only be taken out of the design, or get another kind or type,
-once its "off" is confirmed.
+controller confirms it or reports it twice in a row. It also goes on, in either source, when its output is taken out of the design in Simulation.
+On live hardware, an output can only be taken out of the design, or get another kind or type, once its "off" is confirmed. One that no controller has
+can be taken out in Simulation.
+
+A confirmed "off" is not said again to that controller, because somebody may have started the output there since. But when a limit or the emergency
+stop steps in, every controller is asked anew. While the stop is on, a controller that has confirmed is asked again unless a fresh report shows
+that the output is off. An "off" of an AI connection asks everybody anew, too. An "off" that the hub sends only to be sure, with nobody
+having asked for it, is dropped once the output clearly runs.
+
 When a project goes from Live hardware to Simulation, outputs that still run are told to go to their safe value, until their controller
 reports or confirms it, also after a restart of the hub. This is the safe value that held at the switch: nothing that is designed or set in
 Simulation reaches the hardware. For the same reason controllers keep the set of limits from Live hardware meanwhile, and one that was never
