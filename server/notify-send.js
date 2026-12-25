@@ -16,7 +16,8 @@ const WAIT = 10_000; // for everything together
 /**
  * Why a message did not go out. code: 'refused' (the server said no), 'unreached', 'blocked' (never allowed),
  * 'private' (in the home network, and nobody confirmed that), 'mixed' (there and on the internet), 'changed' (it leads to another computer than the owner
- * confirmed), 'plain' (not encrypted, on the internet) or 'off' (not wanted any more)
+ * confirmed), 'plain' (not encrypted, on the internet), 'unanswered' (the server took it, and said nothing in time) or 'off'
+ * (not wanted any more)
  */
 export class NotSent extends Error {
   constructor(code, addresses = []) {
@@ -65,9 +66,9 @@ async function find(url) {
   return { list, isPrivate: reaches.has('private') };
 }
 
-function within(ms, promise) {
+function within(ms, promise, code = () => 'unreached') {
   let timer;
-  return Promise.race([promise, new Promise((_, reject) => (timer = setTimeout(() => reject(new NotSent('unreached')), ms)))]).finally(() => clearTimeout(timer));
+  return Promise.race([promise, new Promise((_, reject) => (timer = setTimeout(() => reject(new NotSent(code())), ms)))]).finally(() => clearTimeout(timer));
 }
 /** May a message go there? @param lan the addresses in the home network that the owner confirmed, or null */
 function mayGo(url, { list, isPrivate }, lan) {
@@ -92,7 +93,7 @@ export async function confirmAddress(href, confirmed) {
 /** @param to { href, lan, headers, still }: still() says if it may go out after all @param body an object. Resolves once the server has taken it, and throws NotSent otherwise */
 export async function post({ href, lan, headers = {}, still = () => true }, body) {
   const url = new URL(href), data = Buffer.from(JSON.stringify(body)), start = performance.now();
-  let req = null;
+  let req = null, sent = false;
   try {
     const found = await within(WAIT, find(url));
     mayGo(url, found, lan);
@@ -110,8 +111,12 @@ export async function post({ href, lan, headers = {}, still = () => true }, body
         resolve(res.statusCode);
       });
       req.on('close', () => reject(new NotSent('unreached'))); // changes nothing once there is an answer
-      req.end(data);
-    }));
+      // Only once there is a connection: until then, the owner can still switch it off.
+      req.on('socket', (socket) => socket.once(url.protocol === 'https:' ? 'secureConnect' : 'connect', () => {
+        if (!still()) return reject(new NotSent('off'));
+        req.end(data, () => (sent = true));
+      }));
+    }), () => (sent ? 'unanswered' : 'unreached'));
     if (status < 200 || status > 299) throw new NotSent('refused');
   } catch (e) {
     throw e instanceof NotSent ? e : new NotSent('unreached');

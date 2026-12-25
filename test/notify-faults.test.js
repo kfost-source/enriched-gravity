@@ -4,11 +4,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { message } from '../public/js/alert-words.js';
 import { openDatabase } from '../tools/lib/database.js';
-import { HOUR, MINUTE } from './support/hub.js';
-import { DB, HOME, WEB, setUp, wait } from './support/messages.js';
+import { HOUR, MINUTE, SECOND } from './support/hub.js';
+import { DB, HOME, WEB, certificate, noOpenssl, setUp, wait } from './support/messages.js';
 
 const text = (x) => x.body.text;
 /** Resolves once the pretend server holds a message back. */
@@ -219,5 +220,115 @@ test('names and reasons cannot add lines or links to a message', () => {
   assert.equal(said.split(/[\n\r\u2028]/).length, 2, said);
   assert.doesNotMatch(said, /:\/|\.\p{L}|10\.0\.0\.1|\u202E/u);
   assert.match(said, /It read 7\.24 pH\./);
+  const hidden = message({ due: [{ ...a, kind: 'high', label: 'evil.\u200Bcom e\u00ADvil.\u00ADcom \u{E0041}\u3164x mailto:a tel:+1 <!channel> @everyone', value: 1, bound: 2 }] }, { detail: 1 }).text;
+  assert.match(hidden, /: evil\. com evil\. com x mailto: a tel: \+1 ‹!channel› @ everyone is too high\.$/);
   assert.match(message({ due: [{ ...a, kind: 'high', label: 'www.evil.com', value: 7.24, bound: 6.5, unit: 'pH\nx' }] }, { detail: 2 }).text, /www\. evil\. com is too high\. Reached 7\.24 pH x; the limit is 6\.5 pH x\.$/);
+});
+
+test('"over" is only said when the problem is over, not when nobody watches it any more', async (t) => {
+  const s = await setUp(t), a = await s.real('Line A'), b = await s.real('Line B');
+  await s.on({ over: true, detail: 1 });
+  await s.press(a);
+  await s.press(b);
+  await s.pass(MINUTE);
+  await s.until(1);
+  assert.equal((await s.owner.call('PATCH', `/api/projects/${a}`, { sim: true })).status, 200);
+  await s.pass(2 * MINUTE);
+  await s.until(2);
+  assert.deepEqual([s.got[1].body.type, text(s.got[1])], ['ended', 'An alert ended in Line A, but the problem may still be there.\n- Line A: The emergency stop was pressed. The project switched between simulation and hardware.']);
+  await s.release(b);
+  await s.pass(2 * MINUTE);
+  await s.until(3);
+  assert.equal(s.got[2].body.type, 'over');
+});
+
+test('switched on, and the database does not know it any more: the owner hears about it', async (t) => {
+  const s = await setUp(t), first = (await s.add()).data.destination, file = (n) => path.join(s.hub.dataDir, n);
+  const db = openDatabase(file(DB));
+  db.prepare('VACUUM INTO ?').run(file('before.db'));
+  db.close();
+  const second = (await s.on({ address: `http://push.home:${s.port}/2` })).destination;
+  assert.equal((await s.owner.call('POST', `/api/notify/${first.id}/on`)).status, 200);
+  await s.hub.restart(() => {
+    for (const n of [DB, `${DB}-wal`, `${DB}-shm`]) fs.rmSync(file(n), { force: true });
+    fs.copyFileSync(file('before.db'), file(DB));
+  });
+  assert.match(s.hub.log, /Messages to push\.home:\d+ had been switched on/);
+  const lost = async () => (await s.alerts()).filter((x) => x.kind === 'notify-off').map((x) => x.subject).sort();
+  assert.deepEqual(await lost(), [first.id, second.id].sort());
+  assert.equal((await s.owner.call('POST', `/api/notify/${second.id}/off`)).status, 200, 'also for one that is gone');
+  await s.owner.stepUp();
+  assert.equal((await s.owner.call('POST', `/api/notify/${first.id}/on`)).status, 200);
+  assert.deepEqual(await lost(), []);
+  await s.hub.restart();
+  assert.deepEqual(await lost(), []);
+  assert.equal((await s.list())[0].enabled, true);
+});
+
+test('a server that takes the message and never answers gets it five times, always with the same id', async (t) => {
+  const s = await setUp(t), a = await s.real('Line A');
+  await s.on();
+  s.answer = () => {};
+  s.net(s.names, [HOME], { hurry: true });
+  await s.press(a);
+  await s.pass(MINUTE);
+  for (let i = 1; i <= 5; i++) {
+    await s.until(i);
+    await wait(700);
+    await s.hub.advance(61 * MINUTE);
+    await s.hub.live(1);
+  }
+  await wait(500);
+  assert.equal(s.got.length, 5);
+  assert.match(s.got[0].body.id, /^[0-9a-f]{24}$/);
+  assert.equal(new Set(s.got.map((x) => x.body.id)).size, 1);
+  assert.ok((await s.alerts()).some((x) => x.kind === 'notify'), 'and the app says that they do not arrive');
+});
+
+test('one alert that comes and goes does not keep the others back', async (t) => {
+  const s = await setUp(t), a = await s.real('Line A'), b = await s.real('Line B');
+  await s.on();
+  for (let i = 0; i < 22; i++) {
+    await s.press(a);
+    await s.hub.advance(61 * SECOND);
+    await s.hub.live(1);
+    await wait(100);
+    await s.release(a);
+  }
+  assert.equal(s.got.length, 20);
+  await s.press(b);
+  await s.pass(2 * MINUTE);
+  await s.until(21);
+  assert.equal(text(s.got[20]), 'Something needs attention in Line B.');
+});
+
+test('"off" also holds while the connection is being made', { skip: noOpenssl }, async (t) => {
+  const s = await setUp(t, certificate(t)), calls = [];
+  const slow = net.createServer((c) => { c.on('error', () => {}).pause(); calls.push(c); }); // on the way to the real one
+  await new Promise((r) => slow.listen(0, '127.0.0.1', r));
+  t.after(() => { for (const c of calls) c.destroy(); slow.close(); });
+  const { destination: d } = (await s.add({ address: `https://push.example.org:${slow.address().port}/`, lan: undefined })).data;
+  const go = async (meanwhile) => {
+    const n = calls.length, test = s.owner.call('POST', `/api/notify/${d.id}/test`);
+    await until(() => calls.length > n, 'a connection');
+    await meanwhile?.();
+    const on = net.connect(s.port, '127.0.0.1').on('error', () => {});
+    calls.at(-1).pipe(on).pipe(calls.at(-1));
+    return test;
+  };
+  assert.equal((await go()).data.destination.last.code, null);
+  assert.equal(s.got.length, 1);
+  assert.equal((await go(() => s.owner.call('DELETE', `/api/notify/${d.id}`))).status, 404);
+  await wait(300);
+  assert.equal(s.got.length, 1);
+});
+
+test('an alert that was snoozed before messages were switched on is sent when the snooze ends', async (t) => {
+  const s = await setUp(t), a = await s.real('Line A'), x = await s.press(a);
+  await s.owner.call('POST', `/api/alerts/${x.id}/snooze`, { minutes: 60 });
+  await s.on();
+  await s.pass(50 * MINUTE, 10 * MINUTE);
+  assert.equal(s.got.length, 0);
+  await s.pass(15 * MINUTE, 5 * MINUTE);
+  await s.until(1);
 });

@@ -3,17 +3,15 @@
 // a pretend one on this computer (see support/pretend-net.js). When something goes wrong on the way: notify-faults.test.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { message } from '../public/js/alert-words.js';
 import { reachOf } from '../server/address.js';
 import { confirmRestore, createBackup, prepareRestore } from '../server/backup.js';
 import { openDatabase } from '../tools/lib/database.js';
-import { HOUR, MINUTE, SECOND, removeDir, tempDir } from './support/hub.js';
-import { DB, HOME, PLAIN, WEB, setUp, wait } from './support/messages.js';
+import { HOUR, MINUTE, SECOND } from './support/hub.js';
+import { DB, HOME, PLAIN, WEB, certificate, noOpenssl, setUp, wait } from './support/messages.js';
 
-const noOpenssl = spawnSync('openssl', ['version']).status === 0 ? false : 'openssl is needed to make a certificate';
 
 test('a message says no more than the owner chose', () => {
   const a = { kind: 'high', project: 'p', projectName: 'Pump station', label: 'pH', value: 7.24, bound: 6.5, unit: 'pH', simulated: false };
@@ -57,7 +55,9 @@ test('off until the owner sets it up, then one message for each alert, bundled w
   await s.press(b);
   await s.pass(MINUTE);
   await s.until(1);
-  assert.deepEqual(s.got[0].body, { app: 'Enriched Gravity', type: 'alert', title: 'Enriched Gravity', text: '2 things need attention in Line A and Line B.' });
+  const { id, ...said } = s.got[0].body;
+  assert.match(id, /^[0-9a-f]{24}$/);
+  assert.deepEqual(said, { app: 'Enriched Gravity', type: 'alert', title: 'Enriched Gravity', text: '2 things need attention in Line A and Line B.' });
   assert.equal(s.got[0].path, '/hook?key=geheim');
   await s.pass(6 * HOUR, 30 * MINUTE);
   assert.equal(s.got.length, 1, 'no reminder unless wanted');
@@ -174,7 +174,7 @@ test('slow, endless and redirecting servers', async (t) => {
   s.answer = () => {};
   const start = Date.now();
   const [slow, other] = await Promise.all([test(), wait(300).then(async () => { const at = Date.now(); await s.owner.call('GET', '/api/projects'); return Date.now() - at; })]);
-  assert.equal(slow.code, 'unreached');
+  assert.equal(slow.code, 'unanswered');
   assert.ok(Date.now() - start < 13_000 && other < 1000, `${Date.now() - start} ms, others waited ${other} ms`);
   await s.owner.call('POST', `/api/notify/${destination.id}/test`).then(() => (s.answer = (req, res) => res.end()));
   await test();
@@ -215,12 +215,7 @@ test('a name that leads elsewhere later is not followed there', async (t) => {
 });
 
 test('ntfy: the topic, the token, and only a right certificate', { skip: noOpenssl }, async (t) => {
-  const dir = tempDir();
-  t.after(() => removeDir(dir));
-  const [key, cert] = ['key.pem', 'cert.pem'].map((f) => path.join(dir, f));
-  const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '30', '-subj', '/CN=push.example.org', '-addext', 'subjectAltName=DNS:push.example.org', '-keyout', key, '-out', cert], { env: { ...process.env, MSYS2_ARG_CONV_EXCL: '*' } });
-  assert.equal(made.status, 0, String(made.stderr));
-  const s = await setUp(t, { tls: { key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, names: { 'wrong.example.org': [WEB] }, env: { NODE_EXTRA_CA_CERTS: cert } });
+  const s = await setUp(t, { ...certificate(t), names: { 'wrong.example.org': [WEB] } });
   const { destination, topic } = (await s.add({ type: 'ntfy', address: `https://push.example.org:${s.port}`, lan: undefined, token: 'tk_geheim' })).data;
   assert.match(topic, /^eg-[a-z2-9]{24}$/);
   const test = async (d) => (await s.owner.call('POST', `/api/notify/${d.id}/test`)).data.destination.last.code;

@@ -18,27 +18,31 @@ export function words(a, over = !!a.recovering, when = String) {
     limited: [over ? `A limit held back ${a.label}` : `A limit holds back ${a.label}`, a.detail ? `Reason: ${a.detail}.` : ''],
     date: ['The date of the hub may be wrong', `The hub says it is ${when(a.value)}, but its last records are from ${when(a.bound)}. Until you confirm the date, no old history is deleted. If it is wrong, set the clock of the computer the hub runs on.`],
     notify: [`Messages to ${a.label} do not arrive`, 'The last tries failed. Send a test under “Outside the app” on this page, or switch it off there.'],
+    'notify-off': [`Messages to ${a.label} are off`, 'You had switched them on, but the hub now runs with an older copy of its data, or a restored backup. Switch them on again under “Outside the app” on this page. If the place is not there any more, add it again.'],
     unprotected: [`Controller “${a.label}” ${over ? 'did' : 'does'} not confirm the limits`, 'It may not enforce them by itself, so they count there only while the hub is connected.'],
   }[a.kind] || [a.label, ''];
 }
 /** Something that the hub stopped, and that goes on only once the owner has looked. This counts in Simulation, too. */
 export const waits = (a) => ['dosing', 'off'].includes(a.kind) || (a.kind === 'stop' && !!a.detail);
 
+const GONE = { limit: ' Its limit was changed.', removed: ' It is not watched any more.', source: ' The project switched between simulation and hardware.' };
 const LINES = 8, LONGEST = 900; // characters: ntfy takes 4096 bytes
 const list = (names) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]);
-/** Names and reasons can come from others, such as an AI connection. In a message they stay on their line, and a phone finds no link in them. */
-const plain = (text) => String(text ?? '').replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/:(?=\/)/g, ': ').replace(/([.。．｡])(?=\p{L})/gu, '$1 ').replace(/\b(\d{1,3}\.\d{1,3}\.)(?=\d{1,3}\.\d{1,3}\b)/g, '$1 ');
+/** Names and reasons can come from others, such as an AI connection. In a message they stay on their line, nothing is hidden in them, and a phone
+ *  or a chat finds no link or call in them. */
+const plain = (text) => String(text ?? '').replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').replace(/[\p{Cf}\u034f\u115f\u1160\u3164\uffa0]/gu, '')
+  .replace(/</g, '‹').replace(/>/g, '›').replace(/@(?=\S)/g, '@ ').replace(/:(?=\/)|(?<=\p{L}):(?=\S)/gu, ': ').replace(/([.。．｡])(?=\p{L})/gu, '$1 ').replace(/\b(\d{1,3}\.\d{1,3}\.)(?=\d{1,3}\.\d{1,3}\b)/g, '$1 ');
 const tidy = (a) => ({ ...a, projectName: plain(a.projectName), label: plain(a.label), detail: a.detail && plain(a.detail), unit: a.unit && plain(a.unit) });
 const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
 /**
  * What a message outside the app says. Without `detail` it is only that something needs attention, and where.
- * @param groups { due, open, over }: alerts that are new, still open, and over
+ * @param groups { due, open, over, gone }: alerts that are new, still open, over, and ended without anybody knowing if the problem is over
  * @param o detail: 0 none, 1 what it is, 2 also readings and reasons. named: with the names of projects. when: writes a time.
  *   last: no more messages for a while
  */
-export function message({ due = [], open = [], over = [] }, { detail = 0, named = true, when = String, last = false } = {}) {
-  [due, open, over] = [due, open, over].map((alerts) => alerts.map(tidy));
+export function message({ due = [], open = [], over = [], gone = [] }, { detail = 0, named = true, when = String, last = false } = {}) {
+  [due, open, over, gone] = [due, open, over, gone].map((alerts) => alerts.map(tidy));
   const where = (alerts) => {
     const projects = [...new Set(alerts.filter((a) => a.project).map((a) => a.project))];
     if (!projects.length) return 'on the hub';
@@ -49,12 +53,13 @@ export function message({ due = [], open = [], over = [] }, { detail = 0, named 
     due.length ? `${due.length > 1 ? `${due.length} things need` : 'Something needs'} attention ${where(due)}.` : null,
     open.length ? `${open.length > 1 ? `${open.length} things still need` : 'Something still needs'} attention ${where(open)}.` : null,
     over.length ? `${over.length > 1 ? `${over.length} alerts are` : 'An alert is'} over ${where(over)}.` : null,
+    gone.length ? `${gone.length > 1 ? `${gone.length} alerts` : 'An alert'} ended ${where(gone)}, but the problem may still be there.` : null,
   ].filter(Boolean);
   if (detail) {
-    const all = [...due.map((a) => [a, false]), ...open.map((a) => [a, false]), ...over.map((a) => [a, true])];
+    const all = [...due.map((a) => [a, false]), ...open.map((a) => [a, false]), ...over.map((a) => [a, true]), ...gone.map((a) => [a, true])];
     for (const [a, isOver] of all.slice(0, LINES)) {
       const [title, text] = words(a, isOver, when);
-      lines.push(`- ${a.simulated ? 'Simulation: ' : ''}${named && a.project ? `${a.projectName}: ` : ''}${title}.${detail > 1 && text && !isOver ? ` ${text}` : ''}`);
+      lines.push(`- ${a.simulated ? 'Simulation: ' : ''}${named && a.project ? `${a.projectName}: ` : ''}${title}.${detail > 1 && text && !isOver ? ` ${text}` : ''}${GONE[a.why] ?? ''}`);
     }
     if (all.length > LINES) lines.push(`And ${all.length - LINES} more.`);
   }

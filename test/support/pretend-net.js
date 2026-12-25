@@ -2,7 +2,7 @@
 // Loaded into a hub under test. The hub thinks it reaches computers on the internet and in a home network, and always
 // ends up at this computer, so no test sends anything to a real server. Each address that the hub tried is written down.
 // TEST_NET is a file: { names: { name: [answers, one after another] }, there: [addresses with a server],
-// mine: [more addresses of the hub's own computer], slow: ms until a name is found }. A test can change it.
+// mine: [more addresses of the hub's own computer], slow: ms until a name is found, hurry: true if the hub should not wait 10 s for an answer }. A test can change it.
 import dns from 'node:dns';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -21,6 +21,8 @@ dns.lookup = (host, options, done) => {
   const { slow } = read(), list = answers[n % answers.length].split(' ').map((address) => ({ address, family: net.isIP(address) }));
   (slow ? setTimeout : process.nextTick)(() => (options.all ? done(null, list) : done(null, list[0].address, list[0].family)), slow);
 };
+const { setTimeout: later } = globalThis;
+globalThis.setTimeout = (fn, ms, ...args) => later(fn, ms > 9000 && ms <= 10_000 && read().hurry ? 500 : ms, ...args);
 const cards = os.networkInterfaces;
 os.networkInterfaces = () => ({ ...cards(), pretend: (read().mine || []).map((address) => ({ address, family: `IPv${net.isIP(address)}`, internal: false })) });
 const connect = net.Socket.prototype.connect;

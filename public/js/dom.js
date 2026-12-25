@@ -126,7 +126,7 @@ export function withinReach(sit) {
   return () => { if (reach === sit) reach = null; };
 }
 
-/** @param keep only its buttons close it: it shows something that cannot be shown again */
+/** @param keep only its buttons close it, also not the Back button: it shows something that cannot be shown again */
 export function modal({ title, body, actions = [], onClose, wide, keep = false }) {
   const opener = document.activeElement;
   let hidden = [];
@@ -154,7 +154,7 @@ export function modal({ title, body, actions = [], onClose, wide, keep = false }
     };
   };
   // A dialog never outlives the page it belongs to (back button, sign-out on another tab).
-  const onLeave = () => close();
+  const onLeave = (e) => (!keep || e.type !== 'hashchange') && close();
   const card = h('div.card.modal', { style: wide ? { width: 'min(760px, 100%)' } : null },
     h('h2', title), body,
     h('div.actions', actions.map((a) => h(`button.btn${a.kind ? '.' + a.kind : ''}`, { type: 'button', on: { click: once(a) } }, a.label))));

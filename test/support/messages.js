@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // For the tests of messages outside the app: a hub, and a pretend server that takes its messages.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -11,6 +12,17 @@ import { Hub, MINUTE, SECOND, removeDir, tempDir } from './hub.js';
 export const HOME = '192.168.7.20', WEB = '93.184.215.14', DB = 'enriched-gravity.db';
 export const PLAIN = { detail: 0, named: true, over: false, remind: 0 };
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export const noOpenssl = spawnSync('openssl', ['version']).status === 0 ? false : 'openssl is needed to make a certificate';
+/** For setUp(): the server speaks HTTPS as push.example.org, and the hub trusts its certificate. */
+export function certificate(t) {
+  const dir = tempDir();
+  t.after(() => removeDir(dir));
+  const [key, cert] = ['key.pem', 'cert.pem'].map((f) => path.join(dir, f));
+  const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '30', '-subj', '/CN=push.example.org', '-addext', 'subjectAltName=DNS:push.example.org', '-keyout', key, '-out', cert], { env: { ...process.env, MSYS2_ARG_CONV_EXCL: '*' } });
+  assert.equal(made.status, 0, String(made.stderr));
+  return { tls: { key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, env: { NODE_EXTRA_CA_CERTS: cert } };
+}
 
 /** A hub, and a server at `push.home` that keeps what it gets. `answer(req, res)` can be replaced. */
 export async function setUp(t, { tls = null, names = {}, env = {} } = {}) {

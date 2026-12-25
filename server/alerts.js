@@ -290,6 +290,8 @@ function dateAlert() {
   return d ? [{ id: 'date', project: null, projectName: 'Hub', kind: 'date', subject: 'hub', label: 'Date', simulated: false, value: minute, bound: d.last, unit: '', opened: minute, acked: null, snoozed: null, detail: null, recovering: false }] : [];
 }
 
+/** Why an alert ended: 'over' (the problem is), 'limit', 'removed' or 'source' (nobody knows). Nothing if its project was deleted. */
+export const howEnded = (id) => (typeof id === 'number' ? q.one.get(id)?.reason : 'over');
 /** All that is open now, for messages outside the app. */
 export const openAlerts = () => [...dateAlert(), ...[...open.values()].map(view)];
 const more = []; // others that have something to say about the hub itself

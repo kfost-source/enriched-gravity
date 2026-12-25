@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { message, waits } from '../public/js/alert-words.js';
-import { alsoShow, openAlerts } from './alerts.js';
+import { alsoShow, howEnded, openAlerts } from './alerts.js';
 import { cfg } from './config.js';
 import { uptime } from './clock.js';
 import { log } from './log.js';
@@ -21,7 +21,8 @@ const now = S.now;
 const MINUTE = 60_000, HOUR = 3_600_000;
 const MOST = 3; // destinations
 const BUNDLE = MINUTE; // what comes within a minute is one message
-const PER_HOUR = 20;
+const PER_HOUR = 20, RESERVE = 10; // the reserve is for what was not said in the last hour, and for a stop pressed by the hub
+const UNANSWERED = 5; // tries that a server took, and said nothing. It has most likely passed them on
 const RETRY = [MINUTE, 5 * MINUTE, 30 * MINUTE]; // then every hour, for as long as the alert is open
 const OVER_TRIES = 26; // about a day. After that, nobody needs to hear any more that something is over
 const SAVE_AGAIN = 10_000;
@@ -36,14 +37,15 @@ const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 function read() {
   try {
     const d = JSON.parse(fs.readFileSync(path.join(cfg.dataDir, FILE), 'utf8'));
-    if (isObject(d) && isObject(d.told) && Array.isArray(d.off) && Object.values(d.told).every((x) => isObject(x) && Object.values(x).every((y) => isObject(y) && Number.isFinite(y.at)))) return d;
+    if (isObject(d) && isObject(d.told) && Array.isArray(d.off) && Object.values(d.told).every((x) => isObject(x) && Object.values(x).every((y) => isObject(y) && Number.isFinite(y.at)))) return { ...d, on: isObject(d.on) ? d.on : {} };
     log.warn('notified_unreadable', 'The hub cannot tell which alerts it has sent, so some may be sent again.');
   } catch (error) {
     if (error.code !== 'ENOENT') log.warn('notified_unreadable', 'The hub cannot tell which alerts it has sent, so some may be sent again.', { error });
   }
-  return { told: {}, off: [] };
+  return { told: {}, off: [], on: {} };
 }
-/** told: { destination: { key of an alert: { at, detail, quiet } } }. off: destinations that the owner switched off or removed */
+/** told: { destination: { key of an alert: { at, detail, quiet } } }. off: destinations that the owner switched off or removed.
+ * on: { destination: its host }, those switched on, so that the owner hears about it if the database does not know that */
 const known = read();
 let unsaved = false, savedAt = 0;
 /** @returns whether it is on the disk. If not, tick() tries again. */
@@ -71,21 +73,21 @@ const isUrgent = (a) => a.kind === 'stop' && !!a.detail;
 /* ---------- when to send ---------- */
 
 const working = new Map(); // destination -> what only matters now
-const BOOT = uptime();
+const BOOT = uptime(), STARTED = now();
 function of(d) {
   let w = working.get(d.id);
-  if (!w) working.set(d.id, (w = { first: new Map(), tried: new Map(), seen: new Map(), over: new Map(), sent: [], busy: false, fails: 0, next: 0, tryAt: -Infinity, last: null }));
+  if (!w) working.set(d.id, (w = { first: new Map(), tried: new Map(), unanswered: new Map(), seen: new Map(), over: new Map(), said: new Map(), sent: [], busy: false, fails: 0, next: 0, tryAt: -Infinity, last: null }));
   return w;
 }
 const secretOf = (d) => JSON.parse(S.unseal(d.secret, `notify:${d.id}`));
 
 /** @param still is asked again just before it goes out: looking up the name takes a while */
-async function deliver(d, groups, last, still) {
+async function deliver(d, groups, { id, last, still }) {
   const { href, topic, token } = secretOf(d), when = (t) => ago(t);
   const { title, text } = groups ? message(groups, { detail: d.detail, named: d.named, when, last }) : { title: 'Enriched Gravity', text: 'This is a test. Messages from your hub arrive here.' };
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   const body = d.type === 'ntfy' ? { topic, title, message: text, ...(groups?.due.some(isUrgent) ? { priority: 4 } : {}) }
-    : { app: 'Enriched Gravity', type: !groups ? 'test' : groups.due.length ? 'alert' : groups.open.length ? 'reminder' : 'over', title, text };
+    : { app: 'Enriched Gravity', id, type: !groups ? 'test' : groups.due.length ? 'alert' : groups.open.length ? 'reminder' : groups.gone.length ? 'ended' : 'over', title, text };
   await post({ href, lan: d.lan, headers, still }, body);
 }
 function ago(t) {
@@ -93,6 +95,14 @@ function ago(t) {
   if (min < 0 || min > 2880) return `on ${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
   return min < 1 ? 'less than a minute ago' : min < 90 ? `${min} min ago` : `${Math.round(min / 60)} hours ago`;
 }
+
+/** The alert is not there any more. That is only good news if the problem is over. */
+function ended(d, w, key, a) {
+  const why = d.over ? howEnded(a.id) : null;
+  if (why) w.over.set(key, { a: { ...a, why }, up: uptime(), tries: 0, unanswered: 0 });
+}
+/** The same for each try of the same message, so that a program that gets it twice can tell. */
+const idOf = (d, due, again, over, told) => crypto.createHash('sha256').update(JSON.stringify([d.id, due.map(([k, a]) => [k, a.id, reasonOf(a)]), again.map(([k, a]) => [k, a.id, told[k].at]), [...over].map(([k, x]) => [k, x.a.id])])).digest('hex').slice(0, 24);
 
 function consider(d, open, t, up) {
   const w = of(d), told = (known.told[d.id] ??= {}), there = new Map(open.map((a) => [keyOf(a), a]));
@@ -102,7 +112,7 @@ function consider(d, open, t, up) {
     if (there.has(key)) continue;
     const seen = w.seen.get(key);
     if (!seen && up - BOOT < SETTLE) continue; // not noticed again yet
-    if (seen && d.over && !x.quiet) w.over.set(key, { a: seen, up, tries: 0 });
+    if (seen && !x.quiet) ended(d, w, key, seen);
     delete told[key];
     changed = true;
   }
@@ -117,6 +127,7 @@ function consider(d, open, t, up) {
   // What ended, or was seen by the owner, is new if it comes back.
   for (const m of [w.first, w.tried]) for (const key of m.keys()) if (!due.some(([k]) => k === key)) m.delete(key);
   for (const [key] of due) if (!w.first.has(key)) w.first.set(key, up);
+  for (const key of w.unanswered.keys()) if (![...due, ...again].some(([k]) => k === key)) w.unanswered.delete(key);
   if (changed) save();
   if (w.busy || !(due.length || again.length || w.over.size)) return;
 
@@ -128,30 +139,43 @@ function consider(d, open, t, up) {
   const isNew = due.some(untried) && up - w.tryAt >= MINUTE;
   if (up < w.next && !urgent && !isNew) return;
   w.sent = w.sent.filter((x) => up - x < HOUR);
-  if (w.sent.length >= PER_HOUR) return;
+  for (const [key, at] of w.said) if (up - at >= HOUR) w.said.delete(key);
+  // One alert that comes and goes must not keep the others back.
+  const other = due.some(([key, a]) => isUrgent(a) || !w.said.has(key));
+  if (w.sent.length >= PER_HOUR + (other ? RESERVE : 0)) return;
 
-  const over = new Map(w.over);
+  const over = new Map(w.over), ends = (which) => [...over.values()].map((x) => x.a).filter((a) => which(a.why));
   for (const [key, a] of due) w.tried.set(key, reasonOf(a));
   for (const x of over.values()) x.tries++;
   w.busy = true;
   w.tryAt = up;
-  deliver(d, { due: due.map((x) => x[1]), open: again.map((x) => x[1]), over: [...over.values()].map((x) => x.a) }, w.sent.length === PER_HOUR - 1, () => working.get(d.id) === w && isOn(d)).then(() => {
+  deliver(d, { due: due.map((x) => x[1]), open: again.map((x) => x[1]), over: ends((why) => why === 'over'), gone: ends((why) => why !== 'over') }, {
+    id: idOf(d, due, again, over, told), last: [PER_HOUR - 1, PER_HOUR + RESERVE - 1].includes(w.sent.length), still: () => working.get(d.id) === w && isOn(d),
+  }).then(() => {
     w.sent.push(up);
+    for (const [key] of due) w.said.set(key, up);
     result(d, w, null);
     settle(d, w, [...due, ...again], over);
   }, (e) => {
     if (working.get(d.id) !== w) return; // switched off meanwhile
     result(d, w, e);
-    for (const [key, x] of over) if (x.tries >= OVER_TRIES && w.over.get(key) === x) w.over.delete(key);
-  }).finally(() => (w.busy = false));
+    const taken = e instanceof NotSent && e.code === 'unanswered', enough = [];
+    if (taken) for (const x of [...due, ...again]) {
+      const n = (w.unanswered.get(x[0]) ?? 0) + 1;
+      w.unanswered.set(x[0], n);
+      if (n >= UNANSWERED) enough.push(x);
+    }
+    for (const x of over.values()) if (taken) x.unanswered++;
+    settle(d, w, enough, new Map([...over].filter(([, x]) => x.tries >= OVER_TRIES || x.unanswered >= UNANSWERED)));
+  }).catch((error) => log.error('messages_failed', 'Messages outside the app could not be worked out.', { error })).finally(() => (w.busy = false));
 }
-/** These arrived. */
+/** These arrived, or are not tried any more. */
 function settle(d, w, alerts, over) {
   if (!(alerts.length || over.size) || working.get(d.id) !== w) return; // or switched off meanwhile
   const told = (known.told[d.id] ??= {});
   for (const [key, a] of alerts) {
     if (w.seen.get(key)?.id !== a.id) { // it ended while the message was on its way. If there is one again, that is another
-      if (d.over && !w.over.has(key)) w.over.set(key, { a, up: uptime(), tries: 0 });
+      if (!w.over.has(key)) ended(d, w, key, a);
       continue;
     }
     told[key] = { at: now(), detail: reasonOf(a) };
@@ -174,15 +198,19 @@ export function tick() {
   if (unsaved && Math.abs(uptime() - savedAt) >= SAVE_AGAIN) save();
   const on = col.notify.all().filter(isOn);
   if (!on.length) return;
-  const open = openAlerts(), t = now(), up = uptime();
+  let open = null;
   for (const d of on) {
     try {
-      consider(d, open, t, up);
+      open ??= openAlerts();
+      consider(d, open, now(), uptime());
     } catch (error) {
       log.error('messages_failed', 'Messages outside the app could not be worked out.', { error });
     }
   }
 }
+
+/** Switched on by the owner, and off or gone in this database. */
+const lostOn = () => Object.entries(known.on).filter(([id]) => !col.notify.get(id)?.enabled);
 
 export function startNotify() {
   // The owner switched it off in a database that is not used any more, or while this one could not be written. That still counts.
@@ -195,6 +223,7 @@ export function startNotify() {
       log.warn('messages_off_not_saved', 'That could not be written into the database. It holds all the same.', { error });
     }
   }
+  for (const [id, host] of lostOn()) log.warn('messages_off', `Messages to ${host} had been switched on, but this database does not know that: it is an older copy, or a restored backup. They are off until the owner switches them on again.`);
   setInterval(tick, 1000).unref();
 }
 
@@ -223,11 +252,16 @@ export function registerNotify(route) {
     id: `notify-${d.id}`, project: null, projectName: 'Hub', kind: 'notify', subject: d.id, label: d.host, simulated: false, value: null, bound: null, unit: '',
     opened: of(d).last.at, acked: null, snoozed: null, detail: null, recovering: false,
   })));
+  alsoShow(() => lostOn().map(([id, host]) => ({
+    id: `notify-off-${id}`, project: null, projectName: 'Hub', kind: 'notify-off', subject: id, label: String(host), simulated: false, value: null, bound: null, unit: '',
+    opened: STARTED, acked: null, snoozed: null, detail: null, recovering: false,
+  })));
   const get = (ctx) => col.notify.get(ctx.params.id) || (() => { throw new HttpError(404, 'not_found'); })();
   const say = (d) => `${d.type === 'ntfy' ? 'ntfy' : 'webhook'} ${d.host}`;
   /** Off for good, also if an older database comes back. */
   const remember = (id) => {
     delete known.told[id];
+    delete known.on[id];
     known.off = [...known.off.filter((x) => x !== id), id].slice(-50);
     working.delete(id);
     return save();
@@ -294,7 +328,7 @@ export function registerNotify(route) {
     audit('owner', 'messages_test', say(d), ctx.ip);
     let error = null;
     try {
-      await deliver(d, null, false, () => !!col.notify.get(d.id) && stillIn(ctx));
+      await deliver(d, null, { id: S.rid(9), still: () => !!col.notify.get(d.id) && stillIn(ctx) });
     } catch (e) {
       error = e;
     }
@@ -310,10 +344,11 @@ export function registerNotify(route) {
   route('POST', '/api/notify/:id/on', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const d = get(ctx);
     if (!isOn(d)) {
-      const before = { ...known, told: { ...known.told } };
+      const before = { ...known, told: { ...known.told }, on: { ...known.on } };
       // What is open already is on the page in front of the owner.
-      known.told[d.id] = Object.fromEntries(openAlerts().map((a) => [keyOf(a), { at: now(), detail: reasonOf(a), quiet: true }]));
+      known.told[d.id] = Object.fromEntries(openAlerts().filter((a) => !(a.snoozed > now())).map((a) => [keyOf(a), { at: now(), detail: reasonOf(a), quiet: true }]));
       known.off = known.off.filter((x) => x !== d.id);
+      known.on[d.id] = d.host;
       try {
         // First the file: with an old one, the next start would switch it off again.
         if (!save()) throw new HttpError(500, 'not_saved', 'Not switched on: the hub cannot write into its data folder. Its log says why.');
@@ -334,6 +369,11 @@ export function registerNotify(route) {
   });
 
   route('POST', '/api/notify/:id/off', { auth: 'session', emptyOk: true }, (ctx) => {
+    const { id } = ctx.params;
+    if (Object.hasOwn(known.on, id) && !col.notify.get(id)?.enabled) { // the owner leaves it off, after an older copy or a restore
+      if (!remember(id)) throw new HttpError(500, 'not_saved', 'The hub cannot write into its data folder. Its log says why.');
+      if (!col.notify.get(id)) return { destination: null };
+    }
     const d = get(ctx);
     if (d.enabled) {
       const kept = remember(d.id); // first, so that it is off whatever happens next

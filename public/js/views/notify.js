@@ -6,6 +6,7 @@ import { message } from '../alert-words.js';
 
 const LAST = {
   refused: 'The server refused it. Check the address, the topic and the token.',
+  unanswered: 'The server took it, but did not answer within 10 seconds. The message may have arrived. The hub tries again, five times in all.',
   unreached: 'The server was not reached, or its certificate is not right.',
   blocked: 'The address leads to a place where the hub never sends messages.',
   private: 'The name now leads into your own network, which you have not confirmed. Remove it and add it again.',
@@ -44,6 +45,7 @@ export function outsideSection(host, refresh) {
       await load();
     } catch (e) {
       failed(e);
+      if (e.code !== 'cancelled') await load(); // some of it can have happened
     }
   });
 
@@ -92,7 +94,7 @@ export function outsideSection(host, refresh) {
         h('p', 'For a new alert, the hub sends a message like this to ', h('b.mono', d.host), d.type === 'ntfy' ? ', together with the topic' : '', d.token ? ' and your token' : '', ':'), example(d),
         d.host === 'ntfy.sh' ? h('div.notice.warn', icon('alert'), h('span', 'ntfy.sh is a public server. Whoever runs it can read these messages, and so can anybody who knows the topic.')) : null,
         d.plain ? h('div.notice.warn', icon('alert'), h('span', 'This address is not encrypted. Others in your network could read the messages and the token.')) : null,
-        h('p.muted', 'Like any visitor, the hub also shows that server its internet address. Alerts that are open already are not sent.')),
+        h('p.muted', 'Like any visitor, the hub also shows that server its internet address. Alerts that are open already are not sent', d.remind ? ' at once, but you get reminders of them' : '', '. One that is snoozed is sent when its snooze ends.')),
       actions: [{ label: 'Cancel' }, { label: 'Switch on', kind: 'primary', run: async (close) => {
         try {
           await api.post(`/api/notify/${d.id}/on`);
@@ -108,7 +110,7 @@ export function outsideSection(host, refresh) {
   const chosen = ({ detail, named, over, remind }) => ({ detail, named, over, remind });
   function edit(d) {
     const o = chosen(d);
-    modal({ title: `Messages to ${d.host}`, wide: true, body: h('div.col.gap-lg', choices(o), h('p.hint', 'To change the address or the token, remove it and add it again.')),
+    modal({ title: `Messages to ${d.host}`, wide: true, body: h('div.col.gap-lg', choices(o), h('p.hint', 'To change the address, the topic or the token, remove it and add it again.')),
       actions: [{ label: 'Cancel' }, { label: 'Save', kind: 'primary', run: async (close) => {
         try {
           await api.put(`/api/notify/${d.id}`, o);
@@ -123,12 +125,12 @@ export function outsideSection(host, refresh) {
 
   function add(type) {
     const o = { detail: 0, named: true, over: false, remind: 0 }, ntfy = type === 'ntfy';
-    let own = !ntfy, sending = false;
+    let own = !ntfy, sending = false, closed = false;
     const address = h('input.input', { maxlength: 1000, inputmode: 'url', placeholder: ntfy ? 'https://ntfy.example.org' : 'https://example.org/hook', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
     const token = h('input.input', { type: 'password', maxlength: 300, autocomplete: 'off' }), error = h('p.error', { role: 'alert' });
     const where = h('div.col.gap-lg');
     const drawWhere = () => clear(where).append(...(own ? [
-      field(ntfy ? 'Address of your ntfy server' : 'Address', address, ntfy ? null : 'The hub sends a small JSON message there: app, type, title and text. The address is kept encrypted and not shown again.'),
+      field(ntfy ? 'Address of your ntfy server' : 'Address', address, ntfy ? null : 'The hub sends a small JSON message there: app, id, type, title and text. The address is kept encrypted and not shown again.'),
       field('Token (optional)', token, 'Sent as “Authorization: Bearer”. It is kept encrypted and not shown again.'),
     ] : [h('div.notice.warn', icon('alert'), h('span', h('b', 'ntfy.sh is a public server. '), 'Whoever runs it can read your messages, and keeps them for a while. Anybody who knows the topic can read them too, so the hub makes up a long random one. An ntfy server of your own keeps them with you.'))]));
     drawWhere();
@@ -150,21 +152,24 @@ export function outsideSection(host, refresh) {
               r = await api.post('/api/notify', body);
             } catch (e) {
               if (e.code !== 'private_address') throw e;
+              if (closed) return;
               // The yes is for the addresses shown here. If the name leads elsewhere by then, the hub asks again.
               if (!(await confirmDialog('Is this your own server?', `${e.message} Only go on if you know this computer. The hub will send its messages to exactly this address, and nowhere else in your network.`, 'Yes, it is mine', 'primary'))) return;
               body.lan = e.addresses;
             }
           }
+          const late = closed;
           close();
           if (alive) await load();
           if (r.topic) subscribe(r, own);
-          else toast('Added. Send a test, then switch it on.', 'ok');
+          else toast(late ? 'It was added before you closed the window. Remove it if you do not want it.' : 'Added. Send a test, then switch it on.', 'ok');
         } catch (e) {
           if (e.code !== 'cancelled') error.textContent = e.message;
         } finally {
           sending = false;
         }
       } }],
+      onClose: () => (closed = true),
     });
   }
   function subscribe({ destination: d, topic }, own) {

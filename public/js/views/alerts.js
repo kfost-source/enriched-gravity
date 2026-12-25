@@ -19,6 +19,7 @@ function lasted(ms) {
 const REASON = { over: 'Back to normal', limit: 'Ended: its limit was changed', removed: 'Ended: the channel, its limit or the controller was removed', source: 'Ended: the project switched between simulation and hardware' };
 
 export function alertsView(main, refresh) {
+  let messages = null, about = '';
   let alive = true, sig = '', before = null, shown = [];
   const lost = h('div.notice.warn.hidden', { role: 'status' }, icon('offline'), 'The hub cannot be reached, so this list may be out of date.');
   const now = h('section.col'), later = h('section.col'), outside = h('div'), past = h('div.table-wrap'), rows = h('tbody');
@@ -39,6 +40,8 @@ export function alertsView(main, refresh) {
     const [title, text] = words(a), quiet = isSnoozed(a);
     if (a.kind === 'date') return h('article.card.flat.alert.new', { 'data-id': a.id, tabindex: '-1' }, icon('alert'), h('div.grow', h('h3', title), h('p', text)),
       h('div.alert-acts', h('button.btn.sm.primary', { type: 'button', on: { click: act(() => api.post('/api/clock/confirm', { now: a.value }), 'Date confirmed') } }, 'The date is right')));
+    if (a.kind === 'notify-off') return h('article.card.flat.alert.new', { 'data-id': a.id, tabindex: '-1' }, icon('alert'), h('div.grow', h('h3', title), h('p', text)),
+      h('div.alert-acts', h('button.btn.sm', { type: 'button', on: { click: act(() => api.post(`/api/notify/${a.subject}/off`), 'It stays off') } }, 'Leave it off')));
     if (a.kind === 'notify') return h('article.card.flat.alert.new', { 'data-id': a.id, tabindex: '-1' }, icon('alert'), h('div.grow', h('h3', title), h('p', text)));
     const snooze = (minutes, done) => act(() => api.post(`/api/alerts/${a.id}/snooze`, { minutes }), done);
     const pick = h('details.snooze', h('summary.btn.sm', 'Snooze'), h('div.row.wrap', [[60, '1 hour'], [480, '8 hours'], [1440, '1 day'], [10080, '1 week']].map(([m, label]) =>
@@ -57,6 +60,8 @@ export function alertsView(main, refresh) {
     lost.classList.toggle('hidden', !failed);
     if (!open) return;
     for (const el of main.querySelectorAll('[data-ago]')) el.textContent = ago(Number(el.dataset.ago));
+    const said = JSON.stringify(open.filter((a) => a.kind.startsWith('notify')).map((a) => a.id));
+    if (said !== about) { about = said; messages?.load(false); } // the places below have changed, too
     const next = JSON.stringify(open.map((a) => [a, isSnoozed(a)]));
     if (next === sig || main.querySelector('.alert details[open]')) return; // not under the owner's hands
     const ended = shown.some((id) => !open.some((a) => a.id === id));
@@ -92,7 +97,6 @@ export function alertsView(main, refresh) {
       h('p', 'Raised when a reading stays outside its limits, a sensor or controller goes quiet, a limit holds back an output, the emergency stop is on, or something that the hub stopped waits for you. To set the limits of a reading, press the gear on its card on the project’s dashboard, if it has one, and fill in “Warn below” or “Warn above”. An on/off sensor that you add yourself cannot warn about its state yet. Alerts show here, inside the app. Below you can have the hub send you a message as well. An alert never switches anything off.'))),
     lost, now, later, outside, h('h2.mt-lg', 'History'), h('section.card.mt', past, more));
   loadPast(true);
-  let messages = null;
   import('./notify.js').then((m) => { if (alive) messages = m.outsideSection(outside, refresh); }, (e) => { if (alive) outside.append(errorState(e)); });
   return { key: 'alerts', onAlerts: draw, destroy: () => { alive = false; messages?.destroy(); } };
 }
