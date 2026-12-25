@@ -81,6 +81,261 @@ class Folder(unittest.TestCase):
         return out
 
 
+class Parts(unittest.TestCase):
+    """What the compatibility test does not look at."""
+
+    def bench(self, name):
+        with open(os.path.join(DRIVERS, name, "driver.py"), "rb") as fh:
+            driver = eg_check.driver_class(name, fh.read())
+        with open(os.path.join(DRIVERS, name, "fake.py"), "rb") as fh:
+            fake = eg_check.load_fake(fh.read(), name)
+        d = declaration(name)
+        return eg_check.Bench(d, driver, fake, eg_check.fill_settings(d, d["example"], "settings"))
+
+    def test_the_example_in_the_datasheet_of_the_pressure_sensor(self):
+        b = self.bench("bme280")
+        b.read("pressure")
+        b.fake.measure = lambda: b.fake.registers.update({0xF4: 0x24, 0xF7: 415148 >> 12, 0xF8: 415148 >> 4 & 255, 0xF9: (415148 & 15) << 4,
+                                                         0xFA: 519888 >> 12, 0xFB: 519888 >> 4 & 255, 0xFC: (519888 & 15) << 4})
+        self.assertAlmostEqual(b.read("temperature"), 25.08, 2)
+        self.assertAlmostEqual(b.read("pressure"), 1006.5327, 3)
+
+    def test_both_ways_in_the_datasheet_agree(self):
+        """The driver calculates with decimals, the fake with whole numbers. The test for all drivers allows 1 %, which hides a wrong small term."""
+        b = self.bench("bme280")
+        for celsius in (-35, -10, 0, 25, 50, 80):
+            for humidity, pressure in ((5, 310), (35, 800), (70, 1013), (98, 1090)):
+                for point, value in (("temperature", celsius), ("humidity", humidity), ("pressure", pressure)):
+                    b.fake.set(point, value)
+                got = [b.read(point) for point in ("temperature", "humidity", "pressure")]
+                for value, wanted, near in zip(got, (celsius, humidity, pressure), (0.02, 0.05, 0.05)):
+                    self.assertAlmostEqual(value, wanted, delta=near)
+
+    def test_a_pressure_sensor_without_humidity(self):
+        b = self.bench("bme280")
+        b.read("humidity")
+        b.fake.registers[0xD0] = 0x58  # another one in its place
+        self.assertAlmostEqual(b.read("temperature"), 25.08, 1)
+        self.assertAlmostEqual(b.read("pressure"), 1006.53, 1)
+        self.assertRaisesRegex(eg_check.DeviceError, "no reading", b.read, "humidity")
+        b.fake.registers[0xD0] = 0x60
+        self.assertAlmostEqual(b.read("humidity"), 50, 1)
+
+    def test_a_garbled_factory_value_does_not_stay(self):
+        b = self.bench("bme280")
+        read, bad = b.fake.read, [1]
+
+        def garbled(length):
+            data = read(length)
+            if length == 24 and bad:
+                bad.pop()
+                data = bytes([data[0] ^ 64]) + data[1:]
+            return data
+
+        b.fake.read = garbled
+        self.assertRaisesRegex(OSError, "garbled", b.read, "temperature")
+        self.assertAlmostEqual(b.read("temperature"), 25.08, 1)
+
+    def test_a_pressure_sensor_that_does_not_measure_gives_no_reading(self):
+        b = self.bench("bme280")
+        b.fake.measure = lambda: None
+        self.assertRaisesRegex(OSError, "nothing was measured", b.read, "temperature")
+        write = b.fake.write
+        b.fake.write = lambda data: write(data) if data != b"\xf4\x25" else None
+        self.assertRaisesRegex(OSError, "not finished", b.read, "temperature")
+
+    def aged(self, b):
+        """(carbon dioxide, its age in seconds), as it goes on to the hub."""
+        got = b.devices.read()["co2"]()
+        return got if isinstance(got, tuple) else (got, 0)
+
+    def carbon_dioxide(self):
+        """A sensor that takes its time, and was measuring before the controller started."""
+        b = self.bench("scd4x")
+        b.fake.running, b.fake.every, b.fake.begun = True, 5000, -60000
+        return b
+
+    def test_carbon_dioxide_from_before_the_start_does_not_count(self):
+        b = self.carbon_dioxide()
+        b.fake.set("co2", 5000)
+        self.assertRaisesRegex(OSError, "no measurement yet", b.read, "co2")
+        b.fake.set("co2", 900)
+        b.io.sleep(4)
+        self.assertRaisesRegex(OSError, "no measurement yet", b.read, "co2")
+        b.io.sleep(1.1)
+        self.assertEqual((b.read("co2"), b.fake.starts), (900, 1))
+
+    def test_carbon_dioxide_never_looks_newer_than_it_is(self):
+        """At different speeds of the controller, and after a break in the power."""
+        for pause in (0.7, 2.1, 4.9, 15, 61):
+            b, truth, given = self.carbon_dioxide(), [], 0
+            new = type(b.fake).write
+
+            def write(data, b=b, truth=truth):
+                if data == b"\xec\x05" and b.fake.new():  # the newest measurement
+                    truth[:] = [b.fake.begun + (b.io.clock_ms() - b.fake.begun) // 5000 * 5000]
+                new(b.fake, data)
+            b.fake.write = write
+            for n in range(60):
+                if n == 30:
+                    b.fake.power_off_and_on()
+                try:
+                    value, age = self.aged(b)
+                    real = (b.io.clock_ms() - truth[0]) / 1000
+                    self.assertGreaterEqual(age + 2, real, (pause, n))  # below 2 seconds it goes without
+                    self.assertLessEqual(age, real + 5.1, (pause, n))
+                    self.assertLess(age, 13.5)
+                    given += 1
+                except OSError:
+                    pass
+                b.io.sleep(pause)
+            self.assertGreater(given, 25, pause)
+            self.assertEqual(b.fake.starts, 2, "one for the start and one for the break")
+
+    def test_one_garbled_measurement_of_carbon_dioxide_costs_one_round(self):
+        b, right, bad = self.carbon_dioxide(), None, []
+        right = b.fake.read
+
+        def read(length):
+            data = right(length)
+            if length == 9 and len(bad) < 1:
+                bad.append(1)
+                return data[:-1] + bytes([data[-1] ^ 1])
+            return data
+        for _ in range(8):
+            fails = eg_check.fails(lambda: b.read("co2"))
+            b.io.sleep(2.1)
+        self.assertFalse(fails)
+        b.fake.read = read
+        failed = 0
+        for _ in range(10):
+            failed += eg_check.fails(lambda: b.read("co2"))
+            b.io.sleep(2.1)
+        self.assertEqual((failed, b.fake.starts), (1, 1))
+
+    def test_the_altitude_reaches_the_sensor_also_after_a_break(self):
+        b = self.bench("scd4x")
+        b.devices.devices[0].settings["altitude"] = 1500
+        b.read("co2")
+        self.assertEqual(b.fake.altitude, 1500)
+        b.fake.power_off_and_on()
+        b.io.sleep(9)
+        b.read("co2")
+        self.assertEqual((b.fake.altitude, b.fake.starts), (1500, 2))
+
+    def test_a_slow_bus_does_not_make_carbon_dioxide_look_newer_or_start_it_again(self):
+        b = self.carbon_dioxide()
+        write, slow = b.fake.write, {b"\x21\xb1": [7]}
+
+        def late(data):
+            write(data)
+            for seconds in slow.pop(data, ()):
+                b.io.sleep(seconds)
+        b.fake.write = late
+        self.assertEqual(self.aged(b), (900, 5.004), "it is 2 seconds old: measured after 5 of the 7 seconds that the start took")
+        b.io.sleep(4)
+        slow[b"\xe4\xb8"] = [9]
+        for _ in range(4):
+            eg_check.fails(lambda: self.aged(b))
+            b.io.sleep(0.5)
+        self.assertEqual(b.fake.starts, 1)
+
+    def test_carbon_dioxide_that_stays_away_is_no_reading(self):
+        b = self.carbon_dioxide()
+        eg_check.fails(lambda: b.read("co2"))
+        b.io.sleep(5.1)
+        self.assertEqual(b.read("co2"), 900)
+        b.fake.set("co2", 0)  # it answers, and measures nothing
+        given = []
+        for _ in range(20):
+            b.io.sleep(2.1)
+            eg_check.fails(lambda: given.append(self.aged(b)))
+        self.assertLess(max(age for _, age in given), 18.5)
+        self.assertNotIn(0, [value for value, _ in given])
+        self.assertRaises(OSError, b.read, "co2")
+
+    def test_the_altitude_has_to_arrive(self):
+        b = self.bench("scd4x")
+        b.devices.devices[0].settings["altitude"] = 1500
+        write = b.fake.write
+        b.fake.write = lambda data: write(data) if data[:2] != b"\x24\x27" else None
+        self.assertRaisesRegex(OSError, "altitude", b.read, "co2")
+
+    def test_the_current_is_from_a_new_measurement(self):
+        b = self.bench("ina219")
+        self.assertEqual(b.read("current"), 0.5)
+        b.fake.set("current", 2)
+        measured = b.fake.measured
+        b.fake.measured = lambda: None  # the chip never gets there
+        self.assertRaisesRegex(OSError, "not finished", b.read, "current")
+        b.fake.measured = measured
+        self.assertEqual(b.read("current"), 2)
+        read = b.fake.read
+
+        def reset(length):  # just before the current is asked for
+            if b.fake.pointer == 1:
+                b.fake.registers.update({0: 0x399F, 1: 0, 2: 0})
+            return read(length)
+        b.fake.read = reset
+        self.assertRaisesRegex(OSError, "was reset", b.read, "current")
+
+    def test_an_age_that_is_none(self):
+        b = self.bench("scd4x")
+        b.read("co2")
+        handle = b.devices.devices[0].handle
+        for wrong in (-1, 31 * 86400, "5", True, float("nan"), float("inf")):
+            handle.age = lambda: wrong
+            self.assertRaisesRegex(eg_check.DeviceError, "not an age", b.read, "co2")
+        handle.age = lambda: None
+        self.assertEqual(self.aged(b), (900, None))
+
+    def test_the_sensors_get_the_time_and_the_settings_they_need(self):
+        for name, point, old, new in (("bme280", "pressure", "self.io.sleep(0.015)", "self.io.sleep(0.005)"), ("ina219", "current", "self.io.sleep(0.03)", "self.io.sleep(0.01)"),
+                                      ("ina219", "current", "0x3E63", "0x2663"), ("scd4x", "co2", "self.io.sleep(0.5)", "self.io.sleep(0.4)")):
+            with open(os.path.join(DRIVERS, name, "driver.py"), encoding="utf-8") as fh:
+                source = fh.read()
+            self.assertIn(old, source)
+            for code, good in ((source, True), (source.replace(old, new), False)):
+                b = self.bench(name)
+                b.devices.devices[0].driver = eg_check.driver_class(name, code.encode())
+                b.fake.set("current", 2.5)
+                with self.subTest(new, good=good):
+                    got = []
+                    eg_check.fails(lambda: got.extend(b.read(point) for _ in range(2)))
+                    self.assertEqual(len(got) == 2 and (name != "ina219" or abs(got[1] - 2.5) < 0.01), good)
+
+    def test_another_pressure_sensor_in_its_place(self):
+        b = self.bench("bme280")
+        b.read("temperature")
+        b.fake.keep(0x88, struct.pack("<H", 28000))  # the new one's factory values
+        b.fake.measure = lambda: b.fake.registers.update({0xFA: 519888 >> 12, 0xFB: 519888 >> 4 & 255, 0xFC: (519888 & 15) << 4})
+        self.assertGreater(abs(b.read("temperature") - 25.08), 1)
+
+    def test_a_filter_from_another_program_is_switched_off(self):
+        b = self.bench("bme280")
+        b.fake.registers[0xF5] = 0x1C
+        b.read("temperature")
+        self.assertEqual(b.fake.registers[0xF5], 0)
+
+    def test_a_garbled_answer_about_carbon_dioxide_is_no_reading(self):
+        b = self.bench("scd4x")
+        b.read("humidity")
+        right = b.fake.read
+        b.fake.read = lambda length: right(length)[:-1] + bytes([right(length)[-1] ^ 1])  # one bit in the last checksum
+        for point in ("co2", "temperature", "humidity"):
+            self.assertRaisesRegex(OSError, "garbled", b.read, point)
+        b.io.garbled = 0xFF
+        self.assertRaisesRegex(OSError, "garbled", b.read, "humidity")
+
+    def test_more_current_than_the_board_can_measure_is_no_reading(self):
+        b = self.bench("ina219")
+        b.fake.set("current", 3.19)
+        self.assertAlmostEqual(b.read("current"), 3.19, 2)
+        for amps in (3.3, -3.3):
+            b.fake.set("current", amps)
+            self.assertRaisesRegex(OSError, "more current", b.read, "power")
+
+
 class CompatibilityTest(Folder):
     def test_every_driver_here_passes(self):
         for name in devices.drivers_in(DRIVERS):
@@ -101,6 +356,7 @@ class CompatibilityTest(Folder):
             ("relay", "driver.py", "self.pin.set(value != self.active_low)", "self.pin.set(value != self.active_low)\n        self.io.sleep(6)", "do what they are told"),
             ("sht31", "driver.py", "if crc8(data[0:2]) != data[2] or crc8(data[3:5]) != data[5]:", "if False:", "garbage"),
             ("sht31", "driver.py", "-45 + 175", "-40 + 175", "sensors report"),
+            ("ina219", "driver.py", "if self.register(0) != self.CONFIG:", "if False:", "garbage"),
             ("ezo_ph", "driver.py", "self.ask(self.command, 0.9)", "self.ask(self.command, 5.1)", "sensors report"),
             ("ds18b20", "driver.py", "celsius = self.probe.celsius()", "try:\n            celsius = self.probe.celsius()\n        except OSError:\n            celsius = 20", "nothing answers"),
             ("relay", "driver.py", "class Driver:", "import os\n\n\nclass Driver:", "uses only what it declares"),
@@ -410,6 +666,18 @@ class Rig:
             eg_node.LOGGER.flush()  # it writes from a thread of its own
         self.log = err.getvalue()
         return ok
+
+
+class Shared(unittest.TestCase):
+    def test_readings_of_one_device_have_the_age_of_its_measurement(self):
+        rig = Rig({"id": "air", "driver": "sht31", "settings": {"address": 68}, "channels": {"temperature": "warm", "humidity": "damp"}})
+        for between, sent in ((1, False), (4, True)):
+            now = rig.devices.read()
+            first = now["warm"]()
+            rig.io.sleep(between)  # another, slow device
+            second = now["damp"]()
+            self.assertNotIsInstance(first, tuple)
+            self.assertEqual(second[1] if sent else isinstance(second, tuple), between if sent else False)
 
 
 PLUG = {"id": "plug", "driver": "mqtt_switch", "settings": {"state": "plug", "command": "plug/set", "online": "plug/status=online"}, "channels": {"on": "plug_on"}, "limits": {"on": {"maxOnSec": 60}}}

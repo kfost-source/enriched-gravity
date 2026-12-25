@@ -465,6 +465,12 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   node. The client keeps it with the signature, checks it again after a restart, and refuses a set that is older, altered,
   for another node or project, or not fully understood. If the saved set is damaged, nothing may run until the
   hub has sent it again. Whoever can read the node key can also forge a set.
+- **Setting up a small board** (`hardware/board.py`) happens over its USB cable, on your computer. The Wi-Fi password and the node key are kept
+  in memory only, go to the board, and are left out of everything the program prints. It opens only the port you choose, and gives the board the one root
+  certificate that it finds for your hub among those your computer trusts. The board's old approval is the first thing it removes and the new one the last it
+  writes, after your yes and after every file was checked on the board. Until then the program for the hub touches no pin when the board starts.
+  A `boot.py` of your own stays, and so does your own `main.py` until your yes: they run as before. After your yes it goes on only with the board it looked at, by the number of its chip. Anyone who holds the board can read
+  the key and the Wi-Fi password: if it is lost, remove its node and change the password.
 - **Device drivers are installed on the controller by hand**, never through the hub: there is no
   request that sends code, settings or approvals to a controller. `devices.py run` and the
   MicroPython client run a driver only after you approve it, and a changed file ends the approval.

@@ -1,0 +1,18 @@
+{
+  "interface": 1,
+  "name": "bme280",
+  "version": "1.0.0",
+  "title": "Air temperature, humidity and pressure: Bosch BME280 or BMP280",
+  "license": "AGPL-3.0-or-later",
+  "summary": "Written from the maker's datasheet. A BMP280 looks the same but has no humidity: leave that channel out.",
+  "uses": ["i2c"],
+  "points": {
+    "temperature": {"kind": "sensor", "type": "number", "label": "Air temperature", "unit": "°C", "min": -40, "max": 85},
+    "humidity": {"kind": "sensor", "type": "number", "label": "Relative humidity", "unit": "%", "min": 0, "max": 100},
+    "pressure": {"kind": "sensor", "type": "number", "label": "Air pressure", "unit": "hPa", "min": 300, "max": 1100}
+  },
+  "settings": {
+    "address": {"type": "integer", "min": 118, "max": 119, "default": 118, "help": "I2C address: 118 or 119"}
+  },
+  "example": {}
+}

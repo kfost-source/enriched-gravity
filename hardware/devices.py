@@ -304,31 +304,40 @@ def choose(found, io, out, hint):
     return 0
 
 
-def command_approve(args):
-    config_raw = read_file(args.config)
-    shown, fakes, is_local = {}, {}, local_modules(args.drivers)
+def look_at(config_raw, where, drivers):
+    """Everything the owner has to see before approving: the devices, their "io", the drivers' declarations with the
+    bytes they came from, and the fingerprints for approved.json."""
+    shown, fakes, files, is_local = {}, {}, {}, local_modules(drivers)
 
     def declaration_of(name):
         if name not in shown:
-            declared, source = read_files(folder_of(args.drivers, name), "driver.json", "driver.py")
+            declared, source = read_files(folder_of(drivers, name), "driver.json", "driver.py")
             d = check_declaration(parse(declared, name + "/driver.json"), name)
             check_imports(d, is_local)
             code = {"driver.py": source}
-            if os.path.exists(os.path.join(folder_of(args.drivers, name), "fake.py")):
-                code["fake.py"] = read_files(folder_of(args.drivers, name), "fake.py")[0]
+            if os.path.exists(os.path.join(folder_of(drivers, name), "fake.py")):
+                code["fake.py"] = read_files(folder_of(drivers, name), "fake.py")[0]
             for file, content in code.items():
                 problems = code_problems(content, d.get("imports", ()))
                 if problems:
                     raise DeviceError("%s/%s does things a driver has no need for: %s" % (name, file, "; ".join(problems)))
             shown[name] = (d, fingerprint(declared, source))
+            files[name] = {"driver.json": declared, "driver.py": source}
             if "fake.py" in code:
                 fakes[name] = fingerprint(code["fake.py"])
         return shown[name][0]
 
-    config = parse(config_raw, args.config)
+    config = parse(config_raw, where)
     items = check_devices(config, declaration_of)
     check_server(config.get("io", {}))
-    print(summary(items, config.get("io")))
+    # Fingerprints of the bytes that are shown, not of what the files may hold by the time of the answer.
+    record = {"interface": INTERFACE, "devices": fingerprint(config_raw), "drivers": {n: f for n, (_, f) in sorted(shown.items())}, "fakes": fakes}
+    return items, config.get("io"), files, record
+
+
+def command_approve(args):
+    items, io, shown, record = look_at(read_file(args.config), args.config, args.drivers)
+    print(summary(items, io))
     print("\nThese drivers will run with your user's rights on this computer. Read them first:")
     for name in sorted(shown):
         print("  " + os.path.join(folder_of(args.drivers, name), "driver.py"))
@@ -337,8 +346,6 @@ def command_approve(args):
     if sys.stdin.readline().strip().lower() != "yes":
         print("Not approved. Nothing was changed.")
         return 1
-    # Fingerprints of the bytes that were shown, not of what the files may hold by now.
-    record = {"interface": INTERFACE, "devices": fingerprint(config_raw), "drivers": {n: f for n, (_, f) in sorted(shown.items())}, "fakes": fakes}
     path = approval_path(args.config)
     try:
         if os.path.lexists(path + ".new"):

@@ -1200,6 +1200,24 @@ class FromTheHub(unittest.TestCase):
                 self.assertEqual(rig.values[-1]["level"], sent)
                 self.assertEqual(rig.applied, [("pump", 1)] if allowed else [])
 
+    @mock.patch.object(eg_node, "SLEEPS", mock.Mock(true_age=lambda age: age))
+    def test_a_slow_round_sends_how_old_its_first_readings_are(self):
+        """Only to a hub that takes ages: an older one would leave such readings out."""
+        def after(seconds, value):
+            def read():
+                rig.skipped += seconds
+                return value
+            return read
+
+        def sensors(_rig):
+            return {"first": after(0, 1.5), "second": after(4, 2.5), "old": after(0, (7, 10)), "unknown": after(0, (8, None)), "pump": after(0, 0), "last": after(4, True)}
+        plain = {"first": 1.5, "second": 2.5, "old": [7, 10], "unknown": [8, None], "pump": 0, "last": True}
+        for said, sent in (({}, plain), ({"ages": "yes"}, plain), ({"ages": True}, dict(plain, first=[1.5, 8], second=[2.5, 4], old=[7, 14]))):
+            rig = self.rig([[]] * 3, {0: said, 1: said, 2: {}}, read=sensors)
+            rig.run()
+            with self.subTest(said):
+                self.assertEqual(rig.values, [plain, sent, sent])
+
     def test_after_a_sleep_nobody_knows_how_old_a_reading_is(self):
         mono, wall = [1000.0], [1_700_000_000.0]
         with mock.patch.object(eg_node.time, "monotonic", lambda: mono[0]), mock.patch.object(eg_node.time, "time", lambda: wall[0]), mock.patch.object(eg_node, "SLEEPS", eg_node.Sleeps()):

@@ -9,9 +9,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from board_test import SOCKETS, BoardRig, eg_board  # noqa: E402
 
 eg_board.socket = SOCKETS
+# With CO2, there is also a sensor that measures by itself every 5 seconds, and the rounds take as long as on a real board.
+co2 = [{"id": "air", "driver": "scd4x", "settings": {}, "channels": {"co2": "co2"}}] if "CO2" in os.environ else []
 rig = BoardRig(
     {"id": "water", "driver": "ds18b20", "settings": {"serial": "28-0123456789ab"}, "channels": {"temperature": "water_temp"}},
-    {"id": "refill", "driver": "relay", "settings": {"pin": 17, "safe_on": "SAFE_ON" in os.environ}, "channels": {"on": "refill"}, "limits": {"on": {"maxOnSec": None}}})
+    {"id": "refill", "driver": "relay", "settings": {"pin": 17, "safe_on": "SAFE_ON" in os.environ}, "channels": {"on": "refill"}, "limits": {"on": {"maxOnSec": None}}}, *co2)
+if co2:
+    rig.io.real_time = True
+    rig.io.parts[98].every = 5000
 clock = lambda: int(time.monotonic() * 1000)
 # localhost can also mean IPv6, where the hub of the test does not listen. The clock starts out wrong on purpose.
 link = eg_board.Link(os.environ["EG_URL"].replace("localhost", "127.0.0.1"), os.environ["EG_NODE_ID"], os.environ["EG_NODE_KEY"], None, clock)
@@ -47,4 +52,4 @@ while True:
             broken[0] = "now"
     eg_board.show(40)
     print(end="", flush=True)
-    time.sleep(0.3)
+    time.sleep(2.2 if co2 else 0.3)
