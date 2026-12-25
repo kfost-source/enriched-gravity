@@ -225,13 +225,13 @@ function keepOffs(was, now, project, tried) {
       /* settings in a form that is not known */
     }
     if (!same) continue;
+    const isOpen = o?.owed === true, wasOpen = before?.owed === true, ofAgent = (x) => x?.once === true && x.owed !== true;
     // Without "once" it is not the owner's, but hardware that going back would have put to rest.
-    if (o?.owed === true && o.once === true && before?.owed !== true) Object.assign(oweOff({ outs }, key), { to: onlyOff(o, safeOf(doc, c)), done: safeOf(doc, c) });
-    // Given anew meanwhile, it has to be carried out anew.
-    else if (o?.owed === true && before?.owed === true) {
+    if ((isOpen && (wasOpen || o.once === true)) || (ofAgent(o) && ofAgent(before))) {
+      // Given anew meanwhile, it has to be carried out anew.
       const safe = safeOf(doc, c), to = onlyOff(o, safe);
-      for (const node of Object.keys(onlyOff(before, safe))) if (!to[node] && !project.sim?.enabled && isMap(state.real)) state.real[`${node} ${key}`] ??= { key, node, unsure: true, open: true };
-      Object.assign(before, { to, done: safe });
+      for (const node of Object.keys(onlyOff(before || {}, safe))) if (!to[node] && !project.sim?.enabled && isMap(state.real)) state.real[`${node} ${key}`] ??= { key, node, unsure: true, open: true };
+      Object.assign(isOpen && !wasOpen ? oweOff({ outs }, key) : before, { to, done: safe });
     }
     else if (o?.owed === false && before?.owed === true) Object.assign(before, { owed: false, once: false, ending: false });
     else continue;
