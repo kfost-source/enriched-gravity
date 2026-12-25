@@ -88,7 +88,13 @@ export function transaction(fn) {
   } finally {
     undo = null;
   }
-  for (const todo of after) todo();
+  for (const todo of after) {
+    try {
+      todo();
+    } catch (error) {
+      log.error('after_saving', 'Something that follows a saved change went wrong. The change itself is saved.', { error });
+    }
+  }
   return out;
 }
 /** Do this once the change is saved, and not at all if it is not. The same function runs once. Without a transaction: now. */

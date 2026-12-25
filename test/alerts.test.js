@@ -949,9 +949,9 @@ test('after a start, the alert of a running pump keeps its words until the pumps
   const plan = { version: 1, sensors: { ph: 'ph', ec: 'ec', level: 'level' }, mixer: 'mixer', batch: 'b', litres: 100, acid: pump('acid'), base: pump('base'), feeds: [pump('feed')], mixSec: 120, steadySec: 30, oppositeSec: 14_400, maxDoses: 10, calibrateDays: 30 };
   const act = (key) => ({ key, label: key, kind: 'actuator', type: 'boolean', unit: '', min: 0, max: 1 });
   let starts = 0;
-  for (const [why, used] of [['The time since the last look is not known.', [{ output: 'acid', role: 'acid', feeds: 1, ml: 70, age: 0, span: 0 }]], [runsOn('acid'), []]]) {
+  for (const [why, used, now] of [['The time since the last look is not known.', [{ output: 'acid', role: 'acid', feeds: 1, ml: 70, age: 0, span: 0 }], plan], [runsOn('acid'), [], plan], [runsOn('acid'), [], null]]) { // null: the owner has deleted the plan
     const p = rig([sensor('ph'), sensor('ec'), sensor('level'), act('mixer'), act('acid'), act('base'), act('feed')], true);
-    db.prepare("INSERT INTO dosing (project, plan, state, enabled) VALUES (?, ?, ?, 1)").run(p.id, JSON.stringify(plan), JSON.stringify({ ...newDosing(), plan: JSON.stringify(plan), phase: 'stopped', why, stops: 1, used }));
+    db.prepare("INSERT INTO dosing (project, plan, state, enabled) VALUES (?, ?, ?, ?)").run(p.id, JSON.stringify(now), JSON.stringify({ ...newDosing(), plan: JSON.stringify(plan), phase: 'stopped', why, stops: 1, used }), now ? 1 : null);
     let hub;
     const start = async () => (hub = await import(`../server/dosing-hub.js?early${++starts}`));
     const go = (seconds, on) => {
@@ -975,6 +975,10 @@ test('after a start, the alert of a running pump keeps its words until the pumps
     // Both are heard again at once.
     await start();
     assert.deepEqual(go(60, { acid: 1, base: 1 }), [detail], why);
+    // Only the other one is.
+    await start();
+    assert.deepEqual(go(44, { acid: null, base: 1 }), [detail], why);
+    go(60, { acid: 1, base: 1 });
     // One is not heard from again. After a while, the alert says only what the hub knows.
     await start();
     assert.deepEqual(go(44, { acid: 1, base: null }), [detail], why);
