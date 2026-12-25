@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { Hub, MINUTE, SECOND, removeDir, tempDir } from './hub.js';
 
 export const HOME = '192.168.7.20', WEB = '93.184.215.14', DB = 'enriched-gravity.db';
-export const PLAIN = { detail: 0, named: true, over: false, remind: 0 };
+export const PLAIN = { detail: 0, named: true, over: false, quiet: false, remind: 0 };
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const noOpenssl = spawnSync('openssl', ['version']).status === 0 ? false : 'openssl is needed to make a certificate';

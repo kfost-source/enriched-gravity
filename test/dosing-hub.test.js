@@ -95,6 +95,48 @@ test('a plan needs its limits, a preview and a code, and then doses into the pre
   assert.ok(dose.ml >= 5 && dose.ml <= 12 && d.used.acid.ml >= dose.ml - 0.1, JSON.stringify([dose, d.used]));
 });
 
+test('a wait that only the owner can end is a quiet alert after a day', async (t) => {
+  const { hub, owner, plan, P, ok, post, put, command } = await setUp(t, { on: false });
+  ok(await put(plan));
+  ok(await post('preview'));
+  await owner.stepUp();
+  ok(await post('on'));
+  const waits = async () => ok(await owner.call('GET', '/api/alerts')).open.filter((a) => a.kind === 'wait');
+  const hours = async (n) => {
+    for (let h = 0; h < n; h++) await hub.advance(HOUR);
+    await owner.signIn(await hub.code()); // the old session is over
+    await owner.refresh();
+  };
+  await hub.live(5);
+  await hours(23);
+  await hub.live(5);
+  assert.deepEqual(await waits(), []);
+  await hub.restart(); // what was counted is kept
+  await hub.live(5);
+  await hub.advance(HOUR);
+  for (let i = 0; i < 20 && !(await waits()).length; i++) await hub.live(2);
+  const [a, more] = await waits();
+  assert.deepEqual([a.subject, more.subject].sort(), ['calibration-ec', 'calibration-ph']);
+  assert.match(a.detail, /^The (pH|EC) probe has not been calibrated\./);
+  ok(await owner.call('POST', `${P}/stop`));
+  await hub.live(3);
+  await owner.stepUp();
+  ok(await owner.call('POST', `${P}/stop/release`));
+  await hub.live(3);
+  assert.deepEqual(await waits(), [], 'the stop switched dosing off');
+  ok(await post('preview'));
+  ok(await post('on'));
+  await hub.live(3);
+  ok(await command('mixer', 1));
+  await hub.live(5);
+  await hours(25);
+  for (let i = 0; i < 20 && !(await waits()).length; i++) await hub.live(2);
+  assert.equal((await waits()).length, 2);
+  for (const probe of ['ph', 'ec']) ok(await post('calibrations', { probe, note: 'two solutions' }));
+  await hub.live(5);
+  assert.deepEqual(await waits(), []);
+});
+
 test('the emergency stop, a person and a limit end a dose at once', async (t) => {
   const { hub, owner, P, ok, get, post, command, value, until, phase } = await setUp(t);
   const at = (d) => d.log.find((e) => e.type === 'dose');
