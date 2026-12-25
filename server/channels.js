@@ -11,6 +11,7 @@ import { keepBefore } from './design-history.js';
 import { inPlan } from './dosing-hub.js';
 import { restValue } from './limits.js';
 import { arrivals, broadcast, commandWaits, forgetReading, restSimulated, safeValues } from './telemetry.js';
+import { saveWords } from './last-words.js';
 import { view } from './projects.js';
 
 const FIELDS = ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual'];
@@ -170,6 +171,7 @@ export function registerChannels(route) {
       col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
       audit('owner', 'design_updated', `${p.name}: ${detail}`, ip);
     });
+    saveWords(p);
     broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
     return change;
   };

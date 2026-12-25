@@ -56,6 +56,9 @@ Numbers, on/off words and values with a unit (`"21.5 °C"`) are readings. Values
 `shed.temperature`. Times and other text are left out. The answer says how many readings were found, and how many went to the dashboard. A link
 takes up to 300 messages a minute and remembers up to 200 different readings.
 
+The hub keeps the last word about anything that is on or off until the next one, so a leak sensor may speak only when it changes. If the
+answer is 503, the reading could not be saved: send what the sensor says at that moment, not an older message from a queue.
+
 ## Move a hub that you already have
 
 1. In the old hub, choose **Security**, *Make a backup*, and download it. Then stop the old hub, so that there are not two.

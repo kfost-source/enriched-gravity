@@ -10,8 +10,9 @@ import { checkDesign, checkSource, hasLimits, saveDesign } from './automation.js
 import { outputFacts } from './automation-format.js';
 import { keepBefore } from './design-history.js';
 import { hasDosing, reliesOn } from './dosing-hub.js';
-import { latest, broadcast, deleteProjectData, forgetProject, keepWords, redesignSim, switchSource, linksOf, nodeView, quietOf, recall, safeUnknown, safeValues } from './telemetry.js';
+import { latest, broadcast, deleteProjectData, forgetProject, forgetReading, redesignSim, switchSource, linksOf, nodeView, quietOf, recall, safeUnknown, safeValues } from './telemetry.js';
 import { hubClock } from './clock.js';
+import { saveWords } from './last-words.js';
 
 const now = S.now;
 const hasPlants = db.prepare('SELECT EXISTS (SELECT 1 FROM batches WHERE project = ?) OR EXISTS (SELECT 1 FROM grow_log WHERE project = ?) AS n');
@@ -183,9 +184,10 @@ export function applyDesign(p, design, actor, ip = '') {
     col.projects.update(p.id, next);
     audit(actor, 'design_updated', `${p.name}: ${changed.join(', ')}`, ip);
   });
-  if (next.channels) redesignSim(p, before);
   if (next.channels) {
-    keepWords(p);
+    for (const c of p.channels) if (c.kind === 'sensor' && !before.some((x) => x.key === c.key)) forgetReading(p.id, c.key); // from before it was removed
+    redesignSim(p, before);
+    saveWords(p);
     recall(p);
   }
   broadcast(p.id, 'design', { revision: p.revision, by: actor });

@@ -67,7 +67,7 @@ const isOn = (d) => d.enabled && !known.off.includes(d.id);
 /** The same problem has the same key, also in another copy of the database. */
 const keyOf = (a) => `${a.project ?? ''} ${a.kind} ${a.subject} ${Number(a.simulated)}`;
 /** These say with their detail what stopped. If that changes, it is news. */
-const reasonOf = (a) => (['stop', 'dosing', 'off', 'pump'].includes(a.kind) ? a.detail || null : null);
+const reasonOf = (a) => (['stop', 'dosing', 'off', 'pump'].includes(a.kind) ? a.detail || null : a.joined ? String(a.joined) : null); // joined: one more device reports the same leak
 /** What makes an open alert another one than before. For a stop, that is also when it began. */
 const markOf = (a) => (a.kind === 'stop' ? `${a.opened} ${reasonOf(a) ?? ''}` : reasonOf(a));
 const isNews = (a, t) => (!a.simulated || waits(a)) && !a.acked && !(a.snoozed > t);

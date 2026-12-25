@@ -2,13 +2,14 @@
 // Alerts in words, for the page and for messages that leave the hub. The hub uses this file, too.
 const num = (v) => String(+Number(v).toFixed(2));
 const unit = (a) => (a.unit ? ` ${a.unit}` : '');
-/** One alert in words: [title, detail]. `over` puts it in the past. @param when writes a time */
-export function words(a, over = !!a.recovering, when = String) {
+/** One alert in words: [title, detail]. `over` puts it in the past. @param when writes a time @param brief without what to do */
+export function words(a, over = !!a.recovering, when = String, brief = false) {
   const is = over ? 'was' : 'is';
   const worst = a.unit || a.kind === 'end' ? `Reached ${num(a.value)}${unit(a)}; the limit is ${num(a.bound)}${unit(a)}.` : `Outside its limit of ${num(a.bound)}.`;
   if (a.detail && a.bound === 0.5 && (a.kind === 'low' || a.kind === 'high')) {
     const state = a.detail === 'On' ? 'on' : a.detail === 'Off' ? 'off' : `“${a.detail}”`; // an on/off sensor
-    return [`${a.label} ${is} ${state}`, 'You are warned when it is in this state.'];
+    const by = (a.by || []).join(', '), one = a.by?.length === 1;
+    return [`${a.label} ${a.maybe ? (over ? 'may have been' : 'may be') : is} ${state}`, `You are warned when it is in this state.${by ? ` ${a.maybe ? 'This is not certain. It comes from' : 'It is reported by'} ${by}.${brief ? '' : ` The alert ends when ${one ? 'that source reports' : 'all of them report'} the other state. If ${one ? 'it is' : 'one of them is'} gone for good, open Hardware in the project and remove it, or take its reading off this sensor.`}` : ''}`];
   }
   return {
     low: [`${a.label} ${is} too low`, worst],
@@ -38,7 +39,7 @@ const list = (names) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and
 const plain = (text) => String(text ?? '').replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').replace(/(?![\u200c\u200d])[\p{Cf}\u034f\u115f\u1160\u3164\uffa0]/gu, '')
   .replace(/(?<![\p{L}\p{M}\p{Emoji_Modifier}\p{Extended_Pictographic}])[\u200c\u200d]+|[\u200c\u200d]+(?![\p{L}\p{M}\p{Extended_Pictographic}])/gu, '') // inside a word, some languages need them
   .replace(/</g, '‹').replace(/>/g, '›').replace(/@(?=\S)/g, '@ ').replace(/:(?=\/)|(?<=\p{L}):(?=\S)/gu, ': ').replace(/([.。．｡])(?=\p{L}[\p{L}\p{M}\p{N}\u200c\u200d-])/gu, '$1 ').replace(/\b(\d{1,3}\.\d{1,3}\.)(?=\d{1,3}\.\d{1,3}\b)/g, '$1 ');
-const tidy = (a) => ({ ...a, projectName: plain(a.projectName), label: plain(a.label), detail: a.detail && plain(a.detail), unit: a.unit && plain(a.unit) });
+const tidy = (a) => ({ ...a, projectName: plain(a.projectName), label: plain(a.label), detail: a.detail && plain(a.detail), unit: a.unit && plain(a.unit), ...(a.by && { by: a.by.map(plain) }) });
 const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
 /**
@@ -65,7 +66,7 @@ export function message({ due = [], open = [], over = [], gone = [] }, { detail 
   if (detail) {
     const all = [...due.map((a) => [a, false]), ...open.map((a) => [a, false]), ...over.map((a) => [a, true]), ...gone.map((a) => [a, true])];
     for (const [a, isOver] of all.slice(0, LINES)) {
-      const [title, text] = words(a, isOver, when);
+      const [title, text] = words(a, isOver, when, all.length > 1); // a message has little room
       lines.push(`- ${a.simulated ? 'Simulation: ' : ''}${named && a.project ? `${a.projectName}: ` : ''}${title}.${detail > 1 && text && !isOver ? ` ${text}` : ''}${GONE[a.why] ?? ''}`);
     }
     if (all.length > LINES) lines.push(`And ${all.length - LINES} more.`);

@@ -11,7 +11,7 @@ import * as S from './security.js';
 import { HttpError } from './security.js';
 import { hubClock, STARTED, uptime } from './clock.js';
 import { timed } from './link-format.js';
-import { adopt, outdate, wordsOf } from './last-words.js';
+import { hearController, isUnsaved, save, wordsOf } from './last-words.js';
 
 const now = S.now;
 /** What a project's readings come from and its commands go to. Commands name it too. */
@@ -42,12 +42,9 @@ function fitted(c, v) {
   return c.labels ? Math.round(v) : Math.round(v * 1e4) / 1e4; // names belong to whole numbers
 }
 
-/** The reading of a channel, unless whatever brought it does so no more. */
-const present = (L, key) => (L.values[key]?.gone ? undefined : L.values[key]);
-
-function keep(project, L, c, v, t, repeated, from) {
-  const prev = present(L, c.key), heard = t ?? now();
-  L.values[c.key] = { v, t, heard, since: heard, repeated, from };
+function keep(project, L, c, v, t, repeated) {
+  const prev = L.values[c.key], heard = t ?? now();
+  L.values[c.key] = { v, t, heard, since: heard, repeated };
   // An old reading from before the switch to this source would count for the other one.
   if (t === null || (now() - t > ROUNDING && t <= project.sourceLog?.at(-1)?.[0])) return;
   if (!prev && t !== now() && hasSample.get(project.id, c.key, t)) return; // shown again, for example after a start of the hub
@@ -63,14 +60,13 @@ function keep(project, L, c, v, t, repeated, from) {
 /**
  * @param t when they were measured, if that was not just now
  * @param repeated they come from a program that sends all of its readings each time
- * @param from the controller or link that brings them
  */
-export function ingest(project, values, out = {}, t = now(), repeated = false, from = undefined) {
+export function ingest(project, values, out = {}, t = now(), repeated = false) {
   const L = liveOf(project.id);
   for (const c of project.channels) {
     const v = fitted(c, values[c.key]);
     if (v === undefined) continue;
-    keep(project, L, c, v, t, repeated, from);
+    keep(project, L, c, v, t, repeated);
     out[c.key] = v;
   }
   if (Object.keys(out).length) broadcast(project.id, 'telemetry', { t, clock: hubClock(), sim: !!project.sim?.enabled, v: out });
@@ -88,9 +84,8 @@ export function isNews(prev, { v, t }) {
 /**
  * Readings that are not from now: { key: { v, t } }, with t null if nobody knows how old one is. Their program repeats them for as
  * long as they hold, so most of them are no news. Returns how many the project has a sensor or output for, and puts those into `out`.
- * `newer`: on/off sensors for which last-words.js knows that this is the last word.
  */
-export function ingestOld(project, old, out = {}, from = undefined, newer = new Set()) {
+export function ingestOld(project, old, out = {}) {
   const L = liveOf(project.id), heard = now();
   let count = 0;
   for (const c of project.channels) {
@@ -98,16 +93,15 @@ export function ingestOld(project, old, out = {}, from = undefined, newer = new 
     if (v === undefined) continue;
     count++;
     out[c.key] = { v, t: old[c.key].t };
-    const known = present(L, c.key), prev = known?.heard > heard ? null : known; // the clock was set back since: its time means nothing now
+    const known = L.values[c.key], prev = known?.heard > heard ? null : known; // the clock was set back since: its time means nothing now
     let { t } = old[c.key];
-    // On or off: of one source, the state that arrives last is the last one, whatever the clocks say.
-    if (isNews(prev, { v, t }) || (t !== null && c.kind === 'sensor' && c.type === 'boolean' && prev.v !== v && (newer.has(c.key) || prev.from === from))) {
+    if (isNews(prev, { v, t })) {
       // Two readings within the same two seconds: the one that arrives later is the later one.
       if (t !== null && prev?.t < heard) t = Math.max(t, prev.t + 1);
       // After a start of the hub, it may be in the history already.
       const { ts } = !known && t !== null ? lastSample.get(project.id, c.key) : {};
-      if (ts && t <= ts + ROUNDING) L.values[c.key] = { v, t, heard, since: heard, repeated: true, from };
-      else keep(project, L, c, v, t, true, from);
+      if (ts && t <= ts + ROUNDING) L.values[c.key] = { v, t, heard, since: heard, repeated: true };
+      else keep(project, L, c, v, t, true);
       broadcast(project.id, 'telemetry', { t, clock: hubClock(), sim: !!project.sim?.enabled, v: { [c.key]: v }, old: true });
     }
     Object.assign(L.values[c.key], { heard, says: v, repeated: true });
@@ -391,17 +385,15 @@ function expire(pid, c, why) {
   broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by, ...(why && { why }) });
 }
 
-/** After a change of the design: what links last said about sensors that are on/off sensors now. */
-export const keepWords = (project) => tryWrite(() => adopt(project));
-/** Shows what links last said about on/off sensors that have no reading: after a start, after Simulation, or when a sensor is in the design again. */
+/** Shows the last words about on/off sensors that have no reading: after a start, after Simulation, or when a sensor is in the design again. */
 export function recall(project) {
   if (project.sim?.enabled) return;
-  const { values } = liveOf(project.id), t = now();
+  const { values } = liveOf(project.id), words = wordsOf(project), t = now();
   for (const l of col.links.all()) if (l.projectId === project.id) for (const f of l.fields) {
-    const c = f.channel && !f.past && !(values[f.channel] && !values[f.channel].gone) && project.channels.find((x) => x.key === f.channel && x.kind === 'sensor' && x.type === 'boolean'), v = c ? fitted(c, f.value) : undefined;
-    if (v === undefined) continue;
+    const all = !values[f.channel] && words[f.channel], c = all && project.channels.find((x) => x.key === f.channel), v = c ? fitted(c, f.value) : undefined;
+    if (v === undefined || all.some((w) => (v ? w.off : w.on))) continue; // not if another source says something else
     const at = f.t > t ? null : f.t ?? null, heard = Math.min(at ?? l.lastSeen ?? t, t); // a time from before the clock was set back means nothing
-    values[f.channel] = { v, t: at, heard, since: heard, from: l.id };
+    values[f.channel] = { v, t: at, heard, since: heard };
   }
 }
 
@@ -482,11 +474,6 @@ export const simulatedValue = (project, key) => simOf(project).vals[key];
 export function restSimulated(project, c) {
   simOf(project).vals[c.key] = guard.safeOf(project, c);
   ingest(project, { [c.key]: simOf(project).vals[c.key] });
-}
-/** Nothing brings this sensor any more: its last reading is still shown, and proves nothing. */
-export function readingEnds(pid, key) {
-  const x = live.get(pid)?.values[key];
-  if (x) x.gone = true;
 }
 /** Its last reading, once a sensor or output is no longer in the design. */
 export function forgetReading(pid, key) {
@@ -728,15 +715,14 @@ export function registerTelemetry(route) {
   route('DELETE', '/api/nodes/:id', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const n = col.nodes.get(ctx.params.id);
     if (!n) throw new HttpError(404, 'not_found');
-    const brought = [...(n.channels || []), ...col.links.all().filter((l) => l.node === n.id).flatMap((l) => l.fields.filter((f) => !f.past).map((f) => f.channel))];
+    const brought = [...(n.channels || []), ...Object.keys(n.words || {}), ...col.links.all().filter((l) => l.node === n.id).flatMap((l) => l.fields.map((f) => f.channel))];
     transaction(() => {
       col.nodes.del(n.id);
       for (const l of col.links.all()) if (l.node === n.id) col.links.del(l.id);
       if (n.lastSeen && col.projects.get(n.projectId)) col.projects.update(n.projectId, { hadController: true }); // what "off" means still holds for its hardware
       audit('owner', 'node_removed', `"${n.name}"`, ctx.ip);
     });
-    const p = col.projects.get(n.projectId), still = p ? wordsOf(p) : {};
-    links.sourceGone(n.projectId, brought.filter((key) => !still[key])); // a link may have spoken since
+    links.sourceGone(n.projectId, brought);
     broadcast(n.projectId, 'nodes', {});
     return { ok: true };
   });
@@ -780,20 +766,28 @@ export function registerTelemetry(route) {
       if (x?.t === t) said[k] = x.value;
       else if (x) old[k] = { v: x.value, t: x.t };
     }
-    // Its own word about an on/off sensor can replace what a link said, in Simulation too.
-    const itself = new Map(), newer = new Set();
+    // What it says about an on/off sensor holds until it says something else, in Simulation too.
+    let news = false, must = isUnsaved(node);
     for (const c of project.channels) {
-      const x = c.key in said ? { v: said[c.key], t } : old[c.key], v = fitted(c, x?.v);
-      if (v !== undefined) itself.set(c.key, { v, age: x.t === null ? null : t - x.t });
+      const v = c.kind === 'sensor' && c.type === 'boolean' ? fitted(c, c.key in said ? said[c.key] : old[c.key]?.v) : undefined;
+      if (v === undefined) continue;
+      const x = hearController(node, c, v, c.key in said || old[c.key].t !== null);
+      news ||= x.news;
+      must ||= x.must;
     }
-    if (itself.size) tryWrite(() => outdate(project, itself).forEach((key) => newer.add(key)));
+    // Also about a sensor that is not in the design now, or a number for a while: it can come back, and then its last word counts.
+    for (const key of Object.keys(node.words || {})) {
+      if (project.channels.some((c) => c.key === key && c.kind === 'sensor' && c.type === 'boolean')) continue;
+      const v = fitted({ type: 'boolean' }, key in said ? said[key] : old[key]?.v);
+      if (v !== undefined && hearController(node, { key }, v, key in said || old[key].t !== null).news) must = true;
+    }
     const acks = Array.isArray(body.acks) ? body.acks.slice(0, 50) : [];
     if (project.sim?.enabled) {
       // Simulation and live hardware never mix: readings are ignored and nothing is switched on.
       commandsOut = guard.rest(project, said, acks, node.id, old);
     } else {
       if (body.values && typeof body.values === 'object' && !Array.isArray(body.values)) {
-        accepted = ingest(project, said, taken, t, true, node.id) + ingestOld(project, old, takenOld, node.id, newer);
+        accepted = ingest(project, said, taken, t, true) + ingestOld(project, old, takenOld);
         const keys = Object.keys(body.values).filter((k) => project.channels.some((c) => c.key === k)).sort();
         // A reading that is missing for once does not mean that the channel moved to another controller.
         for (const n of col.nodes.all()) if (n.projectId === project.id && n.id !== node.id) n.channels = (n.channels || []).filter((k) => !keys.includes(k));
@@ -877,9 +871,8 @@ export function registerTelemetry(route) {
         return !c || guard.isSafe(project, c, x.value);
       }));
     }
-    if (firstContact || t - (node.saved || 0) > 60_000) {
-      node.saved = t;
-      tryWrite(() => dispensable(() => col.nodes.put(node.id, node))); // when it was last seen
+    if (news || must || firstContact || t - (node.saved || 0) > 60_000) {
+      save(col.nodes, node, must); // also when it was last seen
       if (firstContact) broadcast(project.id, 'nodes', {});
     }
 

@@ -15,7 +15,8 @@ const { col, db } = await import('../server/store.js');
 const { ingest, latest, switchSource } = await import('../server/telemetry.js');
 const { look, watch, prune } = await import('../server/alerts.js');
 const { registerLinks } = await import('../server/links.js'); // says how long equipment on a link may be quiet
-const { hear, newestAlert, outdate } = await import('../server/last-words.js');
+const { doubt, hearController, wordsOf } = await import('../server/last-words.js');
+const { hear } = await import('../server/word.js');
 const { EMPTY } = await import('../server/automation-format.js');
 const { newState } = await import('../server/limits.js');
 after(() => { db.close(); removeDir(dir); });
@@ -40,7 +41,7 @@ function rig(channels, sim = false) {
         if (talks) {
           if (!sim) { const box = col.nodes.get(node); box.lastSeen = clock; box.channels = Object.keys(values); }
           ingest(project, values);
-          if (!sim) outdate(project, new Map(Object.entries(values).map(([k, v]) => [k, { v, age: 0 }]))); // as when a controller reports
+          if (!sim) for (const c of project.channels) if (c.type === 'boolean' && c.key in values) hearController(col.nodes.get(node), c, values[c.key], true); // as when a controller reports
         }
         watch();
       }
@@ -95,7 +96,7 @@ test('an on/off sensor alerts after ten seconds', () => {
   r.done();
 });
 
-test('an on/off sensor can wait: only a time without a break counts, and what a hub was not told does not', () => {
+test('an on/off sensor can wait: only a time without a break counts, and its last word holds', () => {
   const door = sensor('door', { type: 'boolean', min: 0, max: 1, unit: '', warnHigh: 0.5, warnAfterSec: 60, labels: ['Closed', 'Open'] });
   const r = rig([door, sensor('power', { type: 'boolean', min: 0, max: 1, unit: '', warnLow: 0.5 }), sensor('gate', { type: 'boolean', min: 0, max: 1, unit: '', warnHigh: 0.5, warnAfterSec: 300 })]);
   for (let i = 0; i < 5; i++) { r.run(50, { door: 1, power: 1 }); r.run(2, { door: 0, power: 1 }); }
@@ -104,16 +105,16 @@ test('an on/off sensor can wait: only a time without a break counts, and what a 
   assert.deepEqual(r.open(), []);
   r.run(5, { door: 1, power: 0 });
   assert.deepEqual(r.open(), ['high door']);
-  assert.equal(r.rows()[0].detail, 'Open');
+  assert.equal(JSON.parse(r.rows()[0].detail).state, 'Open');
   r.run(8, { door: 1, power: 0 });
   assert.deepEqual(r.open(), ['high door', 'low power']);
-  assert.equal(r.rows()[1].detail, 'Off');
+  assert.equal(JSON.parse(r.rows()[1].detail).state, 'Off');
   r.run(12, { door: 0, power: 1 });
   assert.deepEqual(r.open(), []);
   assert.deepEqual(r.rows().map((x) => x.reason), ['over', 'over']);
   r.run(100, { gate: 1 });
   r.run(400, {}); // not a word from it
-  assert.ok(!r.open().includes('high gate'), 'nobody knows how long it stayed open');
+  assert.ok(r.open().includes('high gate'), 'it was open when it last spoke');
   assert.ok(r.open().includes('silent gate'), 'silence is an alert of its own');
   r.done();
 });
@@ -148,8 +149,8 @@ function found(channels, sim = false) {
       if (i % s === 0) {
         col.nodes.get(r.node).lastSeen = clock;
         if (value !== undefined) {
-          const link = col.links.get(`l${r.id}`), [f] = link.fields;
-          hear(link, f, value, 0, newestAlert()); // as when a controller reports
+          const [f] = col.links.get(`l${r.id}`).fields;
+          hear(f, value, true); // as when a controller reports
           Object.assign(f, { value, t: clock });
           ingest(r.project, { [key]: value });
         }
@@ -166,7 +167,7 @@ test('a leak still warns when the controller that once found the sensor is gone'
   const r = found([onOff('leak')]);
   r.pass(HOUR / SECOND);
   col.nodes.put(`${r.node}b`, { id: `${r.node}b`, projectId: r.id, name: 'New', lastSeen: clock, channels: ['leak'] });
-  for (let i = 0; i < 15; i++) { clock += SECOND; col.nodes.get(`${r.node}b`).lastSeen = clock; ingest(r.project, { leak: 1 }); watch(); }
+  for (let i = 0; i < 15; i++) { clock += SECOND; col.nodes.get(`${r.node}b`).lastSeen = clock; hearController(col.nodes.get(`${r.node}b`), onOff('leak'), 1, true); watch(); }
   assert.ok(r.has('high leak'));
   col.nodes.del(`${r.node}b`);
   r.done();
@@ -202,31 +203,44 @@ test('a door that says only once that it is open still warns after hours, while 
   r.done();
 });
 
-test('a link that once brought a sensor does not make the last word of its controller hold', () => {
-  const r = rig([onOff('door', { warnAfterSec: 600 }), onOff('leak')]);
-  col.links.put(`l${r.id}`, { id: `l${r.id}`, projectId: r.id, name: 'Old', created: clock, lastSeen: clock, fields: ['door', 'leak'].map((k) => ({ name: k, type: 'boolean', channel: k, value: 0, t: clock })) });
-  r.run(100, {});
-  r.run(15, { door: 1, leak: 1 });
-  assert.ok(r.open().includes('high leak'));
-  r.run(1, { door: 1, leak: 0 });
-  r.run(900, {}, false);
-  assert.ok(!r.open().includes('high door'));
-  assert.ok(r.open().includes('high leak'), 'one "dry" just before it went away does not end it');
-  col.links.del(`l${r.id}`);
+test('a word that was lost before a start is in doubt, for a sensor that warns while it is off, too', () => {
+  const pump = { ...onOff('pump'), warnHigh: undefined, warnLow: 0.5 }, r = rig([pump]);
+  hearController(col.nodes.get(r.node), pump, 1, true);
+  const alert = { project: r.id, subject: 'pump', kind: 'low', opened: clock, by: [{ id: r.node, n: 2 }] };
+  assert.deepEqual(doubt([alert]), []);
+  assert.deepEqual(wordsOf(r.project).pump.map(({ on, off, n }) => [on, off, n]), [[true, true, 2]]);
+  col.nodes.get(r.node).words = { pump: { value: 1, t: clock - HOUR } };
+  assert.deepEqual(doubt([{ ...alert, by: null }]), [], 'from a version that kept neither numbers nor sources');
+  assert.equal(wordsOf(r.project).pump[0].off, true);
+  col.nodes.get(r.node).words = {};
+  assert.deepEqual(doubt([alert]), []);
+  assert.deepEqual(wordsOf(r.project).pump.map(({ on, off }) => [on, off]), [[true, true]], 'also if nothing at all was saved');
+  assert.deepEqual(doubt([{ ...alert, by: [{ id: 'gone', n: 1 }] }]).length, 1);
   r.done();
 });
 
-test('a clock that is set back does not bring an old word of a link back to life', () => {
-  // An old link that once brought the sensor is ahead of the clock now, and still not where the reading came from.
-  const s = rig([onOff('leak')]);
-  col.links.put(`l${s.id}`, { id: `l${s.id}`, projectId: s.id, name: 'Old', created: clock, lastSeen: clock, fields: [{ name: 'leak', type: 'boolean', channel: 'leak', value: 0, t: clock }] });
+test('of two sources, each has its own last word, and the alert names the one that warns', () => {
+  const r = rig([onOff('leak')]);
+  col.links.put(`l${r.id}`, { id: `l${r.id}`, projectId: r.id, name: 'Cellar', created: clock, lastSeen: clock, fields: [{ name: 'leak', type: 'boolean', channel: 'leak', value: 0, t: clock }] });
+  r.run(15, { leak: 1 });
+  assert.ok(r.open().includes('high leak'));
+  assert.deepEqual(JSON.parse(r.rows()[0].detail).by.map((x) => x.name), [col.nodes.get(r.node).name]);
+  const [f] = col.links.get(`l${r.id}`).fields;
+  hear(f, 0, true);
   clock -= HOUR;
-  s.run(15, { leak: 1 });
-  s.run(1, { leak: 0 });
-  s.run(300, {}, false);
-  assert.ok(s.open().includes('high leak'));
-  col.links.del(`l${s.id}`);
-  s.done();
+  r.run(300, {}, false);
+  assert.ok(r.open().includes('high leak'), 'the "dry" of another source does not end it');
+  hear(f, 1, true);
+  f.value = 1;
+  r.run(1, { leak: 0 });
+  r.run(20, {}, false);
+  assert.deepEqual(JSON.parse(r.rows()[0].detail).by.map((x) => x.name), ['Cellar (leak)']);
+  hear(f, 0, true);
+  f.value = 0;
+  r.run(20, {}, false);
+  assert.ok(!r.open().includes('high leak'), 'one word is enough, also just before a controller goes away');
+  col.links.del(`l${r.id}`);
+  r.done();
 });
 
 const routes = {};
@@ -276,7 +290,7 @@ test('a leak on a link still warns after a look at Simulation', () => {
   r.done();
 });
 
-test('after a look at Simulation, a leak that a controller found still warns, but nothing that is out of date', () => {
+test('after a look at Simulation, a leak that a controller found still warns', () => {
   const go = (r, on) => { clock += SECOND; col.projects.update(r.id, { sim: { enabled: on }, sourceLog: [...(r.project.sourceLog || []), [clock, on]] }); switchSource(r.project); };
   for (const away of [0, 1, HOUR / SECOND]) {
     const r = found([onOff('leak')]);
@@ -294,25 +308,6 @@ test('after a look at Simulation, a leak that a controller found still warns, bu
     assert.ok(!r.has('high leak'));
     r.done();
   }
-  // A link that once brought the sensor, before a controller did.
-  const s = rig([onOff('leak')]);
-  col.links.put(`l${s.id}`, { id: `l${s.id}`, projectId: s.id, name: 'Old', created: clock, lastSeen: clock, fields: [{ name: 'leak', type: 'boolean', channel: 'leak', value: 1, t: clock }] });
-  s.pass = (n) => { for (let i = 0; i < n; i++) { clock += SECOND; col.nodes.get(s.node).lastSeen = clock; watch(); } };
-  s.run(20, { leak: 0 });
-  go(s, true);
-  go(s, false);
-  assert.deepEqual(latest(s.id), {});
-  // And the other way round: the controller is still there, but the link brings it now.
-  clock += SECOND;
-  hear(col.links.get(`l${s.id}`), col.links.get(`l${s.id}`).fields[0], 1, 0, newestAlert());
-  Object.assign(col.links.get(`l${s.id}`).fields[0], { value: 1, t: clock });
-  ingest(s.project, { leak: 1 });
-  s.pass(5);
-  go(s, true);
-  go(s, false);
-  assert.equal(latest(s.id).leak?.v, 1);
-  col.links.del(`l${s.id}`);
-  s.done();
 });
 
 test('a sensor that a controller found and that goes elsewhere takes its last word along, and leaves no alert behind', () => {
@@ -330,8 +325,8 @@ test('a sensor that a controller found and that goes elsewhere takes its last wo
 });
 
 test('a state of unknown age can warn, but does not end an alert', () => {
-  const r = found([onOff('leak')]), link = col.links.get(`l${r.id}`), [f] = link.fields;
-  const say = (value, t) => { hear(link, f, value, t && 0, newestAlert()); Object.assign(f, { value, t }); };
+  const r = found([onOff('leak')]), [f] = col.links.get(`l${r.id}`).fields;
+  const say = (value, t) => { hear(f, value, t !== null); Object.assign(f, { value, t }); };
   say(1, null);
   r.every(5, 15);
   assert.ok(r.has('high leak'));
@@ -388,7 +383,7 @@ test('limits of on/off sensors that an older version saved mean what they say', 
   const r = rig([door('at_one', { warnHigh: 1 }), door('range', { warnLow: 0, warnHigh: 1 }), door('nameless', { warnHigh: 0.5, labels: ['Dry', ''] })]);
   r.run(15, { at_one: 1, range: 1, nameless: 1 });
   assert.deepEqual(r.open(), ['high at_one', 'high nameless']);
-  assert.equal(r.rows()[1].detail, 'On');
+  assert.equal(JSON.parse(r.rows()[1].detail).state, 'On');
   r.done();
 });
 
@@ -590,7 +585,7 @@ test('silence after a reading is not evidence, neither for a problem nor for its
   r.run(2, { ph: 6, ec: 1 });
   r.run(1, { leak: 0, ec: 1 });
   r.run(110, { ec: 1 });
-  assert.deepEqual(r.open().sort(), ['high leak', 'high ph']);
+  assert.deepEqual(r.open(), ['high ph'], 'an on/off sensor has to say it only once');
   r.done();
 });
 

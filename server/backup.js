@@ -17,6 +17,7 @@ import { carryDosing, markUsedUp, pauseDosing } from './dosing-restore.js';
 import { forgetLastUsed, syncDir } from './older-copy.js';
 import { log } from './log.js';
 import { MIGRATIONS } from './migrations.js';
+import { carryAll, wordsIn } from './word.js';
 
 export { BackupError };
 
@@ -573,12 +574,42 @@ function carryDevices(current, next, inUse) {
 }
 
 /**
+ * What equipment last said about on/off sensors: a leak that began after the backup may never be reported a second time. So the data that is
+ * put in place gets the words of today. Without today's data, or for a source that is not in it, nobody knows, and the sensor warns until its source speaks.
+ */
+export function carryWords(current, file) {
+  let today, to;
+  if (fs.existsSync(current)) {
+    let from;
+    try {
+      from = new DatabaseSync(current, { readOnly: true });
+      today = wordsIn(from);
+    } catch (e) { // a damaged database is a reason to restore a backup. What it had is unknown then, not what the backup says
+      log.warn('words_not_read', `What on/off sensors said since the backup could not be read (${e.message}). They may warn until they report again.`);
+    } finally {
+      from?.close();
+    }
+  }
+  try {
+    to = new DatabaseSync(file);
+    to.exec('PRAGMA synchronous = FULL; BEGIN');
+    carryAll(to, today);
+    to.exec('COMMIT');
+  } catch (e) {
+    log.warn('words_not_kept', `What on/off sensors said since the backup could not be taken over (${e.message}). Look at leak sensors and doors yourself.`);
+  } finally {
+    to?.close();
+  }
+}
+
+/**
  * Whoever has the secret address of a link can send readings to it. One that the owner renewed or removed must not work again,
  * whichever backup or older data is put in place. So the hub keeps a list of the addresses that ended (as hashes, see links.js),
  * and the data that is put in place gets it: a link keeps the address it has today, or comes back with the last one that took the
  * place of its own, or without any until the owner makes a new one. One that went with its project works again with the project.
  */
 function carryLinks(current, file) {
+  carryWords(current, file);
   if (!fs.existsSync(current)) return;
   let from, to;
   try {
