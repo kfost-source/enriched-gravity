@@ -222,7 +222,7 @@ test('names and reasons cannot add lines or links to a message', () => {
   assert.match(said, /It read 7\.24 pH\./);
   const hidden = message({ due: [{ ...a, kind: 'high', label: 'evil.\u200Bcom e\u00ADvil.\u00ADcom \u{E0041}\u3164x mailto:a tel:+1 <!channel> @everyone', value: 1, bound: 2 }] }, { detail: 1 }).text;
   assert.match(hidden, /: evil\. com evil\. com x mailto: a tel: \+1 ‹!channel› @ everyone is too high\.$/);
-  for (const label of ['نمی‌خواهم', 'ශ්‍රී', '👩‍🌾 9 p.m.', 'pH 7.2: 12:30', 'Straße, 水 No. 3']) assert.ok(message({ due: [{ ...a, label, kind: 'high' }] }, { detail: 1 }).text.includes(`: ${label} is`), label);
+  for (const label of ['نمی‌خواهم', 'ශ්‍රී', '👩‍🌾 👩🏽‍🌾 9 p.m.', 'pH 7.2: 12:30', 'Straße, 水 No. 3']) assert.ok(message({ due: [{ ...a, label, kind: 'high' }] }, { detail: 1 }).text.includes(`: ${label} is`), label);
   assert.doesNotMatch(message({ due: [{ ...a, label: 'evil.c\u200Dom', kind: 'high' }] }, { detail: 1 }).text, /\.c/);
   assert.match(message({ due: [{ ...a, kind: 'high', label: 'www.evil.com', value: 7.24, bound: 6.5, unit: 'pH\nx' }] }, { detail: 2 }).text, /www\. evil\. com is too high\. Reached 7\.24 pH x; the limit is 6\.5 pH x\.$/);
 });

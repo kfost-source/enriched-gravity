@@ -372,9 +372,11 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
   the addresses in the own network that the owner confirmed, are not: they are in the database, the audit log, the log and the file `notified`, and the page shows the name. They are part of a backup; after a restore every place is off until the owner
   switches it on.
 - **No links, no line breaks, no hidden characters:** names and reasons in a message can come from an AI connection or a controller, so they are made harmless first.
-- **No flood:** each alert once, unless the server takes a message and does not answer: then up to five times, for a webhook with the same `id` as long as the hub runs. If it answers with an error, the message is tried
-  again until the alert is over, soon every hour only; a proxy can report an error for a message that did arrive. 20 messages, or tries that reached the server, an hour at most for each place, and 10 more
-  for an alert that was not sent within the last hour, a stop that the hub pressed itself, or a dosing pump that runs although it should be off. What was sent is written down in the file `notified` in the data folder, so that an update that is undone, or an older copy
+- **No flood:** each alert once, unless something goes wrong. A server that takes a message and does not answer, or a proxy that reports this (504), gets it up to five times,
+  for a webhook with the same `id` as long as the hub runs; after that it is not sent any more, and the app shows that messages do not arrive. After any other error it is
+  tried again for as long as the alert is open, soon every hour only, also when a proxy reports an error for a message that did arrive. That an alert is over is tried for about a day.
+  20 messages, or tries that reached the server, an hour at most for each place. There are 10 more for an alert that was not sent within the last hour, and 5 of them also
+  for a stop that the hub pressed itself or a dosing pump that runs although it should be off. What was sent is written down in the file `notified` in the data folder, so that an update that is undone, or an older copy
   of the database, does not send it again.
 
 ## Automation

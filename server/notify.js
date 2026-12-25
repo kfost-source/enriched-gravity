@@ -21,7 +21,7 @@ const now = S.now;
 const MINUTE = 60_000, HOUR = 3_600_000;
 const MOST = 3; // destinations
 const BUNDLE = MINUTE; // what comes within a minute is one message
-const PER_HOUR = 20, RESERVE = 10; // the reserve is for what was not said in the last hour, and for a stop pressed by the hub
+const PER_HOUR = 20, RESERVE = 10; // the reserve is for what was not said in the last hour, and half of it for what is urgent
 const UNANSWERED = 5; // tries that a server took, and said nothing. It has most likely passed them on
 const RETRY = [MINUTE, 5 * MINUTE, 30 * MINUTE]; // then every hour, for as long as the alert is open
 const OVER_TRIES = 24, OVER_FOR = 24 * HOUR; // both, as a computer can sleep. After that, nobody needs to hear any more that something is over
@@ -142,8 +142,9 @@ function consider(d, open, t, up) {
   w.sent = w.sent.filter((x) => up - x < HOUR);
   for (const [key, at] of w.said) if (up - at >= HOUR) w.said.delete(key);
   // One alert that comes and goes must not keep the others back.
-  const other = due.some(([key, a]) => isUrgent(a) || !w.said.has(key));
-  if (w.sent.length >= PER_HOUR + (other ? RESERVE : 0)) return;
+  // Also not a pump, although it is urgent each time that it runs.
+  const room = due.some(([key]) => !w.said.has(key)) ? RESERVE : due.some((x) => isUrgent(x[1])) ? RESERVE / 2 : 0;
+  if (w.sent.length >= PER_HOUR + room) return;
 
   const over = new Map(w.over), ends = (which) => [...over.values()].map((x) => x.a).filter((a) => which(a.why));
   for (const [key, a] of due) w.tried.set(key, reasonOf(a));
@@ -155,7 +156,7 @@ function consider(d, open, t, up) {
     for (const [key] of due) w.said.set(key, up);
   };
   deliver(d, { due: due.map((x) => x[1]), open: again.map((x) => x[1]), over: ends((why) => why === 'over'), gone: ends((why) => why !== 'over') }, {
-    id: idOf(d, w, due, again, over, told), last: [PER_HOUR - 1, PER_HOUR + RESERVE - 1].includes(w.sent.length), still: () => working.get(d.id) === w && isOn(d),
+    id: idOf(d, w, due, again, over, told), last: !w.fails && [PER_HOUR, PER_HOUR + RESERVE / 2, PER_HOUR + RESERVE].includes(w.sent.length + 1), still: () => working.get(d.id) === w && isOn(d),
   }).then(() => {
     counts();
     result(d, w, null);

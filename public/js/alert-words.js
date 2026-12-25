@@ -32,7 +32,7 @@ const list = (names) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and
 /** Names and reasons can come from others, such as an AI connection. In a message they stay on their line, nothing is hidden in them, and a phone
  *  or a chat finds no link or call in them. */
 const plain = (text) => String(text ?? '').replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').replace(/(?![\u200c\u200d])[\p{Cf}\u034f\u115f\u1160\u3164\uffa0]/gu, '')
-  .replace(/(?<![\p{L}\p{M}\p{Extended_Pictographic}])[\u200c\u200d]+|[\u200c\u200d]+(?![\p{L}\p{M}\p{Extended_Pictographic}])/gu, '') // inside a word, some languages need them
+  .replace(/(?<![\p{L}\p{M}\p{Emoji_Modifier}\p{Extended_Pictographic}])[\u200c\u200d]+|[\u200c\u200d]+(?![\p{L}\p{M}\p{Extended_Pictographic}])/gu, '') // inside a word, some languages need them
   .replace(/</g, '‹').replace(/>/g, '›').replace(/@(?=\S)/g, '@ ').replace(/:(?=\/)|(?<=\p{L}):(?=\S)/gu, ': ').replace(/([.。．｡])(?=\p{L}[\p{L}\p{M}\p{N}\u200c\u200d-])/gu, '$1 ').replace(/\b(\d{1,3}\.\d{1,3}\.)(?=\d{1,3}\.\d{1,3}\b)/g, '$1 ');
 const tidy = (a) => ({ ...a, projectName: plain(a.projectName), label: plain(a.label), detail: a.detail && plain(a.detail), unit: a.unit && plain(a.unit) });
 const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
@@ -66,6 +66,6 @@ export function message({ due = [], open = [], over = [], gone = [] }, { detail 
     }
     if (all.length > LINES) lines.push(`And ${all.length - LINES} more.`);
   }
-  const end = last ? '\nThat were many messages. The next one comes in an hour at the latest. The app shows everything.' : '';
+  const end = last ? '\nThere were many messages in the last hour. The next one comes in an hour at the latest. The app shows everything.' : '';
   return { title: 'Enriched Gravity', text: cut(lines.join('\n'), LONGEST) + end };
 }
