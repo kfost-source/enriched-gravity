@@ -37,6 +37,8 @@ devices, controllers and AI connections.
 - **An "Off" button** next to every slider. It sends exactly the safe value of that output.
 - **Alerts in the app** for readings out of range, silent sensors, offline controllers, limits that stepped in and the emergency stop,
   for dosing, schedules and rules that the hub stopped and that wait for you, and for a dosing pump that runs although it should be off.
+- **Messages outside the app** about new alerts, through [ntfy](https://ntfy.sh) (open source, the public server or your own) or a webhook. Off until
+  you set them up under **Alerts**. They say only that something needs attention, and in which project, unless you choose more.
 - **Automation:** schedules and rules for outputs, with a preview first. They run in Simulation only for now.
 - **History for years:** hourly and daily summaries that stay after single readings are deleted, charts, and CSV downloads.
 - **Backup and restore** in the app and on the command line, encrypted with a passphrase you choose.
