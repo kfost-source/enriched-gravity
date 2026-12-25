@@ -77,7 +77,7 @@ export function channelForm(kind, { project, reload, done, old, off }) {
   const afterField = field('For at least', warnAfter, 'A longer time has to pass without a break, so that a door may stand open for a while.');
   const onOff = row(field('Warn when it is', warnWhen), afterField);
   const drawAfter = () => afterField.classList.toggle('hidden', !warnWhen.value);
-  let ownUsual = !!old;
+  let ownUsual = old?.sim != null || old?.initial !== undefined;
   usualOn.addEventListener('change', () => { ownUsual = true; });
   warnWhen.addEventListener('change', () => { drawAfter(); if (!ownUsual) usualOn.value = warnWhen.value === '0' ? '1' : '0'; });
   const warnings = () => (type === 'number' ? { warnLow: warnLow.value, warnHigh: warnHigh.value } : { warnLow: warnWhen.value.includes('0') ? '0.5' : '', warnHigh: warnWhen.value.includes('1') ? '0.5' : '', warnAfterSec: warnWhen.value && warnAfter.value !== '10' ? warnAfter.value : '' });
@@ -146,7 +146,7 @@ export function channelForm(kind, { project, reload, done, old, off }) {
   if (old) {
     const put = (el, v) => { el.value = v ?? ''; };
     for (const [el, v] of [[name, old.label], [unit, old.unit], [min, old.min], [max, old.max], [step, old.step], [group, old.group], [warnLow, old.warnLow], [warnHigh, old.warnHigh], [usual, old.sim?.base ?? old.sim?.value]]) put(el, v);
-    usualOn.value = old.sim?.value ? '1' : '0';
+    usualOn.value = (old.sim ? old.sim.value : old.initial ?? warned === '0') ? '1' : '0'; // as in server/sim-values.js
     warnWhen.value = warned;
     warnAfter.value = String(old.warnAfterSec ?? 10);
     key.value = old.key;

@@ -2,7 +2,7 @@
 // What the simulator plays for sensors whose design says nothing about it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { usualValue } from '../server/sim-values.js';
+import { simFor, usualValue } from '../server/sim-values.js';
 import { suggest } from '../server/link-format.js';
 import { validateChannels } from '../server/schema.js';
 import { Hub } from './support/hub.js';
@@ -24,6 +24,8 @@ test('what the owner said comes first, and nothing warns at once', () => {
     { key: 'e', kind: 'sensor', unit: '°C', min: 100, max: 900 },
   ]);
   assert.deepEqual([a, b, c, d, e].map(usualValue), [4, 1, 5, 80, 500]);
+  const contact = (more) => simFor(validateChannels([{ key: 'x', kind: 'sensor', type: 'boolean', ...more }])[0]).value;
+  assert.deepEqual([{ warnLow: 0.5 }, { warnHigh: 0.5 }, { warnLow: 0.5, warnHigh: 0.5 }, { warnLow: 0.5, labels: ['Fault', 'Ready'] }, { warnLow: 0.5, initial: 0 }].map(contact), [1, 0, 0, 1, 0]);
 });
 
 test('in Simulation, a sensor without a model of its own stays near its usual value', async (t) => {

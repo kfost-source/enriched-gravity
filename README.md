@@ -585,7 +585,8 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
   safe state. Do not let anything important depend on them alone. `eg_node.py` keeps the limits also without the hub.
 - Alerts show only inside the app. Nothing reaches you while it is closed, and an alert never
   switches anything off. Limits come from the channel's `warnLow` and `warnHigh` (for an on/off sensor, from the state that should warn
-  and how long it has to last; after a restart of the hub, that time starts again with the next reading): a channel without
+  and how long it has to last; after a restart of the hub, that time starts again with the next reading, and the last
+  reading of a controller that falls silent counts for up to two minutes): a channel without
   them only alerts when its sensor goes silent or sits at the end of its scale. Zero and percentages
   do not count as the end of a scale, because dark nights and full tanks are ordinary.
 - Old history is deleted by date. If the hub's date is suddenly more than a day later than expected, or than the last reading when you update from 0.1.0, deleting pauses: for three days, or

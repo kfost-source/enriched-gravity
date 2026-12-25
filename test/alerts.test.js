@@ -130,12 +130,72 @@ test('an on/off sensor on a link says once that it is open, and once that it is 
   assert.deepEqual(r.open(), ['high door']);
   say(0);
   assert.deepEqual(r.open(), []);
-  // Found by a controller that goes away right after: nobody knows whether it stayed open.
-  col.nodes.put(r.node, { id: r.node, projectId: r.id, name: 'Box', lastSeen: clock - HOUR, channels: [] });
-  col.links.get(`l${r.id}`).node = r.node;
-  say(1);
-  assert.ok(!r.open().includes('high door'));
   col.links.del(`l${r.id}`);
+  r.done();
+});
+
+/** Sensors that a controller found by itself. `every(s, n, value)`: for n seconds it talks every s seconds, with a reading unless there is none. */
+function found(channels, sim = false) {
+  const r = rig(channels, sim), key = channels[0].key;
+  col.nodes.put(r.node, { id: r.node, projectId: r.id, name: 'Home', lastSeen: clock, channels: [] });
+  col.links.put(`l${r.id}`, { id: `l${r.id}`, node: r.node, projectId: r.id, name: 'Home', created: clock, lastSeen: clock, fields: [{ name: key, type: 'boolean', channel: key, t: clock }] });
+  const every = (s, n, value) => {
+    for (let i = 0; i < n; i++) {
+      clock += SECOND;
+      if (i % s === 0) {
+        col.nodes.get(r.node).lastSeen = clock;
+        if (value !== undefined) ingest(r.project, { [key]: value });
+      }
+      watch();
+    }
+  };
+  const pass = (n) => { for (let i = 0; i < n; i++) { clock += SECOND; watch(); } };
+  return { ...r, every, pass, has: (a) => r.open().includes(a), done: () => { col.links.del(`l${r.id}`); r.done(); } };
+}
+const onOff = (key, more = {}) => sensor(key, { type: 'boolean', min: 0, max: 1, unit: '', warnHigh: 0.5, ...more });
+
+test('a leak still warns when the controller that once found the sensor is gone', () => {
+  const r = found([onOff('leak')]);
+  r.pass(HOUR / SECOND);
+  col.nodes.put(`${r.node}b`, { id: `${r.node}b`, projectId: r.id, name: 'New', lastSeen: clock, channels: ['leak'] });
+  for (let i = 0; i < 15; i++) { clock += SECOND; col.nodes.get(`${r.node}b`).lastSeen = clock; ingest(r.project, { leak: 1 }); watch(); }
+  assert.ok(r.has('high leak'));
+  col.nodes.del(`${r.node}b`);
+  r.done();
+  const s = found([onOff('leak')], true);
+  col.nodes.get(s.node).lastSeen = clock - HOUR;
+  s.run(15, { leak: 1 });
+  assert.ok(s.has('high leak'), 'in Simulation too');
+  s.done();
+});
+
+test('a controller that talks seldom, or misses a few messages, does not start the time of a door again', () => {
+  const r = found([onOff('door', { warnAfterSec: 60 })]);
+  r.every(30, 70, 1);
+  assert.ok(r.has('high door'));
+  r.every(30, 70, 0);
+  assert.ok(!r.has('high door'));
+  r.done();
+  const s = found([onOff('door', { warnAfterSec: 600 })]);
+  for (let i = 0; i < 2; i++) { s.every(5, 300, 1); s.pass(25); }
+  assert.ok(s.has('high door'));
+  s.done();
+});
+
+test('what a controller said before it was away says nothing about a door or a leak afterwards', () => {
+  const r = found([onOff('door', { warnAfterSec: 600 })]);
+  r.every(5, 5, 1);
+  r.pass(HOUR / SECOND);
+  r.every(5, 900); // back, but without a word from the door
+  assert.ok(!r.has('high door'));
+  r.every(5, 610, 1);
+  assert.ok(r.has('high door'));
+  r.every(5, 1, 0);
+  r.pass(HOUR / SECOND);
+  r.every(5, 900);
+  assert.ok(r.has('high door'), 'one "closed" just before it went away does not end it');
+  r.every(5, 20, 0);
+  assert.ok(!r.has('high door'));
   r.done();
 });
 
