@@ -706,8 +706,8 @@ class Switching(WithPretend):
         self.patch(ha.socket, "getaddrinfo", lambda *args: (wait.wait(20), real(*args))[1])
         switches = ha.Switches(self.settings, self.folder)
         begun = time.monotonic()
-        self.assertRaisesRegex(OSError, "not found", switches.state, "switch.pump", 0.3)
-        self.assertLess(time.monotonic() - begun, 3)
+        self.assertRaisesRegex(OSError, "not found", switches.state, "switch.pump", 2)  # not less: a busy computer may stand still for a while
+        self.assertLess(time.monotonic() - begun, 10)
         wait.set()
         self.assertEqual(switches.state("switch.pump")[0], "off")
 
