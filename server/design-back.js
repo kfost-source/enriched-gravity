@@ -11,8 +11,8 @@ import { fromMachine, mustHaveNoLimits } from './channels.js';
 import { before, changesOf, keepBefore, wasOther } from './design-history.js';
 import { inPlan } from './dosing-hub.js';
 import { view } from './projects.js';
-import { restValue } from './limits.js';
-import { broadcast, commandWaits, forgetReading, restSimulated, stillRuns } from './telemetry.js';
+import { safeOf } from './limits.js';
+import { broadcast, commandWaits, forgetReading, restSimulated, safeValues, stillRuns } from './telemetry.js';
 
 const refuse = (status, code, message) => { throw new HttpError(status, code, message); };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -29,8 +29,8 @@ function plan(p, id) {
   try {
     channels = validateChannels(then.channels);
     scene = validateScene(then.scene);
-    // The ticks are the owner's own progress: they stay as they are now, and a step that comes back has its own.
-    guide = validateGuide(then.guide, { steps: [...then.guide.steps, ...p.guide.steps] });
+    // The ticks are the owner's own progress: they stay as they are now, and a step that comes back has its last one.
+    guide = validateGuide(then.guide, { steps: [...then.steps, ...p.guide.steps] });
   } catch (e) {
     if (e instanceof Invalid) refuse(409, 'invalid_design', `This earlier design does not pass today's checks: ${e.message}`);
     throw e;
@@ -39,6 +39,15 @@ function plan(p, id) {
 
   const now = new Map(p.channels.map((c) => [c.key, c])), next = new Map(channels.map((c) => [c.key, c]));
   const added = [], changed = [], removed = [], rest = [];
+  // Asked first, because it knows what "off" will be. The more helpful reasons below are said before its own.
+  let checked, conflict;
+  try {
+    checked = checkDesign(p, channels, 'owner');
+  } catch (e) {
+    conflict = e;
+  }
+  const offs = safeValues({ ...p, channels }), offOf = (c) => (checked?.offs ? safeOf({ limits: checked.offs.limits }, c) : offs[c.key]);
+  const connected = col.nodes.all().some((n) => n.projectId === p.id && n.lastSeen);
   const mustBeOff = (c) => {
     const why = isOutput(c) && whyNotOff(p, c);
     if (why) refuse(409, 'output_not_off', why);
@@ -50,10 +59,11 @@ function plan(p, id) {
     }
     // What an output starts with in Simulation would switch it at the next start of the hub, so an earlier design does not
     // bring back a start that is not "off". One that is in the design now keeps what it has, if that fits.
-    if (isOutput(c) && c.initial !== restValue(c) && !(old && same([old.initial, old.sim], [c.initial, c.sim]))) c.initial = old?.initial >= c.min && old.initial <= c.max ? old.initial : restValue(c);
+    if (isOutput(c) && c.initial !== offOf(c) && !(old && same([old.initial, old.sim], [c.initial, c.sim]))) c.initial = old?.initial >= c.min && old.initial <= c.max ? old.initial : offOf(c);
     if (!old) {
       if (isOutput(c) && stillRuns(p, c.key)) refuse(409, 'output_not_off', `A controller has not said yet that the real ${c.label} is off. The hub keeps telling it, so try again in a moment. If the controller no longer exists, delete it on the Hardware tab.`);
-      if (commandWaits(p.id, c.key)) refuse(409, 'output_not_off', `A command for ${c.label} from before it was removed still waits for its controller. Try again in a moment.`);
+      // Without a controller that was ever connected, nobody was told anything, and nobody will answer.
+      if (connected && commandWaits(p.id, c.key)) refuse(409, 'output_not_off', `A command for ${c.label} from before it was removed still waits for its controller. Try again in a moment. If the controller no longer exists, delete it on the Hardware tab.`);
       added.push(c);
       if (isOutput(c)) rest.push(c);
       continue;
@@ -76,7 +86,8 @@ function plan(p, id) {
     mustHaveNoLimits(p, c, 'try again');
     removed.push(c);
   }
-  return { said: then.how === 'back' ? 'Undid going back' : `Went back to before: ${then.what}`, what: then.what, channels, scene, guide, added, changed, removed, rest, checked: checkDesign(p, channels, 'owner') };
+  if (conflict) throw conflict;
+  return { said: then.how === 'back' ? 'Undid going back' : `Went back to before: ${then.what}`, what: then.what, channels, scene, guide, added, changed, removed, rest, checked };
 }
 
 export function registerDesignBack(route) {

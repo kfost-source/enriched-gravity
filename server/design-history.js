@@ -95,7 +95,7 @@ export const changesOf = (project) => q.list.all(project).map((r) => ({ ...r, go
 
 /**
  * The design as it was before the change `id`, or null if that is not kept.
- * fresh: what each key has stood for since, where it was given anew.
+ * fresh: what each key has stood for since, where it was given anew. steps: those of all guides since, the newest last, for their ticks.
  */
 export function before(p, id) {
   const rows = q.from.all(p.id, id);
@@ -106,5 +106,5 @@ export function before(p, id) {
   }));
   const fresh = new Map();
   for (const r of rows) for (const [key, natures] of Object.entries(JSON.parse(r.fresh))) fresh.set(key, new Set([...(fresh.get(key) || []), ...natures]));
-  return { ...design, how: rows[0].how, what: rows[0].what, fresh };
+  return { ...design, how: rows[0].how, what: rows[0].what, fresh, steps: rows.flatMap((r) => (r.guide === null ? [] : JSON.parse(r.guide).steps)) };
 }

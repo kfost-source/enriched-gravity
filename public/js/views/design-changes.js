@@ -14,11 +14,11 @@ export function undoToast(text, { project, change }, done, tab = 'dashboard') {
   if (!change) return toast(text, 'ok');
   toast(text, 'ok', { label: 'Undo', run: async () => {
     try {
-      await api.post(`/api/projects/${project.id}/changes/${change}/back`, { revision: project.revision });
+      await api.post(`/api/projects/${project.id}/changes/${change}/back`, { revision: project.revision, aiControl: !!project.aiControl });
       toast('Undone', 'ok');
       if (location.hash === `#/p/${project.id}/${tab}`) done(); // the other pages follow by themselves
     } catch (e) {
-      toast(e.code === 'design_changed' ? 'Not undone: the design has changed again since. “Design changes” on the Settings tab has the way back.' : `Not undone. ${e.message}`, 'bad');
+      toast(e.code === 'design_changed' ? 'Not undone: the project has changed since. “Design changes” on the Settings tab has the way back.' : `Not undone. ${e.message}`, 'bad');
     }
   } });
 }

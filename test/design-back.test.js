@@ -282,6 +282,47 @@ test('a safe value that the owner set stays through removing and coming back', (
   assert.equal(latest(id).motor.v, off);
 });
 
+test('an output whose "off" is not 0 comes back with that as its start', () => {
+  const { id } = create();
+  add(id, { ...motor, min: 10 });
+  col.projects.update(id, { hadController: true });
+  design(id, { channels: [{ ...defOf(id, 'motor'), min: 0 }] });
+  assert.equal(view(col.projects.get(id)).safe.motor, 10);
+  back(id, remove(id, 'motor'));
+  assert.deepEqual([defOf(id, 'motor').initial, view(col.projects.get(id)).safe.motor, latest(id).motor.v], [10, 10, 10]);
+});
+
+test('without a controller, an "off" that nobody can take does not hold up the way back', () => {
+  const { id } = create();
+  live(id, false);
+  add(id, motor);
+  press(id, 'motor', 0);
+  back(id, remove(id, 'motor'));
+  assert.deepEqual(keys(id), ['motor']);
+  const b = board(id);
+  b.sync({ values: { motor: 0 }, acks: [] });
+  press(id, 'motor', 0);
+  b.sync({ values: { motor: 0 }, acks: b.sync({ values: { motor: 0 }, acks: [] }).commands.map((c) => c.id) });
+  b.sync({ values: { motor: 0 }, acks: [] });
+  const gone = remove(id, 'motor');
+  col.nodes.del(b.id);
+  back(id, gone);
+  assert.deepEqual(keys(id), ['motor']);
+});
+
+test('a step that comes back has the last tick it had', () => {
+  const { id } = create(), tick = (s, done) => call('POST /api/projects/:id/steps/:step', { id, step: s }, { done });
+  design(id, { guide: { steps: [step('a'), step('b')] } });
+  tick('a', true);
+  design(id, { guide: { steps: [step('a'), step('b'), step('c')] } });
+  const [{ id: change }] = list(id);
+  tick('b', true);
+  tick('a', false);
+  ai(id, { guide: { steps: [step('c')] } });
+  back(id, change);
+  assert.deepEqual(col.projects.get(id).guide.steps.map((s) => [s.id, s.done]), [['a', false], ['b', true]]);
+});
+
 test('two histories are never mixed', () => {
   const other = { ...plain, unit: 'bar', max: 10, warnLow: undefined, label: 'Pressure' };
   for (const [name, between] of [
