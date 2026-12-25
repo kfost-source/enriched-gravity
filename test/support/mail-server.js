@@ -8,6 +8,7 @@ export async function mailServer(t, { key, cert }, { ways = 'PLAIN LOGIN' } = {}
     said: [], mail: [], ways,
     /** Can be replaced. @returns the answer to a command, null for none, or undefined for the usual one */
     answer: () => undefined,
+    hangUp: () => { for (const c of open) c.destroy(); return null; },
     greet: '220-pretend.example.org\r\n220 ready',
   };
   const server = tls.createServer({ key, cert }, (c) => {
@@ -19,7 +20,8 @@ export async function mailServer(t, { key, cert }, { ways = 'PLAIN LOGIN' } = {}
         if (line !== '.') return data.push(line);
         s.mail.push(data);
         data = null;
-        return say(s.answer('.') === undefined ? '250 taken' : s.answer('.'));
+        const own = s.answer('.');
+        return say(own === undefined ? '250 taken' : own);
       }
       s.said.push(line);
       const own = s.answer(line);

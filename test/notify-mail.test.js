@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PROVIDERS } from '../public/js/mail-providers.js';
 import { compose, isAddress, isHost, isLogin, isPassword } from '../server/notify-mail.js';
-import { MINUTE } from './support/hub.js';
+import { HOUR, MINUTE } from './support/hub.js';
 import { mailServer, readMail } from './support/mail-server.js';
 import { DB, HOME, PLAIN, WEB, certificate, noOpenssl, setUp } from './support/messages.js';
 
@@ -88,14 +88,24 @@ test('what a mail server can say no to, each named', { skip: noOpenssl }, async 
   assert.ok(!s.m.said.some((x) => x.startsWith('MAIL')), 'nothing goes on without a sign-in');
   await says('MAIL', '553 not yours', 'sender');
   await says('RCPT', '550 nobody', 'recipient');
-  await says('DATA', '451 later', 'refused');
+  await says('AUTH', '454 4.7.0 temporary', 'later');
+  await says('AUTH', '421 busy', 'later');
+  await says('MAIL', '452 full', 'later');
+  await says('RCPT', '450 greylisted', 'later');
+  await says('DATA', '451 later', 'later');
   await says('EHLO', '250-a\r\n999 b', 'refused');
   await says('EHLO', `250 ${'x'.repeat(100_000)}`, 'refused');
   assert.equal(s.m.mail.length, 0);
   await says('.', '554 looks like spam', 'refused');
+  await says('.', 'gibberish', 'unanswered');
+  s.m.mail.length = 0;
+  await says('RCPT', '251 will forward', null);
+  assert.equal(s.m.mail.length, 1);
   s.m.answer = () => undefined;
   s.m.greet = '554 no service';
   assert.equal(await s.test(d), 'refused');
+  s.m.greet = '421 busy';
+  assert.equal(await s.test(d), 'later');
   assert.doesNotMatch(s.hub.log, /not yours|nobody|spam/);
 });
 
@@ -104,9 +114,19 @@ test('the other way to sign in, with a user name of its own', { skip: noOpenssl 
   assert.equal(d.to, 'hub@example.org', 'to oneself, unless another address is given');
   assert.equal(await s.test(d), null);
   assert.deepEqual(s.m.said.slice(1, 4), ['AUTH LOGIN', Buffer.from('hub-7').toString('base64'), Buffer.from(PASSWORD).toString('base64')]);
+  s.m.ways = 'PLAIN';
+  s.m.said.length = 0;
+  s.m.answer = (line) => (/^AUTH PLAIN /.test(line) ? '334 ' : /^[\w+/=]{30,}$/.test(line) ? '235 in' : undefined);
+  assert.equal(await s.test(d), null, 'the server asks for it in a line of its own');
+  s.m.answer = () => undefined;
+  for (s.m.ways of ['XOAUTH2 CRAM-MD5', '']) {
+    s.m.said.length = 0;
+    assert.equal(await s.test(d), 'noway');
+    assert.deepEqual(s.m.said, ['EHLO [127.0.0.1]'], 'it is not given the password');
+  }
 });
 
-test('a stop by e-mail that fails: tried again, with the same id, and other alerts do not hold it up', { skip: noOpenssl }, async (t) => {
+test('a stop by e-mail that fails: tried again, with the same id', { skip: noOpenssl }, async (t) => {
   const s = await withMail(t), a = await s.real('Line A'), d = (await s.addMail()).data.destination;
   await s.owner.call('POST', `/api/notify/${d.id}/on`);
   s.m.answer = (line) => (line === '.' ? '451 later' : undefined);
@@ -123,6 +143,47 @@ test('a stop by e-mail that fails: tried again, with the same id, and other aler
   await s.pass(30 * MINUTE, 5 * MINUTE);
   assert.equal(s.m.mail.length, 3);
   assert.equal((await s.list())[0].last.code, null);
+});
+
+/** An alert that is no stop: a sensor that is on. */
+async function leak(s, id) {
+  const { link, secret } = (await s.owner.call('POST', `/api/projects/${id}/links`, { name: 'Sensors' })).data;
+  const say = async (value) => assert.equal((await s.hub.request('POST', `/api/in/${secret}`, { body: JSON.stringify({ leak: value }) })).status, 200);
+  await say(false);
+  const { revision } = (await s.owner.call('POST', `/api/links/${link.id}/fields`, { add: [{ name: 'leak' }] })).data;
+  assert.equal((await s.owner.call('PATCH', `/api/projects/${id}/channels/leak`, { revision, channel: { warnHigh: 0.5 } })).status, 200);
+  await say(true);
+  await s.hub.live(15);
+}
+
+test('a mail about another alert that hangs does not hold up a stop', { skip: noOpenssl }, async (t) => {
+  const s = await withMail(t), a = await s.real('House'), d = (await s.addMail({ detail: 1 })).data.destination;
+  await s.owner.call('POST', `/api/notify/${d.id}/on`);
+  let n = 0;
+  s.m.answer = (line) => (line === '.' && !n++ ? null : undefined);
+  await leak(s, a);
+  await s.pass(2 * MINUTE);
+  await s.untilMail(1);
+  assert.equal((await s.list())[0].last, null, 'it is still on its way');
+  await s.press(a);
+  await s.pass(MINUTE);
+  await s.untilMail(2);
+  assert.match(readMail(s.m.mail[1]).text, /emergency stop/);
+  assert.equal((await s.list())[0].last.code, null);
+});
+
+test('a wrong password is not tried every few minutes for ever, and a stop still arrives once it is right', { skip: noOpenssl }, async (t) => {
+  const s = await withMail(t), a = await s.real('Line A'), d = (await s.addMail()).data.destination;
+  await s.owner.call('POST', `/api/notify/${d.id}/on`);
+  s.m.answer = (line) => (line.startsWith('AUTH') ? '535 no' : undefined);
+  await s.press(a);
+  await s.pass(3 * HOUR);
+  const tries = s.m.said.filter((x) => x.startsWith('AUTH')).length;
+  assert.ok(tries >= 7 && tries <= 10, `${tries} tries in three hours`);
+  assert.ok((await s.alerts()).some((x) => x.kind === 'notify'), 'the app says that messages do not arrive');
+  s.m.answer = () => undefined;
+  await s.pass(31 * MINUTE);
+  await s.untilMail(1);
 });
 
 test('the mail server is checked like any other place', { skip: noOpenssl }, async (t) => {
@@ -159,4 +220,9 @@ test('a mail server that stands still, or hangs up', { skip: noOpenssl }, async 
   assert.equal(await s.test(d), 'unreached', 'it has no message yet');
   s.m.answer = (line) => (line === '.' ? null : undefined);
   assert.equal(await s.test(d), 'unanswered', 'it may have taken it');
+  s.mails();
+  for (const [what, code] of [['AUTH', 'unreached'], ['.', 'unanswered']]) {
+    s.m.answer = (line) => (line.startsWith(what) ? s.m.hangUp() : undefined);
+    assert.equal(await s.test(d), code, `hangs up at ${what}`);
+  }
 });

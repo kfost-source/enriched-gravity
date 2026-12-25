@@ -57,7 +57,7 @@ for (const family of [4, 6]) dns.Resolver.prototype[`resolve${family}`] = (host,
   const list = says && pack(says).filter((x) => x.family === family).map((x) => x.address);
   process.nextTick(() => (list?.length ? done(null, list) : done(Object.assign(new Error('none'), { code: says ? 'ENODATA' : 'ENOTFOUND' }))));
 };
-globalThis.setTimeout = (fn, ms, ...args) => later(fn, (ms === 2000 || (ms > 5000 && ms <= 30_000)) && read().hurry ? ms / 20 : ms, ...args);
+globalThis.setTimeout = (fn, ms, ...args) => later(fn, (ms === 2000 || (ms > 5000 && ms <= 60_000)) && read().hurry ? ms / 20 : ms, ...args);
 const cards = os.networkInterfaces;
 os.networkInterfaces = () => ({ ...cards(), pretend: (read().mine || []).map((address) => ({ address, family: `IPv${net.isIP(address)}`, internal: false })) });
 const connect = net.Socket.prototype.connect;

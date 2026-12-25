@@ -19,7 +19,7 @@ const REMEMBER = 24 * 3_600_000; // how long an address that was found can help 
 /**
  * Why a message did not go out. code: 'refused' (the server said no), 'unreached', 'blocked' (never allowed),
  * 'private' (in the home network, and nobody confirmed that), 'mixed' (there and on the internet), 'changed' (it leads to another computer than the owner
- * confirmed), 'plain' (not encrypted, on the internet), 'login', 'sender' or 'recipient' (a mail server said no to that), 'unanswered' (the server took it, and hung up or said nothing in time) or 'off'
+ * confirmed), 'plain' (not encrypted, on the internet), 'login', 'sender' or 'recipient' (a mail server said no to that), 'later' (it cannot take it at the moment), 'noway' (it offers no sign-in that the hub knows), 'unanswered' (the server took it, and hung up or said nothing in time) or 'off'
  * (not wanted any more)
  */
 export class NotSent extends Error {
@@ -150,9 +150,16 @@ async function find(url, allow, known) {
   return take(await any);
 }
 
-function within(ms, promise, code = () => 'unreached') {
+/** @param limit is given set(ms), which begins the wait anew */
+function within(ms, promise, code = () => 'unreached', limit = {}) {
   let timer;
-  return Promise.race([promise, new Promise((_, reject) => (timer = setTimeout(() => reject(new NotSent(code())), ms)))]).finally(() => clearTimeout(timer));
+  return Promise.race([promise, new Promise((_, reject) => {
+    limit.set = (n) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => reject(new NotSent(code())), n);
+    };
+    limit.set(ms);
+  })]).finally(() => clearTimeout(timer));
 }
 /** May a message go there? @param lan the addresses in the home network that the owner confirmed, or null */
 function mayGo(url, { list, isPrivate }, lan) {
@@ -178,14 +185,15 @@ export async function confirmAddress(href, confirmed) {
 }
 
 /**
- * Goes to a place on the internet or in the home network, once everything about it is checked, and stays there for `wait` ms at most.
- * @param o { url, lan, still, begins, wait }: still() says if it may go out after all, and begins() is called once there is a connection
+ * Goes to a place on the internet or in the home network, once everything about it is checked, and stays there for `wait` ms at most, or `after` ms more once the message is sent.
+ * @param o { url, lan, still, begins, wait, after }: still() says if it may go out after all, and begins() is called once there is a connection
  * @param talk is given { lookup, opened(x), ready(socket, event), answered(), sent() }. `lookup` leads to the addresses that were just looked at, not to
  *   the result of another look-up. It hands over what it opened, waits for ready() before it writes, and calls answered() once
  *   the server has said something, and sent() as soon as the message can have arrived
  */
-export async function reach({ url, lan, still = () => true, begins = () => {}, wait = WAIT }, talk) {
+export async function reach({ url, lan, still = () => true, begins = () => {}, wait = WAIT, after = 0 }, talk) {
   const start = performance.now(), host = hostOf(url);
+  const limit = {};
   let line = null, isSent = false, hasAnswered = false, there = null;
   const how = () => (isSent ? 'unanswered' : 'unreached');
   try {
@@ -208,8 +216,11 @@ export async function reach({ url, lan, still = () => true, begins = () => {}, w
         hasAnswered = true;
         if (!net.isIP(host)) remember(found, host, there.from); // one that was found earlier keeps its time
       },
-      sent: () => (isSent = true),
-    }), how);
+      sent: () => {
+        isSent = true;
+        if (after) limit.set(after);
+      },
+    }), how, limit);
   } catch (e) {
     const code = e instanceof NotSent ? e.code : how();
     // No server is there, so the next try may go to the address that worked.

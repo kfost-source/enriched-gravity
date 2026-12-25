@@ -11,10 +11,13 @@ const LAST = {
   unreached: 'The server was not reached, or its certificate is not right.',
   login: 'The mail server did not accept the user name and password. Many providers need an app password. If you changed it, remove this and add it again.',
   sender: 'The mail server does not send from this address with this sign-in.',
-  recipient: 'The mail server did not accept the address that the message goes to.',
+  recipient: 'The mail server did not accept the address that the message goes to, or does not let this sign-in send from your address.',
+  later: 'The mail server cannot take messages at the moment. The hub tries again.',
+  noway: 'The mail server offers no sign-in that the hub knows (PLAIN or LOGIN), so it was not given the password.',
+  letter: 'The mail server did not take the message. It may hold it for spam, or not be a mail server on port 465.',
   blocked: 'The address leads to a place where the hub never sends messages.',
   private: 'The name now leads into your own network, which you have not confirmed. Remove it and add it again.',
-  mixed: 'The name now leads into your own network and to the internet at the same time. Remove it and add the address of the server itself.',
+  mixed: 'The name now leads into your own network and to the internet at the same time. Remove it and add an address that leads to one of the two.',
   changed: 'The name leads to another computer than the one you confirmed. If that is right, remove it and add it again.',
   plain: 'On the internet, messages only go to https:// addresses.',
   failed: 'The hub could not make the message. Remove it and add it again.',
@@ -22,6 +25,7 @@ const LAST = {
 const DETAIL = [['0', 'Only that something needs attention'], ['1', 'Also what it is'], ['2', 'Also readings and reasons']];
 const REMIND = [['0', 'Never'], ['60', 'Every hour'], ['360', 'Every 6 hours'], ['1440', 'Every day']];
 const EXAMPLE = { due: [{ kind: 'high', project: 'x', projectName: 'Pump station', subject: 't', label: 'Tank temperature', value: 31.2, bound: 28, unit: '°C', simulated: false }] };
+const why = (type, code) => (type === 'email' && code === 'refused' ? LAST.letter : LAST[code]) || LAST.failed;
 const failed = (e) => { if (e.code !== 'cancelled' && e.code !== 'unauthenticated') toast(e.message, 'bad'); };
 const say = (text, state) => h('span.chip', { class: state }, text);
 const example = ({ detail, named }) => h('div.codeblock', { style: { 'white-space': 'pre-wrap' } }, message(EXAMPLE, { detail, named }).text);
@@ -65,14 +69,14 @@ export function outsideSection(host, refresh) {
   }
   function card(d) {
     const kind = { ntfy: 'ntfy', email: 'E-mail' }[d.type] ?? 'Webhook';
-    const last = d.last && (d.last.code ? h('p.small', icon('alert', 13), ' ', LAST[d.last.code] || LAST.failed, ' (', ago(d.last.at), ')') : h('p.small.muted', 'Last message delivered ', ago(d.last.at), '.'));
+    const last = d.last && (d.last.code ? h('p.small', icon('alert', 13), ' ', why(d.type, d.last.code), ' (', ago(d.last.at), ')') : h('p.small.muted', 'Last message delivered ', ago(d.last.at), '.'));
     return h('article.card.flat', { 'data-id': d.id },
       h('div.row.between.wrap.top',
         h('div.grow', h('h3', { style: { 'overflow-wrap': 'anywhere' } }, `${kind}: ${d.to ?? d.host}`), h('div.row.wrap.mt', d.enabled ? say('On', 'ok') : say('Off'), d.lan ? say('In your network') : null, d.plain ? say('Not encrypted', 'warn') : null, d.failing ? say('Not arriving', 'warn') : null)),
         h('div.row.wrap',
           h('button.btn.sm', { type: 'button', on: { click: change(async () => {
             const r = (await api.post(`/api/notify/${d.id}/test`)).destination.last;
-            toast(r.code ? LAST[r.code] || LAST.failed : 'Delivered to the server. It should arrive in a moment.', r.code ? 'bad' : 'ok');
+            toast(r.code ? why(d.type, r.code) : 'Delivered to the server. It should arrive in a moment.', r.code ? 'bad' : 'ok');
           }) } }, 'Send a test'),
           d.enabled ? h('button.btn.sm', { type: 'button', on: { click: change(() => api.post(`/api/notify/${d.id}/off`), 'Switched off') } }, 'Switch off')
             : h('button.btn.sm.primary', { type: 'button', on: { click: () => switchOn(d) } }, 'Switch on'),

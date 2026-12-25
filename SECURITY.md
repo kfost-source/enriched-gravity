@@ -365,18 +365,19 @@ Small pumps that keep the pH and EC of a tank in range, in Simulation only. [doc
 - **Off until the owner sets it up.** Adding, changing, testing, switching on and removing a place needs an authenticator code and is in the audit
   log. Switching off needs only the sign-in. AI connections and controllers have no way to read or change any of it.
 - **What leaves the hub:** by default, that something needs attention and the names of the projects. The kind of alert, and readings, only if the owner
-  chooses them. Never a link, the hub's address, or a key other than the topic or token of that server itself. The server sees the
+  chooses them. Never a link, the hub's address, or a key other than the topic or token of that server itself, or the user name and password of the mailbox. The server sees the
   internet address that the message comes from. The public ntfy.sh can read what is sent there, and so can anybody who knows the topic.
 - **Not a way into the network.** The hub looks a name up, checks every address it leads to, and connects to exactly those. If the computer does not find a name at once, the hub also asks
   the name server itself. If that has no answer, or one that is not allowed, it goes by the address that worked last, for a day at most. Each is checked in the same way, each time. A place is only saved with an address found just then. An address in a private
   network works only after the owner has confirmed it, and stops working when the name leads elsewhere. This computer itself (each of its addresses, on every port), link-local
   addresses and names that lead into the own network and to the internet at once are always refused. A public IPv6 address counts as the internet, also when the
   computer that has it stands in your home: it needs no confirmation, but HTTPS with a valid certificate. On the internet, only HTTPS with a valid certificate. No redirect is followed, and the page never
-  shows an answer: only delivered, refused or not reached.
+  shows an answer: only whether the message was delivered, and if not, a short reason in the hub's own words.
 - **E-mail** goes out through the owner's own mailbox, on port 465 only: encrypted from the first byte, with a valid certificate, or the server is told nothing, not even the user name.
   The mail server is looked up and checked like any other place. An address, user name or password with a line break is refused, and the text is encoded, so nothing in it can become a command,
   a header or a second recipient. The subject says only what kind of message it is. The hub greets the server without its name. The password and both addresses are encrypted; the page shows
-  the owner where the mail goes, but never the password. It can open the mailbox, so use an app password, or a mailbox made for this. Both providers can read the mail.
+  the owner where the mail goes, but never the password. It can open the mailbox, so use an app password, or a mailbox made for this. If the server refuses the
+  password, a stop is tried every 30 minutes only after the first tries, so that the provider does not lock the mailbox. Both providers can read the mail.
 - **Topic, token and the whole address** (for a webhook, its path can be a secret) are encrypted like other secrets, and not shown again. The name and port of the server, and
   the addresses in the own network that the owner confirmed, are not: they are in the database, the audit log, the log and the file `notified`, and the page shows the name. They are part of a backup; after a restore every place is off until the owner
   switches it on.

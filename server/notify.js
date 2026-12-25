@@ -26,6 +26,7 @@ const PER_HOUR = 20, RESERVE = 10; // not for stops. The reserve is for what was
 const UNANSWERED = 5, UNANSWERED_FOR = HOUR; // tries that a server took, and said nothing, and how long. It has most likely passed them on. Not for stops
 const RETRY = [MINUTE, 5 * MINUTE, 30 * MINUTE, HOUR]; // the last one again and again, for as long as the alert is open
 const RETRY_STOP = [MINUTE, 5 * MINUTE], RETRY_STOP_TAKEN = [MINUTE, 5 * MINUTE, 15 * MINUTE]; // the second if the server takes it and says nothing: it can have arrived
+const RETRY_STOP_LOGIN = [MINUTE, 5 * MINUTE, 15 * MINUTE, 30 * MINUTE]; // a mail provider can lock the mailbox after many wrong passwords
 const OVER_TRIES = 24, OVER_FOR = 24 * HOUR; // both, as a computer can sleep. After that, nobody needs to hear any more that something is over
 const SAVE_AGAIN = 10_000;
 const FAILING = 3; // tries in a row, then there is an alert in the app
@@ -103,7 +104,7 @@ function of(d) {
   working.set(d.id, (o = { last: null, arrived: -Infinity, queues: QUEUES.map(queue) }));
   return o;
 }
-const worksAgain = (w) => Object.assign(w, { fails: 0, next: 0 });
+const worksAgain = (w) => Object.assign(w, { fails: 0, next: 0, code: null });
 const secretOf = (d) => JSON.parse(S.unseal(d.secret, `notify:${d.id}`));
 
 const SUBJECT = { test: 'test', alert: 'needs attention', reminder: 'reminder', ended: 'an alert ended', over: 'an alert is over' };
@@ -180,7 +181,7 @@ function consider(d, o, w, open, t, up) {
     const got = new Set(w.sent.flatMap((x) => x.keys)), atOnce = due.some((x) => isUrgent(x[1]) && untried(x) && !got.has(nameOf(x)));
     if (!atOnce && (up - w.tryAt < MINUTE || (up < w.next && !isNew))) return;
   } else {
-    if (up < w.next && !urgent && !isNew) return;
+    if (up < w.next && !urgent && !(isNew && w.code !== 'login')) return; // with a wrong password, another alert is no reason to sign in more often
     // One alert that comes and goes must not keep the others back. Also not a pump, although it is urgent each time that it runs.
     const said = new Set(w.sent.flatMap((x) => x.keys));
     const room = due.some(([key]) => !said.has(key)) ? RESERVE : due.some((x) => isUrgent(x[1])) ? RESERVE / 2 : 0;
@@ -255,9 +256,10 @@ function result(d, o, w, error) {
     o.arrived = uptime();
     return worksAgain(w); // the other queue can still fail: the server may not take those, or not as many
   }
-  const after = w.name === 'rest' ? RETRY : code === 'unanswered' ? RETRY_STOP_TAKEN : RETRY_STOP;
+  const after = w.name === 'rest' ? RETRY : { unanswered: RETRY_STOP_TAKEN, login: RETRY_STOP_LOGIN }[code] ?? RETRY_STOP;
   w.next = uptime() + (after[w.fails] ?? after.at(-1));
   w.fails++;
+  w.code = code;
   // Only where to, never the whole address: it can be a secret.
   if (w.fails === 1) log.warn('message_not_sent', `A message to ${d.host} could not be sent (${code}). It is tried again.`, code === 'failed' ? { error } : undefined);
 }
