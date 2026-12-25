@@ -3,6 +3,7 @@
 // run inside this test, with a clock that the test moves. NOTIFY_SEED and NOTIFY_RUNS repeat or extend the random runs. The server is a pretend one on this computer (see support/pretend-net.js).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import dns from 'node:dns';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -18,6 +19,9 @@ let ahead = 0;
 Date.now = () => now() + ahead;
 performance.now = () => elapsed() + ahead;
 await import('./support/pretend-net.js');
+let begun = 0; // messages: each begins with its name being looked up
+const { lookup } = dns;
+dns.lookup = (...args) => { begun++; return lookup(...args); };
 const { col, db } = await import('../server/store.js');
 const { watch } = await import('../server/alerts.js');
 const { seal } = await import('../server/security.js');
@@ -31,7 +35,7 @@ async function rig(t, more = {}) {
   const server = http.createServer((req, res) => {
     let text = '';
     req.on('data', (c) => (text += c)).on('end', () => {
-      const m = { at: Date.now(), text: JSON.parse(text).text, isStop: /emergency stop/i.test(text) };
+      const m = { at: Date.now(), ...JSON.parse(text), isStop: /emergency stop/i.test(text) };
       r.got.push(m);
       if (r.mode === 'hangs up') return req.socket.destroy();
       if (r.mode === 200) r.arrived.push(m);
@@ -49,15 +53,30 @@ async function rig(t, more = {}) {
     for (let i = 1; i <= seconds; i++) {
       ahead += SECOND;
       watch((p) => r.states[p.id]);
+      const { length } = r.got, before = begun;
       r.hub.tick();
-      if (i % 5 === 0) await wait(3);
+      if (begun > before) { // time stands still until it is there, however slow this computer is
+        for (let n = 0; n < 400 && r.isThere && r.got.length < length + begun - before; n++) await wait(5);
+        await wait(15);
+      }
       each?.();
     }
     await wait(40);
   };
-  r.reach = (there) => fs.writeFileSync(process.env.TEST_NET, JSON.stringify({ names: { 'push.home': [HOME] }, there: there ? [HOME] : [] }));
+  r.reach = (there) => { r.isThere = there; fs.writeFileSync(process.env.TEST_NET, JSON.stringify({ names: { 'push.home': [HOME] }, there: there ? [HOME] : [] })); };
   r.stop = (id, k) => Object.assign(r.states[id], { stop: !!k, stopReason: k ? detailOf(k) : null });
   r.pump = (id, detail) => { r.states[id].waiting = detail ? [{ kind: 'pump', subject: 'dosing', label: 'A dosing pump', detail }] : []; };
+  /** An ordinary alert, that something waits for the owner. */
+  r.other = (id, detail) => { r.states[id].waiting = detail ? [{ kind: 'dosing', subject: 'dosing', label: 'Dosing', detail }] : []; };
+  /** One that comes and goes, so that there is a message about it every minute. */
+  r.flap = async (id, times) => {
+    for (let i = 0; i < times; i++) {
+      r.other(id, 'It waits.');
+      await r.pass(62);
+      r.other(id, null);
+      await r.pass(2);
+    }
+  };
   r.has = (k) => r.arrived.some((m) => m.text.includes(detailOf(k)));
   /** The most that the server got within an hour. */
   r.most = (isStop) => {
@@ -190,4 +209,74 @@ test('whatever happens, an open stop arrives soon after the server is back, and 
     assert.ok(k > 3 && r.got.length > 10);
     assert.ok(r.most(true) <= 60 && r.most(false) <= 30, `${r.most(true)} and ${r.most(false)} in an hour`);
   });
+});
+
+for (const how of ['a file that could not be written', 'a crash']) test(`a new stop right after a restart is not taken for an old one, after ${how}`, async (t) => {
+  const r = await rig(t), file = path.join(dir, 'notified'), block = `${file}.new`;
+  r.stop('b', 1);
+  await r.pass(5);
+  const old = fs.readFileSync(file), before = r.arrived.length;
+  assert.equal(before, 1);
+  if (how !== 'a crash') fs.mkdirSync(block);
+  r.stop('b', 0);
+  await r.pass(5);
+  if (how === 'a crash') fs.writeFileSync(file, old);
+  else fs.rmdirSync(block);
+  await r.start();
+  r.stop('b', 1); // for the same reason
+  await r.pass(90);
+  assert.equal(r.arrived.length, before + 1);
+  await r.start();
+  await r.pass(20 * 60);
+  assert.equal(r.arrived.length, before + 1, 'and once is enough');
+});
+
+test('other alerts: twenty messages an hour at most, the last one says so, and none keeps the others back', async (t) => {
+  const r = await rig(t);
+  await r.flap('a', 24);
+  assert.equal(r.got.length, 20);
+  assert.match(r.got[19].text, /in an hour at the latest/);
+  assert.doesNotMatch(r.got[18].text, /at the latest/);
+  r.other('b', 'It waits.');
+  await r.pass(2 * 60);
+  assert.equal(r.got.length, 21);
+  assert.match(r.got[20].text, /in Line b\./);
+  r.other('a', 'It waits.');
+  await r.pass(HOUR / SECOND);
+  assert.equal(r.got.length, 22);
+});
+
+test('other alerts: tried after 1, 5 and 30 minutes, then every hour, until they arrive', async (t) => {
+  const r = await rig(t);
+  r.mode = 502;
+  r.other('a', 'It waits.');
+  await r.pass(5 * HOUR / SECOND);
+  const gaps = r.got.slice(1).map((m, i) => Math.round((m.at - r.got[i].at) / MINUTE));
+  assert.deepEqual(gaps, [1, 5, 30, 60, 60, 60, 60].slice(0, gaps.length));
+  assert.ok(gaps.length >= 6);
+  r.mode = 200;
+  await r.pass(3 * HOUR / SECOND);
+  assert.equal(r.arrived.length, 1);
+});
+
+for (const mode of [504, 'hangs up']) test(`other alerts, and a server that takes them without an answer (${mode}): five times, always with the same id`, async (t) => {
+  const r = await rig(t);
+  r.mode = mode;
+  r.other('a', 'It waits.');
+  await r.pass(5 * HOUR / SECOND);
+  assert.equal(r.got.length, 5);
+  assert.equal(new Set(r.got.map((m) => m.id)).size, 1);
+  await r.flap('b', 24);
+  assert.equal(r.got.length, 25, 'and these tries count for the hour');
+  assert.ok(new Set(r.got.map((m) => m.id)).size > 10, 'another alert has another id');
+});
+
+test('other alerts: an error answer counts for the hour, and holds back no other alert', async (t) => {
+  const r = await rig(t);
+  r.mode = 502;
+  await r.flap('a', 25);
+  assert.equal(r.got.length, 20);
+  r.other('b', 'It waits.');
+  await r.pass(2 * 60);
+  assert.ok(r.got.length > 20);
 });

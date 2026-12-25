@@ -45,7 +45,7 @@ function read() {
   }
   return { told: {}, off: [], on: {}, sent: {} };
 }
-/** told: { destination: { key of an alert: { at, detail, quiet } } }. off: destinations that the owner switched off or removed.
+/** told: { destination: { key of an alert: { at, detail, opened, quiet } } }. off: destinations that the owner switched off or removed.
  * on: { destination: its host }, those switched on, so that the owner hears about it if the database does not know that.
  * sent: { destination: [[time, 'stop' or 'rest', keys]] }, what its server got in the last hour, so that a restart does not start the count anew */
 const known = read();
@@ -87,8 +87,12 @@ function of(d) {
   let o = working.get(d.id);
   if (o) return o;
   const up = uptime(), t = now(), sent = Array.isArray(known.sent[d.id]) ? known.sent[d.id].filter((x) => Array.isArray(x) && Number.isFinite(x[0]) && Array.isArray(x[2])) : [];
+  for (const x of sent) if (x[0] > t) { // the clock was set back. Written down, or each start would begin that hour again
+    x[0] = t;
+    unsaved = true;
+  }
   const queue = (name) => {
-    const before = sent.filter((x) => x[1] === name).map(([at, , keys]) => ({ up: up - Math.max(0, t - at), keys }));
+    const before = sent.filter((x) => x[1] === name).map(([at, , keys]) => ({ up: up - (t - at), keys }));
     return { name, first: new Map(), tried: new Map(), marks: new Map(), unanswered: new Map(), seen: new Map(), over: new Map(), sent: before, busy: false, fails: 0, next: 0, tryAt: Math.max(-Infinity, ...before.map((x) => x.up)) };
   };
   working.set(d.id, (o = { last: null, queues: QUEUES.map(queue) }));
@@ -140,7 +144,8 @@ function consider(d, o, w, open, t, up) {
   }
   for (const key of w.seen.keys()) if (!there.has(key)) w.seen.delete(key);
   const news = [...there].filter(([, a]) => isNews(a, t));
-  const due = news.filter(([key, a]) => !told[key] || (reasonOf(a) && reasonOf(a) !== told[key].detail));
+  // A stop is known by when it began, too: after a start, `told` can still have one that is over.
+  const due = news.filter(([key, a]) => !told[key] || (a.kind === 'stop' && told[key].opened !== a.opened) || (reasonOf(a) && reasonOf(a) !== told[key].detail));
   const again = d.remind ? news.filter(([key, a]) => !due.some(([k]) => k === key) && t - told[key].at >= d.remind * MINUTE) : [];
   // What ended, or was seen by the owner, is new if it comes back.
   for (const m of [w.first, w.tried, w.marks]) for (const key of m.keys()) if (!due.some(([k]) => k === key)) m.delete(key);
@@ -208,7 +213,7 @@ function settle(d, w, alerts, over) {
       if (!w.over.has(key)) ended(d, w, key, a);
       continue;
     }
-    told[key] = { at: now(), detail: reasonOf(a) };
+    told[key] = { at: now(), detail: reasonOf(a), opened: a.opened };
     w.tried.delete(key);
   }
   for (const [key, x] of over) if (w.over.get(key) === x) w.over.delete(key);
@@ -381,7 +386,7 @@ export function registerNotify(route) {
     if (!isOn(d)) {
       const before = { ...known, told: { ...known.told }, on: { ...known.on } };
       // What is open already is on the page in front of the owner.
-      known.told[d.id] = Object.fromEntries(openAlerts().filter((a) => !(a.snoozed > now())).map((a) => [keyOf(a), { at: now(), detail: reasonOf(a), quiet: true }]));
+      known.told[d.id] = Object.fromEntries(openAlerts().filter((a) => !(a.snoozed > now())).map((a) => [keyOf(a), { at: now(), detail: reasonOf(a), opened: a.opened, quiet: true }]));
       known.off = known.off.filter((x) => x !== d.id);
       for (const [id, host] of Object.entries(known.on)) if (host === d.host && !col.notify.get(id)) delete known.on[id]; // this one takes its place
       known.on[d.id] = d.host;

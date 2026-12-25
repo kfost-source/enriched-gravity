@@ -109,7 +109,7 @@ test('a simulation sends nothing, and an AI connection or a controller cannot re
   assert.ok(!/ntfy|webhook|notify/i.test(JSON.stringify(tools)));
 });
 
-test('it fails: tried again more and more slowly, an alert in the app, and then it works', async (t) => {
+test('a stop, and it fails: tried again every few minutes, an alert in the app, and then it works', async (t) => {
   const s = await setUp(t), a = await s.real('Line A');
   const { destination } = await s.on();
   s.answer = (req, res) => { res.statusCode = 503; res.end('no'); };
@@ -126,10 +126,10 @@ test('it fails: tried again more and more slowly, an alert in the app, and then 
   await s.until(3);
   const shown = (await s.alerts()).find((x) => x.kind === 'notify');
   assert.deepEqual([shown.label, shown.project], [`push.home:${s.port}`, null]);
-  await s.pass(26 * MINUTE);
+  await s.pass(2 * MINUTE);
   assert.equal(s.got.length, 3);
   s.answer = (req, res) => res.end();
-  await s.pass(6 * MINUTE);
+  await s.pass(4 * MINUTE);
   await s.until(4);
   assert.ok(!(await s.alerts()).some((x) => x.kind === 'notify'));
   await s.pass(3 * HOUR, 30 * MINUTE);
@@ -137,24 +137,6 @@ test('it fails: tried again more and more slowly, an alert in the app, and then 
   assert.doesNotMatch(s.hub.log, /geheim|\/hook/, 'the log names no secret');
   assert.match(s.hub.log, /could not be sent/);
   assert.equal(destination.failing, false);
-});
-
-test('a flood: twenty messages an hour at most, and the last one says so', async (t) => {
-  const s = await setUp(t), a = await s.real('Line A');
-  await s.on();
-  for (let i = 0; i < 24; i++) {
-    await s.press(a);
-    await s.hub.advance(61 * SECOND);
-    await s.hub.live(1);
-    await wait(100);
-    await s.release(a);
-  }
-  assert.equal(s.got.length, 20);
-  assert.match(s.got[19].body.text, /in an hour at the latest/);
-  assert.doesNotMatch(s.got[18].body.text, /at the latest/);
-  await s.press(a);
-  await s.pass(HOUR, 5 * MINUTE);
-  await s.until(21);
 });
 
 test('slow, endless and redirecting servers', async (t) => {
