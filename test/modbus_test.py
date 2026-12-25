@@ -544,6 +544,29 @@ class Running(Case):
         self.assertLess(it.value(power)[1], 0.3)
         self.assertGreater(it.value(grid)[1], 0.3)
 
+    def test_a_reading_wanted_while_others_are_read_keeps_its_value(self):
+        device = self.device({1: sunspec(*HOUSE)})
+        d = self.found(device)
+        self.soon(EVERY=0.05)
+        it = self.running(d)
+        it.results()
+        power, grid = "modbus:roof/1.ac.power", "modbus:roof/2.meter.power"
+        w, at = it.names[power][1], 40002 + 68 + 52 + 68
+        real, seen = w.device.fetch, []
+
+        def fetch(bus, wanted=None, first=()):
+            got = real(bus, wanted, first)
+            if wanted == {"1.ac.power"} and not seen:
+                seen.append(it.value(grid))  # wanted for the first time just now, and lost from here on
+                device.refuse = lambda address, count: 6 if address == at and count > 2 else 0
+            return got
+
+        w.values = real(self.bus(device))
+        w.device.fetch = fetch
+        it.value(power)
+        self.assertTrue(until(lambda: seen))
+        self.assertTrue(until(lambda: it.value(grid)[1] > 0.3))
+
     def test_a_meter_that_comes_to_the_place_of_another(self):
         roof, a, b = [common("Sunny", "Roof 5", "S1"), inverter()], [common("A", "Meter", "SA"), meter(power=100)], [common("A", "Meter", "SB"), meter(power=200)]
         device = self.device({1: sunspec(*roof, *a, *b)})
