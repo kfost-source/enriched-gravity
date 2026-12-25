@@ -19,11 +19,11 @@ export function keyFrom(name, taken, fallback) {
 /** Says why something was refused, and offers what helps: a fresh look at the project, or switching the output off. */
 function refusals(err, { reload, off }) {
   return async (e, latest) => {
-    err.replaceChildren(e.message);
-    if (e.code === 'design_changed') {
+    if (e.code === 'design_changed') { // it says "try once more", so that has to work once it is said
       await reload().catch(() => {});
       latest();
     }
+    err.replaceChildren(e.message);
     if (e.code !== 'output_not_off' || !off) return;
     err.append(' ', offButton(err, off));
   };
