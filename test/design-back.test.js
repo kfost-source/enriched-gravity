@@ -17,6 +17,7 @@ const { registerDesignBack } = await import('../server/design-back.js');
 const { KEEP } = await import('../server/design-history.js');
 const { registerAutomation } = await import('../server/automation.js');
 const { hubClock } = await import('../server/clock.js');
+const { watch } = await import('../server/alerts.js');
 const { latest, queueCommand, registerTelemetry, startTelemetry } = await import('../server/telemetry.js');
 
 after(() => {
@@ -336,6 +337,33 @@ test('a press from before an output was removed is refused once it is back, and 
     const send = (at) => call('POST /api/projects/:id/commands', { id }, { channel: 'motor', value: 70, source: simulated ? 'simulation' : 'live hardware', pressed: at });
     assert.throws(() => send(pressed), { code: 'overtaken' });
     assert.ok(send(hubClock() + 1), 'one from now counts');
+  }
+});
+
+test('a sensor that comes back is silent only once it has had time to report, and never if it never did', () => {
+  const real = Date.now, { id } = create();
+  let clock = real();
+  Date.now = () => clock;
+  try {
+    live(id, false);
+    add(id, plain);
+    add(id, { ...plain, key: 'spare', label: 'Spare' });
+    const box = board(id);
+    // Lets time pass, a second at a time, with a controller that reports every tenth.
+    const pass = (seconds, values) => { for (let i = 0; i < seconds; i++) { clock += 1000; if (i % 10 === 0) box.sync({ values, acks: [] }); watch(); } };
+    const silent = () => db.prepare("SELECT subject FROM alerts WHERE project = ? AND kind = 'silent' AND cleared IS NULL").all(id).map((a) => a.subject);
+    pass(200, { level: 33 });
+    assert.deepEqual(silent(), []);
+    design(id, { channels: [] });
+    pass(600, {});
+    back(id, list(id)[0].id);
+    assert.deepEqual(keys(id), ['level', 'spare']);
+    pass(100, {});
+    assert.deepEqual(silent(), [], 'it has only just come back');
+    pass(40, {});
+    assert.deepEqual(silent(), ['level']);
+  } finally {
+    Date.now = real;
   }
 });
 

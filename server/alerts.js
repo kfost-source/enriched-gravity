@@ -140,6 +140,11 @@ function lastLiveReading(p, channel) {
   return null;
 }
 
+/** A sensor is in the design again. It was not asked for its readings meanwhile, so its silence counts from now on. */
+export function sensorIsBack(p, channel) {
+  if (lastLiveReading(p, channel)) watched.get(p.id)?.known.set(channel, now()); // one that never reported raises nothing
+}
+
 function watchProject(p, w, t, dt, save, auto) {
   const nodes = col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView);
   const lastSeenOf = (channel) => {
