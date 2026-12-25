@@ -65,8 +65,8 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
     // Equipment may speak only when a switch changes, and then its last word holds. A controller repeats the state: once that
     // stops, the switch may have changed unheard. One that found the sensor by itself leaves out what it has not heard again
     // for long. Then the state that warns still holds, unless the controller was away since.
-    const from = live && onOff && r ? links.filter((l) => l.said?.[c.key] >= r.t - SECOND) : [], once = from.some((l) => !l.node);
-    const holds = once || (from.some((l) => r.t >= l.gone) && ((r.v ? c.warnHigh : c.warnLow) !== undefined));
+    const from = live && onOff && r ? links.filter((l) => Math.abs(l.said?.[c.key] - r.t) <= SECOND) : [], once = from.some((l) => !l.node);
+    const holds = once || (from.length > 0 && (r.v ? c.warnHigh : c.warnLow) !== undefined);
     const recent = !!r && !ahead(r.t) && t - r.t <= (onOff && !holds ? SILENT : silent);
     const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, onOff, at: r?.t };
     // `whole`: the owner named a time, and it has to pass without a break. `once`: it speaks only when it changes.
@@ -123,7 +123,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
 
 const open = new Map(); // "project kind subject" -> row
 // For each project: score is how long each problem has lasted (or, once open, has been over).
-const watched = new Map(); // project -> { source, score: Map(kind subject -> { ms, at, pro }), known: Map(channel -> time), gone: Map(link -> time) }
+const watched = new Map(); // project -> { source, score: Map(kind subject -> { ms, at, pro }), known: Map(channel -> time), before: Map(link -> { channel: time }) }
 for (const a of q.open.all()) open.set(keyOf(a.project, a), a);
 function keyOf(pid, x) {
   return `${pid} ${x.kind} ${x.subject}`;
@@ -154,10 +154,14 @@ function lastLiveReading(p, channel) {
 
 function watchProject(p, w, t, dt, save, auto) {
   const nodes = col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView);
-  // `said`: when a link last brought each sensor. `gone`: the last moment at which it had not been heard from for too long.
+  // `said`: when a link last brought each sensor. For a controller, only what it said since it was last away (or since this
+  // watching began); compared with what it had said by then, not with the clock, which can be set back.
   const links = linksOf(p.id).map((l) => {
-    if (!w.gone.has(l.id) || !(t - l.lastSeen <= SILENT)) w.gone.set(l.id, t);
-    return { ...l, gone: w.gone.get(l.id), said: Object.fromEntries(col.links.get(l.id).fields.filter((f) => f.channel && f.t).map((f) => [f.channel, f.t])) };
+    const said = Object.fromEntries(col.links.get(l.id).fields.filter((f) => f.channel && f.t).map((f) => [f.channel, f.t]));
+    if (!l.node) return { ...l, said };
+    if (!w.before.has(l.id) || !(Math.abs(t - l.lastSeen) <= SILENT)) w.before.set(l.id, said);
+    const before = w.before.get(l.id);
+    return { ...l, said: Object.fromEntries(Object.entries(said).filter(([k, at]) => at !== before[k])) };
   });
   const lastSeenOf = (channel) => {
     if (!w.known.has(channel)) w.known.set(channel, lastLiveReading(p, channel));
@@ -262,8 +266,8 @@ export function watch(stateOf = automationState) {
       dispensable(() => {
         const source = `${simulated(p)} ${p.sourceLog?.length || 0}`;
         let w = watched.get(p.id);
-        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map(), gone: new Map() }));
-        if (jumped) for (const m of [w.score, w.gone]) m.clear();
+        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map(), before: new Map() }));
+        if (jumped) for (const m of [w.score, w.before]) m.clear();
         // The other data source has its own problems: nothing carries over.
         for (const row of open.values()) if (row.project === p.id && row.simulated !== simulated(p)) close(row, t, 'source');
         watchProject(p, w, t, dt, save, auto);

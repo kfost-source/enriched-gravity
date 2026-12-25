@@ -216,6 +216,32 @@ test('a message that was still arriving counts for nothing once its address, pro
   await gone(secret);
 });
 
+test('picking a sensor of a controller again does not show what it said long ago', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const { id } = await owner.project();
+  await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
+  const node = await NodeClient.add(hub, owner, id), say = (values) => node.sync({ values: {}, readings: values });
+  await node.sync({ values: {}, found: [{ name: 'door', type: 'boolean' }] });
+  const { project } = (await owner.call('GET', `/api/projects/${id}`)).data, url = `/api/links/${project.linkList[0].id}/fields`;
+  const values = async () => (await owner.call('GET', `/api/projects/${id}`)).data.project.values;
+  assert.equal((await owner.call('POST', url, { add: [{ name: 'door' }] })).status, 200);
+  await say({ door: true });
+  assert.equal((await values()).door.v, 1);
+  await owner.call('POST', url, { remove: ['door'] });
+  assert.equal((await owner.call('POST', url, { add: [{ name: 'door', label: 'Gate' }] })).status, 200);
+  const later = await values(), key = (await owner.call('GET', `/api/projects/${id}`)).data.project.channelDefs.find((c) => c.label === 'Gate').key;
+  assert.equal(later[key], undefined);
+  await say({ door: false });
+  assert.equal((await values())[key].v, 0);
+  // Into the same sensor again: its last word went with the choice.
+  await owner.call('POST', url, { remove: ['door'] });
+  await owner.call('POST', url, { add: [{ name: 'door', to: key }] });
+  const [link] = (await owner.call('GET', `/api/projects/${id}`)).data.project.linkList;
+  assert.deepEqual(link.channels, [key]);
+  const field = (await owner.call('GET', `/api/projects/${id}/links`)).data.links.find((l) => l.id === link.id).fields[0];
+  assert.deepEqual([field.t, field.value], [null, null]);
+});
+
 test('a device gone wild is held back, and the owner can still sign in from the same address', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const { id } = await owner.project();

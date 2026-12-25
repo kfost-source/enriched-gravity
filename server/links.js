@@ -188,13 +188,14 @@ export function registerLinks(route) {
       goes.set(f.name, key);
     }
     const taken = new Set(goes.values());
-    const without = (f) => { const { channel: _, ...rest } = f; return rest; };
+    // A controller says nothing about a sensor while that is not picked, so its last word must not count when it is picked again.
+    const without = (l, f) => { const { channel: _, ...rest } = f; if (l.node) for (const k of ['t', 'value']) delete rest[k]; return rest; };
     const write = () => {
       // One sensor, one origin: whatever brought it before no longer does.
       for (const l of allOf(p.id)) {
         const fields = l.fields.map((f) => {
           if (l === link && goes.has(f.name)) return { ...f, channel: goes.get(f.name) };
-          return taken.has(f.channel) || (l === link && remove.includes(f.name)) ? without(f) : f;
+          return taken.has(f.channel) || (l === link && remove.includes(f.name)) ? without(l, f) : f;
         });
         if (fields.some((f, i) => f !== l.fields[i])) col.links.update(l.id, { fields });
       }
@@ -203,7 +204,8 @@ export function registerLinks(route) {
     if (added.length) addChannels(p, added, ctx.ip, write); // checks every field
     else transaction(write);
     // Show what is known at once, with its own time: some devices speak only a few times a day.
-    if (!p.sim?.enabled) for (const f of link.fields) if (goes.has(f.name) && f.t) ingest(p, { [f.channel]: f.value }, {}, f.t);
+    // A controller tells its state in a moment.
+    if (!p.sim?.enabled && !link.node) for (const f of link.fields) if (goes.has(f.name) && f.t) ingest(p, { [f.channel]: f.value }, {}, f.t);
     broadcast(p.id, 'nodes', {});
     return { link: view(link), revision: p.revision };
   });

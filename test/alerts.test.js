@@ -211,6 +211,27 @@ test('a link that once brought a sensor does not make the last word of its contr
   r.done();
 });
 
+test('a clock that is set back does not bring an old word back to life', () => {
+  const r = found([onOff('door', { warnAfterSec: 600 })]);
+  r.every(5, 5, 1);
+  clock -= HOUR;
+  r.every(5, 10);
+  r.pass(3300);
+  r.every(5, 3000);
+  assert.ok(!r.has('high door'), 'the controller was away since');
+  r.done();
+  // An old link that once brought the sensor is ahead of the clock now, and still not where the reading came from.
+  const s = rig([onOff('leak')]);
+  col.links.put(`l${s.id}`, { id: `l${s.id}`, projectId: s.id, name: 'Old', created: clock, lastSeen: clock, fields: [{ name: 'leak', type: 'boolean', channel: 'leak', t: clock }] });
+  clock -= HOUR;
+  s.run(15, { leak: 1 });
+  s.run(1, { leak: 0 });
+  s.run(300, {}, false);
+  assert.ok(s.open().includes('high leak'));
+  col.links.del(`l${s.id}`);
+  s.done();
+});
+
 test('what a controller said before it was away says nothing about a door or a leak afterwards', () => {
   const r = found([onOff('door', { warnAfterSec: 600 })]);
   r.every(5, 5, 1);
