@@ -159,7 +159,7 @@ test('a version that upgrades the database and then crashes is undone, with its 
   // Killed at once, so that SQLite cannot tidy up: enriched-gravity.db-wal stays behind, full of changes.
   s.add('bad', { schema: 2, after: `
     for (let i = 0; i < 500; i++) db.prepare('INSERT INTO notes VALUES (?)').run('bad '.repeat(200) + i);
-    console.log('wal bytes: ' + fs.statSync(path.join(data, '${DB}-wal')).size);
+    fs.writeSync(1, 'wal bytes: ' + fs.statSync(path.join(data, '${DB}-wal')).size + '\\n'); // on Windows, console.log would still be writing at the end
     process.kill(process.pid, 'SIGKILL');` });
   s.state({ current: 'one', change: { id: 'c2', from: 'one', to: 'bad' } });
   const log = await s.runUntil(/database from before is back/);
