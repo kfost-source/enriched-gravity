@@ -29,6 +29,8 @@ readings are simulated.*
 |---|---|---|
 | ![Dashboard with the flow through the machine, its tanks, valves and readings](docs/screenshots/dashboard.jpg) | ![Touchscreen on the 3D model](docs/screenshots/touchscreen.jpg) | ![The control screen in light colors](docs/screenshots/light.jpg) |
 
+![On a phone: the dashboard, the history of a reading and the settings of the machine](docs/screenshots/phone.jpg)
+
 ## Quick start
 
 1. **Get Node.js** 22.13 or newer from [nodejs.org](https://nodejs.org/en/download), if you don't have it. `node --version` shows
