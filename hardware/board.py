@@ -10,9 +10,9 @@ Everything else is asked. See micropython/README.md.
 NEVER TRIED WITH A REAL BOARD by this project, only with a pretend one.
 
 The Wi-Fi password and the key go to the board and nowhere else: this program keeps them in memory only, and
-hides them in everything it prints. Nothing on the board starts before the owner has approved it, and the
-approval is the first thing that is removed and the last that is written: whenever this program is cut
-off, the board starts with nothing approved, and then it touches no pin.
+hides them in everything it prints. The board's program for the hub starts nothing before the owner has approved it,
+and the approval is the first thing that is removed and the last that is written: whenever this program is cut
+off, that program starts with nothing approved, and then it touches no pin. A boot.py of the owner's still runs.
 """
 import argparse
 import base64
@@ -425,7 +425,7 @@ class Board:
             except (NoAnswer, eg_serial.Gone):
                 pass
             self.close()
-            raise OtherBoard("this is another board than the one you said yes to. Nothing was changed on it. Connect only one board, and start again")
+            raise OtherBoard("this is another board than the one that this program looked at. Nothing was changed on it. Connect only one board, and start again")
         return found
 
     def ready(self):
@@ -683,7 +683,7 @@ def set_up_wifi(board):
 # {chip: (not free: memory, USB cable or not there at all; not for outputs: they decide how it starts, or it writes there while it starts)}
 # From the makers' pages "GPIO & RTC GPIO" at docs.espressif.com, and the data sheets, "Boot Configurations".
 NEWER_ESP32 = {"S2": ((19, 20) + tuple(range(22, 33)), (0, 43, 44, 45, 46)), "S3": ((19, 20) + tuple(range(22, 33)), (0, 3, 43, 44, 45, 46)),
-               "C3": (tuple(range(12, 20)), (2, 8, 9, 20, 21)), "C6": ((12, 13) + tuple(range(24, 31)), (4, 5, 8, 9, 15, 16, 17))}
+               "C3": (tuple(range(11, 20)), (2, 8, 9, 20, 21)), "C6": ((12, 13) + tuple(range(24, 31)), (4, 5, 8, 9, 15, 16, 17))}
 
 
 class Pins:
@@ -711,6 +711,8 @@ class Pins:
             raise ValueError("A Pico W has GPIO 0 to 22 and 26 to 28 for you. These are the GP numbers, not the places along the edge.")
         if pin in self.fixed or (self.fixed and pin > max(self.fixed + self.moves + (48 if self.newer == "S3" else 0,))):
             raise ValueError("GPIO %d of an ESP32-%s is not free: it belongs to the memory or to the USB cable, or does not exist." % (pin, self.newer))
+        if self.newer == "S2" and pin == 46 and wire:
+            raise ValueError("GPIO 46 of an ESP32-S2 can only read, not ask a thermometer.")
         if output and pin in self.moves:
             raise ValueError("GPIO %d of an ESP32-%s moves by itself, or decides how it starts, each time it is switched on. An output there could run for a moment. Take another." % (pin, self.newer))
         if self.esp32 and (pin > 39 or 6 <= pin <= 11 or pin in (1, 3, 20, 24, 28, 29, 30, 31)):
@@ -740,6 +742,8 @@ class Pins:
                 raise ValueError("On a Pico W, SDA is an even GP number and SCL an odd one of the same bus, such as 4 and 5, or 2 and 3.")
         elif self.esp32 and max(sda, scl) >= 34:
             raise ValueError("GPIO 34 to 39 of an ESP32 cannot be used for this.")
+        elif self.newer == "S2" and 46 in (sda, scl):
+            raise ValueError("GPIO 46 of an ESP32-S2 cannot be used for this.")
         return {"i2c_bus": bus, "scl": scl, "sda": sda}
 
     def one(self, answer, output=False, wire=False):
@@ -985,7 +989,8 @@ class Setup:
     def __init__(self, args):
         self.args = args
         self.board = self.info = None
-        self.state = "untouched"  # then "stopped", "clearing", "cleared", "approved", "started", "done"
+        self.state = "untouched"  # then "stopped", "clearing", "cleared", "approved", "started", "failed", "done"
+        self.halted = False  # was the program on the board stopped, and the board not restarted since? Its pins stay as they were
         self.said = None  # what the board said when it was stopped
         self.own = []     # programs of the owner that still start with the board
         self.paired = self.pairing = self.old = None
@@ -1085,7 +1090,10 @@ class Setup:
         controller, theirs, said = self.info["ours"] or self.old, self.theirs(), ""
         for last in (False, False, True):
             try:
-                said += self.board.ready()
+                self.halted = True
+                said += self.board.enter()
+                self.board.check()
+                self.board.run(TOOLS)
                 if self.state == "stopped":
                     self.state = "clearing"
                 if "approved.json" in theirs and self.board.ask("print(json.dumps(eg_there('approved.json')))", proper=is_yes_or_no):
@@ -1107,6 +1115,7 @@ class Setup:
                 self.board.reopen()
         # The watchdog of a controller that ran goes on until the board restarts.
         self.board.restart()
+        self.halted = False
         self.board.ready()
         self.look_out(said)
 
@@ -1198,8 +1207,12 @@ class Setup:
                 if text:
                     print("  the board: %s" % text[:300])
                 if "MemoryError" in text and "sync failed" not in text:  # at a sync, it tries again by itself
+                    self.state = "failed"
                     raise DeviceError(text)
-                if "[board] not started" in text or "[board] no connection to a hub" in text:
+                if "[board] no connection to a hub" in text:  # it runs all the same, and keeps its outputs safe
+                    raise DeviceError("the board cannot use what it was given to reach the hub")
+                if "[board] not started" in text:
+                    self.state = "failed"
                     raise DeviceError("the board does not start its program")
             line = line[-4096:]
         return False
@@ -1285,6 +1298,23 @@ class Setup:
             print("\nThe earlier key of this board still works. Remove it in the app at %s: Hardware tab, Controllers, the one with %s below its name." % (
                 clean(self.info["link"].get("EG_URL", "the old hub")), clean(self.old)), file=to)
 
+    def let_go(self):
+        """Restart the board, so that its own program goes on. Returns whether that was done."""
+        if not self.board.port:
+            return False
+        print("The board is started again. That can take 20 seconds ...", file=sys.stderr)
+        try:
+            self.board.enter()
+        except (KeyboardInterrupt, DeviceError, Help, eg_serial.SerialError):
+            return False
+        try:
+            self.board.run("import machine\nmachine.reset()", 1)
+        except (NoAnswer, eg_serial.Gone):
+            return True  # it restarts, so it gives no answer
+        except (KeyboardInterrupt, DeviceError, Help, eg_serial.SerialError):
+            pass
+        return False
+
     def give_up(self):
         """Something went wrong, or Ctrl+C. Leave the board in a state that is safe, and say which."""
         if self.state == "stopped" and self.said is None:
@@ -1292,35 +1322,31 @@ class Setup:
         elif self.state == "stopped" and not self.board.port:
             print("The board was not changed. If it does not go on with its program, unplug it and plug it in again.", file=sys.stderr)
         elif self.state == "stopped":
-            goes_on = False
-            try:
-                self.board.enter()
-                self.board.run("import machine\nmachine.reset()", 1)
-            except (NoAnswer, eg_serial.Gone):
-                goes_on = True  # it restarts, so it gives no answer
-            except (DeviceError, Help, eg_serial.SerialError):
-                pass
-            if goes_on:
+            if self.let_go():
                 print("The board was not changed. If it does not go on with its program, unplug it and plug it in again.", file=sys.stderr)
             else:
                 print("The board was not changed, but its program may be stopped, and an output that was on may still be on. Unplug it and plug it in again.", file=sys.stderr)
         elif self.state == "untouched" and self.info:
             print("The board was not changed. It goes on with its own program.", file=sys.stderr)
         elif self.state == "clearing":
-            print("The board may have lost its approval. Without it, the program for your hub touches no pin. Nothing else on it was changed. Start this program again when you are ready.", file=sys.stderr)
+            print("The board may have lost its approval. Without it, the program for your hub touches no pin. With it, the board works as before. Nothing else on it was changed. Start this program again when you are ready.", file=sys.stderr)
         elif self.state == "cleared":
             print("Nothing on the board is approved, so the program for your hub touches no pin. Start this program again when you are ready.", file=sys.stderr)
         elif self.state == "approved":
             print("If the approval has arrived, the board begins when it is plugged in again. To stop that, start this program again.", file=sys.stderr)
         elif self.state == "started":
             print("The board is running now and may switch its outputs. To stop it, unplug it.", file=sys.stderr)
+        elif self.state == "failed":
+            print("The program for your hub does not run now. The board tries again at each start, and may switch its outputs then.", file=sys.stderr)
+        if self.halted and self.state in ("clearing", "cleared") and not self.let_go():
+            print("ATTENTION: an output that was on may still be on. Unplug the board and plug it in again.", file=sys.stderr)
         if self.own and self.state in ("clearing", "cleared"):
             print("Your own %s may still be there and start with the board, with whatever pins it uses." % " and ".join(self.own), file=sys.stderr)
-        if self.state in ("cleared", "approved", "started"):
+        if self.state in ("cleared", "approved", "started", "failed"):
             self.old_key(sys.stderr)
         if self.pairing and not self.paired:
             print("If \"%s\" is listed in the app all the same (Hardware tab, Controllers), remove it there and make a new code." % self.pairing, file=sys.stderr)
-        if self.paired and self.state not in ("approved", "started"):
+        if self.paired and self.state not in ("approved", "started", "failed"):
             print("The code is used up: make a new one. In the app, remove \"%s\" on the Hardware tab, under Controllers." % self.paired, file=sys.stderr)
 
 

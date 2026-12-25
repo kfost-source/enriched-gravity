@@ -287,12 +287,12 @@ class TheWholeWay(Rig):
         self.installed()
         self.start()
         self.running()
-        real, stops = board.Board.ready, []
+        real, stops = board.Board.enter, []
 
-        def ready(it):
+        def enter(it):
             stops.append(1)
-            return real(it) + ("[fail-safe] FAILED" if len(stops) == 1 else "")
-        with mock.patch.object(board.Board, "ready", ready):
+            return real(it) + ("[fail-safe] FAILED" if len(stops) == 2 else "")
+        with mock.patch.object(board.Board, "enter", enter):
             code, said = self.set_up(ANSWERS[:2] + [("ATTENTION", "")] + ANSWERS[2:])
         self.assertIn("ATTENTION", said)
         self.assertIn("The board starts", said)
@@ -425,7 +425,7 @@ class TheWholeWay(Rig):
             self.running()
             restarts = pretend.restarts
             code, said = self.set_up()
-        self.assertRegex(said, "Stopped: the board says: RuntimeError: odd\nThe board was not changed. If it does not go on")
+        self.assertRegex(said, "Stopped: the board says: RuntimeError: odd\n.*\nThe board was not changed. If it does not go on")
         self.running()
         self.assertGreater(pretend.restarts, restarts)
 
@@ -441,7 +441,7 @@ class TheWholeWay(Rig):
             pretend.power()
             return "yes"
         code, said = self.set_up([(q, swap if q == "Set it up anew" else a) for q, a in ANSWERS])
-        self.assertIn("another board than the one you said yes to", said)
+        self.assertIn("another board than the one that this program looked at", said)
         self.assertEqual((code, self.files()), (1, before))
         self.running()  # and it works on
 
@@ -456,6 +456,79 @@ class TheWholeWay(Rig):
         self.assertIn("Your own boot.py and main.py may still be there", said)
         self.assertNotIn("the board touches no pin", said)
         self.assertEqual(self.after_a_new_start()[0], [21, 1], "it does start")
+
+    def test_stopped_while_it_clears_the_board_the_program_of_the_owner_does_not_hang(self):
+        """Its output is on, and nobody would watch over it."""
+        real = board.Board.restart
+
+        def again(it):
+            if len(times) == 1:
+                times.append(1)
+                raise KeyboardInterrupt
+            times.append(1)
+            real(it)
+        for good in (True, False):
+            with self.subTest(good):
+                shutil.rmtree(self.folder, True)
+                self.put("main.py", self.OWN)
+                pretend, times = self.start(), []
+                self.running()
+                give = board.Setup.let_go if good else lambda it: False
+                with mock.patch.object(board.Board, "restart", again), mock.patch.object(board.Setup, "let_go", give):
+                    code, said = self.set_up()
+                self.assertEqual(code, 130)
+                if good:
+                    self.assertNotIn("may still be on", said)
+                    self.assertEqual(pretend.restarts, 2, "once after the look, once now")
+                else:
+                    self.assertIn("ATTENTION: an output that was on may still be on. Unplug", said)
+                pretend.off()
+
+    def test_a_board_that_cannot_be_started_again(self):
+        """No answer to being stopped is no sign that it restarted. And a second Ctrl+C leaves the words that follow."""
+        for error in (board.NoAnswer("x"), KeyboardInterrupt()):
+            one = board.Setup(mock.Mock())
+            one.board, one.state, one.said, one.paired = mock.Mock(), "stopped", "", "Test"
+            one.board.enter.side_effect = error
+            with self.subTest(type(error)), contextlib.redirect_stderr(io.StringIO()) as out:
+                one.give_up()
+            self.assertIn("an output that was on may still be on", out.getvalue())
+            self.assertIn("The code is used up", out.getvalue())
+            one.board.run.assert_not_called()
+
+    def test_a_warning_is_not_lost_when_the_board_restarts_in_the_middle(self):
+        self.installed()
+        self.start()
+        self.running()
+        enter, check, calls = board.Board.enter, board.Board.check, []
+
+        def entering(it):
+            calls.append("enter")
+            return enter(it) + ("[fail-safe] FAILED" if calls.count("enter") == 2 else "")
+
+        def checking(it):
+            if calls.count("enter") == 2 and "check" not in calls:
+                calls.append("check")
+                raise board.NoAnswer("gone for a moment")
+            return check(it)
+        with mock.patch.object(board.Board, "enter", entering), mock.patch.object(board.Board, "check", checking):
+            code, said = self.set_up(ANSWERS[:2] + [("ATTENTION", "")] + ANSWERS[2:])
+        self.assertIn("ATTENTION", said)
+        self.assertIn("The board starts", said)
+
+    def test_a_program_that_does_not_start_is_not_called_running(self):
+        for line in (b"[board] not started: x\n", b"MemoryError: memory allocation failed\n"):
+            self.start()
+            real = board.Setup.wait
+
+            def wait(it):
+                it.board.fill, it.board.buffer = lambda: line, b""
+                return real(it)
+            with self.subTest(line), mock.patch.object(board.Setup, "wait", wait):
+                code, said = self.set_up()
+            self.assertIn("The program for your hub does not run now", said)
+            self.assertNotIn("The board is running now", said)
+            self.pretend.off()
 
     def test_stopping_it_at_the_end_says_that_the_board_runs(self):
         self.start()
@@ -659,7 +732,7 @@ class Parts(unittest.TestCase):
         self.assertEqual((old.one("34"), new.one("12", True), old.one("25", True)), (34, 12, 25))
         chip = lambda name: board.Pins({"machine": "Generic %s module with %s" % (name, name), "platform": "esp32"})
         for name, never, no_output, free in (("ESP32S3", (19, 20, 22, 26, 32, 49, 400), (0, 3, 45, 46), (1, 21, 33, 48)), ("ESP32S2", (20, 25, 30, 47), (0, 46), (1, 33)),
-                                             ("ESP32C3", (12, 18, 19, 22), (2, 8, 9, 21), (0, 10)), ("ESP32C6", (12, 13, 24, 31), (8, 9, 15), (0, 23))):
+                                             ("ESP32C3", (11, 12, 18, 19, 22), (2, 8, 9, 21), (0, 10)), ("ESP32C6", (12, 13, 24, 31), (8, 9, 15), (0, 23))):
             pins = chip(name)
             for pin in never:
                 self.assertRaises(ValueError, pins.one, str(pin))
@@ -668,6 +741,8 @@ class Parts(unittest.TestCase):
                 self.assertEqual(pins.one(str(pin)), pin)
             for pin in free:
                 self.assertEqual(pins.one(str(pin), True), pin)
+        self.assertRaises(ValueError, chip("ESP32S2").two, "46 4")
+        self.assertRaises(ValueError, chip("ESP32S2").one, "46", wire=True)
         self.assertRaises(ValueError, board.Pins({"machine": "Generic ESP32S3 module with Octal-SPIRAM with ESP32S3", "platform": "esp32"}).one, "35")
         self.assertRaises(ValueError, board.Pins({"machine": "Generic ESP32 module with SPIRAM with ESP32", "platform": "esp32"}).one, "16")
         with contextlib.redirect_stdout(io.StringIO()) as out:
