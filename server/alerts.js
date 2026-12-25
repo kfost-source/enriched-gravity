@@ -20,7 +20,7 @@ const HOLD = MINUTE, HOLD_SWITCH = 10_000; // an on/off sensor (a leak, a door) 
 const HOLD_BACK = 2 * MINUTE; // on a poor connection, one word is not yet "back"
 const LIMIT_BACK = 15 * MINUTE; // an output that keeps running into its limit is one alert
 const GRACE = 3 * MINUTE; // after a start or a sleep, time for controllers to come back
-const WAITING = [['dosing', 'dosing', 'Dosing'], ['off', 'dosing', 'Dosing'], ['off', 'plan', 'Dosing'], ['off', 'schedules', 'Schedules and rules']];
+const WAITING = [['dosing', 'dosing', 'Dosing'], ['off', 'dosing', 'Dosing'], ['off', 'plan', 'Dosing'], ['off', 'schedules', 'Schedules and rules'], ['pump', 'dosing', 'A dosing pump']];
 const KEEP_DAYS = 365, KEEP_EACH = 5000;
 
 const q = {
@@ -47,7 +47,7 @@ const q = {
  * 'bad' (a problem), 'ok' (clearly none), 'between' (too close to call) or 'unknown' (nothing recent
  * to go by). What is not in the list at all does not exist any more.
  */
-export function look(project, readings, nodes, t, lastSeenOf = () => null, auto = null, links = [], quiet = {}, arrived = {}) {
+export function look(project, readings, nodes, t, lastSeenOf = () => null, auto = null, links = [], quiet = {}, arrived = {}, backAt = () => undefined) {
   const out = [];
   const live = !project.sim?.enabled;
   // A time in the future was written before the clock was set back, so it proves nothing about now.
@@ -61,7 +61,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
     // A program that repeats its readings vouches for an old one, too: some sensors speak once an hour. It leaves out those that are gone.
     const recent = !!r && r.t !== null && !ahead(r.t) && (t - r.t <= silent || (repeated && t - heard <= SILENT));
     const onOff = c.type === 'boolean';
-    const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, onOff, at: r?.t };
+    const about = { subject: c.key, label: c.label, unit: onOff ? '' : c.unit, hold: onOff ? HOLD_SWITCH : HOLD, back: onOff ? HOLD_SWITCH : HOLD, onOff, at: heard };
     const v = r?.v, span = c.max - c.min;
     // To end, a value has to be back inside by a margin: 2% of the scale, or less in a narrow band.
     const band = c.warnLow !== undefined && c.warnHigh !== undefined ? c.warnHigh - c.warnLow : span;
@@ -82,7 +82,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
       // When the controller it came from is away, that is the alert. An old controller that listed the
       // sensor once, before another took over, does not count. (After a restart, its time can be a minute old.)
       const away = !online || here.some((n) => !n.online && n.channels.includes(c.key) && !(seen > n.lastSeen + (n.quiet ?? SILENT)));
-      if (seen) out.push({ ...about, kind: 'silent', hold: 0, back: HOLD_BACK, onOff: false, at: seen, value: Math.min(seen, t), bound: null, unit: '', state: ahead(seen) ? (away ? 'unknown' : 'bad') : t - seen <= FRESH ? 'ok' : away ? 'unknown' : t - seen > gone ? 'bad' : 'between' });
+      if (seen) out.push({ ...about, kind: 'silent', hold: 0, back: HOLD_BACK, onOff: false, at: seen, value: Math.min(seen, t), bound: null, unit: '', state: ahead(seen) ? (away ? 'unknown' : 'bad') : t - seen <= FRESH ? 'ok' : away ? 'unknown' : t - seen > gone && !(t - backAt(c.key) <= gone && !ahead(backAt(c.key))) ? 'bad' : 'between' });
     }
   }
   if (live) for (const n of here) if (n.lastSeen && !n.node) out.push({ kind: 'offline', subject: n.id, label: n.name, unit: '', hold: 0, back: HOLD_BACK, at: n.lastSeen, value: Math.min(n.lastSeen, t), bound: null, state: n.online ? 'ok' : ahead(n.lastSeen) || t - n.lastSeen > (n.quiet ?? SILENT) ? 'bad' : 'between' });
@@ -94,7 +94,8 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
     // no other one opens. One about something that is off ends if the owner leaves it off; one about a dose that was cut off stays.
     for (const [kind, subject, label] of WAITING) {
       const x = auto.waiting?.find((w) => w.kind === kind && w.subject === subject);
-      out.push({ ...about, kind, subject, label, hold: 0, back: 0, atOnce: true, state: x && !auto.stop ? 'bad' : x || auto.unreadable || (auto.stop && kind === 'dosing') ? 'unknown' : 'ok', detail: x?.detail ?? null });
+      const isPump = kind === 'pump'; // one that nobody stops is worse than a stop, and a relay that chatters is one alert
+      out.push({ ...about, kind, subject, label, hold: 0, back: isPump ? HOLD : 0, atOnce: true, state: x && !x.isUnsure && (isPump || !auto.stop) ? 'bad' : x || (!isPump && auto.unreadable) || (auto.stop && kind === 'dosing') ? 'unknown' : 'ok', detail: x?.detail ?? null });
     }
     const limited = new Map(auto.limited.map((x) => [x.key, x.reason]));
     for (const c of project.channels) {
@@ -113,7 +114,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
 
 const open = new Map(); // "project kind subject" -> row
 // For each project: score is how long each problem has lasted (or, once open, has been over).
-const watched = new Map(); // project -> { source, score: Map(kind subject -> { ms, at, pro }), known: Map(channel -> time) }
+const watched = new Map(); // project -> { source, score: Map(kind subject -> { ms, at, pro }), known: Map(channel -> time), back: Map(channel -> time) }
 for (const a of q.open.all()) open.set(keyOf(a.project, a), a);
 function keyOf(pid, x) {
   return `${pid} ${x.kind} ${x.subject}`;
@@ -142,6 +143,13 @@ function lastLiveReading(p, channel) {
   return null;
 }
 
+/** A sensor is in the design again. Nobody took its readings meanwhile, so it gets time to report before it is called silent. */
+export function sensorIsBack(pid, channel) {
+  const w = watched.get(pid);
+  w?.known.delete(channel); // its last reading can be newer than what was looked up at the start
+  w?.back.set(channel, now());
+}
+
 function watchProject(p, w, t, dt, save, auto) {
   const nodes = col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView);
   const lastSeenOf = (channel) => {
@@ -151,7 +159,7 @@ function watchProject(p, w, t, dt, save, auto) {
   };
   const exists = new Set();
   let changed = false;
-  for (const x of look(p, latest(p.id), nodes, t, lastSeenOf, auto, linksOf(p.id), quietOf(p.id), arrivals(p.id))) {
+  for (const x of look(p, latest(p.id), nodes, t, lastSeenOf, auto, linksOf(p.id), quietOf(p.id), arrivals(p.id), (channel) => w.back.get(channel))) {
     const k = keyOf(p.id, x);
     let row = open.get(k);
     exists.add(k);
@@ -218,7 +226,7 @@ function watchProject(p, w, t, dt, save, auto) {
     }
     w.score.delete(k);
   }
-  const kept = (row) => !auto && ['stop', 'limited', 'unprotected', 'dosing', 'off'].includes(row.kind); // not known now is not over
+  const kept = (row) => !auto && ['stop', 'limited', 'unprotected', 'dosing', 'off', 'pump'].includes(row.kind); // not known now is not over
   for (const [k, row] of open) if (row.project === p.id && !exists.has(k) && !kept(row)) close(row, t, 'removed');
   if (changed) broadcast(p.id, 'alerts', {});
 }
@@ -246,7 +254,7 @@ export function watch(stateOf = automationState) {
       dispensable(() => {
         const source = `${simulated(p)} ${p.sourceLog?.length || 0}`;
         let w = watched.get(p.id);
-        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map() }));
+        if (w?.source !== source) watched.set(p.id, (w = { source, score: new Map(), known: new Map(), back: new Map() }));
         if (jumped) w.score.clear();
         // The other data source has its own problems: nothing carries over.
         for (const row of open.values()) if (row.project === p.id && row.simulated !== simulated(p)) close(row, t, 'source');

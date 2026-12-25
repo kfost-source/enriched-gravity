@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Cryptographic and HTTP hardening primitives. Node built-ins only.
 import crypto from 'node:crypto';
+import net from 'node:net';
 import { cfg, masterKey } from './config.js';
 import { uptime } from './clock.js';
 
@@ -180,6 +181,20 @@ export function clientIp(req) {
     if (xff.length) return xff[xff.length - 1]; // the entry our own proxy appended
   }
   return req.socket.remoteAddress || 'unknown';
+}
+
+/**
+ * What counts as one place when requests are counted. A home or a rented server gets a whole IPv6 network
+ * of 2^64 addresses, so there the network counts, not the address.
+ */
+export function placeOf(ip) {
+  const plain = String(ip).split('%')[0].toLowerCase();
+  if (!net.isIPv6(plain)) return plain;
+  // An IPv4 address at the end takes the place of two groups.
+  const [head, tail] = plain.replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_, a, b, c, d) => `${(a * 256 + +b).toString(16)}:${(c * 256 + +d).toString(16)}`).split('::').map((half) => (half ? half.split(':') : []));
+  const groups = (tail ? [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail] : head).map((g) => parseInt(g, 16));
+  if (groups[5] === 0xffff && !groups.slice(0, 5).some(Boolean)) return [groups[6] >> 8, groups[6] & 255, groups[7] >> 8, groups[7] & 255].join('.'); // IPv4 in another form
+  return `${groups.slice(0, 4).map((g) => g.toString(16)).join(':')}::/64`;
 }
 
 export function parseCookies(req) {

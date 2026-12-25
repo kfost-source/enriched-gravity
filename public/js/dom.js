@@ -106,12 +106,19 @@ export function icon(name, size = 18) {
 /* ---------- toasts and modals ---------- */
 
 let toastHost;
-export function toast(message, kind = '') {
+/** @param action { label, run } a button in it, for example "Undo". It then stays longer, and the next one with a button takes its place. */
+export function toast(message, kind = '', action = null) {
   if (!toastHost) toastHost = document.body.appendChild(h('div.toasts', { role: 'status', 'aria-live': 'polite', style: { 'pointer-events': 'none' } }) /* never in the way of a button under it */);
   for (const old of [...toastHost.children]) if (old.textContent === message) old.remove(); // said again, it is said once
   const t = h('div.toast', { class: kind }, message);
+  if (action) {
+    for (const old of toastHost.querySelectorAll('.with-action')) old.remove();
+    t.className += ' with-action row between';
+    t.style.pointerEvents = 'auto';
+    t.replaceChildren(h('span', message), h('button.btn.sm', { type: 'button', on: { click: () => { t.remove(); action.run(); } } }, action.label));
+  }
   toastHost.append(t);
-  setTimeout(() => t.remove(), kind === 'bad' ? 7000 : 3800);
+  setTimeout(() => t.remove(), action ? 10_000 : kind === 'bad' ? 7000 : 3800);
 }
 
 // The dialogs that are open, the topmost last. One thing may be needed whatever is open: the emergency

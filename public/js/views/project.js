@@ -410,7 +410,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         for (const w of selWidgets) if (times[w.key] !== undefined && times[w.key] !== w.time) w.update(values[w.key], times[w.key]);
       },
       onValues(v, t) {
-        twin?.setValues(values, true);
+        twin?.setValues(values, isFresh());
         for (const w of selWidgets) if (v[w.key] !== undefined) w.update(v[w.key], t);
       },
       onDesign(changed) {
@@ -419,7 +419,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         const extent = extentKey(project.scene);
         twin?.setScene(project.scene, project.channelDefs, extent === lastExtent);
         lastExtent = extent;
-        twin?.setValues(values, true);
+        twin?.setValues(values, isFresh());
         select(project.scene.objects.some((o) => o.id === selected) ? selected : null);
         toast('The twin was updated', 'ok');
       },
@@ -587,7 +587,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         const def = project.channelDefs.find((x) => x.key === c.channel), off = !!def && c.value === offValue(def);
         const text = { sent: 'Delivered to the controller…', acked: off && project.safeUnknown ? OWN_SAFE : 'Applied', superseded: '',
           expired: off ? 'The controller never confirmed this. Check at the equipment that it is off.' : c.why ? `The controller did not carry this out: ${c.why}` : 'Not confirmed: cancelled, or the controller did not check in or did not carry it out' }[c.status];
-        if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' && text !== OWN_SAFE ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired');
+        if (text !== undefined) widgets.get(c.channel)?.note(c.by && c.by !== 'owner' && c.status === 'acked' && text !== OWN_SAFE ? `Applied by ${c.by.replace(/^ai:/, '')}` : text, c.status === 'expired', c.id);
       },
       destroy: () => (open = false),
     };
@@ -861,6 +861,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
         if (e.code !== 'cancelled') toast(e.message, 'bad');
       }
     };
+    const changes = h('div');
+    let list;
+    if (mayAdd()) import('./design-changes.js').then((m) => { list = m.changesCard(changes, id); }).catch((e) => changes.replaceChildren(h('p.error', e.message)));
     const card = (title, ...kids) => h('section.card.mt', h('h2', { style: { 'margin-bottom': '14px' } }, title), ...kids);
     body.append(
       h('section.card', h('h2', { style: { 'margin-bottom': '14px' } }, 'Project'), h('div.col.gap-lg', field('Name', name), field('Description', desc))),
@@ -870,10 +873,11 @@ export function projectView(main, id, firstTab, known, saved = null) {
       h('section.card.mt-lg', h('div.row.between.top', h('div.grow', h('h2', 'Let AI agents send commands'),
         h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Off by default. When on, a connection that also holds the “control” permission can set this project’s actuators within their limits. Every command is recorded in the audit log. Turning this on asks for your authenticator code.'),
         h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Turning it off only stops new commands from agents. What is already running keeps running: switch it off yourself', hasOutputs(project) ? ', or press “Emergency stop” at the top of this page' : '', '.', isMachine(project) ? ' This app cannot stop the machine: use the red button on it.' : '')), aiSwitch)),
+      changes,
       h('section.card.mt', { style: { 'border-color': 'rgba(255,107,107,0.3)' } }, h('div.row.between.wrap', h('div', h('h2', 'Delete project'), h('p.muted', { style: { 'margin-top': '6px' } }, 'Removes the twin, history and controller keys from this hub.')),
         h('button.btn.danger', { type: 'button', on: { click: remove } }, icon('trash', 15), 'Delete'))));
     const form = keepForm(() => [project.name, project.description, project.settings]);
-    return { onDesign() { aiSwitch.setAttribute('aria-checked', String(!!project.aiControl)); form.check(); } };
+    return { onDesign() { aiSwitch.setAttribute('aria-checked', String(!!project.aiControl)); form.check(); list?.refresh(); } };
   }
 
   const VIEWS = { twin: twinTab, dashboard: dashboardTab, history: historyTab, plants: plantsTab, automation: automationTab, dosing: dosingTab, guide: guideTab, hardware: hardwareTab, ai: aiTab, settings: settingsTab };

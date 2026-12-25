@@ -133,6 +133,9 @@ class Sources(unittest.TestCase):
             sources[0].set_up = unittest.mock.Mock(return_value=None)
             home.start(types.SimpleNamespace(**dict(vars(args), add="one")))
             self.assertIsNone(sources[0].set_up.call_args[0][2])
+            sources[0].check_settings, sources[0].repair = unittest.mock.Mock(side_effect=[ValueError("odd"), None]), lambda kept: "mended"
+            self.assertEqual(home.in_order(sources[0], {"one": "bad"}), "mended")
+            self.assertIn("one is left out in part: odd", self.log[-1])
             # Sources are closed also if the program can't start, and one that hangs doesn't hold it up.
             waiting = threading.Event()
             self.addCleanup(waiting.set)

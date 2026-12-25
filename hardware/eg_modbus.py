@@ -21,6 +21,10 @@ REFUSALS = {1: "it does not know this function", 2: "it has no such register", 3
 FORMATS = {"int16": (1, ">h"), "uint16": (1, ">H"), "int32": (2, ">i"), "uint32": (2, ">I"), "float32": (2, ">f"), "int64": (4, ">q"), "uint64": (4, ">Q"), "float64": (4, ">d")}
 
 
+class Late(OSError):
+    """The time for everything together is over. Nothing was asked, so the connection is still good."""
+
+
 class Refused(OSError):
     """The device answered, but not with registers."""
 
@@ -53,6 +57,9 @@ class Modbus:
     def __init__(self, host, port=502, seconds=ANSWER_SECONDS, total=None):
         self.host, self.port, self.seconds, self.sock, self.count, self.number = host, port, seconds, None, 0, 0
         self.answered = False  # in Modbus, ever
+        self.limit(total)
+
+    def limit(self, total):
         self.end = time.monotonic() + total if total else None
 
     def open(self):
@@ -102,7 +109,7 @@ class Modbus:
         if function not in (HOLDING, INPUT) or not 0 < count <= MOST or not 0 <= address <= 65536 - count or not 0 <= unit <= 255:
             raise ValueError("not a proper request")
         if self.end is not None and time.monotonic() > self.end:
-            raise OSError("it takes too long")
+            raise Late("it takes too long")
         self.open()
         self.number = self.number % 65535 + 1
         try:

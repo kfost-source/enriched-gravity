@@ -6,12 +6,13 @@ import crypto from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TANK } from '../../tools/lib/designs.js';
+import { freePort } from '../../tools/lib/ports.js';
 
+export { freePort };
 export const ROOT = path.resolve(import.meta.dirname, '../..');
 export const PASSWORD = 'correct horse battery staple 42';
 export const SECOND = 1000;
@@ -28,20 +29,6 @@ export const cleanEnv = (extra = {}) => ({
 });
 export const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'eg-test-'));
 export const removeDir = (dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
-
-/** Free now, and below the ports that the system hands out by itself: another program could get one of those
- *  before the hub starts. */
-export async function freePort() {
-  for (let i = 0; i < 100; i++) {
-    const port = crypto.randomInt(11_000, 32_000); // not 10080, which fetch and browsers refuse
-    const free = await new Promise((resolve) => {
-      const s = net.createServer().on('error', () => resolve(false));
-      s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
-    });
-    if (free) return port;
-  }
-  throw new Error('No free port found.');
-}
 
 function totp(secretB32, at) {
   let bits = '';

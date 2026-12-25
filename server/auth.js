@@ -77,13 +77,12 @@ function deviceFromCookie(ctx) {
   return col.devices.find((d) => d.tokenHash === h) || null;
 }
 
-/** Issue (or rotate) the long-lived device token. Only its hash is stored. */
-function bindDevice(ctx, device) {
-  const raw = S.rid(32);
+/** Issue (or rotate) the long-lived device token, or go on with the one it has. Only its hash is stored. */
+function bindDevice(ctx, device, raw = S.rid(32)) {
   const bound = { ...device, tokenHash: S.sha256(raw), lastSeen: now(), ip: ctx.ip, ua: ua(ctx) };
   transaction(() => {
     col.devices.put(bound.id, bound);
-    killSessions((s) => s.deviceId === bound.id); // they hold the old token and are of no more use
+    killSessions((s) => s.deviceId === bound.id); // one device has one sign-in
   });
   S.setCookie(ctx.res, cfg.cookie.device, raw, 400 * 86_400);
   return bound;
@@ -237,6 +236,26 @@ export async function confirmPassword(ctx, given) {
   if (!col.sessions.get(ctx.session.hash)) throw new HttpError(401, 'unauthenticated');
 }
 
+const recoveryIndex = (o, code) => o.recovery.indexOf(S.sha256(S.normalizeRecovery(code)));
+
+/**
+ * Why this attempt to sign in has to wait, or null. Strangers must not be able to use up what the owner needs: a trusted
+ * browser has its own allowance, and only attempts with nothing to show for themselves share the one for everybody.
+ */
+function signInRefusal(ctx, o, code) {
+  const known = deviceFromCookie(ctx), place = S.placeOf(ctx.ip);
+  const wait = 'Too many sign-in attempts. Wait 15 minutes.';
+  if (known?.status === 'trusted') return S.rateLimit(`login-device:${known.id}`, 10, 15 * 60_000) ? null : wait;
+  // Nobody guesses a recovery code. A limit for each keeps whoever found one from guessing the password with it.
+  const found = o.recovery[recoveryIndex(o, code)];
+  if (found) return S.rateLimit(`login-recovery:${found}`, 10, 3_600_000) ? null : 'Too many sign-in attempts with this recovery code. Wait an hour, or use another one.';
+  if (!S.rateLimit(`login:${place}`, 10, 15 * 60_000)) return wait;
+  // Where the owner is signed in right now, the limit for that place is enough.
+  if (col.sessions.find((s) => S.placeOf(s.ip) === place)) return null;
+  return S.rateLimit('login:*', 120, 3_600_000) ? null
+    : 'Too many sign-in attempts from many places. Wait an hour, sign in on a browser that is already approved, use a recovery code, or try again on the network where you are signed in on another device.';
+}
+
 export function registerAuth(route) {
   route('GET', '/api/state', { auth: 'public' }, (ctx) => {
     if (!owner()) return { setupRequired: true, authenticated: false, shell: ctx.shell };
@@ -329,43 +348,45 @@ export function registerAuth(route) {
   route('POST', '/api/auth/login', { auth: 'public' }, async (ctx) => {
     const o = owner();
     if (!o) throw new HttpError(409, 'setup_required');
-    // A trusted browser has its own allowance: strangers must not be able to use up the owner's.
-    const known = deviceFromCookie(ctx);
-    const allowed = known?.status === 'trusted'
-      ? S.rateLimit(`login-device:${known.id}`, 10, 15 * 60_000)
-      : S.rateLimit(`login:${ctx.ip}`, 10, 15 * 60_000) && S.rateLimit('login:*', 120, 3_600_000);
-    if (!allowed) {
-      // One entry per address, and a few per hour in all, say what is going on. A flood adds no more.
-      if (S.rateLimit(`login-note:${ctx.ip}`, 1, 15 * 60_000) && S.rateLimit('login-note:*', 20, 3_600_000)) {
-        audit('anonymous', 'login_throttled', 'further attempts are not listed one by one', ctx.ip);
-      }
-      throw new HttpError(429, 'rate_limited', 'Too many sign-in attempts. Wait 15 minutes.');
-    }
     const username = str(ctx.body.username, 80);
     const password = str(ctx.body.password, 256);
     const code = str(ctx.body.code, 40).trim();
+    const refusal = signInRefusal(ctx, o, code);
+    if (refusal) {
+      // One entry per address, and a few per hour in all, say what is going on. A flood adds no more.
+      if (S.rateLimit(`login-note:${S.placeOf(ctx.ip)}`, 1, 15 * 60_000) && S.rateLimit('login-note:*', 20, 3_600_000)) {
+        audit('anonymous', 'login_throttled', 'further attempts are not listed one by one', ctx.ip);
+      }
+      throw new HttpError(429, 'rate_limited', refusal);
+    }
 
     // Always spend the scrypt work, whatever the username, so timing reveals nothing.
     const checked = o.pwHash;
     const pwOk = (await S.verifyPassword(password, checked)) && o.pwHash === checked; // it may have been changed meanwhile
     const userOk = S.safeEqual(username.trim().toLowerCase(), o.username.toLowerCase());
-    let method = null;
-    if (pwOk && userOk) {
-      if (/^\d{6}$/.test(code)) {
-        if (verifyTotp(o, code)) method = 'totp';
-      } else {
-        const h = S.sha256(S.normalizeRecovery(code));
-        const i = o.recovery.indexOf(h);
-        if (i >= 0) {
-          col.meta.update('owner', { recovery: o.recovery.toSpliced(i, 1) });
-          method = 'recovery';
-        }
-      }
-    }
-    if (!method) {
+    // A code is used up only together with what it was used for.
+    const out = pwOk && userOk && allOrNone(ctx, () => finishLogin(ctx, o, code));
+    if (!out) {
       audit('anonymous', 'login_failed', '', ctx.ip);
       throw new HttpError(401, 'invalid_credentials', 'Username, password or code is not correct.');
     }
+    if (out.status === 'too_many') throw new HttpError(429, 'too_many_pending', 'Too many devices are waiting for approval.');
+    return out;
+  });
+
+  /** The password was right. Null: the code is not. Inside a transaction. */
+  function finishLogin(ctx, o, code) {
+    let method = null;
+    if (/^\d{6}$/.test(code)) {
+      if (verifyTotp(o, code)) method = 'totp';
+    } else {
+      const i = recoveryIndex(o, code);
+      if (i >= 0) {
+        col.meta.update('owner', { recovery: o.recovery.toSpliced(i, 1) });
+        method = 'recovery';
+      }
+    }
+    if (!method) return null;
 
     let device = deviceFromCookie(ctx);
     if (device?.status === 'revoked') device = null;
@@ -384,9 +405,8 @@ export function registerAuth(route) {
       audit('owner', 'device_trusted', `"${device.name}" enrolled with a recovery code`, ctx.ip);
     } else {
       if (!device) {
-        if (col.devices.all().filter((d) => d.status === 'pending').length >= 5) {
-          throw new HttpError(429, 'too_many_pending', 'Too many devices are waiting for approval.');
-        }
+        // Not thrown here: the authenticator code was right, so it stays used up.
+        if (col.devices.all().filter((d) => d.status === 'pending').length >= 5) return { status: 'too_many' };
         device = newDevice(ctx, ctx.body.deviceName, 'pending');
         audit('owner', 'device_pending', `"${device.name}" is waiting for approval`, ctx.ip);
       }
@@ -399,13 +419,14 @@ export function registerAuth(route) {
     createSession(ctx, device);
     audit('owner', 'login', `signed in on "${device.name}" (${method})`, ctx.ip);
     return { status: 'ok', recoveryLeft: o.recovery.length };
-  });
+  }
 
   route('POST', '/api/auth/continue', { auth: 'public', emptyOk: true }, (ctx) => {
     let d = deviceFromCookie(ctx);
     if (!d || d.status !== 'trusted' || !(d.preauthUntil > lived())) throw new HttpError(401, 'unauthenticated');
     allOrNone(ctx, () => {
-      d = bindDevice(ctx, { ...d, preauthUntil: null });
+      // The same token: if this answer gets lost, the browser is still the one that was approved.
+      d = bindDevice(ctx, { ...d, preauthUntil: null }, ctx.cookies[cfg.cookie.device]);
       createSession(ctx, d);
       audit('owner', 'login', `signed in on newly approved "${d.name}"`, ctx.ip);
     });
