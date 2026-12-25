@@ -220,6 +220,24 @@ test('limits hold for an output that runs very slowly, until its controller conf
   assert.equal(await command('motor', 1), 200, 'the break is over');
 });
 
+test('an output that was running and then slows down to almost "off" still counts after a power cut', async (t) => {
+  const { hub, owner, base, add, command, sync } = await setUp(t);
+  await add(motor);
+  await sync({ motor: 0 });
+  const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
+  await owner.stepUp();
+  assert.equal((await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, limits: { motor: { maxOnSec: 60, restSec: 60 } } } })).status, 200);
+  for (const v of [40, 1]) {
+    assert.equal(await command('motor', v), 200);
+    const [on] = (await sync({ motor: v })).commands;
+    if (v === 1) await hub.cutOff(); // the reply went out, and nothing else was written down
+    else await sync({ motor: v }, { acks: [on.id] });
+  }
+  await owner.refresh();
+  await toldIn(sync, 20, 1, hub);
+  assert.match(String(await command('motor', 1)), /takes a break|only just/);
+});
+
 test('an output that ran slowly at one controller is not taken for running at the next one', async (t) => {
   const { hub, owner, base, node, add, command, sync } = await setUp(t), all = { command, sync };
   const other = await NodeClient.add(hub, owner, base.split('/').pop(), 'Second');
@@ -269,6 +287,56 @@ test('an "off" that waited when the project left Live is done only when it is co
   const [off] = (await sync({ motor: 1 })).commands;
   await sync({ motor: 0.3 }, { acks: [off.id] });
   assert.equal(await remove('motor'), 200);
+});
+
+test('an "off" that waited when the project left Live reaches the output, whatever it reports', async (t) => {
+  for (const [name, v] of [['it was turned up at the device', 40], ['it is never reported', undefined]]) await t.test(name, async (t) => {
+    const { owner, base, add, remove, command, sync } = await setUp(t);
+    await add(motor);
+    await sync({ motor: 0 });
+    await command('motor', 0);
+    await owner.call('PATCH', base, { sim: true });
+    assert.deepEqual(await toldIn(sync, 4, v), [[0], [0], [0], [0]]);
+    assert.equal(await remove('motor'), 'output_not_off');
+    const [off] = (await sync({ motor: v })).commands;
+    assert.deepEqual((await sync({ motor: v }, { acks: [off.id] })).commands, []);
+    assert.deepEqual(await toldIn(sync, 2, v), [[], []], 'once it is confirmed, no more');
+  });
+});
+
+test('an open "off" that no controller reports waits for each of them, and keeps its age', async (t) => {
+  const { hub, owner, base, node, add, remove, command, sync } = await setUp(t);
+  const other = await NodeClient.add(hub, owner, base.split('/').pop(), 'Second');
+  const of = async (n, more) => (await n.sync({ values: {}, limits: 0, ...more })).data.commands;
+  await add(motor);
+  await of(node);
+  await of(other);
+  await command('motor', 0);
+  await hub.live(60);
+  await owner.call('PATCH', base, { sim: true });
+  await hub.advance(MINUTE);
+  const [a] = await of(node), left = hub.now() - a.issued;
+  assert.ok(left >= 1.9 * MINUTE && left < 3 * MINUTE, `given ${left} ms ago`);
+  assert.deepEqual(await of(node, { acks: [a.id] }), [], 'it has answered');
+  assert.equal(await remove('motor'), 'output_not_off', 'the other one may have it');
+  const [b] = await of(other);
+  assert.deepEqual([b.channel, b.value], ['motor', 0]);
+  await hub.setClock(-60 * MINUTE);
+  const [again] = await of(other);
+  assert.ok(again.issued <= hub.now() + 1000, 'never from the future');
+  await owner.stepUp();
+  assert.equal((await owner.call('DELETE', `/api/nodes/${other.id}`)).status, 200);
+  await of(node);
+  assert.equal(await remove('motor'), 200, 'the one that was waited for is gone');
+});
+
+test('without an open "off", an output that somebody started at the device is left alone in Simulation', async (t) => {
+  const { owner, base, add, sync } = await setUp(t);
+  await add(motor);
+  await sync({ motor: 0 });
+  await owner.call('PATCH', base, { sim: true });
+  assert.deepEqual(await toldIn(sync, 4, 40), [[], [], [], []]);
+  assert.deepEqual(await toldIn(sync, 2, 1), [[], []]);
 });
 
 test('one old report of 0 after "off" is not taken for the answer', async (t) => {

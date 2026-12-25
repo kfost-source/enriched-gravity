@@ -3,6 +3,7 @@
 // queueing with hard limits and expiry, history, and the browser event stream.
 import { simulateNdm3 } from './machines/ndm3.js';
 import { restValue } from './limits.js';
+import { simFor } from './sim-values.js';
 import { cfg } from './config.js';
 import { log } from './log.js';
 import { col, db, audit, dispensable, transaction } from './store.js';
@@ -315,9 +316,10 @@ function stillAllowed(project, cmd) {
   return project.aiControl || !cmd.by.startsWith('ai:');
 }
 
-function expire(pid, c) {
+/** @param why what the controller said, when it refused */
+function expire(pid, c, why) {
   c.status = 'expired';
-  broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by });
+  broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by, ...(why && { why }) });
 }
 
 /** The project now uses its other data source: nothing from the old one may carry over, except an "off" on its way to real hardware. */
@@ -377,7 +379,7 @@ function simOf(project) {
   }
   for (const c of project.channels) {
     if (st.vals[c.key] !== undefined || c.sim?.model === 'machine') continue; // only the machine knows its values
-    const s = c.sim || {};
+    const s = c.kind === 'sensor' ? simFor(c) : {};
     if (c.kind === 'actuator' && (guard.stopped(project) || guard.forPeople(project, c.key))) st.vals[c.key] = guard.safeOf(project, c);
     else st.vals[c.key] = c.initial ?? s.initial ?? s.value ?? s.base ?? s.offset ?? (c.type === 'boolean' ? 0 : (c.min + c.max) / 2);
   }
@@ -427,7 +429,7 @@ export function simulate(channels, vals, { t, dt, random = Math.random, machines
   // The machines first, so that what follows them does not lag one step behind or find nothing.
   for (const c of [...channels].sort((a, b) => (b.sim?.model === 'machine') - (a.sim?.model === 'machine'))) {
     if (c.kind === 'actuator') continue;
-    const s = c.sim || { model: 'noise', base: (c.min + c.max) / 2, amplitude: (c.max - c.min) * 0.03 };
+    const s = simFor(c);
     let v = vals[c.key];
     if (s.model === 'machine') {
       v = (read[s.machine] ??= signals(s.machine))[s.signal];
@@ -726,6 +728,12 @@ export function registerTelemetry(route) {
             confirm(c);
           }
         }
+      }
+      // It has just said why it did not. An "off" goes on until it is confirmed.
+      const declined = body.refused && typeof body.refused === 'object' && !Array.isArray(body.refused) ? Object.entries(body.refused).slice(0, 50) : [];
+      for (const [id, why] of declined) {
+        const c = q.find((x) => x.id === id && x.status === 'sent' && !x.off && x.nodes.has(node.id));
+        if (c) expire(project.id, c, S.cleanText(why, 160, 'no reason given'));
       }
       sweepCommands();
       // Deliver each command to the node that reports that channel (or to the only node). If nobody

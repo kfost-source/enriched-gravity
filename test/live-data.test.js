@@ -397,8 +397,9 @@ test('an older press that arrives after a newer one changes nothing', (t) => {
   press(p, 10, 1_000);
   assert.throws(() => press(p, 100, 15_000), (e) => overtaken(e) && /newer press/.test(e.message));
   assert.deepEqual(p.sync(), [10]);
+  const before = { pressed: hubClock() - 500 }; // however long the "off" takes to be written down
   press(p, 0, 20_000); // "off" always counts
-  assert.throws(() => press(p, 100, 500), (e) => overtaken(e) && /"off" reached/.test(e.message));
+  assert.throws(() => press(p, 100, 0, before), (e) => overtaken(e) && /"off" reached/.test(e.message));
   assert.deepEqual(p.sync(), [0]);
 });
 
@@ -538,7 +539,7 @@ test('an "off" survives a visit to the simulation, and does not follow a new ran
   p.source(true);
   p.command(60);
   p.command(0);
-  assert.deepEqual(p.sync(), []);
+  assert.deepEqual(p.sync(), [0], 'the one from before, and nothing of what the simulation did');
   p.source(false);
   assert.deepEqual(p.sync(), [0]);
   const { channels } = col.projects.get(p.id);
@@ -617,10 +618,11 @@ test('messages without a valid signature do not use up the limit of a controller
 test('a late "off" is always accepted, and an "on" pressed before it cannot undo it', (t) => {
   const p = later(t);
   press(p, 70, 5_000);
+  const before = { pressed: hubClock() - 1_000 }; // however long the "off" takes to be written down
   press(p, 0, 40_000); // the owner wants it off, however long that took to arrive
-  assert.throws(() => press(p, 70, 1_000), overtaken, 'pressed before the "off" arrived');
+  assert.throws(() => press(p, 70, 0, before), overtaken, 'pressed before the "off" arrived');
   assert.deepEqual(p.sync(), [0]);
-  assert.throws(() => press(p, 70, 1_000), overtaken, 'also once the "off" was delivered');
+  assert.throws(() => press(p, 70, 0, before), overtaken, 'also once the "off" was delivered');
   press(p, 0, 0, { pressed: null }); // no hub time known
   assert.deepEqual(p.sync(), [0]);
   p.skip(10);

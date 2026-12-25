@@ -147,7 +147,10 @@ Common fields: `id` (`a-z`, `0-9`, `-`, `_`, up to 40 characters), `name` (up to
 - and, with `everySec` (60 to 86 400) and `forSec` (1 or more, less than `everySec`), only for
   the first `forSec` of each `everySec`, counted from `from`.
 
-When the clocks change, a schedule follows the clock on the wall.
+When the clocks change, a schedule follows the clock on the wall: a start in the hour that is skipped happens right
+after it, and one in the hour that is repeated happens only the first time. With `everySec`, there are never more
+runs than on any other day, so a window that lasts an hour longer ends without one. Nothing is made up for either: a day of
+23 hours can have fewer runs, so that two never follow each other too closely. The limits hold as always.
 
 **A rule** (`"type": "rule"`) wants its output to run while a sensor asks for it. The space between
 `start` and `stop` is the dead band. It keeps an output from switching all the time.
@@ -254,6 +257,7 @@ stays in the document, switched off, until the owner deletes or repairs it.
 After going back to Live hardware with a changed range, check the readings of the outputs: an "off" that still waited is dropped if it
 is no longer the safe value.
 
+An "off" that was still open when a project leaves Live hardware is sent on in Simulation, until it is confirmed or reported twice in a row.
 When a project goes from Live hardware to Simulation, outputs that still run are told to go to their safe value, until their controller
 reports or confirms it, also after a restart of the hub. This is the safe value that held at the switch: nothing that is designed or set in
 Simulation reaches the hardware. For the same reason controllers keep the set of limits from Live hardware meanwhile, and one that was never

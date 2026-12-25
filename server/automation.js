@@ -2,7 +2,7 @@
 // Runs schedules, rules and limits, and the emergency stop. docs/automation.md is the specification,
 // limits.js decides, and every command goes through telemetry.js like one from the owner.
 import { log } from './log.js';
-import { col, db, audit, transaction } from './store.js';
+import { col, db, audit, markDatabase, transaction } from './store.js';
 import * as S from './security.js';
 import { lived } from './lived.js';
 import { HttpError } from './security.js';
@@ -10,13 +10,14 @@ import { broadcast, commandWaits, dropOff, latest, noPressBefore, simulatedValue
 import { SAVE_MS, endLater, endManual, exactly, hardwareView, newState, noteSent, oweOff, oweRest, refusal, resumeOwed, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
 import { uptime } from './clock.js';
 import * as dosing from './dosing-hub.js';
-import { EMPTY, Refused, channelPrint, checkSaved, designConflict, loosened, otherSafe, validateAutomation } from './automation-format.js';
+import { EMPTY, OFF, Refused, channelPrint, checkSaved, designConflict, isHubsReason, leftOff, loosened, otherSafe, pressedAfter, stopReason, validateAutomation } from './automation-format.js';
 
 const now = S.now;
 const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const MANUAL_MS = 30 * 60_000;
 const RESEND_MS = 10_000;
 const LOG_ROWS = 500;
+const LONGEST_DAY = 25 * 3600; // seconds. Controllers refuse more, and a few places have a day of 26 hours
 const MAX_AHEAD = 365 * 86_400_000; // a controller that reports a later revision is broken, and must not push it out of reach
 
 const q = {
@@ -158,8 +159,8 @@ function limitsFor(project, held) {
     renumber(a, { revision, state: { ...a.state, follow } });
     set = { ...set, revision: a.revision };
   }
-  const { date, sec } = a.clock(now());
-  return { set: held < set.revision ? set : null, day: { date, left: 86_400 - sec } };
+  const t = now();
+  return { set: held < set.revision ? set : null, day: { date: a.clock(t).date, left: Math.min(LONGEST_DAY, Math.ceil(a.clock.day(t).left / 1000)) } };
 }
 
 /* ---------- running ---------- */
@@ -224,6 +225,7 @@ function unprotected(project, a) {
 /**
  * How a project stands now, for alerts and health checks. It switches nothing.
  * limited: outputs a limit holds back or has just stopped. unprotected: controllers that do not confirm the limits, as { id, name }.
+ * stopReason: why the hub itself pressed the emergency stop. waiting: what is off or stopped until the owner has looked, see dosing.waitsForOwner().
  */
 export function automationState(project) {
   const a = of(project), sim = !!project.sim?.enabled;
@@ -231,11 +233,13 @@ export function automationState(project) {
     stop: a.stop, unsaved: a.unsaved, unreadable: a.broken, on: !!a.enabled, simulation: sim, offReason: a.enabled ? null : a.offReason,
     limited: project.channels.filter((c) => a.outputs[c.key]?.by === 'limit').map((c) => ({ key: c.key, label: c.label, reason: a.outputs[c.key].reason || '' })),
     unprotected: sim || !Object.keys(a.doc.limits).length ? [] : unprotected(project, a),
+    stopReason: a.stop ? stopReason(a.offReason) : null,
+    waiting: [...(sim && !a.enabled && isHubsReason(a.offReason) && a.doc.programs.some((p) => p.on) ? [{ kind: 'off', subject: 'schedules', label: 'Schedules and rules', detail: `${a.offReason} Look at them, then preview them and switch them on again on the Automation tab.` }] : []), ...dosing.waitsForOwner(project)],
   };
 }
 
 function whyNot(project, a) {
-  if (!project.sim?.enabled) return 'The project was switched to live hardware.';
+  if (!project.sim?.enabled) return OFF.live;
   if (a.enabled !== print(project, a.doc)) return 'A sensor or output that it uses was changed or removed.';
   return null;
 }
@@ -248,14 +252,14 @@ function look(project, a) {
   const t = uptime(), elapsed = t - a.last;
   a.last = t;
   const on = !!a.enabled && !whyNot(project, a);
-  const readings = readingsOf(project), at = a.clock(now());
+  const readings = readingsOf(project), date = now(), at = a.clock(date);
   let wishes = {};
   try {
-    wishes = dosing.run(project, { elapsed, stop: a.stop, readings, usable: a.usable, outs: a.state.outs, manual: a.state.manual, doc: a.doc }) || {};
+    wishes = dosing.run(project, { elapsed, stop: a.stop, byHub: a.broken || !!stopReason(a.offReason), readings, usable: a.usable, outs: a.state.outs, manual: a.state.manual, doc: a.doc }) || {};
   } catch (e) {
     log.error('dosing_failed', `Dosing of project ${project.id} failed, so nothing is dosed.`, { error: e }); // limits and the stop go on
   }
-  const r = step(a.doc, project.channels, a.state, { elapsed, at, today: at.sec * 1000, readings, stop: a.stop, programsOn: on, targets: on ? targetsOf(project, a.doc) : {}, wishes, slow: slowOnes(project, a) });
+  const r = step(a.doc, project.channels, a.state, { elapsed, at, today: a.clock.day(date).since, readings, stop: a.stop, programsOn: on, targets: on ? targetsOf(project, a.doc) : {}, wishes, slow: slowOnes(project, a) });
   a.usable = r.usable;
   return { t, readings, r };
 }
@@ -559,13 +563,17 @@ function offConfirmed(a, key) {
   const o = a.state.outs[key];
   if (!o?.owed) return;
   o.owed = false;
+  delete o.given;
   dirty(a);
 }
 /** In Simulation, the real output is where it has to be: the "off" that was open when the project left Live is done. */
 function restConfirmed(project, a, key) {
   if (!project.sim?.enabled || realOf(a, key).length) return;
   const o = a.state.parked[key];
-  if (o?.owed) o.owed = false;
+  if (o?.owed) {
+    o.owed = false;
+    delete o.given;
+  }
   dirty(a);
   dropOff(project.id, key);
 }
@@ -608,7 +616,7 @@ const guard = {
       if (live) for (const x of realOf(a, c.key)) delete x.rest; // set since it came back into the design
       // Said again until it is done: the one reply that carries it can get lost.
       if (live && off) {
-        Object.assign(a.state.outs[c.key], { ending: true, once: true, ...(forOwner && { owed: true }) });
+        Object.assign(a.state.outs[c.key], { ending: true, once: true, ...(forOwner && { owed: true, given: now() }) });
         a.asked[c.key] = uptime();
       }
       // One that runs almost at "off" is known by its command alone, so that has to outlast a power cut.
@@ -628,15 +636,15 @@ const guard = {
   delivered(project, c, value, node, id) {
     const a = of(project);
     if (value === safeOf(a.doc, c)) return toldOff(a, c.key, node);
-    const x = a.state.real[nameOf(c.key, node)];
+    const x = a.state.real[nameOf(c.key, node)], slow = same(c, value, safeOf(a.doc, c));
     if (x) Object.assign(x, { offs: 0, zeros: 0, rest: undefined });
     if (x) delete x.zero;
-    if (!wasTold(x)) {
+    if (!wasTold(x) || !!x.slow !== slow) { // that it runs almost at "off" shows in no report after a power cut
       dirty(a);
       a.newlyOn = true;
     }
     runs(a, c.key, node, true);
-    Object.assign(a.state.real[nameOf(c.key, node)], { on: id, slow: same(c, value, safeOf(a.doc, c)) || undefined });
+    Object.assign(a.state.real[nameOf(c.key, node)], { on: id, slow: slow || undefined });
   },
   /**
    * After the commands of one reply, before it leaves. What was just told to run is written down once for all of them: after a
@@ -722,19 +730,21 @@ const guard = {
     const a = of(project), sim = !!project.sim?.enabled;
     if (a.enabled) {
       try {
-        switchOff(project, a, 'The project was switched to live hardware.', 'hub');
+        switchOff(project, a, OFF.live, 'hub');
       } catch (e) {
         warn('could not save that it is off', e);
       }
     }
     dosing.settle(project);
     const { real, parked, outs, follow, kept, held } = a.state;
+    if (sim) for (const o of Object.values(outs)) if (o.owed) o.given ??= now() - (o.sent === null ? 0 : o.sentAge); // when the "off" that is still open was given
     for (const o of Object.values(outs)) Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
     a.state = { ...newState(), real, follow, kept, outs: parked, parked: outs };
     if (sim) {
       a.state.held = { live: hardwareView(a.doc, project.channels) };
       toRest(project, a);
     } else {
+      for (const o of Object.values(a.state.outs)) delete o.given; // it is given again now
       resumeOwed(a.state);
       for (const x of realOf(a)) {
         const c = project.channels.find((y) => y.key === x.key && y.kind === 'actuator');
@@ -769,7 +779,7 @@ const guard = {
     const a = of(project), out = [], id = (key) => `rest:${node}:${key}`;
     // As with any "off", only a controller that keeps the limits is told the real age.
     const aged = Number.isFinite(col.nodes.get(node)?.limits);
-    const tell = (key, value, given = now()) => out.push({ id: id(key), channel: key, value, issued: aged ? given : now(), ...(a.broken && { safe: true }) });
+    const tell = (key, value, given = now()) => out.push({ id: id(key), channel: key, value, issued: aged ? Math.min(given, now()) : now(), ...(a.broken && { safe: true }) });
     for (const x of realOf(a)) {
       const { key, rest } = x;
       if (x.node !== node || !rest) continue;
@@ -792,19 +802,31 @@ const guard = {
         toldOff(a, key, node);
       }
     }
-    // An "off" that was still open when the project left Live, for an output that did not run as far as the hub knew.
-    // Two reports in a row have to say so, because the first one may be from before the last command.
+    // An "off" that was still open when the project left Live, for an output that did not run as far as the hub knew. Somebody
+    // asked for it, so it is said on, whatever is reported. It is done once it is confirmed, or reported exactly twice in a row:
+    // the first report may be from before the last command.
     if (project.sim?.enabled && a.state.held.live) for (const [key, o] of Object.entries(a.state.parked)) {
       const c = o.owed && a.state.held.live.channels[key], v = values[key];
       if (!c) continue;
-      if (acks.includes(id(key))) {
+      const asked = (a.unheard[key] ||= {}), isMine = isReading(v) || !!col.nodes.get(node)?.channels?.includes(key);
+      const answers = acks.includes(id(key));
+      if (answers) asked[node] = Infinity;
+      // While nobody reports the output, every controller may be the one that has it. So each has to answer, or to be given up.
+      // Asked at every sync, because the last one that is waited for may be deleted.
+      if (answers && isMine || !isMine && asked[node] === Infinity && nodesOf(project).every((n) => !n.lastSeen || asked[n.id] >= MAX_OFFS)) {
         restConfirmed(project, a, key);
         continue;
       }
-      if (!isReading(v) || commandedElsewhere(project, key, node)) continue;
-      const safe = safeOf(a.state.held.live, c), rests = exactly(c, v, safe);
-      if (!rests && same(c, Number(v), safe) && !out.some((x) => x.channel === key)) tell(key, safe); // it may run that slowly: ask for a confirmation
-      if (rests && a.rested[key]) restConfirmed(project, a, key);
+      if (commandedElsewhere(project, key, node)) continue;
+      if (!isReading(v) && asked[node] === Infinity) continue; // it has answered, so only the others are asked on
+      if (!isReading(v) && a.gaveUp[key]) continue; // nobody has ever said anything about it
+      const safe = safeOf(a.state.held.live, c), rests = isReading(v) ? exactly(c, v, safe) : a.rested[key];
+      if (isReading(v) && rests && a.rested[key]) restConfirmed(project, a, key);
+      else if (!out.some((x) => x.channel === key)) {
+        tell(key, safe, o.given);
+        toldOff(a, key, node);
+        if (a.gaveUp[key] && Object.values(asked).includes(Infinity)) restConfirmed(project, a, key); // one has confirmed, the others never answer
+      }
       a.rested[key] = rests;
     }
     // The emergency stop also reaches what somebody switched on at the device itself.
@@ -1114,12 +1136,13 @@ export function registerAutomation(route) {
     // What the owner sets here is the owner's, also if the hub wrote the same value down once. That hardware can know the output stays true.
     const setHere = (k) => doc.limits[k] && JSON.stringify(doc.limits[k]) !== JSON.stringify(a.doc.limits[k]);
     const kept = Object.fromEntries(Object.entries(a.state.kept).filter(([k, x]) => !setHere(k) || x.known).map(([k, x]) => [k, setHere(k) ? { ...x, safe: null } : x]));
-    const next = { doc, clock: wallClock(doc.timeZone), state: { ...a.state, kept } };
+    const next = { doc, clock: wallClock(doc.timeZone), state: { ...a.state, kept } }, wasOn = !!a.enabled;
     if (a.enabled && !whyNot(project, a) && onlyLess(a.doc, doc)) next.enabled = next.previewed = print(project, doc);
-    else if (a.enabled) Object.assign(next, { enabled: null, offReason: 'It was changed. Preview it again, then switch it on.' });
+    else if (a.enabled) Object.assign(next, { enabled: null, offReason: OFF.changed });
+    else if (isHubsReason(a.offReason) && !doc.programs.some((p) => p.on)) next.offReason = leftOff(a.offReason, a.stop); // nothing waits any more, nor for schedules that are made later
     change(a, next, () => {
       audit('owner', 'automation_changed', `${project.name}: ${counted(doc.programs.length, 'schedule or rule', 'schedules and rules')}, limits for ${counted(Object.keys(doc.limits).length, 'output', 'outputs')}${weaker.length ? `, weaker limits for ${weaker.join(', ')}` : ''}`, ctx.ip);
-      if (a.enabled === null && next.offReason) audit('owner', 'automation_off', `${project.name}: ${next.offReason}`, ctx.ip);
+      if (wasOn && next.offReason) audit('owner', 'automation_off', `${project.name}: ${next.offReason}`, ctx.ip);
       for (const key of moved) followNewSettings(project, key);
     });
     a.state.locks = {}; // numbered by place in the list, so they start over
@@ -1174,7 +1197,8 @@ export function registerAutomation(route) {
 
   route('POST', '/api/projects/:id/automation/off', { auth: 'session', emptyOk: true }, (ctx) => {
     const project = get(ctx), a = of(project);
-    if (a.enabled) switchOff(project, a, 'You switched it off.', 'owner', ctx.ip);
+    if (a.enabled) switchOff(project, a, OFF.byOwner, 'owner', ctx.ip);
+    else if (isHubsReason(a.offReason)) change(a, { offReason: leftOff(a.offReason, a.stop) }, () => audit('owner', 'automation_off', `${project.name}: ${OFF.byOwner}`, ctx.ip)); // it is to stay off
     tick(project);
     return view(project);
   });
@@ -1204,7 +1228,7 @@ export function registerAutomation(route) {
     // Stop first and write it down second: a full disk must not keep the pumps running.
     const news = !a.stop;
     a.asked = {}; // now, not when the next repeat of an earlier "off" is due
-    if (news) Object.assign(a, { stop: true, enabled: null, offReason: 'The emergency stop was pressed.', unsaved: !a.broken });
+    if (news) Object.assign(a, { stop: true, enabled: null, offReason: a.enabled ? OFF.stop : pressedAfter(a.offReason), unsaved: !a.broken });
     noPressBefore(project); // whatever was pressed before it and is still on its way
     if (!project.sim?.enabled) for (const c of outputsOf(project)) oweOff(a.state, c.key);
     try {
@@ -1219,6 +1243,7 @@ export function registerAutomation(route) {
       } catch (e) {
         warn('could not log the emergency stop', e);
       }
+      setImmediate(markDatabase); // a copy of the data from before does not know of this stop
     }
     return view(project);
   });
@@ -1227,7 +1252,7 @@ export function registerAutomation(route) {
   route('POST', '/api/projects/:id/automation/reset', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const project = get(ctx), a = of(project);
     if (!a.broken) throw new HttpError(409, 'not_broken', 'The settings can be read, so there is nothing to start over.');
-    change(a, { broken: false, offReason: 'The saved settings could not be read.' }, () => audit('owner', 'automation_reset', project.name, ctx.ip));
+    change(a, { broken: false, offReason: OFF.startedOver }, () => audit('owner', 'automation_reset', project.name, ctx.ip));
     broadcast(project.id, 'design', { revision: project.revision, by: 'owner' }); // the hub knows again what "off" is
     broadcast(project.id, 'automation', { stop: a.stop });
     return view(project);

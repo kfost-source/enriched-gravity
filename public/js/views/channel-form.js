@@ -69,11 +69,13 @@ export function channelForm(kind, { project, reload, done, old, off }) {
   const range = h('div.col.gap-lg', row(field('Unit', unit), field('Lowest', min), field('Highest', max), sensor ? null : field('Step', step)),
     sensor ? row(field('Warn below (optional)', warnLow), field('Warn above (optional)', warnHigh)) : null);
   const usualField = h('div'), usualHint = 'Shown in Simulation, a little up and down, until a controller sends real readings.';
+  const onOff = h('p.small.muted', 'An on/off sensor that you add yourself cannot warn about its state yet, for example that a leak was found. The dashboard and the history show it.');
   const draw = () => {
+    onOff.classList.toggle('hidden', !sensor || type !== 'boolean' || old?.warnHigh != null || old?.warnLow != null);
     range.classList.toggle('hidden', type === 'boolean');
     if (sensor) return usualField.replaceChildren(type === 'number' ? field('Usual value (optional)', usual, usualHint) : field('Usual state', usualOn, 'Shown in Simulation, until a controller sends real readings.'));
     const lo = val(min), hi = val(max), off = type === 'boolean' ? 0 : lo < hi ? safeValue({ type, min: lo, max: hi }) : null;
-    offText.textContent = `It starts ${off === null ? 'at its “off” value' : type === 'boolean' || off === 0 ? 'off' : `at ${off}${unit.value.trim() ? ` ${unit.value.trim()}` : ''}, its “off” value`}, and nothing is sent until you switch it. An emergency stop sets the same value. You can change what “off” means, and set limits, on the Automation tab.`;
+    offText.textContent = `It starts ${off === null ? 'at its “off” value' : type === 'boolean' || off === 0 ? 'off' : `at ${off}${unit.value.trim() ? ` ${unit.value.trim()}` : ''}, its “off” value`}, and nothing is sent until you switch it. An emergency stop sets the same value. You can change what “off” means, and set limits, on the Automation tab. This adds only the button: your controller has to know the output by its key, and a device found by the program at home has to be approved on that computer first.`;
   };
   for (const el of [min, max, unit]) el.addEventListener('input', draw);
   name.addEventListener('input', () => { if (!ownKey) key.value = keyFrom(name.value, taken, sensor ? 'sensor' : 'output'); });
@@ -142,7 +144,7 @@ export function channelForm(kind, { project, reload, done, old, off }) {
   const dialog = modal({ title: old ? `Change “${old.label}”` : sensor ? 'Add a sensor' : 'Add an output', wide: true, body: h('div.col.gap-lg.mt', { on: { input: () => err.replaceChildren() } },
     field('Name', name),
     old ? null : h('div', types),
-    range, sensor ? (simulated || fixed ? null : usualField) : old ? h('p.small.muted', type === 'number' ? 'The range and the step can change only while it is off. What “off” means, and limits, are on the Automation tab.' : 'What “off” means, and limits, are on the Automation tab.') : offText,
+    range, onOff, sensor ? (simulated || fixed ? null : usualField) : old ? h('p.small.muted', type === 'number' ? 'The range and the step can change only while it is off. What “off” means, and limits, are on the Automation tab.' : 'What “off” means, and limits, are on the Automation tab.') : offText,
     row(field('Group on the dashboard (optional)', group), old ? h('div.field', 'Key', h('p.mono', old.key), h('span.hint', 'Your controller uses this name.')) : field('Key', key, 'Your controller uses this name. It cannot be changed later.')),
     old ? h('div.row.wrap', off ? offButton(err, off) : null, h('button.btn.sm.danger', { type: 'button', on: { click: () => { dialog.close(); removeChannel(old, { project, reload, done, off }); } } }, icon('trash', 14), sensor ? 'Remove sensor' : 'Remove output')) : null,
     !old && !sensor && project().aiControl ? h('div.notice.warn', icon('alert'), h('div', 'AI control is on in this project, so an AI connection with permission may switch this output, too.')) : null,

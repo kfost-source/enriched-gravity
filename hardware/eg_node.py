@@ -53,6 +53,10 @@ GRACE_SECONDS = 1             # how long an urgent call waits for the hardware c
 SYNC_SECONDS = 25             # longest wait for the hub, however slowly it answers
 
 
+# A driver may put anything into its reason, such as a path or an address. That stays in the log here.
+DRIVER_REFUSED = "its driver refused, and the log of the controller says why"
+
+
 class CommandRefused(Exception):
     """Raise this in apply_command() to decline a command without touching the output."""
 
@@ -143,6 +147,7 @@ class Node:
         self.key = key.encode()
         self.timeout = timeout
         self.clock_offset_ms = 0
+        self.declined = {}      # command -> why it was not carried out, for the next message
         # Default context = system CA store, hostname checking and certificate validation ON.
         self.tls = ssl.create_default_context() if parsed.scheme == "https" else None
 
@@ -171,6 +176,8 @@ class Node:
             message["limits"] = limits  # the revision of the limits we have, 0 for none
         if refused:
             message["refusedLimits"] = refused
+        if self.declined:
+            message["refused"] = self.declined  # why a command was not carried out, for the owner
         if describe:
             message["describe"] = True  # ask the hub for the project's channel list
         more = self.ask_extra("outgoing") or {}
@@ -763,6 +770,8 @@ class Controller:
     def __init__(self, node, read, apply, safe, demo=None, limits=None, limits_file=None):
         self.node, self.read, self.apply, self.safe, self.demo = node, read, apply, safe, demo
         self.acks = []          # commands applied since the last successful sync
+        self.declined = {}      # command -> why it was refused, since then
+        self.driver_refused = None  # the last refusal that came from the owner's own code
         self.faults = {}        # sensor -> error, for faults that are still present
         self.failed_syncs = 0
         self.simulation = False  # the hub shows a simulation: nobody is watching these outputs
@@ -1264,6 +1273,7 @@ class Controller:
             self.lost.append(self.network.last)
             self.network.retire()
             self.network = Helper()
+        self.node.declined = dict(self.declined)
         job = Job(self.node.sync, values, list(self.acks), describe, self.hub.data["revision"] if self.hub else 0, self.refused)
         self.network.submit(job)
         if not self.wait(job, SYNC_SECONDS):
@@ -1284,12 +1294,13 @@ class Controller:
         try:
             reply = self.sync(values, want_channels)
         except Exception as e:
+            self.declined = {}  # only information: it must never be what makes a message too long, again and again
             self.failed_syncs += 1
             log(f"[node] sync failed: {why(e)}")
             if self.failed_syncs == FAIL_SAFE_AFTER:
                 self.make_safe("the hub is unreachable")
             return False
-        self.acks = []
+        self.acks, self.declined = [], {}
         if self.failed_syncs:
             log("[node] hub reachable again")
         self.failed_syncs = 0
@@ -1349,7 +1360,8 @@ class Controller:
             self.drive(channel, value)
             self.mine.add(channel)
             self.others.discard(channel)
-        except CommandRefused:
+        except CommandRefused as e:
+            self.driver_refused = e
             if self.interventions == interventions:  # nothing happened, so it does not count
                 if output:
                     vars(output).update(before[0])
@@ -1398,6 +1410,8 @@ class Controller:
                     return False
             except CommandRefused as e:
                 log(f"[node] refused command for {channel}: {e}")
+                if len(self.declined) < 20:
+                    self.declined[cid] = DRIVER_REFUSED if self.driver_refused is e else str(e)[:160]
                 continue
             except Exception as e:
                 log(f"[node] command failed: {why(e)}")
