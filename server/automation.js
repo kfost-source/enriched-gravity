@@ -769,10 +769,10 @@ const guard = {
       }
     }
     dosing.settle(project);
-    const { real, parked, outs, follow, kept, held } = a.state;
+    const { real, parked, outs, follow, kept, held, press } = a.state;
     if (sim) for (const o of Object.values(outs)) if (o.owed) o.given ??= now() - (o.sent === null ? 0 : o.sentAge); // when the "off" that is still open was given
     for (const o of Object.values(outs)) Object.assign(o, { sent: null, sentAge: 0, running: false, off: 0, by: null, ending: false, blocked: null });
-    a.state = { ...newState(), real, follow, kept, outs: parked, parked: outs };
+    a.state = { ...newState(), real, follow, kept, outs: parked, parked: outs, press };
     if (sim) {
       a.state.held = { live: hardwareView(a.doc, project.channels) };
       toRest(project, a);

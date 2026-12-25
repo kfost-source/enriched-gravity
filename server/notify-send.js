@@ -57,21 +57,20 @@ const portOf = (url) => Number(url.port) || (url.protocol === 'https:' ? 443 : 8
 /* Node.js looks up only a few names at once, so names that get no answer hold up all others. Each name is therefore
  * looked up once at a time, however often it is asked for, and what is found late counts for the next try. A name that
  * has to wait is also asked from the name server directly, which waits for nobody, but does not know the names that only this
- * computer knows. If that does not help, the hub goes by what was found last. Wherever an address comes from, find() checks it. */
+ * computer knows. If that does not help, the hub goes by what was found last. Wherever an address comes from, it is checked. */
 const looking = new Map(); // name -> the look-up on its way
 const found = new Map(); // name -> { list, up }
 function remember(host, list) {
   for (const [k, x] of found) if (uptime() - x.up >= REMEMBER) found.delete(k);
   if (list.length) found.set(host, { list, up: uptime() });
-  return list;
 }
 function lookUp(host) {
   if (!looking.has(host)) {
     const answer = new Promise((resolve, reject) => dns.lookup(host, { all: true }, (e, list) => {
       looking.delete(host);
-      if (e?.code === 'ENOTFOUND') found.delete(host); // there is no such name any more
-      if (e) reject(e);
-      else resolve(remember(host, list));
+      if (e) return reject(e);
+      remember(host, list);
+      resolve({ list });
     }));
     answer.catch(() => {}); // whoever asked may have stopped waiting
     looking.set(host, answer);
@@ -86,31 +85,16 @@ async function askDirectly(host) {
     else resolve((list || []).map((address) => ({ address, family })));
   }))));
   if (!lists.flat().length) throw new NotSent('unreached');
-  return remember(host, lists.flat());
+  return { list: lists.flat(), isDirect: true };
 }
-/** @param known may it be an address that was found earlier? */
-async function addressesOf(host, known) {
-  const asked = lookUp(host), late = Symbol('late');
-  const soon = (promise) => {
-    let timer;
-    return Promise.race([promise, new Promise((resolve) => (timer = setTimeout(resolve, SOON, late)))]).finally(() => clearTimeout(timer));
-  };
-  const first = await soon(asked).catch((e) => {
-    if (e.code === 'ENOTFOUND') throw e;
-    return late; // the name server could not be asked
-  });
-  if (first !== late) return first;
-  const any = Promise.any([asked, askDirectly(host)]), second = await soon(any).catch(() => late);
-  if (second !== late) return second;
-  const before = known ? found.get(host) : null;
-  return before && uptime() - before.up < REMEMBER ? before.list : any;
+/** What `promise` gives, or { error }, or { error: null } if it takes too long. */
+function soon(promise) {
+  let timer;
+  return Promise.race([promise.catch((error) => ({ error })), new Promise((resolve) => (timer = setTimeout(resolve, SOON, { error: null })))]).finally(() => clearTimeout(timer));
 }
 
-/** The addresses behind a URL, all of them allowed. @returns {{ list, isPrivate }} */
-async function find(url, known) {
-  const host = hostOf(url), family = net.isIP(host), own = new URL(cfg.origin);
-  if (host.replace(/\.$/, '') === hostOf(own) && portOf(url) === portOf(own)) throw new NotSent('blocked');
-  const list = family ? [{ address: host, family }] : await addressesOf(host, known);
+/** What the addresses lead to, if the hub may use them at all. @returns {{ list, isPrivate }} */
+function check(list) {
   if (!list.length) throw new NotSent('unreached');
   const mine = new Set(Object.values(os.networkInterfaces()).flat().map((x) => x.address));
   // Other programs on this computer may trust whoever calls from it, on every address that it has.
@@ -118,6 +102,40 @@ async function find(url, known) {
   if (reaches.has('never')) throw new NotSent('blocked');
   if (reaches.size > 1) throw new NotSent('mixed'); // a name on the internet that also points at a computer at home is a known trick
   return { list, isPrivate: reaches.has('private') };
+}
+
+/**
+ * The addresses behind a URL, all of them allowed.
+ * @param allow is given { list, isPrivate }, and throws if a message may not go there
+ * @param known may it be an address that was found earlier?
+ * @returns {{ list, isPrivate }}
+ */
+async function find(url, allow, known) {
+  const host = hostOf(url), family = net.isIP(host), own = new URL(cfg.origin);
+  if (host.replace(/\.$/, '') === hostOf(own) && portOf(url) === portOf(own)) throw new NotSent('blocked');
+  const take = ({ list, isDirect }) => {
+    const there = check(list);
+    allow(there);
+    if (isDirect) remember(host, list);
+    return there;
+  };
+  if (family) return take({ list: [{ address: host, family }] });
+  const asked = lookUp(host), first = await soon(asked);
+  if (first.list) return take(first);
+  const any = Promise.any([asked, askDirectly(host)]), second = await soon(any);
+  let refused = null;
+  if (second.list) {
+    try {
+      return take(second);
+    } catch (e) {
+      if (!second.isDirect) throw e;
+      refused = e; // a name server can know less than this computer does, or something else
+    }
+  }
+  const before = known ? found.get(host) : null, isGone = second.error?.errors?.every((e) => e.code === 'ENOTFOUND'); // both say that there is no such name
+  if (before && !isGone && uptime() - before.up < REMEMBER) return take(before);
+  if (refused) throw refused;
+  return take(await any);
 }
 
 function within(ms, promise, code = () => 'unreached') {
@@ -135,25 +153,27 @@ function mayGo(url, { list, isPrivate }, lan) {
 export async function confirmAddress(href, confirmed) {
   const url = new URL(href);
   try {
-    const found = await within(WAIT, find(url, false)), all = found.list.map((x) => x.address);
-    const lan = found.isPrivate && all.every((x) => confirmed.includes(x)) ? all : null; // others are shown to the owner first
-    mayGo(url, found, lan);
+    let lan = null;
+    await within(WAIT, find(url, (there) => {
+      const all = there.list.map((x) => x.address);
+      lan = there.isPrivate && all.every((x) => confirmed.includes(x)) ? all : null; // others are shown to the owner first
+      mayGo(url, there, lan);
+    }, false));
     return lan;
   } catch (e) {
     throw e instanceof NotSent ? e : new NotSent('unreached');
   }
 }
 
-/** @param to { href, lan, headers, still }: still() says if it may go out after all @param body an object. Resolves once the server has taken it, and throws NotSent otherwise */
-export async function post({ href, lan, headers = {}, still = () => true }, body) {
+/** @param to { href, lan, headers, still, begins }: still() says if it may go out after all, and begins() is called just before it does @param body an object. Resolves once the server has taken it, and throws NotSent otherwise */
+export async function post({ href, lan, headers = {}, still = () => true, begins = () => {} }, body) {
   const url = new URL(href), data = Buffer.from(JSON.stringify(body)), start = performance.now();
   let req = null, sent = false;
   try {
-    const found = await within(WAIT, find(url, true));
-    mayGo(url, found, lan);
+    const there = await within(WAIT, find(url, (x) => mayGo(url, x, lan), true));
     if (!still()) throw new NotSent('off');
     // To the addresses that were just looked at, not to the result of another look-up.
-    const lookup = (_host, options, done) => (options.all ? done(null, found.list) : done(null, found.list[0].address, found.list[0].family));
+    const lookup = (_host, options, done) => (options.all ? done(null, there.list) : done(null, there.list[0].address, there.list[0].family));
     const status = await within(Math.max(1000, WAIT - (performance.now() - start)), new Promise((resolve, reject) => {
       req = (url.protocol === 'https:' ? https : http).request(url, {
         method: 'POST', agent: false, lookup, rejectUnauthorized: true, maxHeaderSize: 16 * 1024,
@@ -168,6 +188,7 @@ export async function post({ href, lan, headers = {}, still = () => true }, body
       // Only once there is a connection: until then, the owner can still switch it off.
       req.on('socket', (socket) => socket.once(url.protocol === 'https:' ? 'secureConnect' : 'connect', () => {
         if (!still()) return reject(new NotSent('off'));
+        begins();
         req.end(data, () => (sent = true));
       }));
     }), () => (sent ? 'unanswered' : 'unreached'));

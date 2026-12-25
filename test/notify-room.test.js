@@ -44,6 +44,7 @@ async function rig(t, more = {}, others = []) {
       r.got.push(m);
       const mode = typeof r.mode === 'function' ? r.mode(m) : r.mode;
       if (mode === 'hangs up') return req.socket.destroy();
+      if (mode === 'nothing') return;
       if (mode === 200) r.arrived.push(m);
       res.statusCode = mode;
       res.end();
@@ -108,6 +109,7 @@ async function rig(t, more = {}, others = []) {
   t.after(async () => {
     await wait(60);
     server.close();
+    server.closeAllConnections();
     for (const id of ids) col.notify.del(id);
     for (const p of Object.keys(r.states)) col.projects.del(p);
     watch(() => null);
@@ -212,6 +214,17 @@ test('stops in two projects, two seconds apart: neither waits for the other', as
     await r.pass(8);
   }
   assert.equal(r.got.length, length);
+});
+
+test('a hub that starts again before the server has answered does not send a stop each time', async (t) => {
+  const r = await rig(t);
+  r.mode = 'nothing';
+  r.stop('a', 1);
+  for (let i = 0; i < 12; i++) {
+    await r.pass(8);
+    await r.start();
+  }
+  assert.ok(r.got.length >= 1 && r.got.length <= 3, `${r.got.length} messages in a minute and a half`);
 });
 
 test('a stop that is released and pressed again at once is another one', async (t) => {

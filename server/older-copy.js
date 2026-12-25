@@ -182,8 +182,10 @@ function stopAll(db, done) {
     pauseAutomation(db);
     keepStops(nobodyKnows, db);
     const put = db.prepare('UPDATE automation SET off_reason = ? WHERE project = ?');
+    const press = db.prepare("UPDATE automation SET state = json_set(state, '$.press', ?) WHERE project = ? AND json_valid(state)"); // the owner has not seen this stop, whatever the copy says
     for (const { project } of db.prepare('SELECT project FROM automation WHERE stop <> 0').all()) {
       const row = was.get(project);
+      press.run(crypto.randomInt(1, 2 ** 47), project);
       if (!row?.stop || !stopReason(row.off_reason)) put.run(stoppedBecause(STOPPED.olderCopy, row || {}), project);
     }
     db.prepare("INSERT INTO audit (ts, actor, action, detail, ip) VALUES (?, 'system', 'older_copy', ?, '')").run(Date.now(), 'Outputs are stopped. Schedules, rules and dosing are off.');

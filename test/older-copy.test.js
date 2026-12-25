@@ -97,6 +97,46 @@ test('an older copy that is put in place by hand: outputs are stopped, schedules
   assert.deepEqual((await owner.call('GET', '/api/alerts')).data.open.map((x) => x.kind).filter((k) => ['stop', 'off'].includes(k)), []);
 });
 
+test('the same older copy a second time: that stop is another one, although the copy says that the owner has seen it', async (t) => {
+  const { hub, owner, base, put, copy, file } = await setUp(t);
+  const stopOf = async (not) => {
+    for (let i = 0; i < 100; i++) {
+      const a = (await owner.call('GET', '/api/alerts')).data.open.find((x) => x.kind === 'stop' && x.id !== not);
+      if (a) return a;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return null;
+  };
+  const press = () => {
+    const db = new DatabaseSync(file(NAMES[0]), { readOnly: true, timeout: 5000 });
+    const { state } = db.prepare('SELECT state FROM automation').get();
+    db.close();
+    return JSON.parse(state).press;
+  };
+  copy('before.db');
+  await hub.restart(() => {});
+  await owner.call('POST', `${base}/stop`);
+  await hub.restart(() => put(file('before.db')));
+  const first = await stopOf();
+  assert.equal((await owner.call('POST', `/api/alerts/${first.id}/acknowledge`)).status, 200);
+  copy('stopped.db');
+  await owner.stepUp();
+  assert.equal((await owner.call('POST', `${base}/stop/release`)).status, 200);
+  await hub.restart(() => put(file('stopped.db')));
+  assert.match(hub.log, OLDER);
+  const second = await stopOf(first.id);
+  assert.deepEqual([second?.acked, second?.detail], [null, first.detail]);
+  // It stays the same stop when the project goes to Simulation.
+  await owner.stepUp();
+  await owner.call('POST', `${base}/stop/release`);
+  assert.equal((await owner.call('PATCH', base, { sim: false })).status, 200);
+  await owner.call('POST', `${base}/stop`);
+  const before = press();
+  assert.ok(before > 0);
+  assert.equal((await owner.call('PATCH', base, { sim: true })).status, 200);
+  assert.equal(press(), before);
+});
+
 test('a copy from the same run is noticed too, and one from before there were marks', async (t) => {
   const { hub, get, put, copy, file } = await setUp(t);
   copy('now.db');

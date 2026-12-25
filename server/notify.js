@@ -106,13 +106,13 @@ const worksAgain = (w) => Object.assign(w, { fails: 0, next: 0 });
 const secretOf = (d) => JSON.parse(S.unseal(d.secret, `notify:${d.id}`));
 
 /** @param still is asked again just before it goes out: looking up the name takes a while */
-async function deliver(d, groups, { id, last, still }) {
+async function deliver(d, groups, { id, last, still, begins }) {
   const { href, topic, token } = secretOf(d), when = (t) => ago(t);
   const { title, text } = groups ? message(groups, { detail: d.detail, named: d.named, when, last }) : { title: 'Enriched Gravity', text: 'This is a test. Messages from your hub arrive here.' };
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   const body = d.type === 'ntfy' ? { topic, title, message: text, ...(groups?.due.some(isUrgent) ? { priority: 4 } : {}) }
     : { app: 'Enriched Gravity', id, type: !groups ? 'test' : groups.due.length ? 'alert' : groups.open.length ? 'reminder' : groups.gone.length ? 'ended' : 'over', title, text };
-  await post({ href, lan: d.lan, headers, still }, body);
+  await post({ href, lan: d.lan, headers, still, begins }, body);
 }
 function ago(t) {
   const min = Math.round((now() - t) / MINUTE);
@@ -187,24 +187,23 @@ function consider(d, o, w, open, t, up) {
   for (const x of over.values()) x.tries++;
   w.busy = true;
   w.tryAt = up;
-  const counts = () => { // the server has it, or can have it
+  const begins = () => { // from here on, the server can have it. Written down first, or a hub that starts again and again would send it each time
     w.sent.push({ up, keys: due.map(nameOf) });
     const at = (x) => now() - (uptime() - x.up);
     known.sent[d.id] = o.queues.flatMap((q) => q.sent.filter((x) => up - x.up < HOUR).map((x) => [Math.round(at(x)), q.name, x.keys]));
+    save();
   };
   deliver(d, { due: due.map((x) => x[1]), open: again.map((x) => x[1]), over: ends((why) => why === 'over'), gone: ends((why) => why !== 'over') }, {
-    id: idOf(d, w, due, again, over, told), last: w.name === 'rest' && !w.fails && [PER_HOUR, PER_HOUR + RESERVE / 2, PER_HOUR + RESERVE].includes(w.sent.length + 1), still: () => working.get(d.id) === o && isOn(d),
+    id: idOf(d, w, due, again, over, told), last: w.name === 'rest' && !w.fails && [PER_HOUR, PER_HOUR + RESERVE / 2, PER_HOUR + RESERVE].includes(w.sent.length + 1), still: () => working.get(d.id) === o && isOn(d), begins,
   }).then(() => {
     if (working.get(d.id) !== o) return; // switched off meanwhile
-    counts();
     result(d, o, w, null);
     settle(d, w, [...due, ...again], over);
     save();
   }, (e) => {
     if (working.get(d.id) !== o) return;
     result(d, o, w, e);
-    const taken = e instanceof NotSent && e.code === 'unanswered', reached = taken || (e instanceof NotSent && e.code === 'refused'), enough = [];
-    if (reached) counts(); // behind a proxy that reports an error, it can have arrived
+    const taken = e instanceof NotSent && e.code === 'unanswered', enough = [];
     if (taken && w.name === 'rest') for (const x of [...due, ...again]) {
       const n = (w.unanswered.get(x[0]) ?? 0) + 1;
       w.unanswered.set(x[0], n);
@@ -212,7 +211,7 @@ function consider(d, o, w, open, t, up) {
     }
     for (const x of over.values()) if (taken) x.unanswered++;
     settle(d, w, enough, new Map([...over].filter(([, x]) => (x.tries >= OVER_TRIES && uptime() - x.up >= OVER_FOR) || x.unanswered >= UNANSWERED)));
-    if (reached) save();
+    if (enough.length) save();
   }).catch((error) => log.error('messages_failed', 'Messages outside the app could not be worked out.', { error })).finally(() => (w.busy = false));
 }
 /** These arrived, or are not tried any more. */
