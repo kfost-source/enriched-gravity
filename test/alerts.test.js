@@ -494,10 +494,17 @@ test('a dosing pump that nobody stops is an alert, whatever dosing is switched t
   const go = (seconds, on = {}) => {
     for (let i = 0; i < seconds; i++) {
       clock += SECOND;
-      const readings = Object.fromEntries(Object.entries({ ph: 6, ec: 1.5, level: 80, mixer: 1, acid: 0, base: 0, feed: 0, ...on }).map(([k, v]) => [k, { v, age: 500 }]));
+      const readings = Object.fromEntries(Object.entries({ ph: 6, ec: 1.5, level: 80, mixer: 1, acid: 0, base: 0, feed: 0, ...on }).filter(([, v]) => v !== null).map(([k, v]) => [k, { v, age: 500 }]));
       run(p.project, { elapsed: SECOND, stop, byHub: false, readings, usable: Object.fromEntries(Object.keys(readings).map((k) => [k, { ok: true }])), outs: {}, manual: {}, doc });
       watch((x) => (x.id === p.id ? { stop, limited: [], unprotected: [], waiting: waitsForOwner(x) } : null));
     }
+  };
+  const acknowledge = async (id) => {
+    let fn;
+    const { registerAlerts } = await import('../server/alerts.js');
+    registerAlerts((method, where, _, f) => (where.endsWith('/acknowledge') ? (fn = f) : null));
+    fn({ params: { id: String(id) } });
+    return db.prepare('SELECT acked FROM alerts WHERE id = ?').get(id);
   };
   const pumps = () => db.prepare("SELECT * FROM alerts WHERE project = ? AND kind = 'pump' AND cleared IS NULL").all(p.id);
   db.prepare("INSERT INTO dosing (project, plan, state, enabled, off_reason) VALUES (?, ?, ?, NULL, 'You switched it off.')").run(p.id, JSON.stringify(plan), '{"phase":"x"}');
@@ -521,6 +528,34 @@ test('a dosing pump that nobody stops is an alert, whatever dosing is switched t
   stop = true;
   go(40, { base: 1 });
   assert.equal(pumps().length, 1);
+  stop = false;
+  // Not heard from is not off, and neither is a restart.
+  go(200, { base: null });
+  assert.equal(pumps().length, 1, 'it ran when it was last heard from');
+  // A second one that chatters is said once. What the owner has seen stays seen.
+  go(20, { acid: 1, base: 1 });
+  assert.match(pumps()[0].detail, /"acid" runs[^]*"base" runs/);
+  assert.ok((await acknowledge(pumps()[0].id)).acked);
+  for (let i = 0; i < 6; i++) go(20, { acid: i % 2, base: 1 });
+  assert.ok(pumps()[0].acked);
+  go(70, { base: 1 });
+  assert.doesNotMatch(pumps()[0].detail, /acid/);
+  // Out of the plan, nobody would watch it. Without a plan, somebody still does.
+  const { registerDosing } = await import('../server/dosing-hub.js'), { sha256 } = await import('../server/security.js');
+  const held = (sec) => ({ safe: 0, maxOnSec: sec, restSec: 60, maxDailySec: 130, interlocks: [{ sensor: 'mixer', block: 'off' }, { sensor: 'level', block: 'below', at: 30, clear: 35 }] });
+  const routes = new Map(), limits = Object.fromEntries(['acid', 'base', 'feed'].map((k) => [k, held(25)]));
+  registerDosing((method, where, _, fn) => routes.set(`${method} ${where}`, fn), { docOf: () => ({ ...doc, limits }), stopped: () => stop, look: () => {} });
+  db.prepare("INSERT INTO batches (id, project, plant, name, variety, place, notes, stages, stage, stage_started, started, created) VALUES ('b', ?, 'x', 'x', '', '', '', '[]', '', 0, 0, 0)").run(p.id);
+  const put = (from, next) => routes.get('PUT /api/projects/:id/dosing')({ params: { id: p.id }, ip: '', body: { base: sha256(JSON.stringify(from)), plan: next } });
+  const { base: _, ...without } = plan;
+  assert.throws(() => put(plan, without), (e) => e.code === 'pump_running' && /"base" still runs/.test(e.message));
+  put(plan, null);
+  go(130, { base: 1 });
+  assert.equal(pumps().length, 1, 'the last plan still counts');
+  assert.throws(() => put(null, without), (e) => e.code === 'pump_running');
+  go(70);
+  assert.deepEqual(p.open(), []);
+  put(null, without);
   p.done();
   other.done();
 });

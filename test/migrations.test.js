@@ -183,6 +183,22 @@ test('a database from a newer version is refused and left untouched', async () =
   assert.deepEqual(backupsIn(dir), []);
 });
 
+test('a restore that is not finished yet is no fault of this version', async () => {
+  const ends = async (hasKey) => {
+    const dir = folder(), lock = new DatabaseSync(path.join(dir, 'restore.lock'));
+    if (hasKey) fs.writeFileSync(path.join(dir, 'master.key'), `${'ab'.repeat(32)}\n`, { mode: 0o600 });
+    lock.exec('BEGIN EXCLUSIVE');
+    try {
+      const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(root, 'server/index.js')], { env: { ...process.env, EG_DATA_DIR: dir, EG_MASTER_KEY: '' }, stdio: 'ignore' });
+      running.add(child);
+      return (await once(child, 'exit'))[0];
+    } finally {
+      lock.close();
+    }
+  };
+  assert.deepEqual(await Promise.all([ends(false), ends(true)]), [BUSY_EXIT, BUSY_EXIT], 'while it makes its key, and while it opens the database');
+});
+
 test('nothing is upgraded while another copy of the app has the database open', async () => {
   const dir = folder();
   createV010(dir);

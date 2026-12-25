@@ -466,7 +466,7 @@ function alone(dataDir, fn, waitMs = 10_000) {
       fs.accessSync(file, fs.constants.W_OK); // two programs that can only read it would not notice each other
       lock.exec(`PRAGMA busy_timeout = ${waitMs}; PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE`);
     } catch (e) {
-      if (isBusy(e)) throw new BackupError('The hub is just starting, or another program is finishing a restore. Try again in a moment.');
+      if (isBusy(e)) throw Object.assign(new BackupError('The hub is just starting, or another program is finishing a restore. Try again in a moment.'), { isLocked: true });
       throw new BackupError(`${file} cannot be locked: ${e.message}. Nothing was changed. Stop everything that uses this data, delete that file (it holds nothing), and try again.`, { cause: e });
     }
     if (process.getuid?.() === 0) { // made with "sudo": the hub has to be able to lock it, too

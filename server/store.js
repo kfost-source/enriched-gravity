@@ -41,7 +41,7 @@ function open() {
   } catch (e) {
     if (!(e instanceof UpgradeError || e instanceof BackupError)) throw e;
     log.error('cannot_start', e.message);
-    process.exit((e.cause?.errcode & 0xff) === 5 ? BUSY_EXIT : 1); // 5: SQLITE_BUSY
+    process.exit(e.isLocked || (e.cause?.errcode & 0xff) === 5 ? BUSY_EXIT : 1); // 5: SQLITE_BUSY
   }
 }
 

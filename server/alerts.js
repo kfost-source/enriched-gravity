@@ -93,7 +93,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
     for (const [kind, subject, label] of WAITING) {
       const x = auto.waiting?.find((w) => w.kind === kind && w.subject === subject);
       const isPump = kind === 'pump'; // one that nobody stops is worse than a stop, and a relay that chatters is one alert
-      out.push({ ...about, kind, subject, label, hold: 0, back: isPump ? HOLD : 0, atOnce: true, state: x && (isPump || !auto.stop) ? 'bad' : x || (!isPump && auto.unreadable) || (auto.stop && kind === 'dosing') ? 'unknown' : 'ok', detail: x?.detail ?? null });
+      out.push({ ...about, kind, subject, label, hold: 0, back: isPump ? HOLD : 0, atOnce: true, state: x && !x.isUnsure && (isPump || !auto.stop) ? 'bad' : x || (!isPump && auto.unreadable) || (auto.stop && kind === 'dosing') ? 'unknown' : 'ok', detail: x?.detail ?? null });
     }
     const limited = new Map(auto.limited.map((x) => [x.key, x.reason]));
     for (const c of project.channels) {

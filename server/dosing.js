@@ -218,7 +218,7 @@ export function outdated(state) {
 
 export const runsOn = (output) => `The pump "${output}" runs although it should be off. Cut its power and look at it.`;
 const staysOn = (output) => `The pump "${output}" does not switch off. Cut its power.`;
-/** Did dosing stop because of this pump, or of any if none is given? Then liquid may still go into the tank. */
+/** Did dosing stop because one of these pumps ran on? Then liquid may still go into the tank. */
 export const isLoose = (why, outputs) => outputs.some((k) => why === runsOn(k) || why === staysOn(k));
 
 /** See "The decision" in docs/dosing.md. */
@@ -557,7 +557,9 @@ export function decide(plan, state, input) {
   const outputs = Object.fromEntries([...Object.keys(s.leaving), ...pumps.map((p) => p.output)].map((key) => [key, s.phase === 'dosing' && !stop && s.dose.output === key ? 1 : 0]));
   text = { dosing: () => `Dosing ${NAMES[s.dose.role]}.`, ending: () => 'Waiting for the pump to stop.', mixing: () => (report(plan.mixer)?.v > 0 ? 'Mixing.' : 'Waiting: the mixer is off.'), stopped: () => s.why }[s.phase]?.() ?? text ?? 'Measuring.';
   const reminders = ['ph', 'ec'].filter((k) => !((input.now - input.calibrated?.[k]) / DAY < plan.calibrateDays)).map((k) => `Calibrate the ${k === 'ph' ? 'pH' : 'EC'} probe.`);
-  return { state: s, outputs, status: { phase: s.phase, text, reminders, next: s.aim?.what ?? null, loose }, events };
+  const others = pumps.map((p) => p.output).filter((k) => !input.byHand?.[k] && s.dose?.output !== k);
+  const running = others.filter((k) => report(k)?.v > 0), unheard = others.filter((k) => !report(k));
+  return { state: s, outputs, status: { phase: s.phase, text, reminders, next: s.aim?.what ?? null, loose, running, unheard }, events };
 }
 
 const isBelievable = (k, v) => v >= BELIEVABLE[k][0] && v <= BELIEVABLE[k][1];

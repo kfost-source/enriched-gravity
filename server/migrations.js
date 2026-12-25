@@ -151,7 +151,7 @@ const BACKUP_NAME = /^before-upgrade-\d{8}T\d{9}Z-v\d+\.db$/;
 
 /** A problem the owner has to act on. The message is written for them. */
 export class UpgradeError extends Error {}
-/** The hub ends with this number when another program holds the database. Then this version is not at fault, and nothing was changed. */
+/** The hub ends with this number when another program holds the database or its lock. Then this version is not at fault. */
 export const BUSY_EXIT = 75;
 
 const versionOf = (db) => db.prepare('PRAGMA user_version').get().user_version;
