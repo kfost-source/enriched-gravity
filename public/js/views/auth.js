@@ -128,7 +128,7 @@ function pendingPanel(info, done) {
       if (r.status === 'trusted') {
         await api.post('/api/auth/continue').catch((e) => {
           // Another page of this browser was first, or it took too long. The hub knows what comes next: the app or the sign-in.
-          // Asked twice, so that the other page has its answer by then.
+          // Asked twice, so that the other page usually has its answer by then.
           if (e.status !== 401 || ++refused < 2) throw e;
         });
         clearInterval(timer);
