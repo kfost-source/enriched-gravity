@@ -22,7 +22,7 @@ const failed = (e) => { if (e.code !== 'cancelled' && e.code !== 'unauthenticate
 const say = (text, state) => h('span.chip', { class: state }, text);
 const example = (o) => h('div.codeblock', { style: { 'white-space': 'pre-wrap' } }, message(EXAMPLE, o).text);
 
-/** The four choices about what is sent, with an example that follows them. */
+/** The choices about what is sent, with an example that follows them. */
 function choices(o) {
   const shown = h('div', example(o)), draw = () => clear(shown).append(example(o));
   const box = (key, label, hint) => h('label.check', h('input', { type: 'checkbox', checked: o[key], on: { change: (e) => { o[key] = e.target.checked; draw(); } } }), h('span', label, hint ? h('div.small.muted', hint) : null));
@@ -31,7 +31,8 @@ function choices(o) {
     box('named', 'Name the project', 'Otherwise it only says “in a project”.'),
     h('div.field', h('span', 'Such a message reads'), shown),
     field('Remind me while an alert is open', select(REMIND, String(o.remind), (v) => (o.remind = Number(v))), 'Only until you acknowledge or snooze it.'),
-    box('over', 'Also tell me when an alert is over'));
+    box('over', 'Also tell me when an alert is over'),
+    box('quiet', 'Also quiet alerts', 'When dosing has waited more than a day for you, for example for a calibration.'));
 }
 
 /** @param refresh fetches the list of open alerts again: one of them can be about these messages */
@@ -107,7 +108,7 @@ export function outsideSection(host, refresh) {
       } }],
     });
   }
-  const chosen = ({ detail, named, over, remind }) => ({ detail, named, over, remind });
+  const chosen = ({ detail, named, over, quiet, remind }) => ({ detail, named, over, quiet, remind });
   function edit(d) {
     const o = chosen(d);
     modal({ title: `Messages to ${d.host}`, wide: true, body: h('div.col.gap-lg', choices(o), h('p.hint', 'To change the address, the topic or the token, remove it and add it again.')),
@@ -124,7 +125,7 @@ export function outsideSection(host, refresh) {
   }
 
   function add(type) {
-    const o = { detail: 0, named: true, over: false, remind: 0 }, ntfy = type === 'ntfy';
+    const o = { detail: 0, named: true, over: false, quiet: false, remind: 0 }, ntfy = type === 'ntfy';
     let own = !ntfy, sending = false, closed = false;
     const address = h('input.input', { maxlength: 1000, inputmode: 'url', placeholder: ntfy ? 'https://ntfy.example.org' : 'https://example.org/hook', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
     const token = h('input.input', { type: 'password', maxlength: 300, autocomplete: 'off' }), error = h('p.error', { role: 'alert' });
