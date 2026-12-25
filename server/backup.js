@@ -14,6 +14,7 @@ import { pipeline } from 'node:stream/promises';
 import { BackupError, readBackupFile, writeBackupFile } from './backup-file.js';
 import { carryAutomation, pauseAutomation } from './automation-restore.js';
 import { carryDosing, markUsedUp, pauseDosing } from './dosing-restore.js';
+import { forgetLastUsed, syncDir } from './older-copy.js';
 import { log } from './log.js';
 import { MIGRATIONS } from './migrations.js';
 
@@ -119,20 +120,6 @@ async function removeCancelled(dataDir) {
 function needRoom(dir, bytes) {
   const disk = fs.statfsSync(dir);
   if (disk.bavail * disk.bsize - bytes < KEEP_FREE) throw new BackupError(`There is not enough free disk space in ${dir}. This needs about ${Math.ceil((bytes + KEEP_FREE) / 1e6)} MB.`);
-}
-
-/** Keep finished work through a power cut. Folders cannot be opened for this on Windows. */
-export function syncDir(dir) {
-  try {
-    const fd = fs.openSync(dir, 'r');
-    try {
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch {
-    /* not possible here */
-  }
 }
 
 /** Check that a database is whole and that this key opens it. Returns the owner's name. */
@@ -546,6 +533,7 @@ function swap(dataDir, step) {
     syncDir(dataDir);
   }
   try {
+    forgetLastUsed(dataDir); // before the database comes, or the hub would take it for a copy that nobody has checked
     for (const name of LIVE) move(name, from, dataDir);
   } catch (e) {
     throw new BackupError(`Moving the restored data was interrupted (${e.message}). The rest of it is in ${from}, and the data from before is whole in ${keep}. Start the hub again to go on.`, { cause: e });

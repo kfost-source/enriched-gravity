@@ -775,3 +775,129 @@ test('which amounts hold after a restore, with two databases', () => {
   assert.deepEqual(swap(tried, back, true), swap(tried, back, true));
   close();
 });
+
+/** The open alerts of these kinds, once the hub has had a look. */
+async function alertsOf(owner, kinds, there) {
+  for (let i = 0; ; i++) {
+    const open = (await owner.call('GET', '/api/alerts')).data.open.filter((a) => kinds.includes(a.kind));
+    if (!!open.length === there || i === 100) return open;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+const seconds = (n) => new Promise((r) => setTimeout(r, n * 1000));
+
+test('dosing that waits for the owner raises an alert, and dosing that goes on by itself does not', async (t) => {
+  const { hub, owner, ok, post, phase, get } = await setUp(t);
+  await phase('dosing');
+  await phase('mixing');
+  await hub.cutOff();
+  await seconds(2.5);
+  assert.deepEqual(await alertsOf(owner, ['dosing', 'off'], false), [], 'cut off while it mixed');
+  await phase('dosing');
+  await hub.cutOff();
+  const [a, ...more] = await alertsOf(owner, ['dosing', 'off'], true);
+  assert.deepEqual([a.kind, a.subject, more.length], ['dosing', 'dosing', 0]);
+  assert.match(a.detail, /hub restarted during a dose of pH down.*Continue.*check that every pump is off/i);
+  await hub.cutOff();
+  await seconds(2.5);
+  assert.deepEqual((await alertsOf(owner, ['dosing'], true)).map((x) => x.id), [a.id], 'it stays the same alert');
+  await hub.advance(MINUTE);
+  await owner.stepUp();
+  ok(await post('continue', { stopId: (await get()).stopId }));
+  assert.deepEqual(await alertsOf(owner, ['dosing', 'off'], false), []);
+});
+
+test('the alert about a dose that was cut off stays during an emergency stop', async (t) => {
+  const { hub, owner, P, ok, phase } = await setUp(t);
+  await phase('dosing');
+  await hub.cutOff();
+  const [a] = await alertsOf(owner, ['dosing'], true);
+  ok(await owner.call('POST', `${P}/stop`));
+  await seconds(2.5);
+  assert.deepEqual((await alertsOf(owner, ['dosing'], true)).map((x) => x.id), [a.id]);
+});
+
+test('dosing that the hub switched off raises an alert, and dosing that the owner switched off does not', async (t) => {
+  const { hub, owner, P, ok, post, automation } = await setUp(t);
+  ok(await post('off'));
+  await seconds(2.5);
+  assert.deepEqual(await alertsOf(owner, ['dosing', 'off'], false), []);
+  ok(await post('on'));
+  ok(await owner.call('POST', `${P}/stop`));
+  await seconds(2.5);
+  assert.deepEqual(await alertsOf(owner, ['dosing', 'off'], false), [], 'the emergency stop has an alert of its own');
+  await hub.advance(MINUTE);
+  await owner.stepUp();
+  ok(await owner.call('POST', `${P}/stop/release`));
+  await seconds(2.5);
+  assert.deepEqual(await alertsOf(owner, ['dosing', 'off'], false), [], 'the owner knows of the press');
+  ok(await post('on'));
+  ok(await automation({ limits: { ...LIMITS, acid: held(24, 130) } }));
+  const [a] = await alertsOf(owner, ['off'], true);
+  assert.deepEqual([a.subject, a.simulated], ['dosing', true]);
+  assert.match(a.detail, /channel or limit that it uses was changed/);
+  ok(await post('preview'));
+  ok(await post('on'));
+  assert.deepEqual(await alertsOf(owner, ['off'], false), []);
+});
+
+test('a snooze is over with the stop it was for, and what the hub stopped or cannot read can be settled', async (t) => {
+  const { hub, owner, P, ok, get, post, put, phase } = await setUp(t);
+  const ALL = ['dosing', 'off', 'stop'], edit = (sql) => hub.restart(() => {
+    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+    db.exec(sql);
+    db.close();
+  });
+  await phase('dosing');
+  await hub.cutOff();
+  const [first] = await alertsOf(owner, ['dosing'], true);
+  ok(await owner.call('POST', `/api/alerts/${first.id}/snooze`, { minutes: 10_080 }));
+  await owner.stepUp();
+  ok(await post('continue', { stopId: (await get()).stopId }));
+  assert.deepEqual(await alertsOf(owner, ['dosing'], false), []);
+  await phase('dosing');
+  await hub.cutOff();
+  const [second] = await alertsOf(owner, ['dosing'], true);
+  assert.deepEqual([second.id > first.id, second.snoozed], [true, null], 'another stop is news');
+  await owner.stepUp();
+  ok(await post('continue', { stopId: (await get()).stopId }));
+
+  // The hub stops everything because it cannot read the limits. Dosing goes off with that, which nobody pressed.
+  await edit("UPDATE automation SET doc = 'x'");
+  assert.match((await alertsOf(owner, ['stop'], true))[0].detail, /cannot be read/);
+  await owner.stepUp();
+  ok(await owner.call('POST', `${P}/automation/reset`));
+  await seconds(2.5);
+  assert.equal((await alertsOf(owner, ['stop'], true))[0].detail, null, 'they can be read again');
+  ok(await owner.call('POST', `${P}/stop/release`));
+  const [off] = await alertsOf(owner, ['off'], true);
+  ok(await owner.call('POST', `${P}/stop`));
+  await seconds(2.5);
+  assert.deepEqual((await alertsOf(owner, ['off'], true)).map((x) => x.id), [off.id], 'a stop does not settle it');
+  assert.deepEqual([off.subject, /hub pressed the emergency stop/.test(off.detail)], ['dosing', true]);
+  ok(await post('off'));
+  assert.deepEqual(await alertsOf(owner, ['dosing', 'off'], false), [], 'the owner leaves it off, also during a stop');
+  ok(await owner.call('POST', `${P}/stop/release`));
+  assert.deepEqual(await alertsOf(owner, ALL, false), []);
+
+  const read = (sql) => {
+    const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'));
+    const row = db.prepare(sql).get();
+    db.close();
+    return row;
+  };
+  await edit("UPDATE dosing SET plan = 'x', enabled = 1, off_reason = NULL");
+  assert.deepEqual((await alertsOf(owner, ['off'], true)).map((a) => a.subject), ['plan']);
+  await seconds(1);
+  await hub.restart();
+  await seconds(2.5);
+  assert.equal((await get()).broken, true, 'the hub does not write over what it cannot read');
+  const { plan, enabled, off_reason: reason } = read('SELECT plan, enabled, off_reason FROM dosing');
+  assert.deepEqual([plan, enabled], ['x', null]);
+  assert.match(reason, /could not be read for a while/, 'so an alert opens should it be readable again');
+  assert.deepEqual((await alertsOf(owner, ['off'], true)).map((a) => a.subject), ['plan']);
+  await owner.stepUp();
+  ok(await put(null));
+  assert.equal((await get()).broken, false);
+  assert.deepEqual(await alertsOf(owner, ALL, false), [], 'and gives the plan up');
+});

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { keepStops } from '../server/automation-restore.js';
+import { forgetLastUsed } from '../server/older-copy.js';
 import { newState, step } from '../server/limits.js';
 import { migrate } from '../server/migrations.js';
 import { Hub, removeDir, tempDir } from './support/hub.js';
@@ -37,6 +38,7 @@ test('the running time of a trial still counts when the update is undone', async
     const db = new DatabaseSync(before);
     keepStops(() => new DatabaseSync(tried, { readOnly: true }), db);
     db.close();
+    forgetLastUsed(hub.dataDir); // as the installer does
     fs.renameSync(before, file);
     await hub.boot();
     await hub.live(1);
