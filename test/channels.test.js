@@ -174,7 +174,7 @@ test('what makes no sense is refused in words', () => {
   const bad = [
     [{ ...level, label: '  ' }, /name/], [{ ...level, max: 0 }, /highest/i], [{ ...level, min: undefined }, /highest/i], [{ ...level, usual: 101 }, /usual/i], [{ ...level, usual: '5' }, /usual/i],
     [{ ...level, warnLow: 50, warnHigh: 50 }, /lower/], [{ ...level, warnHigh: 200 }, /warning/i], [{ ...level, sim: { model: 'machine' } }, /cannot be set/], [{ ...level, initial: 5 }, /cannot be set/],
-    [{ ...level, key: 'Tank' }, /key/], [{ ...level, key: 'constructor' }, /reserved/], [{ ...pump, warnLow: 1 }, /warnings/], [{ ...level, type: 'boolean', usual: 1 }, /warnings/], [{ ...pump, type: 'number', min: 0, max: 1, step: 1e-9 }, /step/i], [{ ...pump, type: 'number', min: 0, max: 10, step: 20 }, /step/i], [{ ...level, kind: 'motor' }, /./], [null, /what to add/], [[], /what to add/],
+    [{ ...level, key: 'Tank' }, /key/], [{ ...level, key: 'constructor' }, /reserved/], [{ ...pump, warnLow: 1 }, /warnings/], [{ ...level, type: 'boolean', usual: 7 }, /on or off/], [{ ...level, warnAfterSec: 60 }, /on\/off/], [{ ...level, type: 'boolean', warnLow: undefined, warnAfterSec: 60 }, /needs warnHigh/], [{ ...pump, warnAfterSec: 60 }, /./], [{ ...pump, type: 'number', min: 0, max: 1, step: 1e-9 }, /step/i], [{ ...pump, type: 'number', min: 0, max: 10, step: 20 }, /step/i], [{ ...level, kind: 'motor' }, /./], [null, /what to add/], [[], /what to add/],
   ];
   for (const [channel, words] of bad) assert.throws(() => add(id, channel), (e) => e.status === 400 && words.test(e.message), JSON.stringify(channel));
   assert.equal(col.projects.get(id).channels.length, 0);
@@ -239,6 +239,29 @@ test('in Simulation, the range of an output changes only while it is off, and it
   remove(id, 'motor');
   assert.equal(col.projects.get(id).channels.length, 0);
   assert.throws(() => add(id, motor), { code: 'key_used' });
+});
+
+test('an on/off sensor warns in the state that is chosen, by hand and in a design', () => {
+  const { id } = create(), get = (key) => col.projects.get(id).channels.find((c) => c.key === key);
+  const limits = () => { const { warnLow, warnHigh, warnAfterSec } = get('door'); return [warnLow, warnHigh, warnAfterSec]; };
+  add(id, { key: 'door', label: 'Door', kind: 'sensor', type: 'boolean', warnLow: 1, warnAfterSec: 600 });
+  assert.deepEqual([...limits(), get('door').sim.value], [0.5, undefined, 600, 1], 'its usual state is the one that does not warn');
+  edit(id, 'door', { warnLow: null, warnHigh: 1 });
+  assert.deepEqual(limits(), [undefined, 0.5, 600]);
+  for (const bad of [5, 86401, 'x']) assert.throws(() => edit(id, 'door', { warnAfterSec: bad }), { status: 400 });
+  edit(id, 'door', { warnHigh: null });
+  assert.deepEqual(limits(), [undefined, undefined, undefined], 'no warning, no time');
+  edit(id, 'door', { warnAfterSec: 60 });
+  assert.deepEqual(limits(), [undefined, undefined, undefined]);
+  // As a design, and the same one again after it was exported and imported.
+  design(id, [{ key: 'leak', label: 'Leak', kind: 'sensor', type: 'boolean', warnHigh: 0, warnAfterSec: 30, labels: ['Dry', 'Wet'] }]);
+  const leak = structuredClone(get('leak'));
+  assert.deepEqual([leak.warnHigh, leak.warnAfterSec], [0.5, 30]);
+  design(id, JSON.parse(JSON.stringify(col.projects.get(id).channels)));
+  assert.deepEqual(get('leak'), leak);
+  design(id, [{ key: 'a', label: 'A', kind: 'sensor', type: 'boolean', warnLow: 0, warnHigh: 1 }, { ...pump, warnHigh: 1 }]);
+  assert.deepEqual([get('a').warnLow, get('a').warnHigh, get('pump').warnHigh], [undefined, undefined, 1], 'a range is no warning, and an output has none');
+  assert.throws(() => design(id, [{ key: 'x', label: 'X', kind: 'sensor', warnHigh: 5, warnAfterSec: 30 }]), { status: 400 });
 });
 
 test('a cleared usual value or group is the ordinary one again', () => {

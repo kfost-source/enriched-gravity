@@ -21,6 +21,7 @@ async function everyAlert(fx, hub, project, check, source) {
   const one = { project: project.id, projectName: project.name, label: 'pH', value: 7.24, bound: 6.5, unit: 'pH', opened: at(-2), acked: null, snoozed: null, detail: null, recovering: false, simulated: false };
   const all = KINDS.flatMap((kind) => STATES.map((s) => ({ ...one, ...s, kind, value: ['silent', 'offline'].includes(kind) ? at(-3) : 7.24, detail: kind === 'limited' ? 'its longest run is over' : ['stop', 'dosing', 'off', 'pump'].includes(kind) ? 'The hub restarted during a dose of pH down. Look at the tank and the pumps before you press Continue.' : null, acked: at(s.acked), snoozed: at(s.snoozed) })))
     .map((a, i) => ({ id: i + 1, ...a }));
+  all.push({ ...one, id: 'door', kind: 'high', label: 'Door', value: 1, bound: 0.5, unit: '', detail: 'Open', by: ['Zigbee at home (Front door)', 'Controller in the hall'] });
   all.push({ ...one, id: 'date', project: null, projectName: 'Hub', kind: 'date', value: t, bound: at(-1500) });
   all.push({ ...one, id: 'notify-x', project: null, projectName: 'Hub', kind: 'notify', label: 'push.home', value: null, bound: null });
   all.push({ ...one, id: 'notify-off-x', project: null, projectName: 'Hub', kind: 'notify-off', subject: 'x', label: 'push.home', value: null, bound: null });

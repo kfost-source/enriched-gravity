@@ -10,6 +10,7 @@ import { STOPPED, stopReason, stoppedBecause } from './automation-format.js';
 import { keepStops, pauseAutomation } from './automation-restore.js';
 import { keepDosed } from './dosing-restore.js';
 import { UpgradeError } from './migrations.js';
+import { carryAll } from './word.js';
 
 const fileOf = (dataDir) => path.join(dataDir, 'last-used');
 const BUSY = 5, PATIENCE = 30_000;
@@ -181,6 +182,7 @@ function stopAll(db, done) {
     const was = new Map(db.prepare('SELECT project, enabled, off_reason, stop FROM automation').all().map((r) => [r.project, r]));
     pauseAutomation(db);
     keepStops(nobodyKnows, db);
+    carryAll(db); // a leak may have begun since, and nobody says so a second time
     const put = db.prepare('UPDATE automation SET off_reason = ? WHERE project = ?');
     const press = db.prepare("UPDATE automation SET state = json_set(state, '$.press', ?) WHERE project = ? AND json_valid(state)"); // the owner has not seen this stop, whatever the copy says
     for (const { project } of db.prepare('SELECT project FROM automation WHERE stop <> 0').all()) {

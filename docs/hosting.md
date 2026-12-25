@@ -56,6 +56,16 @@ Numbers, on/off words and values with a unit (`"21.5 °C"`) are readings. Values
 `shed.temperature`. Times and other text are left out. The answer says how many readings were found, and how many went to the dashboard. A link
 takes up to 300 messages a minute and remembers up to 200 different readings.
 
+The hub keeps the last word about anything that is on or off until the next one, so a leak sensor may speak only when it changes. If the
+answer is 503, the reading could not be saved: send what the sensor says at that moment, not an older message from a queue.
+
+Give each device an address of its own. If several devices share one, their numbers get mixed in one sensor. For on/off readings the hub keeps
+devices apart if each message names its device, such as in `device_id`, `devEui`, `mac` or `device`: a sensor that warns then does so for each of
+them, up to 50 for a reading. A gateway may name itself as well as
+the sensor behind it, such as `mac` with `nodeId` or `sensorId`: together they tell which one it was, so send the same names each time. In a list, keep each device at the same place. If a device
+gets another name, or adds one only sometimes, the hub may take it for another device, and an alert of the old one stays until you choose *Is it gone?*
+Without a name, the "dry" of one device ends the alert of another.
+
 ## Move a hub that you already have
 
 1. In the old hub, choose **Security**, *Make a backup*, and download it. Then stop the old hub, so that there are not two.

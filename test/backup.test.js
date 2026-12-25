@@ -232,6 +232,27 @@ test('a restore does not lock the owner out, nor let a revoked device back in', 
   assert.deepEqual(['used', 'revoked', 'forgotten', 'new', 'mine'].map(state), ['trusted now', 'revoked now', 'trusted then', undefined, 'trusted now']);
 });
 
+test('a restore keeps what on/off sensors said since the backup, and doubts what nobody knows', async (t) => {
+  const dir = folder(t);
+  createV010(dir);
+  const put = (col, id, data) => exec(dir, `INSERT OR REPLACE INTO docs VALUES ('${col}', '${id}', '${JSON.stringify({ id, projectId: 'p', name: id, ...data })}')`);
+  const field = (value, n) => ({ hash: 'h', fields: [{ name: 'leak', type: 'boolean', channel: 'leak', value, n, t: n }] });
+  put('links', 'speaks', field(0, 1));
+  put('links', 'removed', field(0, 1));
+  put('nodes', 'box', { words: { leak: { value: 0, n: 1 } } });
+  const file = await backupOf(dir, path.join(dir, 'b.egbackup'));
+  put('links', 'speaks', field(1, 2));
+  put('nodes', 'box', { words: { leak: { value: 1, n: 2 }, door: { value: 1, n: 1 } } });
+  exec(dir, "DELETE FROM docs WHERE id = 'removed'");
+  await restoreAtNextStart({ dataDir: dir, file, passphrase: PASS });
+  finishRestore(dir);
+  const after = Object.fromEntries(query(dir, "SELECT id, data FROM docs WHERE col IN ('links', 'nodes')").map(({ id, data }) => [id, JSON.parse(data)]));
+  const { value, n, t: time, unsure } = after.speaks.fields[0];
+  assert.deepEqual([value, n, time, unsure], [1, 2, 2, undefined]);
+  assert.equal(after.removed.fields[0].unsure, true);
+  assert.deepEqual(after.box.words, { leak: { value: 1, n: 2 }, door: { value: 1, n: 1 } });
+});
+
 test('an address for readings that was removed or renewed does not work again, whichever data is put in place', async (t) => {
   const dir = folder(t);
   createV010(dir);

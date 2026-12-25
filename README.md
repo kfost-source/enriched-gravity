@@ -557,6 +557,7 @@ server/      index.js (router, request pipeline)   security.js (crypto, headers,
              notify.js, notify-send.js (messages about alerts outside the app: ntfy, webhook)
              projects.js  telemetry.js (live data, simulator, node sync)  sim-values.js (ordinary values for sensors)  templates.js (what a new project starts with)  ai.js
              links.js, link-format.js (equipment that sends readings to a secret address)
+             word.js, last-words.js (what each source last said about an on/off sensor: alerts go by it)
              hardware-files.js, hardware-list.js (the download with the programs in hardware/)
              machines/ (the Nutrient Dosing Machine: parts, signals, simulator)
 public/      index.html, sw.js, css/, js/ (dom, api, app, offline, theme, catalog, chart, zoom, twin3d, twin2d, ndm3, widgets, qr, popup, views/), fonts/, models/
@@ -575,6 +576,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
              history.test.js (summaries and downloads)
              automation.test.js, decisions.test.js, limits-cases.json (schedules, rules, limits, emergency stop)
              alerts.test.js (when alerts open and end)
+             last-words.test.js (a leak stays an alert, whatever happens to the project meanwhile)
              notify.test.js, notify-faults.test.js, notify-room.test.js (messages outside the app, sent to pretend servers)
              stop-reasons.test.js (after a restore or an undone update: who stopped what)
              machine.test.js (the Nutrient Dosing Machine: model, control screen and simulator agree)
@@ -595,7 +597,10 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
   safe state. Do not let anything important depend on them alone. `eg_node.py` keeps the limits also without the hub.
 - Alerts show inside the app. Messages outside it are off until you set them up, and have only been tested with
   pretend servers. When the hub, its power or its internet connection is down, it cannot send any. An alert never
-  switches anything off. Limits come from the channel's `warnLow` and `warnHigh`: a channel without
+  switches anything off. Limits come from the channel's `warnLow` and `warnHigh` (for an on/off sensor, from the state that should warn
+  and how long it has to last; after a restart of the hub, that time starts again). Each device that reports an on/off sensor keeps its own
+  last word until it says another one, so the alert of a leak or a door stays while that device is off. What changes while the hub
+  and the program at home cannot reach each other for over an hour may stay unknown until the sensor speaks again. A channel without
   them only alerts when its sensor goes silent or sits at the end of its scale. Zero and percentages
   do not count as the end of a scale, because dark nights and full tanks are ordinary.
 - Old history is deleted by date. If the hub's date is suddenly more than a day later than expected, or than the last reading when you update from 0.1.0, deleting pauses: for three days, or
