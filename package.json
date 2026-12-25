@@ -1,6 +1,6 @@
 {
   "name": "enriched-gravity",
-  "version": "1.0.0",
+  "version": "1.0.0-beta.1",
   "description": "Self-hosted, single-owner hub for your own automated systems: live dashboards, digital twins and a connection for Claude or ChatGPT.",
   "license": "AGPL-3.0-or-later",
   "private": true,
@@ -19,6 +19,7 @@
     "backup": "node --disable-warning=ExperimentalWarning tools/backup.js backup",
     "restore": "node --disable-warning=ExperimentalWarning tools/backup.js restore",
     "service": "node --disable-warning=ExperimentalWarning tools/service.js",
+    "check:update": "node --disable-warning=ExperimentalWarning test/real/update.js",
     "check:private": "node tools/check-private-data.js"
   }
 }

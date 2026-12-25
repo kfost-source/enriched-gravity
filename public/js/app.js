@@ -2,6 +2,7 @@
 // Application shell and router.
 import { h, clear, icon, toast, errorState, busy, skipTo } from './dom.js';
 import { api, session, forgetAll, setUnattended, hubLost } from './api.js';
+import { tellRestored } from './restored.js';
 import { updateApp, savedCopy, eraseCopy, keepCopy } from './offline.js';
 import { connected } from './connected.js';
 import { homeView } from './views/home.js';
@@ -79,6 +80,7 @@ const NAV = [
   ['#/security', 'guard', 'Security', 'Trusted devices, sign-ins, backups and the log of changes.'],
   ['#/settings', 'gear', 'Settings', 'Dark or light colors, and where this menu is.'],
 ];
+const projectsTitle = h('div.eyebrow', 'Projects'); // only over a list
 let navEl, projectNavEl, mainEl, shownTab = null;
 
 const APP = document.title;
@@ -99,6 +101,7 @@ function nameWindow() {
 
 function drawProjectNav() {
   if (!projectNavEl) return;
+  projectsTitle.classList.toggle('hidden', !projects.length);
   const here = location.hash.split('?')[0] || '#/';
   const mark = (a, on) => { a.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); };
   const sig = JSON.stringify(projects.map((p) => [p.id, p.name, p.sim, !!connected(p).online]).concat(hubLost()));
@@ -139,7 +142,7 @@ function shell() {
       brand(),
       navEl,
       h('nav.nav.alerts', { 'aria-label': 'Alerts' }, flagEl),
-      h('div.eyebrow', 'Projects'),
+      projectsTitle,
       projectNavEl,
       h('div.side-foot',
         h('div.who.col', { style: { gap: '4px' } },
@@ -264,6 +267,7 @@ export async function start(background = false) {
   // The project list and the open screen load side by side.
   const listed = refreshProjects();
   refreshAlerts(true).catch(() => {});
+  tellRestored().catch(() => {});
   if (/^#\/p\//.test(location.hash)) {
     route();
     listed.catch(() => {});
@@ -302,10 +306,17 @@ function again() {
   clearTimeout(asking);
   asking = setTimeout(() => { if (hubLost() && projectNavEl?.isConnected) refreshProjects(true).catch(() => {}).finally(again); }, 3000);
 }
+let leaving = false;
 window.addEventListener('eg:signed-out', async () => {
+  if (leaving) return; // several requests may find out at once
+  leaving = true;
   toast('You were signed out.', 'bad');
-  await eraseCopy();
-  start();
+  try {
+    await eraseCopy();
+  } finally {
+    leaving = false;
+    start();
+  }
 });
 // Keep project status (online, offline, updated) current without a reload.
 setInterval(() => { if (session.state?.authenticated && !document.hidden && projectNavEl?.isConnected) { refreshProjects(true).catch(() => {}); refreshAlerts(true).catch(() => {}); } }, 15_000);

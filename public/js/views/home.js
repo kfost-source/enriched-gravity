@@ -10,7 +10,7 @@ const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 function projectCard(p) {
   const { all, online } = connected(p);
   const source = p.sim
-    ? h('span.chip.aqua', h('span.dot'), 'Simulation')
+    ? online ? h('span.chip.warn', h('span.dot'), 'Simulation, real readings ignored') : h('span.chip.aqua', h('span.dot'), 'Simulation')
     : hubLost()
       ? h('span.chip.warn', h('span.dot'), 'Hardware not known')
     : online
@@ -88,7 +88,7 @@ export function homeView(main, projects) {
   }
 
   main.append(
-    h('header.page-head', h('div', h('span.crumb', `Welcome back, ${session.state.username}`), h('h1', 'Overview'), h('p', TAGLINE)),
+    h('header.page-head', h('div', h('span.crumb', `Signed in as ${session.state.username}`), h('h1', 'Overview'), h('p', TAGLINE)),
       h('a.btn.primary', { href: '#/new' }, icon('plus', 16), 'New project')),
     h('section.stats', Object.values(st).map((x) => x.el)),
     h('h2.mt-lg', 'Projects'),

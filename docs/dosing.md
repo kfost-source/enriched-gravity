@@ -100,6 +100,10 @@ overdue.
 
 Whenever it stops during a dose, the longest time that `maxOnSec` could allow is counted as given, not only the dose.
 
+While it is stopped, an alert says why and what to look at. It counts in the menu although dosing only runs in Simulation. A wait that
+ends by itself, such as for mixing or for a fresh reading, raises none. Neither does a wait for a calibration, for a range, for fresh water
+or for a pump that the plan does not have: only the Dosing tab shows those.
+
 The owner continues with an authenticator code, and only answers the stop that the page showed. That does not give back any of the amount.
 
 While there is no plan, the pumps of the last one still count, so deleting a plan and making it again gives nothing back. After a restored backup the state of

@@ -45,6 +45,16 @@ npm run check:speed
 This compares start-up and memory with limits that leave a lot of room. If one is passed, find out why
 before you raise it. It also shows the download size, which has no limit.
 
+When you change what is saved, or how the hub starts, try the update itself. This runs an older version with
+made-up data, updates it to the files in this folder, goes back and updates again:
+
+```bash
+npm run check:update -- 84a0ab8
+```
+
+Any later commit works in place of 84a0ab8, and a second one after it is used instead of this folder.
+The last line says YES or NO, and the exit code is 0 only for YES. GitHub runs it for every change, from this commit and from the main branch as it was before.
+
 When you change a screen, and have Firefox installed, this opens every screen on a computer and phone size:
 
 ```bash

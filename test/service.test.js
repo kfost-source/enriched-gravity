@@ -19,7 +19,7 @@ import { readSettings } from '../tools/service/supervisor.js';
 import { ROOT, cleanEnv, freePort, removeDir, tempDir } from './support/hub.js';
 
 const DB = 'enriched-gravity.db';
-const SHARED = ['automation-format.js', 'automation-restore.js', 'dosing.js', 'dosing-restore.js', 'limits.js', 'migrations.js', 'text.js'];
+const SHARED = ['automation-format.js', 'automation-restore.js', 'dosing.js', 'dosing-restore.js', 'limits.js', 'migrations.js', 'older-copy.js', 'text.js'];
 
 // Like the hub: refuses a newer database, saves a copy before an upgrade, uses WAL mode.
 const app = ({ schema, after = '' }) => `
@@ -360,7 +360,7 @@ test('the installed program has rights of its own, whatever those of its source 
 
 test('install, update, go back, stop, start and remove', async (t) => {
   const c = await computer(t);
-  const one = c.release('1.0.0', { schema: 1 }), two = c.release('1.1.0', { schema: 2 });
+  const one = c.release('1.0.0', { schema: 1 }), two = c.release('1.0.0-beta.1', { schema: 2 });
   await c.using(one).install({ isNew: true, settingsFile: c.settingsFile });
   assert.ok(await c.answers());
   assert.match(c.state().current, /^1\.0\.0-[0-9a-f]{10}$/);
@@ -369,15 +369,15 @@ test('install, update, go back, stop, start and remove', async (t) => {
   await assert.rejects(c.using(one).install({ isNew: true }), /already installed/);
 
   await c.using(two).update();
-  assert.match(c.state().current, /^1\.1\.0-/);
-  assert.match(c.state().previous.version, /^1\.0\.0-/);
+  assert.match(c.state().current, /^1\.0\.0-beta\.1-[0-9a-f]{10}$/);
+  assert.match(c.state().previous.version, /^1\.0\.0-[0-9a-f]{10}$/);
   assert.equal(c.db(count), 1, 'the data is still there');
   c.db((d) => d.prepare("INSERT INTO notes VALUES ('newer')").run());
   await c.using(two).update();
   assert.match(c.said.at(-1), /already installed/);
 
   await c.using(two).back();
-  assert.match(c.state().current, /^1\.0\.0-/);
+  assert.match(c.state().current, /^1\.0\.0-[0-9a-f]{10}$/);
   assert.equal(c.state().previous, null);
   assert.equal(c.db(count), 1);
   await assert.rejects(c.using(two).back(), /no earlier version/);
@@ -920,11 +920,15 @@ if (process.platform === 'win32') test('a database that another program holds op
   await s.runUntil(/version two works/);
   s.write('newer');
   const holder = spawn(process.execPath, ['-e', `const { DatabaseSync } = require('node:sqlite'); new DatabaseSync(${JSON.stringify(s.at('data', DB))}).exec('SELECT 1 FROM notes'); console.log('open'); setInterval(() => {}, 1000)`], { stdio: ['ignore', 'pipe', 'ignore'] });
-  await once(holder.stdout, 'data');
-  s.state({ current: 'two', change: { id: 'c3', from: 'two', to: 'one', restore: 'c2' } });
-  await s.runUntil(() => s.report().done?.id === 'c3');
-  holder.kill();
-  await once(holder, 'exit');
+  const gone = once(holder, 'exit');
+  try {
+    await once(holder.stdout, 'data');
+    s.state({ current: 'two', change: { id: 'c3', from: 'two', to: 'one', restore: 'c2' } });
+    await s.runUntil(() => s.report().done?.id === 'c3');
+  } finally {
+    holder.kill(); // also if that failed: otherwise it holds the folder for ever
+    await gone;
+  }
   assert.deepEqual([s.report().done.result, s.report().swap], ['failed', undefined]);
   await s.runUntil(/./).catch(() => {}); // an ordinary restart later on
   assert.deepEqual(s.notes(), { schema: 2, notes: ['from before', 'newer'] });

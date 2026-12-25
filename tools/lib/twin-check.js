@@ -124,7 +124,9 @@ export async function twinChecks(fx, hub, machine, check) {
       for (const v of [fresh, used, after]) v.end();
       return result;
     })()`);
-    assert.equal(JSON.stringify(wrong), JSON.stringify({ same: 0, resized: 0, turned: 0, moved: 0, matters: true })); // pixels that differ
+    // Pixels that differ. A graphics card may round a single one of the 172,800 in another way; a wrong picture differs in hundreds.
+    const { matters, ...pixels } = wrong;
+    assert.ok(matters && Object.values(pixels).every((n) => n <= 3), JSON.stringify(wrong));
     await page.close();
   });
 }
