@@ -5,7 +5,8 @@ import { h, clear, icon, ago, busy, confirmDialog, copyText, field, modal, selec
 import { api, session } from '../api.js';
 import { RECIPES } from '../connect-recipes.js';
 
-const styled = new Promise((done) => {
+// Whoever imports this gets it once it can be drawn as it stays, because a page that moves makes a press land on something else.
+await new Promise((done) => {
   document.head.append(h('link', { rel: 'stylesheet', href: '/css/connect.css', on: { load: done, error: done } }));
 });
 const LOOK_MS = 2000; // how often an open dialog asks whether something has arrived
@@ -43,7 +44,6 @@ function reachNote() {
  * @param app { path, project(), reload(), addNode(), lost() }: the open project, and what the page can do with it
  */
 export function connectSection(host, app) {
-  let alive = true;
   const { path } = app;
   const linkOf = async (id) => (await api.get(`${path}/links`, { background: true })).links.find((l) => l.id === id);
   const changed = async () => {
@@ -274,15 +274,11 @@ export function connectSection(host, app) {
           l.node ? null : h('button.btn.sm', { type: 'button', on: { click: () => renew(l) } }, icon('key', 14), 'New address'),
           l.node ? null : h('button.btn.sm.danger', { type: 'button', on: { click: () => remove(l) } }, icon('trash', 14), 'Remove')))))))));
   }
-  styled.then(() => {
-    if (!alive) return;
-    host.append(h('section.card.connect', h('span.eyebrow', 'Connect equipment'), h('h2', { style: { margin: '6px 0 14px' } }, 'Where do the readings come from?'),
-      h('div.choices',
-        way('wave', 'It can use the internet', 'Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, a script, or any service with webhooks.', 'Gets a secret address to send to', newAddress),
-        way('device', 'It is on a network of its own', 'A program near the equipment finds devices that use MQTT (Zigbee2MQTT, ESPHome, Tasmota and others), solar inverters, batteries and power meters, and passes on the readings you pick. No ports to open.', 'Pairs with a code', pairDialog),
-        way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The only way to switch outputs.', 'Gets a signing key', app.addNode)),
-      list));
-    draw();
-  });
-  return { destroy() { alive = false; } };
+  host.append(h('section.card.connect', h('span.eyebrow', 'Connect equipment'), h('h2', { style: { margin: '6px 0 14px' } }, 'Where do the readings come from?'),
+    h('div.choices',
+      way('wave', 'It can use the internet', 'Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, a script, or any service with webhooks.', 'Gets a secret address to send to', newAddress),
+      way('device', 'It is on a network of its own', 'A program near the equipment finds devices that use MQTT (Zigbee2MQTT, ESPHome, Tasmota and others), solar inverters, batteries and power meters, and passes on the readings you pick. No ports to open.', 'Pairs with a code', pairDialog),
+      way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The only way to switch outputs.', 'Gets a signing key', app.addNode)),
+    list));
+  draw();
 }

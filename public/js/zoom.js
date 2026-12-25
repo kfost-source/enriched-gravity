@@ -12,6 +12,27 @@ export function zoomBy([a, b], [from, to], factor, least, at = (a + b) / 2) {
   return [start, start + span];
 }
 
+/**
+ * Where a time line has its marks: [[time, whether a day begins there], ...]. They follow the clock on the wall, also
+ * in a period in which the clocks change.
+ * @param every how far apart, in milliseconds
+ */
+export function timeMarks(from, to, every) {
+  const HOUR = 3_600_000, DAY = 24 * HOUR, wall = (t) => t - new Date(t).getTimezoneOffset() * 60_000, out = [];
+  const starts = (t) => { const d = new Date(t); return !d.getHours() && !d.getMinutes(); };
+  if (every <= HOUR) {
+    const zone = wall(to) - to; // every zone changes its clocks by a multiple of such a step, or nearly
+    for (let t = Math.ceil((from + zone) / every) * every - zone; t <= to; t += every) out.push([t, starts(t)]);
+    return out;
+  }
+  for (let w = Math.floor(wall(from) / every) * every; ; w += every) {
+    const d = new Date(w), t = new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes()).getTime();
+    if (t > to) return out;
+    // An hour that the clocks leave out is shown as the next one. Two marks must not end up on each other.
+    if (t >= from && !(t - out.at(-1)?.[0] < every * 0.75)) out.push([t, w % DAY === 0]);
+  }
+}
+
 /** Move a window without changing its length or leaving the period. */
 export function panBy([a, b], [from, to], ms) {
   if (b - a >= to - from) return null;

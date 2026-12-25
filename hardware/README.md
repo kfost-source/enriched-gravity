@@ -136,6 +136,7 @@ X-EG-Signature: <64 hex characters>
 - `values`: current readings and actuator states. Keys that are not channels of the project are ignored.
   A reading that is not from now goes with its age: `[21.5, 75]` was true 75 seconds ago, and `[21.5, null]` at a time nobody knows. The age is in whole seconds,
   from 2 on. A reading without one is from now.
+  For an output, an "off" with an age is no sign that it has stopped. Its running time ends with an "off" without an age, or when the node confirms a command to switch it off.
 - `acks`: ids of commands this node has applied since its last sync.
 - `describe` (optional): when `true`, the reply also lists the project's channels.
 - `limits` (optional): the revision of the limits this node has, or 0. Send it only if the node enforces them.

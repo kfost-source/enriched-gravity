@@ -3,8 +3,8 @@
 // connected, what schedules can do, and that the hub is out of reach. Has its own hub.
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { Hub, OWNER } from './hub.js';
+import { openDatabase } from './database.js';
 
 const HOUR = 3_600_000;
 
@@ -45,7 +45,7 @@ export async function wordsChecks(fx, check, shots) {
       await picture('machine-automation');
     });
     await check('history opens on the readings there are, and a chosen period stays', async () => {
-      const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+      const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
       const add = db.prepare('INSERT OR REPLACE INTO hourly (project, channel, simulated, hour, n, ms, avg, min, max) VALUES (?, ?, 1, ?, 60, 3600000, 50, 40, 60)');
       const key = tank.channelDefs.find((c) => c.kind === 'sensor').key, now = Math.floor(Date.now() / HOUR) * HOUR;
       for (let i = 1; i <= 20; i++) add.run(tank.id, key, now - i * HOUR);
@@ -69,7 +69,8 @@ export async function wordsChecks(fx, check, shots) {
       await open(`#/p/${project.id}`, says('Nothing here yet'));
       assert.equal(await page.eval(`!!document.querySelector('.twin')`), false);
       await picture('project-empty');
-      await page.click('main .blank a.btn');
+      assert.deepEqual(await page.eval(`[...document.querySelectorAll('main .blank .btn')].map((b) => b.innerText.trim())`), ['Connect equipment', 'Add sensor', 'Add output', 'Go to the AI tab']);
+      await page.click('main .blank a.btn[href$="/ai"]');
       await page.until(`location.hash.endsWith('/ai') && document.querySelectorAll('main textarea').length === 2`);
       const paste = async (value) => {
         await page.eval(`(() => { const t = document.querySelectorAll('main textarea')[1]; t.value = ${JSON.stringify(value)}; const b = [...document.querySelectorAll('main button')].find((x) => x.innerText.trim() === 'Validate and apply'); b.id = 'apply'; return 1; })()`);
@@ -83,6 +84,68 @@ export async function wordsChecks(fx, check, shots) {
       await page.until(`document.querySelector('main .notice.ok:not(.hidden) a[href$="/dashboard"]')`, 'the way to the dashboard');
       await open(`#/p/${project.id}/twin`, `document.querySelector('.twin')`);
     });
+    await check('a sensor and an output can be added by hand', async () => {
+      const { project } = await hub.call('POST', '/api/projects', { name: 'By hand', tier: 2 });
+      await open(`#/p/${project.id}/dashboard`, says('Nothing to show yet'));
+      const fill = (label, value) => page.eval(`(() => { const f = [...document.querySelectorAll('.modal label.field')].find((x) => x.firstChild.textContent.startsWith('${label}')).querySelector('input, select'); f.value = '${value}'; f.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
+      await page.click('[data-add="sensor"]');
+      await page.until(`document.querySelector('.modal')`);
+      await page.click('.modal .btn.primary');
+      await page.until(says('Give it a name', '.modal'));
+      for (const [label, value] of [['Name', 'Tank level'], ['Unit', '%'], ['Usual value', 60], ['Warn below', 20]]) await fill(label, value);
+      assert.equal(await page.eval(`document.querySelector('.modal .mono').value`), 'tank_level');
+      await picture('add-sensor');
+      await page.click('.modal .btn.primary');
+      await page.until(`!document.querySelector('.modal') && /\\d/.test(document.querySelector('.widget[data-key="tank_level"] .val')?.innerText)`, 'the new sensor with a value');
+      await page.until(`document.activeElement?.dataset.add === 'sensor'`, 'the keyboard back on the button');
+      await page.click('[data-add="actuator"]');
+      await page.until(`document.querySelector('.modal')`);
+      await fill('Name', 'Tank level');
+      assert.equal(await page.eval(`document.querySelector('.modal .mono').value`), 'tank_level_2', 'a key in use is not offered');
+      await fill('Name', 'Heater');
+      await page.click('.modal .seg [data-v="number"]');
+      await fill('Lowest', 20);
+      await page.until(says('It starts at 20', '.modal'));
+      await picture('add-output');
+      // An AI changes the design meanwhile: said, and the second press works.
+      await hub.call('PUT', `/api/projects/${project.id}/design`, { guide: { steps: [] } });
+      await page.click('.modal .btn.primary');
+      await page.until(says('changed meanwhile', '.modal'));
+      await new Promise((r) => setTimeout(r, 500));
+      await page.click('.modal .btn.primary');
+      await page.until(`!document.querySelector('.modal') && document.querySelector('.widget[data-key="heater"] .val')?.innerText.startsWith('20')`, 'the new output at its lowest value');
+      await picture('added-by-hand');
+      await open(`${M}/dashboard`, `document.querySelector('.widget')`);
+      assert.equal(await page.eval(`!!document.querySelector('[data-add], [data-edit]')`), false, 'a machine brings its own devices');
+
+      await open(`#/p/${project.id}/dashboard`, `document.querySelector('[data-edit="heater"]')`);
+      await hub.call('POST', `/api/projects/${project.id}/commands`, { channel: 'heater', value: 50 });
+      await page.click('[data-edit="heater"]');
+      await page.until(says('Change “Heater”', '.modal'));
+      await fill('Highest', 90);
+      await page.click('.modal .btn.primary');
+      await page.until(says('Switch it off first', '.modal'));
+      await picture('change-output');
+      await page.click('.modal .error .btn');
+      await page.until(says('It is off. Try again', '.modal'));
+      await page.click('.modal .btn.primary');
+      await page.until(`!document.querySelector('.modal') && document.querySelector('.widget[data-key="heater"] input')?.max === '90'`, 'the new range');
+      await page.click('[data-edit="tank_level"]');
+      await page.until(says('Change “Tank level”', '.modal'));
+      await fill('Name', 'Main tank');
+      await picture('change-sensor');
+      await page.click('.modal .btn.primary');
+      await page.until(`!document.querySelector('.modal') && document.querySelector('.widget[data-key="tank_level"]')?.innerText.includes('Main tank')`, 'the new name');
+      await page.until(`document.activeElement?.dataset.edit === 'tank_level'`, 'the keyboard back on the button');
+      await picture('change-dashboard');
+      await page.click('[data-edit="heater"]');
+      await page.until(`document.querySelector('.modal .danger')`);
+      await page.click('.modal .danger');
+      await page.until(says('Remove “Heater”?', '.modal'));
+      await picture('remove-output');
+      await page.click('.modal .actions .danger');
+      await page.until(`!document.querySelector('.modal') && !document.querySelector('.widget[data-key="heater"]') && document.querySelector('.widget')`, 'the output gone');
+    });
     await check('the dashboard says why a limit holds an output back', async () => {
       const pump = tank.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean');
       const a = await hub.call('GET', `/api/projects/${tank.id}/automation`);
@@ -92,6 +155,19 @@ export async function wordsChecks(fx, check, shots) {
       await page.until(`/takes a break/.test(document.querySelector('.widget[data-key="${pump.key}"] .why:not(.hidden)')?.innerText)`, 'the reason', 20_000);
       await page.eval(`(document.querySelector('.widget[data-key="${pump.key}"]').scrollIntoView({ block: 'center' }), 1)`);
       await picture('dashboard-held-back');
+    });
+    await check('the preview tells times in the zone of the project, and names it', async () => {
+      const pump = tank.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean'), url = `/api/projects/${tank.id}/automation`;
+      const a = await hub.call('GET', url);
+      const programs = [{ id: 'early', name: 'Early', on: true, output: pump.key, value: 1, type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '06:00', to: '06:01' }];
+      await hub.call('PUT', url, { base: a.base, doc: { ...a.doc, timeZone: 'Asia/Tokyo', limits: {}, programs } });
+      await open(`${T}/automation`, says('Run a preview'));
+      await page.eval(`([...document.querySelectorAll('main button')].find((b) => b.innerText.includes('Run a preview')).id = 'preview', 1)`);
+      await page.click('#preview');
+      await page.until(`document.querySelector('.lanes')`, 'the preview', 20_000);
+      assert.match(await text(), /Times are in the time zone of the project, Asia\/Tokyo/);
+      assert.match(await page.eval(`document.querySelector('.lane[aria-label^="${pump.label}"]').getAttribute('aria-label')`), /First: \D*0?6:00/);
+      await picture('preview-zone');
     });
     await check('a new password is asked for twice', async () => {
       await open('#/security', `document.querySelector('.table')`);

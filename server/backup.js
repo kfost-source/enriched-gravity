@@ -586,22 +586,28 @@ function carryDevices(current, next, inUse) {
  * Whoever has the secret address of a link can send readings to it. One that the owner renewed or removed since the backup must
  * not work again, so each link keeps today's address, and one that is gone today comes back without any until the owner makes
  * a new one. A project that is not here today says nothing about its links: this may be another computer.
- * @param isBackup false for data that comes back with "undo". What it has more than today's data is newer, not removed
+ * Data that comes back with "undo" can also have links that are newer than the backup. They were not removed, so the data
+ * that is put in place always gets a list of the links it had then.
+ * @param isBackup false for "undo"
  */
-function carryLinks(current, next, isBackup) {
+function carryLinks(current, file, isBackup) {
   if (!fs.existsSync(current)) return;
   let from, to;
   try {
     from = new DatabaseSync(current, { readOnly: true });
-    to = new DatabaseSync(next);
+    to = new DatabaseSync(file);
     const all = (db, col) => new Map(db.prepare('SELECT id, data FROM docs WHERE col = ?').all(col).map((r) => [r.id, r.data]));
     const today = all(from, 'links'), projects = all(from, 'projects'), put = to.prepare("UPDATE docs SET data = ? WHERE col = 'links' AND id = ?");
-    to.exec('PRAGMA synchronous = FULL; BEGIN');
-    for (const [id, data] of all(to, 'links')) {
+    const next = all(to, 'links'), had = new Set(JSON.parse(all(from, 'meta').get('restored') ?? '{}').links);
+    to.exec("PRAGMA synchronous = FULL; BEGIN; DELETE FROM docs WHERE col = 'meta' AND id = 'restored'");
+    for (const [id, data] of next) {
       const link = JSON.parse(data), now = today.has(id) ? JSON.parse(today.get(id)) : null;
-      if (!link.hash || (!now && !(isBackup && projects.has(link.projectId)))) continue;
+      if (!link.hash || (!now && !(projects.has(link.projectId) && (isBackup || had.has(id))))) continue;
       put.run(JSON.stringify({ ...link, hash: now?.hash }), id);
     }
+    // One that was removed since the backup before this one stays on the list, or a later "undo" would take it for a newer one.
+    const links = [...new Set([...next.keys(), ...[...had].filter((id) => !today.has(id))])];
+    if (links.length) to.prepare("INSERT INTO docs (col, id, data) VALUES ('meta', 'restored', ?)").run(JSON.stringify({ links }));
     to.exec('COMMIT');
   } catch (e) {
     log.warn('links_not_kept', `The addresses for readings could not be compared (${e.message}). One that you removed or renewed since the backup works again: open Hardware in each project, and make a new address where that matters.`);

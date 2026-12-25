@@ -4,9 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { Hub, NodeClient, MINUTE, HOUR, SECOND } from './support/hub.js';
+import { openDatabase } from '../tools/lib/database.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const program = (extra) => ({ id: 'p', name: 'Refill the tank', on: true, output: 'refill', value: 1, type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00', ...extra });
@@ -61,7 +61,7 @@ async function setUp(t, { sim = true } = {}) {
   return { hub, owner, id, base, get, put, post, command, project, value, redesign, until, on, controller };
 }
 const inDatabase = (hub, fn) => {
-  const db = new DatabaseSync(path.join(hub.dataDir, 'enriched-gravity.db'), { timeout: 5000 });
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
   try {
     return fn(db);
   } finally {
@@ -709,15 +709,23 @@ test('saved states of an earlier version are read, and damaged ones stop the pro
   }
 });
 
-test('a waiting "off" follows a new range on a controller that keeps the limits', async (t) => {
-  const { command, controller, redesign, put } = await setUp(t, { sim: false });
+test('a waiting "off" goes on after a visit to Simulation, with the safe value that the owner set there', async (t) => {
+  const { owner, base, command, controller, redesign, put } = await setUp(t, { sim: false });
   const { node } = await controller({ valve_open: 0 });
   await command('valve_open', 0);
   const values = async (limits) => (await node.sync({ values: {}, ...(limits !== undefined && { limits }) })).data.commands.map((c) => c.value);
   assert.deepEqual(await values(0), [0]);
+  assert.equal((await put({ limits: { valve_open: { safe: 5 } } })).data.error, 'output_not_off', 'on live hardware not while it waits');
+  await owner.call('PATCH', base, { sim: true });
   assert.equal((await put({ limits: { valve_open: { safe: 5 } } })).status, 200);
   assert.equal((await redesign({ valve_open: { min: 5, initial: 5 } })).status, 200);
-  assert.deepEqual([await values(0), await values()], [[5], [0]]);
+  await owner.call('PATCH', base, { sim: false });
+  const seen = [];
+  for (let i = 0; i < 40 && !seen.length; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    seen.push(...(await values(0)));
+  }
+  assert.deepEqual(seen, [5], 'it goes on by itself, to where the owner set it');
 });
 
 test('the controller program accepts every set the hub sends, whatever was redesigned before a stop', async (t) => {
@@ -744,6 +752,7 @@ test('the controller program accepts every set the hub sends, whatever was redes
     await keep('a smaller range for a sensor', false);
     assert.equal((await redesign({ air: null })).status, 200);
     await keep('a sensor removed that only a rule used', false);
+    await node.sync({ values: { valve_open: 0 }, limits: 0 }); // it is off, so its safe value may change
     assert.equal((await put({ limits: { ...(await get()).doc.limits, valve_open: { safe: 5 } } })).status, 200);
     assert.equal((await redesign({ valve_open: { min: 5, initial: 5 } })).status, 200);
     await post('stop');

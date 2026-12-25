@@ -34,6 +34,7 @@ export const isMachine = (p) => !!p.scene?.objects.some((o) => o.props?.model ==
 export const hasOutputs = (p) => p.channelDefs.some((c) => c.kind === 'actuator');
 
 const FRESH_MS = 15_000, SILENT_MS = 25_000, DOUBT_MS = 2500;
+let waysIn = null; // the ways to connect equipment, once they are loaded
 let machineScreen = null; // loaded only for a project that has one
 let has3d = 'WebGLRenderingContext' in window; // set to false if the 3D view then fails to start
 let had3d = false; // it did start here before, so a failure is a passing one
@@ -75,7 +76,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   const quietFor = (key) => (!project?.sim && project?.quiet?.[key]) || 0;
   const isFresh = () => hubNow() - lastData < FRESH_MS || (!project?.sim && Object.entries(project?.quiet || {}).some(([k, ms]) => hubNow() - times[k] < ms));
   const setLocked = (on) => { if (on && !locked) losses++; locked = on || !!saved; ctl?.onLock?.(); };
-  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses, off: () => offValue(c), safeUnknown: () => !!project.safeUnknown, quiet: () => quietFor(c.key) }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
+  const widget = (c) => { const w = createWidget(c, { press, command, losses: () => losses, off: () => offValue(c), safeUnknown: () => !!project.safeUnknown, quiet: () => quietFor(c.key), edit: tab === 'dashboard' && mayAdd() ? editChannel : null }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
   // The hub's own clock minus this page's stopwatch, as [when heard, difference]; empty until the hub has
   // said. A message that came late makes the difference too small, so the largest of the last minute counts.
   let clocks = [], lastPress = 0;
@@ -189,7 +190,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     }
     if (isMachine(p)) head.append(h('span.small.faint.at-machine', { 'data-tip': 'The machine decides and doses by itself. The app shows it and can only pass on requests.' }, icon('alert', 14), 'This app cannot stop the machine. Use its red button.'));
     const source = p.sim ? 'Simulation' : 'Live hardware';
-    const about = { class: p.sim ? 'sim' : '', 'data-tip': p.sim ? 'The hub calculates the readings itself. No hardware is connected.' : 'Readings and commands go to and from your own controllers.' };
+    const about = { class: p.sim ? 'sim' : '', 'data-tip': p.sim ? 'The hub calculates the readings itself. No hardware is connected.' : 'Readings come from your own equipment, and commands go to your own controllers.' };
     marks.append(...[h('span.mark.plain', { 'data-tip': `The size of this project.${by ? ` ${by}.` : ''}` }, p.tierName), saved ? h('span.mark', about, h('span.dot'), source) : sourceMark, project && !saved ? liveChip : null].filter(Boolean));
     sourceText.textContent = source;
     sourceMark.className = `mark ${about.class}`;
@@ -246,6 +247,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       },
     };
   }
+  let redrawn = null;
   function drawTab() {
     const y = window.scrollY;
     touched = false;
@@ -254,6 +256,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
     clear(body);
     if (!project) return body.append(loadingNote('Loading the project'), h('div.widgets', skeletonCards(6, 'widget')));
     ctl = VIEWS[tab]();
+    // After adding or changing something the keyboard goes on from the same button, which was drawn again.
+    if (redrawn && performance.now() - redrawn.at < 3000 && document.activeElement === document.body) (body.querySelector(redrawn.again) ?? body.querySelector('[data-add]'))?.focus({ preventScroll: true });
     if (window.scrollY !== y) window.scrollTo(0, y); // a redraw in place must not move the page
   }
 
@@ -271,7 +275,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   function twinTab() {
     if (!project.scene.objects.length && !saved) {
       body.append(h('div.card', blank({ ic: 'cube', ...(project.channelDefs.length ? { title: 'No model yet', text: 'The sensors and controls are on the Dashboard. Ask your AI to draw the parts, or paste a design on the AI tab.' }
-        : { title: 'Nothing here yet', text: 'Describe the project to your AI, and its model, dashboard and build guide appear here. Or paste a design on the AI tab.' }), action: h('a.btn.primary', { href: `#/p/${id}/ai` }, 'Go to the AI tab') })));
+        : { title: 'Nothing here yet', text: 'Connect equipment and pick its readings, add sensors and outputs one by one, or describe the project to your AI, which can also draw the model that appears here.' }), action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, project.channelDefs.length ? null : [h('a.btn.primary', { href: `#/p/${id}/hardware` }, icon('plus', 16), 'Connect equipment'), addButtons()], h('a.btn', { class: project.channelDefs.length ? 'primary' : '', href: `#/p/${id}/ai` }, 'Go to the AI tab')) })));
       return { onDesign: () => { if (project.scene.objects.length) drawTab(); } };
     }
     const host = h('div.twin');
@@ -467,7 +471,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
         return mine;
       }
     }
-    if (!project.channelDefs.length) body.append(h('div.card', blank({ ic: 'gauge', title: 'Nothing to show yet', text: 'Connect equipment and pick the readings you want to see here, or let your AI design the project.', action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, h('a.btn.primary', { href: `#/p/${id}/hardware` }, icon('plus', 16), 'Connect equipment'), h('a.btn', { href: `#/p/${id}/ai` }, 'Go to the AI tab')) })));
+    if (!project.channelDefs.length) body.append(h('div.card', blank({ ic: 'gauge', title: 'Nothing to show yet', text: 'Connect equipment and pick the readings you want to see here, add sensors and outputs one by one, or let your AI design the project.', action: h('div.row.wrap', { style: { 'justify-content': 'center' } }, h('a.btn.primary', { href: `#/p/${id}/hardware` }, icon('plus', 16), 'Connect equipment'), addButtons(), h('a.btn', { href: `#/p/${id}/ai` }, 'Go to the AI tab')) })));
     const noData = h('div.notice.warn', icon('alert'), h('div', h('b', 'No live data. '), 'This project uses live hardware, but nothing that is connected to it is online. ', h('a.in-text', { href: `#/p/${id}/hardware` }, 'Connect equipment or switch to simulation →')));
     const drawNoData = () => noData.classList.toggle('hidden', !!saved || !!project.sim || connected(project).online > 0);
     drawNoData();
@@ -479,6 +483,27 @@ export function projectView(main, id, firstTab, known, saved = null) {
       onNodes: drawNoData,
       onSource: drawTab,
     };
+  }
+
+  /** Add a sensor or an output by hand. A machine brings its own, and a saved copy cannot be changed. */
+  const mayAdd = () => !saved && !project.scene.objects.some((o) => o.type === 'model') && !project.channelDefs.some((c) => c.sim?.model === 'machine');
+  /** @param again what the keyboard goes back to once the tab is drawn again */
+  async function channelForm(kind, again, more) {
+    try {
+      const m = await import('./channel-form.js');
+      m.channelForm(kind, { project: () => project, reload: () => reload(true), ...more,
+        done: () => { redrawn = { again, at: performance.now() }; return tab === 'dashboard' ? load(true) : (location.hash = `#/p/${id}/dashboard`); } });
+    } catch (e) {
+      toast(e.message, 'bad');
+    }
+  }
+  function editChannel(c) {
+    channelForm(c.kind, `[data-edit="${c.key}"]`, { old: c, off: c.kind === 'actuator' ? () => command(c.key, offValue(c), press()) : null });
+  }
+  function addButtons() {
+    if (!mayAdd()) return null;
+    const add = (kind) => busy(() => channelForm(kind, `[data-add="${kind}"]`));
+    return h('div.row.wrap', [['sensor', 'Add sensor'], ['actuator', 'Add output']].map(([kind, label]) => h('button.btn.sm', { type: 'button', 'data-add': kind, on: { click: add(kind) } }, icon('plus', 14), label)));
   }
 
   /** A widget for each of these sensors and outputs, by group, and what keeps them up to date. */
@@ -494,7 +519,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
         if (values[c.key] !== undefined) w.update(values[c.key], times[c.key]);
         grid.append(w.el);
       }
-      body.append(h('h2.mt-lg', group), h('div.mt', grid));
+      const first = group === groups.keys().next().value;
+      body.append(first && mayAdd() ? h('div.row.between.wrap.mt-lg', h('h2', group), addButtons()) : h('h2.mt-lg', group), h('div.mt', grid));
     }
     let open = true;
     /** A few at a time: quick on a slow connection without crowding out commands. */
@@ -646,6 +672,12 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   /* ================= Hardware ================= */
   function hardwareTab() {
+    if (!waysIn) {
+      let gone = false;
+      body.append(loadingNote('Loading the ways to connect equipment'));
+      import('./connect.js').then((m) => (waysIn = m), (e) => { waysIn = {}; if (!gone) toast(e.message, 'bad'); }).then(() => gone || drawTab()).finally(() => { if (!waysIn?.connectSection) waysIn = null; });
+      return { destroy() { gone = true; } };
+    }
     const setSource = async (v) => {
       try {
         await api.patch(`/api/projects/${id}`, { sim: v === 'sim' });
@@ -688,8 +720,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       }
     };
     const equipment = h('div');
-    let links = null, gone = false;
-    import('./connect.js').then((m) => { if (gone) return; links = m.connectSection(equipment, { path, project: () => project, reload, addNode, lost: () => linkLost }); }).catch((e) => gone || toast(e.message, 'bad'));
+    waysIn.connectSection?.(equipment, { path, project: () => project, reload, addNode, lost: () => linkLost });
     body.append(
       equipment,
       h('div.split.mt',
@@ -714,7 +745,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
               h('td', ago(n.lastSeen)), h('td.small', n.channels.length ? n.channels.join(', ') : '–'),
               h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => removeNode(n) } }, icon('trash', 14), 'Remove')))))))
           : h('p.muted.mt', 'No controller yet. ', project.sim ? 'Add one when your controller is ready; until then the project runs in simulation.' : 'Without one, no output of this project can be switched. To try the project without a controller, choose Simulation above.')));
-    return { onDesign: drawTab, onNodes: drawTab, onLink: drawTab, destroy() { gone = true; links?.destroy(); } };
+    return { onDesign: drawTab, onNodes: drawTab, onLink: drawTab };
   }
 
   /* ================= AI ================= */
