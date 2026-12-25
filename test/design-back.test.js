@@ -381,6 +381,18 @@ test('the last tick of a step counts, also when the change that knew it is no lo
   assert.deepEqual(col.projects.get(id).guide.steps.map((s) => [s.id, s.done]), [['a', false]]);
 });
 
+test('the last tick of a step finds the guide that has it, also past one that does not', () => {
+  const { id } = create(), tick = (s, done) => call('POST /api/projects/:id/steps/:step', { id, step: s }, { done });
+  design(id, { guide: { steps: [step('a'), step('b')] } });
+  design(id, { guide: { steps: [step('b')] } });
+  const [{ id: change }] = list(id);
+  design(id, { guide: { steps: [step('a'), step('c')] } });
+  tick('a', true);
+  for (let i = 0; i < KEEP + 1; i++) ai(id, { guide: { steps: [step(`s${i}`)] } });
+  back(id, change);
+  assert.deepEqual(col.projects.get(id).guide.steps.map((s) => [s.id, s.done]), [['a', true], ['b', false]]);
+});
+
 test('a step that comes back has the last tick it had', () => {
   const { id } = create(), tick = (s, done) => call('POST /api/projects/:id/steps/:step', { id, step: s }, { done });
   design(id, { guide: { steps: [step('a'), step('b')] } });

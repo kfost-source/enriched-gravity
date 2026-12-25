@@ -158,6 +158,35 @@ test('an approved device stays approved when the answer to its first sign-in get
   assert.equal((await phone.signIn(await hub.code())).data.status, 'ok', 'no second approval');
 });
 
+test('a browser stays trusted when the answer to a sign-in gets lost, until the new cookie is used', async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const status = async (b) => (await b.call('GET', '/api/auth/device-status')).data.status;
+  const first = { ...owner.jar };
+  for (let i = 0; i < 2; i++) { // twice in a row, too
+    assert.equal((await owner.signIn(await hub.code())).data.status, 'ok');
+    if (i === 0) owner.jar = { ...first };
+  }
+  const old = new Browser(hub);
+  old.jar = { eg_d: first.eg_d };
+  assert.equal(await status(old), 'trusted', 'the hub cannot know yet whether the new one arrived');
+  old.jar.eg_s = owner.jar.eg_s;
+  assert.equal((await old.call('GET', '/api/projects')).status, 401, 'but the old one opens nothing');
+  owner.csrf = null;
+  assert.equal((await owner.signIn(await hub.code())).data.status, 'ok');
+  old.jar = { eg_d: first.eg_d };
+  assert.equal(await status(old), 'unknown', 'only the one that was sent last');
+  const before = owner.jar.eg_d;
+  assert.equal((await owner.signIn(await hub.code())).data.status, 'ok');
+  assert.equal((await owner.refresh()).authenticated, true);
+  old.jar = { eg_d: before };
+  assert.equal(await status(old), 'unknown', 'the new one arrived, so the old one is worth nothing');
+  assert.equal((await old.signIn(await hub.code())).data.status, 'device_pending');
+  await hub.restart();
+  assert.equal(await status(old), 'pending');
+  old.jar = { eg_d: before };
+  assert.equal(await status(old), 'unknown', 'also after a restart');
+});
+
 test('new recovery codes replace the old ones, and each works once', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const fresh = (await owner.call('POST', '/api/auth/recovery-codes', {})).data.recoveryCodes;
