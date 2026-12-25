@@ -83,6 +83,7 @@ devices, controllers and AI connections.
 - **Honest about what does not run yet:** schedules on live hardware say that they are not running, limits say which controller has not confirmed them,
   and a controller that refuses a command can tell why. Update `eg_node.py` on your controllers for that.
 - **Simulation shows ordinary values** for sensors picked from equipment: a room at 21 °C and a leak sensor that is dry, not the middle of the range.
+- **A new device goes on by itself** once it is approved, in every page that waits for it.
 - **Settings** end with the version of the app and a link to what changed in it.
 
 ### Safer

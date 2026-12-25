@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Cryptographic and HTTP hardening primitives. Node built-ins only.
 import crypto from 'node:crypto';
+import net from 'node:net';
 import { cfg, masterKey } from './config.js';
 import { uptime } from './clock.js';
 
@@ -180,6 +181,21 @@ export function clientIp(req) {
     if (xff.length) return xff[xff.length - 1]; // the entry our own proxy appended
   }
   return req.socket.remoteAddress || 'unknown';
+}
+
+/**
+ * What counts as one place when requests are counted. A home or a rented server gets a whole IPv6 network
+ * of 2^64 addresses, so there the network counts, not the address.
+ */
+export function placeOf(ip) {
+  const plain = String(ip).split('%')[0].toLowerCase();
+  if (!net.isIPv6(plain)) return plain;
+  const v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(plain);
+  if (v4) return v4[1];
+  const [head, tail] = plain.split('::').map((half) => (half ? half.split(':') : []));
+  const size = tail && tail.length + (tail.at(-1)?.includes('.') ? 1 : 0); // an IPv4 address at the end takes the place of two groups
+  const groups = tail ? [...head, ...Array(8 - head.length - size).fill('0'), ...tail] : head;
+  return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`;
 }
 
 export function parseCookies(req) {
