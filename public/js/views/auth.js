@@ -119,20 +119,29 @@ function setupPanel(done) {
 function pendingPanel(info, done) {
   const panel = h('div');
   const status = h('p.muted.small', 'Waiting for approval…');
+  let asking = false, gone = 0, refused = 0;
   const timer = setInterval(async () => {
+    if (asking) return; // the answer to the one before is still on its way
+    asking = true;
     try {
       const r = await api.get('/api/auth/device-status');
       if (r.status === 'trusted') {
+        await api.post('/api/auth/continue').catch((e) => {
+          // Another page of this browser was first, or it took too long. The hub knows what comes next: the app or the sign-in.
+          // Asked twice, so that the other page usually has its answer by then.
+          if (e.status !== 401 || ++refused < 2) throw e;
+        });
         clearInterval(timer);
-        await api.post('/api/auth/continue');
         done();
-      } else if (r.status !== 'pending') {
+      } else if (r.status === 'pending') gone = 0;
+      else if (++gone === 2) { // once can also mean that another page is just being signed in
         clearInterval(timer);
         status.textContent = 'This request expired or was declined. Reload to sign in again.';
       }
     } catch {
-      /* keep waiting */
+      /* no answer, or the hub is busy: ask again */
     }
+    asking = false;
   }, 3000);
   const instead = () => {
     clearInterval(timer);

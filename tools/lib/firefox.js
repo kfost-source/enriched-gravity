@@ -153,9 +153,10 @@ export class Firefox {
     });
   }
 
-  /** A fresh, isolated window: no cache or cookies shared with earlier ones, and never a hidden tab. */
-  async page({ width = 1280, height = 800, cookies = {}, preload, dpr } = {}) {
-    const { userContext } = await this.send('browser.createUserContext');
+  /** A fresh, isolated window: no cache or cookies shared with earlier ones, and never a hidden tab.
+   *  Only with `beside`, another page, does it share that one's. */
+  async page({ width = 1280, height = 800, cookies = {}, preload, dpr, beside } = {}) {
+    const { userContext } = beside ?? await this.send('browser.createUserContext');
     const { context } = await this.send('browsingContext.create', { type: 'window', userContext });
     const page = new Page(this, context, userContext);
     await page.resize(width, height, dpr);
