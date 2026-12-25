@@ -2,7 +2,7 @@
 // Alerts: what is wrong right now, and what was. Once a second the latest readings are compared with
 // each project's own limits. A problem must last a while before it counts, and must be clearly over
 // before it ends, so a value that hovers around a limit does not raise the same alert again and again.
-// This only watches: it never sends a command, and it reaches nobody outside the app.
+// This only watches: it never sends a command. notify.js tells the owner outside the app, if they want that.
 import { log } from './log.js';
 import { col, db, dispensable } from './store.js';
 import * as S from './security.js';
@@ -89,7 +89,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
   if (auto) {
     // What automation says about itself. Nothing is worked out a second time here.
     const about = { unit: '', value: null, bound: null, at: t };
-    out.push({ ...about, kind: 'stop', subject: 'project', label: 'Emergency stop', hold: 0, back: 0, atOnce: true, state: auto.stop ? 'bad' : 'ok', detail: auto.unreadable ? 'The saved automation settings cannot be read, so the hub stopped everything.' : auto.stopReason ? `${auto.stopReason} So the hub stopped every output. Look at your hardware before you release the stop.` : null });
+    out.push({ ...about, value: auto.press ?? null, kind: 'stop', subject: 'project', label: 'Emergency stop', hold: 0, back: 0, atOnce: true, state: auto.stop ? 'bad' : 'ok', detail: auto.unreadable ? 'The saved automation settings cannot be read, so the hub stopped everything.' : auto.stopReason ? `${auto.stopReason} So the hub stopped every output. Look at your hardware before you release the stop.` : null });
     // What the hub switched off or stopped, and what does not go on by itself. While the emergency stop is on, that is the alert:
     // no other one opens. One about something that is off ends if the owner leaves it off; one about a dose that was cut off stays.
     for (const [kind, subject, label] of WAITING) {
@@ -163,6 +163,11 @@ function watchProject(p, w, t, dt, save, auto) {
     const k = keyOf(p.id, x);
     let row = open.get(k);
     exists.add(k);
+    if (row && x.kind === 'stop' && x.state === 'bad' && x.value !== null && x.value !== row.value) { // released and pressed again since the last look
+      close(row, t, 'over');
+      w.score.delete(k);
+      row = undefined;
+    }
     if (row && row.recovering !== (x.state === 'ok')) {
       row.recovering = x.state === 'ok';
       changed = true;
@@ -291,7 +296,7 @@ export function startAlerts() {
 
 const view = (a) => ({
   id: a.id, project: a.project, projectName: col.projects.get(a.project)?.name || '', kind: a.kind, subject: a.subject, simulated: !!a.simulated,
-  label: a.label, value: a.value, bound: a.bound, unit: a.unit, opened: a.opened, cleared: a.cleared, reason: a.reason, acked: a.acked, snoozed: a.snoozed, detail: a.detail, recovering: !!a.recovering,
+  label: a.label, value: a.kind === 'stop' ? null : a.value, bound: a.bound, unit: a.unit, opened: a.opened, cleared: a.cleared, reason: a.reason, acked: a.acked, snoozed: a.snoozed, detail: a.detail, recovering: !!a.recovering,
 });
 
 /** About the hub itself, not a project. It is over once the owner has confirmed the date, or it is set right. */
@@ -300,8 +305,15 @@ function dateAlert() {
   return d ? [{ id: 'date', project: null, projectName: 'Hub', kind: 'date', subject: 'hub', label: 'Date', simulated: false, value: minute, bound: d.last, unit: '', opened: minute, acked: null, snoozed: null, detail: null, recovering: false }] : [];
 }
 
+/** Why an alert ended: 'over' (the problem is), 'limit', 'removed' or 'source' (nobody knows). Nothing if its project was deleted. */
+export const howEnded = (id) => (typeof id === 'number' ? q.one.get(id)?.reason : 'over');
+/** All that is open now, for messages outside the app. */
+export const openAlerts = () => [...dateAlert(), ...[...open.values()].map(view)];
+const more = []; // others that have something to say about the hub itself
+export const alsoShow = (fn) => more.push(fn);
+
 export function registerAlerts(route) {
-  route('GET', '/api/alerts', { auth: 'session' }, () => ({ open: [...dateAlert(), ...[...open.values()].sort((a, b) => b.id - a.id).map(view)] }));
+  route('GET', '/api/alerts', { auth: 'session' }, () => ({ open: [...more.flatMap((fn) => fn()), ...dateAlert(), ...[...open.values()].sort((a, b) => b.id - a.id).map(view)] }));
 
   route('GET', '/api/alerts/history', { auth: 'session' }, (ctx) => {
     const before = Number(ctx.query.get('before')) || Number.MAX_SAFE_INTEGER;
