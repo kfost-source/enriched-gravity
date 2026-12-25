@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { axeCheck } from './access-check.js';
+import { openDatabase } from './database.js';
 import { Hub } from './hub.js';
 
 export async function tidyChecks(fx, check, shots, axe) {
@@ -50,6 +51,21 @@ export async function tidyChecks(fx, check, shots, axe) {
           }
         }
       });
+      await check(`${size}: what is wrong is said beside the button, also in a low window`, async () => {
+        const low = await fx.page({ width: size === 'phone' ? 667 : 375, height: size === 'phone' ? 375 : 667, cookies: hub.cookies });
+        for (const [opens, saves, says] of [['Change password', 'Change password', /at least 12/], ['Restore from a file', 'Check and prepare', /Choose the backup file/]]) {
+          await low.goto(`${hub.origin}/#/`);
+          await low.eval(`(location.hash = '#/security', 1)`);
+          await low.until(`[...document.querySelectorAll('main button')].some((b) => b.innerText.trim() === '${opens}')`);
+          await low.eval(`([...document.querySelectorAll('main button')].find((b) => b.innerText.trim() === '${opens}').click(), 1)`);
+          await low.until(`document.querySelector('.modal')`);
+          await low.eval(`([...document.querySelectorAll('.modal .actions button')].find((b) => b.innerText.trim() === '${saves}').click(), 1)`);
+          await low.until(`document.querySelector('.modal .error').textContent`);
+          assert.match(await low.eval(`document.querySelector('.modal .error').textContent`), says);
+          assert.ok(await low.eval(`(() => { const r = document.querySelector('.modal .error').getBoundingClientRect(), hit = document.elementFromPoint(r.x + 5, r.y + r.height / 2); return r.top >= 0 && r.bottom <= innerHeight && !!hit?.closest('.error'); })()`), opens);
+          await low.key('\uE00C');
+        }
+      });
       await check(`${size}: a mistake in a folded part of a form unfolds it`, async () => {
         await go(`${base}/dashboard`, `document.querySelector('[data-add="sensor"]')`);
         await press('Add sensor');
@@ -65,6 +81,11 @@ export async function tidyChecks(fx, check, shots, axe) {
         await go(`${base}/dashboard`, `document.querySelector('.widget .val')?.innerText.match(/\\d/)`);
         const [name, stop, about] = await page.eval(`['h1', '.estop', '.title p'].map((q) => { const r = document.querySelector('.page-head ' + q).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })`);
         assert.ok(stop[0] >= name[2] - 1 && stop[1] < name[3] && stop[3] > name[1], `${stop} is not beside ${name}`);
+        assert.ok(await inSight(`document.querySelector('.page-head .estop .btn')`));
+        for (const name of ['gewaechshausbewaesserung_nord_2026_hauptpumpe_reserve', 'Pump station']) {
+          await page.eval(`(document.querySelector('.page-head h1').textContent = '${name}', 1)`);
+          assert.ok(await inSight(`document.querySelector('.page-head .estop .btn')`), name);
+        }
         if (size === 'phone') assert.ok(about[1] >= name[3] - 1 && about[1] >= stop[3] - 1, 'the description comes below both');
       });
       await check(`${size}: every tile has its gear in the corner${size === 'phone' ? ', and its value in the same place' : ''}`, async () => {
@@ -108,22 +129,25 @@ export async function tidyChecks(fx, check, shots, axe) {
         await go(`#/p/${mine.id}/ai`, `document.querySelector('main textarea')`);
         const save = `[...document.querySelectorAll('main button')].find((b) => b.innerText === 'Save')`;
         const write = (text) => page.eval(`(() => { const t = document.querySelector('main textarea'); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
-        assert.equal(await page.eval(`${save}.disabled`), true);
+        assert.equal(await page.eval(`${save}.ariaDisabled === 'true'`), true);
         await write(`Keep it dry. ${size}`);
-        assert.equal(await page.eval(`${save}.disabled`), false);
-        await page.eval(`(${save}.click(), 1)`);
-        await page.until(`document.querySelector('.toast.ok')?.innerText.includes('Brief saved') && ${save}.disabled`);
+        assert.equal(await page.eval(`${save}.ariaDisabled === 'true'`), false);
+        await page.eval(`(${save}.focus(), ${save}.click(), 1)`);
+        await page.until(`document.querySelector('.toast.ok')?.innerText.includes('Brief saved') && ${save}.ariaDisabled === 'true'`);
+        assert.ok(await page.eval(`document.activeElement === ${save}`), 'the keyboard stays where it was');
       });
+      const marked = () => page.eval(`[...document.querySelectorAll('.chart')].at(-1).parentElement.querySelector('.seg [aria-pressed="true"]')?.innerText ?? null`);
+      const share = () => page.eval(`(() => { const c = [...document.querySelectorAll('.chart')].at(-1), l = c.querySelector('.line').getBoundingClientRect(); return l.width / c.getBoundingClientRect().width; })()`);
+      const drawn = `[...document.querySelectorAll('.chart')].at(-1)?.querySelector('.line').getAttribute('d')?.length > 40`;
       await check(`${size}: a chart begins with the first reading and marks no period that it does not show`, async () => {
         const fresh = await hub.project(`New ${size}`);
         hub.fillHistory(fresh, { minutes: 12 });
-        const marked = () => page.eval(`[...document.querySelectorAll('.chart')].at(-1).parentElement.querySelector('.seg [aria-pressed="true"]')?.innerText ?? null`);
-        const share = () => page.eval(`(() => { const c = [...document.querySelectorAll('.chart')].at(-1), l = c.querySelector('.line').getBoundingClientRect(); return l.width / c.getBoundingClientRect().width; })()`);
-        const drawn = `[...document.querySelectorAll('.chart')].at(-1)?.querySelector('.line').getAttribute('d')?.length > 40`;
         await go(`#/p/${fresh.id}/history`, `${drawn} && document.querySelector('.chart-where').innerText.includes('Readings since')`);
         assert.equal(await marked(), null);
         assert.ok(await share() > 0.7, 'the readings fill the chart');
         await picture('first-day');
+        const shape = await page.eval(`document.querySelector('.chart .line').getAttribute('d')`);
+        await page.until(`document.querySelector('.chart .line').getAttribute('d') !== ${JSON.stringify(shape)}`, 'a new reading in the chart');
         await press('24 hours');
         await page.until(`document.querySelector('.chart-where').innerText.includes('Zoom with') && ${drawn}`);
         assert.equal(await marked(), '24 hours');
@@ -132,6 +156,22 @@ export async function tidyChecks(fx, check, shots, axe) {
         assert.equal(await marked(), null, 'zoomed in');
         await press('Full view');
         assert.equal(await marked(), '24 hours');
+      });
+      await check(`${size}: a silence is shown, not hidden, and older readings stay within reach`, async () => {
+        const back = await hub.project(`Back ${size}`), { key } = back.channelDefs.find((c) => c.kind === 'sensor' && c.type === 'number' && !c.labels), HOUR = 3_600_000;
+        const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db')), then = Math.floor(Date.now() / HOUR) * HOUR - 45 * 24 * HOUR;
+        const add = db.prepare('INSERT OR REPLACE INTO hourly (project, channel, simulated, hour, n, ms, avg, min, max) VALUES (?, ?, 1, ?, 60, 3600000, 50, 40, 60)');
+        for (let i = 0; i < 30; i++) add.run(back.id, key, then + i * HOUR);
+        db.close();
+        hub.fillHistory(back, { minutes: 5 });
+        await go(`#/p/${back.id}/history`, drawn.replace('> 40', '> 0'));
+        assert.match(await page.eval(`document.querySelector('.chart').parentElement.querySelector('.seg').innerText`), /3 months[^]*1 year/);
+        await go(`#/p/${back.id}/dashboard`, `document.querySelector('.widget[data-key="${key}"] .spark-btn')`);
+        await page.eval(`(document.querySelector('.widget[data-key="${key}"] .spark-btn').click(), 1)`);
+        await page.until(drawn);
+        assert.equal(await marked(), '1 hour');
+        assert.ok(await share() < 0.2, 'most of the hour is empty');
+        await page.key('\uE00C');
       });
     }));
   } finally {

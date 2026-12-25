@@ -201,6 +201,10 @@ test('simulated and live readings are summed up apart, and only the source in us
   const file = async (what) => (await (await get(`${P()}/export?what=${what}&days=1&tz=UTC`)).text()).trimEnd().split('\r\n').length - 1;
   assert.deepEqual(await shown(), [[hour, 2, 2, 2], [hour + HOUR, 4, 4, 4]]);
   assert.deepEqual([await file('hourly'), await file('readings')], [2, 2]);
+  // Whether there are older ones than those shown: the simulated one of a quarter of an hour before does not count.
+  const older = async (from) => (await (await get(`${P()}/history?channel=${key}&minutes=${Math.round((Date.now() - from) / 60_000)}`)).json()).older;
+  assert.deepEqual([await older(thisHour), await older(hour + HOUR / 4)], [true, false]);
+  assert.equal((await (await get(`${P()}/summary?channel=${key}&days=1&by=hour`)).json()).older, false);
   await stop();
   edit({ sourceLog: [[hour + HOUR / 2, false], [thisHour - 2 * HOUR, true]], sim: { enabled: true }, channels: old.project.channels.map((c) => ({ ...c, sim: undefined })) });
   await start();

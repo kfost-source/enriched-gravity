@@ -649,7 +649,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       }
     };
     draw();
-    return { onSource: draw, onDesign: draw, destroy() { gone = true; inner?.destroy(); } };
+    return { onSource: draw, onDesign: draw, onValues: (v, t) => inner?.add(v, () => t), onSync: () => inner?.add(values, (k) => times[k]), destroy() { gone = true; inner?.destroy(); } };
   }
   function plantsTab() {
     let inner = null, gone = false;
@@ -816,12 +816,13 @@ export function projectView(main, id, firstTab, known, saved = null) {
     /** "channels[0].kind: is required" in words. */
     const designError = (text) => text.replace(/^(channels|objects|scene\.objects|links|scene\.links|steps|guide\.steps)\[(\d+)\](?:\.(\S+))?: /, (_, list, n, what) => `In ${{ channels: 'channel', objects: 'part', links: 'link', steps: 'step' }[list.split('.').at(-1)]} number ${Number(n) + 1}${what ? `, “${what}”` : ''}: `);
     const exportJson = () => JSON.stringify({ channels: project.channelDefs, scene: project.scene, guide: project.guide }, null, 2);
-    const saveBrief = h('button.btn.sm.primary', { type: 'button', disabled: true, on: { click: busy(async () => {
+    const saveBrief = h('button.btn.sm.primary', { type: 'button', 'aria-disabled': 'true', on: { click: busy(async () => {
+      if (brief.value === savedBrief) return;
       const sent = brief.value;
       try { await form.save(() => api.patch(path, { brief: sent })); savedBrief = sent; drawSave(); toast('Brief saved', 'ok'); } catch (e) { toast(`Not saved: ${e.message}`, 'bad'); }
     }) } }, 'Save');
     let savedBrief = project.brief;
-    const drawSave = () => { saveBrief.disabled = brief.value === savedBrief; };
+    const drawSave = () => { saveBrief.setAttribute('aria-disabled', String(brief.value === savedBrief)); /* and it keeps the keyboard */ };
     brief.addEventListener('input', drawSave);
     body.append(h('div.split.late',
       h('section.card', h('div.row.between.wrap', h('div', h('span.eyebrow', 'Brief'), h('h2', { style: { 'margin-top': '6px' } }, 'What your AI reads first')),

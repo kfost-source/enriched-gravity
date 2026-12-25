@@ -71,8 +71,8 @@ export async function securityView(main) {
     const approve = (dev) => {
       const code = h('input.input.code', { maxlength: 7, placeholder: 'ABC-123', autocomplete: 'off', autocapitalize: 'characters' });
       const err = h('p.error');
-      modal({ title: `Approve “${dev.name}”?`, body: h('div.col', h('p.muted', 'Type the code shown on the new device. If you are not looking at that device right now, do not approve it: decline, then change your password.'), code, err),
-        actions: [{ label: 'Cancel' }, { label: 'Approve device', kind: 'primary', run: async (close) => {
+      modal({ title: `Approve “${dev.name}”?`, body: h('div.col', h('p.muted', 'Type the code shown on the new device. If you are not looking at that device right now, do not approve it: decline, then change your password.'), code),
+        error: err, actions: [{ label: 'Cancel' }, { label: 'Approve device', kind: 'primary', run: async (close) => {
           try {
             await api.post(`/api/devices/${dev.id}/approve`, { code: code.value });
             close();
@@ -116,8 +116,8 @@ export async function securityView(main) {
       const next = h('input.input', { type: 'password', autocomplete: 'new-password', minlength: 12 });
       const again = h('input.input', { type: 'password', autocomplete: 'new-password' });
       const err = h('p.error', { role: 'alert' });
-      modal({ title: 'Change password', body: h('div.col.gap-lg', field('Current password', cur), field('New password', next, 'At least 12 characters. Everywhere else you are signed out.'), field('New password again', again), err),
-        actions: [{ label: 'Cancel' }, { label: 'Change password', kind: 'primary', run: async (close) => {
+      modal({ title: 'Change password', body: h('div.col.gap-lg', field('Current password', cur), field('New password', next, 'At least 12 characters. Everywhere else you are signed out.'), field('New password again', again)),
+        error: err, actions: [{ label: 'Cancel' }, { label: 'Change password', kind: 'primary', run: async (close) => {
           err.textContent = '';
           if (next.value.length < 12) return (err.textContent = 'Use at least 12 characters for the new password.');
           if (next.value !== again.value) return (err.textContent = 'The two new passwords are not the same.');

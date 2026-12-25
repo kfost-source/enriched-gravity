@@ -140,7 +140,7 @@ function average(list) {
  * @param ranges  [[minutes, name], ...]; the first is shown unless `start` says otherwise
  * @param summary use the long-term history (hours and days) in place of single readings
  * @param fit     open on the time that has readings, if that is only a small part of the period
- * @param onFirst called with the time of the first reading of the period
+ * @param onFirst called with the time of the first reading of the period, and whether there are older ones
  * @param onRange called with the minutes of a newly chosen range
  * @param units   'metric' or 'imperial', for the log entries
  */
@@ -201,7 +201,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     const series = new Series(some ? Infinity : minutes * MIN, Math.max(10_000, long / (some ? 1200 : 600)));
     if (summary) series.gap = 1.6 * (r.by === 'day' ? DAY : HOUR);
     series.merge(share ? r.points.map(([t, v, , , ms]) => [t, v * 100, v * 100, v * 100, ms]) : r.points);
-    return { series, means: r.means?.map(([t, v, n]) => [t, v, , , n]), by: r.by, first: r.first, from: some ? from : -Infinity, to: some ? to : Infinity, piece: r.means ? long / (some ? 600 : 300) : 0, finest: summary ? r.by === 'hour' : !r.means };
+    return { series, means: r.means?.map(([t, v, n]) => [t, v, , , n]), by: r.by, first: r.first, older: r.older, from: some ? from : -Infinity, to: some ? to : Infinity, piece: r.means ? long / (some ? 600 : 300) : 0, finest: summary ? r.by === 'hour' : !r.means };
   }
   const covers = (set, [a, b]) => !!set && set.from <= a && set.to >= b;
   const enough = (set, w) => covers(set, w) && (set.finest || (summary ? w[1] - w[0] > 30 * DAY : set.piece <= (w[1] - w[0]) / 200));
@@ -232,7 +232,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
       if (untouched && first !== null) showReadings(first);
       if (summary) untouched = false;
       redraw();
-      if (first !== null) onFirst?.(first);
+      if (first !== null) onFirst?.(first, whole.older);
     } catch (e) {
       if (!alive || mine !== load) return;
       state = 'error';
@@ -243,6 +243,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
   function showReadings(first) {
     const end = hubNow();
     if (!summary) {
+      if (whole.older) return; // not the beginning but the end of a silence, and that has to be seen
       since = first;
       return drawTools();
     }

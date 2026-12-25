@@ -67,8 +67,8 @@ export function backupSection() {
     enter(modal({ title: 'Make a backup', body: h('div.col.gap-lg',
       field('Current password of this hub', own, 'The one you sign in with.'),
       field('New passphrase for this backup', one, 'At least 12 characters. Four or five unrelated words work well.'), field('The same again', two),
-      h('div.notice.warn', icon('alert'), h('div', 'Keep the passphrase somewhere safe, away from this hub. Without it nobody can open the backup, and it cannot be recovered.')), err),
-    actions: [{ label: 'Cancel' }, { label: 'Make backup', kind: 'primary', run: async (close) => {
+      h('div.notice.warn', icon('alert'), h('div', 'Keep the passphrase somewhere safe, away from this hub. Without it nobody can open the backup, and it cannot be recovered.'))),
+    error: err, actions: [{ label: 'Cancel' }, { label: 'Make backup', kind: 'primary', run: async (close) => {
       err.textContent = '';
       if (one.value !== two.value) return (err.textContent = 'The two passphrases are not the same.');
       try {
@@ -90,8 +90,8 @@ export function backupSection() {
   const download = (b) => {
     const own = secret('current-password');
     const err = h('p.error', { role: 'alert' });
-    enter(modal({ title: 'Download this backup', body: h('div.col.gap-lg', field('Current password of this hub', own, 'The one you sign in with. A backup holds everything on this hub.'), err),
-      actions: [{ label: 'Cancel' }, { label: 'Download', kind: 'primary', run: async (close) => {
+    enter(modal({ title: 'Download this backup', body: h('div.col.gap-lg', field('Current password of this hub', own, 'The one you sign in with. A backup holds everything on this hub.')),
+      error: err, actions: [{ label: 'Cancel' }, { label: 'Download', kind: 'primary', run: async (close) => {
         err.textContent = '';
         try {
           await api.post(`/api/backups/${b.id}/download`, { password: own.value });
@@ -122,8 +122,8 @@ export function backupSection() {
     enter(modal({ title: b ? `Restore the backup of ${dateTime(b.created)}?` : 'Restore from a file', onClose: () => (open = false), body: h('div.col.gap-lg',
       file ? field('Backup file', file, 'Its name ends in .egbackup') : null,
       field('Current password of this hub', own, 'The one you sign in with now, not the one from the time of the backup.'), field('Passphrase of this backup', pass),
-      h('p.small.muted', 'The hub checks the backup first. Nothing changes until you restart the hub, and the current data is kept in a folder of its own.'), progress, err),
-    actions: [{ label: 'Cancel' }, { label: 'Check and prepare', kind: 'primary', run: async (close) => {
+      h('p.small.muted', 'The hub checks the backup first. Nothing changes until you restart the hub, and the current data is kept in a folder of its own.')),
+    error: [progress, err], actions: [{ label: 'Cancel' }, { label: 'Check and prepare', kind: 'primary', run: async (close) => {
       if (working) return;
       err.textContent = '';
       if (file && !file.files[0]) return (err.textContent = 'Choose the backup file first.');

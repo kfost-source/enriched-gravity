@@ -241,7 +241,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn.danger:hover { background: var(--bad-wash); border-color: var(--bad-line); }
 .btn.ghost { background: transparent; }
 .btn.sm { height: 30px; padding: 0 10px; font-size: 12.5px; border-radius: 7px; }
-.btn[disabled] { opacity: 0.45; cursor: not-allowed; }
+.btn[disabled], .btn.primary[aria-disabled='true'] { opacity: 0.45; cursor: not-allowed; }
 .btn.block { width: 100%; }
 
 label.field { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--muted); font-weight: 550; }
@@ -404,7 +404,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .page-head .title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; }
 .page-head .title h1 { font-size: 25px; } .page-head .title p { margin: 0; }
 .page-head:has(.title) { margin-bottom: 8px; align-items: center; }
-.page-head:has(.estop-place:not(.hidden)) { flex-wrap: nowrap; }
+.page-head:has(.estop-place:not(.hidden)) { flex-wrap: nowrap; } .page-head > :first-child { min-width: 0; } .page-head h1 { overflow-wrap: anywhere; } /* a long name never pushes the emergency stop out */
 
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .stat { display: flex; align-items: center; gap: 14px; padding: 16px; min-width: 0; }
