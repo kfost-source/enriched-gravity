@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """MQTT messages as drivers see them. The connection is in eg_mqtt.py, a pretend one in eg_fake.py."""
 import json
-import threading
+from _thread import get_ident  # not from threading, which a board does not have
 
 
 def as_text(value):
@@ -56,7 +56,7 @@ class Taken:
 
     def remember(self, when):
         """None: nobody knows when, and that counts as the oldest."""
-        if self.reader in (None, threading.get_ident()):
+        if self.reader in (None, get_ident()):
             self.times[:] = [None if when is None or None in self.times else min([when] + self.times)]
 
 
@@ -72,7 +72,7 @@ class Used:
         return source
 
     def begin(self):
-        self.reader = threading.get_ident()
+        self.reader = get_ident()
         for source in self.all:
             source.taken.reader = self.reader
             source.taken.times.clear()
