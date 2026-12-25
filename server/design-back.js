@@ -12,7 +12,7 @@ import { before, changesOf, keepBefore, wasOther } from './design-history.js';
 import { inPlan } from './dosing-hub.js';
 import { view } from './projects.js';
 import { safeOf } from './limits.js';
-import { broadcast, commandWaits, forgetReading, restSimulated, safeValues, stillRuns } from './telemetry.js';
+import { broadcast, commandWaits, forgetReading, restSimulated, runWaits, safeValues, stillRuns } from './telemetry.js';
 
 const refuse = (status, code, message) => { throw new HttpError(status, code, message); };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -62,8 +62,8 @@ function plan(p, id) {
     if (isOutput(c) && c.initial !== offOf(c) && !(old && same([old.initial, old.sim], [c.initial, c.sim]))) c.initial = old?.initial >= c.min && old.initial <= c.max ? old.initial : offOf(c);
     if (!old) {
       if (isOutput(c) && stillRuns(p, c.key)) refuse(409, 'output_not_off', `A controller has not said yet that the real ${c.label} is off. The hub keeps telling it, so try again in a moment. If the controller no longer exists, delete it on the Hardware tab.`);
-      // Without a controller that was ever connected, nobody was told anything, and nobody will answer.
-      if (connected && commandWaits(p.id, c.key)) refuse(409, 'output_not_off', `A command for ${c.label} from before it was removed still waits for its controller. Try again in a moment. If the controller no longer exists, delete it on the Hardware tab.`);
+      // Without a controller that was ever connected, nobody will answer an "off". Anything else has to have expired first.
+      if (connected ? commandWaits(p.id, c.key) : runWaits(p.id, c.key)) refuse(409, 'output_not_off', `A command for ${c.label} from before it was removed still waits for its controller. Try again in a moment. If the controller no longer exists, delete it on the Hardware tab.`);
       added.push(c);
       if (isOutput(c)) rest.push(c);
       continue;

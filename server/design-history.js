@@ -18,6 +18,7 @@ const q = {
   newer: db.prepare('SELECT id FROM design_changes WHERE project = ? AND id > ? ORDER BY id LIMIT 1'),
   channels: db.prepare('SELECT channels FROM design_changes WHERE project = ? AND channels IS NOT NULL'),
   merge: db.prepare('UPDATE design_changes SET channels = coalesce(channels, :channels), scene = coalesce(scene, :scene), guide = coalesce(guide, :guide), fresh = :fresh WHERE id = :id'),
+  ticks: db.prepare('UPDATE design_changes SET guide = ? WHERE id = ?'),
   gap: db.prepare('UPDATE design_changes SET gone = 1 WHERE id = ?'),
   drop: db.prepare('DELETE FROM design_changes WHERE id = ?'),
 };
@@ -73,6 +74,12 @@ function prune(project, now) {
   for (const id of out) drop(project, id, now);
 }
 
+/** The older guide with the later ticks, because the last tick of a step is the one that counts. */
+function withTicks(older, later) {
+  const guide = JSON.parse(older), done = new Map(JSON.parse(later).steps.map((s) => [s.id, s.done]));
+  return JSON.stringify({ ...guide, steps: guide.steps.map((s) => (done.has(s.id) ? { ...s, done: done.get(s.id) } : s)) });
+}
+
 /** Takes one row out. What it knew goes to the one before it, so that the way back to that one stays right. */
 function drop(project, id, now) {
   const row = q.row.get(id), older = q.older.get(project, id), newer = q.newer.get(project, id);
@@ -84,6 +91,7 @@ function drop(project, id, now) {
       for (const { channels } of q.channels.all(project)) for (const c of JSON.parse(channels)) known.add(c.key);
       for (const [key, natures] of more) if (known.has(key)) fresh[key] = [...new Set([...(fresh[key] || []), ...natures])];
     }
+    if (row.guide && older.guide) q.ticks.run(withTicks(older.guide, row.guide), older.id);
     q.merge.run({ id: older.id, channels: row.channels, scene: row.scene, guide: row.guide, fresh: JSON.stringify(fresh) });
   }
   if (newer) q.gap.run(newer.id);

@@ -238,6 +238,8 @@ export function noPressBefore(project) {
 const waiting = (x) => x.status === 'pending' || x.status === 'sent';
 /** Does a controller still run this output, as far as the hub knows? Also for one that is not in the design now. */
 export const stillRuns = (project, key) => guard.holders(project, key).length > 0;
+/** Does a command that is not an "off" still wait? It could switch the output on as soon as a controller asks. */
+export const runWaits = (pid, key) => (commands.get(pid) || []).some((c) => c.channel === key && waiting(c) && !c.off);
 export const commandWaits = (pid, key) => (commands.get(pid) || []).some((c) => c.channel === key && waiting(c));
 
 export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source, overDay } = {}) {

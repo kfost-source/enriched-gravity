@@ -310,6 +310,28 @@ test('without a controller, an "off" that nobody can take does not hold up the w
   assert.deepEqual(keys(id), ['motor']);
 });
 
+test('a press that still waits for a first controller does not come back with its output', () => {
+  const { id } = create();
+  live(id, false);
+  add(id, motor);
+  press(id, 'motor', 70);
+  const gone = remove(id, 'motor');
+  assert.throws(() => back(id, gone), { code: 'output_not_off' });
+  assert.deepEqual(board(id).sync({ values: {}, acks: [] }).commands, []);
+});
+
+test('the last tick of a step counts, also when the change that knew it is no longer kept', () => {
+  const { id } = create(), tick = (s, done) => call('POST /api/projects/:id/steps/:step', { id, step: s }, { done });
+  design(id, { guide: { steps: [step('a')] } });
+  tick('a', true);
+  design(id, { guide: { steps: [step('a'), step('b')] } });
+  const [{ id: change }] = list(id);
+  tick('a', false);
+  for (let i = 0; i < KEEP + 2; i++) ai(id, { guide: { steps: [step(`s${i}`)] } });
+  back(id, change);
+  assert.deepEqual(col.projects.get(id).guide.steps.map((s) => [s.id, s.done]), [['a', false]]);
+});
+
 test('a step that comes back has the last tick it had', () => {
   const { id } = create(), tick = (s, done) => call('POST /api/projects/:id/steps/:step', { id, step: s }, { done });
   design(id, { guide: { steps: [step('a'), step('b')] } });
