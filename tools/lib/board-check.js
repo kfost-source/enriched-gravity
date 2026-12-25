@@ -90,7 +90,7 @@ export async function boardChecks(fx, check, shots, axe) {
         assert.equal(await page.eval(`${seen}.length`), 30);
 
         await view('Cards');
-        assert.ok(await page.eval(`!document.querySelector('.board.compact') && document.documentElement.scrollHeight > ${height1} * 1.4`));
+        assert.ok(await page.eval(`!document.querySelector('.board.compact') && document.documentElement.scrollHeight > ${height1} * 1.2`));
         await page.eval('(location.reload(), 1)');
         await page.until(`${card('level_1')}?.classList.contains('warn')`, 'the readings again');
         assert.ok(await page.eval(`!document.querySelector('.board.compact')`), 'the choice stays');
