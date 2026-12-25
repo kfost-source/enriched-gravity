@@ -122,6 +122,7 @@ test('the same older copy a second time: that stop is another one, although the 
   copy('stopped.db');
   await owner.stepUp();
   assert.equal((await owner.call('POST', `${base}/stop/release`)).status, 200);
+  await hub.restart(() => {}); // on Windows a test ends the hub at once, and only a start writes a newer mark then
   await hub.restart(() => put(file('stopped.db')));
   assert.match(hub.log, OLDER);
   const second = await stopOf(first.id);
