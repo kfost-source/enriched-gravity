@@ -46,11 +46,11 @@ export async function automationTab(body, getProject, values, onStopChange, pres
   /** The zone that times are meant in. Until there is anything that uses one, it is the zone of this device. */
   const zoneOf = () => (a.doc.programs.length || Object.keys(a.doc.limits).length ? a.doc.timeZone : Intl.DateTimeFormat().resolvedOptions().timeZone);
   /** Save a changed document. Throws, so that a dialog can show the reason. */
-  async function save(patch, ok) {
+  async function save(patch, ok, suggested) {
     const zone = zoneOf();
     const was = a.enabled;
     try {
-      take(await api.put(`${base}/automation`, { base: a.base, doc: { ...a.doc, timeZone: zone, ...patch } }));
+      take(await api.put(`${base}/automation`, { base: a.base, doc: { ...a.doc, timeZone: zone, ...patch }, ...suggested }));
     } catch (e) {
       if (e.code === 'automation_changed') await refresh();
       throw e;
@@ -61,7 +61,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
 
   /* ---------- now ---------- */
   /** No outputs, and none before either: there is nothing to set up or to look back at. */
-  const nothing = () => !a.broken && !a.stop && !outputs().length && !a.doc.programs.length && !a.log.length;
+  const nothing = () => !a.broken && !a.stop && !outputs().length && !a.doc.programs.length && !a.log.length && !a.proposals.length;
   function status() {
     if (a.broken) {
       return h('section.card.estop-card', h('div.row.between.wrap', h('div.grow', h('h2', 'The saved automation settings cannot be read'), h('p.muted', 'The hub no longer knows your limits, so it has stopped this project. You can switch outputs off, but nothing can be started. The damaged settings are kept. A backup of the hub may still have good ones. Or start over with empty settings: you then set your limits again, and release the emergency stop when you are ready.')),
@@ -136,6 +136,28 @@ export async function automationTab(body, getProject, values, onStopChange, pres
           if (await confirmDialog('Delete this?', `“${p.name}” will be removed.`, 'Delete')) await save({ programs: a.doc.programs.filter((x) => x.id !== p.id) }, 'Deleted').catch(say);
         } } }, icon('trash', 15))));
   }
+  /** What an AI connection suggests. It is text from outside: shown as it is, and only the owner's "Save" makes a schedule of it. */
+  function proposalRow(x) {
+    const p = x.program, from = x.by.slice(3) || 'an AI connection', other = p.type === 'schedule' && x.zone !== zoneOf() ? `Its times were meant for the time zone ${x.zone.replaceAll('_', ' ')}. Once saved, they count in ${zoneOf().replaceAll('_', ' ')}.` : null;
+    const about = () => h('div', h('p.muted', `Suggested by ${from}. Check every value before you save it. Only its reason is in quotes:`), h('p.small.faint', `“${x.reason}”`), other ? h('p.warn-text.mt', other) : null);
+    // What the dialog shows is what counts: the hub refuses it if the sensors or outputs were changed meanwhile.
+    const check = () => {
+      const { revision } = getProject();
+      (p.type === 'schedule' ? scheduleDialog : ruleDialog)({ program: p, outputs: outputs(), sensors: sensors(), limits: a.doc.limits, batches, zone: projectClock(zoneOf()).name, about: about(), save: (made) => save({ programs: [...a.doc.programs, made] }, 'Saved. Run a preview before you switch it on.', { proposal: x.id, revision }) });
+    };
+    const usable = !x.problem && outputs().some((c) => c.key === p.output) && (p.type === 'schedule' || sensors().some((c) => c.key === p.sensor));
+    return h('li.auto-out', h('div.grow', h('div.row.wrap', h('b', p.name), h('span.chip', `From ${from}`)), x.problem ? null : h('div.small.muted', describe(p, channel, batches)), h('div.small.faint', `Its reason: “${x.reason}”`), other ? h('div.small.warn-text', other) : null, usable ? null : h('div.small.warn-text', `It does not fit this project any more.${x.problem ? ` ${x.problem}` : ''}`)),
+      h('div.row.wrap', usable ? h('button.btn.sm', { type: 'button', 'aria-label': `Check ${p.name}`, on: { click: check } }, 'Check') : null,
+        h('button.btn.sm.ghost', { type: 'button', 'aria-label': `Dismiss ${p.name}`, on: { click: async () => {
+          try {
+            take(await api.del(`${base}/automation/proposals/${x.id}`));
+            toast('Dismissed', 'ok');
+          } catch (e) {
+            say(e);
+          }
+        } } }, 'Dismiss')));
+  }
+  const suggestions = () => (a.proposals.length ? h('section.card.mt-lg', h('h2', 'Suggestions'), h('p.muted', 'An AI connection suggests these. None of them runs. Check one and save it to make it yours, or dismiss it.'), h('ul.plain.mt', a.proposals.map(proposalRow))) : null);
   const sensors = () => channels().filter((c) => c.kind === 'sensor' && !isDosing(c));
 
   /* ---------- preview ---------- */
@@ -182,7 +204,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
       previewFor = null;
       return;
     }
-    clear(now).append(status(), outputs().length ? h('section.card.mt-lg', h('h2', 'Outputs'), h('ul.plain.mt', outputs().map(outputRow))) : h('div.card.mt-lg', h('p.muted', 'This project has no outputs yet.')));
+    clear(now).append(status(), ...[suggestions()].filter(Boolean), outputs().length ? h('section.card.mt-lg', h('h2', 'Outputs'), h('ul.plain.mt', outputs().map(outputRow))) : h('div.card.mt-lg', h('p.muted', 'This project has no outputs yet.')));
     const add = (dialog, extra) => dialog({ outputs: outputs(), limits: a.doc.limits, batches, zone: projectClock(zoneOf()).name, save: putProgram, ...extra });
     clear(list).append(h('section.card.mt-lg', h('div.row.between.wrap', h('h2', 'Schedules and rules'),
       outputs().length && !a.broken ? h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: () => add(scheduleDialog) } }, icon('plus', 14), 'Schedule'),

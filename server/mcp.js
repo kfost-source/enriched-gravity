@@ -13,7 +13,9 @@ import { connectionLabel } from './agents.js';
 import { dosingView } from './dosing-hub.js';
 import { DESIGN_GUIDE } from './schema.js';
 import { applyDesign, createProject, summary, view } from './projects.js';
-import { queueCommand, safeValues } from './telemetry.js';
+import { broadcast, queueCommand, safeValues } from './telemetry.js';
+import { automationView } from './automation.js';
+import { propose } from './proposals.js';
 import { alertsFor, automationFor, equipmentFor, latestFor, sharedNames, telemetryFor, timesFor } from './agent-view.js';
 
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -108,6 +110,41 @@ const TOOLS = [
     run: (a, who, ip) => applyDesign(project(a), { guide: a.guide }, who, ip),
   },
   {
+    name: 'propose_automation',
+    title: 'Suggest a schedule or rule',
+    annotations: WRITE,
+    scope: 'design',
+    more: true,
+    description: 'Suggest one schedule (by the clock) or rule (by a sensor) that sets an output. Nothing runs and nothing changes: it waits on the Automation tab until the owner has opened, checked and saved it, or dismisses it. Look at get_automation first. The same name again replaces your earlier suggestion. At most 5 of yours can wait in a project. Rules cannot use pH, EC or ORP, and dosing pumps cannot be used.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: pid,
+        name: { type: 'string', description: 'What it is for, in up to 60 characters.' },
+        reason: { type: 'string', description: 'Why you suggest it, for the owner to read, in up to 300 characters.' },
+        type: { type: 'string', enum: ['schedule', 'rule'] },
+        output: { type: 'string', description: 'Key of the output.' },
+        value: { type: 'number', description: 'What the output is set to while it runs: 1 for on, 0 for off, or a number within its range. Not its safe value.' },
+        days: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 7 }, description: 'Schedule: 1 is Monday, 7 is Sunday. Without it every day.' },
+        from: { type: 'string', description: 'Schedule: start, such as 06:30, in the time_zone of get_automation.' },
+        to: { type: 'string', description: 'Schedule: end. Earlier than the start means the next day, the same time means 24 hours.' },
+        everySec: { type: 'integer', description: 'Schedule, to run in turns: seconds from one start to the next, 60 to 86400. Needs forSec.' },
+        forSec: { type: 'integer', description: 'Schedule, to run in turns: how many seconds each turn lasts.' },
+        sensor: { type: 'string', description: 'Rule: key of the sensor.' },
+        when: { type: 'string', enum: ['above', 'below', 'on', 'off'], description: 'Rule: above or below for a number, on or off for a switch.' },
+        start: { type: 'number', description: 'Rule with a number: the reading at which it starts.' },
+        stop: { type: 'number', description: 'Rule with a number: the reading at which it stops. Lower than start for above, higher for below.' },
+      },
+      required: ['project_id', 'name', 'reason', 'type', 'output', 'value'],
+      additionalProperties: false,
+    },
+    run: (a, who, ip, token) => {
+      const p = project(a), view = automationView(p), zone = timesFor(p, token).head.time_zone, made = propose(p, view, a, zone, who, ip, token.id);
+      broadcast(p.id, 'automation', { stop: view.stop });
+      return { suggested: made, time_zone: zone, next: 'Nothing runs yet. Tell the owner: open the project in Enriched Gravity, Automation tab, "Suggestions", check it and save it.' };
+    },
+  },
+  {
     name: 'get_telemetry',
     title: 'Read live values',
     annotations: READ,
@@ -137,7 +174,7 @@ const TOOLS = [
     annotations: READ,
     scope: 'read',
     more: true,
-    description: 'The schedules, rules and output limits of a project, whether they run and why not, the emergency stop, what controls each output now, and what was switched last. Use it to explain why an output runs or does not. Read only: only the owner can change them, on the Automation tab.',
+    description: 'The schedules, rules and output limits of a project, whether they run and why not, the emergency stop, what controls each output now, and what was switched last. Use it to explain why an output runs or does not. Only the owner can change them, on the Automation tab; propose_automation suggests one.',
     inputSchema: { type: 'object', properties: { project_id: pid }, required: ['project_id'], additionalProperties: false },
     run: (a, _who, _ip, token) => automationFor(project(a), token),
   },
@@ -251,6 +288,7 @@ function dispatch(msg, token, ip) {
         return text(`This connection does not have the "${tool.scope}" permission. To add it, the owner connects this app again (Enriched Gravity, AI connection) and ticks it there, then revokes the old connection.`, true);
       }
       if (!S.rateLimit(`mcp:${token.id}`, 120, 60_000) && !isOff(tool, params.arguments)) return text('rate_limited: At most 120 tool calls a minute. Wait a moment.', true);
+      if (tool.more && !token.scopes.includes('read')) return text('This needs the "read" permission as well.', true);
       if (tool.more && !readsAll(token)) {
         return text('owner_has_to_agree: This connection was made before "Read" covered alerts, schedules, limits and the emergency stop. The owner can allow it with one press: Enriched Gravity, AI connection, "Allow". Until then, this tool is closed.', true);
       }

@@ -96,6 +96,8 @@ devices, controllers and AI connections.
 - **An AI connection can create a project,** empty and in Simulation, and read alerts, schedules, rules, limits and the emergency stop, so that it can say
   why a pump does not run. It still cannot change any of them. Connections that you approved before get this once you press "Allow" on the **AI connection**
   page. There you can also take permissions away, and a new connection can replace the old one.
+- **An AI connection can suggest a schedule or a rule.** It waits on the **Automation** tab, marked with who suggested it and why. Nothing runs until you have
+  checked and saved it, tried it in a preview and switched it on. One press dismisses it.
 - **Clearer answers for AI connections:** times as a clock shows them, how old each reading is, what became of a command, and errors that name the choices.
 - **Start with the computer:** an installer for Windows and for Linux with systemd. It also updates the hub, puts the version
   before back if the new one does not start, and can undo the last update. Try it with `--dry-run` first.

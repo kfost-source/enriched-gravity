@@ -60,6 +60,41 @@ export async function aiChecks(fx, check, shots, axe) {
         await page.until(`![...document.querySelectorAll('main .table .chip')].some((c) => c.innerText.includes('Control'))`);
         assert.deepEqual((await tokens()).find((t) => t.name === 'Laptop').scopes, ['read', 'design']);
       });
+      await check(`${size}: a suggested schedule is marked, shown as plain text, checked and saved, and another is dismissed with one press`, async () => {
+        const project = await hub.project('Workshop'), { token } = await hub.call('POST', '/api/ai/tokens', { name: 'Helper', agent: 'claude', scopes: ['read', 'design'], days: 1 });
+        const output = project.channelDefs.find((c) => c.kind === 'actuator' && c.type === 'boolean');
+        const suggest = async (name, to) => {
+          const args = { project_id: project.id, name, reason: '<b>Saves</b> power at night.', type: 'schedule', output: output.key, value: 1, from: '07:00', to };
+          const r = await fetch(`${hub.origin}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'propose_automation', arguments: args } }) }).then((x) => x.json());
+          assert.equal(r.result.isError, false, r.result.content[0].text);
+        };
+        const text = `document.querySelector('main').innerText`, saved = () => hub.call('GET', `/api/projects/${project.id}/automation`);
+        await suggest('Run in the morning', '09:00');
+        await page.goto(`${hub.origin}/#/p/${project.id}/automation`);
+        await page.until(`${text}.includes('Run in the morning')`);
+        assert.match(await page.eval(text), /None of them runs[^]*From Claude: Helper[^]*7:00[^]*<b>Saves<\/b> power/);
+        await suggest('Run in the evening', '20:00'); // appears by itself
+        await page.until(`${text}.includes('Run in the evening')`);
+        await look('suggestions');
+        await press('main button', 'Check Run in the morning');
+        await page.until(`document.querySelector('.modal')`);
+        assert.match(await page.eval(`document.querySelector('.modal').innerText`), /Check this schedule[^]*Suggested by Claude: Helper/);
+        await hub.call('PUT', `/api/projects/${project.id}/design`, { channels: project.channelDefs.map((c) => (c.key === output.key ? { ...c, group: 'Moved' } : c)) }); // while it is open
+        await press('.modal .actions button', 'Save');
+        await page.until(`document.querySelector('.modal').innerText.includes('changed while this was open')`);
+        await press('.modal .actions button', 'Cancel');
+        await page.until(`!document.querySelector('.modal')`);
+        await press('main button', 'Check Run in the morning');
+        await page.until(`document.querySelector('.modal')`);
+        await look('suggestion-open');
+        await press('.modal .actions button', 'Save');
+        await page.until(`!document.querySelector('.modal')`);
+        await page.until(`!!document.querySelector('main [aria-label="Edit Run in the morning"]')`);
+        await press('main button', 'Dismiss Run in the evening');
+        await page.until(`!${text}.includes('Run in the evening')`);
+        const { proposals, doc, enabled } = await saved();
+        assert.deepEqual([proposals, doc.programs.map((p) => p.name), enabled], [[], ['Run in the morning'], false]);
+      });
       await check(`${size}: a page that asks for access says so before the sign-in, too`, async () => {
         const url = `${hub.origin}/oauth/authorize?${new URLSearchParams(await request(hub))}`;
         await page.goto(url);
