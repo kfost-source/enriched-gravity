@@ -39,7 +39,7 @@ export const waits = (a) => ['dosing', 'off', 'pump', 'wait'].includes(a.kind) |
 /** Nothing is at risk, so no mark on every page counts it, and a message only goes out if the owner chose that. */
 export const isQuiet = (a) => a.kind === 'wait';
 
-const GONE = { limit: ' Its limit was changed.', removed: ' It is not watched any more.', source: ' The project switched between simulation and hardware.' };
+const GONE = { archived: ' The project was archived.', limit: ' Its limit was changed.', removed: ' It is not watched any more.', source: ' The project switched between simulation and hardware.' };
 export const LINES = 8;
 const LONGEST = 1200, NAME = 60; // characters: ntfy takes 4096 bytes
 const list = (names, most) => (names.length > most ? `${names.slice(0, most).join(', ')} and ${names.length - most} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]);

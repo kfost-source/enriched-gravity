@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Projects: settings, the brief, and the design documents (scene, channels, guide).
+import { mustBeActive } from './archive.js';
 import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { lived } from './lived.js';
 import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys, MOST_CHANNELS } from './schema.js';
 import { designFor, TIERS } from './templates.js';
-import { checkDesign, checkSource, hasLimits, saveDesign } from './automation.js';
+import { checkDesign, checkSource, endAll, hasLimits, saveDesign } from './automation.js';
 import { outputFacts } from './automation-format.js';
 import { keepBefore, keysKept, nextRevision, wouldClose } from './design-history.js';
 import { hasDosing, reliesOn } from './dosing-hub.js';
-import { latest, broadcast, checkAllOff, mayStillRun, deleteProjectData, forgetProject, forgetReading, redesignSim, switchSource, linksOf, nodeView, quietOf, recall, safeUnknown, safeValues } from './telemetry.js';
+import { latest, broadcast, checkAllOff, endPresses, mayStillRun, queueCommand, deleteProjectData, forgetProject, forgetReading, redesignSim, switchSource, linksOf, nodeView, quietOf, recall, safeUnknown, safeValues, simulatedValue } from './telemetry.js';
 import { hubClock } from './clock.js';
 import { saveWords } from './last-words.js';
 import { allSeen, differences, inWords, seenByOwner, takenAway, takenAwayPrint, touched } from './watched.js';
 import { fromMachine, keyUsedOnce } from './channels.js';
+import { restValue } from './limits.js';
 
 const now = S.now;
 const hasPlants = db.prepare('SELECT EXISTS (SELECT 1 FROM batches WHERE project = ?) OR EXISTS (SELECT 1 FROM grow_log WHERE project = ?) AS n');
@@ -114,6 +116,7 @@ export function summary(p) {
     tierName: isOpen(p, 'tier') ? '' : TIERS[p.tier],
     updated: p.updated,
     sim: !!p.sim?.enabled,
+    ...(p.archived && { archived: true }),
     designedBy: p.designedBy,
     ...(p.createdBy && { createdBy: p.createdBy }),
     channels: p.channels.length,
@@ -288,7 +291,7 @@ const MOST_PROJECTS = 50, MOST_BY_AI = 40, DAY_BY_AI = 5;
 /** @param b { name, description, brief, start } and for the owner also { settings, tier } */
 export function createProject(b, actor, ip = '') {
   const all = col.projects.all(), byAi = actor !== 'owner';
-  if (all.length >= MOST_PROJECTS) throw new HttpError(400, 'too_many_projects', `This instance holds up to ${MOST_PROJECTS} projects.`);
+  if (all.length >= MOST_PROJECTS) throw new HttpError(400, 'too_many_projects', `This hub holds up to ${MOST_PROJECTS} projects${all.some((p) => p.archived) ? ', and those in the archive count, too. Delete one that you no longer need' : ''}.`);
   const name = S.cleanText(b.name, 80);
   if (!name) throw new HttpError(400, 'bad_name', 'Give the project a name.');
   const design = designFor(b.start ?? 'empty');
@@ -351,6 +354,7 @@ export function registerProjects(route) {
     // Collect and check every change first; the live project is only touched once all of it is valid.
     const next = { updated: now() };
     const events = [];
+    if ((b.aiControl === true && !p.aiControl) || (b.sim !== undefined && !!b.sim !== !!p.sim?.enabled)) mustBeActive(p);
     if (b.aiControl !== undefined && !!b.aiControl !== !!p.aiControl) {
       // Letting an AI agent actuate hardware is the most sensitive switch in the app.
       if (ctx.session.sudoUntil < lived()) throw new HttpError(403, 'step_up_required', 'Confirm with your authenticator code.');
@@ -386,6 +390,37 @@ export function registerProjects(route) {
   });
 
   route('GET', '/api/projects/:id/running', { auth: 'session' }, (ctx) => ({ outputs: mayStillRun(get(ctx)) }));
+
+  /** Nothing is deleted, so it can be taken back at any time. What runs at its equipment comes first, as before deleting it. */
+  /** Simulated outputs go to their safe value, except those that are plainly off. */
+  const restAll = (p, ip) => {
+    for (const c of p.sim?.enabled ? p.channels : []) if (c.kind === 'actuator' && simulatedValue(p, c.key) !== restValue(c)) queueCommand(p, c.key, safeValues(p)[c.key], 'owner', ip);
+  };
+  route('POST', '/api/projects/:id/archive', { auth: 'session' }, (ctx) => {
+    const p = get(ctx), into = ctx.body.archived !== false;
+    if (into === !!p.archived) return { project: view(p) };
+    if (into) {
+      checkAllOff(p, null, ctx.body.accepted);
+      const unsure = mayStillRun(p).map((o) => o.key);
+      endAll(p, ctx.ip);
+      endPresses(p);
+      transaction(() => {
+        col.projects.update(p.id, { archived: now(), aiControl: false });
+        audit('owner', 'project_archived', p.name, ctx.ip);
+      });
+      // Simulated outputs stop as well, and equipment that is out of reach is told as soon as it is back.
+      for (const c of p.channels) if (unsure.includes(c.key) && !p.sim?.enabled) queueCommand(p, c.key, safeValues(p)[c.key], 'owner', ctx.ip);
+      restAll(p, ctx.ip);
+    } else {
+      transaction(() => {
+        col.projects.update(p.id, { archived: null });
+        audit('owner', 'project_unarchived', p.name, ctx.ip);
+      });
+      restAll(p, ctx.ip); // after a restart, simulated outputs begin at their `initial`
+    }
+    broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
+    return { project: view(p) };
+  });
 
   route('DELETE', '/api/projects/:id', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const p = get(ctx);

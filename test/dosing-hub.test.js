@@ -961,3 +961,17 @@ test('what the owner reads has the names of the pumps, and says when the batch i
   ok(await owner.call('POST', `${P}/stop`, {}));
   assert.equal((await get()).isStopOn, true);
 });
+
+test('dosing that an older hub switched on in an archived project stops, and stays off when it comes back', async (t) => {
+  const { hub, owner, id, P, get } = await setUp(t);
+  await hub.stop();
+  const db = openDatabase(path.join(hub.dataDir, 'enriched-gravity.db'));
+  db.prepare("UPDATE docs SET data = json_set(data, '$.archived', 1) WHERE col = 'projects' AND id = ?").run(id);
+  db.close();
+  await hub.boot();
+  await hub.live(3);
+  assert.equal((await get()).enabled, false);
+  assert.equal((await owner.call('POST', `${P}/archive`, { archived: false })).status, 200);
+  await hub.live(3);
+  assert.equal((await get()).enabled, false);
+});

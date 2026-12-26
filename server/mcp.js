@@ -3,6 +3,7 @@
 // This is what turns the instance into a connector for Claude and a plugin for
 // ChatGPT. Both get the same tools, permissions and limits.
 import { setImmediate as breathe } from 'node:timers/promises';
+import { mustBeActive } from './archive.js';
 import { log } from './log.js';
 import { cfg } from './config.js';
 import { col, audit, dispensable } from './store.js';
@@ -304,6 +305,8 @@ function dispatch(msg, token, ip) {
       };
       try {
         args = mustFit(tool, args);
+        const at = tool.scope !== 'read' && args.project_id && col.projects.get(args.project_id);
+        if (at && !isOff(tool, args)) mustBeActive(at);
         const result = tool.run(args, who, ip, token);
         return result instanceof Promise ? result.then(done).catch(failed) : done(result);
       } catch (e) {

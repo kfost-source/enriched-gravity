@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Live data: signed ingest from hardware nodes, the built-in simulator, command
 // queueing with hard limits and expiry, history, and the browser event stream.
+import { mustBeActive } from './archive.js';
 import { simulateNdm3 } from './machines/ndm3.js';
 import { restValue } from './limits.js';
 import { simFor } from './sim-values.js';
@@ -332,6 +333,11 @@ export function noPressBefore(project, channels = project.channels) {
   for (const c of channels) if (c.kind === 'actuator') offs[c.key] = hubClock();
 }
 const waiting = (x) => x.status === 'pending' || x.status === 'sent';
+/** Nor do those that were accepted already and still wait for their controller. */
+export function endPresses(project) {
+  noPressBefore(project);
+  for (const c of commands.get(project.id) || []) if (waiting(c) && !c.off) c.status = 'superseded';
+}
 /** Does a controller still run this output, as far as the hub knows? Also for one that is not in the design now. */
 export const stillRuns = (project, key) => guard.holders(project, key).length > 0;
 /** Does a command that is not an "off" still wait? It could switch the output on as soon as a controller asks. */
@@ -790,11 +796,15 @@ export function registerTelemetry(route) {
     broadcast(p.id, 'nodes', {});
     return { node: nodeView(node), key }; // the key is shown once and stored only in sealed form
   };
-  route('POST', '/api/projects/:id/nodes', { auth: 'sudo' }, (ctx) => addNode(projectOf(ctx), ctx.body.name, ctx.ip));
+  route('POST', '/api/projects/:id/nodes', { auth: 'sudo' }, (ctx) => {
+    mustBeActive(projectOf(ctx));
+    return addNode(projectOf(ctx), ctx.body.name, ctx.ip);
+  });
 
   // The short way to the same: the owner gets a code, and the program at the equipment trades it for a key of its own.
   route('POST', '/api/projects/:id/pairing', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const p = projectOf(ctx);
+    mustBeActive(p);
     for (const [code, x] of pairings) if (x.until < uptime() || x.pid === p.id) pairings.delete(code); // one at a time
     const code = S.recoveryCode();
     wrong = 0;
@@ -809,6 +819,7 @@ export function registerTelemetry(route) {
     // help only whoever wants to be a nuisance: with all of its addresses nobody comes near a code there.
     if (!p && !ctx.req.home && pairings.size && ++wrong >= MAX_WRONG) pairings.clear();
     if (!p || open.until < uptime()) throw new HttpError(403, 'bad_code', 'This code is wrong, used or too old. Make a new one in the hub, on the Hardware tab.');
+    mustBeActive(p); // the code can be from before
     const { node, key } = addNode(p, ctx.body.name, ctx.ip);
     pairings.delete(code); // works once
     return { node: node.id, key, url: cfg.origin };
@@ -1036,7 +1047,7 @@ export function startTelemetry() {
     const dt = clamp((t - last) / 1000, 0.1, 5);
     last = t;
     for (const p of col.projects.all()) {
-      if (p.sim?.enabled) trySimStep(p, dt);
+      if (p.sim?.enabled && !p.archived) trySimStep(p, dt);
     }
     sweepCommands();
     for (const [k, exp] of nonces) if (exp < t) nonces.delete(k);

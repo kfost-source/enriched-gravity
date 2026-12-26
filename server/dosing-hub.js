@@ -2,6 +2,7 @@
 // Keeps the dosing plan, its state, log and calibrations, and asks dosing.js what to wish for.
 // It never commands an output. automation.js calls run() once a second and treats the result like the wish
 // of a schedule: limits, the emergency stop and manual control come first. See docs/dosing.md.
+import { mustBeActive } from './archive.js';
 import { log } from './log.js';
 import { audit, col, db, transaction } from './store.js';
 import * as S from './security.js';
@@ -158,7 +159,7 @@ export function run(project, x) {
   if (!project.sim?.enabled) return settle(project);
   if (!plan) return null;
   if (d.enabled) {
-    const why = x.stop ? (x.byHub ? 'The hub pressed the emergency stop.' : OFF.stop) : unfit(plan, project.channels, x.doc)
+    const why = project.archived ? OFF.byOwner : x.stop ? (x.byHub ? 'The hub pressed the emergency stop.' : OFF.stop) : unfit(plan, project.channels, x.doc)
       || (d.previewed !== printOf(plan, project.channels, x.doc.limits) ? 'A channel or limit that it uses was changed. Run a preview again.' : null);
     if (why) switchOff(project, d, why);
   }
@@ -272,6 +273,12 @@ const wishes = (d) => (d.enabled ? Object.fromEntries(pumpKeys(d).map((k) => [k,
 function switchOff(project, d, reason, actor = 'hub', ip = '') {
   Object.assign(d, { enabled: false, offReason: reason, due: true });
   d.offs.push({ actor, text: `${project.name}: ${reason}`, ip });
+}
+
+/** The owner wants it off, or to stay off. */
+export function leaveOff(project, ip) {
+  const d = of(project);
+  if (d.enabled || (d.plan && isHubsReason(d.offReason))) switchOff(project, d, OFF.byOwner, 'owner', ip);
 }
 
 /** Does dosing use this output? Then no schedule, rule or AI connection may. */
@@ -475,6 +482,7 @@ export function registerDosing(route, { docOf, stopped, look }) {
 
   route('POST', '/api/projects/:id/dosing/on', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const project = get(ctx), d = of(project), plan = needPlan(d);
+    mustBeActive(project);
     if (!project.sim?.enabled) refuse('simulation_only', 'Dosing only runs in Simulation. It has never been tried with a real pump, probe or tank.');
     if (stopped(project)) refuse('stopped', 'Release the emergency stop first.');
     fit(project, plan);
@@ -485,8 +493,8 @@ export function registerDosing(route, { docOf, stopped, look }) {
   });
 
   route('POST', '/api/projects/:id/dosing/off', { auth: 'session', emptyOk: true, urgent: true }, (ctx) => {
-    const project = get(ctx), d = of(project);
-    if (d.enabled || (d.plan && isHubsReason(d.offReason))) switchOff(project, d, OFF.byOwner, 'owner', ctx.ip); // or it is to stay off
+    const project = get(ctx);
+    leaveOff(project, ctx.ip);
     look(project); // and saved with it
     return view(project);
   });
@@ -494,6 +502,7 @@ export function registerDosing(route, { docOf, stopped, look }) {
   /** The owner has looked at the tank after a stop. */
   route('POST', '/api/projects/:id/dosing/continue', { auth: 'sudo' }, (ctx) => {
     const project = get(ctx), d = of(project);
+    mustBeActive(project);
     needPlan(d);
     if (!project.sim?.enabled) refuse('simulation_only', 'Dosing only runs in Simulation.');
     if (stopped(project)) refuse('stopped', 'Release the emergency stop first.');

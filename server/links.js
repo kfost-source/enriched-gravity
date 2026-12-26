@@ -6,6 +6,7 @@
 // and cannot add anything to the project: what arrives is remembered as a list of names, and the owner
 // picks from it what becomes a sensor on the dashboard. Controllers with outputs use the signed
 // protocol in telemetry.js instead.
+import { mustBeActive } from './archive.js';
 import { flatten, offered, readings, suggest, MAX_FIELDS } from './link-format.js';
 import { log } from './log.js';
 import { col, audit, transaction } from './store.js';
@@ -156,6 +157,7 @@ export function registerLinks(route) {
 
   route('POST', '/api/projects/:id/links', { auth: 'sudo' }, (ctx) => {
     const p = projectOf(ctx.params.id);
+    mustBeActive(p);
     if (linksOf(p.id).length >= MAX_LINKS) throw new HttpError(400, 'too_many_links', `A project can have up to ${MAX_LINKS} links. Remove one that you no longer use.`);
     const secret = S.rid(32), id = `l_${S.rid(9)}`;
     const link = { id, projectId: p.id, name: S.cleanText(ctx.body.name, 60, 'Equipment'), connector: S.cleanText(ctx.body.connector, 40, ''), hash: S.sha256(secret), created: now(), lastSeen: null, fields: [] };

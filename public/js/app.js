@@ -101,16 +101,17 @@ function nameWindow() {
 
 function drawProjectNav() {
   if (!projectNavEl) return;
-  projectsTitle.classList.toggle('hidden', !projects.length);
+  const active = projects.filter((p) => !p.archived);
+  projectsTitle.classList.toggle('hidden', !active.length);
   const here = location.hash.split('?')[0] || '#/';
   const mark = (a, on) => { a.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); };
-  const sig = JSON.stringify(projects.map((p) => [p.id, p.name, p.sim, !!connected(p).online]).concat(hubLost()));
+  const sig = JSON.stringify(active.map((p) => [p.id, p.name, p.sim, !!connected(p).online]).concat(hubLost()));
   if (projectNavEl.dataset.sig !== sig) {
     projectNavEl.dataset.sig = sig;
-    clear(projectNavEl).append(...projects.map((p) => h('a', { href: `#/p/${p.id}`, 'data-tip': `Open ${p.name}. ${p.sim ? 'It runs in simulation.' : hubLost() ? 'The hub cannot be reached, so the state of its hardware is not known.' : connected(p).online ? 'Its hardware is online.' : 'Its hardware is offline.'}` },
+    clear(projectNavEl).append(...active.map((p) => h('a', { href: `#/p/${p.id}`, 'data-tip': `Open ${p.name}. ${p.sim ? 'It runs in simulation.' : hubLost() ? 'The hub cannot be reached, so the state of its hardware is not known.' : connected(p).online ? 'Its hardware is online.' : 'Its hardware is offline.'}` },
       icon('cube', 18), h('span.dot', { style: { color: p.sim ? 'var(--muted)' : connected(p).online && !hubLost() ? 'var(--good)' : 'var(--faint)' } }), h('span.name', p.name))));
   }
-  document.documentElement.style.setProperty('--tabs', NAV.length + projects.length); // for tabs of equal width
+  document.documentElement.style.setProperty('--tabs', NAV.length + active.length); // for tabs of equal width
   for (const a of projectNavEl.children) mark(a, here === a.hash || here.startsWith(`${a.hash}/`));
   mark(flagEl, here === '#/alerts');
   for (const a of navEl.children) mark(a, a.getAttribute('href') === (here.startsWith('#/online') ? '#/ai' : here.split('/', 2).join('/'))); // going online is opened from there

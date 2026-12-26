@@ -8,9 +8,10 @@ import * as S from './security.js';
 import { lived } from './lived.js';
 import { HttpError } from './security.js';
 import { arrivals, broadcast, commandWaits, dropCheck, dropOff, latest, nodeView, noPressBefore, simulatedValue, queueCommand, setOutputGuard, simulate } from './telemetry.js';
-import { SAVE_MS, askAll, carriedOut, describeOwed, endLater, endManual, exactly, forgetRest, hardwareView, newState, noteSent, onlyOff, outOf, oweOff, oweRest, refusal, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
+import { SAVE_MS, askAll, carriedOut, describeOwed, endLater, endManual, exactly, forgetRest, hardwareView, newState, noteSent, onlyOff, outOf, oweOff, oweRest, refusal, restValue, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
 import { uptime } from './clock.js';
 import * as dosing from './dosing-hub.js';
+import { REASON as ARCHIVED, mustBeActive } from './archive.js';
 import { dropProposal, mustBeAsShown, proposalsOf } from './proposals.js';
 import { EMPTY, OFF, Refused, channelPrint, checkSaved, designConflict, isHubsReason, leftOff, loosened, otherSafe, pressedAfter, stopReason, validateAutomation } from './automation-format.js';
 
@@ -270,6 +271,7 @@ export function automationState(project) {
 }
 
 function whyNot(project, a) {
+  if (project.archived) return OFF.byOwner; // switched on by an older version of the hub, which knows no archive
   if (!project.sim?.enabled) return OFF.live;
   if (a.enabled !== print(project, a.doc)) return 'A sensor or output that it uses was changed or removed.';
   return null;
@@ -463,6 +465,15 @@ function switchOff(project, a, reason, actor, ip = '') {
   change(a, { enabled: null, offReason: reason }, () => audit(actor, 'automation_off', `${project.name}: ${reason}`, ip));
   endManual(a.state, (key) => programmed(project, a, key));
   broadcast(project.id, 'automation', { stop: a.stop });
+}
+
+/** For a project that goes to the archive: everything that runs by itself is off, as if its owner had switched it off. */
+export function endAll(project, ip) {
+  const a = of(project);
+  dosing.leaveOff(project, ip);
+  if (a.enabled) switchOff(project, a, OFF.byOwner, 'owner', ip);
+  else if (isHubsReason(a.offReason)) change(a, { offReason: leftOff(a.offReason, a.stop) });
+  tick(project);
 }
 
 const programmed = (project, a, key) => dosing.runsOutput(project, key) || !!a.enabled && !!project.sim?.enabled && a.doc.programs.some((p) => p.on && p.output === key);
@@ -722,6 +733,8 @@ const guard = {
   /** Why this output may not be set to this value now, or null. */
   refuse(project, c, value) {
     const a = of(project);
+    // Of an output whose safe value is "on", such as an air pump, plain off is allowed as well.
+    if (project.archived && value !== safeOf(a.doc, c) && value !== restValue(c)) return ARCHIVED;
     return refusal(a.doc, c, a.state, value, a.stop) ?? (value !== safeOf(a.doc, c) && waitsForController(project, a, c.key) ? 'its controller has not taken over the new settings yet' : null);
   },
   /** @param forOwner the owner gave it, or it takes the place of something the owner gave */
@@ -1383,6 +1396,7 @@ export function registerAutomation(route) {
 
   route('POST', '/api/projects/:id/automation/on', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const project = get(ctx), a = of(project);
+    mustBeActive(project);
     if (a.stop) throw new HttpError(409, 'stopped', 'Release the emergency stop first.');
     const open = project.sim?.enabled ? [] : unprotected(project, a).map((n) => n.name); // stays when Live is opened up one day
     if (open.length) throw new HttpError(409, 'limits_not_enforced', `These controllers do not confirm that they enforce the hub's limits by themselves: ${open.join(', ')}.`);

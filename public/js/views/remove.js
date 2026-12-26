@@ -6,10 +6,12 @@ import { h, modal } from '../dom.js';
 
 /**
  * @param path '/api/projects/…' or '/api/nodes/…'
+ * @param act  what to do in the end, with the keys of the outputs that may stay on: removing it, unless it is given
+ * @param later what happens to those outputs afterwards
  * @param off  switches the output with this key off, as on the dashboard. None in Simulation: the hub is doing it already
  * @returns whether it was removed
  */
-export async function removeWithOutputs({ path, title, text, label, off }) {
+export async function removeWithOutputs({ path, title, text, label, off, act = (accepted) => api.del(path, { accepted }), later = 'Afterwards the hub can’t switch them off, so look at the equipment itself.', kind = 'danger' }) {
   let { outputs } = await api.get(`${path}/running`);
   return new Promise((resolve) => {
     let open = true, shown;
@@ -38,10 +40,10 @@ export async function removeWithOutputs({ path, title, text, label, off }) {
       shown = now;
       place.replaceChildren(...[
         first().length ? h('div.notice.warn', h('div.col', h('p', h('b', 'Not confirmed as off: '), names(first()), '.'),
-          h('p', untold().length ? 'Switch them off first. Afterwards the hub can’t do it any more.' : 'The hub has told the controller to switch them off, and waits for its answer. This can take a minute.'),
+          h('p', untold().length ? 'Switch them off first.' : 'The hub has told the controller to switch them off, and waits for its answer. This can take a minute.'),
           untold().length ? h('div', h('button.btn.sm', { type: 'button', on: { click: switchOff } }, 'Switch off now')) : null)) : null,
         unsure().length ? h('div.notice.bad', h('div.col', h('p', h('b', 'May still be on: '), names(unsure()), '.'),
-          h('p', 'Their controller doesn’t answer or doesn’t confirm that they are off. Afterwards the hub can’t switch them off, so look at the equipment itself.'),
+          h('p', 'Their controller doesn’t answer or doesn’t confirm that they are off. ', later),
           h('label.check', tick, h('span', 'I know that they may still be on')))) : null,
       ].filter(Boolean));
       settle();
@@ -60,7 +62,7 @@ export async function removeWithOutputs({ path, title, text, label, off }) {
       err.textContent = '';
       button.disabled = true;
       try {
-        await api.del(path, { accepted: unsure().map((o) => o.key) });
+        await act(unsure().map((o) => o.key));
         close(true);
       } catch (e) {
         if (e.code !== 'cancelled') err.textContent = e.message;
@@ -70,10 +72,10 @@ export async function removeWithOutputs({ path, title, text, label, off }) {
     };
     const dialog = modal({
       title, body: h('div.col.gap-lg', h('p.muted', text), place), error: err,
-      actions: [{ label: 'Cancel' }, { label, kind: 'danger', run: remove }],
+      actions: [{ label: 'Cancel' }, { label, kind, run: remove }],
       onClose: (r) => { open = false; clearInterval(timer); resolve(r === true); },
     });
-    const button = dialog.card.querySelector('.actions .danger');
+    const button = dialog.card.querySelector('.actions button:last-child');
     const timer = setInterval(() => look(), 2000);
     draw();
   });

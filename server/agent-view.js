@@ -103,7 +103,7 @@ export function alertsFor(project, token) {
   };
   return { ...head, open: open.slice(0, MOST_ALERTS).map(say), ...(open.length > MOST_ALERTS && { more_open: open.length - MOST_ALERTS }), ...(project && { ended: alertsOver(project.id, 20).map(say) }) };
 }
-const ENDED = { over: 'the problem was over', limit: 'the limit was changed', removed: 'it is not watched any more', source: 'the project switched between Simulation and live hardware' };
+const ENDED = { archived: 'the project was archived', over: 'the problem was over', limit: 'the limit was changed', removed: 'it is not watched any more', source: 'the project switched between Simulation and live hardware' };
 
 const IN_CHARGE = { stop: 'the emergency stop', limit: 'a limit', program: 'a schedule or rule', idle: 'schedules and rules: none of them wants it on now' };
 function inCharge(o) {
