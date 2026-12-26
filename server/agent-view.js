@@ -105,6 +105,12 @@ export function alertsFor(project, token) {
 }
 const ENDED = { over: 'the problem was over', limit: 'the limit was changed', removed: 'it is not watched any more', source: 'the project switched between Simulation and live hardware' };
 
+const IN_CHARGE = { stop: 'the emergency stop', limit: 'a limit', program: 'a schedule or rule', idle: 'schedules and rules: none of them wants it on now' };
+function inCharge(o) {
+  if (o.manualLeftMs && !['stop', 'limit'].includes(o.by)) return `set by ${o.manualBy ? 'an AI connection' : 'the owner'}, for another ${Math.ceil(o.manualLeftMs / 60_000)} min`;
+  return IN_CHARGE[o.by] ?? 'no schedule, rule or limit. It keeps the value that it was given last';
+}
+
 const DAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 /** Schedules, rules, limits and the emergency stop, with the names of what they use. */
 export function automationFor(project, token) {
@@ -119,7 +125,7 @@ export function automationFor(project, token) {
     limits: Object.fromEntries(Object.entries(v.doc.limits).map(([key, L]) => [key, { name: called(key), ...L }])),
     ...(v.unprotected.length && { controllers_that_do_not_confirm_the_limits: v.unprotected }),
     outputs: Object.fromEntries(Object.entries(v.outputs).map(([key, o]) => [key, {
-      name: called(key), safe_value: o.safe, controlled_by: o.by ?? (o.manualLeftMs ? `set by ${o.manualBy === 'owner' || !o.manualBy ? 'the owner' : 'an AI connection'}, by hand` : 'no schedule, rule or limit. It keeps the value that it was given last'), ...(o.name && { schedule_or_rule: o.name }), ...(o.reason && { reason: o.reason }),
+      name: called(key), safe_value: o.safe, controlled_by: inCharge(o), ...(o.name && { schedule_or_rule: o.name }), ...(o.reason && { reason: o.reason }),
       ...(o.refused && { may_not_run_now: o.refused }), ...(o.todayMs && { ran_today_seconds: Math.round(o.todayMs / 1000) }),
     }])),
     newest_events: v.log.slice(0, 20).map(({ ts, ...row }) => ({ time: at(ts), ...row })),

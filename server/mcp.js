@@ -178,13 +178,13 @@ function project(a) {
   return p;
 }
 
-/** However many calls there were, an output can be switched off. */
+/** Neither the limit of tool calls nor a strange version holds up an "off". */
 function isOff(tool, args) {
   const p = tool.name === 'send_command' && col.projects.get(S.plain(args?.project_id)), key = p && S.plain(args.channel), safe = p && safeValues(p);
   return !!p && Object.hasOwn(safe, key) && Number(args.value) === safe[key] && ['number', 'boolean'].includes(typeof args.value);
 }
 
-const switchesOff = (msg) => msg?.method === 'tools/call' && msg.params?.name === 'send_command' && isOff(msg.params, msg.params.arguments);
+const switchesOff = (msg) => (Array.isArray(msg) ? msg.length > 0 && msg.every((m) => !Array.isArray(m) && switchesOff(m)) : msg?.method === 'tools/call' && msg.params?.name === 'send_command' && isOff(msg.params, msg.params.arguments));
 
 const TYPES = {
   string: (v) => typeof v === 'string', number: (v) => typeof v === 'number' && Number.isFinite(v), integer: (v) => Number.isInteger(v), boolean: (v) => typeof v === 'boolean',

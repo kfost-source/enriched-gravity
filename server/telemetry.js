@@ -363,6 +363,8 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (actor !== 'automation' && !isOff && !S.rateLimit(`cmd:${project.id}:${byAgent ? 'ai' : 'owner'}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
 
   const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending', off: isOff, check, forOwner: actor === 'owner', nodes: new Set(), to: new Set(), confirmed: new Set(), times: new Map() };
+  // Any number of "offs" is carried out, but one that only repeats another does not push older entries out of the log.
+  const repeats = byAgent && isOff && !S.rateLimit(`offs:${project.id}`, 60, 60_000) && (byAgents.get(project.id) ?? []).findLast(([t, x]) => t === tokenId && x.channel === c.key)?.[1].off;
   const note = () => audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
   if (actor !== 'automation' && !isOff) note(); // automation keeps its own log
   guard.sent(project, c, value, actor, actor === 'owner' || !!ofOwner);
@@ -401,7 +403,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
     for (const old of q) if (old.channel === c.key && old.status !== 'acked') old.status = 'superseded';
     q.push(cmd);
   }
-  if (actor !== 'automation' && isOff) tryWrite(note); // off first, written down second
+  if (actor !== 'automation' && isOff && !repeats) tryWrite(note); // off first, written down second
   broadcast(project.id, 'command', { id: cmd.id, channel: cmd.channel, value, status: cmd.status, by: actor });
   return { id: cmd.id, status: cmd.status, source: sourceName(project) };
 }

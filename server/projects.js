@@ -8,7 +8,7 @@ import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } 
 import { designFor, TIERS } from './templates.js';
 import { checkDesign, checkSource, hasLimits, saveDesign } from './automation.js';
 import { outputFacts } from './automation-format.js';
-import { keepBefore, wouldClose } from './design-history.js';
+import { keepBefore, keysKept, wouldClose } from './design-history.js';
 import { hasDosing, reliesOn } from './dosing-hub.js';
 import { latest, broadcast, deleteProjectData, forgetProject, forgetReading, redesignSim, switchSource, linksOf, nodeView, quietOf, recall, safeUnknown, safeValues } from './telemetry.js';
 import { hubClock } from './clock.js';
@@ -229,7 +229,7 @@ export function applyDesign(p, design, actor, ip = '', read) {
         : 'This project uses live hardware, so a connection can add sensors, but not remove or change those that are there, nor their warnings';
       throw new HttpError(403, 'sensor_kept', `${why}. Nothing was saved. Send what is there exactly as get_project gives it. This is different: ${kept.map((c) => `${c.label} (${c.key})`).join(', ')}.${machine ? '' : ' The owner can change them in the app.'}`);
     }
-    const known = new Set(p.watched?.map((c) => c.key));
+    const known = new Set([...(p.watched ?? []).map((c) => c.key), ...keysKept(p)]);
     const used = next.channels.filter((c) => !had.has(c.key) && (known.has(c.key) || keyUsedOnce(p, c.key)));
     if (used.length) throw new HttpError(409, 'key_used', `These keys belonged to an earlier sensor or output, and its history is kept: ${used.map((c) => c.key).join(', ')}. Nothing was saved. Choose other keys.`);
   }
@@ -249,8 +249,11 @@ export function applyDesign(p, design, actor, ip = '', read) {
   }
   const checked = next.channels && checkDesign(p, next.channels, actor);
   if (next.channels && actor !== 'owner') {
-    const other = wouldClose(p, next.channels);
-    if (other.length) throw new HttpError(409, 'key_used', `These keys stand for something else that the owner had set up: ${other.join(', ')}. Nothing was saved. Choose other keys for the new ones, or keep the unit.`);
+    // Those that the owner has seen on live hardware count as well: there may be real readings of them.
+    const seen = new Map((p.watched ?? []).map((c) => [c.key, c])), here = new Set(p.channels.map((c) => c.key));
+    const unlike = next.channels.filter((c) => { const was = seen.get(c.key); return was && (was.kind !== c.kind || was.type !== c.type || (!here.has(c.key) && (was.unit ?? '') !== c.unit)); });
+    const other = [...new Set([...unlike.map((c) => c.key), ...wouldClose(p, next.channels)])];
+    if (other.length) throw new HttpError(409, 'key_used', `These keys stand for something else that the owner had set up: ${other.join(', ')}. Nothing was saved. Choose other keys for the new ones.`);
   }
   if (!changed.length) throw new HttpError(400, 'invalid_design', 'Nothing to update: send scene, channels or guide.');
   const missing = unboundKeys(next.scene ?? p.scene, next.channels ?? p.channels);
@@ -291,8 +294,8 @@ export function createProject(b, actor, ip = '') {
     if (all.length >= MOST_BY_AI) throw new HttpError(400, 'too_many_projects', 'There is little room left for projects, so only the owner can create more, in the app.');
     const twin = all.find((p) => p.name.trim().toLowerCase() === name.toLowerCase());
     if (twin) throw new HttpError(409, 'name_taken', `There is a project called "${twin.name}" already (${twin.id}). Go on with that one, or choose another name.`);
-    // Counted twice: a restart forgets the first, and a deleted project the second.
-    if (!S.rateLimit('ai-projects', DAY_BY_AI, 86_400_000) || all.filter((p) => p.createdBy && Math.abs(now() - p.created) < 86_400_000).length >= DAY_BY_AI) throw new HttpError(429, 'rate_limited', `AI connections can create ${DAY_BY_AI} projects a day, all together. The owner can create more in the app.`);
+    // Counted twice: a deleted project is missing in the first, and a restart forgets the second.
+    if (all.filter((p) => p.createdBy && Math.abs(now() - p.created) < 86_400_000).length >= DAY_BY_AI || !S.rateLimit('ai-projects', DAY_BY_AI, 86_400_000)) throw new HttpError(429, 'rate_limited', `AI connections can create ${DAY_BY_AI} projects a day, all together. The owner can create more in the app.`);
   }
   const p = {
     id: `p_${S.rid(9)}`,

@@ -195,8 +195,11 @@ test('an "off" gets through after any number of calls', async (t) => {
   const send = (value) => ask('send_command', { project_id: id, channel: 'valve_open', value, source: 'simulation' });
   assert.match(await send(20), /^rate_limited/);
   assert.equal((await send(0)).status, 'acked');
-  const strange = async (value) => (await hub.json('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_command', arguments: { project_id: id, channel: 'valve_open', value } } }, { Authorization: `Bearer ${token}`, 'MCP-Protocol-Version': '2031-01-01' })).status;
-  assert.deepEqual([await strange(20), await strange(0)], [400, 200], 'nor does a version it does not know');
+  const strange = async (...values) => {
+    const calls = values.map((value, i) => ({ jsonrpc: '2.0', id: i, method: 'tools/call', params: { name: 'send_command', arguments: { project_id: id, channel: 'valve_open', value } } }));
+    return (await hub.json('POST', '/mcp', calls.length > 1 ? calls : calls[0], { Authorization: `Bearer ${token}`, 'MCP-Protocol-Version': '2031-01-01' })).status;
+  };
+  assert.deepEqual([await strange(20), await strange(0), await strange(0, 0), await strange(0, 20)], [400, 200, 200, 400], 'nor does a version it does not know');
 });
 
 test('an "off" that the owner gave already is followed to its end', async (t) => {
@@ -222,4 +225,22 @@ test('nobody knows how old a reading from the future is, after the clock was set
   await hub.setClock(-2 * 3_600_000);
   const { v, age_seconds } = (await ask('get_telemetry', { project_id: id })).latest.valve_open;
   assert.deepEqual([v, age_seconds], [30, null]);
+});
+
+test('the tool for schedules says who set an output by hand', async (t) => {
+  const { owner, ask } = await setup(t);
+  const { id } = await owner.project();
+  await owner.call('PATCH', `/api/projects/${id}`, { aiControl: true });
+  const { data: a } = await owner.call('GET', `/api/projects/${id}/automation`);
+  const program = { id: 'water', name: 'Water', on: true, output: 'valve_open', type: 'schedule', value: 50, days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00' };
+  const put = await owner.call('PUT', `/api/projects/${id}/automation`, { base: a.base, doc: { ...a.doc, programs: [program] } });
+  assert.equal(put.status, 200, JSON.stringify(put.data));
+  assert.equal((await owner.call('POST', `/api/projects/${id}/automation/preview`, {})).status, 200);
+  await owner.stepUp();
+  assert.equal((await owner.call('POST', `/api/projects/${id}/automation/on`, {})).status, 200);
+  const who = async () => (await ask('get_automation', { project_id: id })).outputs.valve_open.controlled_by;
+  await ask('send_command', { project_id: id, channel: 'valve_open', value: 20, source: 'simulation' });
+  assert.match(await who(), /^set by an AI connection, for another \d+ min$/);
+  await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 30, source: 'simulation' });
+  assert.match(await who(), /^set by the owner, for another \d+ min$/);
 });

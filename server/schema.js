@@ -48,7 +48,9 @@ function text(v, where, max, def) {
 }
 /** A name of a channel: in one line, and with nothing in it that cannot be seen. Some languages and signs need joiners between two letters. */
 function nameText(v, where, max, def) {
-  const shown = typeof v === 'string' ? v.replace(/(?![\u200c\u200d])[\p{Cf}\u034f\u115f\u1160\u2800\u3164\uffa0]/gu, '')
+  const shown = typeof v === 'string' ? v.replace(/(?![\u200c\u200d])[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]/gu, '')
+    // Another form of the sign before it, which only emoji, digits and Chinese signs have. No Latin letter needs a joiner.
+    .replace(/(?<![\p{Emoji}\p{Script=Han}])[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]+/gu, '').replace(/(?<=\p{Script=Latin}\p{M}*)[\u200c\u200d]+/gu, '')
     .replace(/(?<![\p{L}\p{M}\p{Emoji_Modifier}\p{Extended_Pictographic}])[\u200c\u200d]+|(?<!\p{M})[\u200c\u200d]+(?![\p{L}\p{M}\p{Extended_Pictographic}])/gu, '').replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ') : v;
   return text(shown, where, max, def);
 }

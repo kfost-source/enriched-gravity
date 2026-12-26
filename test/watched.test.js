@@ -289,6 +289,12 @@ test('names that an older version saved can be sent back as they are', () => {
   assert.equal(validateChannels([{ ...HEAT, label: malayalam }])[0].label, malayalam);
 });
 
+test('two names do not look the same by a sign that cannot be seen, and scripts and emoji that need one keep it', () => {
+  const clean = (label) => validateChannels([{ ...HEAT, label }])[0].label;
+  for (const x of ['He\ufe0fat', 'He\u200cat', 'He\u{e0100}at', 'He\u17b5at']) assert.equal(clean(x), 'Heat', escape(x));
+  for (const x of ['1\ufe0f\u20e3', '\u2764\ufe0f', '\u845b\u{e0100}', '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645', '\u{1f469}\u200d\u{1f527}']) assert.equal(clean(x), x, escape(x));
+});
+
 test('of many removed ones, the last ones are remembered', () => {
   const heat = { ...HEAT, warnHigh: 100 }, gone = Array.from({ length: 200 }, (_, i) => ({ ...HEAT, key: `g${i}`, gone: true }));
   const known = allSeen({ watched: [heat, ...gone], channels: [] });

@@ -472,6 +472,40 @@ test('whatever an AI connection does with keys, every design of the owner can co
   assert.ok(done.saved > 100 && done.refused > 50, JSON.stringify(done));
 });
 
+test('an AI connection cannot mix the readings of a sensor that the owner took live', () => {
+  const { id } = create();
+  ai(id, { channels: [{ key: 'level', label: 'Level', kind: 'sensor', unit: '%' }] });
+  live(id, false);
+  live(id, true);
+  assert.throws(() => ai(id, { channels: [{ key: 'level', label: 'Level', kind: 'sensor', type: 'boolean' }] }), { code: 'key_used' });
+  ai(id, { channels: [] });
+  assert.throws(() => ai(id, { channels: [{ key: 'level', label: 'Level', kind: 'sensor', unit: 'bar' }] }), { code: 'key_used' });
+  ai(id, { channels: [{ key: 'level', label: 'Level', kind: 'sensor', unit: '%' }] });
+  col.projects.del(id);
+});
+
+test('a design of the owner still counts after its own row has gone', () => {
+  const { id } = create(), guide = (title) => ({ guide: { summary: title, steps: [step('s', title)] } });
+  ai(id, guide('First'));
+  add(id, level);
+  ai(id, { channels: [] });
+  const removal = list(id)[0].id;
+  for (let i = 0; i < KEEP + 1; i++) design(id, guide(`Mine ${i}`));
+  assert.equal(ask(id, removal).refused, undefined);
+  assert.throws(() => ai(id, { channels: [{ key: 'level', label: 'Level', kind: 'sensor', type: 'boolean' }] }), { code: 'key_used' });
+  assert.equal(ask(id, removal).refused, undefined);
+  col.projects.del(id);
+});
+
+test('on live hardware, a key that the owner removed before its first reading stays free', () => {
+  const { id } = create();
+  live(id, false);
+  ai(id, { channels: [{ key: 'leak', label: 'Leak', kind: 'sensor', type: 'boolean' }] });
+  remove(id, 'leak');
+  assert.throws(() => ai(id, { channels: [{ key: 'leak', label: 'Leak', kind: 'sensor', type: 'boolean' }] }), { code: 'key_used' });
+  col.projects.del(id);
+});
+
 test('an output does not go while it has limits', () => {
   const { id } = create(), a = add(id, motor), now = state(id);
   automation(id, { limits: { motor: { maxOnSec: 60 } } });

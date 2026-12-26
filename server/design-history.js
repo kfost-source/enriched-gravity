@@ -11,7 +11,7 @@ const PARTS = ['channels', 'scene', 'guide'];
 const q = {
   add: db.prepare('INSERT INTO design_changes (project, ts, actor, how, what, channels, scene, guide, bytes, fresh) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
   list: db.prepare('SELECT id, ts, actor, how, what, gone FROM design_changes WHERE project = ? ORDER BY id DESC'),
-  from: db.prepare('SELECT id, actor, how, what, channels, scene, guide, fresh FROM design_changes WHERE project = ? AND id >= ? ORDER BY id'),
+  from: db.prepare('SELECT id, actor, how, what, gone, channels, scene, guide, fresh FROM design_changes WHERE project = ? AND id >= ? ORDER BY id'),
   sizes: db.prepare("SELECT id, actor = 'owner' AS own, bytes FROM design_changes WHERE project = ? ORDER BY id DESC"),
   row: db.prepare('SELECT * FROM design_changes WHERE id = ?'),
   guides: db.prepare('SELECT id, guide FROM design_changes WHERE project = ? AND id < ? AND guide IS NOT NULL ORDER BY id DESC'),
@@ -52,8 +52,8 @@ export function wouldClose(p, channels) {
   const add = Object.entries(freshIn(p.channels, channels)), rows = q.from.all(p.id, 0), natures = new Map(), out = new Set();
   let state = p.channels;
   for (let i = rows.length; ; i--) {
-    // The owner made this state, or changed it. The first one that is kept counts, too.
-    if (i === 0 || rows[i - 1].actor === 'owner' || rows[i]?.actor === 'owner') {
+    // The owner made this state, or changed it. So may the one that made a state have been, if its row is gone.
+    if (i === 0 || rows[i - 1].actor === 'owner' || rows[i]?.actor === 'owner' || rows[i]?.gone) {
       const mine = new Map(state.map((c) => [c.key, c]));
       for (const [key, more] of add) {
         const c = mine.get(key), before = natures.get(key) ?? [];
@@ -64,6 +64,13 @@ export function wouldClose(p, channels) {
     for (const [key, more] of Object.entries(JSON.parse(rows[i - 1].fresh))) natures.set(key, [...(natures.get(key) ?? []), ...more]);
     if (rows[i - 1].channels !== null) state = JSON.parse(rows[i - 1].channels);
   }
+}
+
+/** Every key that the kept changes know of, also of what is gone. */
+export function keysKept(p) {
+  const keys = new Set();
+  for (const r of q.from.all(p.id, 0)) for (const key of [...Object.keys(JSON.parse(r.fresh)), ...JSON.parse(r.channels ?? '[]').map((c) => c.key)]) keys.add(key);
+  return keys;
 }
 
 /**
