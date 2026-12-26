@@ -16,7 +16,7 @@ function lasted(ms) {
   if (min < 2880) return `${Math.round(min / 60)} hour${min < 90 ? '' : 's'}`;
   return `${Math.round(min / 1440)} days`;
 }
-const REASON = { over: 'Back to normal', limit: 'Ended: its limit was changed', removed: 'Ended: the channel, its limit or the controller was removed', source: 'Ended: the project switched between simulation and hardware' };
+const REASON = { over: 'Back to normal', limit: 'Ended: its limit was changed', removed: 'Ended: the channel, its limit or the controller was removed', archived: 'Ended: the project was archived', source: 'Ended: the project switched between simulation and hardware' };
 
 export function alertsView(main, refresh) {
   let messages = null, about = '';

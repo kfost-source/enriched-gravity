@@ -405,6 +405,11 @@ export function watch(stateOf = automationState) {
   const ids = new Set();
   for (const p of col.projects.all()) {
     ids.add(p.id);
+    if (p.archived) { // nobody waits for it any more
+      for (const row of open.values()) if (row.project === p.id) dispensable(() => close(row, t, 'archived'));
+      watched.delete(p.id);
+      continue;
+    }
     try {
       let auto = null; // asked first: this can save a new number for the limits, which has to hold
       try {

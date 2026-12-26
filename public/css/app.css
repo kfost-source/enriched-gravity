@@ -298,6 +298,9 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .main, .side, .overlay, .gate, .toast, .tip-box { overflow-wrap: anywhere; }
 button, .btn, .table { overflow-wrap: break-word; } .stat .label { overflow-wrap: normal; } /* these keep room for whole words */
 .notice { display: flex; gap: 10px; padding: 11px 13px; border-radius: var(--radius-sm); border: 1px solid var(--aqua-line); background: var(--aqua-wash); font-size: 13px; }
+.notice.archived { flex-wrap: wrap; margin-bottom: 12px; }
+.notice.archived > .grow { flex: 1 1 220px; }
+.page-find { width: 260px; max-width: 100%; }
 .notice.warn { border-color: var(--warn-line); background: var(--warn-wash); }
 .notice.bad { border-color: var(--bad-line); background: var(--bad-wash); }
 .notice.ok { border-color: var(--ok-line); background: var(--ok-wash); }

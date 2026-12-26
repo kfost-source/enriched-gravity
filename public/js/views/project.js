@@ -72,7 +72,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
   const head = h('header.page-head'), tabsEl = h('nav.tabs', { 'aria-label': 'Project sections' }), body = h('div'), marks = h('div.marks');
   const linkBar = h('div.notice.warn.linkbar.hidden', { role: 'status' });
   const ignored = h('div.notice.warn.ignored.hidden', { role: 'status' });
-  main.append(head, linkBar, ignored, h('div.tabbar', tabsEl, marks), body);
+  const archived = h('div.notice.archived.hidden', { role: 'status' }, icon('save'), h('div.grow', h('b', 'This project is archived. '), 'Schedules, rules and dosing are off, it raises no alerts, and outputs can only be switched off.'),
+    h('button.btn.sm', { type: 'button', on: { click: busy(() => archive(false)) } }, 'Take out of the archive'));
+  main.append(head, linkBar, archived, ignored, h('div.tabbar', tabsEl, marks), body);
 
   // Nothing is ever kept to be sent later: a press either reaches the hub now or is refused.
   let locked = !!saved;
@@ -120,12 +122,25 @@ export function projectView(main, id, firstTab, known, saved = null) {
     }
   };
   /** Asks, sees to the outputs, and removes a controller or the whole project. */
-  const removeAt = async (path, title, text, label) => {
+  const removeAt = async (path, title, text, label, more) => {
     const { removeWithOutputs } = await import('./remove.js');
-    return removeWithOutputs({ path, title, text, label, off: project.sim ? null : async (key) => {
+    return removeWithOutputs({ path, title, text, label, ...more, off: project.sim ? null : async (key) => {
       const c = project.channelDefs.find((x) => x.key === key);
       if (c) await command(key, offValue(c), press()); // one that was taken out of the project is being switched off already
     } });
+  };
+  const archive = async (into) => {
+    try {
+      const put = (accepted) => api.post(`${path}/archive`, { archived: into, accepted });
+      if (!into) await put();
+      else if (!(await removeAt(path, `Archive “${project.name}”?`, 'It leaves the list of projects and keeps its design, readings and records. Schedules, rules and dosing go off, nothing in it can be switched on, and it raises no alerts any more, not even about a leak. You can take it out again at any time.', 'Archive',
+        { act: put, kind: 'primary', later: 'The hub tells it to switch them off once it answers again. Look at the equipment itself.' }))) return;
+      window.dispatchEvent(new Event('eg:projects-changed'));
+      if (into) location.hash = '#/';
+      else await load(true);
+    } catch (e) {
+      toast(e.message, 'bad');
+    }
   };
   /** Pass on readings that came with an answer instead of the live stream, each with its own time. */
   const sync = () => {
@@ -210,6 +225,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     clear(head).append(h('div', h('a.crumb', { href: '#/', 'data-tip': 'Back to all projects.' }, 'Overview', h('span', ' / '), TABS.find(([t]) => t === tab)[2]), h('div.title', h('h1', p?.name || 'Project'), p?.description ? h('p', p.description) : null)));
     clear(marks);
     if (!p) return;
+    archived.classList.toggle('hidden', !p.archived);
     const by = p.designedBy?.startsWith('ai:') ? `${p.createdBy === p.designedBy ? 'Created' : 'Designed'} with ${p.designedBy.slice(3)}` : null; // a project's own design needs no label
     estop?.show(!p.channelDefs || p.channelDefs.some((c) => c.kind === 'actuator')); // nothing here that it could stop
     if (!saved) {
@@ -931,9 +947,11 @@ export function projectView(main, id, firstTab, known, saved = null) {
         h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Off by default. When on, a connection that also holds the “control” permission can set this project’s outputs within their limits. Every command is recorded in the audit log. Turning this on asks for your authenticator code.'),
         h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Turning it off only stops new commands from agents. What is already running keeps running: switch it off yourself', hasOutputs(project) ? ', or press “Emergency stop” at the top of this page' : '', '.', isMachine(project) ? ' This app cannot stop the machine: use the red button on it.' : '')), aiSwitch)),
       changes,
+      project.archived ? '' : h('section.card.mt', h('div.row.between.wrap', h('div.grow', h('h2', 'Archive project'), h('p.muted', { style: { 'margin-top': '6px' } }, 'For one that is finished: it leaves the list, schedules, rules and dosing go off, and everything is kept.')),
+        h('button.btn', { type: 'button', on: { click: busy(() => archive(true)) } }, icon('save', 15), 'Archive'))),
       h('section.card.mt', { style: { 'border-color': 'rgba(255,107,107,0.3)' } }, h('div.row.between.wrap', h('div', h('h2', 'Delete project'), h('p.muted', { style: { 'margin-top': '6px' } }, 'Removes the twin, history and controller keys from this hub.')),
         h('button.btn.danger', { type: 'button', on: { click: remove } }, icon('trash', 15), 'Delete'))));
-    const form = keepForm(() => [project.name, project.description, project.tier, project.settings]);
+    const form = keepForm(() => [project.name, project.description, project.tier, project.settings, !!project.archived]);
     return { onDesign() { aiSwitch.setAttribute('aria-checked', String(!!project.aiControl)); form.check(); list?.refresh(); } };
   }
 

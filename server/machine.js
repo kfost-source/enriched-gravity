@@ -2,6 +2,7 @@
 // The machine of a project: what it says about itself, and the two requests that its owner can pass on.
 // Only the simulated Nutrient Dosing Machine can be asked for now; docs/machine.md has the link to a
 // real one. The machine decides by itself: a request is done only once its own state shows it.
+import { mustBeActive } from './archive.js';
 import { col, audit } from './store.js';
 import { HttpError } from './security.js';
 import { automationState } from './automation.js';
@@ -70,6 +71,7 @@ export function registerMachine(route) {
   route('GET', '/api/projects/:id/machine', { auth: 'session' }, (ctx) => view(get(ctx)));
 
   route('POST', '/api/projects/:id/machine/request', { auth: 'sudo' }, (ctx) => {
+    mustBeActive(get(ctx));
     const project = get(ctx), link = linkOf(project), { what, zone, value, hasRoom, ...others } = ctx.body;
     if (Object.keys(others).length) throw new HttpError(400, 'bad_request', 'Unknown field.');
     if (!link) throw new HttpError(409, 'no_machine', 'There is no machine here that takes requests. For now that works in Simulation only.');

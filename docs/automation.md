@@ -282,6 +282,10 @@ A controller, or a project with its controllers, can be deleted only once its ou
 afterwards. This does not hold for a controller that no longer answers, that was told "off" for about a minute without confirming it, or that
 confirmed it and still reported "on" for a minute: then the hub names the outputs that may still be on, and the owner has to agree.
 
+The same holds for archiving a project. An archived project keeps its design, readings and records, but schedules, rules and dosing are off and cannot be
+switched on, its outputs take no command but "off", its simulation stands still, and it raises no alerts. Readings of equipment that is still connected are
+still kept. An "off" that no controller has confirmed is sent on. Taken out of the archive, everything stays off until the owner switches it on.
+
 Simulation and Live hardware have their own running times. Going back and forth neither uses up nor refreshes a limit.
 
 ## Settings that cannot be read

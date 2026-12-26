@@ -7,9 +7,13 @@ import { TAGLINE, MACHINE } from '../catalog.js';
 
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+const MANY = 7; // from so many projects on, there is a field to find one
+/** "Cafe" finds "Café", too. */
+const plain = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
 function projectCard(p) {
   const { all, online } = connected(p);
-  const source = p.sim
+  const source = p.archived ? h('span.chip', 'Archived') : p.sim
     ? online ? h('span.chip.warn', h('span.dot'), 'Simulation, real readings ignored') : h('span.chip.aqua', h('span.dot'), 'Simulation')
     : hubLost()
       ? h('span.chip.warn', h('span.dot'), 'Hardware not known')
@@ -33,8 +37,11 @@ export function homeView(main, projects) {
     return { el: h('div.card.flat.stat', h('span.round', icon(ic, 20)), h('div.grow', h('span.label', label), h('div.value', value, unit))), set(v, u = '') { value.textContent = String(v); unit.textContent = u; } };
   };
   const st = { projects: stat('Projects', 'cube'), nodes: stat('Equipment online', 'chip'), sim: stat('In simulation', 'wave'), ai: stat('AI connections', 'spark') };
-  const figures = h('section.stats', Object.values(st).map((x) => x.el)), title = h('h2.mt-lg', 'Projects');
-  const grid = h('section.grid.mt');
+  const figures = h('section.stats', Object.values(st).map((x) => x.el)), title = h('h2', 'Projects');
+  const grid = h('section.grid.mt'), kept = h('section.grid.mt');
+  const find = h('input.input.page-find', { type: 'search', placeholder: 'Find a project', 'aria-label': 'Find a project', on: { input: () => draw(all) } }), none = h('p.muted.mt.hidden', { role: 'status' }, 'No project has this in its name or description.');
+  const archiveTitle = h('summary'), archive = h('details.data.mt.hidden', archiveTitle, kept);
+  let all = projects;
   const addTitle = h('h3'), addText = h('p.small', { style: { 'margin-top': '4px' } });
   const add = h('a.card.pcard.add', { href: '#/new' },
     h('span.plus', icon('plus', 26)), h('div', addTitle, addText));
@@ -52,10 +59,12 @@ export function homeView(main, projects) {
   const cards = new Map(); // id -> { sig, el }
 
   /** Only cards whose content changed are replaced; the rest stay as they are. */
-  function draw(list) {
+  function draw(every) {
+    all = every;
+    const list = every.filter((p) => !p.archived), old = every.filter((p) => p.archived), words = plain(find.value.trim());
+    const fits = (p) => !words || plain(`${p.name} ${p.description ?? ''}`).includes(words);
     const nodes = list.reduce((n, p) => n + connected(p).all, 0);
     figures.classList.toggle('hidden', !list.length); // four zeros tell nothing
-    title.classList.toggle('mt-lg', list.length > 0);
     st.projects.set(list.length);
     if (hubLost() && nodes) st.nodes.set('–', 'not known');
     else st.nodes.set(list.reduce((n, p) => n + connected(p).online, 0), nodes ? `of ${nodes}` : '');
@@ -63,7 +72,7 @@ export function homeView(main, projects) {
     machine.classList.toggle('hidden', list.some((p) => p.name === MACHINE.name));
     addTitle.textContent = list.length ? 'New project' : 'Start here: create a project';
     addText.textContent = list.length ? 'From one valve on a tank to an off-grid home.' : 'Give it a name, then connect your equipment to it. Equipment, dashboards and schedules each belong to a project.';
-    const order = list.map((p) => {
+    const cardOf = (p) => {
       const sig = JSON.stringify([p, ago(p.updated), hubLost()]), old = cards.get(p.id);
       if (old?.sig === sig) return old.el;
       const el = projectCard(p);
@@ -74,10 +83,21 @@ export function homeView(main, projects) {
       }
       cards.set(p.id, { sig, el });
       return el;
-    });
-    for (const id of [...cards.keys()]) if (!list.some((p) => p.id === id)) { cards.get(id).el.remove(); cards.delete(id); }
-    order.push(...(list.length ? [machine, add] : [add, machine]));
-    order.forEach((el, i) => { if (grid.children[i] !== el) grid.insertBefore(el, grid.children[i] || null); });
+    };
+    for (const id of [...cards.keys()]) if (!every.some((p) => p.id === id)) { cards.get(id).el.remove(); cards.delete(id); }
+    /** In this order, and nothing else. What stays is not touched, so that it keeps the focus. */
+    const place = (into, order) => {
+      for (const el of [...into.children]) if (!order.includes(el)) el.remove();
+      order.forEach((el, i) => { if (into.children[i] !== el) into.insertBefore(el, into.children[i] || null); });
+    };
+    const found = list.filter(fits).map(cardOf), foundOld = old.filter(fits).map(cardOf);
+    place(grid, words ? found : [...found, ...(list.length ? [machine, add] : [add, machine])]);
+    place(kept, foundOld);
+    find.classList.toggle('hidden', every.length < MANY && !words);
+    none.classList.toggle('hidden', !words || found.length + foundOld.length > 0);
+    archive.classList.toggle('hidden', !foundOld.length);
+    archiveTitle.textContent = `Archived (${foundOld.length})`;
+    if (words && foundOld.length) archive.open = true;
   }
 
   const aiText = h('p.muted', { style: { 'margin-top': '6px', 'max-width': '62em' } });
@@ -95,8 +115,10 @@ export function homeView(main, projects) {
     h('header.page-head', h('div', h('span.crumb', `Signed in as ${session.state.username}`), h('h1', 'Overview'), h('p', TAGLINE)),
       h('a.btn.primary', { href: '#/new' }, icon('plus', 16), 'New project')),
     figures,
-    title,
+    h('div.row.between.wrap.mt-lg', title, find),
+    none,
     grid,
+    archive,
     h('section.card.mt-lg',
       h('div.row.between.wrap.top',
         h('div.grow', h('span.eyebrow', 'AI connection'), h('h2', { style: { 'margin-top': '6px' } }, 'Work with Claude or ChatGPT'), aiText), aiLink)));
