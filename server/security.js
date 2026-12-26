@@ -120,9 +120,9 @@ export function totpAt(secret, counter) {
   const n = (((h[o] & 0x7f) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3]) % 1_000_000;
   return String(n).padStart(6, '0');
 }
-/** Returns the matched time-step, or null. A step can be used once (replay protection). */
-export function totpVerify(secret, code, lastCounter = 0) {
-  const c = Math.floor(now() / 30_000);
+/** Returns the matched time-step, or null. A step can be used once (replay protection). `at`: when the code arrived. */
+export function totpVerify(secret, code, lastCounter = 0, at = now()) {
+  const c = Math.floor(at / 30_000);
   let hit = null;
   for (const k of [c, c - 1, c + 1]) {
     if (safeEqual(totpAt(secret, k), code) && k > lastCounter && hit === null) hit = k;

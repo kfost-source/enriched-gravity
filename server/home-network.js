@@ -27,12 +27,13 @@ import { uptime } from './clock.js';
 const LOOK = 1000; // how often it looks whether the router has changed the address
 const WEEK = 7 * 86_400_000;
 // Whoever is in this network must not slow down what the hub does for its own computer, first of all the emergency stop.
-// A browser that the owner trusts is known by its cookie, and has more room than strangers.
+// A browser that the owner trusts is known by its cookie, a controller by its signature. Their devices have more room than strangers.
 const MOST = 200, EACH = 40; // connections at the same time, in all and from one device
-const MOST_NEW = 3000, EACH_NEW = 300, KNOWN_NEW = 3000; // new ones in a minute, in all, from a stranger's device and from one with a known browser
+const MOST_NEW = 3000, EACH_NEW = 300, KNOWN_NEW = 3000; // new ones in a minute, in all, from a stranger's device and from a known one
 const MOST_ASKED = 6000, EACH_ASKED = 1200; // requests of strangers in a minute, in all and from one device
 const AT_ONCE = 4; // requests of one connection that wait for their answer. Browsers send one after the other
-const WAIT = 15_000, KNOWN_WAIT = 200_000; // how long a connection may be silent. Some answers for the owner take minutes
+const WAIT = 15_000; // how long a connection may be silent
+export const LONG_WAIT = 200_000; // the same while the hub itself takes long. Some answers for the owner take minutes
 const LABEL = 'home-network';
 const file = path.join(cfg.dataDir, 'home-network.json');
 // A hub with a public address needs no second one, and in a container the network is not the owner's.
@@ -116,7 +117,8 @@ const covers = ({ block }, a) => number(a) >= block.first && number(a) < block.f
 
 let answer = null, isKnown = null; // what answers a request, also at the hub's own address, and whether a trusted browser sent it
 let server = null, at = null, open = new Set(), problem = null, reached = false, busy = false;
-const places = new Map(); // address of a device with a known browser -> when it was last heard
+const places = new Map(); // address of a device with a known browser or controller -> when it was last heard
+const isFamiliar = (from) => uptime() - (places.get(from) ?? -Infinity) < 3_600_000 || Boolean(col.devices.find((d) => d.status === 'trusted' && d.ip === from));
 export const homeServer = () => server;
 export const homeOrigin = () => at?.origin ?? null;
 /** The certificate of the authority, which is no secret, while the address is open. */
@@ -157,17 +159,20 @@ async function listen(here) {
     if (!from || !socket) return req.socket.destroy(); // it has ended already
     req.home = mine;
     req.known = isKnown(req);
+    req.signed = () => places.set(from, uptime()); // called once its signature was found right
     if (req.known) {
       socket.known = true;
       places.set(from, uptime());
-      req.socket.setTimeout(KNOWN_WAIT);
+      req.socket.setTimeout(LONG_WAIT);
     } else if (req.headers['transfer-encoding']) return req.socket.destroy(); // a body without an end. No browser and no controller sends one
-    else if (!S.rateLimit(`home-asks:${from}`, EACH_ASKED, 60_000) || !S.rateLimit('home-asks:*', MOST_ASKED, 60_000)) return req.socket.destroy();
+    else if (!S.rateLimit(`home-asks:${from}`, EACH_ASKED, 60_000) || (!isFamiliar(from) && !S.rateLimit('home-asks:*', MOST_ASKED, 60_000))) return req.socket.destroy();
     socket.waiting = (socket.waiting ?? 0) + 1;
     if (socket.waiting > AT_ONCE) return req.socket.destroy();
     res.once('close', () => {
       socket.waiting -= 1;
-      if (!req.known && !req.complete) req.socket.destroy(); // it has its answer, and would be read on and on
+      if (req.known || req.complete) return;
+      req.socket.pause(); // it has its answer, and would be read on and on. Cut at once, it could miss that answer
+      setTimeout(() => req.socket.destroy(), 1000).unref();
     });
     if (from !== here.address) reached = true;
     answer(req, res);
@@ -187,7 +192,7 @@ async function listen(here) {
   s.on('connection', (socket) => {
     const from = socket.remoteAddress;
     if (!from || !inside.check(from, 'ipv4')) return socket.destroy();
-    const known = uptime() - (places.get(from) ?? -Infinity) < 3_600_000 || col.devices.find((d) => d.status === 'trusted' && d.ip === from);
+    const known = isFamiliar(from);
     if (!S.rateLimit(`home:${from}`, known ? KNOWN_NEW : EACH_NEW, 60_000) || (!known && !S.rateLimit('home:*', MOST_NEW, 60_000))) return socket.destroy();
     // When it is full, the oldest one of a stranger makes room, so that nobody can keep the owner out by holding all of them.
     const theirs = [...sockets].filter((x) => x.remoteAddress === from);
@@ -287,13 +292,22 @@ function view() {
   };
 }
 
+/** It has happened, also if a full disk does not let it into the list of events. */
+function note(event, detail, ip) {
+  try {
+    audit('owner', event, detail, ip);
+  } catch (error) {
+    log.warn(event, 'The address for the home network was opened or closed. The list of events could not take that in.', { error });
+  }
+}
+
 export function registerHome(route) {
   route('GET', '/api/home', { auth: 'session' }, view);
   route('POST', '/api/home/open', { auth: 'sudo', away: false }, async (ctx) => {
     if (!possible) throw new HttpError(409, 'not_possible', 'Only a hub that was started for this computer alone can do this.');
     if (busy) throw new HttpError(409, 'busy', 'It is being opened already.');
     await openIn(S.plain(ctx.body.network), S.plain(ctx.body.device), ctx.body.anew === true);
-    audit('owner', 'home_opened', `${saved.network}, at ${at.origin}`, ctx.ip);
+    note('home_opened', `${saved.network}, at ${at?.origin}`, ctx.ip);
     return view();
   });
   route('POST', '/api/home/close', { auth: 'session', emptyOk: true }, (ctx) => {
@@ -313,11 +327,7 @@ export function registerHome(route) {
           gone = false;
         }
       }
-      try {
-        audit('owner', 'home_closed', '', ctx.ip);
-      } catch (error) {
-        log.warn('home_closed', 'The address for the home network was closed. The list of events could not take that in.', { error });
-      }
+      note('home_closed', '', ctx.ip);
       if (!gone) throw new HttpError(500, 'not_saved', 'It is closed now. But the hub could not write that down, so it opens again when the hub restarts. Look at the disk of its computer, then open it and close it once more.');
     }
     return view();

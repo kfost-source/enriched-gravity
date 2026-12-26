@@ -10,7 +10,7 @@ import { col, audit, auditTail, dispensable, onceSaved, transaction } from './st
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { closeEndedStreams } from './telemetry.js';
-import { homeOrigin } from './home-network.js';
+import { LONG_WAIT, homeOrigin } from './home-network.js';
 import { dateOf, lived } from './lived.js';
 
 const now = S.now; // for dates to show. Whatever expires goes by lived()
@@ -223,10 +223,10 @@ setInterval(() => {
   if (pendingSetup && pendingSetup.exp < t) pendingSetup = null;
 }, 60_000).unref();
 
-function verifyTotp(o, code) {
+function verifyTotp(o, code, at) {
   code = S.plain(code);
   if (!/^\d{6}$/.test(code)) return false;
-  const k = S.totpVerify(totpSecret(o), code, o.totpLast || 0);
+  const k = S.totpVerify(totpSecret(o), code, o.totpLast || 0, at);
   if (k === null) return false;
   col.meta.update('owner', { totpLast: k });
   return true;
@@ -273,7 +273,11 @@ function signInRefusal(ctx, o, code) {
 
 /** Each check of a password needs 128 MB for a moment. Strangers in the home network stand in one line, or they could fill a small computer. */
 let line = Promise.resolve();
-const inLine = (check) => (line = line.then(check, check));
+function inLine(ctx, check) {
+  ctx.req.socket.setTimeout(LONG_WAIT); // with many in front, it takes longer than a stranger may be silent
+  const turn = () => !ctx.res.destroyed && check(); // whoever has hung up is passed over
+  return (line = line.then(turn, turn));
+}
 
 export function registerAuth(route) {
   route('GET', '/api/state', { auth: 'public' }, (ctx) => {
@@ -370,7 +374,7 @@ export function registerAuth(route) {
     if (!o) throw new HttpError(409, 'setup_required');
     const username = str(ctx.body.username, 80);
     const password = str(ctx.body.password, 256);
-    const code = str(ctx.body.code, 40).trim();
+    const code = str(ctx.body.code, 40).trim(), came = now(); // the code may be over when its turn comes
     const refusal = signInRefusal(ctx, o, code);
     if (refusal) {
       // One entry per address, and a few per hour in all, say what is going on. A flood adds no more.
@@ -382,10 +386,12 @@ export function registerAuth(route) {
 
     // Always spend the scrypt work, whatever the username, so timing reveals nothing.
     const checked = o.pwHash, check = () => S.verifyPassword(password, checked);
-    const pwOk = (await (ctx.req.home && !isKnown(ctx) ? inLine(check) : check())) && o.pwHash === checked; // it may have been changed meanwhile
+    const pwOk = (await (ctx.req.home && !isKnown(ctx) ? inLine(ctx, check) : check())) && o.pwHash === checked; // it may have been changed meanwhile
+    // Nobody is there to get the answer any more. So no recovery code is used up, and no device is let in.
+    if (ctx.res.destroyed) throw new HttpError(401, 'gone');
     const userOk = S.safeEqual(username.trim().toLowerCase(), o.username.toLowerCase());
     // A code is used up only together with what it was used for.
-    const out = pwOk && userOk && allOrNone(ctx, () => finishLogin(ctx, o, code));
+    const out = pwOk && userOk && allOrNone(ctx, () => finishLogin(ctx, o, code, came));
     if (!out) {
       audit('anonymous', 'login_failed', '', ctx.ip);
       throw new HttpError(401, 'invalid_credentials', 'Username, password or code is not correct.');
@@ -395,10 +401,10 @@ export function registerAuth(route) {
   });
 
   /** The password was right. Null: the code is not. Inside a transaction. */
-  function finishLogin(ctx, o, code) {
+  function finishLogin(ctx, o, code, came) {
     let method = null;
     if (/^\d{6}$/.test(code)) {
-      if (verifyTotp(o, code)) method = 'totp';
+      if (verifyTotp(o, code, came)) method = 'totp';
     } else {
       const i = recoveryIndex(o, code);
       if (i >= 0) {

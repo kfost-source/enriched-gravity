@@ -521,8 +521,8 @@ Opening it needs a code from the authenticator app, on the hub's own computer. C
   authenticator code, approved device, limits for attempts, `Host` and `Origin`. The first set-up, AI connections (`/mcp`, `/oauth`) and secret
   addresses for readings are not there. Controllers are, because their messages are signed. An AI connection can be managed from there, but no AI app connects there.
 - **What they can disturb.** Strangers have limits of their own for connections, requests, attempts to sign in and codes for pairing, so they can't use up what
-  the hub's own address or an approved browser needs. The large files of the machine models are only for approved browsers. But whoever is in the network can still fill it or this
-  address, so that a phone that was never approved, one that has just got a new number from the router, or a Raspberry Pi gets no answer for a while. A controller then keeps to its own limits, as with any lost connection.
+  the hub's own address, an approved browser or a paired controller needs. The large files of the machine models are only for approved browsers. But whoever is in the network can still fill it or this
+  address, so that a phone that was never approved, one that has just got a new number from the router, or a controller that the hub did not hear in the last hour gets no answer for a while. A controller then keeps to its own limits, as with any lost connection.
 - **The certificate.** Phones accept a certificate from their owner only if it is an authority. The hub makes one that says, marked critical, that
   it counts only for this computer's name and its home network. With it the hub signs its own certificates for ten years, and then forgets the authority's
   key: it is never written down. So even a device that ignores that limit can't be tricked with it later.

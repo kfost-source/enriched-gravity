@@ -630,6 +630,7 @@ function authenticateNode(ctx) {
   // Only what the controller itself signed counts.
   if (!S.rateLimit(`node:${node.id}`, 300, 60_000)) throw new HttpError(429, 'rate_limited');
   nonces.set(nk, now() + 2 * SKEW);
+  ctx.req.signed?.();
   return { node, key, nonce };
 }
 

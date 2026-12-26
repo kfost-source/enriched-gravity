@@ -12,19 +12,19 @@ import tls from 'node:tls';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { authority, newKey } from '../server/certificate.js';
-import { Browser, DAY, Hub, atEnd, cleanEnv, removeDir, tempDir } from './support/hub.js';
+import { Browser, DAY, Hub, NodeClient, PASSWORD, atEnd, cleanEnv, removeDir, tempDir } from './support/hub.js';
 
 const NETWORK = '127.0.0.0/8', NAME = 'workshop.local';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys; sys.exit(sys.version_info < (3, 8))']).status === 0);
 
 /** A claimed hub in a pretend network. `move` puts its computer into another one. */
-async function start(t, lan = '127.0.0.1/8') {
+async function start(t, lan = '127.0.0.1/8', env = {}) {
   const dir = tempDir(), file = path.join(dir, 'networks.json');
   atEnd(t, () => removeDir(dir));
   const move = (cidr, device = 'lan') => fs.writeFileSync(file, JSON.stringify(cidr ? { [device]: cidr } : {}));
   move(lan);
-  const { hub, owner } = await Hub.claimed(t, { TEST_NETWORKS: file, NODE_OPTIONS: `--import ${pathToFileURL(path.join(import.meta.dirname, 'support/network.js')).href}` });
+  const { hub, owner } = await Hub.claimed(t, { TEST_NETWORKS: file, NODE_OPTIONS: `--import ${pathToFileURL(path.join(import.meta.dirname, 'support/network.js')).href}`, ...env });
   return { hub, owner, move, dir };
 }
 async function opened(owner, body = {}) {
@@ -38,8 +38,8 @@ function device(home, { at = '127.0.0.1', origin = home.origin, from } = {}) {
   const url = new URL(origin);
   return {
     origin,
-    request: (method, where, { headers = {}, body } = {}) => new Promise((resolve, reject) => {
-      const req = https.request({ host: at, port: url.port, localAddress: from, servername: net.isIP(url.hostname) ? '' : url.hostname, ca: home.ca, method, path: where, agent: false, headers: { Host: url.host, ...(body === undefined ? {} : { 'Content-Length': Buffer.byteLength(body) }), ...headers } }, (res) => {
+    request: (method, where, { headers = {}, body, signal } = {}) => new Promise((resolve, reject) => {
+      const req = https.request({ host: at, port: url.port, localAddress: from, servername: net.isIP(url.hostname) ? '' : url.hostname, ca: home.ca, method, path: where, agent: false, signal, headers: { Host: url.host, ...(body === undefined ? {} : { 'Content-Length': Buffer.byteLength(body) }), ...headers } }, (res) => {
         let text = '';
         res.on('data', (c) => (text += c));
         res.on('error', reject);
@@ -303,15 +303,53 @@ test('strangers in the network cannot use up what the owner needs', { skip: proc
   assert.equal((await pair('127.0.0.8', code)).status, 200);
 });
 
-test('an approved phone still gets in when strangers have used up what they share, also after a restart', { skip: process.platform === 'darwin' && 'a Mac has only one such address' }, async (t) => {
+test('an approved phone and a controller still get in when strangers have used up what they share', { skip: process.platform === 'darwin' && 'a Mac has only one such address' }, async (t) => {
   const { hub, owner } = await start(t);
   const home = await opened(owner), { port } = new URL(home.origin);
   const phone = await signedIn(hub, owner, home, { from: '127.0.0.3' });
+  const { id } = await owner.project(), controller = await NodeClient.add(device(home, { from: '127.0.0.4' }), owner, id);
+  controller.hub.now = () => hub.now();
   await hub.restart();
-  const knock = (from) => new Promise((resolve) => { const s = net.connect({ port, host: '127.0.0.1', localAddress: from }, () => s.destroy()).on('error', () => {}).on('close', resolve); });
-  for (let i = 0; i < 3300; i += 100) await Promise.all(Array.from({ length: 100 }, (_, k) => knock(`127.0.2.${1 + ((i + k) % 11)}`)));
-  await assert.rejects(device(home, { from: '127.0.0.9' }).request('GET', '/'), 'no stranger gets in for a while');
+  assert.equal((await controller.sync({ values: {} })).status, 200);
+  const forged = new NodeClient(Object.assign(device(home, { from: '127.0.0.8' }), { now: () => hub.now() }), { node: { id: controller.id }, key: 'x' });
+  assert.equal((await forged.sync({ values: {} })).status, 401);
+  const knock = (from) => new Promise((resolve) => { const s = net.connect({ port, host: '127.0.0.1', localAddress: from }, () => s.end()).on('error', () => {}).on('close', resolve).resume(); }); // the hub hangs up
+  // Some may be gone before the hub looks at them and are not counted. So this goes on until no stranger gets in, nor anybody
+  // who only says to be the controller.
+  let refused = false;
+  for (let round = 0; round < 12 && !refused; round++) {
+    for (let i = 0; i < 1000; i += 100) await Promise.all(Array.from({ length: 100 }, (_, k) => knock(`127.0.2.${1 + ((i + k) % 40)}`)));
+    refused = await forged.sync({ values: {} }).then(() => false, () => true);
+  }
+  assert.equal(refused, true, 'no stranger gets in for a while');
   assert.equal((await phone.refresh()).authenticated, true);
+  assert.equal((await controller.sync({ values: {} })).status, 200);
+});
+
+test('signing in during a flood of wrong passwords: who waits gets an answer, and who has left is passed over', { skip: process.platform === 'darwin' && 'a Mac has only one such address' }, async (t) => {
+  const { hub, owner } = await start(t, undefined, { EG_SCRYPT_N: '131072' }); // each check takes as long as in real use
+  const home = await opened(owner);
+  const attempt = (from, body, signal) => device(home, { from }).request('POST', '/api/auth/login', { signal, headers: { Origin: home.origin, 'X-EG-Request': 'fetch', 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'operator', password: 'wrong wrong wrong', code: '000000', ...body }) })
+    .then((r) => r.status, () => 'cut');
+  const flood = (n, net, signal) => Array.from({ length: n }, (_, i) => attempt(`127.0.${net}.${1 + (i % 12)}`, {}, signal));
+  const failed = async () => (await owner.call('GET', '/api/security')).data.audit.filter((a) => (a.event ?? a.action) === 'login_failed').length;
+
+  const leave = new AbortController(), [code] = hub.recovery, gone = flood(20, 3, leave.signal);
+  await wait(500);
+  gone.push(attempt('127.0.4.1', { password: PASSWORD, code }, leave.signal));
+  await wait(500);
+  leave.abort();
+  assert.equal((await Promise.all(gone)).at(-1), 'cut');
+  const phone = new Browser(device(home, { from: '127.0.4.2' })), r = await phone.signIn(code);
+  assert.deepEqual([r.status, r.data.status], [200, 'ok'], 'the recovery code was not used up');
+  assert.ok(await failed() < 20, 'nobody checked the passwords of those who had left');
+
+  // Longer than a stranger's connection may be silent, and than a code from the app counts.
+  const waiting = flood(60, 5);
+  await wait(500);
+  const other = await new Browser(device(home, { from: '127.0.6.1' })).signIn(await hub.code());
+  assert.deepEqual([other.status, other.data.status], [200, 'device_pending'], other.text);
+  assert.deepEqual([...new Set(await Promise.all(waiting))], [401]);
 });
 
 test('a hub with a public address, or in a container, has no second one', async (t) => {
