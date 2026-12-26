@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Backup and restore, on the Security page.
-import { h, clear, icon, field, toast, modal, confirmDialog, busy, dateTime } from '../dom.js';
+import { h, ago, clear, icon, field, toast, modal, confirmDialog, busy, dateTime } from '../dom.js';
 import { api } from '../api.js';
 import { noteRestore } from '../restored.js';
 
@@ -172,7 +172,8 @@ export function backupSection() {
       d.backups.length ? h('ul.rows', d.backups.map((b) => h('li', h('div.grow', h('b', dateTime(b.created)), h('span.small.muted', size(b.bytes))), h('div.row',
         h('button.btn.sm', { type: 'button', on: { click: () => download(b) } }, 'Download'),
         h('button.btn.sm', { type: 'button', disabled: running, on: { click: () => restore(b) } }, 'Restore'),
-        h('button.btn.sm.danger', { type: 'button', disabled: running, on: { click: act(() => drop(b)) } }, 'Delete'))))) : h('p.muted', 'No backup on this hub yet.'),
+        h('button.btn.sm.danger', { type: 'button', disabled: running, on: { click: act(() => drop(b)) } }, 'Delete'))))) : h('p.muted', d.last ? 'No backup is kept on this hub.' : 'No backup on this hub yet.'),
+      d.due && d.last ? h('div.notice.warn', icon('alert'), `The last one was made ${ago(d.last)}. Everything since then is only on this hub.`) : d.last ? h('p.small.muted', `The last one was made ${ago(d.last)}.`) : '',
       h('div.row.wrap', h('button.btn.primary', { type: 'button', disabled: running, on: { click: create } }, icon('lock', 15), 'Make a backup'),
         h('button.btn', { type: 'button', disabled: running, on: { click: () => restore() } }, 'Restore from a file')),
       h('p.hint', 'These are stored on the hub itself. Download one to another device now and then, in case the hub or its disk is lost.')].filter(Boolean));

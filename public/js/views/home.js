@@ -56,6 +56,21 @@ export function homeView(main, projects) {
       toast(e.message, 'bad');
     }
   }
+  // Once a month at most, and not an alert: nothing is wrong yet.
+  const remind = h('div.notice.wraps.hidden', { role: 'status' });
+  const askBackup = ({ last, due }) => {
+    remind.classList.toggle('hidden', !due);
+    if (due) clear(remind).append(icon('save'), h('div.grow', h('b', last ? `The last backup was made ${ago(last)}. ` : 'There is no backup of this hub yet. '), 'If its disk fails, everything on it is lost.'),
+      h('div.row', h('a.btn.sm', { href: '#/security/backups' }, 'Make a backup'), h('button.btn.sm', { type: 'button', on: { click: busy(later) } }, 'Ask again in a month')));
+  };
+  async function later() {
+    try {
+      await api.post('/api/backups/later');
+      remind.classList.add('hidden');
+    } catch (e) {
+      toast(e.message, 'bad');
+    }
+  }
   const cards = new Map(); // id -> { sig, el }
 
   /** Only cards whose content changed are replaced; the rest stay as they are. */
@@ -114,6 +129,7 @@ export function homeView(main, projects) {
   main.append(
     h('header.page-head', h('div', h('span.crumb', `Signed in as ${session.state.username}`), h('h1', 'Overview'), h('p', TAGLINE)),
       h('a.btn.primary', { href: '#/new' }, icon('plus', 16), 'New project')),
+    remind,
     figures,
     h('div.row.between.wrap.mt-lg', title, find),
     none,
@@ -124,6 +140,7 @@ export function homeView(main, projects) {
         h('div.grow', h('span.eyebrow', 'AI connection'), h('h2', { style: { 'margin-top': '6px' } }, 'Work with Claude or ChatGPT'), aiText), aiLink)));
   draw(projects);
   drawAi(remembered('/api/ai/connections'));
+  api.get('/api/backups', { background: true }).then((b) => alive && askBackup(b)).catch(() => {});
   api.get('/api/ai/connections').then((c) => alive && drawAi(c)).catch(() => {});
   return { key: 'home', onProjects: draw, destroy: () => (alive = false) };
 }
