@@ -48,10 +48,11 @@ function offButton(err, off) {
  * @param done    called after it was saved
  * @param old     the one to change, or none to add one
  * @param off     switches `old` off, as on the dashboard
+ * @param found   what a controller sends already, to add that: { key, type }
  */
-export function channelForm(kind, { project, reload, done, old, off }) {
+export function channelForm(kind, { project, reload, done, old, off, found }) {
   const sensor = kind === 'sensor', id = `list-${++lists}`;
-  let type = old?.type ?? (sensor ? 'number' : 'boolean'), { revision } = project(), ownKey = false, busy = false;
+  let type = old?.type ?? found?.type ?? (sensor ? 'number' : 'boolean'), { revision } = project(), ownKey = false, busy = false;
   const taken = new Set(project().channelDefs.map((c) => c.key));
   const number = (attrs = {}) => h('input.input', { type: 'number', step: 'any', inputmode: 'decimal', ...attrs });
   const datalist = (name, values) => h('datalist', { id: `${id}-${name}` }, values.map((v) => h('option', { value: v })));
@@ -90,12 +91,16 @@ export function channelForm(kind, { project, reload, done, old, off }) {
     warnRow?.classList.toggle('hidden', type === 'boolean');
     if (sensor) return usualField.replaceChildren(type === 'number' ? field('Usual value (optional)', usual, usualHint) : field('Usual state', usualOn, 'Shown in Simulation, until a controller sends real readings.'));
     const lo = val(min), hi = val(max), off = type === 'boolean' ? 0 : lo < hi ? safeValue({ type, min: lo, max: hi }) : null;
-    offText.textContent = `It starts ${off === null ? 'at its “off” value' : type === 'boolean' || off === 0 ? 'off' : `at ${off}${unit.value.trim() ? ` ${unit.value.trim()}` : ''}, its “off” value`}, and nothing is sent until you switch it. An emergency stop sets the same value. You can change what “off” means, and set limits, on the Automation tab. This adds only the button: your controller has to know the output by its key, and a device found by the program at home has to be approved on that computer first.`;
+    offText.textContent = `It starts ${off === null ? 'at its “off” value' : type === 'boolean' || off === 0 ? 'off' : `at ${off}${unit.value.trim() ? ` ${unit.value.trim()}` : ''}, its “off” value`}, and nothing is sent until you switch it. An emergency stop sets the same value. You can change what “off” means, and set limits, on the Automation tab.${found ? '' : ' This adds only the button: your controller has to know the output by its key. A switch that the program at home found has to be approved there first. Then the Hardware tab offers to add it.'}`;
   };
   for (const el of [min, max, unit]) el.addEventListener('input', draw);
   name.addEventListener('input', () => { if (!ownKey) key.value = keyFrom(name.value, taken, sensor ? 'sensor' : 'output'); });
   key.addEventListener('input', () => { ownKey = key.value !== ''; });
-  key.value = keyFrom('', taken, sensor ? 'sensor' : 'output');
+  key.value = found?.key ?? keyFrom('', taken, sensor ? 'sensor' : 'output');
+  if (found) {
+    ownKey = key.readOnly = true;
+    name.value = found.key.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
+  }
 
   const refused = refusals(err, { reload, off });
   const wrong = (text, el) => { err.textContent = text; const folded = el?.closest('details'); if (folded) folded.open = true; el?.focus(); };
@@ -167,7 +172,7 @@ export function channelForm(kind, { project, reload, done, old, off }) {
   }).catch(() => {}); // only a note
   const types = segmented(sensor ? [['number', 'A number'], ['boolean', 'On or off']] : [['boolean', 'On or off'], ['number', 'A range']], type, (v) => { type = v; draw(); });
   types.setAttribute('aria-label', sensor ? 'What it measures' : 'How it is set');
-  const rest = [row(field('Group on the dashboard (optional)', group), old ? h('div.field', 'Key', h('p.mono', old.key), h('span.hint', 'Your controller uses this name.')) : field('Key', key, 'Your controller uses this name. It cannot be changed later.')),
+  const rest = [row(field('Group on the dashboard (optional)', group), old ? h('div.field', 'Key', h('p.mono', old.key), h('span.hint', 'Your controller uses this name.')) : field('Key', key, found ? 'Your controller uses this name.' : 'Your controller uses this name. It cannot be changed later.')),
     old ? h('div.row.wrap', off ? offButton(err, off) : null, h('button.btn.sm.danger', { type: 'button', on: { click: () => { dialog.close(); removeChannel(old, { project, reload, done, off }); } } }, icon('trash', 14), sensor ? 'Remove sensor' : 'Remove output')) : null];
   const dialog = modal({ title: old ? `Change “${old.label}”` : sensor ? 'Add a sensor' : 'Add an output', wide: true, body: h('div.col.gap-lg.mt', { on: { input: () => err.replaceChildren() } },
     field('Name', name),

@@ -14,6 +14,8 @@ repair(settings)             may be missing. Makes settings that are in order ou
 set_up(folder, ask, old)     asks its questions, prints what it found, and returns its settings, or None if it is not
                              wanted. `old` is what it returned before, or None, also if that is damaged and repair() can't help. ask(question, check) is home.ask. They are
                              kept as JSON, so use only what JSON gives back unchanged: no tuples, and text as keys.
+switches(settings, folder, ask) may be missing. For --add switches: looks for them, and returns a list as devices.py find has it, and
+                             what "io" in devices.json needs for them, or {}. `settings` as above, or None.
 start(settings, folder, log) is called only if the owner lets the hub know the names. Returns at once, without waiting for a device, an object with
     results()                a list of {name, label, unit, type, output: False}, or None if nothing changed since the last call.
                              `name` has up to 120 characters (an emoji counts as two), none of them invisible, and no space at its ends. `label` is cut after

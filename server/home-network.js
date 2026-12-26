@@ -31,8 +31,9 @@ const WEEK = 7 * 86_400_000;
 const MOST = 200, EACH = 40; // connections at the same time, in all and from one device
 const MOST_NEW = 3000, EACH_NEW = 300, KNOWN_NEW = 3000; // new ones in a minute, in all, from a stranger's device and from a known one
 const MOST_ASKED = 6000, EACH_ASKED = 1200; // requests of strangers in a minute, in all and from one device
+const MOST_SENT = 64 * 1024; // bytes in a stranger's request. Nothing that the hub takes from one is larger
 const AT_ONCE = 4; // requests of one connection that wait for their answer. Browsers send one after the other
-const WAIT = 15_000; // how long a connection may be silent
+export const WAIT = 15_000; // how long a connection may be silent
 export const LONG_WAIT = 200_000; // the same while the hub itself takes long. Some answers for the owner take minutes
 const LABEL = 'home-network';
 const file = path.join(cfg.dataDir, 'home-network.json');
@@ -164,15 +165,14 @@ async function listen(here) {
       socket.known = true;
       places.set(from, uptime());
       req.socket.setTimeout(LONG_WAIT);
-    } else if (req.headers['transfer-encoding']) return req.socket.destroy(); // a body without an end. No browser and no controller sends one
+    } else if (req.headers['transfer-encoding'] || req.headers['content-length'] > MOST_SENT) return req.socket.destroy(); // no browser and no controller sends a body without an end
     else if (!S.rateLimit(`home-asks:${from}`, EACH_ASKED, 60_000) || (!isFamiliar(from) && !S.rateLimit('home-asks:*', MOST_ASKED, 60_000))) return req.socket.destroy();
     socket.waiting = (socket.waiting ?? 0) + 1;
     if (socket.waiting > AT_ONCE) return req.socket.destroy();
     res.once('close', () => {
       socket.waiting -= 1;
       if (req.known || req.complete) return;
-      req.socket.pause(); // it has its answer, and would be read on and on. Cut at once, it could miss that answer
-      setTimeout(() => req.socket.destroy(), 1000).unref();
+      setTimeout(() => req.complete || req.socket.destroy(), 1000).unref(); // it has its answer. Cut at once, it could miss that
     });
     if (from !== here.address) reached = true;
     answer(req, res);

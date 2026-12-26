@@ -7,8 +7,8 @@
 
 It only connects outward, so nothing has to be opened in your router. It finds sensors through your
 MQTT server, in your Wi-Fi, over Modbus and in Home Assistant and, if you agree, tells the hub their names. You then add the ones you want in the app, and
-only their readings are sent. The hub cannot add an output: switches need devices.json and your approval on
-this computer. See DEVICES.md, "The program at home".
+only their readings are sent. The hub cannot add an output: you choose and approve switches on this computer, with
+--add switches. See DEVICES.md, "The program at home".
 """
 import argparse
 import getpass
@@ -16,10 +16,12 @@ import http.client
 import json
 import os
 import re
+import shutil
 import socket
 import sys
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
 
@@ -28,12 +30,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import devices as approved  # noqa: E402
 import eg_node  # noqa: E402
-from eg_devices import DeviceError, clean, hidden  # noqa: E402
+from devices import yes_or_no  # noqa: E402
+from eg_devices import DeviceError, clean, fingerprint, hidden  # noqa: E402
 from eg_find import TOPICS, Finder  # noqa: E402
 from eg_mqtt import Mqtt, check_settings  # noqa: E402
 from eg_sources import SOURCES  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+DRIVERS = os.path.join(HERE, "drivers")
+WAITING = ".next"          # devices.json with new switches, until they are approved
 LONGEST_NAME = 120
 MOST_FOUND = 200           # sensors offered to the hub
 FOUND_BYTES = 20 * 1024    # a whole message may have 32 KiB
@@ -280,12 +285,6 @@ def ask(question, check=lambda answer: answer):
     return approved.ask(question, check)
 
 
-def yes_or_no(answer):
-    if answer.lower() not in ("yes", "y", "no", "n"):
-        raise ValueError("Please type yes or no.")
-    return answer.lower() in ("yes", "y")
-
-
 def reach(server, folder, log):
     client = Mqtt(server, folder, log)
     good, problem = client.wait(8), client.problem
@@ -325,7 +324,7 @@ def set_up(folder):
             source.check_settings(settings[source.KEY])  # before it is kept
     ask_to_share(settings)
     if switches:
-        print("\n%d switches were found too. For safety, those are approved on this computer: see DEVICES.md, \"The program at home\"." % len(switches))
+        print("\nSwitches found too: %d. The hub can't add those. To choose and approve them on this computer, start this program once with --add switches" % len(switches))
     return settings
 
 
@@ -343,6 +342,71 @@ def set_up_more(settings, folder, wanted):
             if settings[source.KEY] is not None:
                 source.check_settings(settings[source.KEY])  # before it is kept
     ask_to_share(settings)
+
+
+def add_switches(settings, folder):
+    """Choose switches and approve them, both here. They come into devices.json, beside what it has. Until a yes, that file
+    stays as it is and the new one waits beside it, so that the program can be closed at any moment."""
+    out = os.path.join(folder, "devices.json")
+    before = approved.read_file(out) if os.path.lexists(out) else None
+    old = approved.parse(before, "devices.json") if before is not None else None
+    if old is not None:
+        approved.look_at(before, out, DRIVERS)  # it must be in order before something is added
+    found, servers = [], {}
+    for source in ([types.SimpleNamespace(KEY="mqtt", switches=mqtt_switches)] if settings.get("mqtt") else []) + list(SOURCES):
+        if hasattr(source, "switches"):
+            try:
+                more, server = source.switches(settings["mqtt"] if source.KEY == "mqtt" else in_order(source, settings), folder, ask)
+            except (OSError, ValueError) as e:  # the others can still be used
+                print("%s is left out: %s" % (source.KEY, clean(str(e) or type(e).__name__)))
+                continue
+            found, servers = found + more, dict(servers, **server)
+    there = [approved.switch_of(d["driver"], d.get("settings", {})) for d in (old or {"devices": []})["devices"]]
+    news = [f for f in found if approved.switch_of(f["driver"], f["settings"]) not in there]
+    if not news:
+        print("\nNo switches found%s." % (" that are not in devices.json already" if found else ""))
+        return
+    print("\nThe switches:")
+    text, chosen = approved.pick(news, servers, "", old)
+    real = os.path.realpath(out)  # it may be a link
+
+    def wait():
+        write_private(real + WAITING, text)
+        if before is not None:
+            shutil.copymode(real, real + WAITING)
+    try:
+        wait()
+        done = not approved.approve(text.encode("utf-8"), out, DRIVERS)
+        if done:
+            wait()  # this program may have been started a second time meanwhile, and that took the file away
+    finally:
+        settle(out)
+    if done:
+        print()
+        approved.tell(chosen)
+        print("In the app, open the Hardware tab of your project (Live hardware): it offers to add those that the project does not have yet.\n"
+              "If the project has an output with one of these keys already, that one now switches this device too.")
+
+
+def settle(out):
+    """End what add_switches began, also if the program was closed or the power failed meanwhile. With a yes, approved.json has
+    the fingerprint of the file that waits, and that takes its place. Without one, it goes."""
+    real = os.path.realpath(out)
+    if not os.path.lexists(real + WAITING):
+        return
+    try:
+        wanted = approved.parse(approved.read_file(approved.approval_path(out)), "approved.json")
+        yes = isinstance(wanted, dict) and wanted.get("devices") == fingerprint(approved.read_file(real + WAITING))
+    except DeviceError:  # there is no approval, or it is damaged
+        yes = False
+    if yes:
+        os.replace(real + WAITING, real)
+    else:
+        os.unlink(real + WAITING)
+
+
+def mqtt_switches(server, folder, ask):
+    return look_for_mqtt(server, folder), {"mqtt": server}
 
 
 def look_for_mqtt(server, folder):
@@ -413,7 +477,13 @@ def start(args):
     if first:
         write_private(kept, json.dumps(set_up(folder), indent=2) + "\n")
     settings = read_settings(kept)
-    if args.add and not first:
+    settle(listed)
+    if args.add == "switches":
+        try:
+            add_switches(settings, folder)
+        except (DeviceError, OSError, ValueError) as e:  # what was approved before still works
+            print("\nNo switch was added: %s." % clean(str(e) or type(e).__name__))
+    elif args.add and not first:
         set_up_more(settings, folder, args.add)
         write_private(kept, json.dumps(settings, indent=2) + "\n")
     for source in SOURCES:
@@ -447,7 +517,7 @@ def run(home, settings, folder, env, listed, args):
     eg_node.NOT_IN_LIMITS = "this computer has no output with this key. A switch has to be approved there first"
     eg_node.LIMITS.clear()
     if os.path.exists(listed):
-        found = approved.connect(listed, os.path.join(HERE, "drivers"))
+        found = approved.connect(listed, DRIVERS)
         eg_node.read_sensors, eg_node.apply_command, eg_node.fail_safe = found.read, found.apply, found.safe
         eg_node.LIMITS.update(found.limits())
     else:
@@ -483,9 +553,7 @@ def main():
     ap.add_argument("code", nargs="?", help="the one-time code from the Hardware tab, the first time only")
     ap.add_argument("--name", default=clean(socket.gethostname()) or "Home", help="how the hub calls this computer (default: its own name)")
     ap.add_argument("--folder", default=os.path.join(os.path.expanduser("~"), "enriched-gravity-home"), help="where the key and the settings are kept (default: enriched-gravity-home in your user folder)")
-    if SOURCES:
-        ap.add_argument("--add", choices=[source.KEY for source in SOURCES], help="ask again about one kind of device: " + ", ".join("%s (%s)" % (source.KEY, source.TITLE) for source in SOURCES))
-    ap.set_defaults(add=None)
+    ap.add_argument("--add", choices=[source.KEY for source in SOURCES] + ["switches"], help="ask again about one kind of device: " + ", ".join(["%s (%s)" % (source.KEY, source.TITLE) for source in SOURCES] + ["switches (those that the hub may switch)"]))
     ap.add_argument("--interval", type=float, default=2.0, help="seconds between messages to the hub (default 2)")
     args = ap.parse_args()
     for stream in (sys.stdout, sys.stderr):

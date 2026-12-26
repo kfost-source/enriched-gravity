@@ -58,7 +58,8 @@ devices, controllers and AI connections.
 - **Connect equipment**, on the Hardware tab: a secret address for anything that can call one, with steps for Home Assistant, Shelly, ESPHome, LoRaWAN,
   Node-RED, Python and more. The readings that arrive are listed, and you pick which ones go on the dashboard.
 - **A program at home** (`hardware/home.py`) finds Zigbee2MQTT, ESPHome, Tasmota and other devices that use MQTT, and passes on the readings you
-  pick to a hub somewhere else. It is paired with a one-time code instead of a copied key.
+  pick to a hub somewhere else. It is paired with a one-time code instead of a copied key. `--add switches` lets you choose and approve switches there.
+- **What your equipment has to offer.** The Hardware tab lists what a controller sends and the project does not have yet, with a button to add it.
 - **Drivers for more parts:** carbon dioxide (SCD40, SCD41), air pressure (BME280, BMP280) and the voltage, current and power of a battery or
   panel (INA219). [All parts](hardware/DEVICES.md#parts-that-have-a-driver)
 - **Home Assistant:** the program at home also offers the sensors that Home Assistant knows, with an access token that the hub never gets. Its switches,

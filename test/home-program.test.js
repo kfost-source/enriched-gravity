@@ -12,10 +12,8 @@ import { Hub, cleanEnv, removeDir, tempDir } from './support/hub.js';
 const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys; sys.exit(sys.version_info < (3, 8))']).status === 0);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test('from the download to a live reading (pretend MQTT server and solar inverter)', { skip: !python && 'needs Python 3.8+', timeout: 90_000 }, async (t) => {
-  const { hub, owner } = await Hub.claimed(t);
-  const { id } = await owner.project();
-  await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
+/** A folder for test `t`, programs that end with it, and a way to wait for what they do. */
+function place(t) {
   const dir = tempDir(), stop = [];
   t.after(async () => {
     for (const p of stop) if (p.exitCode === null && p.signalCode === null) { p.kill(); await once(p, 'exit'); }
@@ -36,7 +34,14 @@ test('from the download to a live reading (pretend MQTT server and solar inverte
     }
     assert.fail(`not seen: ${what}\n${stop.map((p) => p.said).join('\n---\n')}`);
   };
+  return { dir, start, until };
+}
 
+test('from the download to a live reading (pretend MQTT server and solar inverter)', { skip: !python && 'needs Python 3.8+', timeout: 90_000 }, async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const { id } = await owner.project();
+  await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
+  const { dir, start, until } = place(t);
   const home = start([path.join(import.meta.dirname, 'support', 'mqtt_home.py'), 'quiet']);
   const roof = start([path.join(import.meta.dirname, 'support', 'modbus_home.py')]);
   const port = parseInt(await until('the MQTT server', () => home.said.includes('\n') && home.said), 10);
@@ -78,4 +83,32 @@ test('from the download to a live reading (pretend MQTT server and solar inverte
   assert.doesNotMatch(program.said, /sync failed|Traceback/);
   assert.doesNotMatch(roof.said, /WRITE/, 'an inverter is only read');
   assert.doesNotMatch(home.said, /refill\/set/, 'nothing was switched');
+});
+
+test('a switch is chosen and approved where the program runs, and then offered in the app', { skip: !python && 'needs Python 3.8+', timeout: 90_000 }, async (t) => {
+  const { hub, owner } = await Hub.claimed(t);
+  const { id } = (await owner.call('POST', '/api/projects', { name: 'Workshop', tier: 1 })).data.project;
+  await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
+  const { node, key } = (await owner.call('POST', `/api/projects/${id}/nodes`, { name: 'Cellar' })).data;
+  const { dir, start, until } = place(t);
+  const home = start([path.join(import.meta.dirname, 'support', 'mqtt_home.py')]);
+  const port = parseInt(await until('the MQTT server', () => home.said.includes('\n') && home.said), 10);
+  fs.writeFileSync(path.join(dir, 'node.env'), `EG_URL=${hub.origin}\nEG_NODE_ID=${node.id}\nEG_NODE_KEY=${key}\n`, { mode: 0o600 });
+  fs.writeFileSync(path.join(dir, 'home.json'), JSON.stringify({ mqtt: { host: '127.0.0.1', port }, share: true }));
+  const program = start([path.join(import.meta.dirname, '../hardware/home.py'), '--folder', dir, '--interval', '0.5', '--add', 'switches']);
+  for (const [question, answer] of [['Wi-Fi plugs, meters', 'no'], ['Which ones?', 'all'], ['the longest it may stay on', 'none'], ['Type yes', 'yes']]) {
+    await until(question, () => program.said.includes(question));
+    program.stdin.write(`${answer}\n`);
+  }
+  const project = async () => (await owner.call('GET', `/api/projects/${id}`)).data.project;
+  await until('the offer', async () => (await project()).nodeList[0].unused.length);
+  const now = await project();
+  assert.deepEqual(now.nodeList[0].unused, [{ key: 'refill', type: 'boolean', kind: 'actuator' }]);
+  assert.deepEqual(now.channelDefs, [], 'the hub adds nothing by itself');
+  const added = await owner.call('POST', `/api/projects/${id}/channels`, { revision: now.revision, channel: { key: 'refill', kind: 'actuator', type: 'boolean', label: 'Refill' } });
+  assert.equal(added.status, 200, added.text);
+  assert.deepEqual((await project()).nodeList[0].unused, []);
+  await until('its state', async () => (await project()).values.refill);
+  assert.equal((await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'refill', value: true, source: 'live hardware' })).status, 200);
+  await until('the plug', () => /refill\/set ON/.test(home.said));
 });

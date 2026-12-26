@@ -644,7 +644,31 @@ function online(n) {
   return age >= 0 && age < 20_000;
 }
 export function nodeView(n) {
-  return { id: n.id, name: n.name, created: n.created, lastSeen: n.lastSeen || null, online: online(n), channels: n.channels || [], refusedLimits: n.refusedLimits ?? null };
+  return { id: n.id, name: n.name, created: n.created, lastSeen: n.lastSeen || null, online: online(n), channels: n.channels || [], refusedLimits: n.refusedLimits ?? null, unused: unusedOf(n) };
+}
+
+/** What a controller sends although the project has no such sensor or output, so that the owner can add it: node id -> key -> { type, kind, since, at }. */
+const unused = new Map();
+const MOST_UNUSED = 40, UNUSED_MS = 60_000;
+function unusedOf(n) {
+  const mine = unused.get(n.id);
+  if (!mine) return [];
+  const has = new Set(col.projects.get(n.projectId)?.channels.map((c) => c.key));
+  return [...mine].filter(([key, x]) => !has.has(key) && uptime() - x.at < UNUSED_MS).map(([key, { type, kind }]) => ({ key, type, kind })).sort((a, b) => (a.key < b.key ? -1 : 1));
+}
+/** @param said {key: value}. `outputs`: the keys of what it can switch, if it says so. Returns whether there is something new. */
+function hearUnused(node, project, said, outputs) {
+  const mine = unused.get(node.id) ?? new Map(), before = JSON.stringify(unusedOf(node)), at = uptime();
+  for (const [key, x] of mine) if (at - x.at >= UNUSED_MS || project.channels.some((c) => c.key === key)) mine.delete(key); // these make room for others
+  for (const [key, value] of Object.entries(said)) {
+    if (!/^[a-z][a-z0-9_]{0,39}$/.test(key) || !['number', 'boolean'].includes(typeof value) || project.channels.some((c) => c.key === key)) continue;
+    const old = mine.get(key);
+    // One that keeps changing its mind is shown as it was at first, or every message would draw the open pages again.
+    if (old && at - old.since < 10_000) old.at = at;
+    else if (old || mine.size < MOST_UNUSED) mine.set(key, { type: typeof value, kind: Array.isArray(outputs) ? (outputs.includes(key) ? 'actuator' : 'sensor') : null, since: at, at });
+  }
+  if (mine.size) unused.set(node.id, mine);
+  return JSON.stringify(unusedOf(node)) !== before;
 }
 
 let links = { quietAfter: () => 0, fromNode: () => ({}), sourceGone: () => {} }; // how long a reading may stay away, what a controller has found (links.js), and that nothing brings some sensors any more
@@ -765,6 +789,7 @@ export function registerTelemetry(route) {
     transaction(() => {
       col.nodes.del(n.id);
       reports.delete(n.id);
+      unused.delete(n.id);
       for (const l of col.links.all()) if (l.node === n.id) col.links.del(l.id);
       if (n.lastSeen && col.projects.get(n.projectId)) col.projects.update(n.projectId, { hadController: true }); // what "off" means still holds for its hardware
       audit('owner', 'node_removed', `"${n.name}"`, ctx.ip);
@@ -813,6 +838,7 @@ export function registerTelemetry(route) {
       if (x?.t === t) said[k] = x.value;
       else if (x) old[k] = { v: x.value, t: x.t };
     }
+    if (hearUnused(node, project, { ...Object.fromEntries(Object.entries(old).map(([k, x]) => [k, x.v])), ...said }, body.outputs)) broadcast(project.id, 'nodes', {});
     // What it says about an on/off sensor holds until it says something else, in Simulation too.
     let news = false, must = isUnsaved(node);
     for (const c of project.channels) {

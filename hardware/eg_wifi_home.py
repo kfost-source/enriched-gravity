@@ -3,7 +3,7 @@
 names are the same after a restart, also when a device is away. `home.py --add wifi` looks again."""
 from eg_devices import clean, fits
 from eg_wifi import KINDS, Wifi, place
-from eg_wifi_find import MOST_DEVICES, MOST_POINTS, search
+from eg_wifi_find import MOST_DEVICES, MOST_POINTS, offers, search
 
 KEY = "wifi"
 TITLE = "Shelly, Tasmota, HomeWizard, AirGradient and Awair, without a server"
@@ -48,7 +48,7 @@ def set_up(folder, ask, old):
     usable = [d for d in found if "problem" not in d]
     switches = sum(len(d["outputs"]) for d in usable)
     if switches:
-        print("\n%d Wi-Fi switches were found. Their state can be shown, but for safety, switching them is approved on this computer: see DEVICES.md, \"Wi-Fi devices without a server\"." % switches)
+        print("\nWi-Fi switches found: %d. The hub can show their state, but not switch them. To choose and approve those it may switch, on this computer, start this program once with --add switches" % switches)
     kept = {d["id"]: {k: d[k] for k in ("kind", "address", "id", "name", "points")} for d in usable if d["points"]}
     for d in (old or {}).get("devices", []):  # a sensor behind a device may have nothing to say just now
         now = kept.get(d["id"])
@@ -61,6 +61,10 @@ def set_up(folder, ask, old):
     if away:
         print("Kept, although they did not answer now: " + ", ".join(d["name"] for d in away))
     return {"devices": (list(kept.values()) + away)[:MOST_DEVICES]}
+
+
+def switches(settings, folder, ask):
+    return [f for f in offers(search(folder, ask) or []) if f["output"] and "problem" not in f], {}
 
 
 class Source:

@@ -241,6 +241,8 @@ class Node:
             message["refusedLimits"] = refused
         if self.declined:
             message["refused"] = self.declined  # why a command was not carried out, for the owner
+        if LIMITS:
+            message["outputs"] = sorted(LIMITS)  # so that the hub can offer them, if the project does not have them yet
         if describe:
             message["describe"] = True  # ask the hub for the project's channel list
         more = self.ask_extra("outgoing") or {}

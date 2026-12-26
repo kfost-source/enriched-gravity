@@ -673,6 +673,12 @@ def look_with_token(settings, folder, old, ask):
     return settings, found
 
 
+def switches(settings, folder, ask):
+    if not settings:
+        return [], {}
+    return [f for f in look(settings, folder) if f["output"] and "problem" not in f], {"homeassistant": {k: settings[k] for k in ("url", "token_file", "ca_file") if k in settings}}
+
+
 def set_up(folder, ask, old):
     again = None  # the same address, with a file for its certificate
     while True:
@@ -722,7 +728,7 @@ def set_up(folder, ask, old):
             print("No sensors found yet. They are added when they appear.")
         switches = sum(1 for f in found if f["output"] and "problem" not in f)
         if switches:
-            print("%d switches were found too. For safety, those are approved on this computer: see DEVICES.md, \"Home Assistant\". The token is in %s." % (switches, settings["token_file"]))
+            print("Switches found too: %d. The hub can't add those. To choose and approve them on this computer, start this program once with --add switches. The token is in %s." % (switches, settings["token_file"]))
         if old and old["token_file"] != settings["token_file"]:
             print("If devices.json has switches of Home Assistant, they still use the address and the token from before. To change that, find and approve them again.")
         return settings

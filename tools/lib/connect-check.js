@@ -127,6 +127,18 @@ export async function connectChecks(fx, check, shots, axe) {
         await page.until(`document.querySelectorAll('.linked > li').length === 2`);
         assert.equal(await page.eval(`document.querySelector('main').innerText.split('Shed computer').length - 1`), 1, 'the program is listed once');
         await look('list');
+        // What was approved on that computer is offered here, by its key.
+        await sync({ values: { kitchen_fan: false, water_level: 41.5 }, outputs: ['kitchen_fan'] });
+        await page.until(`document.querySelectorAll('[data-add$="kitchen_fan"], [data-add$="water_level"]').length === 2`, 'one way to add each');
+        await look('offers');
+        await press('[data-add="actuator-kitchen_fan"]', 'Add as an output');
+        await page.until(`document.querySelector('.modal input')?.value === 'Kitchen fan'`, 'its name');
+        assert.deepEqual(await page.eval(`[...document.querySelectorAll('.modal .mono')].map((e) => [e.value, e.readOnly])`), [['kitchen_fan', true]]);
+        await look('offered');
+        await press('.modal .btn.primary', 'Add output');
+        await page.until(`!document.querySelector('.modal') && [...document.querySelectorAll('.widget')].some((e) => e.innerText.includes('Kitchen fan'))`, 'it is on the dashboard');
+        await page.eval(`(location.hash = '#/p/${project.id}/hardware', 1)`);
+        await page.until(`document.querySelectorAll('[data-add$="kitchen_fan"], [data-add$="water_level"]').length === 1`, 'only the other one is left');
       });
       await check(`${size}: the way for a small board, and the key for any other controller`, async () => {
         const words = `document.querySelector('.modal')?.innerText ?? ''`;
