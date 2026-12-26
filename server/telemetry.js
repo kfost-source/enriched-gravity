@@ -729,7 +729,7 @@ export function registerTelemetry(route) {
     return p;
   };
 
-  route('GET', '/api/projects/:id/stream', { auth: 'session' }, (ctx) => {
+  route('GET', '/api/projects/:id/stream', { auth: 'session', shows: true }, (ctx) => {
     const p = projectOf(ctx);
     if (viewers.size >= 16) throw new HttpError(503, 'too_many_streams', 'Too many live views are open.');
     const { res } = ctx;

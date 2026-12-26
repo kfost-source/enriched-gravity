@@ -334,7 +334,7 @@ export function registerProjects(route) {
     return p;
   };
 
-  route('GET', '/api/projects', { auth: 'session' }, () => ({
+  route('GET', '/api/projects', { auth: 'session', shows: true }, () => ({
     projects: col.projects.all().sort((a, b) => b.updated - a.updated).map(summary),
   }));
 
@@ -343,7 +343,7 @@ export function registerProjects(route) {
     return { project: view(createProject({ ...b, start }, 'owner', ctx.ip)) };
   });
 
-  route('GET', '/api/projects/:id', { auth: 'session' }, (ctx) => ({ project: view(get(ctx)), clock: hubClock() }));
+  route('GET', '/api/projects/:id', { auth: 'session', shows: true }, (ctx) => ({ project: view(get(ctx)), clock: hubClock() }));
 
   route('PATCH', '/api/projects/:id', { auth: 'session', limit: 96 * 1024 }, (ctx) => {
     const p = get(ctx);

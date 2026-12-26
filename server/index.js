@@ -226,7 +226,9 @@ async function handle(req, res) {
       break;
     }
     // The emergency stop and switching off still work for the signed-in owner, however much was asked of the hub.
-    if (crowded && !match?.opts.urgent) throw tooMany();
+    // So does opening the page that has them, a few times a minute: what the page asks by itself does not count here.
+    const opens = () => match?.opts.shows && allowance.startsWith('session:') && req.headers['x-eg-background'] !== '1' && S.rateLimit(`opens:${allowance}`, 60, 60_000);
+    if (crowded && !match?.opts.urgent && !opens()) throw tooMany();
     ctx.crowded = crowded;
     if (req.home && match && !(match.opts.away ?? match.opts.auth !== 'open')) throw new HttpError(404, 'not_found', 'The hub does this only at its own address.');
     if (!match) throw new HttpError(pathKnown ? 405 : 404, pathKnown ? 'method_not_allowed' : 'not_found');
