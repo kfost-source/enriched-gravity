@@ -107,6 +107,8 @@ export function keepStops(current, next) {
   const load = next.prepare('SELECT * FROM automation WHERE project = ?');
   const save = next.prepare(`INSERT OR REPLACE INTO automation (project, doc, state, enabled, off_reason, stop, previewed, set_print, revision)
     VALUES (:project, :doc, :state, :enabled, :off_reason, :stop, :previewed, '', :revision)`);
+  // The controllers that a project had before, except those that never connected.
+  const own = (id) => next.prepare("SELECT id, data FROM docs WHERE col = 'nodes'").all().filter((r) => { const n = parse(r.data); return n?.projectId === id && n.lastSeen; }).map((r) => r.id);
   // One by one: a damaged page must not lose the stop of another project, nor keep the hub from starting for good.
   const attempt = (fn) => {
     try {
@@ -129,7 +131,7 @@ export function keepStops(current, next) {
       // Going back switches schedules off by itself, so there that says nothing about what the owner wants.
       const off = stop || (!unknown && !tried.isOlder && !now?.enabled);
       const project = parse(data), then = unknown ? null : parse(tried.projects.get(id));
-      const times = keepTimes(was, unknown ? null : now, project, then), state = unknown ? times : keepOffs({ ...was, state: times }, now, project, then, tried.nodes);
+      const times = keepTimes(was, unknown ? null : now, project, then), state = unknown ? times : keepOffs({ ...was, state: times }, now, project, then, { own: own(id), nodes: tried.nodes });
       if (stop === was.stop && state === was.state && !(off && was.enabled)) return;
       const reason = stop && !was.stop ? (now?.stop ? reasonOfStop(now.off_reason, was) : stoppedBecause(STOPPED.tried, was))
         : !off || !was.enabled ? was.off_reason : !unknown && isHubsReason(now?.off_reason) ? now.off_reason : OFF.givenUp;
@@ -207,15 +209,19 @@ function keepTimes(was, now, project, tried) {
  * done before, and has been confirmed or taken back since, is not. An older version may not know of this, or save it in
  * another way: then all stays as it was.
  * @param was, now the rows of the project before and after, `now` may be missing @param project, tried its two designs
- * @param nodes the ids of the controllers in the tried database, null if unknown
+ * @param own the ids of the project's controllers before @param nodes the ids of all in the tried database, null if unknown
  * @returns the state for the project as it was before, as text
  */
-function keepOffs(was, now, project, tried, nodes) {
+function keepOffs(was, now, project, tried, { own, nodes }) {
   const state = parse(was.state), then = parse(now?.state), doc = parse(was.doc), thenDoc = parse(now?.doc);
   if (!state || !then || !doc || !thenDoc || !Array.isArray(project?.channels) || !Array.isArray(tried?.channels)) return was.state;
   const outs = outsOf(state, project, true), seen = outsOf(then, tried, true);
   if (!isMap(outs) || !isMap(seen)) return was.state;
   const output = (p, key) => p.channels.find((c) => c?.key === key && c.kind === 'actuator');
+  // Somebody has switched it on since. That "on" was not for a controller that had been deleted, but it did end the "off".
+  const hasStarted = (o, doc, c, p) => !p.sim?.enabled && !!c && typeof o.sent === 'number' && o.sent !== safeOf(doc, c);
+  // Who may have the output: those known to run it, or any controller if none is known.
+  const holders = (real, own) => (real.length ? real.map(([, x]) => x.node) : own);
   let news = false;
   for (const [key, o] of Object.entries(seen)) {
     const c = output(project, key), d = output(tried, key), before = outs[key];
@@ -225,7 +231,7 @@ function keepOffs(was, now, project, tried, nodes) {
     } catch {
       /* settings in a form that is not known */
     }
-    if (!same) continue;
+    if (!same || (before !== undefined && !isMap(before))) continue;
     const isOpen = o?.owed === true, wasOpen = before?.owed === true, isLive = !project.sim?.enabled && isMap(state.real);
     // One that an AI connection gave is not owed. In Simulation there is none: the switch to it makes it so.
     const ofAgent = o?.once === true && o.ending === true && !isOpen && !tried.sim?.enabled && (o.owed === false || !wasOpen);
@@ -241,10 +247,18 @@ function keepOffs(was, now, project, tried, nodes) {
       if (isOpen && !wasOpen) oweOff({ outs }, key);
       else if (ofAgent) Object.assign(now, { ending: true, once: true, owed: isLive ? false : true });
       Object.assign(now, { to, done: safe });
-      if (project.sim?.enabled) now.rest ??= { value: safe, type: c.type, min: c.min, max: c.max }; // it may never have been on live hardware before
-    } else if (isOver && !mine(then.real).some(([, x]) => x.rest && !x.open) && mine(state.real).every(([, x]) => nodes?.has(x.node))) {
+      if (project.sim?.enabled) {
+        now.rest ??= { value: safe, type: c.type, min: c.min, max: c.max }; // it may never have been on live hardware before
+        // In Simulation, who has to answer is asked by its entry, see askToRest() in automation.js.
+        if (isMap(state.real)) for (const node of others) if (!to[node]) {
+          state.real[`${node} ${key}`] ??= { key, node, unsure: true, open: true, rest: { ...now.rest, given: now.given ?? Date.now() } };
+          to[node] = 'told';
+        }
+      }
+    } else if (isOver && !mine(then.real).some(([, x]) => x.rest && !x.open) && (hasStarted(o, thenDoc, d, tried) || holders(mine(state.real), own).every((node) => nodes?.has(node)))) {
       // Carried out or taken back meanwhile, nothing was being put to rest again, and nobody was let off by being deleted.
       askAll(Object.assign(before, { owed: false, once: false, ending: false }));
+      for (const k of ['rest', 'sure', 'given']) delete before[k]; // or a later "off" would be compared with this one
       // Who only had to answer does not any more, nor who has answered.
       for (const [name, x] of mine(state.real)) if ((x.open && x.unsure) || (isMap(then.real) && !then.real[name])) delete state.real[name];
     }
