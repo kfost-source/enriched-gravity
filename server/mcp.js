@@ -59,7 +59,7 @@ const TOOLS = [
       // Plants the owner has switched off stay saved, but are not something to design for.
       const settings = Object.fromEntries(Object.entries({ ...v.settings, ...(v.settings.growMethod === 'none' && { crops: '' }) }).map(([k, x]) => [k, x === null || x === 'undecided' ? NOT_DECIDED : x]));
       if (settings.budget === NOT_DECIDED) delete settings.currency;
-      return { ...plainly(v), settings, channels: v.channelDefs, channelDefs: undefined, nodes: v.nodeList, nodeList: undefined, plantRecords: undefined, takenAway: undefined };
+      return { ...plainly(v), settings, channels: v.channelDefs, channelDefs: undefined, nodes: v.nodeList, nodeList: undefined, plantRecords: undefined, takenAway: undefined, takenAwayPrint: undefined };
     },
   },
   {

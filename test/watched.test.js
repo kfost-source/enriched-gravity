@@ -81,6 +81,7 @@ const WEAKER = {
   'names of the states the other way round': { leak: { labels: ['Wet', 'Dry'] } },
   'a stricter warning that would always be there': { heat: { warnHigh: 1 } },
   'a first warning that would always be there': { door: { warnLow: 0.5 } },
+  'another group': { heat: { group: 'Broken, ignore' } },
   'fewer decimals': { heat: { precision: 0 } },
   'an output with another range': { level: { step: 50 } },
   'an output left out': { pump: null },
@@ -148,7 +149,7 @@ test('what it takes away in Simulation is asked about before the project goes li
     assert.throws(() => p.patch({ sim: false }), { code: 'less_watched' }, what);
     assert.throws(() => p.patch({ sim: false, seen: [] }), { code: 'less_watched' }, what);
     assert.equal(p.now().sim.enabled, true);
-    const { takenAway: seen } = p.patch({});
+    const { takenAwayPrint: seen } = p.patch({});
     tool('set_build_guide', { project_id: p.id, guide: { steps: [] } }); // does not hold the owner up
     p.patch({ sim: false, seen });
     assert.deepEqual(p.away(), []);
@@ -202,7 +203,7 @@ test('what the owner removed and brings back is compared with what the owner kne
   remove();
   p.set(wide);
   assert.deepEqual(p.away(), ['heat'], 'nor can an AI connection bring it back otherwise');
-  p.patch({ sim: false, seen: p.patch({}).takenAway });
+  p.patch({ sim: false, seen: p.patch({}).takenAwayPrint });
   assert.deepEqual(p.patch({ sim: true }).takenAway, []);
 });
 
@@ -227,9 +228,45 @@ test('undoing a repair brings the question back', () => {
 test('an answer counts only for the values that were shown', () => {
   const p = project({ sim: true });
   p.set(p.but({ heat: { warnHigh: 61 } }));
-  const { takenAway: seen } = p.patch({});
+  const { takenAwayPrint: seen } = p.patch({});
   p.set(p.but({ heat: { warnHigh: 100 } }));
   assert.throws(() => p.patch({ sim: false, seen }), { code: 'less_watched' });
+});
+
+test('one that an AI connection changed and then removed does not come back unseen, also on live hardware', () => {
+  for (const back of [false, true]) {
+    const p = project({ sim: true });
+    p.set(p.but({ heat: { warnHigh: 100 } }));
+    p.set(p.but({ heat: null }));
+    p.patch({ sim: false, seen: p.patch({}).takenAwayPrint });
+    assert.match(p.set([...p.now().channels, { ...HEAT, warnHigh: 100 }]), /^error key_used/, 'not from an AI connection, either');
+    if (back) p.patch({ sim: true });
+    const change = p.changes()[0].id;
+    assert.match(owner('GET /api/projects/:id/changes/:change', { id: p.id, change: String(change) }).details.join(), /^Heat: warning now below 5 and above 100, was below 5 and above 60$/);
+    p.back(change);
+    if (back) assert.deepEqual(p.away(), ['heat']);
+  }
+});
+
+test('the answer to the question stays small, however much was changed', () => {
+  const names = (n) => Array.from({ length: 100 }, (_, i) => `${'\u6f22'.repeat(56)}${n}${i}`.slice(0, 60)), state = (key, n) => ({ key, label: key, kind: 'sensor', min: 0, max: 99, labels: names(n) });
+  const p = project({ sim: true }), keys = Array.from({ length: 16 }, (_, i) => `s${i}`);
+  owner('PUT /api/projects/:id/design', { id: p.id }, { channels: keys.map((k) => state(k, 1)) });
+  p.set(keys.map((k) => state(k, 2)));
+  const { takenAway, takenAwayPrint: seen } = p.patch({});
+  assert.equal(takenAway.length, 16);
+  assert.ok(JSON.stringify(takenAway).length < 20_000 && seen.length < 100);
+  p.set(keys.map((k) => ({ ...state(k, 2), labels: names(2).with(99, 'Other') })));
+  assert.throws(() => p.patch({ sim: false, seen }), { code: 'less_watched' }, 'also for what the words leave out');
+  p.patch({ sim: false, seen: p.patch({}).takenAwayPrint });
+});
+
+test('names of sensors hide nothing, and states are told apart', () => {
+  const [c] = validateChannels([{ ...LEAK, label: 'Le\u00ada\u2060k\n\u200d is \u3164fine', labels: ['\u0646\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645', 'Wet'] }]);
+  assert.equal(c.label, 'Leak is fine');
+  assert.equal(c.labels[0].includes('\u200c'), true, 'some languages need it');
+  const [is] = differences([{ ...LEAK, labels: ['Dry, fine', 'Wet'] }], [{ ...LEAK, labels: ['Dry', 'fine, Wet'] }]);
+  assert.match(is.what, /^state 0 now \u201cDry\u201d, was \u201cDry, fine\u201d; state 1/);
 });
 
 test('without an AI connection, nothing is asked', () => {

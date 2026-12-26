@@ -129,7 +129,7 @@ test('an output keeps the name, unit and step that the owner knows', () => {
   for (const how of [{ sim: true }, { sim: false }, { sim: false, aiControl: false }]) {
     const p = project(off);
     assert.equal(p.set(named, light, level), 'ok', 'free to design in Simulation, with AI control off');
-    const { takenAway: seen } = owner('GET /api/projects/:id', { id: p.id }).project;
+    const { takenAwayPrint: seen } = owner('GET /api/projects/:id', { id: p.id }).project;
     owner('PATCH /api/projects/:id', { id: p.id }, { aiControl: true, ...how, seen });
     for (const change of [{ label: 'Fan' }, { label: undefined }, { unit: '%' }, { step: 30 }, { step: undefined }, { precision: 0 }]) {
       assert.match(p.set({ ...named, ...change }, light, level), /^error output_limits: .*name.*pump/, JSON.stringify([how, change]));

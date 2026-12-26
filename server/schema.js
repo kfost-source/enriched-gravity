@@ -46,6 +46,12 @@ function text(v, where, max, def) {
   if (v.length > max) fail(where, `at most ${max} characters`);
   return cleanText(v, max, def ?? '');
 }
+/** A name of a channel: in one line, and with nothing in it that cannot be seen. Some languages and signs need joiners between two letters. */
+function nameText(v, where, max, def) {
+  const shown = typeof v === 'string' ? v.replace(/(?![\u200c\u200d])[\p{Cf}\u034f\u115f\u1160\u2800\u3164\uffa0]/gu, '')
+    .replace(/(?<![\p{L}\p{M}\p{Emoji_Modifier}\p{Extended_Pictographic}])[\u200c\u200d]+|[\u200c\u200d]+(?![\p{L}\p{M}\p{Extended_Pictographic}])/gu, '').replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ') : v;
+  return text(shown, where, max, def);
+}
 function bool(v, where, def) {
   if (v === undefined || v === null) return def;
   if (typeof v !== 'boolean') fail(where, 'must be true or false');
@@ -227,16 +233,16 @@ export function validateChannels(input) {
     if (max <= min) fail(`${w}.max`, 'must be greater than min');
     const ch = {
       key,
-      label: text(c.label, `${w}.label`, 60, key),
+      label: nameText(c.label, `${w}.label`, 60, key),
       kind,
       type,
-      unit: type === 'boolean' ? '' : text(c.unit, `${w}.unit`, 12, ''),
+      unit: type === 'boolean' ? '' : nameText(c.unit, `${w}.unit`, 12, ''),
       min,
       max,
       step: type === 'boolean' ? 1 : num(c.step, `${w}.step`, 1e-6, BIG, kind === 'actuator' ? (max - min) / 100 : 1),
       precision: Math.round(num(c.precision, `${w}.precision`, 0, 4, 1)),
       widget: oneOf(c.widget, `${w}.widget`, ['stat', 'gauge', 'level', 'toggle', 'slider'], type === 'boolean' ? (kind === 'actuator' ? 'toggle' : 'stat') : kind === 'actuator' ? 'slider' : 'stat'),
-      group: text(c.group, `${w}.group`, 40, kind === 'actuator' ? 'Controls' : 'Sensors'),
+      group: nameText(c.group, `${w}.group`, 40, kind === 'actuator' ? 'Controls' : 'Sensors'),
     };
     if (c.warnLow != null) ch.warnLow = num(c.warnLow, `${w}.warnLow`, -BIG, BIG);
     if (c.warnHigh != null) ch.warnHigh = num(c.warnHigh, `${w}.warnHigh`, -BIG, BIG);
@@ -253,7 +259,7 @@ export function validateChannels(input) {
     }
     if (c.labels != null) {
       if (kind !== 'sensor' || (type !== 'boolean' && min !== 0)) fail(`${w}.labels`, 'are for on/off sensors and for number sensors that start at 0');
-      ch.labels = arr(c.labels, `${w}.labels`, 100, 2).map((l, j) => text(l, `${w}.labels[${j}]`, 60));
+      ch.labels = arr(c.labels, `${w}.labels`, 100, 2).map((l, j) => nameText(l, `${w}.labels[${j}]`, 60));
       if (type === 'boolean' && ch.labels.length !== 2) fail(`${w}.labels`, 'must be two names, for off and on');
       if (type !== 'boolean' && max !== ch.labels.length - 1) fail(`${w}.max`, 'must be the number of labels minus 1');
       Object.assign(ch, { step: 1, precision: 0, unit: '' });

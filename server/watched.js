@@ -3,10 +3,11 @@
 // An AI connection may add to it, but not change it. On live hardware it is refused. In Simulation it may redesign
 // freely, so what the owner had set up is remembered, and the owner is asked before the project goes live.
 import { validateChannels, warnStates } from './schema.js';
+import { sha256 } from './security.js';
 
 const isSensor = (c) => c.kind === 'sensor';
 const RANGE = { unit: 'unit', min: 'lowest value', max: 'highest value', step: 'step', precision: 'decimals' };
-const FACTS = ['key', 'label', 'kind', 'type', ...Object.keys(RANGE), 'labels', 'warnLow', 'warnHigh', 'warnAfterSec'];
+const FACTS = ['key', 'label', 'kind', 'type', ...Object.keys(RANGE), 'group', 'labels', 'warnLow', 'warnHigh', 'warnAfterSec'];
 const factsOf = (c) => Object.fromEntries(FACTS.filter((k) => c[k] != null).map((k) => [k, c[k]]));
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const byKey = (list) => new Map(list.map((c) => [c.key, c]));
@@ -17,6 +18,12 @@ function warningOf(c) {
   if (c.type !== 'boolean') return [c.warnLow != null && `below ${c.warnLow}`, c.warnHigh != null && `above ${c.warnHigh}`].filter(Boolean).join(' and ') || 'none';
   const { low, high } = warnStates(c), states = [low && 'off', high && 'on'].filter(Boolean).join(' or ');
   return states ? `while ${states} for ${c.warnAfterSec ?? 10} s` : 'none';
+}
+
+/** What became of the names of its states. There can be a hundred, so only the first ones are written out. */
+function namesOf(was, is) {
+  const quoted = (x) => (x === undefined ? 'nothing' : `“${x}”`), changed = Array.from({ length: Math.max(was.length, is.length) }, (_, i) => i).filter((i) => was[i] !== is[i]);
+  return `${changed.slice(0, 3).map((i) => `state ${i} now ${quoted(is[i])}, was ${quoted(was[i])}`).join('; ')}${changed.length > 3 ? ` and ${changed.length - 3} more states` : ''}`;
 }
 
 /**
@@ -32,7 +39,8 @@ export function differences(before, after) {
       if (b.label !== a.label) what.push(`now called “${b.label}”`);
       say('warning', warningOf(b), warningOf(a));
       for (const [k, name] of Object.entries(RANGE)) say(name, String(b[k] ?? 'none') || 'none', String(a[k] ?? 'none') || 'none');
-      say('states', b.labels?.join(', ') ?? 'without names', a.labels?.join(', ') ?? 'without names');
+      say('group', `“${b.group ?? ''}”`, `“${a.group ?? ''}”`);
+      if (!same(a.labels, b.labels)) what.push(namesOf(a.labels ?? [], b.labels ?? []));
     }
     if (what.length) out.push({ key: a.key, label: a.label, what: what.join('; ') });
   }
@@ -60,12 +68,12 @@ export function touched(before, after, all) {
 
 const knownIn = (p) => byKey(p.watched ?? p.channels.map(factsOf));
 /**
- * The owner has seen all of it. One that the owner removed stays known with `gone`: it may come back with "Undo", and
+ * The owner has seen all of it. One that is not there any more stays known with `gone`: it may come back with "Undo", and
  * then as an AI connection had left it.
  */
 export function allSeen(p, channels = p.channels) {
   const now = new Set(channels.map((c) => c.key));
-  return [...channels.map(factsOf), ...(p.watched ?? []).filter((c) => c.gone && !now.has(c.key)).slice(-200)];
+  return [...channels.map(factsOf), ...(p.watched ?? []).filter((c) => !now.has(c.key)).map((c) => ({ ...c, gone: true })).slice(-200)];
 }
 
 /**
@@ -101,3 +109,5 @@ export function unlikeKnown(p, channels) {
 }
 /** The same for Simulation as it is now. */
 export const takenAway = (p) => (p.sim?.enabled ? unlikeKnown(p, p.channels) : []);
+/** Stands for exactly these differences, also for what their words leave out. The owner's answer brings it back. */
+export const takenAwayPrint = (p) => sha256(JSON.stringify([takenAway(p), p.watched ?? null, p.channels.map(factsOf)]));

@@ -19,6 +19,6 @@ const ask = (list) => new Promise((resolve) => {
 export async function goLive(id) {
   const path = `/api/projects/${id}`, { project } = await api.get(path);
   if (project.takenAway?.length && !(await ask(project.takenAway))) return false;
-  await api.patch(path, { sim: false, seen: project.takenAway }); // refused if something else was taken away while the question was open
+  await api.patch(path, { sim: false, seen: project.takenAwayPrint }); // refused if something else was taken away while the question was open
   return true;
 }

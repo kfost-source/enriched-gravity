@@ -13,7 +13,7 @@ import { hasDosing, reliesOn } from './dosing-hub.js';
 import { latest, broadcast, deleteProjectData, forgetProject, forgetReading, redesignSim, switchSource, linksOf, nodeView, quietOf, recall, safeUnknown, safeValues } from './telemetry.js';
 import { hubClock } from './clock.js';
 import { saveWords } from './last-words.js';
-import { allSeen, differences, inWords, seenByOwner, takenAway, touched } from './watched.js';
+import { allSeen, differences, inWords, seenByOwner, takenAway, takenAwayPrint, touched } from './watched.js';
 import { fromMachine, keyUsedOnce } from './channels.js';
 
 const now = S.now;
@@ -145,6 +145,7 @@ export function view(p) {
     linkList: linksOf(p.id),
     quiet: quietOf(p.id),
     takenAway: takenAway(p),
+    takenAwayPrint: takenAwayPrint(p),
     values: latest(p.id),
   };
 }
@@ -217,9 +218,10 @@ export function applyDesign(p, design, actor, ip = '', read) {
       audit(actor, 'watch_refused', `${p.name}: ${kept.map((c) => c.key).join(', ')}`, ip);
       const why = machine ? 'The sensors and outputs of this project come from the model of a machine, so a connection cannot add, change or remove any'
         : 'This project uses live hardware, so a connection can add sensors, but not remove or change those that are there, nor their warnings';
-      throw new HttpError(403, 'sensor_kept', `${why}. Nothing was saved. Send what is there exactly as get_project gives it. This is different: ${kept.map((c) => `${c.label} (${c.key})`).join(', ')}. The owner can change them in the app.`);
+      throw new HttpError(403, 'sensor_kept', `${why}. Nothing was saved. Send what is there exactly as get_project gives it. This is different: ${kept.map((c) => `${c.label} (${c.key})`).join(', ')}.${machine ? '' : ' The owner can change them in the app.'}`);
     }
-    const used = next.channels.filter((c) => !had.has(c.key) && keyUsedOnce(p, c.key));
+    const known = new Set(p.watched?.map((c) => c.key));
+    const used = next.channels.filter((c) => !had.has(c.key) && (known.has(c.key) || keyUsedOnce(p, c.key)));
     if (used.length) throw new HttpError(409, 'key_used', `These keys belonged to an earlier sensor or output, and its history is kept: ${used.map((c) => c.key).join(', ')}. Nothing was saved. Choose other keys.`);
   }
   if (less.length) warnings.push(`Changed for the owner: ${inWords(less)}. If that was not meant, put it back. The owner is asked about it before this project uses live hardware.`);
@@ -332,7 +334,7 @@ export function registerProjects(route) {
     if (b.sim !== undefined && !!b.sim !== !!p.sim?.enabled) {
       checkSource(p, b.sim !== true);
       const away = takenAway(p);
-      if (b.sim !== true && away.length && JSON.stringify(b.seen) !== JSON.stringify(away)) {
+      if (b.sim !== true && away.length && b.seen !== takenAwayPrint(p)) {
         throw new HttpError(409, 'less_watched', `The sensors or outputs of this project were changed while it was in Simulation: ${inWords(away)}. Look at them, reload the page, then switch.`);
       }
       next.watched = allSeen(p);
