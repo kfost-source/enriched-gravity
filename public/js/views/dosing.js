@@ -97,7 +97,7 @@ export async function dosingTab(body, getProject, values) {
         h('div.row.wrap.mt', hasBatch ? h('button.btn.primary', { type: 'button', on: { click: edit } }, 'Make a plan') : h('a.btn.primary', { href: `#/p/${project.id}/plants` }, 'Go to Plant records'), d.broken ? h('button.btn', { type: 'button', on: { click: remove } }, 'Delete the plan') : null));
     }
     const s = d.status, { stopped, stopId } = d;
-    const next = !d.simulation ? 'This project is on live hardware. Dosing works in Simulation only.' : d.isStopOn ? 'The emergency stop is on. Dosing can be switched on once you have released it.' : d.unfit ? d.unfit : !d.previewed ? 'Next: run a preview below. Then you can switch it on.' : 'The preview is done. You can switch it on.';
+    const next = !d.simulation ? 'This project is on live hardware. Dosing works in Simulation only.' : d.isStopOn ? 'The emergency stop is on. Dosing can be switched on once you have released it.' : d.unfit ? d.unfit : d.plan.batch === 'b_none' ? 'Next: add a batch under Plant records, and choose it in the plan. Its ranges are the targets.' : !d.previewed ? 'Next: run a preview below. Then you can switch it on.' : 'The preview is done. You can switch it on.';
     return h('section.card', { class: stopped ? 'estop-card' : '' }, h('div.row.between.wrap', h('div.grow',
       h('div.row', h('h2', 'Dosing'), h('span.chip', { class: d.enabled ? 'ok' : '' }, h('span.dot'), d.enabled ? 'On' : 'Off')),
       h('p', { role: 'status' }, stopped ? h('b', 'Stopped until you have looked. ') : null, stopped || (d.enabled ? s?.text || 'Starting.' : next)),
@@ -124,7 +124,7 @@ export async function dosingTab(body, getProject, values) {
     };
     return h('section.card.mt-lg', h('div.row.between.wrap', h('h2', 'Tank and pumps'), h('div.row', h('button.btn.sm', { type: 'button', on: { click: edit } }, 'Edit plan'),
       h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Delete the dosing plan', on: { click: remove } }, icon('trash', 15)))),
-    h('dl.kv.mt', h('dt', 'pH'), reading('ph', 2), h('dt', 'EC'), reading('ec', 2), h('dt', 'Mixer'), h('dd', label(p.mixer)), h('dt', 'Targets from'), h('dd', batch ? [batch.name, batch.finished === null ? null : ', which is finished. Choose another batch in the plan.'] : 'a batch that is gone. Choose another one in the plan.')),
+    h('dl.kv.mt', h('dt', 'pH'), reading('ph', 2), h('dt', 'EC'), reading('ec', 2), h('dt', 'Mixer'), h('dd', label(p.mixer)), h('dt', 'Targets from'), h('dd', batch ? [batch.name, batch.finished === null ? null : ', which is finished. Choose another batch in the plan.'] : p.batch === 'b_none' ? 'no batch yet. Choose one in the plan.' : 'a batch that is gone. Choose another one in the plan.')),
     h('h3.mt', 'Given in the last 24 hours'),
     h('ul.plain', pumps().map(([name, x]) => {
       const u = d.used[x.output] || { ml: 0, of: x.dailyMl }, bar = h('i');
@@ -139,7 +139,7 @@ export async function dosingTab(body, getProject, values) {
     drawn = [];
     clear(previewBox);
     if (!d.plan) return;
-    const button = h('button.btn', { type: 'button', class: d.previewed ? '' : 'primary', disabled: !!d.unfit, on: { click: async () => {
+    const button = h('button.btn', { type: 'button', class: d.previewed ? '' : 'primary', disabled: !!d.unfit || d.plan.batch === 'b_none', on: { click: async () => {
       button.disabled = true;
       button.textContent = 'Simulating…';
       try {
@@ -179,7 +179,7 @@ export async function dosingTab(body, getProject, values) {
       const late = !c || due <= hubNow();
       return h('li.auto-out', h('div.grow', h('b', `${name} probe`), h('div.small', { class: late ? 'warn-text' : 'muted' }, !c ? 'Not calibrated yet' : late ? `Due since ${dateTime(due)}` : `Next calibration by ${dateTime(due)}`),
         c ? h('div.small.faint', `Last: ${dateTime(c.ts)}, ${c.note}${c.before === null || c.after === null ? '' : `, it read ${c.before} before and ${c.after} after`}`) : null),
-      h('button.btn.sm', { type: 'button', 'aria-label': `${name} probe: write down a calibration`, on: { click: () => calibrationDialog({ probe: k, save: async (data) => { await ask(api.post(`${base}/dosing/calibrations`, data)); toast('Saved', 'ok'); } }) } }, 'Enter calibration'));
+      h('button.btn.sm', { type: 'button', 'aria-label': `Enter calibration of the ${name} probe`, on: { click: () => calibrationDialog({ probe: k, save: async (data) => { await ask(api.post(`${base}/dosing/calibrations`, data)); toast('Saved', 'ok'); } }) } }, 'Enter calibration'));
     }))));
   }
   function line(e) {

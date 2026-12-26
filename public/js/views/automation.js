@@ -79,7 +79,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
     const programs = a.doc.programs.filter((p) => p.on);
     const text = a.enabled ? 'Your schedules and rules are running, in Simulation.'
       : !a.simulation ? 'Schedules and rules only run in Simulation for now. Live hardware follows once the controller can enforce the limits by itself. The hub already applies limits and the emergency stop.'
-        : !programs.length ? 'Add a schedule or a rule to begin. Nothing runs until you switch it on.'
+        : !programs.length ? (a.doc.programs.length ? 'All of your schedules and rules are off. Look at each one, and switch on those you want.' : 'Add a schedule or a rule to begin. Nothing runs until you switch it on.')
           : !a.previewed ? 'Next: run a preview below to see what would happen. Then you can switch it on.'
             : 'The preview is done. You can switch it on.';
     const button = a.enabled

@@ -7,7 +7,7 @@ import { lived } from './lived.js';
 import { HttpError } from './security.js';
 import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys, MOST_CHANNELS } from './schema.js';
 import { designFor, TIERS } from './templates.js';
-import { checkDesign, checkSource, endAll, hasLimits, saveDesign } from './automation.js';
+import { checkDesign, checkSource, copySettings, endAll, hasLimits, saveDesign } from './automation.js';
 import { outputFacts } from './automation-format.js';
 import { keepBefore, keysKept, nextRevision, wouldClose } from './design-history.js';
 import { hasDosing, reliesOn } from './dosing-hub.js';
@@ -290,12 +290,16 @@ export function applyDesign(p, design, actor, ip = '', read) {
 }
 
 const MOST_PROJECTS = 50, MOST_BY_AI = 40, DAY_BY_AI = 5;
+/** Is there room for one more, and does it have a name? */
+function roomFor(b) {
+  const all = col.projects.all(), name = S.cleanText(b.name, 80);
+  if (all.length >= MOST_PROJECTS) throw new HttpError(400, 'too_many_projects', `This hub holds up to ${MOST_PROJECTS} projects${all.some((p) => p.archived) ? ', and those in the archive count, too. Delete one that you no longer need' : ''}.`);
+  if (!name) throw new HttpError(400, 'bad_name', 'Give the project a name.');
+  return { all, name };
+}
 /** @param b { name, description, brief, start } and for the owner also { settings, tier } */
 export function createProject(b, actor, ip = '') {
-  const all = col.projects.all(), byAi = actor !== 'owner';
-  if (all.length >= MOST_PROJECTS) throw new HttpError(400, 'too_many_projects', `This hub holds up to ${MOST_PROJECTS} projects${all.some((p) => p.archived) ? ', and those in the archive count, too. Delete one that you no longer need' : ''}.`);
-  const name = S.cleanText(b.name, 80);
-  if (!name) throw new HttpError(400, 'bad_name', 'Give the project a name.');
+  const byAi = actor !== 'owner', { all, name } = roomFor(b);
   const design = designFor(b.start ?? 'empty');
   if (!design) throw new HttpError(400, 'bad_start');
   const decided = decide(b);
@@ -332,6 +336,27 @@ export function createProject(b, actor, ip = '') {
   return p;
 }
 
+/**
+ * A new project that begins with the design of another one. Only what is named here comes along: no equipment, keys, readings,
+ * records, suggestions or permission for an AI. It is in Simulation, and what switches by itself is off.
+ */
+function copyProject(from, b, ip) {
+  const { name } = roomFor(b), at = now(), { description, brief, tier, settings, undecided, designedBy, scene, channels, guide, watched } = structuredClone(from);
+  const p = {
+    id: `p_${S.rid(9)}`, name, description, tier, settings, ...(undecided && { undecided }), brief, created: at, updated: at, revision: 1, designedBy,
+    sim: { enabled: true }, aiControl: false, scene, channels,
+    guide: { ...guide, steps: guide.steps.map((s) => ({ ...s, done: false })) },
+    // What an AI changed and the owner has not seen yet is asked about before the copy goes live, too.
+    ...(watched && { watched: watched.filter((c) => !c.gone) }),
+  };
+  transaction(() => {
+    col.projects.put(p.id, p);
+    copySettings(from, p);
+    audit('owner', 'project_copied', `${p.name}, from ${from.name}`, ip);
+  });
+  return p;
+}
+
 export function registerProjects(route) {
   const get = (ctx) => {
     const p = col.projects.get(ctx.params.id);
@@ -347,6 +372,8 @@ export function registerProjects(route) {
     const b = ctx.body, start = b.start === undefined ? 'empty' : S.plain(b.start);
     return { project: view(createProject({ ...b, start }, 'owner', ctx.ip)) };
   });
+
+  route('POST', '/api/projects/:id/copy', { auth: 'session' }, (ctx) => ({ project: view(copyProject(get(ctx), ctx.body, ctx.ip)) }));
 
   route('GET', '/api/projects/:id', { auth: 'session', shows: true }, (ctx) => ({ project: view(get(ctx)), clock: hubClock() }));
 

@@ -13,7 +13,7 @@ import { Tank, tankFor } from './dosing-sim.js';
 import { newState, noteSent, step, wallClock } from './limits.js';
 import { broadcast, latest } from './telemetry.js';
 import { namesIn, spoken } from './names.js';
-import { OFF, isHubsReason } from './automation-format.js';
+import { NO_BATCH, OFF, isHubsReason } from './automation-format.js';
 
 const now = S.now;
 const LOOSE_MS = 60_000; // a pump that ran on is named for this long after it was seen last, so that one that chatters does not change the text
@@ -91,6 +91,13 @@ function change(d, next, note) {
 }
 
 const isDosing = (d) => ['dosing', 'ending'].includes(d.state?.phase);
+/** The plan for the copy of a project: off, not previewed, for no batch yet, and without anything that was given or calibrated. */
+export function copyPlan(from, to) {
+  const { plan, broken } = of(from);
+  if (broken) throw new HttpError(409, 'dosing_unreadable', 'The saved dosing plan of this project cannot be read. Delete it on the Dosing page first.');
+  if (plan) change(of(to), { plan: { ...structuredClone(plan), batch: NO_BATCH } });
+}
+
 /** The plan that amounts are counted for. Without one it is the last, because its liquids still count for a plan that is made soon after. */
 function countedPlan(d) {
   if (d.plan || typeof d.state?.plan !== 'string') return d.plan;

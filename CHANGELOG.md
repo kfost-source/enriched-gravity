@@ -139,6 +139,7 @@ devices, controllers and AI connections.
 - **A new phone, or a lost one:** the authenticator can be replaced on the Security page, with your password and a code from the old one or a recovery code.
 - **After signing in with a recovery code** the app says how many are left, and the question for an authenticator code says what to do without the app.
 - **Finished projects** can be archived in their settings: they leave the list and keep everything, and nothing in them starts by itself. With seven projects or more, the overview has a field to find one.
+- **Copy a project** as a start for the next one, in its settings. The copy has the design, limits, schedules, rules and dosing plan. It is in Simulation, all of that is switched off until you have looked at it, and controllers, keys, readings, plant records and permissions for AI agents stay behind.
 - **When the last backup is more than a month old,** the overview says so once a month, and the Security page shows its age.
 - **Several alerts** can be acknowledged at once, after a look at the list. Warnings of leak detectors and other on/off sensors, and whatever waits for you, still need a look of their own. The history of alerts can be narrowed down to one project.
 - **Project cards** on the overview show open alerts, and when equipment that is offline was last heard from.
