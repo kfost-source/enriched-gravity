@@ -96,7 +96,7 @@ jobs:
           echo "$SHA256  micropython.tar.xz" | sha256sum --check
           tar -xJf micropython.tar.xz
           cd "micropython-$VERSION"
-          make -s -j4 -C mpy-cross
+          make -s -j4 -C mpy-cross LDFLAGS_EXTRA=-static # static, so that what was kept also starts on another Ubuntu
           for threads in 1 0; do
             make -s -j4 -C ports/unix BUILD=build-threads$threads MICROPY_PY_THREAD=$threads CROSS_COMPILE=i686-linux-gnu- MICROPY_PY_FFI=0 \
               CFLAGS_EXTRA='-DMICROPY_FLOAT_IMPL=MICROPY_FLOAT_IMPL_FLOAT -DMICROPY_MBEDTLS_CONFIG_BARE_METAL=1 -DMICROPY_TRACKED_ALLOC=1' LDFLAGS_EXTRA=-static
