@@ -39,7 +39,8 @@ export function zip(files) {
   return Buffer.concat([...parts, list, end]);
 }
 
-export function registerHardwareFiles(route) {
+/** @param homeAuthority gives the certificate of the address for the home network, or null */
+export function registerHardwareFiles(route, homeAuthority) {
   route('GET', '/api/hardware.zip', { auth: 'session' }, async (ctx) => {
     let files;
     try {
@@ -47,6 +48,9 @@ export function registerHardwareFiles(route) {
     } catch {
       throw new HttpError(404, 'not_found', 'The hardware folder of this hub is not complete. Get it from the project’s page instead.');
     }
+    // With it these programs, and nothing else on their computer, know the hub at its address in the home network.
+    const authority = homeAuthority();
+    if (authority) files.push(['enriched-gravity/hardware/hub-certificate.pem', Buffer.from(authority)]);
     const body = zip(files);
     ctx.res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': body.length, 'Content-Disposition': `attachment; filename="enriched-gravity-hardware-${cfg.version}.zip"`, 'Cache-Control': 'no-store' });
     ctx.res.end(body);

@@ -66,6 +66,7 @@ handler: switching AI control on or off.
 Tables are changed only by adding a numbered upgrade in `server/migrations.js`; the rules are at the
 top of that file. The folder also holds `master.key`, which encrypts the few secrets the hub has to be
 able to read again. A new kind of file in the data folder has to be added to the backup as well.
+`home-network.json` is left out of it on purpose: see `server/home-network.js`.
 
 ## Readings and commands
 

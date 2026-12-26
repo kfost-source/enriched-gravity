@@ -13,7 +13,7 @@ import { col, db, markDatabase } from './store.js';
 import { stopOnSignal } from './shutdown.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
-import { registerAuth, loadSession, allowanceOf, initSetup } from './auth.js';
+import { registerAuth, loadSession, allowanceOf, initSetup, isKnown } from './auth.js';
 import { registerProjects } from './projects.js';
 import { registerChannels } from './channels.js';
 import { registerDesignBack } from './design-back.js';
@@ -35,6 +35,7 @@ import { registerAi } from './ai.js';
 import { registerOnline } from './online.js';
 import { registerLinks, startLinks } from './links.js';
 import { registerHardwareFiles } from './hardware-files.js';
+import { dropStrangers, homeAuthority, homeServer, registerHome, startHome } from './home-network.js';
 
 /* ---------- routes ---------- */
 
@@ -45,6 +46,7 @@ const routes = [];
  *       'session' signed-in owner on a trusted device
  *       'sudo'    signed-in owner who re-proved possession of the authenticator recently
  *       'open'    machine endpoint that authenticates itself (bearer token, node signature, OAuth)
+ * away: whether it also answers at the address for the home network. Unless this says otherwise, 'open' ones do not.
  */
 function route(method, pattern, opts, handler) {
   const keys = [];
@@ -77,7 +79,8 @@ registerOAuth(route);
 registerAi(route);
 registerOnline(route);
 registerLinks(route);
-registerHardwareFiles(route);
+registerHardwareFiles(route, homeAuthority);
+registerHome(route);
 
 /* ---------- static files: an exact allow-list built at start-up, so no path can escape ---------- */
 
@@ -158,7 +161,8 @@ async function serveModel(req, res, m) {
 }
 
 function serveStatic(req, res, pathname) {
-  if (models.has(pathname)) return serveModel(req, res, models.get(pathname));
+  // They are large. In a home network, somebody who asks for many and reads none could fill the memory.
+  if (models.has(pathname)) return req.home && !req.known ? plain(res, 403, 'Sign in first') : serveModel(req, res, models.get(pathname));
   const f = statics.get(SPA_PATHS.has(pathname) ? '/index.html' : pathname);
   if (!f) return plain(res, 404, 'Not found');
   if (req.method !== 'GET' && req.method !== 'HEAD') return plain(res, 405, 'Method not allowed');
@@ -187,8 +191,9 @@ const API_PREFIX = /^\/(api\/|mcp$|oauth\/(token|register)$|\.well-known\/)/;
 async function handle(req, res) {
   S.securityHeaders(res);
 
+  const at = req.home ?? cfg; // the address that was asked: the hub's own, or the one for the home network
   // Host allow-list: defeats DNS rebinding and stray virtual-host traffic.
-  if (!cfg.allowedHosts.has(String(req.headers.host || '').toLowerCase())) return plain(res, 421, 'Misdirected request');
+  if (!at.allowedHosts.has(String(req.headers.host || '').toLowerCase())) return plain(res, 421, 'Misdirected request');
   if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return plain(res, 405, 'Method not allowed');
   if (req.url.length > 2048) return plain(res, 414, 'URI too long');
 
@@ -199,11 +204,12 @@ async function handle(req, res) {
     return plain(res, 400, 'Bad request');
   }
   const pathname = url.pathname;
+  if (req.home && pathname === '/oauth/authorize') return plain(res, 404, 'Not found');
   if (!API_PREFIX.test(pathname)) return serveStatic(req, res, pathname);
 
   const ip = S.clientIp(req);
   let match = null;
-  const ctx = { req, res, url, query: url.searchParams, params: {}, body: null, raw: null, ip, shell, cookies: S.parseCookies(req) };
+  const ctx = { req, res, at, url, query: url.searchParams, params: {}, body: null, raw: null, ip, shell, cookies: S.parseCookies(req) };
   try {
     const allowance = allowanceOf(ctx);
     const crowded = !!allowance && !S.rateLimit(allowance, 600, 60_000);
@@ -222,6 +228,7 @@ async function handle(req, res) {
     // The emergency stop and switching off still work for the signed-in owner, however much was asked of the hub.
     if (crowded && !match?.opts.urgent) throw tooMany();
     ctx.crowded = crowded;
+    if (req.home && match && !(match.opts.away ?? match.opts.auth !== 'open')) throw new HttpError(404, 'not_found', 'The hub does this only at its own address.');
     if (!match) throw new HttpError(pathKnown ? 405 : 404, pathKnown ? 'method_not_allowed' : 'not_found');
     const { opts } = match;
 
@@ -230,7 +237,7 @@ async function handle(req, res) {
       const sfs = req.headers['sec-fetch-site'];
       if (sfs && sfs !== 'same-origin' && !(sfs === 'none' && req.method === 'GET')) throw new HttpError(403, 'cross_site');
       if (UNSAFE.has(req.method)) {
-        if (!cfg.allowedOrigins.has(req.headers.origin)) throw new HttpError(403, 'bad_origin');
+        if (!at.allowedOrigins.has(req.headers.origin)) throw new HttpError(403, 'bad_origin');
         if (req.headers['x-eg-request'] !== 'fetch') throw new HttpError(403, 'csrf');
       }
       loadSession(ctx, req.headers['x-eg-background'] === '1' || /\/stream$/.test(url.pathname));
@@ -306,6 +313,7 @@ server.listen(cfg.port, cfg.host, () => {
   startAlerts();
   startNotify();
   startBackups();
+  startHome(listener, (req) => isKnown({ at: req.home, cookies: S.parseCookies(req) }));
 });
 
 server.on('error', (e) => {
@@ -314,4 +322,4 @@ server.on('error', (e) => {
   process.exit(1);
 });
 // The running times come right before the end: outputs still count while the hub waits.
-stopOnSignal({ server, live, finish: [stopBackups, () => removalsEnded(3000), saveRunningTimes, saveClock, markDatabase, () => db.close()] });
+stopOnSignal({ servers: () => [server, homeServer()].filter(Boolean), live, first: dropStrangers, finish: [stopBackups, () => removalsEnded(3000), saveRunningTimes, saveClock, markDatabase, () => db.close()] });

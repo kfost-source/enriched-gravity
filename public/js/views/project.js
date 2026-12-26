@@ -750,12 +750,13 @@ export function projectView(main, id, firstTab, known, saved = null) {
         try {
           const r = await api.post(`/api/projects/${id}/nodes`, { name: name.value });
           close();
-          const env = `EG_URL=${session.state.origin}\nEG_NODE_ID=${r.node.id}\nEG_NODE_KEY=${r.key}\n`;
+          const env = `EG_URL=${session.state.home ?? session.state.origin}\nEG_NODE_ID=${r.node.id}\nEG_NODE_KEY=${r.key}\n`;
           modal({ title: 'Key for the controller (shown once)', wide: true, body: h('div.col.gap-lg',
             h('div.notice.warn', icon('key'), h('span', 'Copy this now and put it only on the controller. The hub keeps it encrypted and will not show it again. Never paste it into a chat.')),
             h('div', h('span.eyebrow', 'Save as node.env next to eg_node.py (chmod 600)'), h('pre.codeblock.mt', env)),
             h('button.btn', { type: 'button', on: { click: () => copyText(env, 'Settings copied') } }, icon('copy', 15), 'Copy settings'),
-            h('div', h('span.eyebrow', 'Then, on the controller'), h('pre.codeblock.mt', 'python3 eg_node.py --env node.env --simulate   # test the link with simulated readings\npython3 eg_node.py --env node.env              # real sensors: fill in read_sensors()'))),
+            h('div', h('span.eyebrow', 'Then, on the controller'), h('pre.codeblock.mt', 'python3 eg_node.py --env node.env --simulate   # test the link with simulated readings\npython3 eg_node.py --env node.env              # real sensors: fill in read_sensors()')),
+            session.state.home ? h('p.hint', `This is the hub’s address for your home network. Take eg_node.py from the download under “A program fetches them”, because it brings the certificate for that address. On the hub’s own computer, use ${session.state.origin} instead. A small board such as an ESP32 needs a public address.`) : null),
             actions: [{ label: 'I saved it', kind: 'primary' }] });
           await reload();
           drawTab();

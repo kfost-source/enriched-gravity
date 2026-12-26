@@ -120,9 +120,9 @@ export function totpAt(secret, counter) {
   const n = (((h[o] & 0x7f) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3]) % 1_000_000;
   return String(n).padStart(6, '0');
 }
-/** Returns the matched time-step, or null. A step can be used once (replay protection). */
-export function totpVerify(secret, code, lastCounter = 0) {
-  const c = Math.floor(now() / 30_000);
+/** Returns the matched time-step, or null. A step can be used once (replay protection). `at`: when the code arrived. */
+export function totpVerify(secret, code, lastCounter = 0, at = now()) {
+  const c = Math.floor(at / 30_000);
   let hit = null;
   for (const k of [c, c - 1, c + 1]) {
     if (safeEqual(totpAt(secret, k), code) && k > lastCounter && hit === null) hit = k;
@@ -176,7 +176,7 @@ setInterval(() => {
 const withoutPort = (at) => /^\[(.+)\](:\d+)?$/.exec(at)?.[1] ?? /^(\d+\.\d+\.\d+\.\d+):\d+$/.exec(at)?.[1] ?? at;
 
 export function clientIp(req) {
-  if (cfg.trustProxy) {
+  if (cfg.trustProxy && !req.home) {
     const xff = String(req.headers['x-forwarded-for'] || '')
       .split(',')
       .map((s) => s.trim())
@@ -211,7 +211,7 @@ export function parseCookies(req) {
 
 export function setCookie(res, name, value, maxAgeSec) {
   const attrs = [`${name}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${Math.floor(maxAgeSec)}`];
-  if (cfg.secure) attrs.push('Secure');
+  if ((res.req.home ?? cfg).secure) attrs.push('Secure');
   const prev = res.getHeader('Set-Cookie') || [];
   res.setHeader('Set-Cookie', [...(Array.isArray(prev) ? prev : [prev]), attrs.join('; ')]);
 }
@@ -246,6 +246,7 @@ export function securityHeaders(res) {
     'Permissions-Policy',
     'accelerometer=(), camera=(), geolocation=(), gyroscope=(), microphone=(), payment=(), usb=()',
   );
+  // Not at the address for the home network: the rule would also reach other programs that this computer serves under its name.
   if (cfg.secure) res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
 }
 

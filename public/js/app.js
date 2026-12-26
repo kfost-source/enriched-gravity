@@ -113,7 +113,7 @@ function drawProjectNav() {
   document.documentElement.style.setProperty('--tabs', NAV.length + projects.length); // for tabs of equal width
   for (const a of projectNavEl.children) mark(a, here === a.hash || here.startsWith(`${a.hash}/`));
   mark(flagEl, here === '#/alerts');
-  for (const a of navEl.children) mark(a, a.getAttribute('href') === (here === '#/online' ? '#/ai' : here.split('/', 2).join('/'))); // going online is opened from there
+  for (const a of navEl.children) mark(a, a.getAttribute('href') === (here.startsWith('#/online') ? '#/ai' : here.split('/', 2).join('/'))); // going online is opened from there
   // With tabs on top, many projects do not fit: keep the open one in sight.
   const open = projectNavEl.querySelector('.active');
   if (open && projectNavEl.scrollWidth > projectNavEl.clientWidth && open !== shownTab) projectNavEl.scrollLeft = open.offsetLeft - projectNavEl.offsetLeft - Math.min(40, (projectNavEl.clientWidth - open.offsetWidth) / 2);
@@ -146,7 +146,7 @@ function shell() {
       projectNavEl,
       h('div.side-foot',
         h('div.who.col', { style: { gap: '4px' } },
-          h('span.chip', { class: st.secure ? 'ok' : '', 'data-tip': `${st.secure ? 'The connection to the hub is encrypted.' : 'The hub can only be reached from this computer. The connection is not encrypted.'} Signed in as ${st.username} on ${st.device.name}.` }, icon('lock', 13), h('span.lbl', st.secure ? 'Encrypted (HTTPS)' : 'This computer only (HTTP)')),
+          h('span.chip', { class: st.secure ? 'ok' : '', 'data-tip': `${st.secure ? 'The connection to the hub is encrypted.' : 'This page goes to the hub on the same computer, over no network, so it needs no encryption.'} Signed in as ${st.username} on ${st.device.name}.` }, icon('lock', 13), h('span.lbl', st.secure ? 'Encrypted (HTTPS)' : 'On this computer (HTTP)')),
           h('span.muted.lbl', `${st.username} · ${st.device.name}`)),
         h('div.row', menuButton(), h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Sign out', 'data-tip': 'Sign out on this device.', on: { click: signOut } }, icon('out', 15), h('span.lbl', 'Sign out'))))),
     mainEl, spoken);
@@ -171,9 +171,9 @@ async function route() {
   clear(mainEl).append(linkBar, page);
   drawLink();
   window.scrollTo(0, 0);
-  const open = async (load, name) => {
+  const open = async (load, name, ...more) => {
     const view = await load();
-    return mine === visit ? view[name](page) : null;
+    return mine === visit ? view[name](page, ...more) : null;
   };
   try {
     let next = null;
@@ -182,7 +182,7 @@ async function route() {
     else if (a === 'alerts') { next = alertsView(page, refreshAlerts); next.onAlerts(alerts); refreshAlerts().catch(() => {}); }
     else if (a === 'new') next = await open(later.newproject, 'newProjectView');
     else if (a === 'ai') next = await open(later.ai, 'aiView');
-    else if (a === 'online') next = await open(later.online, 'onlineView');
+    else if (a === 'online') next = await open(later.online, 'onlineView', b);
     else if (a === 'security') next = await open(later.security, 'securityView');
     else if (a === 'settings') next = await open(later.settings, 'settingsView');
     else location.hash = '#/';

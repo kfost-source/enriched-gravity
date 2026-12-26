@@ -94,7 +94,7 @@ and approve as that same user: nobody else can read `approved.json`.
 
 ## The program at home
 
-For a hub that runs somewhere else, such as on a web server. It needs a computer at home that is always on (a Raspberry Pi will do),
+For a hub that runs somewhere else, such as on a web server or on another computer in the same house. It needs a computer at home that is always on (a Raspberry Pi will do),
 with Python 3.8 or newer and this project's folder.
 
 ```bash
@@ -102,7 +102,9 @@ python3 hardware/home.py https://YOUR-HUB CODE     # Windows: py hardware\home.p
 python3 hardware/home.py                           # from then on
 ```
 
-The hub shows the first line with its own address and a one-time code. The program then:
+The hub shows the first line with its own address and a one-time code. If the hub is on another computer in the same house,
+[open it to your home network](../README.md#in-the-same-house) first, and then download this folder on the Hardware tab: that download has a file
+`hub-certificate.pem`, by which these programs know the hub. Nothing else on the computer trusts it. The program then:
 
 1. swaps the code for a key of its own, and keeps it in `enriched-gravity-home` in your user folder. The hub learns the computer's name, or what you give with `--name`;
 2. asks for your MQTT server and looks for devices there, then for [Wi-Fi devices](#wi-fi-devices-without-a-server), [devices with Modbus](#solar-inverters-batteries-and-power-meters), and for your [Home Assistant](#home-assistant). None of them is needed;

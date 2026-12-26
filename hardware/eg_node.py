@@ -132,6 +132,7 @@ def fail_safe():
 
 MAX_AGE = 30 * 86400  # seconds. The hub takes no larger age, so an older reading has an unknown one
 AGENT = "enriched-gravity-node/1"  # some web hosts turn away Python's own name
+HUB_CERTIFICATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hub-certificate.pem")
 
 
 class NodeError(Exception):
@@ -204,6 +205,12 @@ class Node:
         self.declined = {}      # command -> why it was not carried out, for the next message
         # Default context = system CA store, hostname checking and certificate validation ON.
         self.tls = ssl.create_default_context() if parsed.scheme == "https" else None
+        # A hub in the same house puts the certificate of its address there into the download. It counts for this program only.
+        if self.tls and os.path.exists(HUB_CERTIFICATE):
+            try:
+                self.tls.load_verify_locations(HUB_CERTIFICATE)
+            except (OSError, ValueError) as e:
+                raise NodeError(f"{HUB_CERTIFICATE} is damaged. Download the programs again from the hub's Hardware tab") from e
 
     def _sign(self, message):
         return hmac.new(self.key, message.encode(), hashlib.sha256).hexdigest()

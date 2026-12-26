@@ -49,5 +49,5 @@ function check() {
 }
 
 export function registerHealth(route) {
-  route('GET', '/api/health', { auth: 'open' }, () => (check() ? { status: 'ok' } : { __status: 503, status: 'failing' }));
+  route('GET', '/api/health', { auth: 'open', away: true }, () => (check() ? { status: 'ok' } : { __status: 503, status: 'failing' }));
 }

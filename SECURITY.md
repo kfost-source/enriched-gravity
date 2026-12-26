@@ -509,10 +509,40 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   in the router. The names that go to the hub contain the maker, the model and what the device
   calls its inputs, not its serial number or address.
 
+## The address for your home network
+
+The hub can answer at a second address in the owner's home network ([README](README.md#in-the-same-house)). It is off by default.
+Opening it needs a code from the authenticator app, on the hub's own computer. Closing it needs no code and cuts all of its connections.
+
+- **Who can reach it.** The hub listens on the one address that the computer has in the network that was chosen, which must be a private one (10.x, 172.16.x to
+  172.31.x or 192.168.x). It drops connections from outside that network before it does any work for them. If the computer is in several networks, the owner
+  has to say which one is the home network, because a VPN can look like one. In another network, or if the computer is in the same one in another way (such as by cable instead of Wi-Fi), it is closed. A network elsewhere that uses the same numbers can't be told from yours, so close it before you take the computer along.
+- **What they can do there.** Everybody in your home network sees the sign-in page, as visitors of a public hub do. The same checks apply: password,
+  authenticator code, approved device, limits for attempts, `Host` and `Origin`. The first set-up, AI connections (`/mcp`, `/oauth`) and secret
+  addresses for readings are not there. Controllers are, because their messages are signed. An AI connection can be managed from there, but no AI app connects there.
+- **What they can disturb.** Strangers have limits of their own for connections, requests, attempts to sign in and codes for pairing, so they can't use up what
+  the hub's own address, an approved browser or a paired controller needs. The large files of the machine models are only for approved browsers. But whoever is in the network can still fill it or this
+  address, so that a phone that was never approved, one that has just got a new number from the router, or a controller that the hub did not hear in the last hour gets no answer for a while. A controller then keeps to its own limits, as with any lost connection.
+- **The certificate.** Phones accept a certificate from their owner only if it is an authority. The hub makes one that says, marked critical, that
+  it counts only for this computer's name and its home network. With it the hub signs its own certificates for ten years, and then forgets the authority's
+  key: it is never written down. So even a device that ignores that limit can't be tricked with it later.
+- **The hub's own key** is in `data/home-network.json`, readable by the hub's user only and sealed with the master key. It is in no log and no download. Backups
+  leave it out on purpose: on another computer a restored hub starts closed, and a restore on the same one changes nothing about it. If you copy the whole
+  data folder by hand instead, the copy opens in a network with the same numbers.
+  If somebody may have read the data folder, make a new certificate on the page and remove the old one from your devices.
+- **How the certificate gets to the phone matters.** The hub does not offer it over the network, because somebody there could exchange it for their own. Send
+  it yourself, and never install one that reaches you in another way. If a browser warns about the hub's certificate, don't go on.
+- **Always open it from a bookmark, the home screen or the code.** If somebody types the name without `https://`, a browser may first ask
+  without encryption, and anyone in that network could answer. The hub sends no HSTS there, because that rule would also break other programs that the
+  same computer serves under its name.
+- **A Raspberry Pi** trusts the certificate only inside the program from the download.
+- **Not tried yet:** a real iPhone, Android phone, Raspberry Pi, Windows firewall or home router. Tests check with OpenSSL and Python that a
+  certificate for another name is refused, and Chromium was tried by hand. Safari and Firefox were not, so don't rely on the limit there: it is a second line behind the key that is thrown away.
+
 ## Before you go online
 
 - [ ] Use HTTPS with a real certificate, and set `EG_ORIGIN` to the exact public address.
-- [ ] Prefer a private network (WireGuard or similar) if you do not need cloud connectors.
+- [ ] Use [the address for your home network](#the-address-for-your-home-network) instead if you only need your own devices in the same house.
 - [ ] Run the hub as an unprivileged user; keep `data/` readable by that user only.
 - [ ] Make a backup now and then, keep a copy away from the hub, and keep its passphrase and the
       recovery codes offline.

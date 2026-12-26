@@ -6,15 +6,15 @@ import { TAGLINE } from '../catalog.js';
 import { qrMatrix, qrPath } from '../qr.js';
 import { chosenRestore } from '../restored.js';
 
-/** The enrolment link as a scannable code. Drawn locally: nothing is fetched and nothing leaves the page. */
-function qrFigure(text) {
+/** A text as a scannable code, first of all the enrolment link. Drawn locally: nothing is fetched and nothing leaves the page. */
+export function qrFigure(text, name = 'QR code for your authenticator app', caption = 'Scan with your authenticator app') {
   try {
     const q = qrMatrix(text), side = q.size + 8; // four light modules of quiet zone on every side
     return h('figure.qr',
-      s('svg', { viewBox: `0 0 ${side} ${side}`, role: 'img', 'aria-label': 'QR code for your authenticator app', 'shape-rendering': 'crispEdges' },
+      s('svg', { viewBox: `0 0 ${side} ${side}`, role: 'img', 'aria-label': name, 'shape-rendering': 'crispEdges' },
         s('rect', { width: side, height: side, fill: '#ffffff' }),
         s('path', { d: qrPath(q), fill: '#000000' })),
-      h('figcaption', 'Scan with your authenticator app'));
+      h('figcaption', caption));
   } catch {
     return null; // the key below still works
   }

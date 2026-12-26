@@ -596,7 +596,7 @@ def root_for(url):
         if not left:
             raise DeviceError("this Python knows no certificate authorities. On a Mac, run Install Certificates.command in the folder of Python. On Linux, install the package ca-certificates")
         if not answers(left):
-            raise DeviceError("this computer does not trust the hub's certificate, so the board cannot either. Is the address right?")
+            raise DeviceError("this computer does not trust the hub's certificate, so the board cannot either. Is the address right? The hub's address for the home network does not work for small boards: they need a public one")
         while len(left) > 1:
             half = left[:len(left) // 2]
             left = half if answers(half) else left[len(half):]

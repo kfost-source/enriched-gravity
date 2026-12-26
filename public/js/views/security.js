@@ -14,6 +14,7 @@ const EVENTS = { // every event the hub writes, see test/event-names.test.js
   dosing_continued: 'Dosing continued', dosing_off: 'Dosing switched off', dosing_on: 'Dosing switched on', dosing_plan_changed: 'Dosing plan changed', dosing_plan_deleted: 'Dosing plan deleted',
   link_created: 'Address for equipment made', link_readings: 'Readings of equipment chosen', source_forgotten: 'The last word of a source forgotten', link_removed: 'Equipment removed', link_renewed: 'New address for equipment made',
   login: 'Signed in', login_failed: 'Sign-in failed', login_throttled: 'Sign-in slowed down after too many tries', logout: 'Signed out', session_ended: 'Sign-in ended', machine_request: 'Request to the machine', node_created: 'Controller added', node_removed: 'Controller removed',
+  home_opened: 'Opened to the home network', home_closed: 'Closed to the home network',
   messages_added: 'Place for messages added', messages_changed: 'Messages changed', messages_off: 'Messages switched off', messages_on: 'Messages switched on', messages_removed: 'Place for messages removed', messages_test: 'Test message sent',
   oauth_approved: 'AI connection approved', oauth_client_refused: 'AI app refused', oauth_client_registered: 'AI app asked to connect', oauth_connected: 'AI connected', oauth_denied: 'AI connection refused', oauth_refresh_retry: 'AI asked for its access again', oauth_refresh_reuse: 'AI connection ended, because an old key was used',
   oauth_registration_flood: 'Too many AI apps asked to connect', output_limits_refused: 'A controller refused the limits', pairing_opened: 'Pairing code made', pairing_window: 'Pairing window',
@@ -58,7 +59,7 @@ export async function securityView(main) {
     const check = (ok, title, text) => h('div.row.top', h('span.chip', { class: ok ? 'ok' : 'warn' }, icon(ok ? 'check' : 'alert', 13), ok ? 'OK' : 'Check'), h('div', h('b', title), h('div.small.muted', text)));
     const posture = h('section.card', h('span.eyebrow', 'Protection'), h('h2', { style: { margin: '6px 0 14px' } }, 'How this hub is protected'),
       h('div.col.gap-lg',
-        check(true, 'Connection', p.https ? `Always encrypted (HTTPS), at ${p.origin}.` : `Only this computer can reach the hub, at ${p.origin}, so nothing travels over a network. From other devices it can only be reached over an encrypted address (HTTPS).`),
+        check(true, 'Connection', p.https ? `Always encrypted (HTTPS), at ${p.origin}.` : p.home ? h('span', `This computer uses ${p.origin}, so nothing of that travels over a network. In your home network the hub also answers, always encrypted (HTTPS), at ${p.home}. `, h('a.in-text', { href: '#/online' }, 'Look at it or close it')) : `Only this computer can reach the hub, at ${p.origin}, so nothing travels over a network. From other devices it can only be reached over an encrypted address (HTTPS).`),
         check(true, 'One owner, two locks', 'There is one account, and every sign-in needs the password and a code from the authenticator app. No other account can be made.'),
         check(true, 'Trusted devices only', 'A correct password and code are not enough on a new device: you approve it from one you already trust.'),
         check(true, 'Protected in the browser', 'The browser runs only the hub’s own program files. Other websites cannot show this app inside theirs or act in your name.'),

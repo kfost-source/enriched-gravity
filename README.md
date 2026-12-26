@@ -248,12 +248,36 @@ anything else: see [hardware/README.md](hardware/README.md).
 
 ## Going online
 
-The hub's own **Going online** page (linked from *AI connection*) goes through this step by step,
-says what being public means, and checks the address afterwards. It changes nothing by itself.
+On your own machine the hub listens on `127.0.0.1` over plain HTTP, and nothing else can reach it.
+The **Going online** page (linked from *AI connection*) has the steps for changing that.
 
-On your own machine the hub listens on `127.0.0.1` over plain HTTP. **It refuses to start on any
-other address without HTTPS.** To reach it from other devices or from Claude or ChatGPT, give
-it a domain name and TLS.
+### In the same house
+
+For your phone, a tablet or a Raspberry Pi in your home network: open **Going online**, press **Open to my home network** and give a
+code from your authenticator app. The hub then also answers at a second address, such as `https://workshop.local:8788`. That one is always encrypted.
+`http://localhost:8787` stays as it is, so you approve the phone from the computer, and controllers and AI apps need no change.
+
+1. Save the hub's certificate on that page and install it on the phone. The page has the steps for iPhone, Android and other computers.
+2. Scan the code on the page with the phone, and sign in.
+3. Approve the phone on the computer, under **Security**.
+
+For a Raspberry Pi there is nothing to install: the program that you download on the **Hardware** tab brings the certificate with it.
+
+- **It is closed until you open it**, and one press closes it again.
+- **It answers only in the network in which you opened it.** In another Wi-Fi it is closed by itself, and also when the computer changes from Wi-Fi to a cable: open it again there. If your computer is in several networks, the page asks which
+  one is your home network. Never choose one of a VPN.
+- **The certificate stays good for ten years**, also when your router gives the computer another number. In a network of more than about a thousand
+  addresses, that can fail for the address with the number. The one with the name goes on.
+- **Your computer's firewall may ask or be in the way.** The page says what to allow. The hub never changes the firewall or the router.
+- AI connections, secret addresses for readings and small boards such as an ESP32 cannot use this address.
+
+What it protects against, and what it does not, is in [SECURITY.md](SECURITY.md#the-address-for-your-home-network). It has not been tried
+with a real phone yet.
+
+### From anywhere
+
+**The hub refuses to start on any other address without HTTPS.** To reach it from anywhere, or from Claude or ChatGPT, give
+it a domain name and TLS. The page goes through this step by step, says what being public means, and checks the address afterwards.
 
 **On a web server**, so that the dashboard opens from anywhere: one command starts the hub in a container with its own
 HTTPS certificate. See [docs/hosting.md](docs/hosting.md).
@@ -287,8 +311,8 @@ Once the hub has a new address, it only answers there. Your browser counts as a 
 recovery code ready for the first sign-in. Controllers need the new address, and AI apps must be
 connected again.
 
-If you only need your own devices (not Claude or ChatGPT), a private overlay network
-such as WireGuard keeps the hub off the public internet entirely. That is the safest option.
+If you only need your own devices in the same house, [open the hub to your home network](#in-the-same-house) instead. That keeps it off
+the public internet entirely, and is the safest option.
 
 Before exposing it, read the checklist in [SECURITY.md](SECURITY.md#before-you-go-online).
 
@@ -303,7 +327,7 @@ All settings are environment variables, read once at start-up.
 | `EG_ORIGIN` | `http://localhost:<port>` | The exact public address. Must be `https://` unless it is loopback. Also the only accepted `Host` and `Origin`. |
 | `EG_TLS_CERT`, `EG_TLS_KEY` | – | Serve HTTPS directly (TLS 1.2+). |
 | `EG_TRUST_PROXY` | off | Set to `1` only when a reverse proxy you control is directly in front (uses `X-Forwarded-For` for rate limits and the audit trail). |
-| `EG_DATA_DIR` | `./data` | SQLite database, master key and setup token. Created with owner-only permissions. |
+| `EG_DATA_DIR` | `./data` | SQLite database, master key, setup token and the certificate for your home network. Created with owner-only permissions. |
 | `EG_MASTER_KEY` | generated | 64 hex characters. Encrypts the authenticator secret and node keys at rest. If unset, a key is generated in `data/master.key`. |
 | `EG_SESSION_IDLE_MIN` | `480` | Sign-ins end after this much inactivity. |
 | `EG_SESSION_MAX_DAYS` | `14` | Absolute sign-in lifetime. |

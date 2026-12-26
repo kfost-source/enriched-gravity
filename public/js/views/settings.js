@@ -36,7 +36,7 @@ export function settingsView(main) {
     appearanceCard(),
     h('section.card.mt', h('h2', 'This sign-in'),
       h('dl.kv.left.mt', h('dt', 'Signed in as'), h('dd', st.username), h('dt', 'Device'), h('dd', st.device.name),
-        h('dt', 'Connection'), h('dd', st.secure ? 'Encrypted (HTTPS)' : 'This computer only (HTTP)')),
+        h('dt', 'Connection'), h('dd', st.secure ? 'Encrypted (HTTPS)' : 'On this computer (HTTP)')),
       h('p.mt', h('a', { href: '#/security' }, 'Devices and sign-ins are on the Security page'))),
     h('section.card.mt', h('div.row.between.wrap', h('div.grow', h('h2', 'Backups'), h('p.muted', 'Everything on this hub in one encrypted file, in case the hub or its disk is lost.')), h('a.btn', { href: '#/security/backups' }, icon('save', 15), 'Backup and restore'))),
     h('section.card.mt.about', h('h2', 'About'),

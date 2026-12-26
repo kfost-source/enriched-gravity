@@ -37,14 +37,14 @@ function watch(look) {
 }
 const waiting = (text) => h('div.notice.waiting', { role: 'status' }, h('span.dot.pulse'), h('span', text));
 
-/** What a hub's address means for equipment that is somewhere else. `local`: what still works on the hub's own computer. */
+/** What a hub's address means for equipment that is somewhere else. `local`: what still works on the hub's own computer, for what could also use the address for the home network. */
 function reachNote(local = '') {
   const { hostname } = new URL(session.state.origin);
   const own = ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
   if (!own && !/\.(local|lan|home|internal|test)$|^(10|127|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(hostname)) return null;
   return h('div.notice.warn', icon('alert'), h('span', own
-    ? `This hub only answers on its own computer (localhost), so nothing else can reach it yet. ${local}`
-    : `This hub’s address (${hostname}) only works inside your own network, so equipment elsewhere cannot reach it. `, h('a.in-text', { href: '#/online' }, 'How to go online')));
+    ? session.state.home ? 'What sends by itself cannot use the hub’s address for the home network, because it does not know the hub’s certificate. It needs a public address. ' : `This hub only answers on its own computer (localhost), so nothing else can reach it yet. ${local}`
+    : `This hub’s address (${hostname}) only works inside your own network, so equipment elsewhere cannot reach it. `, h('a.in-text', { href: local ? '#/online' : '#/online/anywhere' }, local ? 'Use this hub from other devices' : 'How to go online')));
 }
 
 /**
@@ -288,6 +288,7 @@ export function connectSection(host, app) {
     }
     const until = performance.now() + r.seconds * 1000, before = new Set(app.project().nodeList.map((n) => n.id));
     const left = h('span.num'), news = h('div', waiting(h('span', 'Waiting for the program. Time left for the code: ', left)));
+    const address = session.state.home ?? session.state.origin;
     const both = (name, line) => h('div.mt', h('span.eyebrow', name), copyRow(line, r.code));
     const tick = () => { const s = Math.max(0, Math.round((until - performance.now()) / 1000)); left.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
     tick();
@@ -295,15 +296,16 @@ export function connectSection(host, app) {
     let node = null;
     const m = modal({
       title: 'Connect a program at your equipment', wide: true,
-      body: h('div.col.gap-lg', reachNote('The program works on that computer. For any other one, first see: '),
+      body: h('div.col.gap-lg', session.state.home ? null : reachNote('The program works on that computer. For any other one, first see: '),
         steps([
           h('span', 'Choose a computer near the equipment that stays on, such as a Raspberry Pi. It needs Python 3.8 or newer, and nothing else.'),
           h('span', 'Get the program and unpack it there: ', h('div.mt', h('a.btn.sm', { href: '/api/hardware.zip', download: '' }, icon('save', 14), 'Download the program'))),
           h('div', 'In a terminal, go into the unpacked folder “enriched-gravity” and run this line. The code in it works once.',
-            both('Mac and Linux', `python3 hardware/home.py ${session.state.origin} ${r.code}`), both('Windows', `py hardware\\home.py ${session.state.origin} ${r.code}`)),
+            both('Mac and Linux', `python3 hardware/home.py ${address} ${r.code}`), both('Windows', `py hardware\\home.py ${address} ${r.code}`)),
           'The program asks what you have, such as an MQTT server, Wi-Fi plugs or a solar inverter, and shows what it finds. After your yes it sends the names, and you choose here.',
         ]),
-        h('p.hint', 'To start the program again later, run the same line without the address and the code.')),
+        h('p.hint', 'To start the program again later, run the same line without the address and the code.'),
+        session.state.home ? h('p.hint', `This is the hub’s address for your home network. The download brings the certificate for it. On the hub’s own computer, use ${session.state.origin} instead.`) : null),
       actions: [{ label: 'Close' }], onClose: () => { stop(); clearInterval(clock); },
     });
     footOf(m).prepend(news);
