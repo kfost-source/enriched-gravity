@@ -4,8 +4,8 @@
 
     python3 board.py https://hub.example.org CODE
 
-The app shows the address and the one-time code: project, Hardware tab, "It is on a network of its own".
-Everything else is asked. See micropython/README.md.
+The app shows the address and the one-time code: project, Hardware tab, "My own controller board",
+"Set up a small board". Everything else is asked. See micropython/README.md.
 
 NEVER TRIED WITH A REAL BOARD by this project, only with a pretend one.
 

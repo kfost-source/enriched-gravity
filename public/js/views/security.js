@@ -55,11 +55,11 @@ export async function securityView(main) {
     };
 
     /* ----- posture ----- */
-    const p = d.posture;
+    const p = d.posture, alone = !p.https && !p.home;
     const check = (ok, title, text) => h('div.row.top', h('span.chip', { class: ok ? 'ok' : 'warn' }, icon(ok ? 'check' : 'alert', 13), ok ? 'OK' : 'Check'), h('div', h('b', title), h('div.small.muted', text)));
     const posture = h('section.card', h('span.eyebrow', 'Protection'), h('h2', { style: { margin: '6px 0 14px' } }, 'How this hub is protected'),
       h('div.col.gap-lg',
-        check(true, 'Connection', p.https ? `Always encrypted (HTTPS), at ${p.origin}.` : p.home ? h('span', `This computer uses ${p.origin}, so nothing of that travels over a network. In your home network the hub also answers, always encrypted (HTTPS), at ${p.home}. `, h('a.in-text', { href: '#/online' }, 'Look at it or close it')) : `Only this computer can reach the hub, at ${p.origin}, so nothing travels over a network. From other devices it can only be reached over an encrypted address (HTTPS).`),
+        check(true, 'Connection', p.https ? `Always encrypted (HTTPS), at ${p.origin}.` : p.home ? h('span', `This computer uses ${p.origin}, so nothing of that travels over a network. In your home network the hub also answers, always encrypted (HTTPS), at ${p.home}. `, h('a.in-text', { href: '#/online' }, 'Look at it or close it')) : h('span', `Only this computer can reach the hub, at ${p.origin}, so nothing travels over a network. From other devices it can only be reached over an encrypted address (HTTPS). `, h('a.in-text', { href: '#/online' }, 'Use it from a phone or another computer'))),
         check(true, 'One owner, two locks', 'There is one account, and every sign-in needs the password and a code from the authenticator app. No other account can be made.'),
         check(true, 'Trusted devices only', 'A correct password and code are not enough on a new device: you approve it from one you already trust.'),
         check(true, 'Protected in the browser', 'The browser runs only the hub’s own program files. Other websites cannot show this app inside theirs or act in your name.'),
@@ -102,7 +102,7 @@ export async function securityView(main) {
             ? [h('button.btn.sm', { type: 'button', on: { click: () => rename(dev) } }, 'Rename'),
               h('button.btn.sm.danger', { type: 'button', on: { click: async () => { if (await confirmDialog(`Revoke “${dev.name}”?`, dev.current ? 'This is the device you are using: you will be signed out and it will need approval again.' : 'It is signed out immediately and will need approval again.', 'Revoke')) act(() => api.post(`/api/devices/${dev.id}/revoke`))(); } } }, 'Revoke')]
             : h('button.btn.sm', { type: 'button', on: { click: act(() => api.del(`/api/devices/${dev.id}`)) } }, 'Forget'))))))))),
-      h('p.hint.mt', 'To add a device: sign in on it, then approve it here by typing the code it displays.'));
+      h('p.hint.mt', alone ? ['To add a device, first ', h('a.in-text', { href: '#/online' }, 'let it reach this hub'), '. Then sign in on it, and approve it here by typing the code it displays.'] : 'To add a device: sign in on it, then approve it here by typing the code it displays.'));
 
     /* ----- sessions ----- */
     const names = new Map(d.devices.map((x) => [x.id, x.name]));

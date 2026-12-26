@@ -12,7 +12,7 @@ or Pico W, see [micropython/README.md](micropython/README.md): `board.py` sets o
 
 `eg_node.py` needs Python 3.8+ and nothing else.
 
-1. In the hub: project → **Hardware** → **Add controller**. Save the three lines it shows as `node.env`
+1. In the hub: project → **Hardware** → **Add controller** → **Create key**. Save the three lines it shows as `node.env`
    next to `eg_node.py`, readable only by you:
 
    ```bash

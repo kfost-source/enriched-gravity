@@ -134,6 +134,43 @@ One device can be found more than once, such as by MQTT and by Home Assistant, o
 What you chose is in `devices.json` in the same folder, and you can add to it in the same way later. To take a switch away, delete its part there and approve the file again with
 `python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json`. If it was the only one, delete the file instead.
 
+### Start it with the computer
+
+The program runs as long as its window is open. After a restart or a power cut it does not come back by itself, unless you set that up.
+
+On a Raspberry Pi, or another Linux with systemd: answer the program's questions first, then stop it with Ctrl+C. Save this as
+`/etc/systemd/system/enriched-gravity-home.service`, with your user name in place of `pi`, and the folder that you unpacked:
+
+```ini
+[Unit]
+Description=Enriched Gravity, the program at home
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/enriched-gravity
+ExecStart=/usr/bin/python3 hardware/home.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now enriched-gravity-home
+journalctl -u enriched-gravity-home -f          # what it says; Ctrl+C ends only this view
+```
+
+Stop it with `sudo systemctl stop enriched-gravity-home` before you start `home.py` by hand, for example with `--add`, and start it again afterwards.
+On Windows, make a task in the Task Scheduler that starts `py` when you sign in, with `hardware\home.py` as its argument and the unpacked folder to start in.
+In its settings, switch off the time limit (3 days at first) and the conditions about battery power, or the readings stop without a word. It starts only once you have signed in.
+With approved switches, end the program with Ctrl+C in its window, not from the Task Scheduler, which may leave an output on.
+
+Neither has been tried on a real computer at home yet. See that the readings come back after a restart.
+
 ## Home Assistant
 
 Whatever [Home Assistant](https://www.home-assistant.io/) already knows can go on your dashboard, whichever way it is connected there.

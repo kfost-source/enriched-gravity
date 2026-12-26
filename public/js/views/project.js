@@ -744,27 +744,6 @@ export function projectView(main, id, firstTab, known, saved = null) {
       window.dispatchEvent(new Event('eg:projects-changed'));
     };
     const source = segmented([['sim', 'Simulation'], ['live', 'Live hardware']], project.sim ? 'sim' : 'live', setSource);
-    const addNode = () => {
-      const name = h('input.input', { maxlength: 60, placeholder: 'e.g. Main controller (ESP32)' });
-      modal({ title: 'Add a controller', body: field('Name', name, 'Add each controller board on its own.'), actions: [{ label: 'Cancel' }, { label: 'Create key', kind: 'primary', run: async (close) => {
-        try {
-          const r = await api.post(`/api/projects/${id}/nodes`, { name: name.value });
-          close();
-          const env = `EG_URL=${session.state.home ?? session.state.origin}\nEG_NODE_ID=${r.node.id}\nEG_NODE_KEY=${r.key}\n`;
-          modal({ title: 'Key for the controller (shown once)', wide: true, body: h('div.col.gap-lg',
-            h('div.notice.warn', icon('key'), h('span', 'Copy this now and put it only on the controller. The hub keeps it encrypted and will not show it again. Never paste it into a chat.')),
-            h('div', h('span.eyebrow', 'Save as node.env next to eg_node.py (chmod 600)'), h('pre.codeblock.mt', env)),
-            h('button.btn', { type: 'button', on: { click: () => copyText(env, 'Settings copied') } }, icon('copy', 15), 'Copy settings'),
-            h('div', h('span.eyebrow', 'Then, on the controller'), h('pre.codeblock.mt', 'python3 eg_node.py --env node.env --simulate   # test the link with simulated readings\npython3 eg_node.py --env node.env              # real sensors: fill in read_sensors()')),
-            session.state.home ? h('p.hint', `This is the hub’s address for your home network. Take eg_node.py from the download under “A program fetches them”, because it brings the certificate for that address. On the hub’s own computer, use ${session.state.origin} instead. A small board such as an ESP32 needs a public address.`) : null),
-            actions: [{ label: 'I saved it', kind: 'primary' }] });
-          await reload();
-          drawTab();
-        } catch (e) {
-          toast(e.message, 'bad');
-        }
-      } }] });
-    };
     const removeNode = async (n) => {
       if (!(await confirmDialog('Remove this controller?', `“${n.name}” can no longer send readings or receive commands. The sensors and their history stay in the project.`, 'Remove'))) return;
       try {
@@ -779,7 +758,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const more = saved ? [] : project.nodeList.flatMap((n) => (n.unused ?? []).map((u) => ({ ...u, from: n.name })));
     const addAs = (kind, u) => h('button.btn.sm', { type: 'button', 'data-add': `${kind}-${u.key}`, on: { click: busy(() => channelForm(kind, `[data-add="${kind}-${u.key}"]`, { found: u })) } }, icon('plus', 14), kind === 'sensor' ? 'Add as a sensor' : 'Add as an output');
     const equipment = h('div');
-    waysIn.connectSection?.(equipment, { path, project: () => project, reload, addNode, removeNode, lost: () => linkLost });
+    const ways = waysIn.connectSection?.(equipment, { path, project: () => project, reload, redraw: () => tab === 'hardware' && drawTab(), removeNode, lost: () => linkLost });
     body.append(
       equipment,
       ...(more.length ? [h('section.card.mt', h('span.eyebrow', 'Not in this project yet'), h('h2', { style: { margin: '6px 0 10px' } }, 'Your equipment has more to offer'),
@@ -801,7 +780,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
             h('li', 'Commands ride back in the signed reply, are limited to each channel’s range, and expire after 30 seconds if not delivered.'),
             h('li', h('span', 'Reference client: '), h('code', 'hardware/eg_node.py'), h('span', ' (Python standard library only). Protocol: '), h('code', 'hardware/README.md'), '.'))))),
       h('section.card.mt',
-        h('div.row.between', h('div', h('span.eyebrow', 'Controllers'), h('h2', { style: { 'margin-top': '6px' } }, 'In this project')), h('button.btn', { type: 'button', on: { click: addNode } }, icon('plus', 16), 'Add controller')),
+        h('div.row.between', h('div', h('span.eyebrow', 'Controllers'), h('h2', { style: { 'margin-top': '6px' } }, 'In this project')), ways ? h('button.btn', { type: 'button', on: { click: ways.addNode } }, icon('plus', 16), 'Add controller') : h('button.btn', { type: 'button', on: { click: drawTab } }, icon('refresh', 16), 'Load the ways to connect again')),
         boards.length
           ? h('div.table-wrap.mt', stacked(h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th', h('span.sr-only', 'Actions')))),
             h('tbody', boards.map((n) => h('tr', h('td', n.name, h('div.small.faint.mono', n.id)),

@@ -56,7 +56,7 @@ export function drawPreview(host, r, { channel, programs, timeZone }) {
     if (c && c.type !== 'boolean' && points.length > 1) charts.push(trendChart({ title: `${c.label}, simulated`, points, format: (v) => amount(c, v), when: clock, label: `${c.label} during the preview, simulated.` }));
   }
   clear(host).append(h('div',
-    h('p.muted', `Simulated ${r.days === 1 ? 'day' : 'week'} from ${clock(r.from)}. Nothing was switched.${zone.name ? ` Times are in the time zone of the project, ${zone.name}.` : ''}`),
+    h('p.muted', `Simulated ${r.days === 1 ? 'day' : 'week'} from ${clock(r.from)}. Nothing real was switched.${zone.name ? ` Times are in the time zone of the project, ${zone.name}.` : ''}`),
     h('div.lanes.mt', involved.map(([c, o]) => lane(c, o, r, clock)), h('div.row.between.small.faint', h('span', clock(r.from)), h('span', clock(r.to)))),
     charts.length ? h('div.trends.mt', charts.map((c) => c.el)) : null,
     faults.length ? h('div.notice.warn.mt', h('div', h('b', 'Some rules could not run'), faults.map(([p, f]) => h('div', `${p.name}: ${f.why} (${clock(f.t)}).`)))) : null,
