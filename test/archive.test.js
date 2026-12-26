@@ -19,7 +19,7 @@ async function setUp(t, live, at = { refill: 0, valve_open: 0, tank_level: 50 })
   if (live) await beat();
   const code = (r) => r.data.error ?? r.status;
   const archive = async (body = {}) => code(await owner.call('POST', `${base}/archive`, body));
-  const press = async (channel, value) => code(await owner.call('POST', `${base}/commands`, { channel, value, source: live ? 'live hardware' : 'simulation', pressed: hub.now() }));
+  const press = async (channel, value) => code(await owner.call('POST', `${base}/commands`, { channel, value, source: live ? 'live hardware' : 'simulation', pressed: await owner.pressTime(id) }));
   const project = async () => (await owner.call('GET', base)).data.project;
   return { hub, owner, id, base, node, at, beat, code, archive, press, project };
 }

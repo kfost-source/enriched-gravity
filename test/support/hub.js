@@ -322,6 +322,14 @@ export class Browser {
   async stepUp() {
     return this.call('POST', '/api/auth/stepup', { code: await this.hub.code() });
   }
+  /** The time of a press as the page tells it, by the hub's clock, and surely after all that the hub has done until now. */
+  async pressTime(id) {
+    const clock = async () => (await this.call('GET', `/api/projects/${id}`)).data.clock, before = await clock();
+    for (;;) {
+      const t = await clock();
+      if (!(t <= before)) return t;
+    }
+  }
   /** A new project with a small tank in it: new projects start empty. */
   async project(extra = {}) {
     const { id } = (await this.call('POST', '/api/projects', { name: 'Tank', tier: 1, ...extra })).data.project;
