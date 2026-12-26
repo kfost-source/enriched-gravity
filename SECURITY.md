@@ -516,13 +516,13 @@ Opening it needs a code from the authenticator app, on the hub's own computer. C
 
 - **Who can reach it.** The hub listens on the one address that the computer has in the network that was chosen, which must be a private one (10.x, 172.16.x to
   172.31.x or 192.168.x). It drops connections from outside that network before it does any work for them. If the computer is in several networks, the owner
-  has to say which one is the home network, because a VPN can look like one. In another network it is closed. A network elsewhere that uses the same numbers can't be told from yours, so close it before you take the computer along.
+  has to say which one is the home network, because a VPN can look like one. In another network, or if the computer is in the same one in another way (such as by cable instead of Wi-Fi), it is closed. A network elsewhere that uses the same numbers can't be told from yours, so close it before you take the computer along.
 - **What they can do there.** Everybody in your home network sees the sign-in page, as visitors of a public hub do. The same checks apply: password,
   authenticator code, approved device, limits for attempts, `Host` and `Origin`. The first set-up, AI connections (`/mcp`, `/oauth`) and secret
   addresses for readings are not there. Controllers are, because their messages are signed. An AI connection can be managed from there, but no AI app connects there.
 - **What they can disturb.** Strangers have limits of their own for connections, requests, attempts to sign in and codes for pairing, so they can't use up what
   the hub's own address or an approved browser needs. The large files of the machine models are only for approved browsers. But whoever is in the network can still fill it or this
-  address, so that a phone that was never approved, or a Raspberry Pi, gets no answer for a while. A controller then keeps to its own limits, as with any lost connection.
+  address, so that a phone that was never approved, one that has just got a new number from the router, or a Raspberry Pi gets no answer for a while. A controller then keeps to its own limits, as with any lost connection.
 - **The certificate.** Phones accept a certificate from their owner only if it is an authority. The hub makes one that says, marked critical, that
   it counts only for this computer's name and its home network. With it the hub signs its own certificates for ten years, and then forgets the authority's
   key: it is never written down. So even a device that ignores that limit can't be tricked with it later.

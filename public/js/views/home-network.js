@@ -55,6 +55,7 @@ export async function homeSection(host) {
       if (e.code !== 'cancelled') toast(e.message, 'bad');
     }
   });
+  const there = () => d.networks.some((n) => n.network === d.network && n.device === d.device);
   const here = () => [d.origin, d.plain].includes(location.origin); // this page is open on the phone
 
   function closed() {
@@ -68,12 +69,12 @@ export async function homeSection(host) {
   /** Which network, if there are several, and the button that opens the hub to it. */
   function choose(label, look = '') {
     if (!d.networks.length) return h('div.notice.warn', icon('alert'), 'This computer is in no home network now. Connect it to your router first, by cable or Wi-Fi.');
-    const several = d.networks.length > 1;
-    let network = several ? '' : d.networks[0].network;
-    const button = h(`button.btn${look}`, { type: 'button', disabled: several, on: { click: ask('open', () => ({ network })) } }, icon('home', 15), label);
+    const several = d.networks.length > 1, called = (n) => `${n.device}: ${n.address}`;
+    let at = several ? null : d.networks[0];
+    const button = h(`button.btn${look}`, { type: 'button', disabled: several, on: { click: ask('open', () => ({ network: at.network, device: at.device })) } }, icon('home', 15), label);
     return h('div.col.gap-lg',
-      several ? field('Which one is your home network?', select([['', 'Choose'], ...d.networks.map((n) => [n.network, `${n.device}: ${n.address}`])], '', (v) => { network = v; button.disabled = !v; }),
-        'This computer is in several networks. Yours at home begins with the same numbers as the address of your router, and is often called Wi-Fi, Ethernet, en0, eth0 or wlan0. Never choose one of a VPN, often called tun, utun or wg: strangers may be in it.') : null,
+      several ? field('Which one is your home network?', select([['', 'Choose'], ...d.networks.map((n, i) => [String(i), called(n)])], '', (v) => { at = d.networks[v]; button.disabled = !v; }),
+        'This computer is in several networks. Yours at home begins with the same numbers as the address of your router, and is often called Wi-Fi, Ethernet, en0, eth0 or wlan0. Never choose one of a VPN, often called tun, utun or wg: strangers may be in it.') : h('p.small.muted', 'The network that this computer is in now is ', h('b', called(at)), '. Open it only if that is yours at home, not the one of a VPN or a café.'),
       h('div', button));
   }
 
@@ -82,7 +83,7 @@ export async function homeSection(host) {
     const port = d.origin && new URL(d.origin).port;
     const close = h('button.btn', { type: 'button', on: { click: ask('close', () => ({})) } }, icon('lock', 15), 'Close');
     const anew = busy(async () => {
-      if (await confirmDialog('Make a new certificate?', 'Every device then needs the new one, and programs have to be downloaded again. Remove the old one from your devices.', 'Make a new one')) await ask('open', () => ({ network: d.network, anew: true }))();
+      if (await confirmDialog('Make a new certificate?', 'Every device then needs the new one, and programs have to be downloaded again. Remove the old one from your devices.', 'Make a new one')) await ask('open', () => ({ network: d.network, device: d.device, anew: true }))();
     });
     const status = h('section.card', h('div.row.between', h('span.eyebrow', 'Home network'), chip), h('h2', { style: { margin: '6px 0 12px' } }, d.on ? 'Open to your home network' : 'Open the hub to your home network'),
       h('p.muted', 'Your phone, a tablet or a Raspberry Pi can then reach this hub at a second, encrypted address. On the hub’s own computer everything stays as it is.'),
@@ -90,10 +91,10 @@ export async function homeSection(host) {
         d.works
           ? h('div.enrol', qrFigure(d.origin, 'QR code with the address', 'Scan with your phone'), h('div.col.gap-lg', h('div', h('span.eyebrow', 'The address'), copyRow(d.origin)),
             d.plain && d.plain !== d.origin ? h('div', h('span.eyebrow', 'If a device does not find that name'), copyRow(d.plain)) : null))
-          : h('div.notice.warn', icon('alert'), h('span', d.networks.some((n) => n.network === d.network) ? `The address could not be opened${d.problem === 'EADDRINUSE' ? ', because another program uses its port' : ''}. The hub goes on trying. If it stays like this, press Close and open it again.` : 'This computer is not in the network that you opened. The address comes back when it is there again.')),
+          : h('div.notice.warn', icon('alert'), h('span', there() ? `The address could not be opened${d.problem === 'EADDRINUSE' ? ', because another program uses its port' : ''}. The hub goes on trying. If it stays like this, press Close and open it again.` : 'This computer is not in the network that you opened, or it is there in another way, such as by cable instead of Wi-Fi. The address comes back when it is as it was.')),
         d.works ? h('p.small.muted', { role: 'status' }, d.reached ? 'A device has reached this address.' : 'No other device has reached this address yet.') : null,
         d.certificate.renamed && !here() ? h('div.notice.warn', icon('alert'), h('span.grow', 'This computer has another name than when the certificate was made. Until you make a new one, use the address with the number.'), h('button.btn.sm', { type: 'button', on: { click: anew } }, 'New certificate')) : null,
-        !d.works && d.networks.length && !d.networks.some((n) => n.network === d.network) ? choose('Open it here instead') : null,
+        !d.works && d.networks.length && !there() ? choose('Open it here instead') : null,
         h('div', close)));
     const meaning = h('section.card', h('span.eyebrow', 'Safety'), h('h2', { style: { margin: '6px 0 12px' } }, 'What this means'),
       list('ul.muted', [

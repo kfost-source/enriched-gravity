@@ -264,7 +264,7 @@ code from your authenticator app. The hub then also answers at a second address,
 For a Raspberry Pi there is nothing to install: the program that you download on the **Hardware** tab brings the certificate with it.
 
 - **It is closed until you open it**, and one press closes it again.
-- **It answers only in the network in which you opened it.** In another Wi-Fi it is closed by itself. If your computer is in several networks, the page asks which
+- **It answers only in the network in which you opened it.** In another Wi-Fi it is closed by itself, and also when the computer changes from Wi-Fi to a cable: open it again there. If your computer is in several networks, the page asks which
   one is your home network. Never choose one of a VPN.
 - **The certificate stays good for ten years**, also when your router gives the computer another number. In a network of more than about a thousand
   addresses, that can fail for the address with the number. The one with the name goes on.

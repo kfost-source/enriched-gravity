@@ -22,14 +22,14 @@ const python = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import sys
 async function start(t, lan = '127.0.0.1/8') {
   const dir = tempDir(), file = path.join(dir, 'networks.json');
   atEnd(t, () => removeDir(dir));
-  const move = (cidr) => fs.writeFileSync(file, JSON.stringify(cidr ? { lan: cidr } : {}));
+  const move = (cidr, device = 'lan') => fs.writeFileSync(file, JSON.stringify(cidr ? { [device]: cidr } : {}));
   move(lan);
   const { hub, owner } = await Hub.claimed(t, { TEST_NETWORKS: file, NODE_OPTIONS: `--import ${pathToFileURL(path.join(import.meta.dirname, 'support/network.js')).href}` });
   return { hub, owner, move, dir };
 }
 async function opened(owner, body = {}) {
   await owner.stepUp();
-  const r = await owner.call('POST', '/api/home/open', { network: NETWORK, ...body });
+  const r = await owner.call('POST', '/api/home/open', { network: NETWORK, device: 'lan', ...body });
   assert.equal(r.status, 200, r.text);
   return { ...r.data, ca: (await owner.call('GET', '/api/home/certificate')).text };
 }
@@ -77,10 +77,10 @@ test('closed until the owner opens it with a code, then a phone signs in like an
   assert.deepEqual([before.possible, before.on, before.works, before.networks.map((n) => n.network)], [true, false, false, [NETWORK]]);
   assert.equal(fs.existsSync(path.join(hub.dataDir, 'home-network.json')), false);
   await hub.advance(11 * 60_000);
-  assert.equal((await owner.call('POST', '/api/home/open', { network: NETWORK })).data.error, 'step_up_required');
+  assert.equal((await owner.call('POST', '/api/home/open', { network: NETWORK, device: 'lan' })).data.error, 'step_up_required');
   assert.equal((await new Browser(hub).call('GET', '/api/home')).status, 401);
   await owner.stepUp();
-  assert.equal((await owner.call('POST', '/api/home/open', { network: '10.0.0.0/8' })).status, 409, 'only a network it is in');
+  assert.equal((await owner.call('POST', '/api/home/open', { network: '10.0.0.0/8', device: 'lan' })).status, 409, 'only a network it is in');
 
   const home = await opened(owner);
   assert.match(home.origin, /^https:\/\/workshop\.local:\d+$/);
@@ -112,7 +112,7 @@ test('what stays at the hub’s own address, and who is refused', async (t) => {
   const phone = await signedIn(hub, owner, home);
   for (const Origin of [hub.origin, home.plain.replace('127.0.0.1', '127.0.0.2'), 'http://workshop.local', `https://${NAME}`, 'null', undefined]) assert.equal((await phone.call('POST', '/api/projects', { name: 'x' }, { Origin })).status, 403, Origin);
   assert.equal((await phone.call('POST', '/api/projects', { name: 'x' }, { 'X-EG-CSRF': 'x' })).status, 403);
-  assert.equal((await phone.call('POST', '/api/home/open', { network: NETWORK })).status, 404, 'opening is for the hub’s computer');
+  assert.equal((await phone.call('POST', '/api/home/open', { network: NETWORK, device: 'lan' })).status, 404, 'opening is for the hub’s computer');
   // Without encryption there is no answer.
   await assert.rejects(new Promise((resolve, reject) => http.get({ host: '127.0.0.1', port, headers: { Host: host } }, resolve).on('error', reject)));
   // Nobody can pretend to be somebody else, and the hub's limit for attempts counts here too.
@@ -185,6 +185,10 @@ test('it comes back after a restart, follows the network, and nobody has to inst
   move('127.9.0.1/16');
   await hub.live(1);
   assert.equal((await owner.call('GET', '/api/home')).data.works, false, 'closed in any other network');
+  move('127.0.0.1/8', 'tun0'); // a VPN with the same numbers
+  await hub.live(1);
+  assert.equal((await owner.call('GET', '/api/home')).data.works, false);
+  assert.equal(await listens(port), false);
   if (process.platform !== 'darwin') { // there is no other address on a Mac
     move('127.0.0.2/8'); // a new address from the router
     await hub.live(1);
@@ -267,6 +271,15 @@ test('strangers in the network cannot use up what the owner needs', { skip: proc
   const greedy = await line(t, home, '127.0.0.5');
   greedy.ask(50, '/js/views/project.js');
   assert.equal(await ends(greedy.resume()), true);
+  // Nor does anything get past the count: what Node would answer by itself, and bodies without an end.
+  for (const [i, request] of ['GET / HTTP/1.1\r\nHost: HOST\r\nExpect: x', 'POST / HTTP/1.1\r\nHost: HOST\r\nTransfer-Encoding: chunked', 'POST / HTTP/1.1\r\nHost: HOST\r\nContent-Length: 999999999'].entries()) {
+    const s = await line(t, home, `127.0.0.${20 + i}`);
+    s.resume().write(`${request.replace('HOST', new URL(home.origin).host)}\r\n\r\n`);
+    assert.equal(await ends(s, 2000), true, request);
+  }
+  const unnamed = await line(t, home, '127.0.0.24'), told = new Promise((resolve) => unnamed.once('data', (d) => resolve(String(d))));
+  unnamed.write('GET / HTTP/1.1\r\n\r\n');
+  assert.match(await told, /^HTTP\/1\.1 421 /, 'the hub itself says no');
   // All connections of the phone's address are taken, as by a page that is open on it. The phone still gets in.
   const all = await Promise.all(Array.from({ length: 40 }, () => line(t, home, '127.0.0.3')));
   assert.equal((await phone.refresh()).authenticated, true);
@@ -290,12 +303,23 @@ test('strangers in the network cannot use up what the owner needs', { skip: proc
   assert.equal((await pair('127.0.0.8', code)).status, 200);
 });
 
+test('an approved phone still gets in when strangers have used up what they share, also after a restart', { skip: process.platform === 'darwin' && 'a Mac has only one such address' }, async (t) => {
+  const { hub, owner } = await start(t);
+  const home = await opened(owner), { port } = new URL(home.origin);
+  const phone = await signedIn(hub, owner, home, { from: '127.0.0.3' });
+  await hub.restart();
+  const knock = (from) => new Promise((resolve) => { const s = net.connect({ port, host: '127.0.0.1', localAddress: from }, () => s.destroy()).on('error', () => {}).on('close', resolve); });
+  for (let i = 0; i < 3300; i += 100) await Promise.all(Array.from({ length: 100 }, (_, k) => knock(`127.0.2.${1 + ((i + k) % 11)}`)));
+  await assert.rejects(device(home, { from: '127.0.0.9' }).request('GET', '/'), 'no stranger gets in for a while');
+  assert.equal((await phone.refresh()).authenticated, true);
+});
+
 test('a hub with a public address, or in a container, has no second one', async (t) => {
   for (const env of [{ EG_ORIGIN: 'https://hub.example.org', EG_TRUST_PROXY: '1' }, { EG_HOST: '0.0.0.0' }]) {
     const { owner } = await Hub.claimed(t, env);
     assert.equal((await owner.call('GET', '/api/home')).data.possible, false);
     await owner.stepUp();
-    assert.equal((await owner.call('POST', '/api/home/open', { network: NETWORK })).status, 409);
+    assert.equal((await owner.call('POST', '/api/home/open', { network: NETWORK, device: 'lan' })).status, 409);
   }
 });
 

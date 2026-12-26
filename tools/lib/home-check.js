@@ -28,13 +28,14 @@ export async function homeChecks(fx, check, shots, axe) {
       await check(`${size}: open the hub to the home network, and close it`, async () => {
         await page.goto(`${hub.origin}/#/online`);
         await says('Open the hub to your home network');
+        await says('lan: 127.0.0.1');
         await look('closed');
         // In several networks, the owner says which one is at home.
         fs.writeFileSync(networks, '{"lan":"127.0.0.1/8","tun0":"127.8.0.1/16"}');
         await page.until(`document.querySelector('main select')`, 'the choice between two networks');
         assert.equal(await page.eval(`document.querySelector('main .btn.primary').disabled`), true);
         await look('several');
-        await page.eval(`(() => { const s = document.querySelector('main select'); s.value = '127.0.0.0/8'; s.dispatchEvent(new Event('change', { bubbles: true })); return 1; })()`);
+        await page.eval(`(() => { const s = document.querySelector('main select'); s.value = '0'; s.dispatchEvent(new Event('change', { bubbles: true })); return 1; })()`);
         await press('main .btn.primary', 'Open to my home network');
         await says('https://workshop.local:');
         await says('https://127.0.0.1:');

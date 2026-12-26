@@ -5,7 +5,6 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { cfg } from './config.js';
 import { HARDWARE_FILES } from './hardware-list.js';
-import { homeAuthority } from './home-network.js';
 import { HttpError } from './security.js';
 
 /** A zip file of [name, Buffer]. Every entry has the same fixed date, so the same files give the same zip. */
@@ -40,7 +39,8 @@ export function zip(files) {
   return Buffer.concat([...parts, list, end]);
 }
 
-export function registerHardwareFiles(route) {
+/** @param homeAuthority gives the certificate of the address for the home network, or null */
+export function registerHardwareFiles(route, homeAuthority) {
   route('GET', '/api/hardware.zip', { auth: 'session' }, async (ctx) => {
     let files;
     try {

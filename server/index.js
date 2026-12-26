@@ -35,7 +35,7 @@ import { registerAi } from './ai.js';
 import { registerOnline } from './online.js';
 import { registerLinks, startLinks } from './links.js';
 import { registerHardwareFiles } from './hardware-files.js';
-import { dropStrangers, homeServer, registerHome, startHome } from './home-network.js';
+import { dropStrangers, homeAuthority, homeServer, registerHome, startHome } from './home-network.js';
 
 /* ---------- routes ---------- */
 
@@ -79,7 +79,7 @@ registerOAuth(route);
 registerAi(route);
 registerOnline(route);
 registerLinks(route);
-registerHardwareFiles(route);
+registerHardwareFiles(route, homeAuthority);
 registerHome(route);
 
 /* ---------- static files: an exact allow-list built at start-up, so no path can escape ---------- */

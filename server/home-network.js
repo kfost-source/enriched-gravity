@@ -80,7 +80,7 @@ const ownName = () => nameOf(macName || os.hostname());
 
 /* ---------- what is saved ---------- */
 
-let saved = null; // { on, network, port, name, block, made, until, ca, certs, key }. `block`: the addresses in the certificate
+let saved = null; // { on, network, device, port, name, block, made, until, ca, certs, key }. `block`: the addresses in the certificate
 
 function read() {
   try {
@@ -152,7 +152,7 @@ async function listen(here) {
     address: here.address, from, own, origin: `https://${hosts[0]}`, plain: plain && `https://${plain}:${port}`,
     secure: true, cookie: { session: '__Host-eg_s', device: '__Host-eg_d' }, allowedHosts: new Set(hosts), allowedOrigins: new Set(hosts.map((h) => `https://${h}`)),
   };
-  const s = server = https.createServer({ cert: cert + saved.ca, key: S.unseal(saved.key, LABEL), minVersion: 'TLSv1.2', handshakeTimeout: 10_000, maxHeaderSize: 16 * 1024 }, (req, res) => {
+  const s = server = https.createServer({ cert: cert + saved.ca, key: S.unseal(saved.key, LABEL), minVersion: 'TLSv1.2', requireHostHeader: false, handshakeTimeout: 10_000, maxHeaderSize: 16 * 1024 }, (req, res) => {
     const from = req.socket.remoteAddress, socket = raw(sockets, req.socket);
     if (!from || !socket) return req.socket.destroy(); // it has ended already
     req.home = mine;
@@ -161,10 +161,14 @@ async function listen(here) {
       socket.known = true;
       places.set(from, uptime());
       req.socket.setTimeout(KNOWN_WAIT);
-    } else if (!S.rateLimit(`home-asks:${from}`, EACH_ASKED, 60_000) || !S.rateLimit('home-asks:*', MOST_ASKED, 60_000)) return req.socket.destroy();
+    } else if (req.headers['transfer-encoding']) return req.socket.destroy(); // a body without an end. No browser and no controller sends one
+    else if (!S.rateLimit(`home-asks:${from}`, EACH_ASKED, 60_000) || !S.rateLimit('home-asks:*', MOST_ASKED, 60_000)) return req.socket.destroy();
     socket.waiting = (socket.waiting ?? 0) + 1;
     if (socket.waiting > AT_ONCE) return req.socket.destroy();
-    res.once('close', () => (socket.waiting -= 1));
+    res.once('close', () => {
+      socket.waiting -= 1;
+      if (!req.known && !req.complete) req.socket.destroy(); // it has its answer, and would be read on and on
+    });
     if (from !== here.address) reached = true;
     answer(req, res);
   });
@@ -175,6 +179,7 @@ async function listen(here) {
   s.timeout = WAIT;
   s.maxConnections = 2 * MOST; // nobody comes near it, see below
   s.on('clientError', (_e, socket) => socket.destroy());
+  s.on('checkExpectation', (req) => req.socket.destroy()); // or it would be answered without being counted
   // Somebody from elsewhere, or with too many connections, is refused before the hub does any work for them.
   const inside = new net.BlockList(), [first, size] = here.network.split('/'), take = s.listeners('connection');
   inside.addSubnet(first, Number(size), 'ipv4');
@@ -182,7 +187,7 @@ async function listen(here) {
   s.on('connection', (socket) => {
     const from = socket.remoteAddress;
     if (!from || !inside.check(from, 'ipv4')) return socket.destroy();
-    const known = uptime() - (places.get(from) ?? -Infinity) < 3_600_000;
+    const known = uptime() - (places.get(from) ?? -Infinity) < 3_600_000 || col.devices.find((d) => d.status === 'trusted' && d.ip === from);
     if (!S.rateLimit(`home:${from}`, known ? KNOWN_NEW : EACH_NEW, 60_000) || (!known && !S.rateLimit('home:*', MOST_NEW, 60_000))) return socket.destroy();
     // When it is full, the oldest one of a stranger makes room, so that nobody can keep the owner out by holding all of them.
     const theirs = [...sockets].filter((x) => x.remoteAddress === from);
@@ -208,7 +213,7 @@ async function listen(here) {
 /** Open it, close it or move it, as the network is now. */
 function follow() {
   if (busy) return;
-  const all = saved?.on ? networks().filter((n) => n.network === saved.network) : [];
+  const all = saved?.on ? networks().filter((n) => n.network === saved.network && n.device === saved.device) : [];
   const here = all.find((n) => n.address === at?.address) ?? all[0];
   if (server && here && at.address === here.address && at.from === certNow().from && at.own === ownName()) return;
   shut();
@@ -240,15 +245,15 @@ export function startHome(listener, known) {
   setInterval(follow, LOOK).unref();
 }
 
-async function openIn(network, anew) {
+async function openIn(network, device, anew) {
   lookAtName();
-  const here = networks().find((n) => n.network === network), name = ownName(), before = saved;
+  const here = networks().find((n) => n.network === network && n.device === device), name = ownName(), before = saved;
   if (!here) throw new HttpError(409, 'other_network', 'This computer is not in that network any more. Look at the page again.');
   const good = saved && !anew && saved.name === name && (name || covers(saved, here.address));
   busy = true;
   try {
     shut();
-    saved = { ...(good ? saved : { ...newCertificates(here, name), port: saved?.port }), on: true, network };
+    saved = { ...(good ? saved : { ...newCertificates(here, name), port: saved?.port }), on: true, network, device };
     for (const port of new Set([saved.port, ...Array.from({ length: 9 }, (_, i) => cfg.port + 1 + i)].filter(Boolean))) {
       saved.port = port;
       try {
@@ -276,7 +281,7 @@ async function openIn(network, anew) {
 function view() {
   return {
     possible, on: Boolean(saved?.on), works: Boolean(at), problem, reached, system: process.platform,
-    networks: possible ? networks() : [], network: saved?.network ?? null,
+    networks: possible ? networks() : [], network: saved?.network ?? null, device: saved?.device ?? null,
     origin: at?.origin ?? null, plain: at?.plain ?? null,
     certificate: saved && { made: saved.made, until: saved.until, renamed: saved.name !== ownName() },
   };
@@ -287,7 +292,7 @@ export function registerHome(route) {
   route('POST', '/api/home/open', { auth: 'sudo', away: false }, async (ctx) => {
     if (!possible) throw new HttpError(409, 'not_possible', 'Only a hub that was started for this computer alone can do this.');
     if (busy) throw new HttpError(409, 'busy', 'It is being opened already.');
-    await openIn(S.plain(ctx.body.network), ctx.body.anew === true);
+    await openIn(S.plain(ctx.body.network), S.plain(ctx.body.device), ctx.body.anew === true);
     audit('owner', 'home_opened', `${saved.network}, at ${at.origin}`, ctx.ip);
     return view();
   });
@@ -308,7 +313,11 @@ export function registerHome(route) {
           gone = false;
         }
       }
-      audit('owner', 'home_closed', '', ctx.ip);
+      try {
+        audit('owner', 'home_closed', '', ctx.ip);
+      } catch (error) {
+        log.warn('home_closed', 'The address for the home network was closed. The list of events could not take that in.', { error });
+      }
       if (!gone) throw new HttpError(500, 'not_saved', 'It is closed now. But the hub could not write that down, so it opens again when the hub restarts. Look at the disk of its computer, then open it and close it once more.');
     }
     return view();

@@ -271,6 +271,10 @@ function signInRefusal(ctx, o, code) {
     : 'Too many sign-in attempts from many places. Wait an hour, sign in on a browser that is already approved, use a recovery code, or try again on the network where you are signed in on another device.';
 }
 
+/** Each check of a password needs 128 MB for a moment. Strangers in the home network stand in one line, or they could fill a small computer. */
+let line = Promise.resolve();
+const inLine = (check) => (line = line.then(check, check));
+
 export function registerAuth(route) {
   route('GET', '/api/state', { auth: 'public' }, (ctx) => {
     if (!owner()) return { setupRequired: true, authenticated: false, shell: ctx.shell };
@@ -377,8 +381,8 @@ export function registerAuth(route) {
     }
 
     // Always spend the scrypt work, whatever the username, so timing reveals nothing.
-    const checked = o.pwHash;
-    const pwOk = (await S.verifyPassword(password, checked)) && o.pwHash === checked; // it may have been changed meanwhile
+    const checked = o.pwHash, check = () => S.verifyPassword(password, checked);
+    const pwOk = (await (ctx.req.home && !isKnown(ctx) ? inLine(check) : check())) && o.pwHash === checked; // it may have been changed meanwhile
     const userOk = S.safeEqual(username.trim().toLowerCase(), o.username.toLowerCase());
     // A code is used up only together with what it was used for.
     const out = pwOk && userOk && allOrNone(ctx, () => finishLogin(ctx, o, code));
