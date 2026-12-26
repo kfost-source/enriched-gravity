@@ -274,9 +274,13 @@ When a project goes from Live hardware to Simulation, outputs that still run are
 reports or confirms it, also after a restart of the hub. This is the safe value that held at the switch: nothing that is designed or set in
 Simulation reaches the hardware. For the same reason controllers keep the set of limits from Live hardware meanwhile, and one that was never
 Live gets a set in which the safe value of every output is 0, so that only the emergency stop counts. An output "runs" as long as its controller has not said
-otherwise. The hub forgets about it if that controller is deleted from the project, or was told to switch it off sixty times and has never reported or confirmed
+otherwise. The hub forgets about it if that controller is deleted from the project (see below), or was told to switch it off sixty times and has never reported or confirmed
 anything about it. Other controllers are still asked. Back in Live hardware, what still runs is switched off by the design that holds then. This switch is refused during an
 emergency stop.
+
+A controller, or a project with its controllers, can be deleted only once its outputs are confirmed as off, because the hub cannot switch them
+afterwards. This does not hold for a controller that no longer answers, that was told "off" for about a minute without confirming it, or that
+confirmed it and still reported "on" for a minute: then the hub names the outputs that may still be on, and the owner has to agree.
 
 Simulation and Live hardware have their own running times. Going back and forth neither uses up nor refreshes a limit.
 

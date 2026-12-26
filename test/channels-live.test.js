@@ -2,7 +2,7 @@
 // Sensors and outputs added, changed and removed by hand on live hardware, with a simulated controller.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Hub, NodeClient, MINUTE } from './support/hub.js';
+import { Hub, NodeClient, MINUTE, removeNode } from './support/hub.js';
 
 async function setUp(t) {
   const { hub, owner } = await Hub.claimed(t);
@@ -325,7 +325,7 @@ test('an open "off" that no controller reports waits for each of them, and keeps
   const [again] = await of(other);
   assert.ok(again.issued <= hub.now() + 1000, 'never from the future');
   await owner.stepUp();
-  assert.equal((await owner.call('DELETE', `/api/nodes/${other.id}`)).status, 200);
+  assert.equal((await removeNode(hub, owner, other.id)).status, 200);
   await of(node);
   assert.equal(await remove('motor'), 200, 'the one that was waited for is gone');
 });
@@ -521,7 +521,7 @@ test('a lower range keeps "off" where it is', async (t) => {
 });
 
 test('"off" is still known after an output was removed by hand, and after its controller was deleted', async (t) => {
-  const { owner, base, node, add, edit, remove, sync } = await setUp(t);
+  const { hub, owner, base, node, add, edit, remove, sync } = await setUp(t);
   const pump = { key: 'pump', label: 'Pump', kind: 'actuator', type: 'boolean' };
   await add({ ...motor, min: 20 });
   await add(pump);
@@ -534,7 +534,7 @@ test('"off" is still known after an output was removed by hand, and after its co
   assert.equal(await safe(), 20);
   await sync({ motor: 20, pump: 0 });
   await owner.stepUp();
-  assert.equal((await owner.call('DELETE', `/api/nodes/${node.id}`)).status, 200);
+  assert.equal((await removeNode(hub, owner, node.id)).status, 200);
   assert.equal(await edit('motor', { min: 30 }), 'off_would_move');
   assert.equal(await edit('motor', { min: 10 }), 200);
   assert.equal(await safe(), 20);

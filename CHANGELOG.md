@@ -136,6 +136,7 @@ devices, controllers and AI connections.
 - **One list of devices on the Security page,** with the sign-ins of each beside it. Every sign-in can be ended there.
 - **Dosing in plain words:** refusals and stops name your pumps, and say what may be entered. The page says when the emergency stop is on, how long mixing takes, that a reading is
   out of its range, that the batch of the plan is finished, and when the amount for a day was used up in a preview. Finishing or deleting that batch says first what it means for dosing.
+- **After signing in with a recovery code** the app says how many are left, and the question for an authenticator code says what to do without the app.
 - **Repaired:** "Add to log" and changing an entry in the plant records did nothing.
 - **Easier on a phone:** lists on the Security page are readable without scrolling sideways, the button that saves stays in sight in every dialog, and the
   settings of a project are folded. A chart in a new project begins with its first reading.
@@ -163,6 +164,8 @@ devices, controllers and AI connections.
 - Outputs that run at a very low value count as running, for limits, conditions, running time and the emergency stop. Update `eg_node.py` or
   `eg_limits.py` on your controllers for it, too.
 - A project page also shows a controller, a design or a safe value that arrived just while the page was opening.
+- **Removing a controller or a project** waits until its outputs are confirmed as off, and offers to switch them off. If the controller
+  no longer answers, the window names what may still be on, and you decide.
 - Simulated and live readings are kept apart everywhere.
 - While AI control is on, or the project uses live hardware, agents cannot change the limits, name, unit or step of an output. Each
   connection has a limit on calls.

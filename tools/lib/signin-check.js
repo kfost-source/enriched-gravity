@@ -62,6 +62,10 @@ export async function signInChecks(fx, check, shots, axe) {
         await page.until(`document.querySelector('.gate-panel .error').innerText.includes('not correct')`, 'the refusal');
         await fill([OWNER, hub.password, hub.recovery.pop()]);
         await page.until(`document.querySelector('.side')`, 'the app');
+        await page.until(`document.querySelector('.modal')?.innerText.includes('${hub.recovery.length} are left')`, 'how many codes are left');
+        await look('codes-left');
+        await page.eval(`([...document.querySelectorAll('.modal button')].find((b) => b.innerText === 'Later').click(), 1)`);
+        await page.until(`!document.querySelector('.modal')`);
       });
       await page.close();
     }

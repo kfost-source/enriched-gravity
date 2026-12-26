@@ -108,7 +108,7 @@ api.get = async (p, { background = false } = {}) => {
 api.post = (p, b) => api('POST', p, b);
 api.patch = (p, b) => api('PATCH', p, b);
 api.put = (p, b) => api('PUT', p, b);
-api.del = (p) => api('DELETE', p);
+api.del = (p, b) => api('DELETE', p, b);
 
 /** Ask for a fresh authenticator code before a sensitive action. Resolves true once confirmed. */
 function stepUp() {
@@ -127,7 +127,8 @@ function stepUp() {
     };
     const m = modal({
       title: 'Confirm it is you',
-      body: h('div.col', h('p.muted', 'This action changes who or what can reach your systems. Enter the current code from your authenticator app.'), input),
+      body: h('div.col', h('p.muted', 'This action changes who or what can reach your systems. Enter the current code from your authenticator app.'), input,
+        h('p.hint', `No authenticator app at hand? Sign out and sign in again with one of your recovery codes. For ${session.state?.stepUpMinutes ?? 10} minutes after that, this question doesn’t come.`)),
       error: err,
       onClose: (r) => resolve(r === true),
       actions: [{ label: 'Cancel' }, { label: 'Confirm', kind: 'primary', run: submit }],

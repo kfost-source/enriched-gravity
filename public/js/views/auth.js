@@ -188,7 +188,7 @@ function loginPanel(done, waiting) {
     try {
       const r = await api.post('/api/auth/login', { username: user.value, password: pw.value, code: code.value, deviceName: name.value });
       if (r.status === 'device_pending') clear(panel).append(pendingPanel(r, done));
-      else return done();
+      else return done(r);
     } catch (ex) {
       err.textContent = ex.message;
       code.value = '';

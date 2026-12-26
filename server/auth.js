@@ -299,6 +299,7 @@ export function registerAuth(route) {
       username: owner().username,
       device: { id: ctx.device.id, name: ctx.device.name },
       sudo: ctx.session.sudoUntil > lived(),
+      stepUpMinutes: cfg.sudoMs / 60_000,
       origin: cfg.origin,
       home: homeOrigin(),
       secure: ctx.at.secure,
@@ -445,7 +446,7 @@ export function registerAuth(route) {
 
     createSession(ctx, device);
     audit('owner', 'login', `signed in on "${device.name}" (${method})`, ctx.ip);
-    return { status: 'ok', recoveryLeft: o.recovery.length };
+    return { status: 'ok', method, recoveryLeft: o.recovery.length };
   }
 
   route('POST', '/api/auth/continue', { auth: 'public', emptyOk: true }, (ctx) => {

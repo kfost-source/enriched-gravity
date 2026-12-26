@@ -2,7 +2,7 @@
 // Commands and readings between the hub and simulated controllers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Hub, NodeClient, SECOND, MINUTE, HOUR } from './support/hub.js';
+import { Hub, NodeClient, SECOND, MINUTE, HOUR, removeNode } from './support/hub.js';
 
 async function live(t) {
   const { hub, owner } = await Hub.claimed(t);
@@ -104,7 +104,7 @@ test('altered, replayed, forged and removed controllers are refused', async (t) 
   assert.ok(Math.abs(early.data.serverTime - hub.now()) < 5000);
   assert.equal((await node.sync({ values: {} }, { ts: 0, key: 'x'.repeat(43) })).data.serverTime, undefined);
 
-  assert.equal((await owner.call('DELETE', `/api/nodes/${node.id}`, {})).status, 200);
+  assert.equal((await removeNode(hub, owner, node.id)).status, 200);
   assert.equal((await node.sync({ values: {} })).status, 401);
   assert.equal((await owner.call('GET', `/api/projects/${id}`)).data.project.nodeList.length, 0);
 });

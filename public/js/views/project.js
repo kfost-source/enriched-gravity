@@ -119,6 +119,14 @@ export function projectView(main, id, firstTab, known, saved = null) {
       throw e;
     }
   };
+  /** Asks, sees to the outputs, and removes a controller or the whole project. */
+  const removeAt = async (path, title, text, label) => {
+    const { removeWithOutputs } = await import('./remove.js');
+    return removeWithOutputs({ path, title, text, label, off: project.sim ? null : async (key) => {
+      const c = project.channelDefs.find((x) => x.key === key);
+      if (c) await command(key, offValue(c), press()); // one that was taken out of the project is being switched off already
+    } });
+  };
   /** Pass on readings that came with an answer instead of the live stream, each with its own time. */
   const sync = () => {
     if (chart && values[chart.key] !== undefined && times[chart.key]) chart.add(times[chart.key], values[chart.key]);
@@ -756,9 +764,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
     };
     const source = segmented([['sim', 'Simulation'], ['live', 'Live hardware']], project.sim ? 'sim' : 'live', setSource);
     const removeNode = async (n) => {
-      if (!(await confirmDialog('Remove this controller?', `“${n.name}” can no longer send readings or receive commands. The sensors and their history stay in the project.`, 'Remove'))) return;
       try {
-        await api.del(`/api/nodes/${n.id}`);
+        if (!(await removeAt(`/api/nodes/${n.id}`, 'Remove this controller?', `“${n.name}” can no longer send readings or receive commands. The sensors and their history stay in the project.`, 'Remove'))) return;
         await reload();
         drawTab();
       } catch (e) {
@@ -902,9 +909,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
       }
     }, 'Allow AI control');
     const remove = async () => {
-      if (!(await confirmDialog(`Delete "${project.name}"?`, 'This removes the project, its history and the keys of its controllers. It cannot be undone.', 'Delete project'))) return;
       try {
-        await api.del(`/api/projects/${id}`);
+        if (!(await removeAt(path, `Delete "${project.name}"?`, 'This removes the project, its history and the keys of its controllers. It cannot be undone.', 'Delete project'))) return;
         window.dispatchEvent(new Event('eg:projects-changed'));
         location.hash = '#/';
       } catch (e) {

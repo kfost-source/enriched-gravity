@@ -7,7 +7,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { keepStops } from '../server/automation-restore.js';
 import { forgetLastUsed } from '../server/older-copy.js';
-import { Hub, MINUTE, NodeClient } from './support/hub.js';
+import { Hub, MINUTE, NodeClient, removeNode } from './support/hub.js';
 
 const motor = { key: 'motor', label: 'Motor', kind: 'actuator', type: 'number', min: 0, max: 100, step: 1 };
 const pump = { key: 'motor', label: 'Pump', kind: 'actuator', type: 'boolean' };
@@ -276,7 +276,7 @@ test('a late answer to an earlier "off" is no answer to the emergency stop', asy
 test('an "off" of an AI connection is not answered by what a controller did before it', async (t) => {
   for (const reports of [true, false]) await t.test(reports ? 'reported' : 'not reported', async (t) => {
     const { hub, owner, base, A, B, press } = await setUp(t), say = (v) => (reports ? v : undefined);
-    await owner.call('DELETE', `/api/nodes/${B.id}`);
+    await removeNode(hub, owner, B.id);
     await owner.stepUp();
     assert.equal((await owner.call('PATCH', base, { aiControl: true })).status, 200);
     const { token } = await owner.token(['read', 'control']);
@@ -331,7 +331,7 @@ test('an answer that is repeated because replies were lost does not end the "off
 
 test('the refusal says how to take out an output that no controller has', async (t) => {
   const { hub, owner, base, A, B, live, design } = await setUp(t);
-  await owner.call('DELETE', `/api/nodes/${A.id}`);
+  await removeNode(hub, owner, A.id);
   await B.sync(); // it only has sensors, and is away from now on
   await owner.call('POST', `${base}/stop`);
   await owner.stepUp();
@@ -402,7 +402,7 @@ test('a limit that waits for a controller that has gone does not switch off what
 
 test('an "off" of an AI connection goes on in Simulation, and is not said an hour later', async (t) => {
   const x = await setUp(t), { hub, A, B, live, owner } = x, agent = await agentOf(x);
-  await owner.call('DELETE', `/api/nodes/${B.id}`);
+  await removeNode(hub, owner, B.id);
   await A.sync();
   await agent(0);
   await live(false);
@@ -416,7 +416,7 @@ test('an "off" of an AI connection goes on in Simulation, and is not said an hou
 
 test('an "off" is not forgotten when the clock is set back', async (t) => {
   const { hub, A, B, press, owner } = await setUp(t);
-  await owner.call('DELETE', `/api/nodes/${B.id}`);
+  await removeNode(hub, owner, B.id);
   await A.sync(0);
   await hub.live(2);
   await press(0);
@@ -431,7 +431,7 @@ test('an "off" is not forgotten when the clock is set back', async (t) => {
 
 test('the emergency stop on live hardware reaches an output that is no longer in the design', async (t) => {
   const { hub, A, B, press, live, design, owner, base } = await setUp(t);
-  await owner.call('DELETE', `/api/nodes/${B.id}`);
+  await removeNode(hub, owner, B.id);
   await A.sync(0);
   await press(0);
   await live(false);
@@ -466,7 +466,7 @@ test('an "off" of an AI connection is asked for until each controller has carrie
 
 test('an earlier answer, repeated because a reply was lost, does not end an "off" that was asked for anew', async (t) => {
   const x = await setUp(t), { hub, A, B, press, owner } = x, agent = await agentOf(x);
-  await owner.call('DELETE', `/api/nodes/${B.id}`);
+  await removeNode(hub, owner, B.id);
   await A.sync(40);
   await press(0);
   const ids = (await A.sync(40)).map((c) => c.id);
@@ -498,7 +498,7 @@ test('a valve that comes to rest at 2 % is closed, also while an earlier control
 
 for (const zero of [[0, 5], 0]) test(`an output whose controller refused to switch it on does not count as running, reported as ${JSON.stringify(zero)}`, async (t) => {
   const { hub, owner, base, press, limit } = await setUp(t), id = base.split('/').pop();
-  for (const n of (await owner.call('GET', `${base}/nodes`)).data.nodes ?? []) await owner.call('DELETE', `/api/nodes/${n.id}`);
+  for (const n of (await owner.call('GET', `${base}/nodes`)).data.nodes ?? []) await removeNode(hub, owner, n.id);
   const C = await NodeClient.add(hub, owner, id, 'C'), sync = async (more) => (await C.sync({ values: { motor: zero }, ...more })).data.commands;
   await limit({ maxOnSec: 3600 }, { timeZone: hub.noonZone() });
   await sync();
@@ -517,7 +517,7 @@ for (const zero of [[0, 5], 0]) test(`an output whose controller refused to swit
 
 test('an output that creeps away from "off" counts as running until a second "off" is confirmed', async (t) => {
   const { hub, A, B, press, limit, owner, base } = await setUp(t);
-  await owner.call('DELETE', `/api/nodes/${B.id}`);
+  await removeNode(hub, owner, B.id);
   await limit({ maxOnSec: 3600 }, { timeZone: hub.noonZone() });
   await A.sync(40);
   await press(0);
@@ -559,7 +559,7 @@ test('what runs on the way back from Simulation is switched off, also if it was 
 
 test('an "off" that is confirmed is over, also when the project goes to Simulation at once', async (t) => {
   const { hub, A, B, press, live, owner } = await setUp(t);
-  await owner.call('DELETE', `/api/nodes/${B.id}`);
+  await removeNode(hub, owner, B.id);
   await A.sync(0);
   await hub.live(1);
   await press(0);
@@ -573,7 +573,7 @@ for (const how of ['answers', 'is deleted']) test(`once the controller that was 
   await hub.live(61);
   await B.sync(40);
   if (how === 'answers') await A.confirm();
-  else await owner.call('DELETE', `/api/nodes/${A.id}`);
+  else await removeNode(hub, owner, A.id);
   assert.deepEqual(await asked(x, B, 40), []);
   await hub.live(20);
   assert.deepEqual(await asked(x, B, 40), []);
@@ -660,7 +660,7 @@ const off20 = ({ press, agent }, who) => (who === 'the owner' ? press(20) : agen
 async function runningAtA(t) {
   const x = await setUp(t);
   x.agent = await agentOf(x);
-  await x.owner.call('DELETE', `/api/nodes/${x.B.id}`);
+  await removeNode(x.hub, x.owner, x.B.id);
   await x.press(40);
   await x.A.confirm(0, 40);
   await x.hub.live(2);
@@ -795,7 +795,7 @@ for (const who of ['the owner', 'an AI connection']) {
     await hub.live(12);
     const undo = await tryUpdate(hub);
     await B.sync(0);
-    assert.equal((await owner.call('DELETE', `/api/nodes/${A.id}`)).status, 200);
+    assert.equal((await removeNode(hub, owner, A.id)).status, 200);
     for (const s of [3, 12, 2]) {
       await hub.live(s);
       await B.sync(0);
@@ -812,7 +812,7 @@ for (const who of ['the owner', 'an AI connection']) {
     await hub.live(2);
     const undo = await tryUpdate(hub);
     await B.confirm();
-    assert.equal((await owner.call('DELETE', `/api/nodes/${A.id}`)).status, 200);
+    assert.equal((await removeNode(hub, owner, A.id)).status, 200);
     for (const s of [3, 12, 2]) {
       await hub.live(s);
       await B.confirm();
@@ -831,7 +831,7 @@ for (const who of ['the owner', 'an AI connection']) {
     await A.confirm(40, 0);
     await B.confirm(40, 0);
     await hub.live(2);
-    assert.equal((await owner.call('DELETE', `/api/nodes/${A.id}`)).status, 200);
+    assert.equal((await removeNode(hub, owner, A.id)).status, 200);
     await hub.live(12);
     await press(40);
     await B.confirm(0, 40);
@@ -892,7 +892,7 @@ for (const who of ['the owner', 'an AI connection']) {
     await B.sync(40);
     await (who === 'the owner' ? press(0) : agent(0));
     await B.confirm(40, 0);
-    assert.equal((await owner.call('DELETE', `/api/nodes/${A.id}`)).status, 200);
+    assert.equal((await removeNode(hub, owner, A.id)).status, 200);
     for (const s of [3, 12, 2]) {
       await hub.live(s);
       await B.sync(0);
@@ -1124,7 +1124,7 @@ test('a controller that was given up is remembered while another one has to answ
   await C.confirm(40, 0);
   await hub.live(12);
   await press(0);
-  await owner.call('DELETE', `/api/nodes/${C.id}`);
+  await removeNode(hub, owner, C.id);
   for (let i = 0; i < 70; i++) { await A.sync(); await hub.live(5); }
   for (let i = 0; i < 70; i++) { await B.sync(); await hub.live(5); }
   assert.equal(await design(), 200);
