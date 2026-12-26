@@ -14,7 +14,7 @@ const { registerProjects } = await import('../server/projects.js');
 const { registerChannels } = await import('../server/channels.js');
 const { registerDesignBack } = await import('../server/design-back.js');
 const { registerMcp } = await import('../server/mcp.js');
-const { differences } = await import('../server/watched.js');
+const { allSeen, differences } = await import('../server/watched.js');
 const { validateChannels } = await import('../server/schema.js');
 
 after(() => {
@@ -267,6 +267,28 @@ test('names of sensors hide nothing, and states are told apart', () => {
   assert.equal(c.labels[0].includes('\u200c'), true, 'some languages need it');
   const [is] = differences([{ ...LEAK, labels: ['Dry, fine', 'Wet'] }], [{ ...LEAK, labels: ['Dry', 'fine, Wet'] }]);
   assert.match(is.what, /^state 0 now \u201cDry\u201d, was \u201cDry, fine\u201d; state 1/);
+});
+
+test('names that an older version saved can be sent back as they are', () => {
+  const name = 'P  1\u00a0a\tb\u00adc \u{1f3f4}\u{e0067}\u{e0062}\u{e007f}'; // two spaces, one that does not break, a tab, a soft hyphen, a flag
+  for (const sim of [true, false]) {
+    const p = project({ sim }), old = p.now().channels.map((c) => ({ ...c, label: `${name} ${c.key}`, group: name, ...(c.labels && { labels: [name, 'Wet'] }) }));
+    col.projects.update(p.id, { channels: old, watched: undefined });
+    const { channels } = JSON.parse(tool('get_project', { project_id: p.id })), names = (list) => list.map((c) => [c.label, c.group, c.labels]);
+    assert.match(p.set([...channels, { key: 'more', kind: 'sensor', label: name }]), /^\{"revision"/);
+    assert.deepEqual(names(p.now().channels.slice(0, -1)), names(old));
+    assert.equal(p.now().channels.at(-1).label, 'P 1 a bc \u{1f3f4}', 'a new one is cleaned');
+    if (sim) assert.deepEqual(p.away(), []);
+  }
+  const malayalam = '\u0d38\u0d46\u0d28\u0d4d\u200d\u0d38\u0d30\u0d4d\u200d';
+  assert.equal(validateChannels([{ ...HEAT, label: malayalam }])[0].label, malayalam);
+});
+
+test('of many removed ones, the last ones are remembered', () => {
+  const heat = { ...HEAT, warnHigh: 100 }, gone = Array.from({ length: 200 }, (_, i) => ({ ...HEAT, key: `g${i}`, gone: true }));
+  const known = allSeen({ watched: [heat, ...gone], channels: [] });
+  assert.equal(known.length, 200);
+  assert.deepEqual(known.at(-1), { ...heat, gone: true });
 });
 
 test('without an AI connection, nothing is asked', () => {

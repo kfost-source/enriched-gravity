@@ -73,7 +73,7 @@ const knownIn = (p) => byKey(p.watched ?? p.channels.map(factsOf));
  */
 export function allSeen(p, channels = p.channels) {
   const now = new Set(channels.map((c) => c.key));
-  return [...channels.map(factsOf), ...(p.watched ?? []).filter((c) => !now.has(c.key)).map((c) => ({ ...c, gone: true })).slice(-200)];
+  return [...channels.map(factsOf), ...(p.watched ?? []).filter((c) => !now.has(c.key)).sort((a, b) => !!b.gone - !!a.gone).map((c) => ({ ...c, gone: true })).slice(-200)]; // the newest last
 }
 
 /**

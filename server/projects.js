@@ -163,6 +163,14 @@ function mustBeUpToDate(p, read) {
   if (read !== p.revision) throw new HttpError(409, 'design_changed', 'The project is not as you read it, or was changed since, by the owner or by another connection. Nothing was saved. Call get_project again, make your change in the channels it gives you now, and send them with its revision.');
 }
 
+/** Names from an older version may hold what is taken out of new ones. Sent back as they are, they have not been changed. */
+function asSaved(before, channels, sent) {
+  return channels.map((c, i) => {
+    const old = before.find((x) => x.key === c.key && x.kind === c.kind && x.type === c.type), is = (k) => old[k] !== undefined && JSON.stringify(sent[i][k]) === JSON.stringify(old[k]);
+    return old ? { ...c, ...Object.fromEntries(['label', 'unit', 'group', 'labels'].filter(is).map((k) => [k, old[k]])) } : c;
+  });
+}
+
 const counted = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 
 /**
@@ -177,7 +185,7 @@ export function applyDesign(p, design, actor, ip = '', read) {
   let warnings = [];
   try {
     if (design.channels !== undefined) {
-      next.channels = validateChannels(design.channels);
+      next.channels = asSaved(p.channels, validateChannels(design.channels), design.channels);
       changed.push(counted(next.channels.length, 'channel'));
     }
     if (design.scene !== undefined) {

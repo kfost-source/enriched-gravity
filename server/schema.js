@@ -49,7 +49,7 @@ function text(v, where, max, def) {
 /** A name of a channel: in one line, and with nothing in it that cannot be seen. Some languages and signs need joiners between two letters. */
 function nameText(v, where, max, def) {
   const shown = typeof v === 'string' ? v.replace(/(?![\u200c\u200d])[\p{Cf}\u034f\u115f\u1160\u2800\u3164\uffa0]/gu, '')
-    .replace(/(?<![\p{L}\p{M}\p{Emoji_Modifier}\p{Extended_Pictographic}])[\u200c\u200d]+|[\u200c\u200d]+(?![\p{L}\p{M}\p{Extended_Pictographic}])/gu, '').replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ') : v;
+    .replace(/(?<![\p{L}\p{M}\p{Emoji_Modifier}\p{Extended_Pictographic}])[\u200c\u200d]+|(?<!\p{M})[\u200c\u200d]+(?![\p{L}\p{M}\p{Extended_Pictographic}])/gu, '').replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ') : v;
   return text(shown, where, max, def);
 }
 function bool(v, where, def) {
