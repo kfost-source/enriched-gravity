@@ -232,7 +232,8 @@ function keepOffs(was, now, project, tried, { own, nodes }) {
       /* settings in a form that is not known */
     }
     const same = safe === thenSafe;
-    if (safe === undefined || (before !== undefined && !isMap(before))) continue;
+    // Of an output that is on or off, the other value is no "off": what was given then was an "on".
+    if (safe === undefined || (!same && c.type === 'boolean') || (before !== undefined && !isMap(before))) continue;
     const isOpen = o?.owed === true, wasOpen = before?.owed === true, isLive = !project.sim?.enabled && isMap(state.real);
     // One that an AI connection gave is not owed. In Simulation there is none: the switch to it makes it so.
     const ofAgent = o?.once === true && o.ending === true && !isOpen && !tried.sim?.enabled && (o.owed === false || !wasOpen);
