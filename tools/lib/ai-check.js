@@ -79,13 +79,19 @@ export async function aiChecks(fx, check, shots, axe) {
         await press('main button', 'Check Run in the morning');
         await page.until(`document.querySelector('.modal')`);
         assert.match(await page.eval(`document.querySelector('.modal').innerText`), /Check this schedule[^]*Suggested by Claude: Helper/);
-        await hub.call('PUT', `/api/projects/${project.id}/design`, { channels: project.channelDefs.map((c) => (c.key === output.key ? { ...c, group: 'Moved' } : c)) }); // while it is open
+        await hub.call('PUT', `/api/projects/${project.id}/design`, { channels: project.channelDefs.map((c) => (c.key === output.key ? { ...c, label: 'Another pump' } : c)) }); // while it is open
         await press('.modal .actions button', 'Save');
         await page.until(`document.querySelector('.modal').innerText.includes('changed while this was open')`);
         await press('.modal .actions button', 'Cancel');
         await page.until(`!document.querySelector('.modal')`);
+        await page.until(`${text}.includes('was changed since') && !document.querySelector('main [aria-label="Check Run in the morning"]')`);
+        await suggest('Run in the morning', '09:30'); // the same connection corrects it
+        await page.until(`!!document.querySelector('main [aria-label="Check Run in the morning"]')`);
         await press('main button', 'Check Run in the morning');
         await page.until(`document.querySelector('.modal')`);
+        const { revision } = (await hub.call('GET', `/api/projects/${project.id}`)).project;
+        await hub.call('PUT', `/api/projects/${project.id}/design`, { guide: { summary: 'New', steps: [{ id: 'a', title: 'A' }] } }); // that does not stop it
+        assert.notEqual((await hub.call('GET', `/api/projects/${project.id}`)).project.revision, revision);
         await look('suggestion-open');
         await press('.modal .actions button', 'Save');
         await page.until(`!document.querySelector('.modal')`);

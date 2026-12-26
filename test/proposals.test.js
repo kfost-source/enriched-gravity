@@ -44,9 +44,10 @@ test('a suggestion waits, changes nothing, and counts only once the owner saves 
   // What the owner saves may differ from it. Somebody who is not signed in can do neither.
   const [first, second] = now.proposals, doc = { ...now.doc, programs: [{ ...first.program, on: true, to: '08:30' }] };
   assert.ok([401, 403].includes((await hub.json('DELETE', `${base}/automation/proposals/${first.id}`, undefined, { Authorization: `Bearer ${token}` })).status));
-  for (const x of [{ base: 'old' }, { base: now.base, revision: 1 }]) assert.equal((await owner.call('PUT', `${base}/automation`, { ...x, doc, proposal: first.id })).status, 409);
+  for (const x of [{ base: 'old' }, { base: now.base, proposal: { id: first.id, shown: first.facts.replace('Pump', 'Fan') } }, { base: now.base, proposal: { id: first.id } }]) assert.equal((await owner.call('PUT', `${base}/automation`, { doc, proposal: { id: first.id, shown: first.facts }, ...x })).status, 409);
   assert.equal((await automation()).proposals.length, 2, 'it stays if saving fails');
-  const { data: saved } = await owner.call('PUT', `${base}/automation`, { base: now.base, doc, proposal: first.id });
+  assert.equal((await owner.call('PUT', `${base}/design`, { guide: { summary: 'New', steps: [{ id: 'a', title: 'A' }] } })).status, 200); // that has nothing to do with it
+  const { data: saved } = await owner.call('PUT', `${base}/automation`, { base: now.base, doc, proposal: { id: first.id, shown: first.facts } });
   assert.deepEqual([saved.doc.programs[0].to, saved.enabled, saved.proposals.map((x) => x.id)], ['08:30', false, [second.id]]);
   assert.match(await suggest({ name: 'Again', to: '08:30' }), /^already_there/);
   const { data: left } = await owner.call('DELETE', `${base}/automation/proposals/${second.id}`);
@@ -88,6 +89,29 @@ test('who may suggest, how many, and what is refused with a reason', async (t) =
   db.close();
   await hub.boot();
   assert.match(await suggest({ name: 'Late' }), /^owner_has_to_agree/);
+});
+
+test('what looks like dosing is left to the dosing plan, and an EC fan is not dosing', async (t) => {
+  const { owner, id, suggest, base } = await setup(t);
+  const names = ['pHDown', 'pH-', 'ec_up', 'Dosage', 'Dosierpumpe', 'Säurepumpe', 'Bomba dosificadora', 'Peristaltic pump', 'Nutrient A', 'EC fan', 'Phase pump', 'Record light', 'Dosimeter lamp'];
+  const channels = names.map((label, i) => ({ key: `o${i}`, label, kind: 'actuator', type: 'boolean' }));
+  assert.equal((await owner.call('PUT', `${base}/design`, { channels })).status, 200, id);
+  const refused = [];
+  for (const [i, label] of names.entries()) {
+    const { token } = await owner.token(['read', 'design'], { name: `T${i}` }), r = await suggest({ output: `o${i}`, name: label }, token);
+    if (/looks like part of dosing/.test(r)) refused.push(label);
+    else assert.ok(r.suggested, `${label}: ${r}`);
+  }
+  assert.deepEqual(refused, names.slice(0, 9));
+});
+
+test('a suggestion of a connection that was removed says so', async (t) => {
+  const { owner, automation, suggest } = await setup(t);
+  await suggest();
+  assert.equal((await automation()).proposals[0].ended, false);
+  const [{ id }] = (await owner.call('GET', '/api/ai/connections')).data.tokens;
+  assert.equal((await owner.call('DELETE', `/api/ai/tokens/${id}`)).status, 200);
+  assert.equal((await automation()).proposals[0].ended, true);
 });
 
 test('a suggestion that no longer fits says so', async (t) => {

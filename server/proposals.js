@@ -8,6 +8,7 @@ import { HttpError } from './security.js';
 import { Refused, validateAutomation } from './automation-format.js';
 import { usesOutput } from './dosing-hub.js';
 import { Invalid, nameText } from './schema.js';
+import { factsOf } from '../public/js/automation/facts.js';
 
 const MOST = 10, EACH = 5, A_DAY = 30, EACH_A_DAY = 15; // in one project, and of these from one connection
 const saved = (p) => p.proposals ?? [];
@@ -18,17 +19,22 @@ function fitting(project, doc, program) {
   const { on: _, ...rest } = validateAutomation({ ...doc, programs: [{ ...program, on: false }] }, project.channels, doc).programs[0];
   return rest;
 }
-/** What the owner is shown about an output or sensor. If that changes, the suggestion would mean something else. */
-const facts = (project, program) => JSON.stringify([program.output, program.sensor].map((key) => { const c = project.channels.find((x) => x.key === key); return c ? [c.kind, c.type, c.label, c.unit, c.min, c.max, c.labels] : null; }));
 /** Dosing needs its own protection, so whatever looks like it is not for a suggestion. The owner's own rules are asked less. */
-const looksLikeDosing = (c) => /(?<![a-z])(ph|ec|orp|redox|conductivity|dos(e|es|er|ing)|acid)(?![a-z])/i.test(`${c.key} ${c.label}`.replaceAll('_', ' ')) || /^(ph|ec|orp|([mµμu]|d)s\/c?m)$/i.test(c.unit.trim());
+function looksLikeDosing(c) {
+  const name = `${c.key} ${c.label}`.replaceAll('_', ' ').replace(/pH(?=\p{L})/gu, 'pH ').replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ').replaceAll('p H', 'pH');
+  // An EC fan is a kind of motor.
+  return /(?<!\p{L})(ph|ec(?!\s*(fan|motor|blower|ventilator|lüfter)(?!\p{L}))|orp|redox|conductivity)(?!\p{L})|(?<!\p{L})dos(e|age|ier|if|ing)/iu.test(name)
+    || (c.kind === 'actuator' && /(?<!\p{L})(acid|ácido|säure|nutrient|nährstoff|dünger|fertili[sz]er|peristalt)/iu.test(name))
+    || /^(ph|ec|orp|([mµμu]|d)s\/c?m)$/i.test(c.unit.trim());
+}
 
-/** What waits for the owner. `problem` says why one can't be used any more, after the project was changed. */
+/** What waits for the owner. `problem` says why one can't be used any more, `ended` that its connection may suggest nothing now. */
 export function proposalsOf(project, doc) {
-  return saved(project).map((x) => {
+  return saved(project).map((it) => {
+    const x = { ...it, ended: !col.tokens.get(it.tokenId)?.scopes.includes('design') };
     try {
       fitting(project, doc, x.program);
-      return x.facts === facts(project, x.program) ? x : { ...x, problem: 'The output or sensor that it uses was changed since.' };
+      return x.facts === factsOf(project.channels, x.program) ? x : { ...x, problem: 'The output or sensor that it uses was changed since.' };
     } catch (e) {
       if (!(e instanceof Refused)) throw e;
       return { ...x, problem: e.message };
@@ -59,10 +65,16 @@ export function propose(project, view, a, zone, actor, ip, tokenId) {
   if (others.length >= MOST || mine >= EACH) throw new HttpError(409, 'too_many_proposals', `${mine >= EACH ? `${EACH} suggestions of yours` : `${MOST} suggestions`} wait for the owner already. Ask the owner to look at them first, on the Automation tab.`);
   if (!S.rateLimit(`proposals:${project.id}:${tokenId}`, EACH_A_DAY, 86_400_000) || !S.rateLimit(`proposals:${project.id}`, A_DAY, 86_400_000)) throw new HttpError(429, 'rate_limited', `At most ${EACH_A_DAY} suggestions a day for one project, and ${A_DAY} from all connections together.`);
   transaction(() => {
-    col.projects.update(project.id, { proposals: [...others, { id: program.id, by: actor, tokenId, created: S.now(), reason: why, zone, program, facts: facts(project, program) }] });
+    col.projects.update(project.id, { proposals: [...others, { id: program.id, by: actor, tokenId, created: S.now(), reason: why, zone, program, facts: factsOf(project.channels, program) }] });
     audit(actor, 'proposal_made', `${project.name}: ${program.name}`, ip);
   });
   return program;
+}
+
+/** What the owner saves has to be what the form showed, whatever was changed while it was open. @param shown factsOf() at that time */
+export function mustBeAsShown(project, doc, { id, shown } = {}) {
+  const program = doc.programs.find((p) => p.id === id);
+  if (program && shown !== factsOf(project.channels, program)) throw new HttpError(409, 'design_changed', 'The output or sensor was changed while this was open, so it may mean something else now. Close this, and check it again.');
 }
 
 /** Takes one away: the owner has saved it, or does not want it. @returns whether it was there */

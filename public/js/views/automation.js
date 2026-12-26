@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Automation tab: schedules, rules and limits, their preview, and what is happening now.
 // Loaded only when the tab is opened.
-import { h, blank, clear, icon, field, nameOf, select, toast, toggle, confirmDialog } from '../dom.js';
+import { h, ago, blank, clear, icon, field, nameOf, select, toast, toggle, confirmDialog } from '../dom.js';
 import { api } from '../api.js';
 import { namesIn } from '../names.js';
 import { amount, countdown, describe, describeLimits, duration, projectClock } from '../automation/words.js';
+import { factsOf } from '../automation/facts.js';
 import { limitsDialog, manualDialog, ruleDialog, scheduleDialog } from '../automation/forms.js';
 import { drawPreview } from '../automation/preview.js';
 
@@ -140,13 +141,13 @@ export async function automationTab(body, getProject, values, onStopChange, pres
   function proposalRow(x) {
     const p = x.program, from = x.by.slice(3) || 'an AI connection', other = p.type === 'schedule' && x.zone !== zoneOf() ? `Its times were meant for the time zone ${x.zone.replaceAll('_', ' ')}. Once saved, they count in ${zoneOf().replaceAll('_', ' ')}.` : null;
     const about = () => h('div', h('p.muted', `Suggested by ${from}. Check every value before you save it. Only its reason is in quotes:`), h('p.small.faint', `“${x.reason}”`), other ? h('p.warn-text.mt', other) : null);
-    // What the dialog shows is what counts: the hub refuses it if the sensors or outputs were changed meanwhile.
+    // What the dialog shows is what counts: the hub refuses it if its output or sensor was changed meanwhile.
     const check = () => {
-      const { revision } = getProject();
-      (p.type === 'schedule' ? scheduleDialog : ruleDialog)({ program: p, outputs: outputs(), sensors: sensors(), limits: a.doc.limits, batches, zone: projectClock(zoneOf()).name, about: about(), save: (made) => save({ programs: [...a.doc.programs, made] }, 'Saved. Run a preview before you switch it on.', { proposal: x.id, revision }) });
+      const { channelDefs } = getProject();
+      (p.type === 'schedule' ? scheduleDialog : ruleDialog)({ program: p, outputs: outputs(), sensors: sensors(), limits: a.doc.limits, batches, zone: projectClock(zoneOf()).name, about: about(), save: (made) => save({ programs: [...a.doc.programs, made] }, 'Saved. Run a preview before you switch it on.', { proposal: { id: x.id, shown: factsOf(channelDefs, made) } }) });
     };
     const usable = !x.problem && outputs().some((c) => c.key === p.output) && (p.type === 'schedule' || sensors().some((c) => c.key === p.sensor));
-    return h('li.auto-out', h('div.grow', h('div.row.wrap', h('b', p.name), h('span.chip', `From ${from}`)), x.problem ? null : h('div.small.muted', describe(p, channel, batches)), h('div.small.faint', `Its reason: “${x.reason}”`), other ? h('div.small.warn-text', other) : null, usable ? null : h('div.small.warn-text', `It does not fit this project any more.${x.problem ? ` ${x.problem}` : ''}`)),
+    return h('li.auto-out', h('div.grow', h('div.row.wrap', h('b', p.name), h('span.chip', `From ${from}`), h('span.small.faint', ago(x.created))), x.ended ? h('div.small.warn-text', 'This connection was removed since, or may not design any more.') : null, x.problem ? null : h('div.small.muted', describe(p, channel, batches)), h('div.small.faint', `Its reason: “${x.reason}”`), other ? h('div.small.warn-text', other) : null, usable ? null : h('div.small.warn-text', `It does not fit this project any more.${x.problem ? ` ${x.problem}` : ''}`)),
       h('div.row.wrap', usable ? h('button.btn.sm', { type: 'button', 'aria-label': `Check ${p.name}`, on: { click: check } }, 'Check') : null,
         h('button.btn.sm.ghost', { type: 'button', 'aria-label': `Dismiss ${p.name}`, on: { click: async () => {
           try {

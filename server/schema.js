@@ -53,7 +53,8 @@ export function nameText(v, where, max, def) {
     .replace(/(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Script=Han}])(?<![\d#*](?=\ufe0f\u20e3))[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]+|(?<!\p{Script=Mongolian})[\u180b-\u180d\u180f]+/gu, '')
     // No letter of these needs a joiner.
     .replace(/(?<=[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Georgian}\p{Script=Hebrew}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]\p{M}*)[\u200c\u200d]+/gu, '')
-    .replace(/(?<![\p{L}\p{M}\p{Emoji_Modifier}\p{Extended_Pictographic}\ufe0f])[\u200c\u200d]+|(?<!\p{M})[\u200c\u200d]+(?![\p{L}\p{M}\p{Extended_Pictographic}])/gu, '').replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ') : v;
+    .replace(/(?<![\p{L}\p{M}\p{Emoji_Modifier}\p{Extended_Pictographic}\ufe0f])[\u200c\u200d]+|(?<!\p{M})[\u200c\u200d]+(?![\p{L}\p{M}\p{Extended_Pictographic}])/gu, '').replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ')
+    .replace(/(\p{M}{4})\p{M}+/gu, '$1') : v; // a pile of accents draws over what stands above it
   return text(shown, where, max, def);
 }
 function bool(v, where, def) {
