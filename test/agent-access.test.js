@@ -57,7 +57,7 @@ test('an agent never sees keys, passwords or codes', async (t) => {
   const node = await NodeClient.add(hub, owner, id);
   const { token } = await owner.token(['read', 'design', 'control']);
   const seen = [await hub.tool(token, 'get_project', { project_id: id }), await hub.tool(token, 'list_projects'), await hub.tool(token, 'get_telemetry', { project_id: id })].map((r) => r.text).join();
-  assert.ok(seen.includes(node.id), 'it does see that a controller exists');
+  assert.ok(seen.includes('"equipment":[{"name"'), 'it does see that a controller exists');
   for (const secret of [node.key, hub.secret, token, owner.jar.eg_s, owner.jar.eg_d, ...hub.recovery]) assert.equal(seen.includes(secret), false);
   assert.equal(/"(key|hash|tokenHash|pwHash|totp|recovery)"/.test(seen.replace(/"key":"[a-z][a-z0-9_]*"/g, '')), false);
 });
@@ -86,7 +86,7 @@ test('an agent cannot tick off build steps or reach a project that does not exis
   await hub.tool(token, 'set_build_guide', { project_id: id, guide: guide(false) });
   assert.deepEqual(await done(), [true, false], "the owner's progress is kept");
   for (const project_id of ['nope', '', null, '__proto__', { id }]) {
-    assert.match((await hub.tool(token, 'get_project', { project_id })).text, /not_found/);
+    assert.match((await hub.tool(token, 'get_project', { project_id })).text, /^(not_found|invalid_arguments): /);
   }
 });
 

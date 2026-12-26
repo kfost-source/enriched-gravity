@@ -409,11 +409,11 @@ test('a step that comes back has the last tick it had', () => {
 test('two histories are never mixed', () => {
   const other = { ...plain, unit: 'bar', max: 10, warnLow: undefined, label: 'Pressure' };
   for (const [name, between] of [
-    ['a sensor with another unit is there', (id) => ai(id, { channels: [other] })],
-    ['it came back with the same unit, and got another one later', (id) => { ai(id, { channels: [plain] }); ai(id, { channels: [other] }); }],
-    ['it was there, and is gone', (id) => { ai(id, { channels: [other] }); ai(id, { channels: [] }); }],
-    ['an output is there', (id) => ai(id, { channels: [{ ...motor, key: 'level' }] })],
-    ['nobody can see it in the list any more', (id) => { ai(id, { channels: [other] }); ai(id, { channels: [] }); for (let i = 0; i < KEEP + 3; i++) ai(id, { guide: { steps: [step(`s${i}`)] } }); }],
+    ['a sensor with another unit is there', (id) => design(id, { channels: [other] })],
+    ['it came back with the same unit, and got another one later', (id) => { design(id, { channels: [plain] }); design(id, { channels: [other] }); }],
+    ['it was there, and is gone', (id) => { design(id, { channels: [other] }); design(id, { channels: [] }); }],
+    ['an output is there', (id) => design(id, { channels: [{ ...motor, key: 'level' }] })],
+    ['nobody can see it in the list any more', (id) => { design(id, { channels: [other] }); design(id, { channels: [] }); for (let i = 0; i < KEEP + 3; i++) ai(id, { guide: { steps: [step(`s${i}`)] } }); }],
   ]) {
     const { id } = create();
     add(id, level);
@@ -430,6 +430,19 @@ test('two histories are never mixed', () => {
   assert.throws(() => back(id, list(id)[0].id), { code: 'key_used' }, 'changed into something else in one step');
   back(id, change);
   assert.deepEqual(keys(id), [], 'without it, there is nothing to mix');
+});
+
+test('an AI connection cannot give a key of the owner another meaning, which would close the way back', () => {
+  const { id } = create();
+  add(id, level);
+  const { channels: [mine] } = col.projects.get(id);
+  assert.throws(() => ai(id, { channels: [{ ...mine, type: 'boolean', unit: '', min: 0, max: 1, warnLow: undefined }] }), { code: 'key_used' });
+  ai(id, { channels: [] });
+  assert.throws(() => ai(id, { channels: [{ ...mine, unit: 'bar' }] }), { code: 'key_used' });
+  const gone = list(id)[0].id;
+  ai(id, { channels: [{ key: 'other', label: 'Other', kind: 'sensor', unit: 'bar' }] });
+  back(id, gone);
+  assert.deepEqual(keys(id), ['level']);
 });
 
 test('an output does not go while it has limits', () => {
@@ -469,10 +482,14 @@ test('an AI cannot push the owner\'s changes out, and what goes takes nothing wi
   const { id } = create();
   add(id, level);
   const mine = add(id, pump), then = JSON.parse(state(id));
+  ai(id, { guide: { steps: [step('first')] } });
+  const first = list(id)[0].id;
   for (let i = 0; i < 2 * KEEP; i++) ai(id, i % 2 ? { scene: { objects: [{ id: `o${i}`, type: 'box', position: [0, 0, 0], size: [1, 1, 1] }] } } : { guide: { steps: [step(`s${i}`)] } });
   const kept = list(id);
   assert.deepEqual([kept.filter((c) => c.actor === 'owner').length, kept.filter((c) => c.actor !== 'owner').length], [2, KEEP]);
-  assert.equal(kept.at(KEEP - 1).gone, true, 'the list says so');
+  assert.equal(kept.filter((c) => c.gone).length, 1, 'the list says so');
+  assert.equal(kept.at(KEEP - 1).id, first, 'the way back to before the first one stays');
+  assert.equal(ask(id, first).scene, true);
   back(id, mine);
   assert.deepEqual(JSON.parse(state(id)), { ...then, channels: then.channels.slice(0, 1) }, 'scene and guide of that time, though the changes to them are no longer kept');
   for (let i = 0; i < KEEP; i++) edit(id, 'level', { label: `Level ${i}` });

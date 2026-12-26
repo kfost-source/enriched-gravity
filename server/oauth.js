@@ -16,6 +16,12 @@ import { AGENTS, agentForRedirects, appLabel, connectionLabel, isAgent, plainNam
 
 const now = S.now; // for dates to show. Whatever expires goes by lived()
 export const SCOPES = ['read', 'design', 'control'];
+/**
+ * What "Read" covers has grown: since version 2 also alerts, schedules, limits and the emergency stop. A connection has
+ * the version (`reads`) that its owner agreed to. The text is in public/js/views/ai.js.
+ */
+export const READS = 2;
+export const readsAll = (token) => token.reads === READS;
 const ACCESS_MS = 3_600_000;
 const REFRESH_MS = 60 * 86_400_000;
 const RETRY_MS = 60_000; // how long a lost answer to a renewal can be asked for again
@@ -240,12 +246,16 @@ export function registerOAuth(route) {
   });
 
   /* ----- consent (the /oauth/authorize page is the app itself, signed in) ----- */
+  /** Connections of the same service from before. An app that is not known by its address has none: its name proves nothing. */
+  const earlier = (client) => (agentOf(client) ? col.tokens.all().filter((t) => t.kind === 'oauth' && t.agent === agentOf(client)) : []);
+
   route('POST', '/api/oauth/inspect', { auth: 'session' }, (ctx) => {
     const client = checkRequest(ctx.body);
     if (!client.granted) reviewed.add(client.id);
     return {
       client: { name: agentOf(client) ? AGENTS[agentOf(client)].name : plainName(client.name), agent: agentOf(client), redirectHost: new URL(ctx.body.redirect_uri).host, registered: client.created },
       requested: cleanScopes(ctx.body.scope),
+      earlier: earlier(client).map((t) => ({ id: t.id, label: connectionLabel(t), created: t.created, lastUsed: t.lastUsed || null })),
     };
   });
 
@@ -262,8 +272,10 @@ export function registerOAuth(route) {
     }
     const scopes = cleanScopes(q.grant);
     if (!scopes.includes('read')) throw new HttpError(400, 'bad_scopes', 'A connection needs at least the read permission.');
+    // Only what the owner was shown, and only connections of the same service.
+    const asked = Array.isArray(q.replaces) ? q.replaces : [], replaces = earlier(client).map((t) => t.id).filter((id) => asked.includes(id));
     const code = S.rid(32);
-    codes.set(S.sha256(code), { clientId: client.id, resource: MCP_URL, redirectUri: q.redirect_uri, challenge: q.code_challenge, scopes, exp: lived() + 60_000 });
+    codes.set(S.sha256(code), { clientId: client.id, resource: MCP_URL, redirectUri: q.redirect_uri, challenge: q.code_challenge, scopes, replaces, exp: lived() + 60_000 });
     back.searchParams.set('code', code);
     audit('owner', 'oauth_approved', `${back.host}: granted ${scopes.join(', ')} to ${appLabel(client)}`, ctx.ip);
     return { redirect: back.toString() };
@@ -287,8 +299,13 @@ export function registerOAuth(route) {
       if (!forThisHub(b.resource)) return tokenError('invalid_target', 'The resource is not this hub.');
       const client = col.oauthClients.get(g.clientId);
       if (!client) return tokenError('invalid_client', 'Unknown client.', 401);
-      const token = { id: `t_${S.rid(9)}`, kind: 'oauth', name: connectionName(client), agent: agentOf(client), clientId: client.id, resource: g.resource, scopes: g.scopes, created: now(), lastUsed: 0 };
+      const token = { id: `t_${S.rid(9)}`, kind: 'oauth', name: connectionName(client), agent: agentOf(client), clientId: client.id, resource: g.resource, scopes: g.scopes, reads: READS, created: now(), lastUsed: 0 };
+      const before = g.replaces.map((id) => col.tokens.get(id)).filter(Boolean);
       const pair = transaction(() => {
+        for (const t of before) {
+          endConnection(t);
+          audit('owner', 'token_revoked', `"${connectionLabel(t)}", replaced by a new connection`, ctx.ip);
+        }
         col.oauthClients.update(client.id, { granted: now(), ended: undefined });
         audit(`ai:${connectionLabel(token)}`, 'oauth_connected', `granted: ${token.scopes.join(', ')}`, ctx.ip);
         return issue(token);
@@ -333,10 +350,11 @@ export function registerOAuth(route) {
     pairingUntil: pairingOpen() ? dateOf(pairingUntil) : 0,
     pairingAgent: pairingOpen() ? pairingAgent : null,
     scopes: SCOPES,
+    reads: READS,
     tokens: col.tokens
       .all()
       .sort((a, b) => b.created - a.created)
-      .map((t) => ({ id: t.id, name: t.name, label: connectionLabel(t), agent: t.agent || null, kind: t.kind, scopes: t.scopes, created: t.created, lastUsed: t.lastUsed || null, expires: t.kind === 'oauth' ? dateOf(t.refreshExpires) : t.expires ? dateOf(t.expires) : null })),
+      .map((t) => ({ id: t.id, name: t.name, label: connectionLabel(t), agent: t.agent || null, kind: t.kind, scopes: t.scopes, readsAll: readsAll(t), created: t.created, lastUsed: t.lastUsed || null, expires: t.kind === 'oauth' ? dateOf(t.refreshExpires) : t.expires ? dateOf(t.expires) : null })),
   }));
 
   route('POST', '/api/ai/pairing', { auth: 'sudo' }, (ctx) => {
@@ -359,6 +377,7 @@ export function registerOAuth(route) {
       name: S.cleanText(ctx.body.name, 60, 'AI agent'),
       agent: isAgent(ctx.body.agent) ? ctx.body.agent : null,
       scopes,
+      reads: READS,
       hash: S.sha256(secret),
       created: now(),
       lastUsed: 0,
@@ -369,6 +388,30 @@ export function registerOAuth(route) {
       audit('owner', 'token_created', `"${connectionLabel(t)}": ${scopes.join(', ')}`, ctx.ip);
     });
     return { id: t.id, token: secret }; // shown once; only its hash is kept
+  });
+
+  /** The owner agrees that this connection reads all that "Read" covers now, or takes permissions away. More permissions need a new connection. */
+  route('PATCH', '/api/ai/tokens/:id', { auth: 'sudo' }, (ctx) => {
+    const t = col.tokens.get(ctx.params.id), b = ctx.body, next = {}, said = [];
+    if (!t) throw new HttpError(404, 'not_found');
+    if (b.reads !== undefined) {
+      if (b.reads !== READS) throw new HttpError(409, 'reads_changed', 'What “Read” covers has changed since. Reload the page and look at it again.');
+      if (!readsAll(t)) said.push('may read alerts, schedules, limits and the emergency stop as well');
+      next.reads = READS;
+    }
+    if (b.scopes !== undefined) {
+      const scopes = cleanScopes(b.scopes);
+      if (!scopes.includes('read')) throw new HttpError(400, 'bad_scopes', 'A connection needs at least the read permission.');
+      if (scopes.some((s) => !t.scopes.includes(s))) throw new HttpError(400, 'bad_scopes', 'A permission can only be taken away here. To add one, connect the app again.');
+      const gone = t.scopes.filter((s) => !scopes.includes(s));
+      if (gone.length) said.push(`no longer has ${gone.join(', ')}`);
+      next.scopes = scopes;
+    }
+    transaction(() => {
+      col.tokens.update(t.id, next);
+      if (said.length) audit('owner', 'token_changed', `"${connectionLabel(t)}" ${said.join(' and ')}`, ctx.ip);
+    });
+    return { ok: true };
   });
 
   route('DELETE', '/api/ai/tokens/:id', { auth: 'sudo', emptyOk: true }, (ctx) => {

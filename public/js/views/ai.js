@@ -5,8 +5,8 @@ import { h, clear, icon, skeletonCards, field, toast, modal, confirmDialog, copy
 import { api, session } from '../api.js';
 
 const SCOPE_INFO = {
-  read: ['Read', 'See projects, briefs, designs and live readings.'],
-  design: ['Design', 'Replace a project’s twin, channels and build guide with validated data.'],
+  read: ['Read', 'See projects, briefs, designs, equipment and readings, the dosing plan and its log, alerts, schedules, rules, limits and the emergency stop. Not where alerts are sent outside the app.'],
+  design: ['Design', 'Create projects, and replace a project’s twin, channels and build guide with validated data.'],
   control: ['Control', 'Send actuator commands, only in projects where you also switched AI control on.'],
 };
 
@@ -28,10 +28,11 @@ const SERVICES = {
   chatgpt: {
     name: 'ChatGPT', open: 'https://chatgpt.com/plugins', openLabel: 'Open ChatGPT',
     steps: ['In ChatGPT on the web, press +, then Add custom MCP server.', 'Name it Enriched Gravity, paste the address as the Server URL and choose OAuth.', 'Accept the notice, press Create as a plugin, then install it. You come back here to approve.'],
-    note: 'Check your plan first: for adding your own server, OpenAI’s help names ChatGPT Business, Enterprise and Edu.',
+    note: 'Check your plan first. OpenAI’s help names ChatGPT Business, where an admin or owner has to add it, Enterprise and Edu. With Pro, ChatGPT can only read. It works in ChatGPT on the web.',
     noteLink: 'https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta',
   },
 };
+const FIRST_WORDS = 'Look at my projects in Enriched Gravity and tell me how they are doing.';
 const cancelled = (e) => { if (e.code !== 'cancelled') toast(e.message, 'bad'); };
 
 export async function aiView(main) {
@@ -110,6 +111,8 @@ export async function aiView(main) {
             h('p.hint', `Waiting for ${v.name}. This page updates by itself. Time left: `, left)]
           : [port ? h('div.notice.warn', icon('alert'), h('span', `Claude only connects to the standard HTTPS port, 443. This hub’s address has another one: ${new URL(c.mcpUrl).host}.`)) : null,
             h('p.muted', mine.length ? `${v.name} can reach this hub. Its permissions are listed below.` : `Three short steps in ${v.name}, then one approval here.`),
+            mine.length ? h('div', h('p.muted', `Now start a chat in ${v.name}, switch Enriched Gravity on for it, and say for example:`), h('div.mt', copyRow(FIRST_WORDS))) : null,
+            mine.length ? h('p.hint', `If ${v.name} says that it has lost the connection, sign in again there first. Connecting again makes a new connection. You are asked whether it replaces the old one.`) : null,
             v.note ? h('p.hint', v.note, ' ', h('a.in-text', { href: v.noteLink, target: '_blank', rel: 'noopener noreferrer' }, 'OpenAI’s page about it')) : null,
             h('div.row.wrap', h('button.btn', { type: 'button', class: mine.length ? '' : 'primary', disabled: inside || port, on: { click: pair(id) } }, icon('spark', 15), mine.length ? `Connect ${v.name} again` : `Connect ${v.name}`)),
             inside ? h('p.hint', 'Possible once this hub has a public HTTPS address. ', h('a.in-text', { href: '#/online/anywhere' }, 'How to go online')) : null]));
@@ -166,6 +169,25 @@ export async function aiView(main) {
           }
         } }] });
     };
+    const change = async (t, body, said) => {
+      try {
+        await api.patch(`/api/ai/tokens/${t.id}`, body);
+        toast(said, 'ok');
+        await draw();
+      } catch (e) {
+        cancelled(e);
+      }
+    };
+    const less = (t) => {
+      const scopes = scopePicker(t.scopes, ['read', ...Object.keys(SCOPE_INFO).filter((k) => !t.scopes.includes(k))]);
+      modal({ title: `Permissions of “${t.label}”`, body: h('div.col.gap-lg', scopes.el, h('p.hint', 'You can take permissions away here, and that counts at once. To give more, connect the app again.')),
+        actions: [{ label: 'Cancel' }, { label: 'Save', kind: 'primary', run: async (close) => { close(); if (scopes.get().length < t.scopes.length) await change(t, { scopes: scopes.get() }, 'Permissions changed'); } }] });
+    };
+    /* "Read" covers more than it did when these were approved. */
+    const older = c.tokens.filter((t) => !t.readsAll);
+    const agree = older.length ? h('section.card', { style: { 'margin-bottom': '16px' } }, h('h2', '“Read” now covers more'),
+      h('p.muted.mt', 'It now says: ', h('b', SCOPE_INFO.read[1]), ' New are alerts, schedules, rules, limits and the emergency stop, and only for looking. The connections below were approved before that, so these stay closed to them until you allow it.'),
+      h('ul.rows', older.map((t) => h('li', h('div.grow', h('b', t.label)), h('button.btn.sm', { type: 'button', 'aria-label': `Allow ${t.label} to read this as well`, on: { click: () => change(t, { reads: c.reads }, 'Allowed') } }, 'Allow'))))) : null;
     const revoke = async (t) => {
       if (!(await confirmDialog(`Revoke “${t.label}”?`, 'It loses access immediately.', 'Revoke'))) return;
       try {
@@ -183,7 +205,7 @@ export async function aiView(main) {
           h('tbody', c.tokens.map((t) => h('tr', h('td', h('b', t.label)), h('td', t.kind === 'oauth' ? 'Signed in' : 'Access token'),
             h('td', h('div.row.wrap', t.scopes.map((sc) => h('span.chip', { class: sc === 'control' ? 'warn' : sc === 'design' ? 'aqua' : '' }, SCOPE_INFO[sc][0])))),
             h('td', ago(t.lastUsed)), h('td', t.expires ? dateTime(t.expires) : 'Never'),
-            h('td', h('button.btn.sm.danger', { type: 'button', on: { click: () => revoke(t) } }, 'Revoke'))))))))
+            h('td', h('div.row.wrap', t.scopes.length > 1 ? h('button.btn.sm', { type: 'button', on: { click: () => less(t) } }, 'Permissions') : null, h('button.btn.sm.danger', { type: 'button', on: { click: () => revoke(t) } }, 'Revoke')))))))))
         : h('p.muted.mt', 'Nothing is connected. This hub is not reachable by any AI agent.'));
 
     const rules = h('section.card.mt', h('span.eyebrow', 'Guard rails'), h('h2', { style: { margin: '6px 0 12px' } }, 'What a connected agent can and cannot do'),
@@ -203,7 +225,7 @@ export async function aiView(main) {
         : 'Off. To chat with Claude or ChatGPT while drafting a project, set one up on the server (README → “In-app brainstorming”). This uses a paid API account, separate from your Claude or ChatGPT subscription. The hub never stores an API key and never asks for one in the browser.')),
       h('span.chip', { class: assistant.available ? 'ok' : '' }, assistant.available ? 'On' : 'Off')));
 
-    clear(wrap).append(...[reach, h('div.split', service('claude'), service('chatgpt')), inside ? more : null, connections, inside ? null : more, rules, brainstorm].filter(Boolean));
+    clear(wrap).append(...[reach, agree, h('div.split', service('claude'), service('chatgpt')), inside ? more : null, connections, inside ? null : more, rules, brainstorm].filter(Boolean));
   }
 
   await draw();
@@ -224,11 +246,15 @@ export async function consentView() {
     return page;
   }
   const scopes = scopePicker(info.requested.length ? info.requested.filter((x) => x !== 'control').concat('read') : ['read', 'design']);
+  // An app makes a new connection each time, and the old one would stay valid.
+  const replaces = new Set(info.earlier.map((t) => t.id));
+  const earlier = info.earlier.map((t) => h('label.check', h('input', { type: 'checkbox', checked: true, on: { change: (e) => (e.target.checked ? replaces.add(t.id) : replaces.delete(t.id)) } }),
+    h('span', h('b', `End the earlier connection “${t.label}”`), h('div.small.muted', `Last used ${ago(t.lastUsed)}. Leave it if somebody else’s account uses it.`))));
   const err = h('p.error', { role: 'alert' });
   const decide = (approve) => async () => {
     err.textContent = '';
     try {
-      const r = await api.post('/api/oauth/decision', { ...q, approve, grant: scopes.get() });
+      const r = await api.post('/api/oauth/decision', { ...q, approve, grant: scopes.get(), replaces: [...replaces] });
       location.assign(r.redirect);
     } catch (e) {
       if (e.code !== 'cancelled') err.textContent = e.message;
@@ -242,6 +268,7 @@ export async function consentView() {
       ? h('div.notice.mt', icon('shield'), h('span', `This goes to ${info.client.name}. Only approve if you started it from your own ${info.client.name} account just now. You can revoke it any time under AI connection.`))
       : h('div.notice.warn.mt', icon('alert'), h('span', `It calls itself “${info.client.name}”, but it is not Claude or ChatGPT on the web. Only approve if you started this yourself, just now, from a program you trust.`)),
     h('div.mt-lg', h('span.eyebrow', 'It may'), h('div.mt', scopes.el)),
+    ...(earlier.length ? [h('div.mt-lg', h('span.eyebrow', 'Connected before'), h('div.col.mt', earlier))] : []),
     err,
     h('div.row.between.mt-lg', h('button.btn', { type: 'button', on: { click: decide(false) } }, 'Deny'), h('button.btn.primary', { type: 'button', on: { click: decide(true) } }, icon('check', 16), 'Approve connection')));
   return page;

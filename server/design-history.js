@@ -62,11 +62,13 @@ export function keepBefore(p, next, { ts, actor = 'owner', how, what }) {
 
 /**
  * The oldest go first. An AI connection cannot push the owner's changes out: the two are counted apart, and what a row
- * takes over from one that goes does not count for it.
+ * takes over from one that goes does not count for it. Of several changes of AI connections in a row, the first one is
+ * the way back to the owner's own design, so it goes last.
  */
 function prune(project, now) {
-  const seen = [{ n: 0, bytes: 0 }, { n: 0, bytes: 0 }], out = [];
-  for (const r of q.sizes.all(project)) {
+  const seen = [{ n: 0, bytes: 0 }, { n: 0, bytes: 0 }], out = [], rows = q.sizes.all(project);
+  const isFirst = (i) => !rows[i].own && (i === rows.length - 1 || !!rows[i + 1].own);
+  for (const r of [...rows.filter((_, i) => i === 0 || isFirst(i)), ...rows.filter((_, i) => i > 0 && !isFirst(i))]) {
     const s = seen[r.own];
     s.n++;
     s.bytes += r.bytes;

@@ -192,6 +192,7 @@ export function windowOf(query, longest) {
 
 /** Saved data of a project. Call inside a transaction, then forgetProject() once it has succeeded. */
 export function deleteProjectData(pid) {
+  byAgents.delete(pid);
   db.prepare('DELETE FROM samples WHERE project = ?').run(pid);
   for (const n of col.nodes.all()) if (n.projectId === pid) col.nodes.del(n.id);
   for (const l of col.links.all()) if (l.projectId === pid) col.links.del(l.id);
@@ -329,7 +330,7 @@ export const commandWaits = (pid, key) => (commands.get(pid) || []).some((c) => 
  */
 export function queueCommand(project, channelKey, value, actor, ip = '', tokenId = null, { pressed, source, overDay, check = false, again = null } = {}) {
   const c = project.channels.find((x) => x.key === channelKey);
-  if (!c) throw new HttpError(404, 'unknown_channel', `No channel called "${channelKey}".`);
+  if (!c) throw new HttpError(404, 'unknown_channel', `No channel called "${channelKey}". The outputs are: ${project.channels.filter((x) => x.kind === 'actuator').map((x) => x.key).join(', ') || 'none yet'}.`);
   if (c.kind !== 'actuator') throw new HttpError(400, 'not_an_actuator', `"${channelKey}" is a sensor and cannot be commanded.`);
   if (typeof value === 'boolean') value = value ? 1 : 0;
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new HttpError(400, 'bad_value', 'Value must be a number or true/false.');
@@ -339,7 +340,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   // Whoever still believes this is the simulation must not move real hardware. Only "off" always may.
   if (actor !== 'automation' && !isOff && source !== sourceName(project)) {
     if (source !== undefined) throw new HttpError(409, 'source_changed', `This project now uses ${sourceName(project)}, so nothing was changed. Check the current values, then try again.`);
-    if (!project.sim?.enabled) throw new HttpError(409, 'source_missing', 'This project uses live hardware, and the command did not say that it is meant for it (source: "live hardware"). In a browser, reload the page.');
+    if (!project.sim?.enabled) throw new HttpError(409, 'source_missing', `This project uses live hardware, and the command did not say that it is meant for it (source: "live hardware"). ${actor.startsWith('ai:') ? 'Call get_telemetry, look at the values, then send the command with its "source".' : 'In a browser, reload the page.'}`);
   }
   const blocked = guard.refuse(project, c, value);
   if (blocked) throw new HttpError(409, 'output_blocked', `${c.label} may not run now: ${blocked}.`);
@@ -362,6 +363,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (actor !== 'automation' && !isOff && !S.rateLimit(`cmd:${project.id}:${byAgent ? 'ai' : 'owner'}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
 
   const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending', off: isOff, check, forOwner: actor === 'owner', nodes: new Set(), to: new Set(), confirmed: new Set(), times: new Map() };
+  if (byAgent) remember(project.id, cmd);
   const note = () => audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
   if (actor !== 'automation' && !isOff) note(); // automation keeps its own log
   guard.sent(project, c, value, actor, actor === 'owner' || !!ofOwner);
@@ -403,6 +405,16 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   return { id: cmd.id, status: cmd.status, source: sourceName(project) };
 }
 
+/** The newest commands of AI connections, so that each can ask what became of its own. Only in memory, as the commands are. */
+const byAgents = new Map(); // project -> commands
+function remember(pid, cmd) {
+  byAgents.set(pid, [...(byAgents.get(pid) ?? []), cmd].slice(-60));
+}
+export function agentCommands(pid, tokenId) {
+  sweepCommands(); // those that nobody confirmed in time
+  return (byAgents.get(pid) ?? []).filter((c) => c.tokenId === tokenId).slice(-10);
+}
+
 /** The owner may have changed the limits, switched AI control off or removed the agent since. */
 function stillAllowed(project, cmd) {
   const c = project.channels.find((x) => x.key === cmd.channel);
@@ -410,7 +422,7 @@ function stillAllowed(project, cmd) {
   if (cmd.off) return true;
   if (cmd.value < c.min || cmd.value > c.max) return false;
   if (c.type === 'boolean' && cmd.value !== 0 && cmd.value !== 1) return false;
-  if (cmd.tokenId && !col.tokens.get(cmd.tokenId)) return false;
+  if (cmd.tokenId && !col.tokens.get(cmd.tokenId)?.scopes.includes('control')) return false;
   if (guard.refuse(project, c, cmd.value)) return false;
   if (cmd.by.startsWith('ai:') && guard.forPeople(project, cmd.channel)) return false;
   return project.aiControl || !cmd.by.startsWith('ai:');

@@ -337,8 +337,7 @@ test('nothing that is designed or set in Simulation ever reaches real hardware',
   await command('refill', 1);
   await sync();
   await owner.call('PATCH', base, { sim: true });
-  const { token } = await owner.token(['read', 'design']);
-  assert.equal((await redesign({ refill: { type: 'number', min: 0, max: 2, initial: 0 } }, token)).isError, false);
+  assert.equal((await redesign({ refill: { type: 'number', min: 0, max: 2, initial: 0 } })).status, 200);
   await owner.stepUp();
   assert.equal((await put({ limits: { refill: { safe: 1 }, valve_open: { safe: 60 } } })).status, 200);
   assert.equal((await redesign({ valve_open: { min: 60, initial: 60 } })).status, 200);

@@ -136,15 +136,20 @@ test('a list from before a change is refused, in Simulation and on live hardware
     owner('POST /api/projects/:id/channels', { id: p.id }, { revision: read, channel: { key: 'mine', label: 'Mine', kind: 'sensor', type: 'boolean' } });
     assert.match(p.set(ALL, read), /^error design_changed: .*get_project/);
     assert.ok(p.now().channels.some((c) => c.key === 'mine'));
-    for (const odd of [null, '', 'x', String(p.now().revision), 0, -1, p.now().revision + 1, [p.now().revision], {}]) assert.match(p.set(ALL, odd), /^error (revision_missing|design_changed)/, JSON.stringify(odd));
-    assert.match(tool('set_channels', { project_id: p.id, channels: ALL }), /^error revision_missing/);
+    for (const odd of [null, '', 'x', String(p.now().revision), 0, -1, p.now().revision + 1, [p.now().revision], {}]) assert.match(p.set(ALL, odd), /^error (invalid_arguments|design_changed)/, JSON.stringify(odd));
+    assert.match(tool('set_channels', { project_id: p.id, channels: ALL }), /^error invalid_arguments: "revision" is missing/);
   }
 });
 
 test('what it takes away in Simulation is asked about before the project goes live', () => {
   for (const [what, change] of Object.entries(WEAKER)) {
     const p = project({ sim: true });
-    assert.match(p.set(p.but(change)), /Changed for the owner: /, what);
+    const said = p.set(p.but(change));
+    if (/ under the key of /.test(what)) {
+      assert.match(said, /^error key_used/, what);
+      continue;
+    }
+    assert.match(said, /Changed for the owner: /, what);
     assert.ok(p.away().length, what);
     assert.throws(() => p.patch({ sim: false }), { code: 'less_watched' }, what);
     assert.throws(() => p.patch({ sim: false, seen: [] }), { code: 'less_watched' }, what);

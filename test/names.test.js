@@ -30,6 +30,12 @@ test('the key tells them apart where devices cannot', () => {
   assert.deepEqual([...origins(channels.slice(0, 2), [{ name: 'Old' }, { name: 'Board', channels: ['a'] }]).values()], ['Board', 'b'], 'a device without a list');
 });
 
+test('no two are shown with the same name, whatever they are called', () => {
+  const channels = [ch('pump', 'Pump'), ch('pump_2', 'Pump (a)'), ch('a', 'Pump'), ch('b', 'Pump (key a)')];
+  const labels = told(channels, []).map((c) => c.label);
+  assert.deepEqual(labels, ['Pump (pump)', 'Pump (a)', 'Pump (key a, 2)', 'Pump (key a)']);
+});
+
 test('a taken name gets another one offered', () => {
   const channels = [ch('a', 'Pump'), ch('b', 'Pump 2')], names = takenNames(channels);
   assert.equal(freeName('pump ', names), 'pump 3');

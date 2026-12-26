@@ -115,6 +115,7 @@ export function summary(p) {
     updated: p.updated,
     sim: !!p.sim?.enabled,
     designedBy: p.designedBy,
+    ...(p.createdBy && { createdBy: p.createdBy }),
     channels: p.channels.length,
     objects: p.scene.objects.length,
     nodes: nodes.length,
@@ -247,6 +248,13 @@ export function applyDesign(p, design, actor, ip = '', read) {
     }
   }
   const checked = next.channels && checkDesign(p, next.channels, actor);
+  if (next.channels && actor !== 'owner') {
+    // Its history would mix two things, and the owner could not go back to what it was.
+    const known = new Map((p.watched ?? p.channels).map((c) => [c.key, c]));
+    const here = new Set(p.channels.map((c) => c.key));
+    const other = next.channels.filter((c) => { const was = known.get(c.key); return was && (was.kind !== c.kind || was.type !== c.type || (!here.has(c.key) && (was.unit ?? '') !== c.unit)); });
+    if (other.length) throw new HttpError(409, 'key_used', `These keys stand for something else that the owner had set up: ${other.map((c) => c.key).join(', ')}. Nothing was saved. Choose other keys for the new ones.`);
+  }
   if (!changed.length) throw new HttpError(400, 'invalid_design', 'Nothing to update: send scene, channels or guide.');
   const missing = unboundKeys(next.scene ?? p.scene, next.channels ?? p.channels);
   if (missing.length) warnings = [...warnings, `The scene binds to channels that are not defined: ${missing.join(', ')}`];
@@ -272,6 +280,48 @@ export function applyDesign(p, design, actor, ip = '', read) {
   return { revision: p.revision, updated: changed, warnings };
 }
 
+const MOST_PROJECTS = 50, MOST_BY_AI = 40, DAY_BY_AI = 5;
+/** @param b { name, description, brief, start } and for the owner also { settings, tier } */
+export function createProject(b, actor, ip = '') {
+  const all = col.projects.all(), byAi = actor !== 'owner';
+  if (all.length >= MOST_PROJECTS) throw new HttpError(400, 'too_many_projects', `This instance holds up to ${MOST_PROJECTS} projects.`);
+  const name = S.cleanText(b.name, 80);
+  if (!name) throw new HttpError(400, 'bad_name', 'Give the project a name.');
+  const design = designFor(b.start ?? 'empty');
+  if (!design) throw new HttpError(400, 'bad_start');
+  const decided = decide(b);
+  if (byAi) {
+    if (all.length >= MOST_BY_AI) throw new HttpError(400, 'too_many_projects', 'There is little room left for projects, so only the owner can create more, in the app.');
+    const twin = all.find((p) => p.name.trim().toLowerCase() === name.toLowerCase());
+    if (twin) throw new HttpError(409, 'name_taken', `There is a project called "${twin.name}" already (${twin.id}). Go on with that one, or choose another name.`);
+    if (!S.rateLimit('ai-projects', DAY_BY_AI, 86_400_000)) throw new HttpError(429, 'rate_limited', `AI connections can create ${DAY_BY_AI} projects a day, all together. The owner can create more in the app.`);
+  }
+  const p = {
+    id: `p_${S.rid(9)}`,
+    name,
+    description: S.cleanText(b.description, 600, ''),
+    ...decided,
+    brief: S.cleanText(b.brief, 12_000, ''),
+    created: now(),
+    updated: now(),
+    revision: 1,
+    designedBy: byAi ? actor : (b.start ?? 'empty') === 'empty' ? 'owner' : 'machine',
+    ...(byAi && { createdBy: actor }),
+    sim: { enabled: true },
+    aiControl: false,
+    scene: validateScene(design.scene),
+    channels: validateChannels(design.channels),
+    guide: validateGuide(design.guide),
+  };
+  p.scene.view = p.settings.viz;
+  p.watched = allSeen(p);
+  transaction(() => {
+    col.projects.put(p.id, p);
+    audit(actor, 'project_created', `${p.name}${isOpen(p, 'tier') ? '' : ` (${TIERS[p.tier]})`}`, ip);
+  });
+  return p;
+}
+
 export function registerProjects(route) {
   const get = (ctx) => {
     const p = col.projects.get(ctx.params.id);
@@ -284,37 +334,8 @@ export function registerProjects(route) {
   }));
 
   route('POST', '/api/projects', { auth: 'session', limit: 96 * 1024 }, (ctx) => {
-    if (col.projects.all().length >= 50) throw new HttpError(400, 'too_many_projects', 'This instance holds up to 50 projects.');
-    const b = ctx.body;
-    const name = S.cleanText(b.name, 80);
-    if (!name) throw new HttpError(400, 'bad_name', 'Give the project a name.');
-    const decided = decide(b);
-    const start = b.start === undefined ? 'empty' : S.plain(b.start);
-    const design = designFor(start);
-    if (!design) throw new HttpError(400, 'bad_start');
-    const p = {
-      id: `p_${S.rid(9)}`,
-      name,
-      description: S.cleanText(b.description, 600, ''),
-      ...decided,
-      brief: S.cleanText(b.brief, 12_000, ''),
-      created: now(),
-      updated: now(),
-      revision: 1,
-      designedBy: start === 'empty' ? 'owner' : 'machine',
-      sim: { enabled: true },
-      aiControl: false,
-      scene: validateScene(design.scene),
-      channels: validateChannels(design.channels),
-      guide: validateGuide(design.guide),
-    };
-    p.scene.view = p.settings.viz;
-    p.watched = allSeen(p);
-    transaction(() => {
-      col.projects.put(p.id, p);
-      audit('owner', 'project_created', `${p.name}${isOpen(p, 'tier') ? '' : ` (${TIERS[p.tier]})`}`, ctx.ip);
-    });
-    return { project: view(p) };
+    const b = ctx.body, start = b.start === undefined ? 'empty' : S.plain(b.start);
+    return { project: view(createProject({ ...b, start }, 'owner', ctx.ip)) };
   });
 
   route('GET', '/api/projects/:id', { auth: 'session' }, (ctx) => ({ project: view(get(ctx)), clock: hubClock() }));
