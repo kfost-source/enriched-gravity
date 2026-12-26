@@ -14,6 +14,7 @@ import { automationState } from './automation.js';
 import { JUST_STOPPED } from './limits.js';
 import { spoken } from './names.js';
 import { told } from '../public/js/names.js';
+import { needsOwnLook } from '../public/js/alert-words.js';
 import { doubtfulDate, mayClean } from './lived.js';
 
 const now = S.now;
@@ -546,5 +547,19 @@ export function registerAlerts(route) {
     const row = current(ctx);
     seen(row, minutes > 0, minutes ? ctx.body.sources : saidIn(row)?.by.filter((s) => !s.fresh), !minutes); // to end it says nothing about new ones
     return save(row, 'snoozed', q.snooze, minutes ? now() + minutes * MINUTE : null);
+  });
+  // Several at once: those that the owner was shown, each as it was then. What came or changed since stays as it is.
+  route('POST', '/api/alerts/seen', { auth: 'session' }, (ctx) => {
+    const list = ctx.body.alerts;
+    if (!Array.isArray(list) || !list.length || list.length > 200) throw new HttpError(400, 'bad_value', 'Name the alerts, up to 200 at once.');
+    const shown = new Map(list.map((x) => [String(x?.id), x?.detail ?? null])), t = now();
+    const rows = [...open.values()].filter((row) => {
+      const a = shown.has(String(row.id)) && view(row);
+      return a && !a.acked && !needsOwnLook(a) && (a.detail ?? null) === shown.get(String(row.id));
+    });
+    transaction(() => { for (const row of rows) q.ack.run(t, row.id); });
+    for (const row of rows) row.acked = t;
+    for (const pid of new Set(rows.map((row) => row.project))) broadcast(pid, 'alerts', {});
+    return { acknowledged: rows.length };
   });
 }

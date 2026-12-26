@@ -91,11 +91,14 @@ function hours(p, channel, from, simulated = sourceOf(p)) {
 
 /** The channels of a project, and those a redesign removed but that still have history. */
 function everyChannel(p) {
+  return [...namesIn(p), ...removedFrom(p)];
+}
+function removedFrom(p) {
   const old = new Set([...q.sampled.all({ project: p.id }), ...q.summed.all({ project: p.id })].map((r) => r.k));
   for (const c of p.channels) old.delete(c.key);
-  const here = namesIn(p), known = new Map((p.watched ?? []).map((c) => [c.key, c])), gone = [...old].map((key) => ({ key, name: known.get(key)?.label ?? key, unit: known.get(key)?.unit ?? '' }));
-  const twice = (c) => gone.some((x) => x !== c && x.name === c.name);
-  return [...here, ...gone.map((c) => ({ key: c.key, label: `${c.name} (${twice(c) ? `${c.key}, ` : ''}removed)`, unit: c.unit }))];
+  const known = new Map((p.watched ?? []).map((c) => [c.key, c])), gone = [...old].map((key) => ({ kind: 'sensor', type: 'number', unit: '', ...known.get(key), key, name: known.get(key)?.label ?? key }));
+  const twice = (c) => gone.some((x) => x.key !== c.key && x.name === c.name);
+  return gone.map(({ name, ...c }) => ({ ...c, label: `${name} (${twice({ name, key: c.key }) ? `${c.key}, ` : ''}removed)` }));
 }
 
 /** Local time in a named zone. The offset is worked out once per quarter of an hour, which covers every real zone. */
@@ -216,7 +219,7 @@ export function registerHistory(route) {
   route('GET', '/api/projects/:id/summary', { auth: 'session' }, (ctx) => {
     const p = projectOf(ctx);
     const channel = ctx.query.get('channel');
-    if (!p.channels.some((c) => c.key === channel)) throw new HttpError(404, 'unknown_channel');
+    if (!p.channels.some((c) => c.key === channel) && !hasOlder(p, channel ?? '', now() + 1)) throw new HttpError(404, 'unknown_channel');
     const days = daysOf(ctx), by = ctx.query.get('by') === 'hour' ? 'hour' : 'day';
     if (by === 'hour' && days > 31) throw new HttpError(400, 'too_long', 'Hours are shown for up to 31 days. Choose days for longer.');
     const zone = zoneOf(ctx.query.get('tz'));
@@ -225,6 +228,12 @@ export function registerHistory(route) {
     const first = rows[0]?.began ?? rows[0]?.hour ?? null; // a day is placed at noon, its readings may begin earlier or later
     const older = part ? undefined : hasOlder(p, channel, first ?? now());
     return { channel, by: part ? 'hour' : by, source: sourceName(p), first, older, points: rows.map((r) => [r.hour, round(r.avg), r.min, r.max, r.ms]) };
+  });
+
+  /** Sensors and outputs that are not in the design any more but have readings from the source in use. */
+  route('GET', '/api/projects/:id/removed', { auth: 'session' }, (ctx) => {
+    const p = projectOf(ctx);
+    return { channels: removedFrom(p).filter((c) => hasOlder(p, c.key, now() + 1)) };
   });
 
   route('GET', '/api/projects/:id/export', { auth: 'session' }, async (ctx) => {

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Overview: every project at a glance, the "+" widget, and the AI connection card.
-import { h, clear, icon, ago, busy, toast } from '../dom.js';
+import { h, clear, icon, ago, busy, toast, dateTime } from '../dom.js';
 import { api, session, remembered, hubLost } from '../api.js';
 import { connected } from '../connected.js';
+import { needsAttention } from './alerts.js';
+import { isQuiet, waits } from '../alert-words.js';
 import { TAGLINE, MACHINE } from '../catalog.js';
 
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -11,7 +13,13 @@ const MANY = 7; // from so many projects on, there is a field to find one
 /** "Cafe" finds "Café", too. */
 const plain = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
-function projectCard(p) {
+/** What is open in a project, as on the Alerts page: { fresh: what counts in the menu, seen: acknowledged or snoozed }. */
+const openIn = (p, open) => {
+  const mine = open.filter((a) => a.project === p.id && !isQuiet(a) && (!a.simulated || waits(a))), fresh = mine.filter(needsAttention).length;
+  return { fresh, seen: mine.length - fresh };
+};
+
+function projectCard(p, alerts) {
   const { all, online } = connected(p);
   const source = p.archived ? h('span.chip', 'Archived') : p.sim
     ? online ? h('span.chip.warn', h('span.dot'), 'Simulation, real readings ignored') : h('span.chip.aqua', h('span.dot'), 'Simulation')
@@ -19,14 +27,14 @@ function projectCard(p) {
       ? h('span.chip.warn', h('span.dot'), 'Hardware not known')
     : online
       ? h('span.chip.ok', h('span.dot.pulse'), `Live · ${online} of ${all} online`)
-      : h('span.chip.warn', h('span.dot'), all ? 'Hardware offline' : 'No hardware yet');
+      : h('span.chip.warn', h('span.dot'), !all ? 'No hardware yet' : p.heard ? h('span', { title: dateTime(p.heard) }, `Offline, last heard ${ago(p.heard)}`) : 'Hardware never heard from');
   const pct = p.guideSteps ? Math.round((p.guideDone / p.guideSteps) * 100) : 0;
   return h('a.card.pcard', { href: `#/p/${p.id}` },
     h('div.row.between', h('span.eyebrow', p.tierName), icon('arrow', 16)),
     h('div', h('h2', p.name), p.description ? h('p.desc', { style: { 'margin-top': '6px' } }, p.description) : null),
-    h('div.row.wrap', source, h('span.chip', count(p.channels, 'channel')), h('span.chip', `${count(p.objects, 'part')} in twin`)),
+    h('div.row.wrap', source, alerts.fresh ? h('span.chip.bad', icon('alarm', 13), count(alerts.fresh, 'alert')) : null, alerts.seen ? h('span.chip', icon('alarm', 13), `${count(alerts.seen, 'alert')} seen`) : null, h('span.chip', count(p.channels, 'channel')), h('span.chip', `${count(p.objects, 'part')} in twin`)),
     h('div', { style: { 'margin-top': 'auto' } },
-      h('div.row.between.small.muted', h('span', p.guideSteps ? `Build guide: ${p.guideDone} of ${p.guideSteps} steps` : 'No build guide yet'), h('span', `Updated ${ago(p.updated)}`)),
+      h('div.row.between.small.muted', h('span', p.guideSteps ? `Build guide: ${p.guideDone} of ${p.guideSteps} steps` : 'No build guide yet'), h('span', `Design changed ${ago(p.updated)}`)),
       h('div.progress', { style: { 'margin-top': '7px' } }, h('i', { style: { width: `${pct}%` } }))));
 }
 
@@ -41,7 +49,7 @@ export function homeView(main, projects) {
   const grid = h('section.grid.mt'), kept = h('section.grid.mt');
   const find = h('input.input.page-find', { type: 'search', placeholder: 'Find a project', 'aria-label': 'Find a project', on: { input: () => draw(all) } }), none = h('p.muted.mt.hidden', { role: 'status' }, 'No project has this in its name or description.');
   const archiveTitle = h('summary'), archive = h('details.data.mt.hidden', archiveTitle, kept);
-  let all = projects;
+  let alerts = [], all = projects;
   const addTitle = h('h3'), addText = h('p.small', { style: { 'margin-top': '4px' } });
   const add = h('a.card.pcard.add', { href: '#/new' },
     h('span.plus', icon('plus', 26)), h('div', addTitle, addText));
@@ -88,9 +96,9 @@ export function homeView(main, projects) {
     addTitle.textContent = list.length ? 'New project' : 'Start here: create a project';
     addText.textContent = list.length ? 'From one valve on a tank to an off-grid home.' : 'Give it a name, then connect your equipment to it. Equipment, dashboards and schedules each belong to a project.';
     const cardOf = (p) => {
-      const sig = JSON.stringify([p, ago(p.updated), hubLost()]), old = cards.get(p.id);
+      const mine = openIn(p, hubLost() || p.archived ? [] : alerts), sig = JSON.stringify([p, ago(p.updated), p.heard && ago(p.heard), hubLost(), mine]), old = cards.get(p.id);
       if (old?.sig === sig) return old.el;
-      const el = projectCard(p);
+      const el = projectCard(p, mine);
       if (old) {
         const had = document.activeElement === old.el;
         old.el.replaceWith(el);
@@ -142,5 +150,5 @@ export function homeView(main, projects) {
   drawAi(remembered('/api/ai/connections'));
   api.get('/api/backups', { background: true }).then((b) => alive && askBackup(b)).catch(() => {});
   api.get('/api/ai/connections').then((c) => alive && drawAi(c)).catch(() => {});
-  return { key: 'home', onProjects: draw, destroy: () => (alive = false) };
+  return { key: 'home', onProjects: draw, onAlerts: (open) => { if (open) { alerts = open; draw(all); } }, destroy: () => (alive = false) };
 }

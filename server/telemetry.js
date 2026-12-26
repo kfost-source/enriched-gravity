@@ -768,7 +768,7 @@ export function registerTelemetry(route) {
   route('GET', '/api/projects/:id/history', { auth: 'session' }, async (ctx) => {
     const p = projectOf(ctx);
     const channel = String(ctx.query.get('channel') || '');
-    if (!p.channels.some((c) => c.key === channel)) throw new HttpError(404, 'unknown_channel');
+    if (!p.channels.some((c) => c.key === channel) && !hasOlder(p, channel, now() + 1)) throw new HttpError(404, 'unknown_channel'); // one that was removed still has its readings
     const part = windowOf(ctx.query, 2 * MAX_MINUTES * 60_000);
     if (part) return { channel, source: sourceName(p), ...(await readings(p, channel, ...part, 1200)) };
     const minutes = Number(ctx.query.get('minutes')) || 30, older = hasOlder(p, channel, since(minutes));

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cfg } from './config.js';
 import { log } from './log.js';
-import { col, audit, auditTail, dispensable, onceSaved, transaction } from './store.js';
+import { col, audit, auditPage, auditTail, dispensable, isWho, onceSaved, transaction } from './store.js';
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { closeEndedStreams } from './telemetry.js';
@@ -575,6 +575,12 @@ export function registerAuth(route) {
   });
 
   /* ----- devices, sessions, audit ----- */
+
+  route('GET', '/api/security/log', { auth: 'session' }, (ctx) => {
+    const before = Number(ctx.query.get('before') || Number.MAX_SAFE_INTEGER), who = ctx.query.get('who') || undefined;
+    if (!Number.isSafeInteger(before) || before < 1 || (who && !isWho(who))) throw new HttpError(400, 'bad_value');
+    return auditPage({ before, who });
+  });
 
   route('GET', '/api/security', { auth: 'session' }, (ctx) => ({
     devices: col.devices

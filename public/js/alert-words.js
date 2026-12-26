@@ -36,6 +36,9 @@ export function words(a, over = !!a.recovering, when = String, brief = false) {
 /** Something that the hub stopped, and that goes on only once the owner has looked. This counts in Simulation, too. */
 export const waits = (a) => ['dosing', 'off', 'pump', 'wait'].includes(a.kind) || (a.kind === 'stop' && !!a.detail);
 
+/** Acknowledged only by itself, never together with others: it waits for the owner, or an on/off sensor such as a leak detector warns. */
+export const needsOwnLook = (a) => waits(a) || a.id === 'date' || a.kind.startsWith('notify') || (!!a.detail && ['low', 'high'].includes(a.kind));
+
 /** Nothing is at risk, so no mark on every page counts it, and a message only goes out if the owner chose that. */
 export const isQuiet = (a) => a.kind === 'wait';
 
