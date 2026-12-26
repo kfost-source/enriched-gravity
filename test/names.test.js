@@ -40,6 +40,10 @@ test('a taken name gets another one offered', () => {
   const channels = [ch('a', 'Pump'), ch('b', 'Pump 2')], names = takenNames(channels);
   assert.equal(freeName('pump ', names), 'pump 3');
   assert.equal(freeName('Pump 2', names), 'Pump 3');
+  const wide = `${'x'.repeat(54)}\u{1f4a7} tank`;
+  assert.equal(freeName(wide, [wide]), `${'x'.repeat(54)} 2`, 'no half sign');
+  assert.equal(told([{ key: 'a', label: '\u0627\u200c\u0653' }, { key: 'b', label: '\u0622' }], [])[1].from, 'b');
+  assert.equal(told([{ key: 'a', label: 'Pump' }, { key: 'b', label: 'Pump\u200d' }], [])[1].label, 'Pump\u200d (b)');
   assert.equal(freeName('Room 101', ['room 101']), 'Room 102');
   assert.equal(freeName('Fan', names), null);
   assert.equal(freeName('', names), null);

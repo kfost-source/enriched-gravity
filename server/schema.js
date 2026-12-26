@@ -51,6 +51,7 @@ export function nameText(v, where, max, def) {
   const shown = typeof v === 'string' ? v.replace(/(?![\u200c\u200d\ufe00-\ufe0f\u180b-\u180d\u180f\u{e0100}-\u{e01ef}])[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu, '')
     // Another form of the sign before it: only emoji, Chinese and Mongolian signs have one, and digits in a key cap.
     .replace(/(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Script=Han}])(?<![\d#*](?=\ufe0f\u20e3))[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]+|(?<!\p{Script=Mongolian})[\u180b-\u180d\u180f]+/gu, '')
+    .replace(/([\u200c\u200d])[\u200c\u200d]+/g, '$1')
     // No letter of these needs a joiner.
     .replace(/(?<=[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Georgian}\p{Script=Hebrew}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]\p{M}*)[\u200c\u200d]+/gu, '')
     .replace(/(?<![\p{L}\p{M}\p{Emoji_Modifier}\p{Extended_Pictographic}\ufe0f])[\u200c\u200d]+|(?<!\p{M})[\u200c\u200d]+(?![\p{L}\p{M}\p{Extended_Pictographic}])/gu, '').replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ')
@@ -222,9 +223,10 @@ export function warnStates({ warnLow, warnHigh }) {
   return low && high ? { low: warnLow > 0, high: warnHigh < 1 } : { low, high };
 }
 
+export const MOST_CHANNELS = 80;
 export function validateChannels(input) {
   const keys = new Set();
-  const out = arr(input, 'channels', 80).map((raw, i) => {
+  const out = arr(input, 'channels', MOST_CHANNELS).map((raw, i) => {
     const w = `channels[${i}]`;
     const c = obj(raw, w, ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'precision', 'widget', 'warnLow', 'warnHigh', 'warnAfterSec', 'group', 'initial', 'labels', 'sim']);
     const key = ident(c.key, `${w}.key`, KEY_RX);
@@ -389,7 +391,7 @@ One entry per sensor reading or controllable output. Fields:
         integrates a level: rates are units per second when the source channel is at its max / on
     {"model":"follow","source":key,"gain":n,"offset":n,"lag":seconds,"requires":key,"noise":n}
         value = offset + gain * source, smoothed; drops to offset while "requires" is empty/off
-Up to 80 channels.
+Up to 80 channels; on live hardware the last 10 places are for the owner, so leave some free.
 
 ## 2. Scene (set_scene) — the digital twin
 Coordinates are metres, right-handed, Y is up, the floor is y = 0.

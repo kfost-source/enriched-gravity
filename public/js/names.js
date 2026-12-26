@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Sensors and outputs that share a name are told apart by where they come from. The hub uses this file, too.
-const plain = (name) => String(name ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+const plain = (name) => String(name ?? '').replace(/[\u200c\u200d]/g, '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 
 /**
  * Where those with a shared name come from: Map of key -> the name of the device, or the key itself while no device is known
@@ -42,11 +42,18 @@ export function told(channels, devices) {
 /** The names that those with these channels already have, but for the one with the key `but`. */
 export const takenNames = (channels, but) => channels.filter((c) => c.key !== but).map((c) => c.label);
 
+/** At most `most` units of text, and no half sign at the end. */
+function shortened(text, most) {
+  let out = '';
+  for (const sign of text) if (out.length + sign.length > most) break; else out += sign;
+  return out.replace(/[\s\u200d]+$/, '');
+}
+
 /** Another name for one that is taken: "Tank level 2". Null if it is free. */
 export function freeName(name, names) {
   const used = new Set(names.map(plain)), base = name.trim().replace(/\s+/g, ' ');
   if (!base || !used.has(plain(base))) return null;
-  const [, words, number] = /^(.*?)(?: (\d{1,3}))?$/.exec(base), stem = words.slice(0, 55).trimEnd();
+  const [, words, number] = /^(.*?)(?: (\d{1,3}))?$/.exec(base), stem = shortened(words, 55);
   let n = number ? Number(number) + 1 : 2;
   while (used.has(plain(`${stem} ${n}`))) n++;
   return `${stem} ${n}`;

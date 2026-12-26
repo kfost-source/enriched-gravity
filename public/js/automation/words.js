@@ -3,7 +3,8 @@
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const dayNames = DAYS;
 
-export const amount = (c, v) => (c.type === 'boolean' ? (v ? 'on' : 'off') : `${Number(v.toFixed(c.precision ?? 1))}${c.unit ? ` ${c.unit}` : ''}`);
+/** A number sensor that stands for a state shows the name of it. */
+export const amount = (c, v) => (c.type !== 'boolean' && c.labels?.[v] ? `“${c.labels[v]}”` : c.type === 'boolean' ? (v ? 'on' : 'off') : `${Number(v.toFixed(c.precision ?? 1))}${c.unit ? ` ${c.unit}` : ''}`);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
@@ -56,7 +57,7 @@ export function describe(p, channel, batches = []) {
   if (s.type === 'boolean') return `${does} while ${s.label} is ${p.when}.`;
   if (p.target) {
     const b = batches.find((x) => x.id === p.target.batch);
-    return `${does} when ${s.label} reaches the ${p.when === 'above' ? 'top' : 'bottom'} of the target range of ${b ? b.name : 'a batch that is gone'}, until it is ${amount(s, p.target.band)} ${p.when === 'above' ? 'below' : 'above'} that.`;
+    return `${does} when ${s.label} reaches the ${p.when === 'above' ? 'top' : 'bottom'} of the target range of ${b ? b.name : 'a batch that is gone'}, until it is ${amount({ ...s, labels: null }, p.target.band)} ${p.when === 'above' ? 'below' : 'above'} that.`;
   }
   return p.when === 'above'
     ? `${does} when ${s.label} rises to ${amount(s, p.start)}, until it falls to ${amount(s, p.stop)}.`

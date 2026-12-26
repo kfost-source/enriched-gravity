@@ -40,7 +40,7 @@ test('a sensor and an output are added to what is there, and written down', () =
   const { id } = create();
   const { project, key } = add(id, level);
   assert.equal(key, 'tank_level');
-  assert.equal(project.revision, 2);
+  assert.ok(Math.abs(project.revision - Date.now()) < 60_000, 'a time, so that no number comes twice after an older copy');
   const [made] = project.channelDefs;
   assert.deepEqual([made.label, made.unit, made.min, made.max, made.warnLow, made.warnHigh], ['Tank level', '%', 0, 100, 20, undefined]);
   assert.deepEqual(made.sim, { model: 'noise', base: 60, amplitude: 2 });

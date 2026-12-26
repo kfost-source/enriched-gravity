@@ -4,11 +4,11 @@ import { col, db, audit, transaction } from './store.js';
 import * as S from './security.js';
 import { lived } from './lived.js';
 import { HttpError } from './security.js';
-import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys } from './schema.js';
+import { Invalid, validateScene, validateChannels, validateGuide, unboundKeys, MOST_CHANNELS } from './schema.js';
 import { designFor, TIERS } from './templates.js';
 import { checkDesign, checkSource, hasLimits, saveDesign } from './automation.js';
 import { outputFacts } from './automation-format.js';
-import { keepBefore, keysKept, wouldClose } from './design-history.js';
+import { keepBefore, keysKept, nextRevision, wouldClose } from './design-history.js';
 import { hasDosing, reliesOn } from './dosing-hub.js';
 import { latest, broadcast, deleteProjectData, forgetProject, forgetReading, redesignSim, switchSource, linksOf, nodeView, quietOf, recall, safeUnknown, safeValues } from './telemetry.js';
 import { hubClock } from './clock.js';
@@ -172,6 +172,7 @@ function asSaved(before, channels, sent) {
   });
 }
 
+const FOR_OWNER = 10;
 const counted = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 
 /**
@@ -229,6 +230,9 @@ export function applyDesign(p, design, actor, ip = '', read) {
         : 'This project uses live hardware, so a connection can add sensors, but not remove or change those that are there, nor their warnings';
       throw new HttpError(403, 'sensor_kept', `${why}. Nothing was saved. Send what is there exactly as get_project gives it. This is different: ${kept.map((c) => `${c.label} (${c.key})`).join(', ')}.${machine ? '' : ' The owner can change them in the app.'}`);
     }
+    if (next.channels.length > p.channels.length && next.channels.length > MOST_CHANNELS - FOR_OWNER) {
+      throw new HttpError(409, 'channels_kept_free', `A project holds up to ${MOST_CHANNELS} sensors and outputs, and on live hardware the last ${FOR_OWNER} places are for the owner. Nothing was saved.`);
+    }
     const known = new Set([...(p.watched ?? []).map((c) => c.key), ...keysKept(p)]);
     const used = next.channels.filter((c) => !had.has(c.key) && (known.has(c.key) || keyUsedOnce(p, c.key)));
     if (used.length) throw new HttpError(409, 'key_used', `These keys belonged to an earlier sensor or output, and its history is kept: ${used.map((c) => c.key).join(', ')}. Nothing was saved. Choose other keys.`);
@@ -260,7 +264,7 @@ export function applyDesign(p, design, actor, ip = '', read) {
   if (missing.length) warnings = [...warnings, `The scene binds to channels that are not defined: ${missing.join(', ')}`];
   if (checked?.offs?.stays.length) warnings.push(`“Off” stays as it was: ${checked.offs.stays.join(', ')}. The owner can change it on the Automation tab.`);
   const before = p.channels;
-  next.revision = p.revision + 1;
+  next.revision = nextRevision(p);
   if (kept.length) warnings.push(`These outputs have limits or belong to dosing, so the value they start with was not changed: ${kept.join(', ')}. Only the owner can change it.`);
   next.updated = now();
   if (actor !== 'owner') next.designedBy = actor;
@@ -365,7 +369,7 @@ export function registerProjects(route) {
       checkSource(p, b.sim !== true);
       const away = takenAway(p);
       if (b.sim !== true && away.length && b.seen !== takenAwayPrint(p)) {
-        throw new HttpError(409, 'less_watched', `The sensors or outputs of this project were changed while it was in Simulation: ${inWords(away)}. Look at them, reload the page, then switch.`);
+        throw new HttpError(409, 'less_watched', `The sensors or outputs of this project were changed while it was in Simulation: ${inWords(away.slice(0, 3))}${away.length > 3 ? `, and ${away.length - 3} more` : ''}. Look at them, reload the page, then switch.`);
       }
       next.watched = allSeen(p);
       next.sim = { enabled: b.sim === true };

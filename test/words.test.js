@@ -11,5 +11,6 @@ test('a rule whose sensor was changed or removed still has its words, so that it
   assert.equal(say(number, limits), 'Pump on when Hatch falls to 20 %, until it rises to 60 %.');
   assert.equal(say(number, { when: 'on' }), 'Pump on, but Hatch is another kind of sensor now.');
   assert.equal(say(flag, limits), 'Pump on, but Hatch is another kind of sensor now.');
+  assert.equal(say({ ...number, unit: '', labels: ['Dry', 'Damp', 'Wet'] }, { when: 'above', start: 2, stop: 1 }), 'Pump on when Hatch rises to “Wet”, until it falls to “Damp”.');
   assert.equal(say(undefined, limits), 'Pump on, but the sensor "s" was removed.');
 });
