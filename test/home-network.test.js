@@ -34,7 +34,7 @@ async function opened(owner, body = {}) {
   return { ...r.data, ca: (await owner.call('GET', '/api/home/certificate')).text };
 }
 /** Another device: it knows the address and the authority's certificate, and nothing else. */
-function device(home, { at = '127.0.0.1', origin = home.origin, from } = {}) {
+function device(home, { at = '127.0.0.1', origin = home.origin, from, onSent = () => {} } = {}) {
   const url = new URL(origin);
   return {
     origin,
@@ -50,6 +50,7 @@ function device(home, { at = '127.0.0.1', origin = home.origin, from } = {}) {
         });
       });
       req.on('error', reject);
+      req.on('finish', onSent); // all of it has left
       req.end(body);
     }),
   };
@@ -347,8 +348,9 @@ test('signing in during a flood of wrong passwords: who waits gets an answer, an
   // Longer than a stranger's connection may be silent, and than a code from the app counts.
   const waiting = flood(60, 5);
   await wait(500);
-  const signingIn = new Browser(device(home, { from: '127.0.6.1' })).signIn(await hub.code());
-  await wait(500);
+  const sent = Promise.withResolvers(), signingIn = new Browser(device(home, { from: '127.0.6.1', onSent: sent.resolve })).signIn(await hub.code());
+  await Promise.race([sent.promise, signingIn]);
+  for (let i = 0; i < 2; i++) await owner.call('GET', '/api/security'); // answered after what had left before it, so the code has arrived
   await hub.advance(2 * 60_000);
   const other = await signingIn;
   assert.deepEqual([other.status, other.data.status], [200, 'device_pending'], other.text);

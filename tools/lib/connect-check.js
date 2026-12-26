@@ -39,7 +39,7 @@ export async function connectChecks(fx, check, shots, axe) {
         assert.equal((await post(address, { shed: { temperature: 21.5 }, door: 'open' })).readings, 2);
         await press('.modal button', 'Choose what to show');
         await page.until(`document.querySelectorAll('.found li').length === 2`);
-        await press('.found input');
+        await press('.found li[data-words*="shed"] input');
         await look('readings');
         // Nothing is in this project yet, so it goes to live hardware without a question, but not without saying so.
         assert.match(await page.eval(`document.querySelector('.modal').innerText`), /Adding these shows live readings/);
@@ -105,6 +105,8 @@ export async function connectChecks(fx, check, shots, axe) {
         const rooms = Array.from({ length: 14 }, (_, i) => ({ name: `room/${i + 1}`, label: `Room ${i + 1}`, unit: '°C', type: 'number' }));
         await sync({ values: {}, found: [...rooms, { name: 'tank/level', label: 'Tank level', unit: '%', type: 'number' }, { name: 'mains/power', label: 'Mains power', unit: 'W', type: 'number' }] });
         await press('.modal button', 'Choose what to show');
+        // By name, whatever order they arrive in, and 2 before 10.
+        assert.deepEqual(await page.eval(`[...document.querySelectorAll('.found .name b')].map((b) => b.innerText).filter((x) => !/Room [3-9]|Room 1\\d/.test(x))`), ['Mains power', 'Room 1', 'Room 2', 'Tank level']);
         const picked = `document.querySelector('.modal .actions .primary').innerText`;
         await press('.found-head .all input');
         await page.until(`${picked} === 'Add 16 to the dashboard'`, 'all of them picked');
@@ -116,7 +118,7 @@ export async function connectChecks(fx, check, shots, axe) {
         await press('.found-head .all input');
         await press('.found li:not(.hidden) button', 'Change');
         await page.until(`document.querySelector('.found .form:not(.hidden) input').value === 'Tank level'`, 'the details of the picked one');
-        assert.equal(await page.eval(`[...document.querySelectorAll('.found li')].at(-1).querySelector('.form .field:last-child input').value`), '10000', 'a scale that fits the unit');
+        assert.equal(await page.eval(`document.querySelector('.found li[data-words*="mains"] .form .field:last-child input').value`), '10000', 'a scale that fits the unit');
         await look('found');
         await press('.modal .btn.primary', 'Add 1 to the dashboard');
         await page.until(`document.querySelectorAll('.widget').length === 2`);
@@ -170,6 +172,10 @@ export async function connectChecks(fx, check, shots, axe) {
         await press('.modal .btn.primary', 'Create key');
         await page.until(`${words}.includes('EG_NODE_KEY=')`);
         await look('key');
+        assert.match(await page.eval(words), /Before its readings count/);
+        await page.press(4, 4); // beside it
+        await page.key('\uE00C'); // Escape
+        assert.ok(await page.eval(`${words}.includes('EG_NODE_KEY=')`), 'the key is shown only once, so only its button closes it');
         await press('.modal button', 'I saved it');
         await page.until(`document.querySelector('main table')?.innerText.includes('Bench')`, 'the new controller in the list');
       });

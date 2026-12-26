@@ -758,7 +758,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const more = saved ? [] : project.nodeList.flatMap((n) => (n.unused ?? []).map((u) => ({ ...u, from: n.name })));
     const addAs = (kind, u) => h('button.btn.sm', { type: 'button', 'data-add': `${kind}-${u.key}`, on: { click: busy(() => channelForm(kind, `[data-add="${kind}-${u.key}"]`, { found: u })) } }, icon('plus', 14), kind === 'sensor' ? 'Add as a sensor' : 'Add as an output');
     const equipment = h('div');
-    const ways = waysIn.connectSection?.(equipment, { path, project: () => project, reload, redraw: () => tab === 'hardware' && drawTab(), removeNode, lost: () => linkLost });
+    const ways = waysIn.connectSection?.(equipment, { path, project: () => project, reload, mayAdd, redraw: () => tab === 'hardware' && drawTab(), removeNode, lost: () => linkLost });
     body.append(
       equipment,
       ...(more.length ? [h('section.card.mt', h('span.eyebrow', 'Not in this project yet'), h('h2', { style: { margin: '6px 0 10px' } }, 'Your equipment has more to offer'),

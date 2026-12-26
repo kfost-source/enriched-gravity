@@ -172,7 +172,7 @@ export function channelForm(kind, { project, reload, done, old, off, found }) {
   }).catch(() => {}); // only a note
   const types = segmented(sensor ? [['number', 'A number'], ['boolean', 'On or off']] : [['boolean', 'On or off'], ['number', 'A range']], type, (v) => { type = v; draw(); });
   types.setAttribute('aria-label', sensor ? 'What it measures' : 'How it is set');
-  const rest = [row(field('Group on the dashboard (optional)', group), old ? h('div.field', 'Key', h('p.mono', old.key), h('span.hint', 'Your controller uses this name.')) : field('Key', key, found ? 'Your controller uses this name.' : 'Your controller uses this name. It cannot be changed later.')),
+  const rest = [row(field('Group on the dashboard (optional)', group), old ? h('div.field', 'Key', h('p.mono', old.key), h('span.hint', 'A controller of your own uses this name.')) : field('Key', key, found ? 'Your controller uses this name.' : 'Your controller uses this name. It cannot be changed later.')),
     old ? h('div.row.wrap', off ? offButton(err, off) : null, h('button.btn.sm.danger', { type: 'button', on: { click: () => { dialog.close(); removeChannel(old, { project, reload, done, off }); } } }, icon('trash', 14), sensor ? 'Remove sensor' : 'Remove output')) : null];
   const dialog = modal({ title: old ? `Change “${old.label}”` : sensor ? 'Add a sensor' : 'Add an output', wide: true, body: h('div.col.gap-lg.mt', { on: { input: () => err.replaceChildren() } },
     field('Name', name),

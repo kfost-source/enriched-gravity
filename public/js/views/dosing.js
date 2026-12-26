@@ -11,7 +11,7 @@ const sheets = ['plants', 'automation'].filter((n) => ![...document.querySelecto
 }));
 const DAY = 86_400_000;
 const num = (v, digits = 1) => (Number.isFinite(v) ? v.toFixed(digits) : 'no reading');
-const when = (t) => new Date(t).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+const when = (t) => new Date(t).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
 export async function dosingTab(body, getProject, values) {
   const project = getProject(), base = `/api/projects/${project.id}`;

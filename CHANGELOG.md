@@ -108,7 +108,7 @@ devices, controllers and AI connections.
   All text stays readable, dashboards and the twin keep their own colors, and warnings, alarms and the emergency stop stay yellow and red.
   The choice is kept on each device.
 - **Clearer where people got stuck:** a new device without a trusted one at hand, restoring a backup, a new password, an empty project, a design that cannot be imported, and an output that is held back
-  now say what is going on and what to do next.
+  now say what is going on and what to do next. A window that shows a key, an access token or recovery codes for the only time closes only with its button.
 - **A new project needs only a name.** What an AI needs to design it is folded away, and the brief states only what you said. Whatever you have not decided is
   shown as "Not decided", also to the AI, which then asks you. Projects from before keep their settings.
 - **Backups** are near the top of the Security page and linked from the Settings. Recovery codes can be saved as a file.
@@ -124,7 +124,7 @@ devices, controllers and AI connections.
 - **Settings** end with the version of the app and a link to what changed in it.
 - **Easier on a phone:** lists on the Security page are readable without scrolling sideways, the button that saves stays in sight in every dialog, and the
   settings of a project are folded. A chart in a new project begins with its first reading.
-  No choice is cut off, and the overview shows its figures once there is a project.
+  No choice is cut off, long names wrap, and the overview shows its figures once there is a project.
 
 ### Safer
 

@@ -161,7 +161,7 @@ export async function reachChecks(fx, check, shots, axe) {
           await wait(300);
           assert.equal(await page.eval(`document.querySelectorAll('.modal').length`), 2, 'two presses made two keys');
           assert.deepEqual(await page.eval(LOOK), []);
-          await page.key(ESCAPE);
+          await press('.modal button', 'I saved it'); // the only way to close the one with the key
           await page.until(`document.querySelectorAll('.modal').length === 1`);
           assert.deepEqual(await page.eval(LOOK), []);
           await close();

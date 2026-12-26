@@ -294,6 +294,9 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .card.flat { box-shadow: none; }
 .card.tight { padding: 14px; }
 .card > h3 + p { margin-top: 4px; }
+/* Names often have no place to break. None makes a page wider than the window, which would push the emergency stop out of sight. */
+.main, .side, .overlay, .gate, .toast, .tip-box { overflow-wrap: anywhere; }
+button, .btn, .table { overflow-wrap: break-word; } .stat .label { overflow-wrap: normal; } /* these keep room for whole words */
 .notice { display: flex; gap: 10px; padding: 11px 13px; border-radius: var(--radius-sm); border: 1px solid var(--aqua-line); background: var(--aqua-wash); font-size: 13px; }
 .notice.warn { border-color: var(--warn-line); background: var(--warn-wash); }
 .notice.bad { border-color: var(--bad-line); background: var(--bad-wash); }
@@ -821,7 +824,7 @@ details.data summary { cursor: pointer; color: var(--muted); }
   .stack.log tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
   .stack.log td { min-height: 0; padding: 2px 0; } .stack.log td::before { content: none; }
   .stack.log td:nth-child(3) { order: -2; flex: 1 1 0; font-size: 13px; } .stack.log td:first-child { order: -1; color: var(--muted); }
-  .stack.log td:nth-child(4) { flex: 1 0 100%; order: 0; } .stack.log td:nth-child(2) { order: 1; font-size: 12.5px; color: var(--muted); } .stack.log td:last-child { order: 2; }
+  .stack.log td:nth-child(4) { display: block; flex: 1 0 100%; order: 0; } .stack.log td:nth-child(4):empty { padding: 0; } .stack.log td:nth-child(2) { order: 1; font-size: 12.5px; color: var(--muted); } .stack.log td:last-child { order: 2; }
 }
 /* A small phone, or a window with the text at 400 %. */
 @media (max-width: 350px) {
