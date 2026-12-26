@@ -78,7 +78,7 @@ export function scheduleDialog({ program: p, outputs, limits, save, zone }) {
 
 /** Which target range of a batch fits a sensor. */
 function measureOf(c) {
-  const name = `${c.key} ${c.label}`;
+  const name = `${c.key} ${c.name ?? c.label}`; // not where it comes from
   if (c.unit === '%' && /humid/i.test(name)) return 'humidity';
   if (c.unit !== '°C') return null;
   return /water|reservoir|nutrient|solution|tank/i.test(name) ? 'water_temp' : 'air_temp';

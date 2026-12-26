@@ -12,6 +12,8 @@ import { doubt, forget, mindOlder, wordsOf } from './last-words.js';
 import { warnStates } from './schema.js';
 import { automationState } from './automation.js';
 import { JUST_STOPPED } from './limits.js';
+import { spoken } from './names.js';
+import { told } from '../public/js/names.js';
 import { doubtfulDate, mayClean } from './lived.js';
 
 const now = S.now;
@@ -56,7 +58,8 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
   const ahead = (x) => x > t + 5 * SECOND;
   const here = [...nodes, ...links].map((n) => ({ ...n, online: n.online && !ahead(n.lastSeen) }));
   const online = here.some((n) => n.online);
-  for (const saved of project.channels) {
+  const channels = told(project.channels, [...links, ...nodes]);
+  for (const saved of channels) {
     if (saved.kind !== 'sensor') continue;
     const onOff = saved.type === 'boolean', warns = onOff ? warnStates(saved) : null; // saved by an older version, its limits can be any number
     const c = warns ? { ...saved, warnLow: warns.low ? 0.5 : undefined, warnHigh: warns.high ? 0.5 : undefined } : saved;
@@ -113,7 +116,7 @@ export function look(project, readings, nodes, t, lastSeenOf = () => null, auto 
       out.push({ ...about, kind, subject, label, hold: 0, back: isPump ? HOLD : 0, atOnce: true, state: x && !x.isUnsure && (isPump || !auto.stop) ? 'bad' : x || (!isPump && auto.unreadable) || (auto.stop && (kind === 'dosing' || kind === 'wait')) ? 'unknown' : 'ok', detail: x?.detail ?? null });
     }
     const limited = new Map(auto.limited.map((x) => [x.key, x.reason]));
-    for (const c of project.channels) {
+    for (const c of channels) {
       if (c.kind !== 'actuator') continue;
       const why = limited.get(c.key);
       out.push({ ...about, kind: 'limited', subject: c.key, label: c.label, hold: 0, back: LIMIT_BACK, state: why !== undefined && why !== JUST_STOPPED ? 'bad' : auto.unreadable ? 'unknown' : 'ok', detail: why || null });
@@ -452,9 +455,11 @@ function stateOf(a) {
   const said = saidIn(a);
   return said && { detail: said.state, by: said.by.map((x) => (x.unsure && !said.maybe ? `${x.name} (not certain)` : x.name)), sources: said.by.map(({ id, name, unsure }) => ({ id, name, ...(unsure && { unsure }) })), maybe: !!said.maybe, joined: said.joined ?? null };
 }
+/** Reasons are kept with the keys of outputs, so that a new name is no news. */
+const inNames = (a) => (['dosing', 'pump', 'off', 'wait'].includes(a.kind) && col.projects.get(a.project) ? spoken(col.projects.get(a.project), a.detail) : a.detail);
 const view = (a) => ({
   id: a.id, project: a.project, projectName: col.projects.get(a.project)?.name || '', kind: a.kind, subject: a.subject, simulated: !!a.simulated,
-  label: a.label, value: a.kind === 'stop' ? null : a.value, bound: a.bound, unit: a.unit, opened: a.opened, cleared: a.cleared, reason: a.reason, acked: a.acked, snoozed: a.snoozed, detail: a.detail, recovering: !!a.recovering, ...stateOf(a),
+  label: a.label, value: a.kind === 'stop' ? null : a.value, bound: a.bound, unit: a.unit, opened: a.opened, cleared: a.cleared, reason: a.reason, acked: a.acked, snoozed: a.snoozed, detail: inNames(a), recovering: !!a.recovering, ...stateOf(a),
 });
 
 /** About the hub itself, not a project. It is over once the owner has confirmed the date, or it is set right. */
@@ -466,7 +471,7 @@ function dateAlert() {
 /** Why an alert ended: 'over' (the problem is), 'limit', 'removed' or 'source' (nobody knows). Nothing if its project was deleted. */
 export const howEnded = (id) => reasons.get(id) ?? (typeof id === 'number' ? q.one.get(id)?.reason : id.startsWith('unsaved-') ? null : 'over');
 /** All that is open now, for messages outside the app. */
-export const openAlerts = () => [...dateAlert(), ...[...open.values()].map(view)];
+export const openAlerts = () => [...dateAlert(), ...[...open.values()].map((a) => ({ ...view(a), raw: a.detail }))];
 const more = []; // others that have something to say about the hub itself
 export const alsoShow = (fn) => more.push(fn);
 

@@ -11,6 +11,7 @@ import { BY_OWNER, PlanError, checkPlan, decide, isLoose, isPlan, newDosing, pum
 import { Tank, tankFor } from './dosing-sim.js';
 import { newState, noteSent, step, wallClock } from './limits.js';
 import { broadcast, latest } from './telemetry.js';
+import { namesIn, spoken } from './names.js';
 import { OFF, isHubsReason } from './automation-format.js';
 
 const now = S.now;
@@ -121,7 +122,7 @@ function unfit(plan, channels, doc) {
     throw e;
   }
   const taken = doc.programs.find((p) => pumpsOf(plan).some((x) => x.output === p.output));
-  return taken ? `"${taken.name}" on the Automation page uses the pump "${taken.output}". A dosing pump cannot have a schedule or rule.` : null;
+  return taken ? `“${taken.name}” on the Automation page uses the pump "${taken.output}". A dosing pump cannot have a schedule or rule.` : null;
 }
 
 function targetsOf(project, plan) {
@@ -164,7 +165,7 @@ export function run(project, x) {
   const { restarted, resume } = d, elapsed = x.elapsed + d.skipped;
   const r = decide(plan, d.state, {
     elapsed, now: now(), on: d.enabled, stop: x.stop, resume, restarted, readings: x.readings, usable: x.usable,
-    ...heldBy(d, plan, x), targets: targetsOf(project, plan), calibrated: calibratedAt(project),
+    ...heldBy(d, plan, x), targets: targetsOf(project, plan), isBatchOver: !q.batch.get(plan.batch, project.id), calibrated: calibratedAt(project),
   });
   // First written down, then dosed: otherwise a restart would forget that it was given. flush() does it for all projects
   // at once, and only after every "off" went out. Until then, nothing of this look counts.
@@ -324,9 +325,9 @@ export function overDay(project, c, sec) {
   if (!project.sim?.enabled || !usesOutput(project, c.key)) return null; // amounts count in Simulation only
   const { plan, state } = of(project), p = plan && pumpsOf(plan).find((x) => x.output === c.key);
   if (!p) return null;
-  const used = usedOf(plan, state)[c.key], more = sec * p.mlPerSec, ml = (v) => Math.round(v * 10) / 10;
+  const { label } = namesIn(project).find((x) => x.key === c.key) ?? c, used = usedOf(plan, state)[c.key], more = sec * p.mlPerSec, ml = (v) => Math.round(v * 10) / 10;
   if (used + more <= p.dailyMl) return null;
-  const given = used >= 1e6 ? `Nobody knows how much ${c.label} gave in the last 24 hours, so its amount of ${p.dailyMl} mL counts as used up.` : `${c.label} gave ${ml(used)} of at most ${p.dailyMl} mL in the last 24 hours.`;
+  const given = used >= 1e6 ? `Nobody knows how much ${label} gave in the last 24 hours, so its amount of ${p.dailyMl} mL counts as used up.` : `${label} gave ${ml(used)} of at most ${p.dailyMl} mL in the last 24 hours.`;
   return `${given} This run can add up to ${ml(more)} mL. Its other limits still hold.`;
 }
 /** Is dosing on, so that a person who sets this output does so for a limited time? */
@@ -353,10 +354,10 @@ const breathe = () => new Promise((r) => setImmediate(r));
 /** Play a plan for a day, with the real decision and the real limits, in a tank that begins outside its ranges. */
 export async function previewPlan(project, plan, doc, start = {}) {
   const targets = targetsOf(project, plan), from = now(), clock = wallClock(doc.timeZone);
-  if (!targets.ph || !targets.ec) throw new HttpError(409, 'no_targets', 'The batch has no pH and EC range for its stage now. Add them on the Plants tab first.');
+  if (!targets.ph || !targets.ec) throw new HttpError(409, 'no_targets', 'The batch has no pH and EC range for its stage now. Add them under “Plant records” first.');
   const tank = tankFor(plan, { ph: Math.min(9, targets.ph[1] + 0.6), ec: Math.max(0.1, targets.ec[0] - 0.2), ...start });
   const limits = newState(), level = project.channels.find((c) => c.key === plan.sensors.level), pumps = pumpsOf(plan).map((p) => p.output);
-  const events = [], trace = [], held = {}; // output -> { reason, sec }
+  const events = [], trace = [], usedUp = {}, held = {}; // output -> { reason, sec }
   const others = Object.fromEntries(Object.entries(latest(project.id)).map(([k, x]) => [k, x.v])); // conditions may ask for any channel
   let state = newDosing(), doing = {}, usable = {}, status = null, pause = performance.now();
   for (let i = 0; i < 86_400; i++) {
@@ -366,6 +367,8 @@ export async function previewPlan(project, plan, doc, start = {}) {
     const blocked = Object.fromEntries(pumps.filter((k) => limits.outs[k]?.blocked).map((k) => [k, limits.outs[k].blocked]));
     const r = decide(plan, state, { elapsed: i ? 1000 : 0, now: t, on: true, readings, usable, blocked, targets, calibrated: { ph: from, ec: from } });
     ({ state, status } = r);
+    const amount = /^Waiting: the amount of (.+) for 24 hours is used up/.exec(status.text)?.[1];
+    if (amount) usedUp[amount] ??= t;
     for (const e of r.events) if (events.length < 300) events.push({ ...e, t });
     const wishes = Object.fromEntries(pumps.map((k) => [k, { value: r.outputs[k] || 0, name: NAME }]));
     const s = step({ ...doc, programs: [] }, project.channels, limits, { elapsed: i ? 1000 : 0, at, readings, wishes });
@@ -385,7 +388,7 @@ export async function previewPlan(project, plan, doc, start = {}) {
   }
   // Held back nearly all day: what else the plan does was not really tried.
   const never = Object.fromEntries(Object.entries(held).filter(([, x]) => x.sec > 86_000).map(([k, x]) => [k, x.reason]));
-  return { never, from, to: from + 86_400_000, targets, trace, events, given: Object.fromEntries(pumps.map((k) => [k, Math.round(tank.given[k] * 10) / 10])), end: status.text };
+  return { never, usedUp, from, to: from + 86_400_000, targets, trace, events: events.map((e) => (e.why ? { ...e, why: spoken(project, e.why) } : e)), given: Object.fromEntries(pumps.map((k) => [k, Math.round(tank.given[k] * 10) / 10])), end: spoken(project, status.text) };
 }
 
 /* ---------- routes ---------- */
@@ -396,13 +399,18 @@ const stopId = (d) => `${d.state.stops} ${d.state.why}`;
 export function dosingView(project, { log: rows = 60 } = {}) {
   const d = of(project), { plan } = d, used = plan ? usedOf(plan, d.state) : {};
   const { running: _, unheard: __, ...status } = d.status ?? {}; // these two are only for the alert
+  const say = (text) => spoken(project, text);
+  if (status.text) status.text = say(status.text);
   return {
-    plan, enabled: d.enabled && !!project.sim?.enabled, offReason: d.enabled ? null : d.offReason, broken: d.broken, simulation: !!project.sim?.enabled, unsaved: d.unsaved,
-    status: plan && d.status ? status : null, stopId: d.state?.phase === 'stopped' ? stopId(d) : null, stopped: plan && project.sim?.enabled && d.state?.phase === 'stopped' ? d.state.why : null, targets: plan ? targetsOf(project, plan) : null,
+    plan, enabled: d.enabled && !!project.sim?.enabled, offReason: d.enabled ? null : say(d.offReason), broken: d.broken, simulation: !!project.sim?.enabled, unsaved: d.unsaved,
+    status: plan && d.status ? status : null, stopId: d.state?.phase === 'stopped' ? stopId(d) : null, stopped: plan && project.sim?.enabled && d.state?.phase === 'stopped' ? say(d.state.why) : null, targets: plan ? targetsOf(project, plan) : null,
     // Of the last 24 hours, without the time in which the hub was off. `ml` is never more than `of` when nobody knows how much it was.
     used: plan ? Object.fromEntries(pumpsOf(plan).map((p) => [p.output, { ml: used[p.output] >= 1e6 ? p.dailyMl : Math.round(used[p.output] * 10) / 10, of: p.dailyMl }])) : {},
     calibration: Object.fromEntries(['ph', 'ec'].map((k) => [k, q.calibrated.get(project.id, k) ?? null])),
-    log: q.recent.all(project.id, rows).map((r) => ({ ts: r.ts, type: r.type, ...JSON.parse(r.data) })),
+    log: q.recent.all(project.id, rows).map((r) => {
+      const e = JSON.parse(r.data);
+      return { ts: r.ts, type: r.type, ...e, ...(e.why && { why: say(e.why) }), ...(e.how && { how: say(e.how) }) };
+    }),
   };
 }
 
@@ -411,14 +419,14 @@ export function registerDosing(route, { docOf, stopped, look }) {
   const get = (ctx) => col.projects.get(ctx.params.id) || (() => { throw new HttpError(404, 'not_found'); })();
   const view = (project) => {
     const d = of(project);
-    return { ...dosingView(project), base: S.sha256(JSON.stringify(d.plan)), previewed: !!d.plan && d.previewed === printOf(d.plan, project.channels, docOf(project).limits), unfit: d.plan ? unfit(d.plan, project.channels, docOf(project)) : null };
+    return { ...dosingView(project), base: S.sha256(JSON.stringify(d.plan)), previewed: !!d.plan && d.previewed === printOf(d.plan, project.channels, docOf(project).limits), unfit: d.plan ? spoken(project, unfit(d.plan, project.channels, docOf(project))) : null, isStopOn: !!stopped(project) };
   };
   const refuse = (code, message) => {
     throw new HttpError(409, code, message);
   };
   const fit = (project, plan) => {
     const why = unfit(plan, project.channels, docOf(project));
-    if (why) throw new HttpError(400, 'bad_plan', why);
+    if (why) throw new HttpError(400, 'bad_plan', spoken(project, why));
     if (!q.batch.get(plan.batch, project.id)) throw new HttpError(400, 'bad_plan', 'Choose a batch that is still growing.');
   };
   const needPlan = (d) => d.plan || refuse('no_plan', 'Save a dosing plan first.');
@@ -435,7 +443,7 @@ export function registerDosing(route, { docOf, stopped, look }) {
       // Out of the plan, nobody would watch it any more. Without a plan, those of the last one still are.
       const last = countedPlan(d), isOnOrLost = (k) => d.status?.running.includes(k) || (d.status?.unheard.includes(k) && Object.hasOwn(d.ranOn, k));
       const key = last && pumpsOf(last).map((p) => p.output).find((k) => isOnOrLost(k) && !pumpsOf(plan).some((p) => p.output === k));
-      if (key) refuse('pump_running', `The pump "${key}" still runs, or ran on when it was last heard from. Cut its power and wait until it is off, then take it out of the plan.`);
+      if (key) refuse('pump_running', spoken(project, `The pump "${key}" still runs, or ran on when it was last heard from. Cut its power and wait until it is off, then take it out of the plan.`));
     }
     if (d.broken || JSON.stringify(plan) !== JSON.stringify(d.plan)) {
       // The state stays: what was given in the last 24 hours counts for the new plan as well.
@@ -492,7 +500,7 @@ export function registerDosing(route, { docOf, stopped, look }) {
     look(project); // what happened since the last look may be another reason to stop
     if (d.state?.phase !== 'stopped') refuse('not_stopped', 'Dosing is not stopped, so there is nothing to continue.');
     // The owner answers the stop that the page showed, not one that came after it.
-    if (ctx.body.stopId !== stopId(d)) refuse('other_stop', `Dosing stopped again after what you saw: ${d.state.why}`);
+    if (ctx.body.stopId !== stopId(d)) refuse('other_stop', `Dosing stopped again after what you saw: ${spoken(project, d.state.why)}`);
     audit('owner', 'dosing_continued', `${project.name}: ${d.state.why}`, ctx.ip);
     d.resume = true;
     look(project);

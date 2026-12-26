@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Connecting equipment, on the Hardware tab: the ways to do it, the steps for each, and choosing which of the
 // readings that arrive become sensors on the dashboard. Loaded only when the tab is opened.
-import { h, clear, icon, ago, busy, confirmDialog, copyText, field, modal, select, toast, withUnit } from '../dom.js';
+import { h, clear, icon, ago, busy, confirmDialog, copyText, field, modal, select, takenNote, toast, withUnit } from '../dom.js';
 import { api, session } from '../api.js';
+import { freeName, namesIn } from '../names.js';
 import { RECIPES, usualRange, whose } from '../connect-recipes.js';
 
 // Whoever imports this gets it once it can be drawn as it stays, because a page that moves makes a press land on something else.
@@ -77,7 +78,7 @@ export function connectSection(host, app) {
 
   /* ----- choosing readings ----- */
   async function readingsDialog(link) {
-    const project = app.project(), sensors = project.channelDefs.filter((c) => c.kind === 'sensor');
+    const project = app.project(), sensors = namesIn(project).filter((c) => c.kind === 'sensor');
     const chosen = new Map(), known = new Set(); // name -> the reading, and what the owner typed: said()
     const here = location.hash;
     let empty = project.sim && (await nothingYet()); // then there is no simulation to keep
@@ -92,7 +93,8 @@ export function connectSection(host, app) {
     };
     const add = h('button.btn.primary', { type: 'button' });
     const none = h('p.muted', { role: 'status' }, 'Nothing has arrived yet. This list fills by itself.');
-    const all = h('input', { type: 'checkbox', on: { change: () => { const on = all.checked; for (const { tick } of inSight()) if (tick.checked !== on) tick.click(); } } }), allText = h('b');
+    let isMany = false; // several are ticked at once, and their names are looked at afterwards
+    const all = h('input', { type: 'checkbox', on: { change: () => { const on = all.checked; isMany = true; for (const { tick } of inSight()) if (tick.checked !== on) tick.click(); isMany = false; mindNames(); } } }), allText = h('b');
     const find = h('input.input', { type: 'search', placeholder: 'Find a reading', 'aria-label': 'Find a reading', on: { input: () => {
       const want = find.value.trim().toLowerCase();
       for (const li of list.children) li.classList.toggle('hidden', !li.dataset.words.includes(want));
@@ -114,14 +116,24 @@ export function connectSection(host, app) {
     const shows = new Map(); // name -> writes the value into its element, so that a new one does not redraw what is being typed
     const text = (f) => (f.value === null ? (f.type === 'boolean' ? 'On or off' : f.suggest.unit) : f.type === 'boolean' ? (f.value ? 'On' : 'Off') : withUnit({ ...f.suggest, unit: f.unit || f.suggest.unit }, f.value));
 
+    /** Of those with one name, the first may keep it. */
+    function mindNames() {
+      if (isMany) return;
+      const names = app.project().channelDefs.map((c) => c.label);
+      for (const { said, taken } of chosen.values()) {
+        const { label, to } = said();
+        taken.set(label, to ? null : freeName(label, names));
+        if (!to) names.push(label);
+      }
+    }
     function row(f) {
       const value = h('span.value.muted', text(f));
       const by = f.from ? h('div.small.muted', whose(f)) : null;
       by?.classList.toggle('hidden', !f.channel && !f.from.length);
       shows.set(f.name, (g) => { value.textContent = text(g); if (by && g.from) { by.textContent = whose(g); by.classList.toggle('hidden', !g.channel && !g.from.length && !tick.checked); } });
-      const name = h('span.name.grow', h('b', f.suggest.label), h('div.small.faint.mono', f.name)), tick = h('input', { type: 'checkbox' });
+      const title = h('b', f.suggest.label), name = h('span.name.grow', title, h('div.small.faint.mono', f.name)), tick = h('input', { type: 'checkbox' });
       if (f.channel) {
-        const c = app.project().channelDefs.find((x) => x.key === f.channel);
+        const c = namesIn(app.project()).find((x) => x.key === f.channel);
         const stop = h('button.btn.sm', { type: 'button', 'aria-label': `Stop showing ${f.suggest.label}`, on: { click: busy(async () => {
           try {
             draw((await api.post(`/api/links/${link.id}/fields`, { remove: [f.name] })).link, true);
@@ -130,7 +142,7 @@ export function connectSection(host, app) {
             cancelled(e);
           }
         }) } }, 'Stop');
-        return h('li', h('div.row', name, value, h('span.chip.ok', icon('check', 13), c && c.label !== f.suggest.label ? `Shown as ${c.label}` : 'On the dashboard'), stop), by);
+        return h('li', h('div.row', name, value, h('span.chip.ok', icon('check', 13), c && (c.name ?? c.label) !== f.suggest.label ? `Shown as ${c.label}` : 'On the dashboard'), stop), by);
       }
       const s = { ...f.suggest, ...(f.value === null && usualRange(f.suggest)) }, form = h('div.form.hidden');
       const change = h('button.btn.sm.unseen', { type: 'button', 'aria-expanded': 'false', 'aria-label': `Change ${s.label}`, on: { click: () => change.setAttribute('aria-expanded', String(!form.classList.toggle('hidden'))) } }, 'Change');
@@ -139,18 +151,25 @@ export function connectSection(host, app) {
       const fits = sensors.filter((c) => (c.type === 'boolean') === (f.type === 'boolean'));
       let to = '';
       const own = [Object.assign(field('Name', label), { className: 'field label' }), ...(f.type === 'boolean' ? [] : [field('Unit', unit), field('Lowest', low), field('Highest', high)])];
-      const where = fits.length ? Object.assign(field('Show it as', select([['', 'A new sensor'], ...fits.map((c) => [c.key, c.label])], '', (v) => { to = v; for (const el of own) el.classList.toggle('hidden', !!v); })), { className: 'field wide' }) : null;
+      const where = fits.length ? Object.assign(field('Show it as', select([['', 'A new sensor'], ...fits.map((c) => [c.key, c.label])], '', (v) => { to = v; for (const el of own) el.classList.toggle('hidden', !!v); mindNames(); })), { className: 'field wide' }) : null;
+      const taken = takenNote((free) => { label.value = free; renamed(); change.focus(); }, false);
+      const renamed = () => { title.textContent = label.value.trim() || s.label; mindNames(); };
+      label.addEventListener('input', renamed);
       form.append(...[where, ...own].filter(Boolean));
       const said = () => (to ? { name: f.name, to } : { name: f.name, label: label.value, ...(f.type === 'boolean' ? {} : { unit: unit.value, min: Number(low.value), max: Number(high.value) }) });
       tick.addEventListener('change', () => {
         by?.classList.toggle('hidden', !tick.checked && !f.from.length);
         change.classList.toggle('unseen', !tick.checked); // it keeps its place, so that nothing moves
         if (!tick.checked) { form.classList.add('hidden'); change.setAttribute('aria-expanded', 'false'); }
-        if (tick.checked) chosen.set(f.name, { ...f, said });
-        else chosen.delete(f.name);
+        if (tick.checked) chosen.set(f.name, { ...f, said, taken });
+        else {
+          chosen.delete(f.name);
+          taken.set();
+        }
+        mindNames();
         count();
       });
-      const li = h('li', h('div.row', h('label.check.grow', tick, name, value), change), by, form);
+      const li = h('li', h('div.row', h('label.check.grow', tick, name, value), change), by, taken.el, form);
       rows.set(f.name, { li, tick });
       return li;
     }
@@ -413,7 +432,7 @@ export function connectSection(host, app) {
       }
     });
     const names = (l) => {
-      const shown = l.channels.map((k) => app.project().channelDefs.find((c) => c.key === k)?.label ?? k);
+      const shown = l.channels.map((k) => { const c = namesIn(app.project()).find((x) => x.key === k); return (c?.from === l.name ? c.name : c?.label) ?? k; });
       return shown.length > 6 ? `${shown.slice(0, 5).join(', ')} and ${shown.length - 5} more` : shown.join(', ');
     };
     list.append(h('ul.linked', links.map((l) => h('li',

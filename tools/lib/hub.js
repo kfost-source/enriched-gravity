@@ -133,9 +133,9 @@ export class Hub {
   }
 
   /** Switch a project to live hardware and return a pretend controller: `await report({ ph: 6 })`, which gives the hub's reply. */
-  async controller(project) {
+  async controller(project, name = 'Pretend controller') {
     await this.call('PATCH', `/api/projects/${project.id}`, { sim: false });
-    const { node, key } = await this.call('POST', `/api/projects/${project.id}/nodes`, { name: 'Pretend controller' });
+    const { node, key } = await this.call('POST', `/api/projects/${project.id}/nodes`, { name });
     const send = this.node(node.id, key);
     return (values) => send({ values });
   }

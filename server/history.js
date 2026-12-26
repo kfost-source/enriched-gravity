@@ -10,6 +10,7 @@ import { setImmediate as breathe } from 'node:timers/promises';
 import { col, db, audit, dispensable } from './store.js';
 import * as S from './security.js';
 import { mayClean } from './lived.js';
+import { namesIn } from './names.js';
 import { HttpError } from './security.js';
 import { logPages } from './plants.js';
 import { fromCurrentSource, hasOlder, sourceName, windowOf } from './telemetry.js';
@@ -92,7 +93,7 @@ function hours(p, channel, from, simulated = sourceOf(p)) {
 function everyChannel(p) {
   const old = new Set([...q.sampled.all({ project: p.id }), ...q.summed.all({ project: p.id })].map((r) => r.k));
   for (const c of p.channels) old.delete(c.key);
-  return [...p.channels, ...[...old].map((key) => ({ key, label: `${key} (removed)`, unit: '' }))];
+  return [...namesIn(p), ...[...old].map((key) => ({ key, label: `${key} (removed)`, unit: '' }))];
 }
 
 /** Local time in a named zone. The offset is worked out once per quarter of an hour, which covers every real zone. */

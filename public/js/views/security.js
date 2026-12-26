@@ -3,6 +3,7 @@
 import { h, clear, icon, skeletonCards, field, toast, modal, confirmDialog, keepCodes, toggle, ago, dateTime, stacked } from '../dom.js';
 import { api } from '../api.js';
 import { keeping, setKeeping } from '../offline.js';
+import { devicesWithSignIns } from '../sign-ins.js';
 import { backupSection } from './backup.js';
 
 /** What the log calls an event, in words. The log itself keeps its own names. */
@@ -89,28 +90,25 @@ export async function securityView(main) {
       const name = h('input.input', { maxlength: 60, value: dev.name });
       modal({ title: 'Rename device', body: field('Name', name), actions: [{ label: 'Cancel' }, { label: 'Save', kind: 'primary', run: async (close) => { await api.patch(`/api/devices/${dev.id}`, { name: name.value }); close(); draw(); } }] });
     };
+    const rows = devicesWithSignIns(d.devices.filter((x) => x.status !== 'pending'), d.sessions);
+    const signIn = (sn, name, isOnly) => h('div.sign-in', h('div.grow', h('div', `Since ${dateTime(sn.created)}`, sn.current && !isOnly ? h('span.chip.ok', 'This one') : null), h('div.small.faint', `Active ${ago(sn.lastSeen)} · ${sn.ip}`)),
+      h('button.btn.sm', { type: 'button', 'aria-label': `End the sign-in of ${name} since ${dateTime(sn.created)}`, on: { click: act(() => api.del(`/api/sessions/${sn.id}`)) } }, 'End'));
     const devices = h('section.card.mt',
-      h('span.eyebrow', 'Devices'), h('h2', { style: { margin: '6px 0 14px' } }, 'Trusted device list'),
+      h('span.eyebrow', 'Devices'), h('h2', { style: { margin: '6px 0 14px' } }, 'Devices and sign-ins'),
       pending.length ? h('div.col', pending.map((dev) => h('div.notice.warn', icon('device'), h('div.grow', h('b', `“${dev.name}” wants to sign in`), h('div.small.muted', from(dev))),
         h('div.row', h('button.btn.sm.primary', { type: 'button', on: { click: () => approve(dev) } }, 'Review'), h('button.btn.sm.danger', { type: 'button', on: { click: act(() => api.post(`/api/devices/${dev.id}/revoke`)) } }, 'Decline'))))) : null,
-      h('div.table-wrap.mt', stacked(h('table.table', h('thead', h('tr', h('th', 'Device'), h('th', 'Status'), h('th', 'Last active'), h('th', 'Added'), h('th', h('span.sr-only', 'Actions')))),
-        h('tbody', d.devices.filter((x) => x.status !== 'pending').map((dev) => h('tr',
+      h('div.table-wrap.mt', stacked(h('table.table', h('thead', h('tr', h('th', 'Device'), h('th', 'Status'), h('th', 'Signed in'), h('th', 'Added'), h('th', h('span.sr-only', 'Actions')))),
+        h('tbody', rows.map(({ dev, signIns }) => (dev ? h('tr',
           h('td', h('b', dev.name), dev.current ? h('span.chip.ok', { style: { 'margin-left': '8px' } }, 'This device') : null, h('div.small.faint', from(dev))),
           h('td', dev.status === 'trusted' ? h('span.chip.ok', 'Trusted') : h('span.chip.bad', 'Revoked')),
-          h('td', ago(dev.lastSeen)), h('td', dateTime(dev.created)),
+          h('td', signIns.length ? signIns.map((sn) => signIn(sn, dev.name, signIns.length === 1)) : h('span.muted', `No, last active ${ago(dev.lastSeen)}`)), h('td', dateTime(dev.created)),
           h('td', h('div.row', dev.status === 'trusted'
             ? [h('button.btn.sm', { type: 'button', on: { click: () => rename(dev) } }, 'Rename'),
               h('button.btn.sm.danger', { type: 'button', on: { click: async () => { if (await confirmDialog(`Revoke “${dev.name}”?`, dev.current ? 'This is the device you are using: you will be signed out and it will need approval again.' : 'It is signed out immediately and will need approval again.', 'Revoke')) act(() => api.post(`/api/devices/${dev.id}/revoke`))(); } } }, 'Revoke')]
-            : h('button.btn.sm', { type: 'button', on: { click: act(() => api.del(`/api/devices/${dev.id}`)) } }, 'Forget'))))))))),
+            : h('button.btn.sm', { type: 'button', on: { click: act(() => api.del(`/api/devices/${dev.id}`)) } }, 'Forget')))) : signIns.map((sn) => h('tr',
+          h('td', h('b', 'Not in this list'), h('div.small.faint', 'The device of this sign-in is not listed. If you do not know it, end it and change your password.')),
+          h('td', h('span.chip.warn', 'Unknown')), h('td', signIn(sn, 'a device that is not in the list')), h('td'), h('td'))))))))),
       h('p.hint.mt', alone ? ['To add a device, first ', h('a.in-text', { href: '#/online' }, 'let it reach this hub'), '. Then sign in on it, and approve it here by typing the code it displays.'] : 'To add a device: sign in on it, then approve it here by typing the code it displays.'));
-
-    /* ----- sessions ----- */
-    const names = new Map(d.devices.map((x) => [x.id, x.name]));
-    const sessions = h('section.card.mt', h('span.eyebrow', 'Sessions'), h('h2', { style: { margin: '6px 0 14px' } }, 'Active sign-ins'),
-      h('div.table-wrap', stacked(h('table.table', h('thead', h('tr', h('th', 'Device'), h('th', 'Started'), h('th', 'Last active'), h('th', 'Address'), h('th', h('span.sr-only', 'Actions')))),
-        h('tbody', d.sessions.map((sn) => h('tr', h('td', names.get(sn.deviceId) || 'Unknown', sn.current ? h('span.chip.ok', { style: { 'margin-left': '8px' } }, 'Current') : null),
-          h('td', dateTime(sn.created)), h('td', ago(sn.lastSeen)), h('td.mono.small', sn.ip),
-          h('td', h('button.btn.sm', { type: 'button', on: { click: act(() => api.del(`/api/sessions/${sn.id}`)) } }, 'End')))))))));
 
     /* ----- credentials ----- */
     const changePassword = () => {
@@ -155,7 +153,7 @@ export async function securityView(main) {
     // Keep the keyboard where it was, if the same button is still in the same place.
     const all = () => [...wrap.querySelectorAll('button')], was = all(), at = was.indexOf(document.activeElement);
     clear(first).append(posture);
-    clear(wrap).append(devices, sessions, creds, audit);
+    clear(wrap).append(devices, creds, audit);
     const now = all();
     if (at >= 0 && now.length === was.length && now[at].textContent === was[at].textContent) now[at].focus({ preventScroll: true });
   }

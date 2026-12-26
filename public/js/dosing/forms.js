@@ -15,7 +15,7 @@ export const pumpName = (role, i = 0) => ({ acid: 'pH down', base: 'pH up' }[rol
 /** @param save (plan, limits) => saves both. `limits` holds only the outputs of dosing pumps. */
 export function planDialog({ plan, channels, batches, limits, save }) {
   const numbers = channels.filter((c) => c.kind === 'sensor' && c.type === 'number'), outputs = channels.filter((c) => c.kind === 'actuator' && c.type === 'boolean');
-  const like = (list, re) => list.find((c) => re.test(c.key) || re.test(c.label));
+  const like = (list, re) => list.find((c) => re.test(c.key) || re.test(c.name ?? c.label));
   const sensors = { ph: plan?.sensors.ph ?? like(numbers, /(^|_)ph($|_)/i)?.key, ec: plan?.sensors.ec ?? like(numbers, /(^|_)ec($|_)/i)?.key, level: plan?.sensors.level ?? like(numbers, /level/i)?.key };
   let mixer = plan?.mixer ?? like(outputs, /mix|circ|pump/i)?.key ?? outputs[0]?.key, batch = plan?.batch ?? batches[0]?.id;
   const pick = (list, value, set) => {
@@ -72,9 +72,9 @@ export function planDialog({ plan, channels, batches, limits, save }) {
       h('p.muted', 'It keeps pH and EC in the ranges of the stage that a batch is in. Saving also sets the limits that each pump needs, on the Automation page.'),
       h('div.form-grid', field('pH sensor', pick(numbers, sensors.ph, (v) => (sensors.ph = v))), field('EC sensor', pick(numbers, sensors.ec, (v) => (sensors.ec = v))),
         field('Level sensor', pick(numbers, sensors.level, (v) => { sensors.level = v; drawLevel(); })), levelBox,
+        field('Litres at that lowest level', litres, 'It only guards against doses that are far too big.'),
         field('Mixer or circulation pump', pick(outputs, mixer, (v) => (mixer = v)), 'Nothing is dosed while it is off.'),
-        field('Batch', select([...(batches.some((b) => b.id === batch) ? [] : [['', 'Choose']]), ...batches.map((b) => [b.id, b.name])], batches.some((b) => b.id === batch) ? batch : '', (v) => (batch = v)), 'Its ranges are the targets.'),
-        field('Litres at that lowest level', litres, 'It only guards against doses that are far too big.')),
+        field('Batch', select([...(batches.some((b) => b.id === batch) ? [] : [['', 'Choose']]), ...batches.map((b) => [b.id, b.name])], batches.some((b) => b.id === batch) ? batch : '', (v) => (batch = v)), 'Its ranges are the targets.')),
       h('h3', 'Dosing pumps'), list, h('div', add),
       h('details', h('summary', 'Waiting times and limits'), h('div.form-grid.mt',
         field('Mix after a dose (minutes)', mix), field('Readings must be steady for (seconds)', steady), field('Pause between acid and base (hours)', opposite),

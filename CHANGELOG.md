@@ -122,6 +122,12 @@ devices, controllers and AI connections.
 - **Simulation shows ordinary values** for sensors picked from equipment: a room at 21 °C and a leak sensor that is dry, not the middle of the range.
 - **A new device goes on by itself** once it is approved, in every page that waits for it.
 - **Settings** end with the version of the app and a link to what changed in it.
+- **Two sensors or outputs with the same name** each show where they come from: the name of the controller or equipment, otherwise the key. This is so on the dashboard,
+  in every list to choose from, in rules, alerts and downloads. When you add one whose name is taken, the app says so and offers another. Unique names stay as they are.
+- **One list of devices on the Security page,** with the sign-ins of each beside it. Every sign-in can be ended there.
+- **Dosing in plain words:** refusals and stops name your pumps, and say what may be entered. The page says when the emergency stop is on, how long mixing takes, that a reading is
+  out of its range, that the batch of the plan is finished, and when the amount for a day was used up in a preview. Finishing or deleting that batch says first what it means for dosing.
+- **Repaired:** "Add to log" and changing an entry in the plant records did nothing.
 - **Easier on a phone:** lists on the Security page are readable without scrolling sideways, the button that saves stays in sight in every dialog, and the
   settings of a project are folded. A chart in a new project begins with its first reading.
   No choice is cut off, long names wrap, and the overview shows its figures once there is a project.

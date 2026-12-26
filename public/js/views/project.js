@@ -9,6 +9,7 @@ import { settingsForm, chosen, TIERS } from '../catalog.js';
 import { stopButton } from '../automation/stop.js';
 import { noteReadings } from '../offline.js';
 import { dropdown } from '../popup.js';
+import { namesIn } from '../names.js';
 import { connected } from '../connected.js';
 
 const MANY = 12; // from here on, a dashboard has a search and a compact view
@@ -383,7 +384,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       selCard.classList.toggle('hidden', !o);
       if (!o) return;
       const keys = [...new Set(Object.values(o.bind || {}))];
-      const chans = keys.map((k) => project.channelDefs.find((c) => c.key === k)).filter(Boolean);
+      const all = namesIn(project), chans = keys.map((k) => all.find((c) => c.key === k)).filter(Boolean);
       selWidgets = chans.map(widget);
       selWidgets.forEach((w) => values[w.key] !== undefined && w.update(values[w.key], times[w.key]));
       selCard.append(
@@ -467,11 +468,11 @@ export function projectView(main, id, firstTab, known, saved = null) {
     body.append(noData, screen.el);
     show();
     // Whatever else the project has, above all every output, gets its ordinary widget below.
-    const more = channelWidgets(project.channelDefs.filter((c) => c.kind === 'actuator' || !onScreen(c.key)));
-    const design = JSON.stringify([project.channelDefs, project.scene]);
+    const more = channelWidgets(namesIn(project).filter((c) => c.kind === 'actuator' || !onScreen(c.key)));
+    const design = JSON.stringify([namesIn(project), project.scene]);
     return {
-      onDesign: () => { if (JSON.stringify([project.channelDefs, project.scene]) !== design) drawTab(); else age(); },
-      onNodes: age, onSource: drawTab, onLock: more.onLock, onBack: more.onBack, onCommand: more.onCommand,
+      onDesign: () => { if (JSON.stringify([namesIn(project), project.scene]) !== design) drawTab(); else age(); },
+      onNodes: () => { if (JSON.stringify([namesIn(project), project.scene]) !== design) drawTab(); else age(); }, onSource: drawTab, onLock: more.onLock, onBack: more.onBack, onCommand: more.onCommand,
       onMachine: () => requests?.refresh(), onAutomation: () => { requests?.refresh(); more.onAutomation(); },
       onTick(now) { age(); more.onTick(now); requests?.refresh(); },
       onSync() { show(); more.onSync(); requests?.refresh(); },
@@ -495,12 +496,12 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const drawNoData = () => noData.classList.toggle('hidden', !!saved || !!project.sim || connected(project).online > 0);
     drawNoData();
     body.append(noData);
-    const channels = JSON.stringify(project.channelDefs);
+    const channels = JSON.stringify(namesIn(project)); // also once it is known where one comes from
     const tools = project.channelDefs.length > MANY ? boardTools() : null;
     return {
-      ...channelWidgets(project.channelDefs, tools),
-      onDesign: () => { if (JSON.stringify(project.channelDefs) !== channels) drawTab(); else drawNoData(); },
-      onNodes: drawNoData,
+      ...channelWidgets(namesIn(project), tools),
+      onDesign: () => { if (JSON.stringify(namesIn(project)) !== channels) drawTab(); else drawNoData(); },
+      onNodes: () => { if (JSON.stringify(namesIn(project)) !== channels) drawTab(); else drawNoData(); },
       onSource: drawTab,
     };
   }
@@ -546,8 +547,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
       toast(e.message, 'bad');
     }
   }
-  function editChannel(c) {
-    channelForm(c.kind, `[data-edit="${c.key}"]`, { old: c, off: c.kind === 'actuator' ? () => command(c.key, offValue(c), press()) : null });
+  function editChannel({ key }) {
+    const c = project.channelDefs.find((x) => x.key === key); // without what is only shown
+    if (c) channelForm(c.kind, `[data-edit="${c.key}"]`, { old: c, off: c.kind === 'actuator' ? () => command(c.key, offValue(c), press()) : null });
   }
   function addButtons() {
     if (!mayAdd()) return null;
@@ -634,7 +636,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const kept = {}; // the sensor and the period that the owner chose: never change the view under the owner's eyes
     let inner = null, gone = false, shown = '';
     const draw = async () => {
-      const now = JSON.stringify([project.sim, project.settings.units, project.channelDefs]);
+      const now = JSON.stringify([project.sim, project.settings.units, namesIn(project)]);
       if (now === shown) return;
       shown = now;
       try {
@@ -648,7 +650,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       }
     };
     draw();
-    return { onSource: draw, onDesign: draw, onValues: (v, t) => inner?.add(v, () => t), onSync: () => inner?.add(values, (k) => times[k]), destroy() { gone = true; inner?.destroy(); } };
+    return { onSource: draw, onDesign: draw, onNodes: draw, onValues: (v, t) => inner?.add(v, () => t), onSync: () => inner?.add(values, (k) => times[k]), destroy() { gone = true; inner?.destroy(); } };
   }
   function plantsTab() {
     let inner = null, gone = false;
@@ -923,7 +925,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   const VIEWS = { twin: twinTab, dashboard: dashboardTab, history: historyTab, plants: plantsTab, automation: automationTab, dosing: dosingTab, guide: guideTab, hardware: hardwareTab, ai: aiTab, settings: settingsTab };
 
   /* ----- first load, and every refresh ----- */
-  const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online, n.refusedLimits]), linkList: (project.linkList || []).map((l) => [l.id, l.name, l.online, l.channels]) });
+  const shown = () => project && JSON.stringify({ ...project, values: 0, updated: 0, nodeList: project.nodeList.map((n) => [n.id, n.name, n.online, n.refusedLimits, n.channels]), linkList: (project.linkList || []).map((l) => [l.id, l.name, l.online, l.channels]) });
   /** The same list as `facts` in the hub's telemetry.js. */
   const facts = (p) => [p.revision, p.updated, p.safe, p.safeUnknown, p.nodeList.map((n) => [n.id, n.name, n.online, n.refusedLimits]), (p.linkList || []).map((l) => [l.id, l.name, l.online])];
   let es = null, retry = 0, doubt = 0, heard = 0; // heard: when the live stream last said anything

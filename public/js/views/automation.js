@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Automation tab: schedules, rules and limits, their preview, and what is happening now.
 // Loaded only when the tab is opened.
-import { h, blank, clear, icon, field, select, toast, toggle, confirmDialog } from '../dom.js';
+import { h, blank, clear, icon, field, nameOf, select, toast, toggle, confirmDialog } from '../dom.js';
 import { api } from '../api.js';
+import { namesIn } from '../names.js';
 import { amount, countdown, describe, describeLimits, duration, projectClock } from '../automation/words.js';
 import { limitsDialog, manualDialog, ruleDialog, scheduleDialog } from '../automation/forms.js';
 import { drawPreview } from '../automation/preview.js';
@@ -15,7 +16,7 @@ const isDosing = (c) => /^(ph|ec|orp|ms\/cm|[µμu]s\/cm)$/i.test(c.unit.trim())
 
 export async function automationTab(body, getProject, values, onStopChange, press, machine, addOutput) {
   const project = getProject(), base = `/api/projects/${project.id}`;
-  const channels = () => getProject().channelDefs;
+  const channels = () => namesIn(getProject());
   const channel = (k) => channels().find((c) => c.key === k);
   const outputs = () => channels().filter((c) => c.kind === 'actuator');
   const host = body.appendChild(h('div', h('p.muted', 'Loading…')));
@@ -105,7 +106,7 @@ export async function automationTab(body, getProject, values, onStopChange, pres
     show();
     chips.push(show);
     const ran = !L ? '' : a.simulation ? ` · Ran ${duration(o.todayMs / 1000)} today` : o.todayMs ? ` · Counted as on for ${duration(o.todayMs / 1000)} today` : '';
-    return h('li.auto-out', h('div.grow', h('div.row.wrap', h('b', c.label), chip), h('div.small', why),
+    return h('li.auto-out', h('div.grow', h('div.row.wrap', h('b', nameOf(c)), chip), h('div.small', why),
       h('div.small.faint', a.broken ? 'Limits unknown' : lines.length ? lines.join(' · ') : 'No limits', ran)),
     h('div.row.wrap', o.manualLeftMs !== null ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: back to automatic`, on: { click: () => run('automation/manual', { channel: c.key }, 'Automatic again') } }, 'Back to automatic')
       : o.automatic ? h('button.btn.sm', { type: 'button', 'aria-label': `${c.label}: set by hand`, on: { click: () => manualDialog({ output: c, current: v, save: async (value, minutes) => {

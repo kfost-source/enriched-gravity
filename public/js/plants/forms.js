@@ -2,7 +2,7 @@
 // Dialogs for plant tracking: start or edit a batch, edit its stages, write in the log.
 import { h, clear, icon, field, modal, segmented, select, toast } from '../dom.js';
 import { api } from '../api.js';
-import { LABELS, TARGET_KEYS, toDateInput, fromDateInput, endOfDateInput, toTimeInput } from './units.js';
+import { KINDS, LABELS, TARGET_KEYS, toDateInput, fromDateInput, endOfDateInput, toTimeInput } from './units.js';
 
 export const number = (props) => h('input.input', { type: 'number', step: 'any', inputmode: 'decimal', ...props });
 
@@ -202,12 +202,16 @@ export function stageDialog({ base, batch, onSaved }) {
   });
 }
 
-export function finishDialog({ base, batch, onSaved }) {
+/** What happens to dosing when its batch is finished or deleted. */
+export const DOSED = 'The dosing plan takes its pH and EC ranges from this batch. Without it, nothing is dosed until you choose another batch in the plan.';
+
+/** @param doses the dosing plan takes its ranges from this batch */
+export function finishDialog({ base, batch, doses, onSaved }) {
   const date = h('input.input', { type: 'date', max: toDateInput(Date.now()), min: toDateInput(batch.started), value: toDateInput(Date.now()) });
   formDialog({
     title: `Finish "${batch.name}"?`,
     label: 'Finish batch',
-    body: [h('p.muted', 'Use this when the plants are gone. The batch moves to Finished with its whole log, and you can reopen it.'), field('Last day', date)],
+    body: [h('p.muted', 'Use this when the plants are gone. The batch moves to Finished with its whole log, and you can reopen it.'), doses ? h('div.notice.warn', icon('alert'), h('div', DOSED)) : null, field('Last day', date)],
     save: async () => {
       if (!date.value) throw new Error('Enter a date.');
       onSaved((await api.patch(`${base}/batches/${batch.id}`, { finished: Math.max(endOfDateInput(date.value), date.value === toDateInput(batch.stageStarted) ? batch.stageStarted : 0) })).batch);

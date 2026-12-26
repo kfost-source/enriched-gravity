@@ -28,6 +28,9 @@ const LOST_ML = 1e6; // for an amount that nobody knows: more than any plan allo
 // The most one plan may give, in mL for each litre in the tank. Rough guards against a slip in the numbers.
 const MOST = { acid: { doseMl: 0.2, dailyMl: 2 }, base: { doseMl: 0.2, dailyMl: 2 }, feed: { doseMl: 2, dailyMl: 20 } };
 
+/** What dosing needs of the limits is set when a plan is saved on the Dosing tab. */
+const AGAIN = 'Open the plan and save it again, which sets this.';
+
 export class PlanError extends Error {}
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -53,8 +56,9 @@ export function checkPlan(plan, channels, limits) {
     for (const k of Object.keys(o)) if (![...needed, ...optional].includes(k)) bad(`${where}: there is no setting "${k}".`);
     for (const k of needed) if (o[k] === undefined) bad(`${where}: "${k}" is missing.`);
   };
-  const number = (v, where, min, max, whole) => {
-    if (typeof v !== 'number' || !(v >= min && v <= max) || (whole && !Number.isInteger(v))) bad(`${where} must be a ${whole ? 'whole ' : ''}number from ${min} to ${max}.`);
+  /** @param per how many of the plan's units make one of the unit that the owner enters */
+  const number = (v, where, min, max, { whole = false, unit = '', per = 1, more = '' } = {}) => {
+    if (typeof v !== 'number' || !(v >= min && v <= max) || (whole && !Number.isInteger(v))) bad(`${where} must be a ${whole && per === 1 ? 'whole ' : ''}number from ${min / per} to ${max / per}${unit && ` ${unit}`}${more}.`);
   };
   const byKey = new Map(channels.map((c) => [c.key, c]));
   const channel = (key, kind, type, where) => {
@@ -70,12 +74,12 @@ export function checkPlan(plan, channels, limits) {
   for (const k of ['ph', 'ec', 'level']) channel(plan.sensors[k], 'sensor', 'number', k);
   if (new Set(Object.values(plan.sensors)).size !== 3) bad('pH, EC and level need a sensor each.');
   channel(plan.mixer, 'actuator', 'boolean', 'Mixer');
-  number(plan.litres, 'litres', 5, 10_000);
-  number(plan.mixSec, 'mixSec', 120, 7200, true);
-  number(plan.steadySec, 'steadySec', 30, 600, true);
-  number(plan.oppositeSec, 'oppositeSec', 3600, 86_400, true);
-  number(plan.maxDoses, 'maxDoses', 1, 50, true);
-  number(plan.calibrateDays, 'calibrateDays', 7, 90, true);
+  number(plan.litres, 'The litres in the tank', 5, 10_000);
+  number(plan.mixSec, 'The time to mix after a dose', 120, 7200, { whole: true, unit: 'minutes', per: 60 });
+  number(plan.steadySec, 'The time that readings must be steady', 30, 600, { whole: true, unit: 'seconds' });
+  number(plan.oppositeSec, 'The pause between acid and base', 3600, 86_400, { whole: true, unit: 'hours', per: 3600 });
+  number(plan.maxDoses, 'The doses before you have to look', 1, 50, { whole: true });
+  number(plan.calibrateDays, 'The days between calibrations', 7, 90, { whole: true });
   if (!Array.isArray(plan.feeds) || plan.feeds.length > 4) bad('There can be up to 4 nutrient pumps.');
   if (!plan.feeds.length && !plan.acid && !plan.base) bad('There is no dosing pump in this plan.');
   const PUMP = ['output', 'mlPerSec', 'doseMl', 'dailyMl'];
@@ -89,20 +93,21 @@ export function checkPlan(plan, channels, limits) {
     channel(p.output, 'actuator', 'boolean', where);
     if (seen.has(p.output)) bad(`${where} is used twice.`);
     seen.add(p.output);
-    number(p.mlPerSec, `${where}: mlPerSec`, 0.01, 100);
-    number(p.doseMl, `${where}: doseMl`, 0.1, round(most.doseMl * plan.litres));
-    number(p.dailyMl, `${where}: dailyMl`, p.doseMl, round(most.dailyMl * plan.litres));
+    const forTank = { unit: 'mL', more: `, for the ${plan.litres} litres in the tank` };
+    number(p.mlPerSec, `${where}: what it gives in one second`, 0.01, 100, { unit: 'mL' });
+    number(p.doseMl, `${where}: one dose`, 0.1, round(most.doseMl * plan.litres), forTank);
+    number(p.dailyMl, `${where}: the most in 24 hours`, p.doseMl, round(most.dailyMl * plan.litres), forTank);
     const sec = p.doseMl / p.mlPerSec;
     if (sec < MIN_DOSE_SEC) bad(`${where}: one dose would take ${sec.toFixed(1)} s. It has to take at least ${MIN_DOSE_SEC} s, so use a slower pump or a weaker liquid.`);
     if (sec > MAX_DOSE_SEC) bad(`${where}: one dose would take ${Math.round(sec)} s. It may take at most ${MAX_DOSE_SEC} s.`);
-    if ((L.safe ?? 0) !== 0) bad(`${where}: its safe value must be off.`);
-    if (!(L.maxOnSec >= sec + 12 && L.maxOnSec <= 2 * sec + 25)) bad(`${where} needs a longest running time (maxOnSec) from ${Math.ceil(sec + 12)} to ${Math.floor(2 * sec + 25)} s.`);
-    if (L.restSec !== undefined && !(L.restSec >= 60)) bad(`${where}: its break (restSec) must be at least 60 s.`);
+    if ((L.safe ?? 0) !== 0) bad(`${where}: its safe value must be off. ${AGAIN}`);
+    if (!(L.maxOnSec >= sec + 12 && L.maxOnSec <= 2 * sec + 25)) bad(`${where} needs a longest run from ${Math.ceil(sec + 12)} to ${Math.floor(2 * sec + 25)} s. ${AGAIN}`);
+    if (L.restSec !== undefined && !(L.restSec >= 60)) bad(`${where}: the break after its longest run must be at least 60 s. ${AGAIN}`);
     const daily = Math.floor((p.dailyMl + p.doseMl) / p.mlPerSec);
-    if (!(L.maxDailySec <= daily)) bad(`${where} needs a daily running time (maxDailySec) of at most ${daily} s.`);
+    if (!(L.maxDailySec <= daily)) bad(`${where} needs a limit of at most ${daily} s of running in one day. ${AGAIN}`);
     const locks = L.interlocks || [];
-    if (!locks.some((k) => k.sensor === plan.mixer && k.block === 'off')) bad(`${where} needs a condition that forbids it to run while "${plan.mixer}" is off.`);
-    if (!locks.some((k) => k.sensor === plan.sensors.level && k.block === 'below' && k.at >= lowest)) bad(`${where} needs a condition that forbids it to run while "${plan.sensors.level}" is below a value of at least ${round(lowest)}.`);
+    if (!locks.some((k) => k.sensor === plan.mixer && k.block === 'off')) bad(`${where} needs a condition that forbids it to run while "${plan.mixer}" is off. ${AGAIN}`);
+    if (!locks.some((k) => k.sensor === plan.sensors.level && k.block === 'below' && k.at >= lowest)) bad(`${where} needs a condition that forbids it to run while "${plan.sensors.level}" is below a value of at least ${round(lowest)}. ${AGAIN}`);
   }
 }
 
@@ -491,7 +496,7 @@ export function decide(plan, state, input) {
 
     if (!targets) {
       s.aim = null;
-      return 'Waiting: the batch has no pH and EC range for this stage.';
+      return input.isBatchOver ? 'Waiting: the batch of this plan is finished or deleted. Choose another one in the plan.' : 'Waiting: the batch has no pH and EC range for this stage.';
     }
     const middle = (r) => (r[0] + r[1]) / 2;
     if (s.aim) {
@@ -506,7 +511,7 @@ export function decide(plan, state, input) {
     }
 
     const { aim } = s, needed = pumps.filter((p) => p.role === (aim.what === 'ec' ? 'feed' : aim.what));
-    if (aim.doses >= plan.maxDoses) return stopNow(`${aim.doses} doses of ${NAMES[aim.what]} were not enough. Look at the tank before you continue.`);
+    if (aim.doses >= plan.maxDoses) return stopNow(`${aim.doses === 1 ? 'One dose' : `${aim.doses} doses`} of ${NAMES[aim.what]} ${aim.doses === 1 ? 'was' : 'were'} not enough. Look at the tank before you continue.`);
     const other = { acid: 'base', base: 'acid' }[aim.what];
     if (other && s.since[other] !== null && s.since[other] < plan.oppositeSec * 1000) return `Waiting: ${NAMES[other]} was used too recently.`;
     const full = needed.filter((p) => usedNow(p) + p.doseMl > p.dailyMl);
@@ -565,7 +570,7 @@ export function decide(plan, state, input) {
       const days = (input.now - input.calibrated?.[k]) / DAY, name = `The ${k === 'ph' ? 'pH' : 'EC'} probe`;
       out[`calibration-${k}`] = [dark ? undefined : !(days >= 0 && days <= plan.calibrateDays + GRACE_DAYS), `${name} ${days >= 0 ? 'was calibrated too long ago' : 'has not been calibrated'}. Nothing is dosed until you calibrate it and write that down on the Dosing tab.`];
     }
-    out.range = [dark ? undefined : !targets, 'The batch has no pH and EC range for this stage, so nothing is dosed. Set both under “Plant records”, or choose another batch in the plan.'];
+    out.range = [dark ? undefined : !targets, input.isBatchOver ? 'The batch of the dosing plan is finished or deleted, so nothing is dosed. Choose another batch in the plan.' : 'The batch has no pH and EC range for this stage, so nothing is dosed. Set both under “Plant records”, or choose another batch in the plan.'];
     const is = (fn) => (dark || !measured || !targets ? undefined : fn(measured));
     out.water = [is((m) => m.ec > t.ec[1]), 'EC is too high. Add fresh water: dosing cannot lower it.'];
     if (!plan.feeds.length) out.feed = [is((m) => m.ec < t.ec[0]), 'EC is too low, and there is no nutrient pump. Add nutrients by hand, or a pump to the plan.'];
@@ -586,7 +591,7 @@ export function decide(plan, state, input) {
   else delete s.needs;
 
   const outputs = Object.fromEntries([...Object.keys(s.leaving), ...pumps.map((p) => p.output)].map((key) => [key, s.phase === 'dosing' && !stop && s.dose.output === key ? 1 : 0]));
-  text = { dosing: () => `Dosing ${NAMES[s.dose.role]}.`, ending: () => 'Waiting for the pump to stop.', mixing: () => (report(plan.mixer)?.v > 0 ? 'Mixing.' : 'Waiting: the mixer is off.'), stopped: () => s.why }[s.phase]?.() ?? text ?? 'Measuring.';
+  text = { dosing: () => `Dosing ${NAMES[s.dose.role]}.`, ending: () => 'Waiting for the pump to stop.', mixing: () => (report(plan.mixer)?.v > 0 ? `Mixing, for ${s.mixLeft > 90_000 ? `about ${Math.ceil(s.mixLeft / 60_000)} more minutes` : 'about a minute more'}.` : 'Waiting: the mixer is off.'), stopped: () => s.why }[s.phase]?.() ?? text ?? 'Measuring.';
   const reminders = ['ph', 'ec'].filter((k) => !((input.now - input.calibrated?.[k]) / DAY < plan.calibrateDays)).map((k) => `Calibrate the ${k === 'ph' ? 'pH' : 'EC'} probe.`);
   const others = pumps.map((p) => p.output).filter((k) => !input.byHand?.[k] && s.dose?.output !== k);
   const running = others.filter((k) => report(k)?.v > 0), unheard = others.filter((k) => !report(k));

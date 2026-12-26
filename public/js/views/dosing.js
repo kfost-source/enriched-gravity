@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Dosing tab: what dosing is doing and why, its plan, a preview, the probes and the log.
 // Loaded only when the tab is opened. Only projects with a dosing plan show the tab.
-import { h, clear, icon, toast, confirmDialog, dateTime, hubNow } from '../dom.js';
+import { h, clear, icon, nameOf, toast, confirmDialog, dateTime, hubNow } from '../dom.js';
 import { api } from '../api.js';
+import { namesIn } from '../names.js';
 import { trendChart } from '../plants/trend.js';
 import { calibrationDialog, planDialog, pumpName } from '../dosing/forms.js';
 
@@ -15,7 +16,8 @@ const when = (t) => new Date(t).toLocaleString(undefined, { weekday: 'short', ho
 
 export async function dosingTab(body, getProject, values) {
   const project = getProject(), base = `/api/projects/${project.id}`;
-  const label = (k) => getProject().channelDefs.find((c) => c.key === k)?.label ?? k;
+  const channels = () => namesIn(getProject());
+  const label = (k) => channels().find((c) => c.key === k)?.label ?? k;
   const host = body.appendChild(h('div', h('p.muted', 'Loading…')));
   const parts = [h('div'), h('div'), h('div'), h('div')], [now, previewBox, probes, logBox] = parts;
   let d, asked = 0, answered = 0, batches = [], gone = false, shown = null, drawn = [], live = [];
@@ -54,14 +56,21 @@ export async function dosingTab(body, getProject, values) {
       const a = await api.get(`${base}/automation`), from = d.base;
       const open = batches.filter((b) => b.finished === null);
       if (!open.length) return toast('Add a batch under "Plant records" first. Its pH and EC ranges are the targets.', 'bad');
-      planDialog({ plan: d.plan, channels: getProject().channelDefs, batches: open, limits: a.doc.limits, save: async (plan, limits) => {
+      let isLimitSaved = false;
+      planDialog({ plan: d.plan, channels: channels(), batches: open, limits: a.doc.limits, save: async (plan, limits) => {
         const doc = { ...a.doc, limits: { ...a.doc.limits, ...limits } };
         if (JSON.stringify(doc) !== JSON.stringify(a.doc)) {
           const r = await api.put(`${base}/automation`, { base: a.base, doc });
           if (a.enabled && !r.enabled) toast('Automation is off now, because limits changed. Preview it and switch it on again.');
           Object.assign(a, r); // in case the plan is refused and saved again
+          isLimitSaved = true;
         }
-        await ask(api.put(`${base}/dosing`, { base: from, plan }));
+        try {
+          await ask(api.put(`${base}/dosing`, { base: from, plan }));
+        } catch (e) {
+          if (isLimitSaved) e.message += ' The plan is not saved. The limits of its pumps are.';
+          throw e;
+        }
         toast('Saved. Next: run a preview.', 'ok');
       } });
     } catch (e) {
@@ -81,13 +90,14 @@ export async function dosingTab(body, getProject, values) {
   const caution = () => h('p.small.warn-text', icon('alert', 14), ' Only tried with a simulated tank, never with a real pump, probe or liquid. It works in Simulation only.');
   function status() {
     if (!d.plan) {
+      const hasBatch = batches.some((b) => b.finished === null);
       return h('section.card', h('h2', 'Dosing'), d.broken ? h('p.warn-text', 'The saved plan cannot be read, so nothing is dosed. Make a new one, or restore a backup.') : null,
         h('p.muted', 'Small pumps keep the pH and EC of a tank in range, one small dose at a time. You need a pH, an EC and a level sensor, a pump that mixes the tank, and one on/off pump for each liquid.'),
-        batches.some((b) => b.finished === null) ? null : h('p', 'The wanted ranges come from a batch. ', h('a.in-text', { href: `#/p/${project.id}/plants` }, 'Add one under "Plant records"'), ' first.'), caution(),
-        h('div.row.wrap.mt', h('button.btn.primary', { type: 'button', on: { click: edit } }, 'Make a plan'), d.broken ? h('button.btn', { type: 'button', on: { click: remove } }, 'Delete the plan') : null));
+        hasBatch ? null : h('p', 'The wanted ranges come from a batch, so start one first. Then come back here and make a plan.'), caution(),
+        h('div.row.wrap.mt', hasBatch ? h('button.btn.primary', { type: 'button', on: { click: edit } }, 'Make a plan') : h('a.btn.primary', { href: `#/p/${project.id}/plants` }, 'Go to Plant records'), d.broken ? h('button.btn', { type: 'button', on: { click: remove } }, 'Delete the plan') : null));
     }
     const s = d.status, { stopped, stopId } = d;
-    const next = !d.simulation ? 'This project is on live hardware. Dosing works in Simulation only.' : d.unfit ? d.unfit : !d.previewed ? 'Next: run a preview below. Then you can switch it on.' : 'The preview is done. You can switch it on.';
+    const next = !d.simulation ? 'This project is on live hardware. Dosing works in Simulation only.' : d.isStopOn ? 'The emergency stop is on. Dosing can be switched on once you have released it.' : d.unfit ? d.unfit : !d.previewed ? 'Next: run a preview below. Then you can switch it on.' : 'The preview is done. You can switch it on.';
     return h('section.card', { class: stopped ? 'estop-card' : '' }, h('div.row.between.wrap', h('div.grow',
       h('div.row', h('h2', 'Dosing'), h('span.chip', { class: d.enabled ? 'ok' : '' }, h('span.dot'), d.enabled ? 'On' : 'Off')),
       h('p', { role: 'status' }, stopped ? h('b', 'Stopped until you have looked. ') : null, stopped || (d.enabled ? s?.text || 'Starting.' : next)),
@@ -98,25 +108,28 @@ export async function dosingTab(body, getProject, values) {
       if (await confirmDialog('Continue dosing?', `${stopped} Only continue after you have looked at the tank, the pumps and the probes. The amounts of the last 24 hours still count.`, 'I have looked, continue')) await run('continue', { stopId }, d.enabled ? 'Dosing may go on' : 'Done. Dosing is still off.');
     } } }, 'Continue') : null,
     d.enabled ? h('button.btn', { type: 'button', on: { click: () => run('off', {}, 'Dosing is off') } }, 'Switch off')
-      : h('button.btn.primary', { type: 'button', disabled: !d.simulation || !d.previewed || !!d.unfit, on: { click: () => run('on', {}, 'Dosing is on') } }, 'Switch on'))));
+      : h('button.btn.primary', { type: 'button', disabled: !d.simulation || d.isStopOn || !d.previewed || !!d.unfit, on: { click: () => run('on', {}, 'Dosing is on') } }, 'Switch on'))));
   }
   function planCard() {
-    const { plan: p, targets } = d, t = targets || {};
+    const { plan: p, targets } = d, t = targets || {}, batch = batches.find((b) => b.id === p.batch);
     const reading = (k, digits) => {
       const el = h('dd'), range = t[k];
-      const show = () => (el.textContent = `${num(values[p.sensors[k]], digits)}${range ? `, wanted ${range[0]} to ${range[1]}` : ', no range for this stage'}`);
+      const show = () => {
+        const v = values[p.sensors[k]], off = !range || !Number.isFinite(v) ? null : v > range[1] ? 'too high' : v < range[0] ? 'too low' : null;
+        el.replaceChildren(`${num(v, digits)}${range ? `, wanted ${range[0]} to ${range[1]}` : ', no range now'}`, ...(off ? [' ', h('span.chip.warn', off)] : []));
+      };
       live.push(show);
       show();
       return el;
     };
     return h('section.card.mt-lg', h('div.row.between.wrap', h('h2', 'Tank and pumps'), h('div.row', h('button.btn.sm', { type: 'button', on: { click: edit } }, 'Edit plan'),
       h('button.btn.sm.ghost', { type: 'button', 'aria-label': 'Delete the dosing plan', on: { click: remove } }, icon('trash', 15)))),
-    h('dl.kv.mt', h('dt', 'pH'), reading('ph', 2), h('dt', 'EC'), reading('ec', 2), h('dt', 'Mixer'), h('dd', label(p.mixer)), h('dt', 'Targets from'), h('dd', batches.find((b) => b.id === p.batch)?.name ?? 'a batch that is gone')),
+    h('dl.kv.mt', h('dt', 'pH'), reading('ph', 2), h('dt', 'EC'), reading('ec', 2), h('dt', 'Mixer'), h('dd', label(p.mixer)), h('dt', 'Targets from'), h('dd', batch ? [batch.name, batch.finished === null ? null : ', which is finished. Choose another batch in the plan.'] : 'a batch that is gone. Choose another one in the plan.')),
     h('h3.mt', 'Given in the last 24 hours'),
     h('ul.plain', pumps().map(([name, x]) => {
       const u = d.used[x.output] || { ml: 0, of: x.dailyMl }, bar = h('i');
       bar.style.setProperty('width', `${Math.min(100, (u.ml / u.of) * 100)}%`);
-      return h('li.auto-out', h('div.grow', h('div.row.between.wrap', h('b', label(x.output)), h('span.num.small', `${u.ml} of at most ${u.of} mL`)), h('div.small.faint', `${name}, ${x.doseMl} mL in one dose`), h('div.progress.mt', bar)));
+      return h('li.auto-out', h('div.grow', h('div.row.between.wrap', h('b', nameOf(channels().find((c) => c.key === x.output) ?? { label: x.output })), h('span.num.small', `${u.ml} of at most ${u.of} mL`)), h('div.small.faint', `${name}, ${x.doseMl} mL in one dose`), h('div.progress.mt', bar)));
     })), h('p.hint', 'Time in which the hub is off does not count. When nobody knows how much a dose gave, the most it could be is counted.'));
   }
 
@@ -153,6 +166,7 @@ export async function dosingTab(body, getProject, values) {
     return h('div.mt', h('div.trends', chart(1, 'pH', r.targets.ph), chart(2, 'EC', r.targets.ec)),
       stop ? h('div.notice.warn.mt', h('div', h('b', `It would stop at ${when(stop.t)}. `), stop.why)) : null,
       Object.keys(r.never).length ? h('div.notice.warn.mt', h('div', h('b', 'Not really tried. '), Object.entries(r.never).map(([k, why]) => `${label(k)} was held back all day: ${why}.`).join(' '))) : null,
+      Object.keys(r.usedUp).length ? h('div.notice.mt', h('div', Object.entries(r.usedUp).map(([what, t]) => `The amount of ${what} for 24 hours was used up at ${when(t)}, so it could not go on with that.`).join(' '))) : null,
       h('p.mt', `${doses.length === 1 ? 'One dose' : `${doses.length} doses`} in this day: `, Object.entries(r.given).map(([k, ml]) => `${label(k)} ${ml} mL`).join(', '), '.'), h('p.small.faint', `At the end: ${r.end}`));
   }
 

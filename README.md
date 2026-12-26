@@ -107,7 +107,7 @@ app only: it answers on this computer alone, cannot use live hardware, never rea
 | **Build guide** | Step-by-step path from idea to working hardware with a parts list and rough costs. |
 | **Hardware** | Connect equipment and controllers, and switch a project between **Simulation** and **Live hardware**. |
 | **AI connection** | Connect Claude or ChatGPT in a few steps, with per-connection permissions and one-click revoke. |
-| **Security** | How the hub is protected, trusted-device list, active sign-ins, credentials and the audit trail. |
+| **Security** | How the hub is protected, the list of devices with their sign-ins, credentials and the audit trail. |
 | **Settings** | Dark or light, your own colors for buttons, background, cards and text (dashboards and the twin keep theirs), and the menu: open on the left, icons only, or tabs along the top like in a web browser. The name in the menu can be hidden. |
 
 It works on a phone as well as a desktop. Point at anything in the menus, or hold it with a finger, to read what it is for.

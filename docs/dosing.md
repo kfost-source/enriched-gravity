@@ -191,6 +191,7 @@ returns a new state and changes nothing it was given.
 | `usable` | which sensors `limits.js` finds usable |
 | `blocked` | `{ output: reason }` from `limits.js`, for pumps that may not run now, and `BY_OWNER` for one that the owner has switched off |
 | `targets` | `{ ph: [low, high], ec: [low, high] }` of the current stage |
+| `isBatchOver` | the batch is finished or deleted. It changes only what the owner reads: without targets, nothing is dosed anyway |
 | `calibrated` | `{ ph: time, ec: time }` |
 | `byHand` | `{ output: true }` for pumps that somebody switched on by hand, for as long as that holds |
 | `restarted` | true on the first call after the hub has started |
