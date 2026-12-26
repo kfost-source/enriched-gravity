@@ -75,7 +75,15 @@ jobs:
       # With 32-bit pointers, with decimal numbers of only seven digits, and with the memory of the
       # encryption in MicroPython's own heap: all as on a Raspberry Pi Pico W.
       # The pretend board that is set up over USB gets one without threads: with them, a Ctrl+C during an import can leave a lock closed for good.
+      # Built once and then kept, because the packages for it come from servers that are very slow at times.
+      # Whoever changes this file gets a new build.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: built
+        with:
+          path: ${{ runner.temp }}/micropython
+          key: micropython-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/checks.yml') }}
       - name: Build MicroPython for this computer (MIT licence)
+        if: steps.built.outputs.cache-hit != 'true'
         env:
           VERSION: 1.29.0
           SHA256: d925a7c664e79a2bdf3dfcb285ba5e2237041cc35a0bd4ee573b6c5711efeca0
@@ -93,9 +101,15 @@ jobs:
             make -s -j4 -C ports/unix BUILD=build-threads$threads MICROPY_PY_THREAD=$threads CROSS_COMPILE=i686-linux-gnu- MICROPY_PY_FFI=0 \
               CFLAGS_EXTRA='-DMICROPY_FLOAT_IMPL=MICROPY_FLOAT_IMPL_FLOAT -DMICROPY_MBEDTLS_CONFIG_BARE_METAL=1 -DMICROPY_TRACKED_ALLOC=1' LDFLAGS_EXTRA=-static
           done
-          echo "MICROPYTHON=$PWD/ports/unix/build-threads1/micropython" >> "$GITHUB_ENV"
-          echo "MICROPYTHON_NO_THREADS=$PWD/ports/unix/build-threads0/micropython" >> "$GITHUB_ENV"
-          echo "MPY_CROSS=$PWD/mpy-cross/build/mpy-cross" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/micropython"
+          cp ports/unix/build-threads1/micropython "$RUNNER_TEMP/micropython/micropython"
+          cp ports/unix/build-threads0/micropython "$RUNNER_TEMP/micropython/micropython-no-threads"
+          cp mpy-cross/build/mpy-cross "$RUNNER_TEMP/micropython/mpy-cross"
+      - name: Say where MicroPython is
+        run: |
+          echo "MICROPYTHON=$RUNNER_TEMP/micropython/micropython" >> "$GITHUB_ENV"
+          echo "MICROPYTHON_NO_THREADS=$RUNNER_TEMP/micropython/micropython-no-threads" >> "$GITHUB_ENV"
+          echo "MPY_CROSS=$RUNNER_TEMP/micropython/mpy-cross" >> "$GITHUB_ENV"
       - name: Two names for this computer, to check certificates with
         run: echo '127.0.0.1 hub.test other.test' | sudo tee -a /etc/hosts
       - name: Run the board client and its tests
