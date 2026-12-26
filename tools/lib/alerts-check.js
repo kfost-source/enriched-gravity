@@ -112,6 +112,9 @@ export async function alertChecks(fx, check, shots, axe) {
     await hub.start();
     await hub.claim();
     const live = await hub.project('Line 1', 3), sim = await hub.project('Line 2', 3);
+    // Its made-up values stay below the limit, or its alert would end by itself after a minute.
+    const ph = sim.channelDefs.find((c) => c.key === 'ph');
+    await hub.call('PATCH', `/api/projects/${sim.id}/channels/ph`, { revision: sim.revision, channel: { warnLow: ph.max - 1, warnHigh: null } });
     const report = await hub.controller(live);
     await report({ ph: 6 });
     const node = (await hub.call('GET', `/api/projects/${live.id}`)).project.nodeList[0];

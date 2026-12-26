@@ -202,7 +202,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     clear(head).append(h('div', h('a.crumb', { href: '#/', 'data-tip': 'Back to all projects.' }, 'Overview', h('span', ' / '), TABS.find(([t]) => t === tab)[2]), h('div.title', h('h1', p?.name || 'Project'), p?.description ? h('p', p.description) : null)));
     clear(marks);
     if (!p) return;
-    const by = p.designedBy?.startsWith('ai:') ? `Designed with ${p.designedBy.slice(3)}` : null; // a project's own design needs no label
+    const by = p.designedBy?.startsWith('ai:') ? `${p.createdBy === p.designedBy ? 'Created' : 'Designed'} with ${p.designedBy.slice(3)}` : null; // a project's own design needs no label
     estop?.show(!p.channelDefs || p.channelDefs.some((c) => c.kind === 'actuator')); // nothing here that it could stop
     if (!saved) {
       head.append(estop.el);
@@ -499,10 +499,17 @@ export function projectView(main, id, firstTab, known, saved = null) {
     body.append(noData);
     const channels = JSON.stringify(namesIn(project)); // also once it is known where one comes from
     const tools = project.channelDefs.length > MANY ? boardTools() : null;
+    /** Whoever is typing in the search goes on typing. */
+    const redraw = () => {
+      const at = document.activeElement?.matches('.board-find') ? document.activeElement.selectionStart : null;
+      drawTab();
+      const find = at !== null && body.querySelector('.board-find');
+      if (find) { find.focus({ preventScroll: true }); find.setSelectionRange(at, at); }
+    };
     return {
       ...channelWidgets(namesIn(project), tools),
-      onDesign: () => { if (JSON.stringify(namesIn(project)) !== channels) drawTab(); else drawNoData(); },
-      onNodes: () => { if (JSON.stringify(namesIn(project)) !== channels) drawTab(); else drawNoData(); },
+      onDesign: () => { if (JSON.stringify(namesIn(project)) !== channels) redraw(); else drawNoData(); },
+      onNodes: () => { if (JSON.stringify(namesIn(project)) !== channels) redraw(); else drawNoData(); },
       onSource: drawTab,
     };
   }
@@ -511,7 +518,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   function boardTools() {
     const parts = []; // { el, heading, words }
     const count = h('span.small.muted', { role: 'status' }), none = h('p.muted.mt-lg.hidden', 'Nothing here has that name.');
-    const find = h('input.input', { type: 'search', placeholder: 'Find by name', 'aria-label': 'Find a sensor or control by name', value: boardFind, on: { input: () => filter() } });
+    const find = h('input.input.board-find', { type: 'search', placeholder: 'Find by name', 'aria-label': 'Find a sensor or control by name', value: boardFind, on: { input: () => filter() } });
     const board = h('div.board');
     const compact = () => (window.egBoard.get() === 'auto' ? project.channelDefs.length > MANY * 2 : window.egBoard.get() === 'compact');
     const views = segmented([['cards', 'Cards'], ['compact', 'Compact']], '', (v) => window.egBoard.set(v));

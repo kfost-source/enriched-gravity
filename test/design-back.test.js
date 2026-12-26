@@ -409,11 +409,11 @@ test('a step that comes back has the last tick it had', () => {
 test('two histories are never mixed', () => {
   const other = { ...plain, unit: 'bar', max: 10, warnLow: undefined, label: 'Pressure' };
   for (const [name, between] of [
-    ['a sensor with another unit is there', (id) => ai(id, { channels: [other] })],
-    ['it came back with the same unit, and got another one later', (id) => { ai(id, { channels: [plain] }); ai(id, { channels: [other] }); }],
-    ['it was there, and is gone', (id) => { ai(id, { channels: [other] }); ai(id, { channels: [] }); }],
-    ['an output is there', (id) => ai(id, { channels: [{ ...motor, key: 'level' }] })],
-    ['nobody can see it in the list any more', (id) => { ai(id, { channels: [other] }); ai(id, { channels: [] }); for (let i = 0; i < KEEP + 3; i++) ai(id, { guide: { steps: [step(`s${i}`)] } }); }],
+    ['a sensor with another unit is there', (id) => design(id, { channels: [other] })],
+    ['it came back with the same unit, and got another one later', (id) => { design(id, { channels: [plain] }); design(id, { channels: [other] }); }],
+    ['it was there, and is gone', (id) => { design(id, { channels: [other] }); design(id, { channels: [] }); }],
+    ['an output is there', (id) => design(id, { channels: [{ ...motor, key: 'level' }] })],
+    ['nobody can see it in the list any more', (id) => { design(id, { channels: [other] }); design(id, { channels: [] }); for (let i = 0; i < KEEP + 3; i++) ai(id, { guide: { steps: [step(`s${i}`)] } }); }],
   ]) {
     const { id } = create();
     add(id, level);
@@ -430,6 +430,102 @@ test('two histories are never mixed', () => {
   assert.throws(() => back(id, list(id)[0].id), { code: 'key_used' }, 'changed into something else in one step');
   back(id, change);
   assert.deepEqual(keys(id), [], 'without it, there is nothing to mix');
+});
+
+test('an AI connection cannot give a key of the owner another meaning, which would close the way back', () => {
+  const { id } = create();
+  add(id, level);
+  const { channels: [mine] } = col.projects.get(id);
+  assert.throws(() => ai(id, { channels: [{ ...mine, type: 'boolean', unit: '', min: 0, max: 1, warnLow: undefined }] }), { code: 'key_used' });
+  ai(id, { channels: [] });
+  assert.throws(() => ai(id, { channels: [{ ...mine, unit: 'bar' }] }), { code: 'key_used' });
+  const gone = list(id)[0].id;
+  ai(id, { channels: [{ key: 'other', label: 'Other', kind: 'sensor', unit: 'bar' }] });
+  back(id, gone);
+  assert.deepEqual(keys(id), ['level']);
+});
+
+test('whatever an AI connection does with keys, every design of the owner can come back', () => {
+  let seed = 7;
+  const any = (n) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff, (seed >> 8) % n), done = { saved: 0, refused: 0 };
+  const as = [{ unit: '%' }, { unit: 'bar' }, { unit: '', type: 'boolean' }, { kind: 'actuator' }];
+  for (let round = 0; round < 40; round++) {
+    const { id } = create();
+    for (let i = 0; i < 14; i++) {
+      const channels = ['a', 'b'].filter(() => any(4)).map((key) => ({ key, label: key, kind: 'sensor', ...as[any(4)] }));
+      if (!any(5)) { // the owner goes on with what is there
+        const { channels: now } = col.projects.get(id);
+        if (now.length) edit(id, now[0].key, { label: `Mine ${i}` });
+        continue;
+      }
+      try {
+        ai(id, { channels });
+        done.saved++;
+      } catch (e) {
+        assert.equal(e.code, 'key_used', e.message);
+        done.refused++;
+      }
+    }
+    for (const c of list(id).filter((x, i, all) => x.actor === 'owner' || all[i + 1]?.actor === 'owner')) assert.equal(ask(id, c.id).refused, undefined);
+    col.projects.del(id); // a hub holds a limited number
+  }
+  assert.ok(done.saved > 100 && done.refused > 50, JSON.stringify(done));
+});
+
+test('an AI connection cannot mix the readings of a sensor that the owner took live', () => {
+  const { id } = create();
+  ai(id, { channels: [{ key: 'level', label: 'Level', kind: 'sensor', unit: '%' }] });
+  live(id, false);
+  live(id, true);
+  assert.throws(() => ai(id, { channels: [{ key: 'level', label: 'Level', kind: 'sensor', type: 'boolean' }] }), { code: 'key_used' });
+  ai(id, { channels: [] });
+  assert.throws(() => ai(id, { channels: [{ key: 'level', label: 'Level', kind: 'sensor', unit: 'bar' }] }), { code: 'key_used' });
+  ai(id, { channels: [{ key: 'level', label: 'Level', kind: 'sensor', unit: '%' }] });
+  col.projects.del(id);
+});
+
+test('a design of the owner still counts after its own row has gone', () => {
+  const { id } = create(), guide = (title) => ({ guide: { summary: title, steps: [step('s', title)] } });
+  ai(id, guide('First'));
+  add(id, level);
+  ai(id, { channels: [] });
+  const removal = list(id)[0].id;
+  for (let i = 0; i < KEEP + 1; i++) design(id, guide(`Mine ${i}`));
+  assert.equal(ask(id, removal).refused, undefined);
+  assert.throws(() => ai(id, { channels: [{ key: 'level', label: 'Level', kind: 'sensor', type: 'boolean' }] }), { code: 'key_used' });
+  assert.equal(ask(id, removal).refused, undefined);
+  col.projects.del(id);
+});
+
+test('an AI connection can change its own sensor however many changes it has made', () => {
+  const { id } = create(), mine = (more) => ({ channels: [{ key: 'level', label: 'Level', kind: 'sensor', ...more }] });
+  add(id, { ...level, key: 'own' });
+  const own = col.projects.get(id).channels, send = (more) => ai(id, { channels: [...own, ...mine(more).channels] });
+  for (let i = 0; i < KEEP + 5; i++) send({ label: `Level ${i}` });
+  send({ type: 'boolean' });
+  assert.equal(defOf(id, 'level').type, 'boolean');
+  col.projects.del(id);
+});
+
+test('what an AI connection changed under an older version can be sent back as it is', () => {
+  const { id } = create();
+  ai(id, { channels: [{ key: 'level', label: 'Level', kind: 'sensor' }] });
+  live(id, false);
+  live(id, true);
+  col.projects.update(id, { channels: col.projects.get(id).channels.map((c) => ({ ...c, type: 'boolean', unit: '', labels: ['Low', 'High'], min: 0, max: 1 })) });
+  ai(id, { channels: [...col.projects.get(id).channels, { key: 'more', label: 'More', kind: 'sensor' }] });
+  assert.deepEqual(keys(id), ['level', 'more']);
+  assert.throws(() => ai(id, { channels: [{ key: 'level', label: 'Level', kind: 'actuator' }] }), { code: 'key_used' });
+  col.projects.del(id);
+});
+
+test('on live hardware, a key that the owner removed before its first reading stays free', () => {
+  const { id } = create();
+  live(id, false);
+  ai(id, { channels: [{ key: 'leak', label: 'Leak', kind: 'sensor', type: 'boolean' }] });
+  remove(id, 'leak');
+  assert.throws(() => ai(id, { channels: [{ key: 'leak', label: 'Leak', kind: 'sensor', type: 'boolean' }] }), { code: 'key_used' });
+  col.projects.del(id);
 });
 
 test('an output does not go while it has limits', () => {
@@ -469,10 +565,14 @@ test('an AI cannot push the owner\'s changes out, and what goes takes nothing wi
   const { id } = create();
   add(id, level);
   const mine = add(id, pump), then = JSON.parse(state(id));
+  ai(id, { guide: { steps: [step('first')] } });
+  const first = list(id)[0].id;
   for (let i = 0; i < 2 * KEEP; i++) ai(id, i % 2 ? { scene: { objects: [{ id: `o${i}`, type: 'box', position: [0, 0, 0], size: [1, 1, 1] }] } } : { guide: { steps: [step(`s${i}`)] } });
   const kept = list(id);
   assert.deepEqual([kept.filter((c) => c.actor === 'owner').length, kept.filter((c) => c.actor !== 'owner').length], [2, KEEP]);
-  assert.equal(kept.at(KEEP - 1).gone, true, 'the list says so');
+  assert.equal(kept.filter((c) => c.gone).length, 1, 'the list says so');
+  assert.equal(kept.at(KEEP - 1).id, first, 'the way back to before the first one stays');
+  assert.equal(ask(id, first).scene, true);
   back(id, mine);
   assert.deepEqual(JSON.parse(state(id)), { ...then, channels: then.channels.slice(0, 1) }, 'scene and guide of that time, though the changes to them are no longer kept');
   for (let i = 0; i < KEEP; i++) edit(id, 'level', { label: `Level ${i}` });

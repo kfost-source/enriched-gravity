@@ -51,6 +51,8 @@ export function describe(p, channel, batches = []) {
   }
   const s = channel(p.sensor);
   if (!s) return `${does}, but the sensor "${p.sensor}" was removed.`;
+  const fits = s.type === 'boolean' ? ['on', 'off'].includes(p.when) : p.target || (Number.isFinite(p.start) && Number.isFinite(p.stop));
+  if (!fits) return `${does}, but ${s.label} is another kind of sensor now.`; // changed by a new design
   if (s.type === 'boolean') return `${does} while ${s.label} is ${p.when}.`;
   if (p.target) {
     const b = batches.find((x) => x.id === p.target.batch);

@@ -20,7 +20,7 @@ const EVENTS = { // every event the hub writes, see test/event-names.test.js
   oauth_approved: 'AI connection approved', oauth_client_refused: 'AI app refused', oauth_client_registered: 'AI app asked to connect', oauth_connected: 'AI connected', oauth_denied: 'AI connection refused', oauth_refresh_retry: 'AI asked for its access again', oauth_refresh_reuse: 'AI connection ended, because an old key was used',
   oauth_registration_flood: 'Too many AI apps asked to connect', output_limits_refused: 'AI not allowed to change outputs', pairing_opened: 'Pairing code made', pairing_window: 'Pairing window',
   password_changed: 'Password changed', password_check_failed: 'Wrong password entered', photo_deleted: 'Photo deleted', probe_calibrated: 'Probe calibrated', project_created: 'Project created', project_deleted: 'Project deleted', recovery_codes_regenerated: 'New recovery codes made',
-  setup_complete: 'Owner account created', stepup_failed: 'Wrong authenticator code entered', token_created: 'Access token created', token_revoked: 'AI connection removed', watch_refused: 'AI not allowed to change sensors',
+  setup_complete: 'Owner account created', stepup_failed: 'Wrong authenticator code entered', token_created: 'Access token created', token_revoked: 'AI connection removed', token_changed: 'AI connection changed', watch_refused: 'AI not allowed to change sensors',
 };
 const eventName = (name) => EVENTS[name] ?? (name.startsWith('mcp:') ? `AI used ${name.slice(4).replaceAll('_', ' ')}` : null) ?? (name[0].toUpperCase() + name.slice(1)).replaceAll('_', ' ');
 

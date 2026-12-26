@@ -243,12 +243,12 @@ test('values of the wrong kind are refused, not an error in the hub', async (t) 
   for (const r of answers) assert.ok(r.status >= 400 && r.status < 500, `${r.status} ${r.text}`);
   assert.equal((await hub.mcp(token, 'tools/call', { name: odd })).data.error.code, -32602);
   assert.equal((await owner.call('POST', '/api/ai/tokens', { scopes: ['read'], days: odd })).status, 200, 'as if no number of days was given');
-  assert.match((await hub.tool(token, 'get_project', { project_id: odd })).text, /not_found/);
-  assert.match((await hub.tool(token, 'get_telemetry', { project_id: id, channel: odd })).text, /unknown_channel/);
-  assert.equal((await hub.tool(token, 'get_telemetry', { project_id: id, channel: 'valve_open', minutes: odd })).isError, false);
-  assert.match((await hub.tool(token, 'send_command', { project_id: id, channel: odd, value: 1 })).text, /ai_control_disabled/);
+  assert.match((await hub.tool(token, 'get_project', { project_id: odd })).text, /invalid_arguments/);
+  assert.match((await hub.tool(token, 'get_telemetry', { project_id: id, channel: odd })).text, /invalid_arguments/);
+  assert.match((await hub.tool(token, 'get_telemetry', { project_id: id, channel: 'valve_open', minutes: odd })).text, /invalid_arguments/);
+  assert.match((await hub.tool(token, 'send_command', { project_id: id, channel: odd, value: 1 })).text, /invalid_arguments/);
   await owner.call('PATCH', `/api/projects/${id}`, { aiControl: true });
-  assert.match((await hub.tool(token, 'send_command', { project_id: id, channel: odd, value: 1 })).text, /unknown_channel/);
+  assert.match((await hub.tool(token, 'send_command', { project_id: id, channel: 'odd', value: 1 })).text, /unknown_channel/);
   const waiting = new Browser(hub);
   await waiting.signIn(await hub.code());
   const pending = (await owner.call('GET', '/api/security')).data.devices.find((d) => d.status === 'pending');

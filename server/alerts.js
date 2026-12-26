@@ -472,6 +472,9 @@ function dateAlert() {
 export const howEnded = (id) => reasons.get(id) ?? (typeof id === 'number' ? q.one.get(id)?.reason : id.startsWith('unsaved-') ? null : 'over');
 /** All that is open now, for messages outside the app. */
 export const openAlerts = () => [...dateAlert(), ...[...open.values()].map((a) => ({ ...view(a), raw: a.detail }))];
+/** For AI connections: what is wrong in the projects, or in one of them, and what was. Never what `more` says: that is about messages outside the app. */
+export const alertsNow = (pid) => [...(pid ? [] : dateAlert()), ...[...open.values()].filter((a) => !pid || a.project === pid).sort((a, b) => b.id - a.id).map(view)];
+export const alertsOver = (pid, limit) => q.history.all({ before: Number.MAX_SAFE_INTEGER, project: pid, limit }).map(view);
 const more = []; // others that have something to say about the hub itself
 export const alsoShow = (fn) => more.push(fn);
 

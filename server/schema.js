@@ -48,8 +48,12 @@ function text(v, where, max, def) {
 }
 /** A name of a channel: in one line, and with nothing in it that cannot be seen. Some languages and signs need joiners between two letters. */
 function nameText(v, where, max, def) {
-  const shown = typeof v === 'string' ? v.replace(/(?![\u200c\u200d])[\p{Cf}\u034f\u115f\u1160\u2800\u3164\uffa0]/gu, '')
-    .replace(/(?<![\p{L}\p{M}\p{Emoji_Modifier}\p{Extended_Pictographic}])[\u200c\u200d]+|(?<!\p{M})[\u200c\u200d]+(?![\p{L}\p{M}\p{Extended_Pictographic}])/gu, '').replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ') : v;
+  const shown = typeof v === 'string' ? v.replace(/(?![\u200c\u200d\ufe00-\ufe0f\u180b-\u180d\u180f\u{e0100}-\u{e01ef}])[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu, '')
+    // Another form of the sign before it: only emoji, Chinese and Mongolian signs have one, and digits in a key cap.
+    .replace(/(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Script=Han}])(?<![\d#*](?=\ufe0f\u20e3))[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]+|(?<!\p{Script=Mongolian})[\u180b-\u180d\u180f]+/gu, '')
+    // No letter of these needs a joiner.
+    .replace(/(?<=[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Georgian}\p{Script=Hebrew}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]\p{M}*)[\u200c\u200d]+/gu, '')
+    .replace(/(?<![\p{L}\p{M}\p{Emoji_Modifier}\p{Extended_Pictographic}\ufe0f])[\u200c\u200d]+|(?<!\p{M})[\u200c\u200d]+(?![\p{L}\p{M}\p{Extended_Pictographic}])/gu, '').replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ') : v;
   return text(shown, where, max, def);
 }
 function bool(v, where, def) {
@@ -339,8 +343,8 @@ export const DESIGN_GUIDE = `# Enriched Gravity — design guide for AI agents
 You are helping the owner of a self-hosted Enriched Gravity instance design, simulate and build an
 automated system (anything from one valve on a tank, through a complete machine, to an off-grid home). Design for the
 purpose the owner gives you, and do not assume one.
-You shape a project with three tools. Everything you send is validated declarative JSON: the app
-draws it with its own renderer. You cannot send code, HTML, scripts, URLs to load, or images.
+You shape a project with set_channels, set_scene and set_build_guide. create_project makes a new, empty one, when the owner
+asks for it. Everything you send is validated declarative JSON: the app draws it with its own renderer. You cannot send code, HTML, scripts, URLs to load, or images.
 
 Work in this order: get_project -> (talk with the owner) -> set_channels -> set_scene -> set_build_guide.
 Each call replaces the whole document, so always send the complete version. set_channels also needs the revision that
@@ -434,11 +438,23 @@ For detailed twins, compose larger things from several objects rather than one b
     "body": "plain text; use short numbered lines", "warning": "optional safety note",
     "parts": [{"name": "...", "qty": "2", "note": "...", "approxCost": 12.5}] } ]}
 Plain text only (no markdown tables, no HTML). The owner ticks steps off; you cannot.
-Always include: a parts list with rough costs, a safety step, a "connect" step that uses the
-Hardware tab (create a node key, run hardware/eg_node.py or port it to the chosen controller),
-and a "test" step that checks every channel against the live dashboard.
+Always include: a parts list with rough costs, a safety step, a "connect" step that names the way
+from section 4 that fits the equipment, and a "test" step that checks every channel against the live dashboard.
 
-## 4. Hardware link (for your "connect" step)
+## 4. Connecting equipment (for your "connect" step)
+Everything starts on the project's Hardware tab, which shows the steps for each way. Choose the simplest one that fits, and
+don't write a program where one of these does the work:
+  Wi-Fi plugs and sensors (Shelly, Tasmota and similar), Home Assistant, MQTT devices (also Zigbee through Zigbee2MQTT), and
+  solar inverters, batteries and power meters over Modbus: the ready-made program hardware/home.py runs on a computer in the
+  same home (also a Raspberry Pi), finds what is there, and the owner picks the readings in the app. No code is needed.
+  Equipment and services that can send a web request by themselves: the app makes a secret address, and the owner picks the readings.
+  A small board (ESP32 and similar): one command on a computer with a USB cable sets it up with MicroPython and its sensors.
+  For this way the hub needs a public HTTPS address. Drivers were tested with simulated devices only, so plan a careful first test.
+  A Raspberry Pi or a computer with sensors of its own, or anything else that runs Python: hardware/eg_node.py, below.
+hardware/README.md in the repository describes each way, hardware/DEVICES.md the sensors and drivers.
+You can't connect anything yourself: keys, codes and secret addresses are made by the owner, in the app.
+
+The protocol, for a controller that needs its own program:
 Controllers never accept inbound connections. A node POSTs readings to
 {origin}/api/node/v1/sync every few seconds over HTTPS, signs each request with its node key
 (HMAC-SHA256), and receives any pending actuator commands in the reply. hardware/README.md in the
@@ -446,7 +462,13 @@ repository documents the protocol; hardware/eg_node.py is a dependency-free refe
 Node keys are created by the owner in the Hardware tab. Never ask the owner to paste a key into chat.
 
 ## 5. Reading and control
-get_telemetry returns the latest values (and history for one channel). send_command exists only
+All times in answers are in the time_zone that stands beside them; now is the present.
+get_telemetry returns the latest values, with their age, and the history of one channel. get_alerts says what is wrong right now.
+get_automation has the schedules, rules, limits and the emergency stop, and what controls each output: look there before you say why
+an output runs or doesn't. get_dosing has the dosing plan and its log. Schedules, rules and dosing run in Simulation only, and only the
+owner can write or start them, on the Automation and Dosing tabs. If several channels have the same name, same_names in get_project says
+how the app tells them apart; keep their labels as they are. The owner can go back to before your changes, under Design changes on the Settings tab.
+send_command exists only
 when the owner granted this connection the "control" permission AND enabled AI control for the
 project; values outside a channel's min/max are refused. Ask before actuating anything.
 While AI control is on, or the project uses live hardware, set_channels must keep every actuator with the same key, label, type,

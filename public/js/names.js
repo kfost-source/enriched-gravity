@@ -26,7 +26,17 @@ export function origins(channels, devices = []) {
  */
 export function told(channels, devices) {
   const from = origins(channels, devices);
-  return from.size ? channels.map((c) => (from.has(c.key) ? { ...c, name: c.label, from: from.get(c.key), label: `${c.label} (${from.get(c.key)})` } : c)) : channels;
+  if (!from.size) return channels;
+  const used = new Set(channels.filter((c) => !from.has(c.key)).map((c) => plain(c.label)));
+  return channels.map((c) => {
+    if (!from.has(c.key)) return c;
+    let origin = from.get(c.key);
+    // Another one may really be called like this one with its origin.
+    for (let n = 1; used.has(plain(`${c.label} (${origin})`)); n++) origin = `key ${c.key}${n > 1 ? `, ${n}` : ''}`;
+    const label = `${c.label} (${origin})`;
+    used.add(plain(label));
+    return { ...c, name: c.label, from: origin, label };
+  });
 }
 
 /** The names that those with these channels already have, but for the one with the key `but`. */

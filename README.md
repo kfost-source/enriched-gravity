@@ -125,15 +125,15 @@ guide, before any AI or hardware is involved.
 ## Connecting your AI
 
 The hub is an [MCP](https://modelcontextprotocol.io) server at `/mcp`. A connected agent gets
-these tools: `get_design_guide`, `list_projects`, `get_project`, `set_channels`, `set_scene`,
-`set_build_guide`, `get_telemetry` and `send_command`.
+these tools: `get_design_guide`, `list_projects`, `get_project`, `get_telemetry`, `get_alerts`,
+`get_automation`, `get_dosing`, `create_project`, `set_channels`, `set_scene`, `set_build_guide` and `send_command`.
 
 Each connection holds only the permissions you tick:
 
 | Permission | Allows |
 |---|---|
-| **Read** | See projects, briefs, designs and live readings. |
-| **Design** | Replace a project's twin, channels and build guide with validated data. On live hardware it can add sensors, but not remove or change those that are there. |
+| **Read** | See projects, briefs, designs, equipment and readings, the dosing plan and its log, alerts, schedules, rules, limits and the emergency stop. Not where alerts are sent outside the app. |
+| **Design** | Create projects, and replace a project's twin, channels and build guide with validated data. On live hardware it can add sensors, but not remove or change those that are there. |
 | **Control** | Send actuator commands, and only in projects where you also switched on *Let AI agents send commands*. Off by default. |
 
 > **How the "AI builds the model" feature stays safe.** The agent never sends code, HTML or
@@ -164,7 +164,9 @@ connection as soon as it is made, and the pairing window closes.
   permissions on the connector's page.
 - Whether you can add a custom server depends on your plan and, at work, on your administrator.
   [OpenAI's help](https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta)
-  names ChatGPT Business, Enterprise and Edu.
+  names ChatGPT Business (an admin or owner adds it), Enterprise and Edu. With Pro, ChatGPT can only read.
+- A connection from before **Read** covered alerts and schedules gets them once you press **Allow** on the
+  **AI connection** page. There you can also take permissions away. To add one, connect again.
 - Claude only connects to the standard HTTPS port, 443.
 - After you revoke a connection, press the Connect button again before reconnecting. In ChatGPT
   you can reuse the plugin you already created.

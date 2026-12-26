@@ -183,9 +183,9 @@ for (const [agent, name, uri] of [['claude', 'Claude', CLAUDE_CB], ['chatgpt', '
     const init = (await rpc(tokens.access_token, 'initialize', { protocolVersion: '2025-06-18' })).data.result;
     assert.equal(init.protocolVersion, '2025-06-18');
     const { tools } = (await rpc(tokens.access_token, 'tools/list')).data.result;
-    assert.deepEqual(tools.map((t) => t.name).sort(), ['get_design_guide', 'get_dosing', 'get_project', 'get_telemetry', 'list_projects', 'set_build_guide', 'set_channels', 'set_scene']);
+    assert.deepEqual(tools.map((t) => t.name).sort(), ['create_project', 'get_alerts', 'get_automation', 'get_design_guide', 'get_dosing', 'get_project', 'get_telemetry', 'list_projects', 'set_build_guide', 'set_channels', 'set_scene']);
     for (const t of tools) {
-      const reads = !t.name.startsWith('set_');
+      const reads = !/^(set|create)_/.test(t.name);
       assert.equal(t.annotations.readOnlyHint, reads, t.name);
       assert.deepEqual(t.securitySchemes, [{ type: 'oauth2', scopes: reads ? ['read'] : ['read', 'design'] }]);
       assert.deepEqual(t._meta.securitySchemes, t.securitySchemes);
@@ -211,6 +211,24 @@ for (const [agent, name, uri] of [['claude', 'Claude', CLAUDE_CB], ['chatgpt', '
     await revokeAll();
   });
 }
+
+test('a new connection replaces the old one only if the owner says so, and only one of the same service', async () => {
+  const first = await connect('claude', CLAUDE_CB, 'x'), other = await connect('chatgpt', CHATGPT_CB, 'x');
+  const list = (await connections()).tokens, old = list.find((t) => t.agent === 'claude'), chat = list.find((t) => t.agent === 'chatgpt');
+  const alive = async (c) => (await rpc(c.tokens.access_token, 'ping')).status;
+  await pair('claude');
+  assert.deepEqual((await owner('POST', '/api/oauth/inspect', first.req)).data.earlier.map((t) => t.id), [old.id]);
+  const approved = async (replaces) => {
+    await pair('claude');
+    const r = await owner('POST', '/api/oauth/decision', { ...first.req, approve: true, grant: ['read'], replaces });
+    return { tokens: (await redeem(first.req, new URL(r.data.redirect).searchParams.get('code'))).data };
+  };
+  const second = await approved([]);
+  assert.deepEqual([await alive(first), await alive(second), await alive(other)], [200, 200, 200]);
+  const third = await approved([old.id, chat.id, 'nonsense']);
+  assert.deepEqual([await alive(first), await alive(second), await alive(third), await alive(other)], [401, 200, 200, 200]);
+  await revokeAll();
+});
 
 test('both services: hardware needs the permission and the project switch', async () => {
   for (const [agent, uri] of [['claude', CLAUDE_CB], ['chatgpt', CHATGPT_CB]]) {

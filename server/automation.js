@@ -1228,6 +1228,23 @@ async function preview(project, doc, { set = {}, silent = null } = {}) {
 
 /* ---------- routes ---------- */
 
+/** Everything about the automation of a project, for its tab and for what an AI connection may read. */
+export function automationView(project) {
+  const a = of(project);
+  const outs = project.channels.filter((c) => c.kind === 'actuator').map((c) => {
+    const o = a.state.outs[c.key], now_ = a.outputs[c.key], L = a.doc.limits[c.key];
+    return [c.key, {
+      safe: safeOf(a.doc, c), by: now_?.by ?? null, reason: now_?.reason || null, name: now_?.name || null,
+      automatic: programmed(project, a, c.key), manualLeftMs: a.state.manual[c.key]?.left ?? null, manualBy: a.state.manual[c.key]?.by ?? null,
+      todayMs: L && o ? Math.round(o.daily) : 0, refused: guard.refuse(project, c, c.type === 'boolean' ? 1 - safeOf(a.doc, c) : safeOf(a.doc, c) === c.max ? c.min : c.max),
+    }];
+  });
+  return {
+    doc: a.doc, base: docPrint(a.doc), enabled: !!a.enabled, offReason: a.enabled ? null : a.offReason, stop: a.stop, unsaved: a.unsaved, broken: a.broken, previewed: a.previewed === print(project, a.doc),
+    simulation: !!project.sim?.enabled, unprotected: project.sim?.enabled ? [] : unprotected(project, a).map((n) => n.name), outputs: Object.fromEntries(outs), faults: a.enabled ? a.faults : {}, log: q.recent.all(project.id),
+  };
+}
+
 export function registerAutomation(route) {
   dosing.registerDosing(route, {
     docOf: (project) => of(project).doc,
@@ -1246,21 +1263,7 @@ export function registerAutomation(route) {
       throw e;
     }
   };
-  const view = (project) => {
-    const a = of(project);
-    const outs = project.channels.filter((c) => c.kind === 'actuator').map((c) => {
-      const o = a.state.outs[c.key], now_ = a.outputs[c.key], L = a.doc.limits[c.key];
-      return [c.key, {
-        safe: safeOf(a.doc, c), by: now_?.by ?? null, reason: now_?.reason || null, name: now_?.name || null,
-        automatic: programmed(project, a, c.key), manualLeftMs: a.state.manual[c.key]?.left ?? null,
-        todayMs: L && o ? Math.round(o.daily) : 0, refused: guard.refuse(project, c, c.type === 'boolean' ? 1 - safeOf(a.doc, c) : safeOf(a.doc, c) === c.max ? c.min : c.max),
-      }];
-    });
-    return {
-      doc: a.doc, base: docPrint(a.doc), enabled: !!a.enabled, offReason: a.enabled ? null : a.offReason, stop: a.stop, unsaved: a.unsaved, broken: a.broken, previewed: a.previewed === print(project, a.doc),
-      simulation: !!project.sim?.enabled, unprotected: project.sim?.enabled ? [] : unprotected(project, a).map((n) => n.name), outputs: Object.fromEntries(outs), faults: a.enabled ? a.faults : {}, log: q.recent.all(project.id),
-    };
-  };
+  const view = automationView;
 
   route('GET', '/api/projects/:id/automation', { auth: 'session' }, (ctx) => view(get(ctx)));
 

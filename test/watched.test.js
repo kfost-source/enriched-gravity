@@ -136,15 +136,20 @@ test('a list from before a change is refused, in Simulation and on live hardware
     owner('POST /api/projects/:id/channels', { id: p.id }, { revision: read, channel: { key: 'mine', label: 'Mine', kind: 'sensor', type: 'boolean' } });
     assert.match(p.set(ALL, read), /^error design_changed: .*get_project/);
     assert.ok(p.now().channels.some((c) => c.key === 'mine'));
-    for (const odd of [null, '', 'x', String(p.now().revision), 0, -1, p.now().revision + 1, [p.now().revision], {}]) assert.match(p.set(ALL, odd), /^error (revision_missing|design_changed)/, JSON.stringify(odd));
-    assert.match(tool('set_channels', { project_id: p.id, channels: ALL }), /^error revision_missing/);
+    for (const odd of [null, '', 'x', String(p.now().revision), 0, -1, p.now().revision + 1, [p.now().revision], {}]) assert.match(p.set(ALL, odd), /^error (invalid_arguments|design_changed)/, JSON.stringify(odd));
+    assert.match(tool('set_channels', { project_id: p.id, channels: ALL }), /^error invalid_arguments: "revision" is missing/);
   }
 });
 
 test('what it takes away in Simulation is asked about before the project goes live', () => {
   for (const [what, change] of Object.entries(WEAKER)) {
     const p = project({ sim: true });
-    assert.match(p.set(p.but(change)), /Changed for the owner: /, what);
+    const said = p.set(p.but(change));
+    if (/ under the key of /.test(what)) {
+      assert.match(said, /^error key_used/, what);
+      continue;
+    }
+    assert.match(said, /Changed for the owner: /, what);
     assert.ok(p.away().length, what);
     assert.throws(() => p.patch({ sim: false }), { code: 'less_watched' }, what);
     assert.throws(() => p.patch({ sim: false, seen: [] }), { code: 'less_watched' }, what);
@@ -282,6 +287,13 @@ test('names that an older version saved can be sent back as they are', () => {
   }
   const malayalam = '\u0d38\u0d46\u0d28\u0d4d\u200d\u0d38\u0d30\u0d4d\u200d';
   assert.equal(validateChannels([{ ...HEAT, label: malayalam }])[0].label, malayalam);
+});
+
+test('two names do not look the same by a sign that cannot be seen, and scripts and emoji that need one keep it', () => {
+  const clean = (label) => validateChannels([{ ...HEAT, label }])[0].label;
+  for (const x of ['He\ufe0fat', 'He\u200cat', 'He\u{e0100}at', 'He\u17b5at', 'He\u2065at', 'He\u180bat', 'Heat\ufe0f']) assert.equal(clean(x), 'Heat', escape(x));
+  assert.deepEqual([clean('Tank 1\ufe0f'), clean('\u041d\u0430\u200d\u0441\u043e\u0441')], ['Tank 1', '\u041d\u0430\u0441\u043e\u0441']);
+  for (const x of ['1\ufe0f\u20e3', '\u2764\ufe0f', '\u845b\u{e0100}', '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645', '\u{1f469}\u200d\u{1f527}', '\u2764\ufe0f\u200d\u{1f525}']) assert.equal(clean(x), x, escape(x));
 });
 
 test('of many removed ones, the last ones are remembered', () => {
