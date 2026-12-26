@@ -53,8 +53,8 @@ export function checkPlan(plan, channels, limits) {
   };
   const fields = (o, where, needed, optional = []) => {
     if (!isObject(o)) bad(`${where} is missing.`);
-    for (const k of Object.keys(o)) if (![...needed, ...optional].includes(k)) bad(`${where}: there is no setting "${k}".`);
-    for (const k of needed) if (o[k] === undefined) bad(`${where}: "${k}" is missing.`);
+    for (const k of Object.keys(o)) if (![...needed, ...optional].includes(k)) bad(`${where}: there is no setting '${k}'.`);
+    for (const k of needed) if (o[k] === undefined) bad(`${where}: '${k}' is missing.`);
   };
   /** @param per how many of the plan's units make one of the unit that the owner enters */
   const number = (v, where, min, max, { whole = false, unit = '', per = 1, more = '' } = {}) => {

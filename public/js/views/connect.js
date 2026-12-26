@@ -432,8 +432,9 @@ export function connectSection(host, app) {
         cancelled(e);
       }
     });
+    const called = new Map(namesIn(app.project()).map((c) => [c.key, c])); // once for all of them
     const names = (l) => {
-      const shown = l.channels.map((k) => { const c = namesIn(app.project()).find((x) => x.key === k); return (c?.from === l.name ? c.name : c?.label) ?? k; });
+      const shown = l.channels.map((k) => { const c = called.get(k); return (c?.from === l.name ? c.name : c?.label) ?? k; });
       return shown.length > 6 ? `${shown.slice(0, 5).join(', ')} and ${shown.length - 5} more` : shown.join(', ');
     };
     list.append(h('ul.linked', links.map((l) => h('li',

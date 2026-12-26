@@ -163,7 +163,7 @@ test('AI control cannot be switched on for limits the owner was not shown', () =
   const enable = (r) => owner('PATCH /api/projects/:id', { id: p.id }, { aiControl: true, revision: r });
   assert.throws(() => enable(revision), { code: 'design_changed' });
   assert.equal(col.projects.get(p.id).aiControl, false);
-  assert.equal(enable(revision + 1).project.aiControl, true);
+  assert.equal(enable(col.projects.get(p.id).revision).project.aiControl, true);
 });
 
 test('a refused attempt is recorded', () => {

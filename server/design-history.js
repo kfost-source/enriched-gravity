@@ -2,7 +2,9 @@
 // The state of a design before each change, so that the owner can go back to it (design-back.js). A row holds only the
 // parts that its change replaced: a part that is null was still the same after it, so it is found in a later row or in
 // the project as it is now. Nothing here is ever given to an AI connection: earlier designs belong to the owner alone.
+import crypto from 'node:crypto';
 import { db } from './store.js';
+import * as S from './security.js';
 
 export const KEEP = 20; // of the owner's changes, and as many of the AI connections'
 const MOST_BYTES = 4 * 1024 * 1024; // for each of the two, per project
@@ -42,6 +44,15 @@ function freshIn(before, after) {
   }
   return out;
 }
+/**
+ * The number of the next design. It is a time, so that after an older copy of the data was put back, no design gets a number that
+ * a page or an AI connection has read with another one before. If the clock is behind, chance makes that unlikely.
+ */
+export function nextRevision(p) {
+  const ahead = p.revision - S.now();
+  return ahead < 0 ? S.now() : p.revision + (ahead > 60_000 ? crypto.randomInt(1, 100_000) : 1);
+}
+
 /** Has the key of `c` stood for something else, by what is known of it since? */
 export const wasOther = (natures, c) => !!natures && [...natures].some((n) => n[0] !== '~') && [...natures].some((n) => n.replace('~', '') !== natureOf(c));
 

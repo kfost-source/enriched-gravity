@@ -8,7 +8,7 @@ import { HttpError } from './security.js';
 import { Invalid, validateChannels, validateGuide, validateScene } from './schema.js';
 import { checkDesign, offWouldMove, programsWith, saveDesign, whyNotOff } from './automation.js';
 import { fromMachine, mustHaveNoLimits } from './channels.js';
-import { before, changesOf, keepBefore, wasOther } from './design-history.js';
+import { before, changesOf, keepBefore, nextRevision, wasOther } from './design-history.js';
 import { inPlan } from './dosing-hub.js';
 import { sensorIsBack } from './alerts.js';
 import { view } from './projects.js';
@@ -134,7 +134,7 @@ export function registerDesignBack(route) {
     saveDesign(p, checked, () => {
       change = keepBefore(p, { channels, scene, guide }, { ts: S.now(), how: 'back', what: said });
       if (change === null) return;
-      col.projects.update(p.id, { channels, scene, guide, watched: seenByOwner(p, channels, back), revision: p.revision + 1, updated: S.now() });
+      col.projects.update(p.id, { channels, scene, guide, watched: seenByOwner(p, channels, back), revision: nextRevision(p), updated: S.now() });
       audit('owner', 'design_updated', `${p.name}: ${said}`, ctx.ip);
     });
     if (change === null) return { project: view(p), change };

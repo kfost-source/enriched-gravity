@@ -93,6 +93,7 @@ devices, controllers and AI connections.
   connection cannot see earlier designs. The database is upgraded for it (version 8); a copy is saved first.
 - **On live hardware an AI connection can add sensors, and you alone change or remove them and their warnings.** In Simulation it can redesign freely. If
   that changed what you had set up, you are asked before the project goes to live hardware. A list of sensors that it read before your last change is refused.
+  The last 10 of the 80 places are left to you.
 - **An AI connection can create a project,** empty and in Simulation, and read alerts, schedules, rules, limits and the emergency stop, so that it can say
   why a pump does not run. It still cannot change any of them. Connections that you approved before get this once you press "Allow" on the **AI connection**
   page. There you can also take permissions away, and a new connection can replace the old one.

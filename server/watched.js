@@ -2,6 +2,7 @@
 // What the owner relies on: which sensors and outputs there are, what they are called, and when they warn.
 // An AI connection may add to it, but not change it. On live hardware it is refused. In Simulation it may redesign
 // freely, so what the owner had set up is remembered, and the owner is asked before the project goes live.
+import { keysKept } from './design-history.js';
 import { validateChannels, warnStates } from './schema.js';
 import { sha256 } from './security.js';
 
@@ -66,6 +67,15 @@ export function touched(before, after, all) {
   return all ? [...out, ...after.filter((c) => !had.has(c.key))] : out;
 }
 
+const MOST_GONE = 200;
+/** Of those that were removed, the newest, and all that an earlier design could bring back. The oldest stand first. */
+function withoutOldest(p, all) {
+  let tooMany = all.filter((c) => c.gone).length - MOST_GONE;
+  if (tooMany <= 0) return all;
+  const back = keysKept(p);
+  for (const c of p.channels) back.add(c.key);
+  return all.filter((c) => !c.gone || back.has(c.key) || tooMany-- <= 0);
+}
 const knownIn = (p) => byKey(p.watched ?? p.channels.map(factsOf));
 /**
  * The owner has seen all of it. One that is not there any more stays known with `gone`: it may come back with "Undo", and
@@ -73,7 +83,7 @@ const knownIn = (p) => byKey(p.watched ?? p.channels.map(factsOf));
  */
 export function allSeen(p, channels = p.channels) {
   const now = new Set(channels.map((c) => c.key));
-  return [...channels.map(factsOf), ...(p.watched ?? []).filter((c) => !now.has(c.key)).sort((a, b) => !!b.gone - !!a.gone).map((c) => ({ ...c, gone: true })).slice(-200)]; // the newest last
+  return withoutOldest(p, [...channels.map(factsOf), ...(p.watched ?? []).filter((c) => !now.has(c.key)).sort((a, b) => !!b.gone - !!a.gone).map((c) => ({ ...c, gone: true }))]);
 }
 
 /**
@@ -99,7 +109,7 @@ export function seenByOwner(p, after, back) {
       known.set(c.key, factsOf(seen));
     }
   }
-  return [...known.values()];
+  return withoutOldest(p, [...known.values()]);
 }
 
 /** What is different in `channels` from what the owner knows. */

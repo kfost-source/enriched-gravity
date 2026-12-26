@@ -592,14 +592,14 @@ test('large designs are kept up to a size, the newest always', () => {
 });
 
 test('a failed save changes nothing, and a deleted project leaves nothing', () => {
-  const { id } = create(), a = add(id, level), now = state(id), n = list(id).length;
+  const { id } = create(), a = add(id, level), now = state(id), n = list(id).length, number = rev(id);
   db.exec("CREATE TRIGGER full BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
   try {
     assert.throws(() => back(id, a), /disk is full/);
   } finally {
     db.exec('DROP TRIGGER full');
   }
-  assert.deepEqual([state(id), list(id).length, rev(id)], [now, n, 2]);
+  assert.deepEqual([state(id), list(id).length, rev(id)], [now, n, number]);
   call('DELETE /api/projects/:id', { id });
   assert.equal(db.prepare('SELECT count(*) AS n FROM design_changes WHERE project = ?').get(id).n, 0);
 });

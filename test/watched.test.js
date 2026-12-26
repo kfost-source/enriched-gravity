@@ -292,14 +292,63 @@ test('names that an older version saved can be sent back as they are', () => {
 test('two names do not look the same by a sign that cannot be seen, and scripts and emoji that need one keep it', () => {
   const clean = (label) => validateChannels([{ ...HEAT, label }])[0].label;
   for (const x of ['He\ufe0fat', 'He\u200cat', 'He\u{e0100}at', 'He\u17b5at', 'He\u2065at', 'He\u180bat', 'Heat\ufe0f']) assert.equal(clean(x), 'Heat', escape(x));
+  assert.equal(clean('\u0645\u06cc\u200c\u200c\u062e'), '\u0645\u06cc\u200c\u062e');
   assert.equal(clean(`Heat${'\u0301'.repeat(40)}`), `Heat${'\u0301'.repeat(4)}`);
   assert.deepEqual([clean('Tank 1\ufe0f'), clean('\u041d\u0430\u200d\u0441\u043e\u0441')], ['Tank 1', '\u041d\u0430\u0441\u043e\u0441']);
   for (const x of ['1\ufe0f\u20e3', '\u2764\ufe0f', '\u845b\u{e0100}', '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645', '\u{1f469}\u200d\u{1f527}', '\u2764\ufe0f\u200d\u{1f525}']) assert.equal(clean(x), x, escape(x));
 });
 
+test('a list that was read before an older copy of the data was put back never fits a later design', () => {
+  const p = project({ sim: true }), copy = structuredClone(p.now()), turn = (label) => p.set([{ ...HEAT, label }]);
+  turn('One');
+  const read = p.now().revision;
+  col.projects.put(p.id, copy);
+  while (Date.now() <= read); // it takes longer than that
+  for (const label of ['Two', 'Three', 'Four']) {
+    turn(label);
+    assert.ok(p.now().revision > read);
+  }
+  assert.match(tool('set_channels', { project_id: p.id, revision: read, channels: [HEAT] }), /design_changed/);
+  col.projects.del(p.id);
+});
+
+test('what the owner removes does not pile up without end', () => {
+  const p = project({ sim: true });
+  for (let i = 0; i < 40; i++) owner('PUT /api/projects/:id/design', { id: p.id }, { channels: Array.from({ length: 40 }, (_, n) => ({ ...HEAT, key: `r${i}_${n}` })) });
+  const { watched } = p.now(), gone = watched.filter((c) => c.gone);
+  assert.deepEqual([watched.length - gone.length, gone.at(-1).key], [40, 'r38_39']);
+  assert.ok(gone.length <= 840, `${gone.length}`); // those of the 20 designs that are kept, and one more
+  col.projects.del(p.id);
+});
+
+test('however much the owner removed since, what an earlier design brings back is asked about', () => {
+  const p = project({ sim: true }), put = (channels) => owner('PUT /api/projects/:id/design', { id: p.id }, { channels });
+  put([{ ...HEAT, key: 'w', warnLow: 5, warnHigh: 60 }]);
+  p.set([{ ...HEAT, key: 'w', warnLow: 0, warnHigh: 100 }]);
+  for (let i = 0; i < 5; i++) put(Array.from({ length: 75 }, (_, n) => ({ ...HEAT, key: `r${i}_${n}` })));
+  put([]);
+  const { changes, revision } = owner('GET /api/projects/:id/changes', { id: p.id });
+  owner('POST /api/projects/:id/changes/:change/back', { id: p.id, change: String(changes[5].id) }, { revision });
+  assert.deepEqual(p.now().channels.map((c) => [c.key, c.warnHigh]), [['w', 100]]);
+  assert.equal(p.away().length, 1);
+  assert.throws(() => owner('PATCH /api/projects/:id', { id: p.id }, { sim: false }), { code: 'less_watched' });
+  col.projects.del(p.id);
+});
+
+test('on live hardware, the last places are left to the owner', () => {
+  const many = (n) => Array.from({ length: n }, (_, i) => ({ ...HEAT, key: `h${i}` })), p = project({ sim: true });
+  owner('PUT /api/projects/:id/design', { id: p.id }, { channels: many(69) });
+  owner('PATCH /api/projects/:id', { id: p.id }, { sim: false });
+  assert.match(p.set([...p.now().channels, ...many(71).slice(69)]), /channels_kept_free.*last 10 places/);
+  assert.match(p.set([...p.now().channels, ...many(70).slice(69)]), /^\{"revision"/);
+  owner('POST /api/projects/:id/channels', { id: p.id }, { revision: p.now().revision, channel: { key: 'mine', label: 'Mine', kind: 'sensor', min: 0, max: 9 } });
+  assert.equal(p.now().channels.length, 71);
+  col.projects.del(p.id);
+});
+
 test('of many removed ones, the last ones are remembered', () => {
   const heat = { ...HEAT, warnHigh: 100 }, gone = Array.from({ length: 200 }, (_, i) => ({ ...HEAT, key: `g${i}`, gone: true }));
-  const known = allSeen({ watched: [heat, ...gone], channels: [] });
+  const known = allSeen({ id: 'none', watched: [heat, ...gone], channels: [] });
   assert.equal(known.length, 200);
   assert.deepEqual(known.at(-1), { ...heat, gone: true });
 });
