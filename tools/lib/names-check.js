@@ -9,7 +9,7 @@ const LONG = 'compressor_and_dryer_in_the_basement_by_the_pumps_no_2';
 /** Long names that differ, each at most `most` characters. */
 const named = (what, most = 60) => `${what}_${LONG}`.slice(0, most);
 
-/** What reaches out of the window, its dialog or the box it stands in. Whatever scrolls by itself, or cuts off on purpose, may. */
+/** What reaches out of the window, its dialog or the box it stands in, and short words that are broken for lack of room. Whatever scrolls by itself, or cuts off on purpose, may. */
 const OUT = `(() => {
   const out = [], w = document.documentElement.clientWidth, dialog = document.querySelector('.modal'), top = dialog ?? document.body;
   const say = (what, e) => out.push(what + ': ' + e.tagName.toLowerCase() + '.' + e.className + ' "' + e.innerText.trim().slice(0, 50) + '"');
@@ -19,6 +19,12 @@ const OUT = `(() => {
   for (const range = document.createRange(); texts.nextNode();) {
     const e = texts.currentNode.parentElement;
     if (!texts.currentNode.data.trim() || e.closest('svg, script, style, .sr-only, .skip, option')) continue;
+    for (const word of texts.currentNode.data.matchAll(/\\S{2,14}(?!\\S)/g)) {
+      if (/\\S/.test(texts.currentNode.data[word.index - 1] ?? ' ')) continue; // the end of a long one
+      range.setStart(texts.currentNode, word.index);
+      range.setEnd(texts.currentNode, word.index + word[0].length);
+      if (e.offsetWidth > 1 && new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1 && !/[-/·]/.test(word[0])) say('"' + word[0] + '" is broken', e);
+    }
     range.selectNodeContents(texts.currentNode);
     const { left, right, width } = range.getBoundingClientRect();
     if (!width) continue;
@@ -57,7 +63,7 @@ export async function namesChecks(fx, check, shots) {
       const schedule = { id: 's', name: named('schedule', 40), on: true, output: 'pump', value: 1, type: 'schedule', days: [1, 2, 3, 4, 5, 6, 7], from: '06:00', to: '22:00' };
       const rule = { id: 'r', name: named('rule', 40), on: true, output: 'valve', value: 80, type: 'rule', sensor: 'level', when: 'above', start: 80, stop: 70 };
       await hub.call('PUT', `${url}/automation`, { base, doc: { ...doc, programs: [schedule, rule], limits: { pump: { maxOnSec: 5, restSec: 600 } } } });
-      await hub.call('POST', `${url}/batches`, { plant: 'basil', name: named('batch', 40) });
+      p.batch = (await hub.call('POST', `${url}/batches`, { plant: 'basil', name: named('batch', 40) })).batch.id;
       await hub.call('PATCH', url, { sim: false });
       const { node, key } = await hub.call('POST', `${url}/nodes`, { name: named('controller') });
       await hub.node(node.id, key)({ values: { flow: 5, level: 20, pump: 0, [named('other', 40)]: 3 }, found: [{ name: named('found', 40), label: named('found'), type: 'number' }, { name: named('shown', 40), label: named('shown'), type: 'number' }] });
@@ -101,12 +107,12 @@ export async function namesChecks(fx, check, shots) {
       });
       await check(`${size}: long names stay within the dialogs`, async () => {
         const wrong = [];
-        for (const [tab, sel, text] of [['dashboard', '.widget .spark-btn', ''], ['dashboard', '.widget.sensor .gear', ''], ['automation', 'main button', 'Schedule'], ['automation', 'main button', 'Rule'], ['automation', 'main button', 'Limits'], ['automation', 'main button', 'Edit'], ['hardware', '.linked button', 'Choose what to show'], ['hardware', '.linked button', 'Readings'], ['hardware', 'main .btn.danger, main button', 'Remove'], ['hardware', '.seg [data-v="sim"]', ''], ['settings', 'main .btn.danger, main button', 'Delete']]) {
+        for (const [tab, sel, text] of [['dashboard', '.widget .spark-btn', ''], ['dashboard', '.widget.sensor .gear', ''], ['automation', 'main button', 'Schedule'], ['automation', 'main button', 'Rule'], ['automation', 'main button', 'Limits'], ['automation', 'main button', 'Edit'], ['hardware', '.linked button', 'Choose what to show'], ['hardware', '.linked button', 'Readings'], ['hardware', 'main .btn.danger, main button', 'Remove'], ['hardware', '.seg [data-v="sim"]', ''], [`plants/${live.batch}`, 'main button', 'Edit plan'], ['settings', 'main .btn.danger, main button', 'Delete']]) {
           await go('#/');
           await go(`#/p/${live.id}/${tab}`);
           await page.until(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => (x.innerText + (x.ariaLabel ?? '')).includes('${text}') && !x.closest('.estop')); e?.click(); return e; })()`, `${tab}: ${sel} "${text}"`);
           await page.until(`document.querySelector('.modal')`, `the dialog of ${tab}: ${sel} "${text}"`);
-          wrong.push(...await look(`dialog-${tab}-${text.split(' ')[0] || sel.replace(/\W+/g, '')}`));
+          wrong.push(...await look(`dialog-${tab.split('/')[0]}-${text.split(' ')[0] || sel.replace(/\W+/g, '')}`));
           await page.key('\uE00C');
           await page.until(`!document.querySelector('.modal')`);
         }
