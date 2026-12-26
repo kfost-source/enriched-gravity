@@ -391,11 +391,11 @@ export function registerProjects(route) {
 
   route('GET', '/api/projects/:id/running', { auth: 'session' }, (ctx) => ({ outputs: mayStillRun(get(ctx)) }));
 
-  /** Nothing is deleted, so it can be taken back at any time. What runs at its equipment comes first, as before deleting it. */
   /** Simulated outputs go to their safe value, except those that are plainly off. */
   const restAll = (p, ip) => {
     for (const c of p.sim?.enabled ? p.channels : []) if (c.kind === 'actuator' && simulatedValue(p, c.key) !== restValue(c)) queueCommand(p, c.key, safeValues(p)[c.key], 'owner', ip);
   };
+  /** Nothing is deleted, so it can be taken back at any time. What runs at its equipment comes first, as before deleting it. */
   route('POST', '/api/projects/:id/archive', { auth: 'session' }, (ctx) => {
     const p = get(ctx), into = ctx.body.archived !== false;
     if (into === !!p.archived) return { project: view(p) };

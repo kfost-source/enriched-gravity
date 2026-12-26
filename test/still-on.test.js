@@ -16,7 +16,7 @@ async function setUp(t) {
     for (const c of data.commands) at[c.channel] = c.value;
     await node.sync({ values: { ...at }, acks: data.commands.map((c) => c.id) });
   };
-  const press = async (channel, value) => assert.equal((await owner.call('POST', `${base}/commands`, { channel, value, source: 'live hardware', pressed: hub.now() })).status, 200);
+  const press = async (channel, value) => assert.equal((await owner.call('POST', `${base}/commands`, { channel, value, source: 'live hardware', pressed: await owner.pressTime(id) })).status, 200);
   const running = async (path = base) => (await owner.call('GET', `${path}/running`)).data.outputs.map((o) => `${o.key} ${o.reachable ? 'reachable' : 'unknown'}`);
   const remove = async (path = base, accepted) => { const r = await owner.call('DELETE', path, { accepted }); return r.data.error ?? r.status; };
   await beat();

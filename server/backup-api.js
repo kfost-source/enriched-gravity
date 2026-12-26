@@ -9,7 +9,7 @@ import { Worker } from 'node:worker_threads';
 import { confirmPassword } from './auth.js';
 import { cfg, masterKey, masterKeyIsFixed } from './config.js';
 import { log } from './log.js';
-import { audit } from './store.js';
+import { audit, col } from './store.js';
 import * as S from './security.js';
 import { lived } from './lived.js';
 import { HttpError } from './security.js';
@@ -113,6 +113,17 @@ function info(id) {
   if (!stat) return null;
   return { id, name: backupName(id), bytes: stat.size, created: idTime(id) };
 }
+/** One that was deleted here since, or moved elsewhere, was made all the same. One that `npm run backup` saved in another folder is not known. */
+const REMIND = 30 * 86_400_000;
+function age(backups) {
+  const t = S.now(), seen = { ...col.meta.get('backups') };
+  // From a clock that was ahead: it counts from now on, or the hub would say nothing until then.
+  for (const what of ['last', 'later']) if (seen[what] > t) note({ [what]: seen[what] = t });
+  const last = Math.max(seen.last ?? 0, backups.find((b) => b.created <= t)?.created ?? 0) || null;
+  const since = Math.max(last ?? 0, seen.later ?? 0, col.meta.get('owner').created);
+  return { last, due: t - since > REMIND && col.projects.all().length > 0 };
+}
+const note = (what) => (col.meta.get('backups') ? col.meta.update('backups', what) : col.meta.put('backups', what));
 function known(ctx) {
   const b = info(ctx.params.id);
   if (!b) throw new HttpError(404, 'not_found', 'That backup is not there any more.');
@@ -135,7 +146,8 @@ const passphrase = (ctx) => {
 export function registerBackups(route) {
   route('GET', '/api/backups', { auth: 'session' }, () => {
     const ready = readyRestore(cfg.dataDir);
-    return { backups: list(), job, ready: ready && { created: ready.created, username: ready.username, photos: ready.photos } };
+    const backups = list();
+    return { backups, ...age(backups), job, ready: ready && { created: ready.created, username: ready.username, photos: ready.photos } };
   });
 
   route('POST', '/api/backups', { auth: 'sudo' }, async (ctx) => {
@@ -148,6 +160,7 @@ export function registerBackups(route) {
     start('backup', { id, out: fileOf(id), passphrase: pass, masterKey }, ctx, ({ missing }) => {
       if (missing) job.note = `${missing} photo${missing === 1 ? ' is' : 's are'} not in it, because the file${missing === 1 ? ' was' : 's were'} missing from data/photos.`;
       audit('owner', 'backup_created', backupName(id), ctx.ip);
+      note({ last: idTime(id) });
     });
     return { __status: 202, job };
   });
@@ -156,6 +169,12 @@ export function registerBackups(route) {
   // allows this sign-in to fetch this one backup for a few minutes. The link itself asks for no fresh
   // code: that was checked with the password, and could run out just before the click.
   const mayFetch = new Map(); // `${session} ${backup}` -> until
+  // Not now: the hub asks again in a month.
+  route('POST', '/api/backups/later', { auth: 'session', emptyOk: true }, () => {
+    note({ later: S.now() });
+    return { ok: true };
+  });
+
   route('POST', '/api/backups/:id/download', { auth: 'sudo' }, async (ctx) => {
     const b = known(ctx);
     await confirmPassword(ctx, ctx.body.password);

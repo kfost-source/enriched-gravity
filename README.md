@@ -457,7 +457,8 @@ Good to know:
 - Automation is off after a restore. Check your limits, run a preview and switch it on yourself. An emergency stop stays on until you release it.
 - With `EG_MASTER_KEY` set, only backups with the same key can be restored, and the key is not written to
   disk. The key is inside every backup all the same.
-- Backups are not made by themselves and are never deleted for you.
+- Backups are not made by themselves and are never deleted for you. The overview reminds you when the last one is more than a month old. It does
+  not know of those that `npm run backup` saved in another folder.
 
 ## Updating
 

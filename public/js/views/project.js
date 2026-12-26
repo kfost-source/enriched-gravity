@@ -72,7 +72,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   const head = h('header.page-head'), tabsEl = h('nav.tabs', { 'aria-label': 'Project sections' }), body = h('div'), marks = h('div.marks');
   const linkBar = h('div.notice.warn.linkbar.hidden', { role: 'status' });
   const ignored = h('div.notice.warn.ignored.hidden', { role: 'status' });
-  const archived = h('div.notice.archived.hidden', { role: 'status' }, icon('save'), h('div.grow', h('b', 'This project is archived. '), 'Schedules, rules and dosing are off, it raises no alerts, and outputs can only be switched off.'),
+  const archived = h('div.notice.wraps.archived.hidden', { role: 'status' }, icon('save'), h('div.grow', h('b', 'This project is archived. '), 'Schedules, rules and dosing are off, it raises no alerts, and outputs can only be switched off.'),
     h('button.btn.sm', { type: 'button', on: { click: busy(() => archive(false)) } }, 'Take out of the archive'));
   main.append(head, linkBar, archived, ignored, h('div.tabbar', tabsEl, marks), body);
 
