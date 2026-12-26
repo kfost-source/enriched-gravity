@@ -203,6 +203,7 @@ export function forgetProject(pid) {
   sim.delete(pid);
   lastOffs.delete(pid);
   lastPresses.delete(pid);
+  newestOff.delete(pid);
   for (const res of streams.get(pid) || []) closeStream(res);
 }
 
@@ -364,7 +365,9 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
 
   const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending', off: isOff, check, forOwner: actor === 'owner', nodes: new Set(), to: new Set(), confirmed: new Set(), times: new Map() };
   // Any number of "offs" is carried out, but one that only repeats another does not push older entries out of the log.
-  const repeats = byAgent && isOff && !S.rateLimit(`offs:${project.id}`, 60, 60_000) && (byAgents.get(project.id) ?? []).findLast(([t, x]) => t === tokenId && x.channel === c.key)?.[1].off;
+  // Of an output that anybody else has set since, it is always written down.
+  const newest = timesOf(newestOff, project.id), many = byAgent && isOff && !S.rateLimit(`offs:${project.id}`, 60, 60_000), repeats = many && newest[c.key] === tokenId;
+  newest[c.key] = byAgent && isOff ? tokenId : null;
   const note = () => audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
   if (actor !== 'automation' && !isOff) note(); // automation keeps its own log
   guard.sent(project, c, value, actor, actor === 'owner' || !!ofOwner);
@@ -409,6 +412,7 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
 }
 
 /** The newest commands of AI connections, so that each can ask what became of its own. Only in memory, as the commands are. */
+const newestOff = new Map(); // project -> { output: the connection whose "off" was the newest command, or null }
 const byAgents = new Map(); // project -> [connection, command]. The command can be one of the owner that did the same already
 function remember(pid, tokenId, cmd) {
   byAgents.set(pid, [...(byAgents.get(pid) ?? []).filter(([t, c]) => t !== tokenId || c !== cmd), [tokenId, cmd]].slice(-60));

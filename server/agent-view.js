@@ -108,6 +108,7 @@ const ENDED = { over: 'the problem was over', limit: 'the limit was changed', re
 const IN_CHARGE = { stop: 'the emergency stop', limit: 'a limit', program: 'a schedule or rule', idle: 'schedules and rules: none of them wants it on now' };
 function inCharge(o) {
   if (o.manualLeftMs && !['stop', 'limit'].includes(o.by)) return `set by ${o.manualBy ? 'an AI connection' : 'the owner'}, for another ${Math.ceil(o.manualLeftMs / 60_000)} min`;
+  if (o.by === 'idle' && !o.automatic) return 'nobody: it is being switched off';
   return IN_CHARGE[o.by] ?? 'no schedule, rule or limit. It keeps the value that it was given last';
 }
 

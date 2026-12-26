@@ -20,7 +20,8 @@ const q = {
   channels: db.prepare('SELECT channels FROM design_changes WHERE project = ? AND channels IS NOT NULL'),
   merge: db.prepare('UPDATE design_changes SET channels = coalesce(channels, :channels), scene = coalesce(scene, :scene), guide = coalesce(guide, :guide), fresh = :fresh WHERE id = :id'),
   ticks: db.prepare('UPDATE design_changes SET guide = ? WHERE id = ?'),
-  gap: db.prepare('UPDATE design_changes SET gone = 1 WHERE id = ?'),
+  // 1: the owner made the change that went, 2: an AI connection. The first one counts, because it made the state that this row keeps.
+  gap: db.prepare('UPDATE design_changes SET gone = CASE WHEN gone THEN gone ELSE ? END WHERE id = ?'),
   drop: db.prepare('DELETE FROM design_changes WHERE id = ?'),
 };
 
@@ -53,7 +54,7 @@ export function wouldClose(p, channels) {
   let state = p.channels;
   for (let i = rows.length; ; i--) {
     // The owner made this state, or changed it. So may the one that made a state have been, if its row is gone.
-    if (i === 0 || rows[i - 1].actor === 'owner' || rows[i]?.actor === 'owner' || rows[i]?.gone) {
+    if (i === 0 || rows[i - 1].actor === 'owner' || rows[i]?.actor === 'owner' || rows[i]?.gone === 1) {
       const mine = new Map(state.map((c) => [c.key, c]));
       for (const [key, more] of add) {
         const c = mine.get(key), before = natures.get(key) ?? [];
@@ -131,7 +132,7 @@ function drop(project, id, now) {
     if (row.guide && older.guide) passTicks(row); // otherwise the older one takes the guide over, ticks and all
     q.merge.run({ id: older.id, channels: row.channels, scene: row.scene, guide: row.guide, fresh: JSON.stringify(fresh) });
   }
-  if (newer) q.gap.run(newer.id);
+  if (newer) q.gap.run(row.actor === 'owner' ? 1 : 2, newer.id);
   q.drop.run(id);
 }
 

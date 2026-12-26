@@ -63,7 +63,7 @@ export async function aiChecks(fx, check, shots, axe) {
       await check(`${size}: a page that asks for access says so before the sign-in, too`, async () => {
         const url = `${hub.origin}/oauth/authorize?${new URLSearchParams(await request(hub))}`;
         await page.goto(url);
-        await page.until(`document.querySelector('.overlay .card h2')`);
+        await page.until(`document.querySelector('.overlay .card h1')`);
         assert.match(await page.eval(`document.querySelector('.overlay .card').innerText`), /Allow Claude to connect\?[^]*alerts, schedules/);
         assert.doesNotMatch(await page.eval(`document.querySelector('.overlay .card').innerText`), /null|undefined/);
         await look('approve');

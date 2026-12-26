@@ -232,17 +232,18 @@ export async function aiView(main) {
   return { destroy: () => { gone = true; clearInterval(timer); } };
 }
 
+const TITLE = { style: { 'margin-top': '6px', 'font-size': '18px' } }; // in a small card
 /** Shown at /oauth/authorize when Claude, ChatGPT or another app asks for access. */
 export async function consentView() {
   const q = Object.fromEntries(new URLSearchParams(location.search));
   const card = h('div.card', { style: { width: 'min(560px, 100%)' } });
-  const page = h('div.overlay', { style: { position: 'static', 'min-height': '100vh', background: 'none' } }, card);
+  const page = h('main.overlay', { style: { position: 'static', 'min-height': '100vh', background: 'none' } }, card);
   const head = h('div.brand', { style: { 'margin-bottom': '18px' } }, 'Enriched Gravity');
   let info;
   try {
     info = await api.post('/api/oauth/inspect', q);
   } catch (e) {
-    card.append(head, h('h2', 'This connection request is not valid'), h('p.muted.mt', e.message), h('a.btn.mt', { href: '/' }, 'Go to my dashboard'));
+    card.append(head, h('h1', TITLE, 'This connection request is not valid'), h('p.muted.mt', e.message), h('a.btn.mt', { href: '/' }, 'Go to my dashboard'));
     return page;
   }
   const scopes = scopePicker(info.requested.length ? info.requested.filter((x) => x !== 'control').concat('read') : ['read', 'design']);
@@ -262,7 +263,7 @@ export async function consentView() {
   };
   card.append(head,
     h('span.eyebrow', 'Connection request'),
-    h('h2', { style: { 'margin-top': '6px' } }, info.client.agent ? `Allow ${info.client.name} to connect?` : 'Allow another app to connect?'),
+    h('h1', TITLE, info.client.agent ? `Allow ${info.client.name} to connect?` : 'Allow another app to connect?'),
     h('p.muted.mt', 'It will return to ', h('b.mono', info.client.redirectHost), `. Signed in as ${session.state.username}.`),
     info.client.agent
       ? h('div.notice.mt', icon('shield'), h('span', `This goes to ${info.client.name}. Only approve if you started it from your own ${info.client.name} account just now. You can revoke it any time under AI connection.`))

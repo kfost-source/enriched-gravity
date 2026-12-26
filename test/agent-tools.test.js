@@ -244,3 +244,30 @@ test('the tool for schedules says who set an output by hand', async (t) => {
   await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 30, source: 'simulation' });
   assert.match(await who(), /^set by the owner, for another \d+ min$/);
 });
+
+test('every "off" that ends what the owner started is in the log, however many came before', async (t) => {
+  const { owner, ask } = await setup(t);
+  const { id } = await owner.project();
+  await owner.call('PATCH', `/api/projects/${id}`, { aiControl: true });
+  const off = () => ask('send_command', { project_id: id, channel: 'valve_open', value: 0 });
+  const written = async () => (await owner.call('GET', '/api/security')).data.audit.filter((x) => x.actor === 'ai:Agent' && x.action === 'command').length;
+  for (let i = 0; i < 65; i++) await off();
+  const before = await written();
+  assert.equal(before, 60, 'repeats are carried out, but not written down');
+  await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 50, source: 'simulation' });
+  await off();
+  assert.equal(await written(), before + 1);
+});
+
+test('without schedules, an output that is being switched off on live hardware is not said to follow any', async (t) => {
+  const { hub, owner, ask } = await setup(t);
+  const { id } = await owner.project();
+  await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
+  const node = await NodeClient.add(hub, owner, id);
+  await node.sync({ values: { valve_open: 30 } });
+  await owner.call('POST', `/api/projects/${id}/stop`, {});
+  await owner.stepUp();
+  await owner.call('POST', `/api/projects/${id}/stop/release`, {});
+  const said = (await ask('get_automation', { project_id: id })).outputs.valve_open.controlled_by;
+  assert.equal(said, 'nobody: it is being switched off');
+});

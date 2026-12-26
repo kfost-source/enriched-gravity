@@ -250,8 +250,8 @@ export function applyDesign(p, design, actor, ip = '', read) {
   const checked = next.channels && checkDesign(p, next.channels, actor);
   if (next.channels && actor !== 'owner') {
     // Those that the owner has seen on live hardware count as well: there may be real readings of them.
-    const seen = new Map((p.watched ?? []).map((c) => [c.key, c])), here = new Set(p.channels.map((c) => c.key));
-    const unlike = next.channels.filter((c) => { const was = seen.get(c.key); return was && (was.kind !== c.kind || was.type !== c.type || (!here.has(c.key) && (was.unit ?? '') !== c.unit)); });
+    const seen = new Map((p.watched ?? []).map((c) => [c.key, c])), here = new Map(p.channels.map((c) => [c.key, c])), alike = (a, b) => a.kind === b.kind && a.type === b.type;
+    const unlike = next.channels.filter((c) => { const was = seen.get(c.key), is = here.get(c.key); return was && !(is && alike(is, c)) && (!alike(was, c) || (!is && (was.unit ?? '') !== c.unit)); });
     const other = [...new Set([...unlike.map((c) => c.key), ...wouldClose(p, next.channels)])];
     if (other.length) throw new HttpError(409, 'key_used', `These keys stand for something else that the owner had set up: ${other.join(', ')}. Nothing was saved. Choose other keys for the new ones.`);
   }

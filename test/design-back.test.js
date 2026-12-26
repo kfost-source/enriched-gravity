@@ -497,6 +497,28 @@ test('a design of the owner still counts after its own row has gone', () => {
   col.projects.del(id);
 });
 
+test('an AI connection can change its own sensor however many changes it has made', () => {
+  const { id } = create(), mine = (more) => ({ channels: [{ key: 'level', label: 'Level', kind: 'sensor', ...more }] });
+  add(id, { ...level, key: 'own' });
+  const own = col.projects.get(id).channels, send = (more) => ai(id, { channels: [...own, ...mine(more).channels] });
+  for (let i = 0; i < KEEP + 5; i++) send({ label: `Level ${i}` });
+  send({ type: 'boolean' });
+  assert.equal(defOf(id, 'level').type, 'boolean');
+  col.projects.del(id);
+});
+
+test('what an AI connection changed under an older version can be sent back as it is', () => {
+  const { id } = create();
+  ai(id, { channels: [{ key: 'level', label: 'Level', kind: 'sensor' }] });
+  live(id, false);
+  live(id, true);
+  col.projects.update(id, { channels: col.projects.get(id).channels.map((c) => ({ ...c, type: 'boolean', unit: '', labels: ['Low', 'High'], min: 0, max: 1 })) });
+  ai(id, { channels: [...col.projects.get(id).channels, { key: 'more', label: 'More', kind: 'sensor' }] });
+  assert.deepEqual(keys(id), ['level', 'more']);
+  assert.throws(() => ai(id, { channels: [{ key: 'level', label: 'Level', kind: 'actuator' }] }), { code: 'key_used' });
+  col.projects.del(id);
+});
+
 test('on live hardware, a key that the owner removed before its first reading stays free', () => {
   const { id } = create();
   live(id, false);
