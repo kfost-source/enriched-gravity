@@ -141,17 +141,20 @@ export async function offlineChecks(fx, check, shots) {
       await hub.stop();
       fs.appendFileSync(f, "\nSHELL.files['/missing.js'] = 'x';\n");
       await hub.start();
-      const from = performance.now();
-      await page.reload();
-      await page.until(`document.querySelector('.pcard:not(.add)')`, 'the app to open');
-      const took = performance.now() - from;
+      const start = async () => {
+        const from = performance.now();
+        await page.reload();
+        await page.until(`document.querySelector('.pcard:not(.add)')`, 'the app to open', 40_000);
+        return performance.now() - from;
+      };
+      const took = await start();
       assert.equal(await shell(), before);
       await hub.stop();
       fs.writeFileSync(f, good);
       await hub.start();
-      await page.reload();
-      await page.until(`document.querySelector('.pcard:not(.add)')`, 'the app to open');
-      assert.ok(took < 7000, `the start took ${Math.round(took)} ms`);
+      const plain = await start();
+      // The app waits 10 seconds for an update at most. A slow computer needs several for any start.
+      assert.ok(took < plain + 7000, `the start took ${Math.round(took)} ms, and ${Math.round(plain)} ms without an update`);
     });
     await check('offline: a page without the worker opens again once for another version', async () => {
       const other = await open();
