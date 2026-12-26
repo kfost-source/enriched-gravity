@@ -56,7 +56,10 @@ export async function namesChecks(fx, check, shots) {
       await hub.call('POST', `${url}/batches`, { plant: 'basil', name: named('batch', 40) });
       await hub.call('PATCH', url, { sim: false });
       const { node, key } = await hub.call('POST', `${url}/nodes`, { name: named('controller') });
-      await hub.node(node.id, key)({ values: { flow: 5, level: 20, pump: 0, [named('other', 40)]: 3 }, found: [{ key: named('found', 40), label: named('found'), value: 5 }] }).catch(async () => hub.node(node.id, key)({ values: { flow: 5, level: 20, pump: 0 } }));
+      await hub.node(node.id, key)({ values: { flow: 5, level: 20, pump: 0, [named('other', 40)]: 3 }, found: [{ name: named('found', 40), label: named('found'), type: 'number' }, { name: named('shown', 40), label: named('shown'), type: 'number' }] });
+      const { links } = await hub.call('GET', `${url}/links`);
+      assert.equal(links[0]?.fields.length, 2, 'what the program found');
+      await hub.call('POST', `/api/links/${links[0].id}/fields`, { add: [{ name: named('shown', 40), to: 'flow' }] });
       const { secret } = await hub.call('POST', `${url}/links`, { name: named('address') });
       await post(secret, { [named('device', 40)]: { [named('reading', 40)]: 21.5 } });
     }
@@ -69,18 +72,24 @@ export async function namesChecks(fx, check, shots) {
         if (shots) await page.screenshot(path.join(shots, `${size.replace(' ', '-')}-names-${name}.png`));
         return (await page.eval(OUT)).map((x) => `${name}: ${x}`);
       };
-      await page.goto(`${hub.origin}/#/`);
+      /** Go to a page, and wait until it stands there instead of the one before. */
+      const go = async (hash) => {
+        const head = `document.querySelector('main .page-head')?.innerText`, before = await page.eval(`${head} ?? ''`);
+        await page.eval(`(location.hash = '${hash}', 1)`);
+        await page.until(`${head} && ${head} !== ${JSON.stringify(before)} && !document.querySelector('main .skel:not(.hidden, .chart *)')`, hash);
+      };
+      await page.goto(`${hub.origin}/#/settings`);
+      await page.until(`document.querySelector('main .page-head')`);
       await check(`${size}: long names stay within the pages`, async () => {
         const wrong = [];
         for (const at of ['', 'alerts', 'ai', 'security', 'settings', 'online', 'new']) {
-          await page.eval(`(location.hash = '#/${at}', 1)`);
-          await page.until(`document.querySelector('main h1')`);
+          await go(`#/${at}`);
           wrong.push(...await look(at || 'home'));
         }
         for (const [what, p] of [['sim', sim], ['live', live]]) {
           for (const tab of ['dashboard', 'twin', 'automation', 'dosing', 'plants', 'hardware', 'guide', 'history', 'ai', 'settings']) {
-            await page.eval(`(location.hash = '#/p/${p.id}/${tab}', 1)`);
-            await page.until(`document.querySelector('.tabs .active') && document.querySelector('.estop .btn')`);
+            await go(`#/p/${p.id}/${tab}`);
+            await page.until(`document.querySelector('.estop .btn')`);
             wrong.push(...await look(`${what}-${tab}`));
           }
         }
@@ -88,12 +97,12 @@ export async function namesChecks(fx, check, shots) {
       });
       await check(`${size}: long names stay within the dialogs`, async () => {
         const wrong = [];
-        for (const [tab, sel, text] of [['dashboard', '.widget .spark-btn', ''], ['dashboard', '.widget.sensor .gear', ''], ['automation', 'main button', 'Schedule'], ['automation', 'main button', 'Rule'], ['automation', 'main button', 'Limits'], ['automation', 'main button', 'Edit'], ['hardware', '.linked button', 'Choose what to show'], ['hardware', 'main .btn.danger, main button', 'Remove'], ['hardware', '.seg [data-v="sim"]', ''], ['settings', 'main .btn.danger, main button', 'Delete']]) {
-          await page.eval(`(location.hash = '#/p/${live.id}/${tab}', 1)`);
-          await page.until(`document.querySelector('.tabs .active')`);
+        for (const [tab, sel, text] of [['dashboard', '.widget .spark-btn', ''], ['dashboard', '.widget.sensor .gear', ''], ['automation', 'main button', 'Schedule'], ['automation', 'main button', 'Rule'], ['automation', 'main button', 'Limits'], ['automation', 'main button', 'Edit'], ['hardware', '.linked button', 'Choose what to show'], ['hardware', '.linked button', 'Readings'], ['hardware', 'main .btn.danger, main button', 'Remove'], ['hardware', '.seg [data-v="sim"]', ''], ['settings', 'main .btn.danger, main button', 'Delete']]) {
+          await go('#/');
+          await go(`#/p/${live.id}/${tab}`);
           await page.until(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => (x.innerText + (x.ariaLabel ?? '')).includes('${text}') && !x.closest('.estop')); e?.click(); return e; })()`, `${tab}: ${sel} "${text}"`);
           await page.until(`document.querySelector('.modal')`, `the dialog of ${tab}: ${sel} "${text}"`);
-          wrong.push(...await look(`dialog-${tab}-${text.split(' ')[0] || sel.replace(/\\W+/g, '')}`));
+          wrong.push(...await look(`dialog-${tab}-${text.split(' ')[0] || sel.replace(/\W+/g, '')}`));
           await page.key('\uE00C');
           await page.until(`!document.querySelector('.modal')`);
         }

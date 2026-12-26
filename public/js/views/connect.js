@@ -379,7 +379,7 @@ export function connectSection(host, app) {
       h('div.row.wrap', h('button.btn', { type: 'button', on: { click: () => copyText(env, 'Settings copied') } }, icon('copy', 15), 'Copy settings'),
         h('a.btn', { href: '/api/hardware.zip', download: '' }, icon('save', 15), 'Download eg_node.py and the drivers')),
       h('div', h('span.eyebrow', 'Then, on the controller'), h('pre.codeblock.mt', 'python3 eg_node.py --env node.env --simulate   # test the link with simulated readings\npython3 eg_node.py --env node.env              # real sensors: fill in read_sensors()')),
-      h('div', h('span.eyebrow', 'Before its readings count'), h('p.muted.mt', 'A reading goes to the sensor of this project whose key is the name that read_sensors() gives it. Other names appear on the Hardware tab, under “Your equipment has more to offer”, where you can add them.',
+      h('div', h('span.eyebrow', 'Before its readings count'), h('p.muted.mt', 'A reading goes to the sensor of this project whose key is the name that read_sensors() gives it: a small letter first, then small letters, numbers and _. ', app.mayAdd() ? 'Other names like that appear on the Hardware tab, under “Your equipment has more to offer”, where you can add them.' : 'The sensors of this project come with its model.',
         app.project().sim ? ' Then choose Live hardware on the same tab. Until then the project shows made-up values and ignores what the controller sends.' : '')),
       home ? h('p.hint', `This is the hub’s address for your home network. The download brings the certificate for it. On the hub’s own computer, use ${origin} instead.`) : null),
       actions: [{ label: 'I saved it', kind: 'primary' }] });

@@ -295,8 +295,8 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .card.tight { padding: 14px; }
 .card > h3 + p { margin-top: 4px; }
 /* Names often have no place to break. None makes a page wider than the window, which would push the emergency stop out of sight. */
-.main, .overlay, .gate, .toast { overflow-wrap: anywhere; }
-button, .btn, .table, .stat .label { overflow-wrap: break-word; } /* these keep whole words, and room for them */
+.main, .side, .overlay, .gate, .toast, .tip-box { overflow-wrap: anywhere; }
+button, .btn, .table { overflow-wrap: break-word; } .stat .label { overflow-wrap: normal; } /* these keep room for whole words */
 .notice { display: flex; gap: 10px; padding: 11px 13px; border-radius: var(--radius-sm); border: 1px solid var(--aqua-line); background: var(--aqua-wash); font-size: 13px; }
 .notice.warn { border-color: var(--warn-line); background: var(--warn-wash); }
 .notice.bad { border-color: var(--bad-line); background: var(--bad-wash); }

@@ -20,6 +20,7 @@
 .found .row { align-items: flex-start; }
 .found .check, .modal .found .check, .modal .found-head .check { margin: 0; }
 .found .name { min-width: 0; overflow-wrap: anywhere; }
+.found .chip { height: auto; min-height: 26px; white-space: normal; } /* it can hold the name of a sensor */
 .found .value { flex: none; font-variant-numeric: tabular-nums; }
 .found .unseen { visibility: hidden; }
 .found-head { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
@@ -33,6 +34,7 @@
 .linked > li > .grow { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .linked p { margin: 4px 0 0; }
 @media (max-width: 560px) {
+  .found li > .row:has(> .chip) { flex-wrap: wrap; } .found .row:has(> .chip) > .name { flex-basis: 60%; }
   .found .form { grid-template-columns: 1fr 1fr 1fr; margin-left: 0; }
   .found .form .label { grid-column: 1 / -1; }
 }
