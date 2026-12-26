@@ -26,7 +26,7 @@ export async function tidyChecks(fx, check, shots, axe) {
       const inSight = (element) => page.eval(`(() => { const e = ${element}, r = e.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && e.contains(hit); })()`);
 
       await check(`${size}: nothing in the tables of the Security page is cut off`, async () => {
-        await go('#/security', `document.querySelectorAll('.stack').length === 3`);
+        await go('#/security', `document.querySelectorAll('.stack').length === 2`);
         assert.deepEqual(await page.eval(`[...document.querySelectorAll('.table-wrap')].filter((w) => w.scrollWidth > w.clientWidth + 1).length`), 0);
         assert.equal(await page.eval(`getComputedStyle(document.querySelector('.stack td[data-label]'), '::before').content.includes('Status')`), size === 'phone', 'on the phone each value has the name of its column');
         assert.ok(await page.eval(`[...document.querySelectorAll('.stack')].every((t) => t.role === 'table' && [...t.rows].every((r) => r.role === 'row'))`), 'it stays a table');

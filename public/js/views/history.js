@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Long-term history of the sensors, and downloads for a spreadsheet.
 import { h, blank, clear, field, icon, select, hubNow } from '../dom.js';
+import { namesIn } from '../names.js';
 import { createChart } from '../chart.js';
 
 const tz = () => encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
@@ -11,8 +12,8 @@ const DAY = 1440, SHORT = [[60, '1 hour'], [360, '6 hours'], [DAY, '24 hours']];
 const FILES = { daily: 'Daily summary of every sensor', hourly: 'Hourly summary of every sensor', readings: 'Every single reading', log: 'Log entries of every batch' };
 
 /** @param kept what the owner has chosen here; it stays when the page is drawn again, so pass the same object */
-export function historyView(body, { id, channelDefs, settings: { units } }, kept) {
-  const channels = channelDefs.filter((c) => !(c.labels && c.type === 'number')).map((c) => ({ ...c, labels: undefined })); // a state has no average
+export function historyView(body, { id, channelDefs, linkList, nodeList, settings: { units } }, kept) {
+  const channels = namesIn({ channelDefs, linkList, nodeList }).filter((c) => !(c.labels && c.type === 'number')).map((c) => ({ ...c, labels: undefined })); // a state has no average
   if (!channels.length) return body.append(h('div.card', blank({ ic: 'chart', title: 'Nothing is measured yet', text: 'History fills by itself once this project has sensors.' }))), { add() {}, destroy() {} };
   const base = `/api/projects/${id}`;
   const chosen = () => channels.find((c) => c.key === kept.channel) ?? channels.find((c) => c.kind === 'sensor') ?? channels[0];

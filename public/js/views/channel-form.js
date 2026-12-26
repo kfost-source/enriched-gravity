@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Add, change or remove a sensor or an output by hand. Loaded when first used.
-import { h, field, icon, modal, segmented, select } from '../dom.js';
+import { h, field, icon, modal, segmented, select, takenNote } from '../dom.js';
 import { api } from '../api.js';
+import { freeName, takenNames } from '../names.js';
 import { safeValue, span, stateName, warnsIn } from '../widgets.js';
 import { whose } from '../connect-recipes.js';
 import { undoToast } from './design-changes.js';
@@ -94,12 +95,17 @@ export function channelForm(kind, { project, reload, done, old, off, found }) {
     offText.textContent = `It starts ${off === null ? 'at its “off” value' : type === 'boolean' || off === 0 ? 'off' : `at ${off}${unit.value.trim() ? ` ${unit.value.trim()}` : ''}, its “off” value`}, and nothing is sent until you switch it. An emergency stop sets the same value. You can change what “off” means, and set limits, on the Automation tab.${found ? '' : ' This adds only the button: your controller has to know the output by its key. A switch that the program at home found has to be approved there first. Then the Hardware tab offers to add it.'}`;
   };
   for (const el of [min, max, unit]) el.addEventListener('input', draw);
+  // Taken names are allowed: this only says so, once the name is written.
+  const same = takenNote((free) => { name.value = free; name.dispatchEvent(new Event('input')); name.focus(); });
+  const mindName = () => same.set(name.value.trim(), freeName(name.value, takenNames(project().channelDefs, old?.key)));
+  name.addEventListener('input', mindName);
   name.addEventListener('input', () => { if (!ownKey) key.value = keyFrom(name.value, taken, sensor ? 'sensor' : 'output'); });
   key.addEventListener('input', () => { ownKey = key.value !== ''; });
   key.value = found?.key ?? keyFrom('', taken, sensor ? 'sensor' : 'output');
   if (found) {
     ownKey = key.readOnly = true;
     name.value = found.key.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
+    mindName();
   }
 
   const refused = refusals(err, { reload, off });
@@ -175,7 +181,7 @@ export function channelForm(kind, { project, reload, done, old, off, found }) {
   const rest = [row(field('Group on the dashboard (optional)', group), old ? h('div.field', 'Key', h('p.mono', old.key), h('span.hint', 'A controller of your own uses this name.')) : field('Key', key, found ? 'Your controller uses this name.' : 'Your controller uses this name. It cannot be changed later.')),
     old ? h('div.row.wrap', off ? offButton(err, off) : null, h('button.btn.sm.danger', { type: 'button', on: { click: () => { dialog.close(); removeChannel(old, { project, reload, done, off }); } } }, icon('trash', 14), sensor ? 'Remove sensor' : 'Remove output')) : null];
   const dialog = modal({ title: old ? `Change “${old.label}”` : sensor ? 'Add a sensor' : 'Add an output', wide: true, body: h('div.col.gap-lg.mt', { on: { input: () => err.replaceChildren() } },
-    field('Name', name),
+    h('div', field('Name', name), same.el),
     old ? null : h('div', types),
     range, onOff, sensor ? (simulated || fixed || !project().sim ? null : usualField) : old ? h('p.small.muted', type === 'number' ? 'The range and the step can change only while it is off. What “off” means, and limits, are on the Automation tab.' : 'What “off” means, and limits, are on the Automation tab.') : offText,
     old ? [warnRow, ...rest] : h('details.data', h('summary', sensor ? 'Warnings, group and key' : 'Group and key'), h('div.col.gap-lg.mt', warnRow, ...rest)),

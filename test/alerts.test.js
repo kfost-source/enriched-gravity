@@ -880,7 +880,7 @@ test('a dosing pump that nobody stops is an alert, whatever dosing is switched t
   db.prepare("INSERT INTO batches (id, project, plant, name, variety, place, notes, stages, stage, stage_started, started, created) VALUES ('b', ?, 'x', 'x', '', '', '', '[]', '', 0, 0, 0)").run(p.id);
   const put = (from, next) => routes.get('PUT /api/projects/:id/dosing')({ params: { id: p.id }, ip: '', body: { base: sha256(JSON.stringify(from)), plan: next } });
   const { base: _, ...without } = plan;
-  assert.throws(() => put(plan, without), (e) => e.code === 'pump_running' && /"base" still runs/.test(e.message));
+  assert.throws(() => put(plan, without), (e) => e.code === 'pump_running' && /“base” still runs/.test(e.message));
   go(70, { base: null });
   assert.throws(() => put(plan, without), (e) => e.code === 'pump_running', 'nobody knows that it is off');
   go(40, { base: 1 });

@@ -68,8 +68,8 @@ function save() {
 const isOn = (d) => d.enabled && !known.off.includes(d.id);
 /** The same problem has the same key, also in another copy of the database. */
 const keyOf = (a) => `${a.project ?? ''} ${a.kind} ${a.subject} ${Number(a.simulated)}`;
-/** These say with their detail what stopped. If that changes, it is news. */
-const reasonOf = (a) => (['stop', 'dosing', 'off', 'pump', 'wait'].includes(a.kind) ? a.detail || null : a.joined ? String(a.joined) : null); // joined: one more device reports the same leak
+/** These say with their detail what stopped. If that changes, it is news. A new name for an output in it is not: `raw` has its key instead. */
+const reasonOf = (a) => (['stop', 'dosing', 'off', 'pump', 'wait'].includes(a.kind) ? (a.raw ?? a.detail) || null : a.joined ? String(a.joined) : null); // joined: one more device reports the same leak
 /** What makes an open alert another one than before. For a stop, that is also when it began. */
 const markOf = (a) => (a.kind === 'stop' ? `${a.opened} ${reasonOf(a) ?? ''}` : reasonOf(a));
 const isNews = (d, a, t) => (d.quiet || !isQuiet(a)) && (!a.simulated || waits(a)) && !a.acked && !(a.snoozed > t);

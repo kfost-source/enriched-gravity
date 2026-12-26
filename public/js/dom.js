@@ -289,6 +289,19 @@ export function part(title, mark, about, ...body) {
   return h('details.card.part', h('summary', icon('down', 16), h('h3', title), mark), h('div.part-body', about ? h('p.muted', about) : null, body));
 }
 
+/** Says that a name is taken and offers another, which nobody has to use. @param use (name) => takes it @param isAlone or one of many, which must not all be read out */
+export function takenNote(use, isAlone = true) {
+  const el = h('div.row.wrap.small.taken.hidden', { role: isAlone ? 'status' : null });
+  let shown = null;
+  return { el, set(name, free) {
+    if (free && shown === `${name}\n${free}`) return;
+    shown = free && `${name}\n${free}`;
+    el.classList.toggle('hidden', !free);
+    clear(el).append(...(free ? [h('span.muted', `Another one is called “${name}”. You can keep the name: each then says where it comes from.`), h('button.btn.sm', { type: 'button', on: { click: () => use(free) } }, `Call it “${free}”`)] : []));
+  } };
+}
+/** A sensor or output from names.js: its name, and in small letters where it comes from if another one is called the same. */
+export const nameOf = (c) => [c.name ?? c.label, c.from ? h('span.from', c.from) : null];
 export function field(label, control, hint) {
   return h('label.field', label, control, hint ? h('span.hint', hint) : null);
 }

@@ -67,7 +67,7 @@ test('a plan needs its limits, a preview and a code, and then doses into the pre
   assert.equal((await get()).plan, null);
   assert.equal((await post('on')).data.error, 'no_plan');
   ok(await automation({ limits: { ...LIMITS, acid: { safe: 0 } } }));
-  assert.match((await put(plan)).data.message, /longest running time/);
+  assert.match((await put(plan)).data.message, /longest run from 22 to 45 s/);
   ok(await automation({ limits: LIMITS }));
   assert.equal((await put({ ...plan, surprise: 1 })).status, 400);
   await hub.advance(HOUR);
@@ -944,4 +944,20 @@ test('a snooze is over with the stop it was for, and what the hub stopped or can
   ok(await put(null));
   assert.equal((await get()).broken, false);
   assert.deepEqual(await alertsOf(owner, ALL, false), [], 'and gives the plan up');
+});
+
+test('what the owner reads has the names of the pumps, and says when the batch is over', async (t) => {
+  const { hub, owner, P, plan, ok, get, post, put, until } = await setUp(t);
+  const call = async (key, label) => ok(await owner.call('PATCH', `${P}/channels/${key}`, { revision: ok(await owner.call('GET', P)).project.revision, channel: { label } }));
+  const tooMuch = { ...plan, acid: pump('acid', 500, 600) };
+  await call('acid', 'Lower the pH');
+  assert.equal((await put(tooMuch)).data.message, 'Pump “Lower the pH”: one dose must be a number from 0.1 to 20 mL, for the 100 litres in the tank.');
+  await call('base', 'Lower the pH');
+  assert.match((await put(tooMuch)).data.message, /^Pump “Lower the pH \(acid\)”: one dose/, 'two of one name are told apart');
+  assert.equal((await get()).isStopOn, false);
+  ok(await owner.call('PATCH', `${P}/batches/${plan.batch}`, { finished: hub.now() }));
+  await until((d) => /batch of this plan is finished or deleted/.test(d.status?.text), 'it says what is missing');
+  await owner.stepUp();
+  ok(await owner.call('POST', `${P}/stop`, {}));
+  assert.equal((await get()).isStopOn, true);
 });

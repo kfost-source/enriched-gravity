@@ -549,3 +549,23 @@ test('other alerts: an error answer counts for the hour, and holds back no other
   await r.pass(2 * 60);
   assert.ok(r.got.length > 20);
 });
+
+test('a pump with a new name is no news, and what runs on is', async (t) => {
+  const r = await rig(t), out = (key, label) => ({ key, label, kind: 'actuator', type: 'boolean' });
+  const said = (...keys) => keys.map(runsOn).join(' '), { runsOn } = await import('../server/dosing.js');
+  const name = (...channels) => col.projects.update('a', { channels });
+  name(out('acid', 'pH down'));
+  r.pump('a', said('acid'));
+  await r.pass(100);
+  assert.equal(r.got.length, 1);
+  assert.match(openAlerts().find((a) => a.kind === 'pump').detail, /^The pump “pH down” runs/);
+  name(out('acid', 'Acid pump'));
+  await r.pass(100);
+  name(out('acid', 'Acid pump'), out('other', 'Acid pump'));
+  await r.pass(100);
+  assert.match(openAlerts().find((a) => a.kind === 'pump').detail, /^The pump “Acid pump \(acid\)” runs/, 'the page has the name of today');
+  assert.equal(r.got.length, 1, 'and nobody hears of it twice');
+  r.pump('a', said('acid', 'other'));
+  await r.pass(100);
+  assert.equal(r.got.length, 2);
+});

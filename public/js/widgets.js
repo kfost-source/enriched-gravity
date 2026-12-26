@@ -64,7 +64,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
   const state = h('div.state'), age = h('div.state.age'), why = h('p.small.muted.why.hidden'); // age: of an output, so that a value nobody has confirmed lately never looks certain
   const dot = h('span.dot', { role: 'img', 'aria-label': 'No reading yet', style: { color: 'var(--faint)' } });
   const gear = to.edit ? h('button.btn.sm.ghost.gear', { type: 'button', 'data-edit': ch.key, 'aria-label': `Change ${ch.label}`, 'data-tip': 'Change or remove', on: { click: () => to.edit(ch) } }, icon('cog', 14)) : null;
-  const card = h('div.card.flat.widget.stale', { class: `${ch.kind}${ch.labels ? ' words' : ''}`, 'data-key': ch.key }, h('div.head', h('span', { title: `${ch.label} (key: ${ch.key})` }, ch.label), dot, gear));
+  const card = h('div.card.flat.widget.stale', { class: `${ch.kind}${ch.labels ? ' words' : ''}`, 'data-key': ch.key }, h('div.head', h('div', h('span', { title: `${ch.name ?? ch.label} (key: ${ch.key})` }, ch.name ?? ch.label), ch.from ? h('span.from', ch.from) : null), dot, gear));
   let last = null, lastT = 0, stale = null, spark = null, viz = null, level = null, control = null, apply = null, off = null, target = null, pendingUntil = 0;
   let refused = false; // the text says what became of the last press, and stays until the next one
   const noted = new Set(); // the commands that the hub sent news about since the last press

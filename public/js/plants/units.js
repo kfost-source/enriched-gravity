@@ -24,7 +24,7 @@ export const KINDS = { reading: ['drop', 'Water test'], feeding: ['leaf', 'Feedi
 
 /** Which live sensor measures what. Channels are free-form, so go by unit and name. */
 export function sensorFor(key, channels) {
-  const named = (rx) => (c) => rx.test(`${c.key} ${c.label}`);
+  const named = (rx) => (c) => rx.test(`${c.key} ${c.name ?? c.label}`);
   const match = {
     ph: (c) => /^ph$/i.test(c.unit) || /^ph$/i.test(c.key),
     ec: (c) => /^ms\/cm$/i.test(c.unit),

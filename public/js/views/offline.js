@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What the app shows when it opens and the hub cannot be reached: the last readings saved on this
 // device, always marked with their age. Nothing here can send a command.
-import { h, clear, icon, blank, toast, ago, clock, dateTime, hubNow, withUnit, skipTo } from '../dom.js';
+import { h, clear, icon, blank, toast, ago, clock, dateTime, hubNow, nameOf, withUnit, skipTo } from '../dom.js';
 import { removeCopy } from '../offline.js';
+import { namesIn } from '../names.js';
 import { brand } from '../popup.js';
 import { projectView } from './project.js';
 
@@ -12,11 +13,11 @@ const when = (t) => `${hubNow() - t < DAY && new Date(t).getDate() === new Date(
 const newest = (p) => Math.max(0, ...Object.values(p.values).map((x) => x.t));
 
 function card(p) {
-  const t = newest(p), shown = p.channelDefs.filter((c) => c.kind === 'sensor' && p.values[c.key]).slice(0, 4);
+  const t = newest(p), shown = namesIn(p).filter((c) => c.kind === 'sensor' && p.values[c.key]).slice(0, 4);
   return h('a.card.pcard', { href: `#/p/${p.id}/dashboard` },
     h('span.eyebrow', p.tierName), h('h2', p.name),
     h('div.row.wrap', h('span.chip', { class: p.sim ? 'aqua' : '' }, h('span.dot'), p.sim ? 'Simulation' : 'Live hardware'), h('span.chip.warn', t ? `Last reading ${ago(t)}` : 'No readings')),
-    h('dl.kv.old', shown.flatMap((c) => [h('dt', c.label), h('dd', withUnit(c, p.values[c.key].v))])));
+    h('dl.kv.old', shown.flatMap((c) => [h('dt', nameOf(c)), h('dd', withUnit(c, p.values[c.key].v))])));
 }
 
 /** `retry(byHand)` tries to reach the hub and returns false if it is still out of reach. */

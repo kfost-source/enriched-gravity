@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Plants tab: every batch at a glance, and one batch with its stage, targets and grow log.
 // Loaded only when the tab is opened.
-import { h, clear, icon, toast, confirmDialog, dateTime, hubNow } from '../dom.js';
+import { h, busy, clear, icon, toast, confirmDialog, dateTime, hubNow } from '../dom.js';
 import { api } from '../api.js';
 import { KINDS, LABELS, TARGET_KEYS, unitsFor, sensorFor, entryText, day, dayNumber, plural } from '../plants/units.js';
-import { batchDialog, stagesDialog, logDialog, stageDialog, finishDialog } from '../plants/forms.js';
+import { DOSED, batchDialog, stagesDialog, logDialog, stageDialog, finishDialog } from '../plants/forms.js';
 import { trendChart } from '../plants/trend.js';
 import { photosCard } from '../plants/photos.js';
 import { exportUrl } from './history.js';
@@ -26,6 +26,7 @@ export async function plantsTab(body, getProject, values, times) {
   let live = null; // redraws the live column
   let older = 0; // extra pages of the log that are open
 
+  const nowName = () => (getProject().sim ? 'Simulated now' : 'Sensor now');
   const fresh = (c) => values[c.key] !== undefined && hubNow() - (times[c.key] || 0) < 60_000;
   /** What can be copied into the log: simulated values must never end up there as a real water test. */
   const sensors = () => getProject().sim ? {} : Object.fromEntries(['ph', 'ec', 'water_temp'].flatMap((k) => {
@@ -107,8 +108,10 @@ export async function plantsTab(body, getProject, values, times) {
         problem(e);
       }
     };
+    /** Does dosing take its ranges from this batch? */
+    const doses = async () => !!getProject().dosing && (await api.get(`${base}/dosing`, { background: true }).catch(() => null))?.plan?.batch === b.id;
     const remove = async () => {
-      if (!(await confirmDialog(`Delete "${b.name}"?`, 'This deletes the batch, its photos and everything logged for it. It cannot be undone. If the plants are simply done, use Finish instead.', 'Delete batch'))) return;
+      if (!(await confirmDialog(`Delete "${b.name}"?`, `${open && (await doses()) ? `${DOSED} ` : ''}This deletes the batch, its photos and everything logged for it. It cannot be undone. If the plants are simply done, use Finish instead.`, 'Delete batch'))) return;
       try {
         await api.del(url);
         if (wanted === selected) go(home);
@@ -126,7 +129,7 @@ export async function plantsTab(body, getProject, values, times) {
       clear(cell).append(h('span.num', units.text(key, v)), j.word ? h('span.chip', { class: j.cls }, j.word) : '', when ? h('div.small.faint', when) : '');
     };
     const targets = TARGET_KEYS.filter((k) => st.targets[k] || b.latest[k]).map((k) => {
-      const logged = h('td', { role: 'cell' }, '–'), now = h('td', { role: 'cell' }, '–');
+      const logged = h('td', { role: 'cell' }, '–'), now = h('td', { role: 'cell', 'data-now': nowName() }, '–');
       if (b.latest[k]) reading(logged, b.latest[k].v, st.targets[k], k, day(b.latest[k].t));
       const c = sensorFor(k, getProject().channelDefs);
       if (c) liveCells.push(() => (fresh(c) ? reading(now, values[c.key], st.targets[k], k) : (now.textContent = '–')));
@@ -158,7 +161,7 @@ export async function plantsTab(body, getProject, values, times) {
         h('div.col.gap-lg',
           open ? h('section.card', h('div.row.between.wrap', h('h2', 'Targets for this stage'), button('Edit plan', 'cog', () => stagesDialog({ base, batch: b, units, onSaved: again }), '.sm')),
             targets.length ? h('div.table-wrap.mt', h('table.table.targets', { role: 'table' }, // the phone layout would otherwise drop the table meaning
-              h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, ['Measurement', 'Target', 'Last logged', getProject().sim ? 'Simulated now' : 'Sensor now'].map((t) => h('th', { scope: 'col', role: 'columnheader' }, t)))),
+              h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, ['Measurement', 'Target', 'Last logged', nowName()].map((t) => h('th', { scope: 'col', role: 'columnheader' }, t)))),
               h('tbody', { role: 'rowgroup' }, targets))) : h('p.muted.mt', 'No target ranges set for this stage.')) : null,
           charts.length ? h('section.card', h('h2', 'Readings over time'), h('div.trends.mt', charts.map((c) => c.el))) : null,
           photosCard({ base, batch: b, photos: detail.photos, changed: again }),
@@ -167,7 +170,7 @@ export async function plantsTab(body, getProject, values, times) {
           h('section.card.tight', h('span.eyebrow', open ? 'Stage' : 'Last stage'), open ? h('div.mt', stageLine(b)) : null, plan),
           h('section.card.tight', h('dl.kv', h('dt', 'Age'), h('dd', plural(dayNumber(b.started, b.finished ?? undefined), 'day')), h('dt', 'Harvested'), h('dd', harvestText(b)))),
           b.notes ? h('section.card.tight', h('span.eyebrow', 'Notes'), h('p.pre.small', { style: { 'margin-top': '8px' } }, b.notes)) : null,
-          h('div.row.wrap', open ? button('Finish batch', 'check', () => finishDialog({ base, batch: b, onSaved: again }), '.sm') : button('Reopen', 'refresh', () => patch({ finished: null }, 'Batch reopened'), '.sm'),
+          h('div.row.wrap', open ? button('Finish batch', 'check', busy(async () => finishDialog({ base, batch: b, doses: await doses(), onSaved: again })), '.sm') : button('Reopen', 'refresh', () => patch({ finished: null }, 'Batch reopened'), '.sm'),
             button('Delete', 'trash', remove, '.sm.danger')))));
   }
 
