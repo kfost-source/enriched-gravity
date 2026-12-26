@@ -15,6 +15,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "hardware"))
 sys.dont_write_bytecode = True
 
+import eg_homeassistant  # noqa: E402
+import eg_wifi_home  # noqa: E402
 import home  # noqa: E402
 
 
@@ -218,6 +220,67 @@ class Sources(unittest.TestCase):
                 settings = home.read_settings(path)
                 home.set_up_more(settings, folder, wanted)
                 self.assertEqual(settings["new"], new)
+
+    def test_switches_are_chosen_and_approved_here(self):
+        def switch(label, topic):
+            return {"label": label, "unit": "", "type": "boolean", "output": True, "driver": "mqtt_switch", "point": "on",
+                    "settings": {"state": topic, "state_on": "ON", "state_off": "OFF", "command": topic + "/set", "command_on": "ON", "command_off": "OFF", "online": topic + "/there=yes"}}
+        plug = {"label": "Desk lamp", "unit": "", "type": "boolean", "output": True, "driver": "wifi_switch", "point": "on", "settings": {"kind": "shelly", "address": "192.0.2.7", "device": "a8032ab12345", "number": 0}}
+
+        def fails(settings, folder, ask):
+            raise OSError("it does not answer")
+        wifi, broken = types.SimpleNamespace(KEY="wifi", switches=lambda settings, folder, ask: ([plug], {})), types.SimpleNamespace(KEY="broken", switches=fails)
+        settings = {"mqtt": {"host": "192.0.2.10"}, "share": True}
+
+        def add(found, answers, settings=settings):
+            said = io.StringIO()
+            with unittest.mock.patch.object(home, "SOURCES", (broken, wifi, types.SimpleNamespace(KEY="old"))), unittest.mock.patch.object(home, "look_for_mqtt", lambda server, folder: found), \
+                    unittest.mock.patch("sys.stdin", io.StringIO(answers)), contextlib.redirect_stdout(said):
+                home.add_switches(settings, folder)
+            return said.getvalue()
+
+        def files():
+            return {name: home.approved.read_file(os.path.join(folder, name)).decode() for name in sorted(os.listdir(folder))}
+        with tempfile.TemporaryDirectory() as folder:
+            pump, fan = switch("Pump", "a/pump"), switch("Fan", "a/fan")
+            self.assertIn("broken is left out: it does not answer", add([pump], "1\n60\nno\n"))
+            self.assertEqual(files(), {}, "without a yes, nothing stays")
+            self.assertRaises(home.DeviceError, add, [pump], "1\n")  # the input ended
+            self.assertEqual(files(), {})
+            self.assertIn("Hardware tab", add([pump], "1\n60\nyes\n"))
+            first = files()
+            self.assertEqual(sorted(first), ["approved.json", "devices.json"])
+            self.assertEqual(json.loads(first["devices.json"])["io"], {"mqtt": {"host": "192.0.2.10"}})
+            # What is there already is not offered again, and stays as it is without a yes.
+            said = add([pump, fan], "all\n60\nnone\nno\n")
+            self.assertRegex(said, "1  SWITCH  Fan\n +2  SWITCH  Desk lamp")
+            self.assertNotIn("SWITCH  Pump", said)
+            self.assertEqual(files(), first)
+            add([pump, fan], "all\n60\nnone\nyes\n")
+            both = json.loads(files()["devices.json"])
+            self.assertEqual([(d["id"], d["driver"]) for d in both["devices"]], [("pump", "mqtt_switch"), ("fan", "mqtt_switch"), ("desk_lamp", "wifi_switch")])
+            self.assertEqual(sorted(files()), ["approved.json", "devices.json"])
+            home.approved.load(home.approved.read_file(os.path.join(folder, "devices.json")), files()["approved.json"].encode(), lambda name, file: home.approved.read_files(os.path.join(home.DRIVERS, name), file)[0], home.approved.local_modules(home.DRIVERS))
+            plug["settings"]["address"] = "192.0.2.8"  # the router gave it another one
+            self.assertIn("No switches found that are not in devices.json already", add([pump, fan], ""))
+            # One server for all: another one is not mixed in.
+            before = files()
+            with self.assertRaisesRegex(home.DeviceError, "other settings for"):
+                add([switch("Heater", "a/heater")], "1\n60\nyes\n", {"mqtt": {"host": "192.0.2.99"}, "share": True})
+            self.assertEqual(files(), before)
+
+    def test_switches_of_each_source(self):
+        found = [{"label": "Lamp", "output": True}, {"label": "Door", "output": False}, {"label": "Fan", "output": True, "problem": "no"}]
+        ha = {"id": "x", "url": "http://192.0.2.3:8123", "token_file": "token.txt"}
+        with unittest.mock.patch.object(eg_homeassistant, "look", lambda settings, folder: found):
+            self.assertEqual(eg_homeassistant.switches(ha, "f", None), ([found[0]], {"homeassistant": {"url": ha["url"], "token_file": "token.txt"}}))
+            self.assertEqual(eg_homeassistant.switches(None, "f", None), ([], {}))
+        with unittest.mock.patch.object(eg_wifi_home, "search", lambda folder, ask: None):
+            self.assertEqual(eg_wifi_home.switches(None, "f", None), ([], {}))
+        device = {"kind": "shelly", "address": "192.0.2.7", "id": "a", "name": "Plug", "points": {"p": {"label": "power", "unit": "W", "type": "number"}}, "outputs": {0: ""}}
+        with unittest.mock.patch.object(eg_wifi_home, "search", lambda folder, ask: [device, {"name": "x", "address": "y", "problem": "z"}]):
+            self.assertEqual([f["driver"] for f in eg_wifi_home.switches(None, "f", None)[0]], ["wifi_switch"])
+
 
 
 if __name__ == "__main__":

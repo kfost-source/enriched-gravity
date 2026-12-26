@@ -524,7 +524,7 @@ class Trust(WithPretend):
         self.assertEqual(tokens, [], "no token is asked for before something answers there")
         said = out.getvalue()
         self.assertIn("Tank (°C)", said)
-        self.assertIn("1 switches", said)
+        self.assertIn("Switches found too: 1.", said)
         self.assertNotIn(TOKEN, said)
         path = os.path.join(self.folder, settings["token_file"])
         self.assertIn(settings["token_file"], said)

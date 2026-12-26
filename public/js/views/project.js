@@ -775,10 +775,17 @@ export function projectView(main, id, firstTab, known, saved = null) {
         toast(e.message, 'bad');
       }
     };
+    // What a controller sends although this project does not have it. It says itself what it can switch, unless it is an older program.
+    const more = mayAdd() ? project.nodeList.flatMap((n) => (n.unused ?? []).map((u) => ({ ...u, from: n.name }))) : [];
+    const addAs = (kind, u) => h('button.btn.sm', { type: 'button', 'data-add': `${kind}-${u.key}`, on: { click: busy(() => channelForm(kind, `[data-add="${kind}-${u.key}"]`, { found: u })) } }, icon('plus', 14), kind === 'sensor' ? 'Add as a sensor' : 'Add as an output');
     const equipment = h('div');
     waysIn.connectSection?.(equipment, { path, project: () => project, reload, addNode, removeNode, lost: () => linkLost });
     body.append(
       equipment,
+      more.length ? h('section.card.mt', h('span.eyebrow', 'Not in this project yet'), h('h2', { style: { margin: '6px 0 10px' } }, 'Your equipment has more to offer'),
+        h('p.muted', 'These are ready on the equipment. Add the ones that you want to see or switch here.'),
+        h('ul.found.mt', more.map((u) => h('li.row.between.wrap', h('div', h('b.mono', u.key), h('div.small.muted', `${{ actuator: 'An output', sensor: 'A sensor' }[u.kind] ?? 'A sensor or an output'}, ${u.type === 'boolean' ? 'on or off' : 'a number'}, from ${u.from}`)),
+          h('div.row.wrap', u.kind !== 'sensor' ? addAs('actuator', u) : null, u.kind !== 'actuator' ? addAs('sensor', u) : null))))) : null,
       h('div.split.mt',
         h('section.card', h('span.eyebrow', 'Data source'), h('h2', { style: { margin: '6px 0 10px' } }, 'Simulation or live hardware'),
           source,

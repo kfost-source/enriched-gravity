@@ -219,3 +219,30 @@ test('the wait after too many requests goes on while the computer of the hub sle
   await hub.sleep(61 * SECOND);
   assert.equal((await node.sync({ values: {} })).status, 200);
 });
+
+test('what a controller sends and the project does not have is offered, and nothing is added by itself', async (t) => {
+  const { hub, owner, id, node } = await live(t);
+  const project = async () => (await owner.call('GET', `/api/projects/${id}`)).data.project, unused = async () => (await project()).nodeList[0].unused;
+  const before = (await project()).channelDefs, stream = await owner.listen(t, id);
+  await node.sync({ values: { tank_level: 50, refill: false } });
+  assert.deepEqual(await unused(), []);
+  const values = { tank_level: 50, fan: false, room: [21.5, 75], 'not a key': 1, Big: 1, text: 'x', none: null, __proto__x: 1 };
+  await node.sync({ values, outputs: ['fan'] });
+  assert.deepEqual(await unused(), [{ key: 'fan', type: 'boolean', kind: 'actuator' }, { key: 'room', type: 'number', kind: 'sensor' }]);
+  const told = () => stream.all.filter((e) => e.event === 'nodes').length;
+  await stream.until(told);
+  const news = told();
+  for (const outputs of [['fan'], ['fan']]) await node.sync({ values, outputs });
+  assert.equal(told(), news, 'an open page is told once');
+  await node.sync({ values: { fan: false } });
+  assert.deepEqual((await unused())[0], { key: 'fan', type: 'boolean', kind: null }, 'an older program does not say what it is');
+  assert.deepEqual((await project()).channelDefs, before);
+  await node.sync({ values: Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`k${i}`, i])), outputs: 'k1' });
+  assert.equal((await unused()).length, 40);
+  await hub.advance(2 * MINUTE);
+  assert.deepEqual(await unused(), [], 'gone with the controller');
+  await node.sync({ values, outputs: ['fan'] });
+  assert.equal((await owner.call('PATCH', `/api/projects/${id}`, { sim: true })).status, 200);
+  await node.sync({ values, outputs: ['fan'] });
+  assert.equal((await unused()).length, 2, 'in Simulation too');
+});

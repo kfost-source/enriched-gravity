@@ -133,7 +133,7 @@ X-EG-Signature: <64 hex characters>
 { "values": { "tank_level": 71.4, "valve_open": 25 }, "acks": ["c_9f2…"], "describe": false, "limits": 0 }
 ```
 
-- `values`: current readings and actuator states. Keys that are not channels of the project are ignored.
+- `values`: current readings and actuator states. Keys that are not channels of the project are only offered to the owner.
   Send on/off sensors every time, not only when they change.
   A reading that is not from now goes with its age: `[21.5, 75]` was true 75 seconds ago, and `[21.5, null]` at a time nobody knows. The age is in whole seconds,
   from 2 on, and one of more than 30 days counts as unknown. A reading without an age is from now. If a round of your node can take longer than that,
@@ -146,6 +146,8 @@ X-EG-Signature: <64 hex characters>
   The hub shows it to the owner as plain text, up to 160 characters, so keep passwords, paths and addresses out of it. `eg_node.py`
   sends only reasons of its own, with the names of your sensors and outputs. What a driver says stays in its log. For an "off" it changes nothing: that is repeated until you confirm it.
 - `describe` (optional): when `true`, the reply also lists the project's channels.
+- `outputs` (optional): the keys in `values` that this node can switch. The hub offers what a node sends and the project does not have yet on the Hardware tab,
+  as a sensor or as an output. It adds nothing by itself.
 - `limits` (optional): the revision of the limits this node has, or 0. Send it only if the node enforces them.
 - `refusedLimits` (optional): why the node cannot keep the limits it was sent, `"too_large"` or `"not_understood"`. The hub shows it to the
   owner. Until it is solved, let nothing be switched on. Leave `limits` out, or go on sending the revision you still keep: the hub then

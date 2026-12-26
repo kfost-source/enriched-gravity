@@ -223,6 +223,13 @@ def key_for(label, taken):
 
 
 def command_find(args):
+    problem = find(args)
+    if not problem:
+        print("\nNext: python3 devices.py approve %s" % args.out)
+    return problem
+
+
+def find(args):
     if os.path.lexists(args.out):
         raise DeviceError("%s is already there. Choose another name with --out" % args.out)
     if args.ca_file and not os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(args.out)), args.ca_file)):
@@ -269,8 +276,9 @@ def find_in_home_assistant(args):
     return choose([f for f in found if f["output"]], {"homeassistant": server}, args.out, "Home Assistant knows no switch, light or fan.")
 
 
-def choose(found, io, out, hint):
-    """Ask which of them to use, and write devices.json."""
+def choose(found, io, out, hint, old=None):
+    """Ask which of them to use, and write devices.json. `old` is what it holds now, if they are to be added to that."""
+    kept, servers = (old["devices"], old.get("io", {})) if old else ([], {})
     good = [f for f in found if "problem" not in f]
     for n, f in enumerate(good, 1):
         print("%4d  %s %s%s" % (n, "SWITCH " if f["output"] else "reading", f["label"], " (%s)" % f["unit"] if f["unit"] else ""))
@@ -283,9 +291,13 @@ def choose(found, io, out, hint):
         print("Nothing found that can be used. %s See DEVICES.md." % hint)
         return 1
     chosen = [good[n - 1] for n in ask("\nWhich ones? Numbers, or all: ", numbers(len(good)))]
-    if not 0 < len(chosen) <= 40:
-        raise DeviceError("choose 1 to 40, so nothing was written")
-    devices, taken = [], set()
+    if not 0 < len(chosen) <= 40 - len(kept):
+        raise DeviceError("choose 1 to %d, so nothing was written" % (40 - len(kept)))
+    for kind in [k for k in io if any(f["driver"].startswith(k) for f in chosen)]:
+        if servers.get(kind, io[kind]) != io[kind]:
+            raise DeviceError("%s has another address or other settings for \"%s\". Put that right there by hand first, so nothing was written" % (out, kind))
+        servers = dict(servers, **{kind: io[kind]})
+    devices, taken = [], {name for d in kept for name in [d["id"], *d["channels"].values()]}
     for f in chosen:
         key = key_for(f["label"], taken)
         entry = {"id": key, "driver": f["driver"], "settings": f["settings"], "channels": {f["point"]: key}}
@@ -293,14 +305,17 @@ def choose(found, io, out, hint):
             entry["limits"] = {f["point"]: {"maxOnSec": ask("%s: the longest it may stay on, in seconds, or none for no limit: " % f["label"], longest_run)}}
         devices.append(entry)
     try:
-        with open(out, "x", encoding="utf-8", newline="\n") as fh:
-            fh.write(json.dumps({"interface": INTERFACE, "devices": devices, "io": io}, indent=2, ensure_ascii=False) + "\n")
+        if old and os.path.lexists(out + ".new"):
+            os.unlink(out + ".new")  # left by a start that was cut off
+        with open(out + ".new" if old else out, "x", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps({"interface": INTERFACE, "devices": kept + devices, "io": servers}, indent=2, ensure_ascii=False) + "\n")
+        if old:
+            os.replace(out + ".new", out)
     except OSError as e:
         raise DeviceError("cannot write %s: %s" % (out, e.strerror))
     print("\nWritten: %s\nYour project needs these channels, with exactly these keys:" % out)
     for f, entry in zip(chosen, devices):
         print("  %-36s %s, %s%s" % (entry["id"], "output" if f["output"] else "sensor", "on/off" if f["type"] == "boolean" else "number", ", " + f["unit"] if f["unit"] else ""))
-    print("\nNext: python3 devices.py approve %s" % out)
     return 0
 
 
