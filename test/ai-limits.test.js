@@ -50,7 +50,7 @@ function project({ aiControl = true, sim = true } = {}) {
   const { id } = owner('POST /api/projects', {}, { name: 'Tank', tier: 1 }).project;
   owner('PUT /api/projects/:id/design', { id }, { channels: outputs });
   owner('PATCH /api/projects/:id', { id }, { aiControl, sim });
-  return { id, set: (...channels) => ai('set_channels', { project_id: id, channels }), send: (channel, value) => ai('send_command', { project_id: id, channel, value, source: sim ? 'simulation' : 'live hardware' }) };
+  return { id, set: (...channels) => ai('set_channels', { project_id: id, revision: col.projects.get(id).revision, channels }), send: (channel, value) => ai('send_command', { project_id: id, channel, value, source: sim ? 'simulation' : 'live hardware' }) };
 }
 
 test('an AI connection cannot widen a limit and then use it', () => {
@@ -129,12 +129,13 @@ test('an output keeps the name, unit and step that the owner knows', () => {
   for (const how of [{ sim: true }, { sim: false }, { sim: false, aiControl: false }]) {
     const p = project(off);
     assert.equal(p.set(named, light, level), 'ok', 'free to design in Simulation, with AI control off');
-    owner('PATCH /api/projects/:id', { id: p.id }, { aiControl: true, ...how });
+    const { takenAwayPrint: seen } = owner('GET /api/projects/:id', { id: p.id }).project;
+    owner('PATCH /api/projects/:id', { id: p.id }, { aiControl: true, ...how, seen });
     for (const change of [{ label: 'Fan' }, { label: undefined }, { unit: '%' }, { step: 30 }, { step: undefined }, { precision: 0 }]) {
       assert.match(p.set({ ...named, ...change }, light, level), /^error output_limits: .*name.*pump/, JSON.stringify([how, change]));
     }
     assert.match(p.set({ ...named, label: 'light' }, { ...light, label: 'Main pump' }, level), /^error output_limits/, 'names swapped');
-    assert.equal(p.set({ ...named, group: 'Water' }, light, { ...level, label: 'Tank level', unit: 'cm' }), 'ok');
+    assert.equal(p.set({ ...named, ...(how.sim && { group: 'Water' }) }, light, { ...level, ...(how.sim && { group: 'Water', label: 'Tank level', unit: 'cm' }) }), 'ok');
     owner('PUT /api/projects/:id/design', { id: p.id }, { channels: [{ ...named, label: 'Pump 1', unit: '%', step: 1 }, light, level] });
     assert.equal(col.projects.get(p.id).channels[0].label, 'Pump 1', 'the owner may');
   }

@@ -92,6 +92,38 @@ export async function connectChecks(fx, check, shots, axe) {
         await page.until(`${asked} && document.querySelector('.modal .error').innerText.includes('Choose if it should show live hardware')`, 'the question');
         assert.equal(await simulated(late), true, 'nothing was switched');
       });
+      await check(`${size}: what an AI connection took away is asked about before live hardware`, async () => {
+        const simulated = async (p) => (await hub.call('GET', `/api/projects/${p.id}`)).project.sim;
+        const { token } = await hub.call('POST', '/api/ai/tokens', { name: `Agent (${size})`, scopes: ['read', 'design'], days: 1 });
+        const p = await hub.project(`Redesigned (${size})`), gone = p.channelDefs.find((c) => c.kind === 'sensor');
+        const { result } = await fetch(`${hub.origin}/mcp`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'set_channels', arguments: { project_id: p.id, revision: p.revision, channels: p.channelDefs.filter((c) => c !== gone).map(({ sim, ...c }) => c) } } }),
+        }).then((r) => r.json());
+        assert.equal(result.isError, false, result.content[0].text);
+        const question = `[...document.querySelectorAll('.modal')].some((m) => m.innerText.includes('Use live hardware with these changes?') && m.innerText.includes(${JSON.stringify(gone.label)}))`;
+
+        await page.goto(`${hub.origin}/#/p/${p.id}/hardware`);
+        await press('.seg button', 'Live hardware');
+        await page.until(question, 'the question on the Hardware tab');
+        await look('taken-away');
+        await press('.modal .actions button', 'Cancel');
+        await page.until(`!document.querySelector('.modal')`);
+        assert.equal(await simulated(p), true);
+        assert.match(await page.eval(`document.querySelector('.seg [aria-pressed="true"], .seg [aria-checked="true"], .seg .on')?.innerText ?? ''`), /Simulation/, 'the switch goes back');
+
+        const { link, secret } = await hub.call('POST', `/api/projects/${p.id}/links`, { name: 'Meter' });
+        await post(`${hub.origin}/api/in/${secret}`, { power: '312 W' });
+        await page.goto(`${hub.origin}/#/p/${p.id}/hardware`);
+        await press('.linked button', 'Choose what to show');
+        await page.until(`document.querySelector('.modal .found li')`);
+        await press('.modal .btn.primary', 'Add 1 to the dashboard');
+        await page.until(question, 'the question while readings are chosen');
+        await page.eval(`([...document.querySelectorAll('.modal')].at(-1).querySelector('.actions button:last-child').click(), 1)`);
+        await page.until(`!document.querySelector('.modal')`);
+        assert.equal(await simulated(p), false);
+        assert.ok(link.id);
+      });
       await check(`${size}: connect a program with a code`, async () => {
         await page.eval(`(location.hash = '#/p/${project.id}/hardware', 1)`);
         await press('.connect .choice', 'A program fetches them');

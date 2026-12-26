@@ -27,6 +27,7 @@ test('the key tells them apart where devices cannot', () => {
   const odd = [ch('a', 'Pump'), ch('b', 'Pump'), ch('c', 'Pump (Plug)')];
   assert.equal(new Set(told(odd, [{ name: 'Plug', channels: ['a'] }]).map((c) => c.label)).size, 3);
   assert.deepEqual(namesIn({ channelDefs: channels.slice(0, 2) }).map((c) => c.from), ['a', 'b'], 'a copy that was saved for later knows no devices');
+  assert.deepEqual([...origins(channels.slice(0, 2), [{ name: 'Old' }, { name: 'Board', channels: ['a'] }]).values()], ['Board', 'b'], 'a device without a list');
 });
 
 test('a taken name gets another one offered', () => {

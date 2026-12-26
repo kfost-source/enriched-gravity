@@ -36,7 +36,7 @@ const add = (id, channel) => call(`POST ${CH}`, { id }, { revision: rev(id), cha
 const edit = (id, key, channel) => call(`PATCH ${CH}/:key`, { id, key }, { revision: rev(id), channel }).change;
 const remove = (id, key) => call(`POST ${CH}/:key/remove`, { id, key }, { revision: rev(id) }).change;
 const design = (id, d) => call('PUT /api/projects/:id/design', { id }, d);
-const ai = (id, d) => applyDesign(col.projects.get(id), d, 'ai:Claude');
+const ai = (id, d) => applyDesign(col.projects.get(id), d, 'ai:Claude', '', rev(id));
 const live = (id, enabled) => call('PATCH /api/projects/:id', { id }, { sim: enabled });
 const list = (id) => call(`GET ${BACK}`, { id }).changes;
 const ask = (id, change) => call(`GET ${BACK}/:change`, { id, change: String(change) });

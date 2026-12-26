@@ -133,7 +133,7 @@ Each connection holds only the permissions you tick:
 | Permission | Allows |
 |---|---|
 | **Read** | See projects, briefs, designs and live readings. |
-| **Design** | Replace a project's twin, channels and build guide with validated data. |
+| **Design** | Replace a project's twin, channels and build guide with validated data. On live hardware it can add sensors, but not remove or change those that are there. |
 | **Control** | Send actuator commands, and only in projects where you also switched on *Let AI agents send commands*. Off by default. |
 
 > **How the "AI builds the model" feature stays safe.** The agent never sends code, HTML or

@@ -15,6 +15,7 @@ import { view } from './projects.js';
 import { safeOf } from './limits.js';
 import { broadcast, commandWaits, forgetReading, noPressBefore, recall, restSimulated, runWaits, safeValues, stillRuns } from './telemetry.js';
 import { saveWords } from './last-words.js';
+import { differences, seenByOwner, unlikeKnown } from './watched.js';
 
 const refuse = (status, code, message) => { throw new HttpError(status, code, message); };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -113,6 +114,9 @@ export function registerDesignBack(route) {
     }
     const next = new Set(to.channels.map((c) => c.key)), outputs = [...to.added, ...to.changed].filter(isOutput);
     return {
+      // Those that change, and those that come back unlike the owner knew them.
+      details: [...differences(p.channels, to.channels).filter((x) => next.has(x.key)), ...unlikeKnown(p, to.added)
+        .filter((x) => to.added.some((c) => c.key === x.key))].map((x) => `${x.label}: ${x.what}`),
       revision: p.revision, aiControl: !!p.aiControl, what: to.what, added: to.added.map(label), changed: to.changed.map((c) => (p.channels.find((x) => x.key === c.key).label)), removed: to.removed.map(label),
       order: !same(p.channels.filter((c) => next.has(c.key)).map((c) => c.key), to.channels.filter((c) => p.channels.some((x) => x.key === c.key)).map((c) => c.key)), scene: !same(to.scene, p.scene), guide: !same(to.guide, p.guide), ai: p.aiControl ? outputs.map(label) : [],
     };
@@ -124,11 +128,13 @@ export function registerDesignBack(route) {
     const other = ctx.body.aiControl !== undefined && ctx.body.aiControl !== !!p.aiControl;
     if (ctx.body.revision !== p.revision || other) refuse(409, 'design_changed', 'The project was changed meanwhile, in another window or by an AI. Look at it again, then try once more.');
     const { said, channels, scene, guide, added, removed, rest, checked } = plan(p, id);
+    const all = changesOf(p.id), byHand = all.every((c) => c.id < id || (c.actor === 'owner' && c.how === 'hand'));
+    const back = { byHand, ai: all.some((c) => c.actor !== 'owner') };
     let change;
     saveDesign(p, checked, () => {
       change = keepBefore(p, { channels, scene, guide }, { ts: S.now(), how: 'back', what: said });
       if (change === null) return;
-      col.projects.update(p.id, { channels, scene, guide, revision: p.revision + 1, updated: S.now() });
+      col.projects.update(p.id, { channels, scene, guide, watched: seenByOwner(p, channels, back), revision: p.revision + 1, updated: S.now() });
       audit('owner', 'design_updated', `${p.name}: ${said}`, ctx.ip);
     });
     if (change === null) return { project: view(p), change };

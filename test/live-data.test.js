@@ -490,11 +490,11 @@ test("no detour lets an agent remove or undo the owner's \"off\"", (t) => {
   const b = agent(['read', 'design']);
   const channels = col.projects.get(p.id).channels.map(({ sim: _, ...c }) => c);
   for (const change of [channels.filter((c) => c.key !== 'valve_open'), channels.map((c) => (c.key === 'valve_open' ? { ...c, min: 5 } : c))]) {
-    assert.throws(() => b.tool('set_channels', { project_id: p.id, channels: change }), /output_limits/);
+    assert.throws(() => b.tool('set_channels', { project_id: p.id, revision: col.projects.get(p.id).revision, channels: change }), /output_limits/);
   }
   assert.deepEqual(p.sync(), [0]);
   p.source(true);
-  b.tool('set_channels', { project_id: p.id, channels: channels.filter((c) => c.key !== 'valve_open') });
+  b.tool('set_channels', { project_id: p.id, revision: col.projects.get(p.id).revision, channels: channels.filter((c) => c.key !== 'valve_open') });
 });
 
 test('an "off" finds its controller even if the reading of that output is missing', () => {

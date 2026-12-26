@@ -11,6 +11,7 @@ import { noteReadings } from '../offline.js';
 import { dropdown } from '../popup.js';
 import { namesIn } from '../names.js';
 import { connected } from '../connected.js';
+import { goLive } from '../live.js';
 
 const MANY = 12; // from here on, a dashboard has a search and a compact view
 const MAIN = [
@@ -737,7 +738,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
       const real = !project.sim && [...(project.linkList || []), ...project.nodeList].some((x) => x.lastSeen);
       if (v === 'sim' && real && !(await confirmDialog('Go to Simulation?', 'Every page of this project will then show made-up values. What your equipment sends is ignored until you come back, which leaves a gap in the history and ends the open alerts about readings. Outputs that still run are told to go to their safe value.', 'Show made-up values'))) return source.set('live');
       try {
-        await api.patch(`/api/projects/${id}`, { sim: v === 'sim' });
+        if (v === 'sim') await api.patch(`/api/projects/${id}`, { sim: true });
+        else if (!(await goLive(id))) return source.set('sim');
         toast(v === 'sim' ? 'Simulation is on: all values are made up' : 'Listening for live hardware', 'ok');
       } catch (e) {
         source.set(project.sim ? 'sim' : 'live');

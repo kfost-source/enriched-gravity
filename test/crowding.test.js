@@ -261,7 +261,7 @@ test('names cannot break a history or read as something else', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
   const { id } = await owner.project();
   const { token } = await owner.token(['read', 'design']);
-  const set = (channel) => hub.tool(token, 'set_channels', { project_id: id, channels: [channel] });
+  const set = (channel) => hub.setChannels(token, id, [channel]);
   assert.match((await set({ key: 'constructor', kind: 'sensor' })).text, /reserved word/);
   assert.equal((await set({ key: 'pump', kind: 'actuator', label: 'Pump \u202eno\u2066 \u200fx\u061c\u200b\ufeff' })).isError, false);
   assert.equal((await owner.call('GET', `/api/projects/${id}`)).data.project.channelDefs[0].label, 'Pump no x');

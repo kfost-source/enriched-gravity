@@ -102,6 +102,10 @@ An agent describes a project as JSON: channels, 3D parts, dashboard and guide. `
 checks every field against a list and refuses what it does not know. The page draws the result
 itself. Nothing an agent sends is ever run, or put into the page as HTML.
 
+A list of channels from an agent has to name the revision it was made from, or it is refused. What the owner relies on
+is in `server/watched.js`: on live hardware an agent can add sensors, but not change those that are there. In Simulation
+it can, and the project remembers what the owner had (`watched`), so that the owner is asked before it goes live.
+
 ## The page
 
 - `h()` in `public/js/dom.js` makes elements. The browser policy forbids inline scripts, inline

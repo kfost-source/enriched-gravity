@@ -506,7 +506,7 @@ test('an AI connection cannot run a pump or the mixer with a new design, nor end
   const { hub, owner, id, P, ok, get, command, value, phase, plan } = await setUp(t);
   const { token } = await owner.token(['read', 'design', 'control']);
   const ai = (name, args) => hub.tool(token, name, { project_id: id, ...args });
-  const redesign = (change) => ai('set_channels', { channels: CHANNELS.map((c) => ({ ...c, ...change[c.key] })) });
+  const redesign = (change) => hub.setChannels(token, id, CHANNELS.map((c) => ({ ...c, ...change[c.key] })));
   await phase('dosing');
   await redesign({});
   await hub.live(3);
