@@ -113,7 +113,7 @@ test('a restore does not refresh a daily limit, and never sends a controller an 
   await owner.stepUp();
   const node = await NodeClient.add(hub, owner, base.split('/').at(-1));
   await node.sync({ values: { refill: 0 } });
-  await put({ limits: { refill: { maxDailySec: 30 } } });
+  await put({ timeZone: hub.noonZone(), limits: { refill: { maxDailySec: 30 } } });
   await backup();
   assert.equal((await post('commands', { channel: 'refill', value: 1, source: LIVE })).status, 200);
   let on = 0;

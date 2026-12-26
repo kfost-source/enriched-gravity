@@ -36,7 +36,7 @@ async function setUp(t, channel = motor) {
     limit: async (motor, more) => {
       await owner.stepUp();
       const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
-      const r = await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, ...more, limits: { motor } } });
+      const r = await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, timeZone: hub.noonZone(), ...more, limits: { motor } } });
       assert.equal(r.status, 200, r.text);
     },
     /** An "off" of the owner that waits for a controller that has gone: A ran it, and B confirms. */
@@ -196,7 +196,7 @@ test('a report of "off" from before is not enough to move the safe value', async
 
 test('a confirmed "off" from before the clock was set back does not count again when the clock has caught up', async (t) => {
   const { hub, A, press, limit, owner, base } = await setUp(t, pump);
-  await limit({ maxOnSec: 3600 }, { timeZone: hub.noonZone() });
+  await limit({ maxOnSec: 3600 });
   await A.sync(false);
   await press(0);
   await A.confirm(false);
@@ -683,7 +683,7 @@ for (const [name, off] of Object.entries(OFFS)) test(`${name} still reaches a co
 });
 test('a repeated "off" does not count as running time of an output that is off', async (t) => {
   const x = await halfDone(t), { hub, owner, base, B, press, limit } = x;
-  await limit({ maxOnSec: 600, maxDailySec: 1200, restSec: 60 }, { timeZone: hub.noonZone() });
+  await limit({ maxOnSec: 600, maxDailySec: 1200, restSec: 60 });
   for (let i = 0; i < 8; i++) { await hub.live(10); await B.confirm([0, 5]); }
   const time = async () => (await owner.call('GET', `${base}/automation`)).data.outputs.motor.todayMs, before = await time();
   await press(0);

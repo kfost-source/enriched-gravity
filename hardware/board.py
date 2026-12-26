@@ -187,7 +187,8 @@ def eg_read():
     print(json.dumps([values, problems]))
 '''
 # It waits a moment, so that the sign that it was taken in still gets out.
-RESET = "import machine\ntry:\n    import time\n    time.sleep(0.2)\nexcept Exception:\n    pass\nmachine.reset()"
+# Nor does a Ctrl+C that comes meanwhile, which is not an Exception, keep the board from starting afresh.
+RESET = "import machine\ntry:\n    import time\n    time.sleep(0.2)\nexcept BaseException:\n    pass\nmachine.reset()"
 # How MicroPython tells of an error: with a trace, or in short if memory is short. It can come right after what something else
 # has printed on the same line.
 ERROR = re.compile(rb"(Error|Exception|Interrupt|Exit)(:|\r?$)", re.M)
@@ -356,6 +357,7 @@ class Board:
 
     def enter(self, seconds=21):
         """Stop what runs on the board, and be ready to run something there. Returns what it said."""
+        self.heard += self.buffer.decode("utf-8", "replace")  # a warning may be in it
         self.buffer, said = b"", b""
         begun = time.monotonic()
         asked = None
@@ -391,7 +393,8 @@ class Board:
             if time.monotonic() > end:
                 raise NoAnswer("the board stopped answering")
             self.fill()
-        self.buffer = self.buffer.partition(b"R\x01")[2]
+        before, _, self.buffer = self.buffer.partition(b"R\x01")
+        self.heard += before.decode("utf-8", "replace")
         window = left = int.from_bytes(self.take(2), "little")
         sent, end = 0, time.monotonic() + 30
         while sent < len(data):
@@ -413,18 +416,19 @@ class Board:
         if whole:
             self.until(b"\x04", 10)
             self.taken = True
-        out, wrong = self.until(b"\x04", seconds), self.until(b"\x04", 5)
+        out = self.until(b"\x04", seconds)
+        self.taken = False  # it has ended, so if it was to start the board afresh, it did not
+        wrong = self.until(b"\x04", 5)
         self.until(b">", 5)
         if wrong and (ERROR.search(wrong) or b"Traceback (" in wrong or not whole):  # and not only a line of something else on the board
-            self.taken = False  # not carried out, or not to its end
-            lines = wrong.strip().split(b"\n")
+            lines = wrong.strip(b"\r\n").split(b"\n")
             line = next((line for line in reversed(lines) if ERROR.search(line)), lines[-1]).decode("utf-8", "replace")
-            raise DeviceError("the board says: " + self.hide(line.strip())[:300])
+            raise DeviceError("the board says: " + self.hide(line).strip()[:300])  # hidden first: a password can end in a space
         return out.decode("utf-8", "replace")
 
     def ask(self, code, seconds=LINE_SECONDS, proper=lambda answer: True):
         """Run it, and return the JSON it printed: the last line that is a `proper` answer. The board can say anything."""
-        lines = self.run(code, seconds).strip().split("\n")
+        lines = self.run(code, seconds).strip("\r\n").split("\n")
         for line in reversed(lines):
             try:
                 answer = json.loads(line)
@@ -432,7 +436,7 @@ class Board:
                     return answer
             except (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError):
                 continue
-        raise DeviceError("the board answered something unexpected: " + self.hide(lines[-1])[:200])
+        raise DeviceError("the board answered something unexpected: " + self.hide(lines[-1]).strip()[:200])
 
     def check(self):
         """Is it still the board that the owner agreed to? Another one may be on the same port by now."""
@@ -1249,7 +1253,7 @@ class Setup:
             for one in whole:
                 if b"[board] connected to the hub" in one:
                     return True
-                text = self.board.hide(one.decode("utf-8", "replace").strip())
+                text = self.board.hide(one.decode("utf-8", "replace")).strip()
                 if text:
                     print("  the board: %s" % text[:300])
                 # Its program goes on after most of these, and tries again by itself.

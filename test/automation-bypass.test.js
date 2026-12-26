@@ -461,7 +461,7 @@ test('a dial that never reports its exact lowest value can be started again', as
 
 test('Simulation and live hardware keep their own running times, and an "on" after the switch stays on', async (t) => {
   const { hub, owner, base, put, command, controller, until, on, value } = await setUp(t);
-  await put({ limits: { refill: { maxDailySec: 30 } }, programs: [program({ output: 'valve_open', value: 50 })] });
+  await put({ timeZone: hub.noonZone(), limits: { refill: { maxDailySec: 30 } }, programs: [program({ output: 'valve_open', value: 50 })] });
   await on();
   await command('refill', 1);
   await until(async () => (await owner.call('GET', `${base}/automation`)).data.outputs.refill.todayMs, 'counting');

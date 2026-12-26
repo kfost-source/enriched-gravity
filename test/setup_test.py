@@ -654,6 +654,52 @@ class TheWholeWay(Rig):
                 self.assertEqual(one.reset(), taken)
                 self.assertIsNone(one.port)
 
+    def scripted(self, said, then):
+        """A board that takes in what it is sent, says `said`, and then nothing, or `then` is raised."""
+        one, port = board.Board(mock.Mock, sleep=lambda s: None), mock.Mock()
+        port.read.side_effect = [b"noise R\x01\x00\x10", b"\x04" + said, then, then, then]
+        port.write.side_effect = None
+        one.port = port
+        return one
+
+    def test_a_restart_that_has_ended_is_none_also_if_its_error_does_not_arrive(self):
+        for then in (eg_serial.Gone("x"), KeyboardInterrupt(), board.NoAnswer("x")):
+            for said, certain in ((b"", True), (b"\x04", False), (b"\x04MemoryErr", False), (b"\x04MemoryError: \r\n\x04", False)):
+                one = self.scripted(said, then)
+                with self.subTest(then=repr(then), said=said):
+                    try:
+                        self.assertEqual(one.reset(), certain)
+                    except KeyboardInterrupt:
+                        self.assertEqual(one.taken, certain)
+
+    def test_a_warning_before_an_answer_is_kept(self):
+        one = board.Board(mock.Mock)
+        one.port = mock.Mock()
+        one.buffer = b"[fail-safe] FAILED\r\nR\x01\x00\x10\x04\x04\x04>"
+        one.run("1")
+        self.assertIn("FAILED", one.heard)
+        one.heard, one.buffer = "", b"[fail-safe] FAILED"
+        one.port.write.side_effect = eg_serial.Gone("x")
+        self.assertRaises(eg_serial.Gone, one.enter)
+        self.assertIn("FAILED", one.heard)
+
+    def test_a_password_that_ends_in_spaces_is_hidden(self):
+        one = board.Board(mock.Mock)
+        one.port, one.secrets = mock.Mock(), ["pass word  "]
+        for answer, words in ((b"\x04OSError: cannot join with pass word  \r\n\x04>", r"cannot join with \(hidden\)$"), (b"pass word  \r\n\x04\x04>", r"unexpected: \(hidden\)$")):
+            one.buffer = b"R\x01\x00\x10\x04" + answer
+            with self.subTest(answer):
+                self.assertRaisesRegex(board.DeviceError, words, one.ask, "1")
+
+    def test_a_ctrl_c_does_not_keep_the_board_from_starting_afresh(self):
+        started = mock.Mock()
+        with mock.patch.dict(sys.modules, machine=mock.Mock(reset=started)), mock.patch("time.sleep", side_effect=KeyboardInterrupt):
+            try:
+                exec(board.RESET, {})
+            except KeyboardInterrupt:
+                self.fail("it was broken off")
+        started.assert_called_once_with()
+
     def test_what_the_board_said_before_its_port_is_opened_again_is_kept(self):
         one = board.Board(mock.Mock, sleep=lambda s: None)
         one.buffer = b"[fail-safe] FAILED, will try again"
