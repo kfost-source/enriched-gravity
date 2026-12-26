@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A real hub in its own process, on a free port, with its own temporary data folder and a
 // clock the test controls. Settings of a hub on this computer are never passed on.
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { once } from 'node:events';
@@ -359,6 +360,18 @@ export class Browser {
       atEnd(t, () => req.destroy());
     });
   }
+}
+
+/**
+ * Remove a controller whose outputs may still run. The hub allows that only once the controller has gone quiet,
+ * so its time moves on for that if it has to.
+ */
+export async function removeNode(hub, owner, id) {
+  const running = async () => (await owner.call('GET', `/api/nodes/${id}/running`)).data.outputs;
+  if ((await running()).some((o) => o.reachable)) await hub.advance(21_000);
+  const r = await owner.call('DELETE', `/api/nodes/${id}`, { accepted: (await running()).map((o) => o.key) });
+  assert.equal(r.status, 200, r.text);
+  return r;
 }
 
 /** A controller that speaks the signed protocol of hardware/README.md. */

@@ -108,6 +108,6 @@ function play(seed) {
 
 test(`${RUNS} random runs: nothing goes on running after an "off", a limit or the emergency stop`, () => {
   const done = {};
-  for (let i = FIRST; i < FIRST + RUNS; i++) { const how = play(i); for (const { id } of col.projects.all()) call('DELETE /api/projects/:id', { id }); done[how] = (done[how] || 0) + 1; }
+  for (let i = FIRST; i < FIRST + RUNS; i++) { const how = play(i); for (const { id, channels } of col.projects.all()) call('DELETE /api/projects/:id', { id }, { accepted: channels.map((c) => c.key) }); done[how] = (done[how] || 0) + 1; }
   assert.ok(done.press && done.stop && done.limit, JSON.stringify(done));
 });

@@ -2,7 +2,7 @@
 // A restore ends in a restart and a new sign-in, so nobody is left to say how it went. This browser
 // remembers which backup was chosen (only its time), and tells the owner after signing in again.
 import { h, dateTime, modal } from './dom.js';
-import { api } from './api.js';
+import { api, session } from './api.js';
 
 const KEY = 'eg-restore', DAY = 86_400_000;
 
@@ -21,6 +21,16 @@ export function chosenRestore() {
   } catch {
     return null;
   }
+}
+
+/** After signing in with a recovery code: how many are left, and what can be done now without the authenticator app. */
+export function tellRecovery(r) {
+  if (r?.method !== 'recovery' || !session.state?.authenticated) return;
+  const left = r.recoveryLeft, few = left < 3;
+  modal({ title: 'You used a recovery code', body: h('div.col',
+    h('p', left ? `It is used up now. ${left} ${left === 1 ? 'is' : 'are'} left.` : 'It was the last one. Without new ones, only your authenticator app lets you in.'),
+    h('p.muted', `For the next ${session.state.stepUpMinutes ?? 10} minutes you are not asked for an authenticator code, so you can make ten new recovery codes on the Security page. The old ones stop working then.`)),
+  actions: [{ label: 'Later' }, { label: 'Open Security', kind: few ? 'primary' : '', run: (close) => { close(); location.hash = '#/security'; } }] });
 }
 
 /** After signing in: say that the backup is back, if the hub's own log says so. */

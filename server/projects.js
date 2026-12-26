@@ -10,7 +10,7 @@ import { checkDesign, checkSource, hasLimits, saveDesign } from './automation.js
 import { outputFacts } from './automation-format.js';
 import { keepBefore, keysKept, nextRevision, wouldClose } from './design-history.js';
 import { hasDosing, reliesOn } from './dosing-hub.js';
-import { latest, broadcast, deleteProjectData, forgetProject, forgetReading, redesignSim, switchSource, linksOf, nodeView, quietOf, recall, safeUnknown, safeValues } from './telemetry.js';
+import { latest, broadcast, checkAllOff, mayStillRun, deleteProjectData, forgetProject, forgetReading, redesignSim, switchSource, linksOf, nodeView, quietOf, recall, safeUnknown, safeValues } from './telemetry.js';
 import { hubClock } from './clock.js';
 import { saveWords } from './last-words.js';
 import { allSeen, differences, inWords, seenByOwner, takenAway, takenAwayPrint, touched } from './watched.js';
@@ -385,8 +385,11 @@ export function registerProjects(route) {
     return { project: view(p) };
   });
 
+  route('GET', '/api/projects/:id/running', { auth: 'session' }, (ctx) => ({ outputs: mayStillRun(get(ctx)) }));
+
   route('DELETE', '/api/projects/:id', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const p = get(ctx);
+    checkAllOff(p, null, ctx.body.accepted);
     transaction(() => {
       deleteProjectData(p.id);
       col.projects.del(p.id);

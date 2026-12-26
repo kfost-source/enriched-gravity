@@ -258,8 +258,21 @@ function tryWrite(fn) {
 /* ---------- commands: bounded, attributable, and short-lived ---------- */
 
 /** automation.js checks every command here, and once more just before it is delivered. */
-let guard = { isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, replying: () => {}, acked: () => true, reported: () => {}, holders: () => [], done: () => [], askAnew: () => {}, refused: () => {}, rest: () => [], switched: () => {}, limitsFor: () => null, offConfirmed: () => {}, owed: () => false, unreadable: () => false, safeOf: (_project, c) => restValue(c), stopped: () => false, forPeople: () => false, overDay: () => null, simulated: () => {} };
+let guard = { mayStillRun: () => [], isSafe: (_project, c, value) => value === restValue(c), refuse: () => null, sent: () => {}, delivered: () => {}, replying: () => {}, acked: () => true, reported: () => {}, holders: () => [], done: () => [], askAnew: () => {}, refused: () => {}, rest: () => [], switched: () => {}, limitsFor: () => null, offConfirmed: () => {}, owed: () => false, unreadable: () => false, safeOf: (_project, c) => restValue(c), stopped: () => false, forPeople: () => false, overDay: () => null, simulated: () => {} };
 export const setOutputGuard = (g) => (guard = g);
+
+/** The outputs that may still run at one controller, or at all of the project. */
+export const mayStillRun = (project, node) => guard.mayStillRun(project, node ? [node] : col.nodes.all().filter((n) => n.projectId === project.id));
+/**
+ * Before controllers go: what they can still switch off comes first. Of the others nobody can tell, so the owner names them.
+ * @param accepted the keys of the outputs that the owner was told may still be on
+ */
+export function checkAllOff(project, node, accepted) {
+  const list = mayStillRun(project, node), names = (some) => some.map((o) => o.label).join(', ');
+  const first = list.filter((o) => o.reachable), rest = list.filter((o) => !Array.isArray(accepted) || !accepted.includes(o.key));
+  if (first.length) throw new HttpError(409, 'outputs_not_off', `Switch these off first, and wait until that is confirmed: ${names(first)}.`);
+  if (rest.length) throw new HttpError(409, 'outputs_unknown', `Nobody can say whether these are off: ${names(rest)}. The hub cannot switch them any more afterwards.`);
+}
 /** The settings cannot be read, so only the controllers know what is safe for real hardware. */
 export const safeUnknown = (project) => !project.sim?.enabled && guard.unreadable(project);
 /** What "off" means for each output: { channel: value }. */
@@ -801,9 +814,17 @@ export function registerTelemetry(route) {
     return { node: node.id, key, url: cfg.origin };
   });
 
+  route('GET', '/api/nodes/:id/running', { auth: 'session' }, (ctx) => {
+    const n = col.nodes.get(ctx.params.id), project = n && col.projects.get(n.projectId);
+    if (!project) throw new HttpError(404, 'not_found');
+    return { outputs: mayStillRun(project, n) };
+  });
+
   route('DELETE', '/api/nodes/:id', { auth: 'sudo', emptyOk: true }, (ctx) => {
     const n = col.nodes.get(ctx.params.id);
     if (!n) throw new HttpError(404, 'not_found');
+    const project = col.projects.get(n.projectId);
+    if (project) checkAllOff(project, n, ctx.body.accepted);
     const brought = [...(n.channels || []), ...Object.keys(n.words || {}), ...col.links.all().filter((l) => l.node === n.id).flatMap((l) => l.fields.map((f) => f.channel))];
     transaction(() => {
       col.nodes.del(n.id);

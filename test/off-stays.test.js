@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { cleanEnv, Hub, NodeClient, ROOT, MINUTE, endWith } from './support/hub.js';
+import { cleanEnv, Hub, NodeClient, ROOT, MINUTE, endWith, removeNode } from './support/hub.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const motor = (more) => ({ key: 'motor', label: 'Motor', kind: 'actuator', type: 'number', min: 0, max: 100, step: 1, ...more });
@@ -228,7 +228,7 @@ test('without a controller, "off" is worked out from the range as before', async
   await node.sync({ values: {} });
   assert.equal((await owned(motor({ min: 30 }))).error, 'off_would_move');
   await owner.stepUp();
-  assert.equal((await owner.call('DELETE', `/api/nodes/${node.id}`)).status, 200);
+  assert.equal((await removeNode(hub, owner, node.id)).status, 200);
   assert.equal((await owned(motor({ min: 30 }))).error, 'off_would_move', 'one was there once');
 });
 

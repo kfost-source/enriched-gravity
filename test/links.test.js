@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createBackup, keptData, prepareRestore, restoreNow, undoRestore } from '../server/backup.js';
 import { flatten, offered, readingOf, readings, suggest } from '../server/link-format.js';
 import { validateChannels } from '../server/schema.js';
-import { Browser, DAY, HOUR, Hub, MINUTE, NodeClient, SECOND, begin, hmac, sha256 } from './support/hub.js';
+import { Browser, DAY, HOUR, Hub, MINUTE, NodeClient, SECOND, begin, hmac, sha256, removeNode } from './support/hub.js';
 
 const read = (body, query = '') => Object.fromEntries([...flatten(Buffer.from(typeof body === 'string' ? body : JSON.stringify(body)), new URLSearchParams(query))].map(([k, r]) => [k, r.unit ? [r.value, r.unit] : r.value]));
 
@@ -293,7 +293,7 @@ test('a message that was still arriving counts for nothing once its address, pro
   // A controller is removed.
   const node = await NodeClient.add(hub, owner, id), said = { found: [{ name: 'door', type: 'boolean' }] }, ts = hub.now(), nonce = 'abcdefgh12345678';
   const sync = await slow('/api/node/v1/sync', said, { 'X-EG-Node': node.id, 'X-EG-Timestamp': String(ts), 'X-EG-Nonce': nonce, 'X-EG-Signature': hmac(node.key, `v1:${node.id}:${ts}:${nonce}:${sha256(JSON.stringify(said))}`) });
-  assert.equal((await owner.call('DELETE', `/api/nodes/${node.id}`, {})).status, 200);
+  assert.equal((await removeNode(hub, owner, node.id)).status, 200);
   assert.equal(await sync.end(), 401);
 
   // A pairing code is replaced by a newer one.
@@ -468,7 +468,7 @@ test('a controller names what it has found, and sends readings only for what the
   assert.equal((await say({ readings: { 'kitchen/temperature': 23 } })).commands.length, 1);
 
   assert.equal((await owner.call('DELETE', `/api/links/${l.id}`)).data.error, 'not_a_link');
-  await owner.call('DELETE', `/api/nodes/${node.id}`);
+  await removeNode(hub, owner, node.id);
   assert.deepEqual(await links(), []);
 });
 

@@ -122,6 +122,51 @@ export async function sourceChecks(fx, check, shots, axe) {
         await press('.modal .btn.primary', 'Save');
         await says('Warns when it is on for 10 minutes', '.widget[data-key="door"]');
       });
+      await check(`${size}: a project is deleted only after its running output is switched off`, async () => {
+        let on = 1;
+        const beat = async () => {
+          for (const c of (await sync({ values: { fan: on, door: 0 } })).commands) {
+            on = c.value;
+            await sync({ values: { fan: on, door: 0 }, acks: [c.id] });
+          }
+        };
+        const button = `[...document.querySelectorAll('.modal .actions button')].find((b) => b.innerText === 'Delete project')`;
+        await beat();
+        await go('settings');
+        await press('main .btn.danger', 'Delete');
+        await says('Not confirmed as off: Fan', '.modal');
+        assert.ok(await page.eval(`${button}.disabled`), 'it could be deleted while the fan runs');
+        await look('still-on');
+        await press('.modal .btn', 'Switch off now');
+        await says('waits for its answer', '.modal');
+        for (let i = 0; on && i < 50; i++) {
+          await beat();
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        assert.equal(on, 0, 'the controller was told');
+        await page.until(`!${button}.disabled`, 'the button after "off" is confirmed');
+        // It starts again while the window is open: it can be switched off again.
+        on = 1;
+        await beat();
+        await says('Not confirmed as off: Fan', '.modal');
+        await press('.modal .btn', 'Switch off now');
+        for (let i = 0; on && i < 50; i++) {
+          await beat();
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        assert.equal(on, 0, 'the controller was told again');
+        await page.until(`!${button}.disabled`, 'the button after the second "off"');
+        await press('.modal .actions button', 'Cancel');
+      });
+      await check(`${size}: the window to delete a project closes when somebody else has deleted it`, async () => {
+        const other = (await hub.call('POST', '/api/projects', { name: 'Spare', template: 'empty' })).project;
+        await page.eval(`(location.hash = '#/p/${other.id}/settings', 1)`);
+        await press('main .btn.danger', 'Delete');
+        await page.until(`document.querySelector('.modal')`);
+        await hub.call('DELETE', `/api/projects/${other.id}`, { accepted: [] });
+        await page.until(`!document.querySelector('.modal')`, 'the window to close');
+        await page.until(`location.hash === '#/'`, 'the overview');
+      });
       await page.close();
     }
   } finally {

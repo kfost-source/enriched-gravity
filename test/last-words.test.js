@@ -366,9 +366,9 @@ async function life({ dir, world: w }) {
       if (id === 'box') {
         for (const k of SENSORS) delete w.words[k][id];
         w.there[id] = false;
-        return void routes['DELETE /api/nodes/:id']({ params: { id }, ip: 'test' });
+        return void routes['DELETE /api/nodes/:id']({ params: { id }, body: {}, ip: 'test' });
       }
-      if (id === 'home') { routes['DELETE /api/nodes/:id']({ params: { id }, ip: 'test' }); w.there.home = false; } else routes['DELETE /api/links/:id']({ params: { id }, ip: 'test' });
+      if (id === 'home') { routes['DELETE /api/nodes/:id']({ params: { id }, body: {}, ip: 'test' }); w.there.home = false; } else routes['DELETE /api/links/:id']({ params: { id }, ip: 'test' });
       const name = id === 'home' ? 'wet' : id;
       for (const k of Object.keys(w.words[w.picked[name]] ?? {})) if (of(k) === name) delete w.words[w.picked[name]][k];
       w.picked[name] = null;

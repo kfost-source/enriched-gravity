@@ -2,7 +2,7 @@
 // Application shell and router.
 import { h, clear, icon, toast, errorState, busy, skipTo } from './dom.js';
 import { api, session, forgetAll, setUnattended, hubLost } from './api.js';
-import { tellRestored } from './restored.js';
+import { tellRecovery, tellRestored } from './restored.js';
 import { updateApp, savedCopy, eraseCopy, keepCopy } from './offline.js';
 import { connected } from './connected.js';
 import { homeView } from './views/home.js';
@@ -247,7 +247,7 @@ export async function start(background = false) {
       const { gateView } = await later.auth();
       if (mine !== run) return;
       document.title = `Sign in · ${APP}`;
-      clear(root).append(gateView(st, () => start()));
+      clear(root).append(gateView(st, (r) => start().then(() => tellRecovery(r))));
       return;
     }
     // Claude or ChatGPT sends the owner here to approve access.

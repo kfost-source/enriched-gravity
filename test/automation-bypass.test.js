@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { Hub, Browser, NodeClient, MINUTE, HOUR, SECOND } from './support/hub.js';
+import { Hub, Browser, NodeClient, MINUTE, HOUR, SECOND, removeNode } from './support/hub.js';
 import { openDatabase } from '../tools/lib/database.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -435,7 +435,7 @@ test('an output of a controller that is gone can be redesigned, and a restart in
   await a.sync();
   assert.equal((await redesign({ refill: null })).data.error, 'output_running');
   await owner.stepUp();
-  assert.equal((await owner.call('DELETE', `/api/nodes/${a.id}`, {})).status, 200);
+  assert.equal((await removeNode(hub, owner, a.id)).status, 200);
   assert.equal((await redesign({ refill: null })).status, 200);
 
   await owner.call('PATCH', base, { sim: true });
