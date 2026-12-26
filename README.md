@@ -446,7 +446,8 @@ Good to know:
 - Sign in with the password and authenticator from the time of the backup. All sign-ins end, and AI agents
   have to be connected again. A browser the backup does not know, as on a new computer, has to be
   approved: enter a recovery code instead of the authenticator code. It has to be one you had at
-  the time of the backup, so keep old codes for as long as you keep the backup. Controllers keep working if they were already set up at that time.
+  the time of the backup, so keep old codes for as long as you keep the backup. The same goes for the entry in your
+  authenticator app, if you replaced it since. Controllers keep working if they were already set up at that time.
 - Other things you removed after the backup was made come back, such as a controller, a device you removed
   from the list or a used recovery code. A device you revoked stays revoked, unless the
   database that is replaced is too damaged to read: then revoke it again. Look through the Security page after a restore.

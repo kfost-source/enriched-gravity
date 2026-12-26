@@ -18,6 +18,7 @@ const PENDING_MS = 15 * 60_000;
 const tokenFile = path.join(cfg.dataDir, 'setup-token.txt');
 let setupToken = null;
 let pendingSetup = null;
+let pendingApp = null; // a new authenticator that has not shown a code yet: { id, session, secret, exp }. `done`: the code it showed. Asked once more, because the answer got lost, it is answered again
 
 const owner = () => col.meta.get('owner');
 const ua = (ctx) => S.cleanText(String(ctx.req.headers['user-agent'] || ''), 200, 'unknown');
@@ -221,6 +222,7 @@ setInterval(() => {
   for (const d of col.devices.all()) if (d.status === 'pending' && d.expires < t) col.devices.del(d.id);
   killSessions((s) => ahead(s, t) || t - s.lastSeen > cfg.sessionIdleMs || t - s.created > cfg.sessionMaxMs);
   if (pendingSetup && pendingSetup.exp < t) pendingSetup = null;
+  if (pendingApp && pendingApp.exp < t) pendingApp = null;
 }, 60_000).unref();
 
 function verifyTotp(o, code, at) {
@@ -230,6 +232,12 @@ function verifyTotp(o, code, at) {
   if (k === null) return false;
   col.meta.update('owner', { totpLast: k });
   return true;
+}
+
+/** What an authenticator app needs to know. It leaves the hub only here, before the secret counts. */
+function enrolment(username, secret) {
+  const b32 = S.b32encode(secret), label = encodeURIComponent(`Enriched Gravity:${username}`);
+  return { totpSecret: b32, otpauth: `otpauth://totp/${label}?secret=${b32}&issuer=Enriched%20Gravity&algorithm=SHA1&digits=6&period=30` };
 }
 
 function str(v, max = 300) {
@@ -331,12 +339,7 @@ export function registerAuth(route) {
     if (problem) throw new HttpError(400, 'weak_password', problem);
     const secret = crypto.randomBytes(20);
     pendingSetup = { username, pwHash: await S.hashPassword(ctx.body.password), secret, exp: lived() + PENDING_MS };
-    const b32 = S.b32encode(secret);
-    const label = encodeURIComponent(`Enriched Gravity:${username}`);
-    return {
-      totpSecret: b32,
-      otpauth: `otpauth://totp/${label}?secret=${b32}&issuer=Enriched%20Gravity&algorithm=SHA1&digits=6&period=30`,
-    };
+    return enrolment(username, secret);
   });
 
   route('POST', '/api/setup/complete', { auth: 'public', away: false }, (ctx) => {
@@ -502,6 +505,72 @@ export function registerAuth(route) {
       col.meta.update('owner', { recovery: codes.map((c) => S.sha256(S.normalizeRecovery(c))) });
       audit('owner', 'recovery_codes_regenerated', '', ctx.ip);
     });
+    return { recoveryCodes: codes };
+  });
+
+  /**
+   * The new one counts, but the answer may have been lost, and with it the recovery codes. The same code brings other ones, as long
+   * as nobody has used or renewed them since. Nothing else is done a second time.
+   */
+  function askedAgain(p, code, ctx) {
+    if (p.exp < lived() || S.sha256(code) !== p.done || owner().recovery.join() !== p.recovery) {
+      throw new HttpError(409, 'counts_already', 'The new authenticator counts already. Keep it in the app. If you have not saved its recovery codes, close this and make new ones here.');
+    }
+    const codes = Array.from({ length: 10 }, S.recoveryCode), recovery = codes.map((c) => S.sha256(S.normalizeRecovery(c)));
+    transaction(() => {
+      col.meta.update('owner', { recovery });
+      audit('owner', 'recovery_codes_regenerated', 'the answer with the ones before was lost', ctx.ip);
+    });
+    p.recovery = recovery.join();
+    return codes;
+  }
+
+  // A new authenticator: whoever asks proves the password, and the old one or a recovery code. Being signed in is not enough,
+  // or a browser left open would be. Until the new one has shown a code, nothing changes.
+  route('POST', '/api/auth/authenticator/begin', { auth: 'session' }, async (ctx) => {
+    const code = str(ctx.body.code, 40).trim(), came = now();
+    await confirmPassword(ctx, ctx.body.password);
+    if (!S.rateLimit(`stepup:${ctx.session.id}`, 10, 15 * 60_000)) throw new HttpError(429, 'rate_limited', 'Too many attempts. Wait 15 minutes.');
+    if (!col.sessions.get(ctx.session.hash)) throw new HttpError(401, 'unauthenticated'); // it may have been ended meanwhile
+    const proof = transaction(() => {
+      const o = owner(), i = recoveryIndex(o, code);
+      if (i >= 0) col.meta.update('owner', { recovery: o.recovery.toSpliced(i, 1) });
+      else if (!verifyTotp(o, code, came)) return audit('owner', 'stepup_failed', '', ctx.ip);
+      audit('owner', 'authenticator_begun', i >= 0 ? 'with a recovery code' : 'with a code from the present one', ctx.ip);
+      // As after signing in with a recovery code: whoever just used up the last one can still make new ones if this stops halfway.
+      col.sessions.update(ctx.session.hash, { sudoUntil: lived() + cfg.sudoMs });
+      return true;
+    });
+    if (!proof) throw new HttpError(400, 'bad_code', 'That code did not match. Each code works once, so wait for the next one, or use a recovery code.');
+    pendingApp = { id: S.rid(9), session: ctx.session.hash, secret: crypto.randomBytes(20), exp: lived() + PENDING_MS };
+    return { id: pendingApp.id, ...enrolment(owner().username, pendingApp.secret), recoveryLeft: owner().recovery.length };
+  });
+
+  route('POST', '/api/auth/authenticator/complete', { auth: 'session' }, (ctx) => {
+    const p = pendingApp;
+    // After a restart, for example, the hub can't tell whether this one was finished. Whoever is told that the old one counts may delete the new one.
+    if (!p || p.id !== ctx.body.id || p.session !== ctx.session.hash) throw new HttpError(409, 'unknown', 'The hub no longer knows this step. Keep both entries in the app for now. If the Security log says “Authenticator replaced”, the new one counts, otherwise the present one.');
+    const code = S.plain(ctx.body.code);
+    if (p.done) return { recoveryCodes: askedAgain(p, code, ctx) };
+    if (p.exp < lived()) throw new HttpError(409, 'expired', 'This took too long. Your present authenticator still counts. Start again.');
+    if (!S.rateLimit(`authenticator:${p.id}`, 10, PENDING_MS)) {
+      pendingApp = null;
+      throw new HttpError(429, 'rate_limited', 'Too many wrong codes. Your present authenticator still counts. Start again.');
+    }
+    const k = /^\d{6}$/.test(code) ? S.totpVerify(p.secret, code, 0) : null;
+    if (k === null) throw new HttpError(400, 'bad_code', 'That code did not match. Check that it comes from the new entry in the app, and that the clock of your phone is right.');
+    const codes = Array.from({ length: 10 }, S.recoveryCode), recovery = codes.map((c) => S.sha256(S.normalizeRecovery(c)));
+    transaction(() => {
+      col.meta.update('owner', { totp: S.seal(S.b32encode(p.secret), 'totp'), totpLast: k, recovery });
+      killSessions((s) => s.hash !== ctx.session.hash);
+      // Nor does a device get in that has shown a code of the old one, and was only waiting.
+      for (const d of col.devices.all()) {
+        if (d.status === 'pending') col.devices.del(d.id);
+        else if (d.preauthUntil) col.devices.update(d.id, { preauthUntil: null });
+      }
+      audit('owner', 'authenticator_changed', 'new recovery codes, all other sign-ins ended', ctx.ip);
+    });
+    pendingApp = { id: p.id, session: p.session, exp: p.exp, done: S.sha256(code), recovery: recovery.join() };
     return { recoveryCodes: codes };
   });
 

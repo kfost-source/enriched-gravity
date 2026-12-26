@@ -83,6 +83,37 @@ export async function signInChecks(fx, check, shots, axe) {
       await Promise.all([one, two].map((page, i) => page.until(`document.querySelector('.side')`, `the app on page ${i + 1}`)));
       await one.close(); // and with it the other, which shares its cookies
     });
+    // Last, because it ends every other sign-in.
+    for (const [size, width, height] of [['desktop', 1280, 800], ['phone', 390, 844]]) {
+      const page = await fx.page({ width, height, cookies: hub.cookies });
+      await check(`${size}: another authenticator takes the place of the present one`, async () => {
+        const type = (sel, value) => page.eval(`(() => { const e = document.querySelector('.modal ${sel}'); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+        const pressIn = (where, text) => page.until(`(() => { const b = [...document.querySelectorAll('${where} button')].find((x) => x.innerText.trim() === ${JSON.stringify(text)}); b?.click(); return !!b; })()`, `"${text}"`);
+        const look = async (name) => {
+          assert.ok(await page.eval('document.documentElement.scrollWidth <= innerWidth'), `${name} scrolls sideways`);
+          if (shots) await page.screenshot(path.join(shots, `${size}-signin-${name}.png`), true);
+          if (source) await axeCheck(page, source);
+        };
+        await page.goto(`${hub.origin}/#/security`);
+        await pressIn('main', 'Replace authenticator');
+        await page.until(`document.querySelector('.modal input[type=password]')`);
+        await look('replace');
+        await type('input[type=password]', hub.password);
+        await type('input[maxlength="20"]', hub.recovery.pop());
+        await pressIn('.modal', 'Continue');
+        await page.until(`document.querySelector('.modal .secret')`, 'the new key');
+        await look('new-key');
+        hub.secret = (await page.eval(`document.querySelector('.modal .secret').innerText`)).replaceAll(' ', '');
+        last = 0;
+        await type('input.code', await code());
+        await pressIn('.modal', 'Replace');
+        await page.until(`document.querySelectorAll('.modal .codes span').length === 10`, 'the new recovery codes');
+        hub.recovery = await page.eval(`[...document.querySelectorAll('.modal .codes span')].map((x) => x.innerText)`);
+        await look('new-codes');
+        await pressIn('.modal', 'I saved them');
+      });
+      await page.close();
+    }
   } finally {
     await hub.destroy();
   }

@@ -29,7 +29,8 @@ export function tellRecovery(r) {
   const left = r.recoveryLeft, few = left < 3;
   modal({ title: 'You used a recovery code', body: h('div.col',
     h('p', left ? `It is used up now. ${left} ${left === 1 ? 'is' : 'are'} left.` : 'It was the last one. Without new ones, only your authenticator app lets you in.'),
-    h('p.muted', `For the next ${session.state.stepUpMinutes ?? 10} minutes you are not asked for an authenticator code, so you can make ten new recovery codes on the Security page. The old ones stop working then.`)),
+    h('p.muted', `For the next ${session.state.stepUpMinutes ?? 10} minutes you are not asked for an authenticator code, so you can make ten new recovery codes on the Security page. The old ones stop working then.`),
+    h('p.muted', left ? 'Is your phone lost, or do you have a new one? Replace the authenticator there, too. That takes one more recovery code.' : 'Do that now. Then replace the authenticator there, if you don’t have the old one any more: that takes one of the new codes.')),
   actions: [{ label: 'Later' }, { label: 'Open Security', kind: few ? 'primary' : '', run: (close) => { close(); location.hash = '#/security'; } }] });
 }
 

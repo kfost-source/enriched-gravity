@@ -41,7 +41,7 @@ export function removeDir(dir) {
   }
 }
 
-function totp(secretB32, at) {
+export function totp(secretB32, at) {
   let bits = '';
   for (const ch of secretB32) bits += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(ch).toString(2).padStart(5, '0');
   const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
