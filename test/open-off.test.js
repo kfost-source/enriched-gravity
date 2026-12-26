@@ -881,6 +881,54 @@ for (const who of ['the owner', 'an AI connection']) {
     await A.sync(0);
     assert.ok((await asked(x, B)).includes(0));
   });
+  test(`an "off" of ${who}, given while an update was tried, is also for a controller that was deleted before it answered`, async (t) => {
+    const x = await setUp(t), { hub, owner, A, B, press, design } = x, agent = await agentOf(x);
+    await press(40);
+    await A.confirm(0, 40);
+    await B.confirm(0, 40);
+    await hub.live(2);
+    const undo = await tryUpdate(hub);
+    await A.sync(40);
+    await B.sync(40);
+    await (who === 'the owner' ? press(0) : agent(0));
+    await B.confirm(40, 0);
+    assert.equal((await owner.call('DELETE', `/api/nodes/${A.id}`)).status, 200);
+    for (const s of [3, 12, 2]) {
+      await hub.live(s);
+      await B.sync(0);
+    }
+    await undo();
+    assert.ok((await asked(x, A, 40)).includes(0));
+    await A.confirm(40, 0);
+    await hub.live(22);
+    assert.deepEqual(await asked(x, B, 40), [], 'the other one had done it, and was started since');
+    await press(0);
+    await B.confirm(40, 0);
+    await A.confirm(0);
+    await hub.live(22);
+    assert.deepEqual([await asked(x, A, 0), await asked(x, B, 0)], [[], []], 'and then it is over');
+    assert.equal(await design(), 200);
+  });
+  test(`an "off" of ${who} is the "off" that counts again, if an undone update had another one`, async (t) => {
+    const x = await start(t), { hub, A, press, limit } = x;
+    const undo = await tryUpdate(hub);
+    await A.sync(40);
+    await press(0);
+    await A.confirm(40, 0);
+    await hub.live(12);
+    await limit({ safe: 20 });
+    await press(40);
+    await A.confirm(0, 40);
+    await hub.live(2);
+    await off20(x, who);
+    await hub.live(2);
+    await undo();
+    const told = await asked(x, A, 40);
+    assert.ok(told.length && told.every((v) => v === 0), `${told}`);
+    await A.confirm(40, 0);
+    await hub.live(12);
+    assert.deepEqual(await asked(x, A, 0), [], 'and then it is over');
+  });
   test(`an "off" of ${who} on live hardware that was used for the first time while an update was tried goes on`, async (t) => {
     const { hub, owner } = await Hub.claimed(t), { id } = await owner.project(), base = `/api/projects/${id}`;
     await owner.call('PUT', `${base}/design`, { channels: [motor] });

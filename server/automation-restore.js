@@ -225,23 +225,27 @@ function keepOffs(was, now, project, tried, { own, nodes }) {
   let news = false;
   for (const [key, o] of Object.entries(seen)) {
     const c = output(project, key), d = output(tried, key), before = outs[key];
-    let same = false;
+    let safe, thenSafe; // "off" is the safe value, and it need not mean the same in both
     try {
-      same = !!c && (!!d || !!o?.rest) && safeOf(doc, c) === (o?.rest ? o.rest.value : safeOf(thenDoc, d)); // "off" is the safe value, and it must mean the same in both
+      if (c && (d || o?.rest)) [safe, thenSafe] = [safeOf(doc, c), o?.rest ? o.rest.value : safeOf(thenDoc, d)];
     } catch {
       /* settings in a form that is not known */
     }
-    if (!same || (before !== undefined && !isMap(before))) continue;
+    const same = safe === thenSafe;
+    // Of an output that is on or off, the other value is no "off": what was given then was an "on".
+    if (safe === undefined || (!same && c.type === 'boolean') || (before !== undefined && !isMap(before))) continue;
     const isOpen = o?.owed === true, wasOpen = before?.owed === true, isLive = !project.sim?.enabled && isMap(state.real);
     // One that an AI connection gave is not owed. In Simulation there is none: the switch to it makes it so.
     const ofAgent = o?.once === true && o.ending === true && !isOpen && !tried.sim?.enabled && (o.owed === false || !wasOpen);
     // The marks that stay after it is over differ with the source.
     const isOver = wasOpen ? o?.owed === false : before?.once === true && !isOpen && (tried.sim?.enabled ? o?.once === true && o.owed === false : o?.once === false);
     const mine = (real) => Object.entries(isMap(real) ? real : {}).filter(([, x]) => x?.key === key);
+    const missing = nodes ? mine(state.real).map(([, x]) => x.node).filter((node) => own.includes(node) && !nodes.has(node)) : [];
     // Without "once" it is not the owner's, but hardware that going back would have put to rest.
+    // If "off" meant something else meanwhile, all have to go to the value that counts again: none of them has done that.
     if ((isOpen && (wasOpen || o.once === true)) || ofAgent) {
       // Given anew meanwhile, it has to be carried out anew. Also by those that were told to run meanwhile, or had to answer already.
-      const safe = safeOf(doc, c), to = onlyOff(o, safe), others = mine(then.real).map(([, x]) => x.node).filter((node) => typeof node === 'string');
+      const to = onlyOff(o, safe), others = mine(then.real).map(([, x]) => x.node).filter((node) => typeof node === 'string');
       if (isLive) for (const node of [...Object.keys(onlyOff(before || {}, safe)), ...others]) if (!to[node]) state.real[`${node} ${key}`] ??= { key, node, unsure: true, open: true };
       const now = outOf({ outs }, key);
       if (isOpen && !wasOpen) oweOff({ outs }, key);
@@ -255,7 +259,12 @@ function keepOffs(was, now, project, tried, { own, nodes }) {
           to[node] = 'told';
         }
       }
-    } else if (isOver && !mine(then.real).some(([, x]) => x.rest && !x.open) && (hasStarted(o, thenDoc, d, tried) || holders(mine(state.real), own).every((node) => nodes?.has(node)))) {
+    } else if (same && !wasOpen && !isOpen && !tried.sim?.enabled && o?.sent === safe && before?.sent !== safe && missing.length) {
+      // Switched off meanwhile, but whoever was deleted before it answered runs on. The others have carried it out.
+      for (const [name, x] of mine(state.real)) if (!missing.includes(x.node) && isMap(then.real) && !then.real[name]) delete state.real[name];
+      const now = Object.assign(oweOff({ outs }, key), { to: Object.fromEntries(own.filter((node) => nodes.has(node)).map((node) => [node, 'off'])), done: safe, ...(isLive && { sent: safe, sentAge: 0 }) }); // said already, or all would be asked anew
+      if (project.sim?.enabled) now.rest ??= { value: safe, type: c.type, min: c.min, max: c.max };
+    } else if (same && isOver && !mine(then.real).some(([, x]) => x.rest && !x.open) && (hasStarted(o, thenDoc, d, tried) || holders(mine(state.real), own).every((node) => nodes?.has(node)))) {
       // Carried out or taken back meanwhile, nothing was being put to rest again, and nobody was let off by being deleted.
       askAll(Object.assign(before, { owed: false, once: false, ending: false }));
       for (const k of ['rest', 'sure', 'given']) delete before[k]; // or a later "off" would be compared with this one
