@@ -50,7 +50,7 @@ function reachNote(local = '') {
 }
 
 /**
- * @param app { path, project(), reload(), removeNode(node), lost() }: the open project, and what the page can do with it
+ * @param app { path, project(), reload(), redraw(), removeNode(node), lost() }: the open project, and what the page can do with it
  * @returns {{ addNode }} for the button in the list of controllers
  */
 export function connectSection(host, app) {
@@ -305,10 +305,11 @@ export function connectSection(host, app) {
       title: 'Set up an ESP32 or Pico W', wide: true,
       body: h('div.col.gap-lg', reachNote(),
         steps([
-          'Connect the sensors and relays while the board has no power. Then plug it into this or another computer, with a USB cable that also carries data. The computer needs Python 3.8 or newer.',
+          h('span', 'If the board is new, put MicroPython on it first, with nothing else connected to it: ', h('a.in-text', { href: 'https://micropython.org/download/', target: '_blank', rel: 'noreferrer' }, 'download for your board'), '. If that takes more than 10 minutes, open this window again for a new code.'),
+          'Unplug it and connect the sensors and relays. Then plug it into this or another computer, with a USB cable that also carries data. The computer needs Python 3.8 or newer.',
           h('span', 'Get the program and unpack it on that computer: ', download()),
           lines(),
-          'The program asks for your Wi-Fi and the pins, and shows what the board will do. Nothing on the board starts before you type yes there. If MicroPython is not on the board yet, it says how to get it.',
+          'The program asks for your Wi-Fi and the pins, and shows what the board will do. The new setup starts only after you approve it there. A board that is in use already goes on with its old one until you agree to replace it.',
         ]),
         h('p.hint', 'The Wi-Fi password and the key go to the board only. This has been tested with a pretend board, never with a real one: begin with a lamp or a meter, not with a pump or a heater.')),
       actions: [{ label: 'Close' }], onClose: () => { stop(); clearInterval(clock); },
@@ -362,6 +363,7 @@ export function connectSection(host, app) {
           close();
           keyDialog(r);
           await changed();
+          app.redraw();
         } catch (e) {
           cancelled(e);
         }

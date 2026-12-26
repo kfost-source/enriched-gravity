@@ -120,8 +120,14 @@ export function mustHaveNoLimits(p, c, then = 'remove it') {
 }
 
 const named = (c) => `${c.kind === 'sensor' ? 'sensor' : 'output'} "${c.label}" (${c.key})`;
-/** For the list of changes, which has little room: many are counted, so that the end of the sentence is never cut off. */
-const namedAll = (cs) => (cs.length > 3 ? `${cs.slice(0, 3).map(named).join(', ')} and ${cs.length - 3} more` : cs.map(named).join(', '));
+/** The lists of changes have room for 400 characters, with the name of the project: what does not fit is counted, so that the end of the sentence is never cut off. */
+function namedAll(cs) {
+  const names = cs.map(named), all = names.join(', ');
+  if (all.length <= 300) return all;
+  let n = 0;
+  for (let room = 290; n < names.length && (room -= names[n].length + 2) >= 0;) n++;
+  return `${names.slice(0, n).join(', ')} and ${names.length - n} more`;
+}
 export const keyInUse = (p, key) => p.channels.some((c) => c.key === key);
 /** Equipment whose reading once went to a sensor with this key would go on into the new one. */
 const fedByLink = (p, key) => col.links.all().some((l) => l.projectId === p.id && l.fields.some((f) => f.channel === key));

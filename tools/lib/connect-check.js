@@ -132,6 +132,7 @@ export async function connectChecks(fx, check, shots, axe) {
         const words = `document.querySelector('.modal')?.innerText ?? ''`;
         const open = async () => {
           await page.goto(`${hub.origin}/#/p/${project.id}/hardware`);
+          await page.reload(); // the same address again would leave the page as it is
           await press('.connect .choice', 'My own controller board');
           await page.until(`${words}.includes('Add a controller')`);
         };
@@ -162,6 +163,7 @@ export async function connectChecks(fx, check, shots, axe) {
       });
       await check(`${size}: without a public address, the program is offered for what is in the same network`, async () => {
         await page.goto(`${hub.origin}/#/p/${project.id}/hardware`);
+        await page.reload();
         await press('.connect .choice', 'It sends them itself');
         await press('.modal .notice button', 'Use the program');
         await page.until(`document.querySelectorAll('.modal').length === 1 && document.querySelector('.steps .codeblock')?.innerText.includes('home.py')`, 'the line for the program');

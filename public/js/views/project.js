@@ -755,7 +755,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       }
     };
     const equipment = h('div');
-    const ways = waysIn.connectSection?.(equipment, { path, project: () => project, reload, removeNode, lost: () => linkLost });
+    const ways = waysIn.connectSection?.(equipment, { path, project: () => project, reload, redraw: () => tab === 'hardware' && drawTab(), removeNode, lost: () => linkLost });
     body.append(
       equipment,
       h('div.split.mt',
@@ -773,7 +773,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
             h('li', 'Commands ride back in the signed reply, are limited to each channel’s range, and expire after 30 seconds if not delivered.'),
             h('li', h('span', 'Reference client: '), h('code', 'hardware/eg_node.py'), h('span', ' (Python standard library only). Protocol: '), h('code', 'hardware/README.md'), '.'))))),
       h('section.card.mt',
-        h('div.row.between', h('div', h('span.eyebrow', 'Controllers'), h('h2', { style: { 'margin-top': '6px' } }, 'In this project')), ways ? h('button.btn', { type: 'button', on: { click: ways.addNode } }, icon('plus', 16), 'Add controller') : null),
+        h('div.row.between', h('div', h('span.eyebrow', 'Controllers'), h('h2', { style: { 'margin-top': '6px' } }, 'In this project')), ways ? h('button.btn', { type: 'button', on: { click: ways.addNode } }, icon('plus', 16), 'Add controller') : h('button.btn', { type: 'button', on: { click: drawTab } }, icon('refresh', 16), 'Load the ways to connect again')),
         boards.length
           ? h('div.table-wrap.mt', stacked(h('table.table', h('thead', h('tr', h('th', 'Name'), h('th', 'Status'), h('th', 'Last seen'), h('th', 'Reports'), h('th', h('span.sr-only', 'Actions')))),
             h('tbody', boards.map((n) => h('tr', h('td', n.name, h('div.small.faint.mono', n.id)),

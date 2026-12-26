@@ -52,7 +52,8 @@ test('many at once are counted in the list of changes, so that the sentence keep
   const { usual, ...ready } = level, { id } = create(), made = Array.from({ length: 24 }, (_, i) => ({ ...ready, key: `k${i}_${'x'.repeat(36)}`, label: `${i} ${'y'.repeat(56)}` }));
   const what = () => db.prepare('SELECT what FROM design_changes WHERE project = ? ORDER BY id DESC').get(id).what;
   addChannels(col.projects.get(id), made, '');
-  assert.match(what(), /^sensor "0 y+" \(k0_x+\), sensor "1 y+" \(k1_x+\), sensor "2 y+" \(k2_x+\) and 21 more added$/);
+  assert.match(what(), /^sensor "0 y+" \(k0_x+\), sensor "1 y+" \(k1_x+\) and 22 more added$/);
+  assert.match(auditTail()[0].detail, /and 22 more added$/);
   addChannels(col.projects.get(id), [pump, { ...pump, key: 'fan', label: 'Fan' }, { ...ready, key: 'ph', label: 'pH' }], '');
   assert.equal(what(), 'output "Pump" (pump), output "Fan" (fan), sensor "pH" (ph) added');
 });

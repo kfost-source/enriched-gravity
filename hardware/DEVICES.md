@@ -162,6 +162,8 @@ journalctl -u enriched-gravity-home -f          # what it says; Ctrl+C ends only
 
 Stop it with `sudo systemctl stop enriched-gravity-home` before you start `home.py` by hand, for example with `--add`, and start it again afterwards.
 On Windows, make a task in the Task Scheduler that starts `py` when you sign in, with `hardware\home.py` as its argument and the unpacked folder to start in.
+In its settings, switch off the time limit (3 days at first) and the conditions about battery power, or the readings stop without a word. It starts only once you have signed in.
+With approved switches, end the program with Ctrl+C in its window, not from the Task Scheduler, which may leave an output on.
 
 Neither has been tried on a real computer at home yet. See that the readings come back after a restart.
 
