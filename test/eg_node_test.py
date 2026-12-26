@@ -11,6 +11,7 @@ import hmac
 import io
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -825,9 +826,20 @@ class FromTheHub(unittest.TestCase):
     """Limits set in the hub: how they arrive, how they are kept, and that they hold."""
 
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.file = os.path.join(folder.name, "limits.json")
+        folder = tempfile.mkdtemp()
+        self.addCleanup(self.remove, folder)
+        self.file = os.path.join(folder, "limits.json")
+
+    def remove(self, folder):
+        """The program ends without waiting long for a slow disk, so its last file may still be on its way."""
+        end = real_clock() + 60
+        while os.path.isdir(folder):
+            try:
+                shutil.rmtree(folder)
+            except OSError:
+                if real_clock() > end:
+                    raise
+                real_sleep(0.1)
 
     def started(self, rig):
         return [(channel, value) for channel, value in rig.applied if value]

@@ -281,7 +281,7 @@ function inLine(ctx, check) {
 }
 
 export function registerAuth(route) {
-  route('GET', '/api/state', { auth: 'public' }, (ctx) => {
+  route('GET', '/api/state', { auth: 'public', shows: true }, (ctx) => {
     if (!owner()) return { setupRequired: true, authenticated: false, shell: ctx.shell };
     if (!ctx.session) {
       const d = deviceFromCookie(ctx);

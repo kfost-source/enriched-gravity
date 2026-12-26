@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { Hub, NodeClient, MINUTE, HOUR, SECOND } from './support/hub.js';
+import { Hub, Browser, NodeClient, MINUTE, HOUR, SECOND } from './support/hub.js';
 import { openDatabase } from '../tools/lib/database.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -160,11 +160,24 @@ test('hardware that still runs when the owner goes to Simulation is switched off
 test('a busy hub still takes the emergency stop and "off" from the owner', async (t) => {
   const { hub, owner, base, post } = await setUp(t);
   for (let i = 0; i < 620; i += 40) await Promise.all(Array.from({ length: 40 }, () => owner.call('GET', '/api/state')));
-  assert.equal((await owner.call('GET', base)).status, 429);
+  assert.equal((await owner.call('GET', '/api/security')).status, 429);
   assert.equal((await post('commands', { channel: 'refill', value: 1 })).status, 429);
   assert.equal((await post('commands', { channel: 'refill', value: 0 })).status, 200);
   assert.equal((await hub.json('POST', `${base}/stop`, {}, { Origin: hub.origin, 'X-EG-Request': 'fetch' })).status, 401, 'strangers get nowhere');
   assert.equal((await post('stop')).data.stop, true);
+});
+
+test('a page that is opened while the hub is busy still gets what the emergency stop needs', async (t) => {
+  const { hub, owner, base } = await setUp(t);
+  const ask = (url, headers) => owner.call('GET', url, undefined, headers);
+  const stranger = new Browser(hub), nobody = () => stranger.call('GET', '/api/state');
+  for (let i = 0; i < 620; i += 40) await Promise.all(Array.from({ length: 40 }, () => [ask('/api/security'), nobody()]).flat());
+  assert.equal((await nobody()).status, 429, 'only for who is signed in');
+  assert.equal((await ask(base, { 'X-EG-Background': '1' })).status, 429, 'not for what a page asks by itself');
+  const page = ['/api/state', '/api/projects', base];
+  for (let i = 0; i < 20; i++) for (const url of page) assert.equal((await ask(url)).status, 200, `${url}, time ${i + 1}`);
+  assert.equal((await ask('/api/state')).status, 429, 'and not without end');
+  assert.equal((await owner.call('POST', `${base}/stop`, {})).data.stop, true);
 });
 
 test('pulses between two rounds count, and a pause is a pause', async (t) => {
