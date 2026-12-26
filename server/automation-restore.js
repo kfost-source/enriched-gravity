@@ -3,7 +3,7 @@
 // An emergency stop, running times and what real hardware is doing are facts of today, so they stay.
 import path from 'node:path';
 import { OFF, STOPPED, checkSaved, isHubsReason, pressedAfter, stopReason, stoppedBecause } from './automation-format.js';
-import { SAVE_MS, describeOwed, endLater, forgetRest, hardwareView, newState, onlyOff, outOf, oweOff, oweRest, resumeOwed, safeOf } from './limits.js';
+import { SAVE_MS, askAll, describeOwed, endLater, forgetRest, hardwareView, newState, onlyOff, outOf, oweOff, oweRest, resumeOwed, safeOf } from './limits.js';
 import { migrate } from './migrations.js';
 
 const hasTable = (db) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'automation'").get();
@@ -129,7 +129,7 @@ export function keepStops(current, next) {
       // Going back switches schedules off by itself, so there that says nothing about what the owner wants.
       const off = stop || (!unknown && !tried.isOlder && !now?.enabled);
       const project = parse(data), then = unknown ? null : parse(tried.projects.get(id));
-      const times = keepTimes(was, unknown ? null : now, project, then), state = unknown ? times : keepOffs({ ...was, state: times }, now, project, then);
+      const times = keepTimes(was, unknown ? null : now, project, then), state = unknown ? times : keepOffs({ ...was, state: times }, now, project, then, tried.nodes);
       if (stop === was.stop && state === was.state && !(off && was.enabled)) return;
       const reason = stop && !was.stop ? (now?.stop ? reasonOfStop(now.off_reason, was) : stoppedBecause(STOPPED.tried, was))
         : !off || !was.enabled ? was.off_reason : !unknown && isHubsReason(now?.off_reason) ? now.off_reason : OFF.givenUp;
@@ -203,13 +203,14 @@ function keepTimes(was, now, project, tried) {
   return after === before ? was.state : after;
 }
 /**
- * What the owner switched off meanwhile, and no controller has confirmed, is still to be done. What was still to be
+ * What the owner or an AI connection switched off meanwhile, and no controller has confirmed, is still to be done. What was still to be
  * done before, and has been confirmed or taken back since, is not. An older version may not know of this, or save it in
  * another way: then all stays as it was.
  * @param was, now the rows of the project before and after, `now` may be missing @param project, tried its two designs
+ * @param nodes the ids of the controllers in the tried database, null if unknown
  * @returns the state for the project as it was before, as text
  */
-function keepOffs(was, now, project, tried) {
+function keepOffs(was, now, project, tried, nodes) {
   const state = parse(was.state), then = parse(now?.state), doc = parse(was.doc), thenDoc = parse(now?.doc);
   if (!state || !then || !doc || !thenDoc || !Array.isArray(project?.channels) || !Array.isArray(tried?.channels)) return was.state;
   const outs = outsOf(state, project, true), seen = outsOf(then, tried, true);
@@ -225,15 +226,28 @@ function keepOffs(was, now, project, tried) {
       /* settings in a form that is not known */
     }
     if (!same) continue;
-    const isOpen = o?.owed === true, wasOpen = before?.owed === true, ofAgent = (x) => x?.once === true && x.owed !== true;
+    const isOpen = o?.owed === true, wasOpen = before?.owed === true, isLive = !project.sim?.enabled && isMap(state.real);
+    // One that an AI connection gave is not owed. In Simulation there is none: the switch to it makes it so.
+    const ofAgent = o?.once === true && o.ending === true && !isOpen && !tried.sim?.enabled && (o.owed === false || !wasOpen);
+    // The marks that stay after it is over differ with the source.
+    const isOver = wasOpen ? o?.owed === false : before?.once === true && !isOpen && (tried.sim?.enabled ? o?.once === true && o.owed === false : o?.once === false);
+    const mine = (real) => Object.entries(isMap(real) ? real : {}).filter(([, x]) => x?.key === key);
     // Without "once" it is not the owner's, but hardware that going back would have put to rest.
-    if ((isOpen && (wasOpen || o.once === true)) || (ofAgent(o) && ofAgent(before))) {
-      // Given anew meanwhile, it has to be carried out anew.
-      const safe = safeOf(doc, c), to = onlyOff(o, safe);
-      for (const node of Object.keys(onlyOff(before || {}, safe))) if (!to[node] && !project.sim?.enabled && isMap(state.real)) state.real[`${node} ${key}`] ??= { key, node, unsure: true, open: true };
-      Object.assign(isOpen && !wasOpen ? oweOff({ outs }, key) : before, { to, done: safe });
+    if ((isOpen && (wasOpen || o.once === true)) || ofAgent) {
+      // Given anew meanwhile, it has to be carried out anew. Also by those that were told to run meanwhile, or had to answer already.
+      const safe = safeOf(doc, c), to = onlyOff(o, safe), others = mine(then.real).map(([, x]) => x.node).filter((node) => typeof node === 'string');
+      if (isLive) for (const node of [...Object.keys(onlyOff(before || {}, safe)), ...others]) if (!to[node]) state.real[`${node} ${key}`] ??= { key, node, unsure: true, open: true };
+      const now = outOf({ outs }, key);
+      if (isOpen && !wasOpen) oweOff({ outs }, key);
+      else if (ofAgent) Object.assign(now, { ending: true, once: true, owed: isLive ? false : true });
+      Object.assign(now, { to, done: safe });
+      if (project.sim?.enabled) now.rest ??= { value: safe, type: c.type, min: c.min, max: c.max }; // it may never have been on live hardware before
+    } else if (isOver && !mine(then.real).some(([, x]) => x.rest && !x.open) && mine(state.real).every(([, x]) => nodes?.has(x.node))) {
+      // Carried out or taken back meanwhile, nothing was being put to rest again, and nobody was let off by being deleted.
+      askAll(Object.assign(before, { owed: false, once: false, ending: false }));
+      // Who only had to answer does not any more, nor who has answered.
+      for (const [name, x] of mine(state.real)) if ((x.open && x.unsure) || (isMap(then.real) && !then.real[name])) delete state.real[name];
     }
-    else if (o?.owed === false && before?.owed === true) Object.assign(before, { owed: false, once: false, ending: false });
     else continue;
     news = true;
   }
@@ -268,7 +282,13 @@ function readTried(open, version) {
     };
     for (const id of projects.keys()) projects.set(id, more("SELECT data FROM docs WHERE col = 'projects' AND id = ?", id)?.data);
     for (const r of list) Object.assign(r, more('SELECT doc, state FROM automation WHERE project = ?', r.project));
-    return { projects, isOlder, hasTable: has, rows: new Map(list.map((r) => [r.project, r])) };
+    let nodes = null;
+    try {
+      nodes = new Set(db.prepare("SELECT id FROM docs WHERE col = 'nodes'").all().map((r) => r.id));
+    } catch {
+      /* damaged */
+    }
+    return { projects, nodes, isOlder, hasTable: has, rows: new Map(list.map((r) => [r.project, r])) };
   } catch {
     return null;
   } finally {
