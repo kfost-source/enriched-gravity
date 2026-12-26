@@ -408,6 +408,7 @@ def command_run(args):
     devices = connect(args.config, args.drivers, args.fake)
     # The controller program does the rest: the signed link, run times, faults and a safe stop.
     eg_node.read_sensors, eg_node.apply_command, eg_node.fail_safe = devices.read, devices.apply, devices.safe
+    eg_node.NOT_IN_LIMITS = "this controller has no output with this key. devices.json lists those it has"
     eg_node.LIMITS.clear()
     eg_node.LIMITS.update(devices.limits())
     sys.argv = [sys.argv[0], "--interval", str(args.interval)] + (["--env", args.env] if args.env else []) + (["--once"] if args.once else [])

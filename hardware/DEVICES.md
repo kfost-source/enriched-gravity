@@ -130,6 +130,41 @@ For switches in your Wi-Fi, write `wifi` instead of the server's address.
 
 If your MQTT server needs a password, add `--user NAME --password-file mqtt-password.txt`. The file is in the same folder.
 
+### Start it with the computer
+
+The program runs as long as its window is open. After a restart or a power cut it does not come back by itself, unless you set that up.
+
+On a Raspberry Pi, or another Linux with systemd: answer the program's questions first, then stop it with Ctrl+C. Save this as
+`/etc/systemd/system/enriched-gravity-home.service`, with your user name in place of `pi`, and the folder that you unpacked:
+
+```ini
+[Unit]
+Description=Enriched Gravity, the program at home
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/enriched-gravity
+ExecStart=/usr/bin/python3 hardware/home.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now enriched-gravity-home
+journalctl -u enriched-gravity-home -f          # what it says; Ctrl+C ends only this view
+```
+
+Stop it with `sudo systemctl stop enriched-gravity-home` before you start `home.py` by hand, for example with `--add`, and start it again afterwards.
+On Windows, make a task in the Task Scheduler that starts `py` when you sign in, with `hardware\home.py` as its argument and the unpacked folder to start in.
+
+Neither has been tried on a real computer at home yet. See that the readings come back after a restart.
+
 ## Home Assistant
 
 Whatever [Home Assistant](https://www.home-assistant.io/) already knows can go on your dashboard, whichever way it is connected there.

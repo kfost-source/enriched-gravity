@@ -120,6 +120,8 @@ export function mustHaveNoLimits(p, c, then = 'remove it') {
 }
 
 const named = (c) => `${c.kind === 'sensor' ? 'sensor' : 'output'} "${c.label}" (${c.key})`;
+/** For the list of changes, which has little room: many are counted, so that the end of the sentence is never cut off. */
+const namedAll = (cs) => (cs.length > 3 ? `${cs.slice(0, 3).map(named).join(', ')} and ${cs.length - 3} more` : cs.map(named).join(', '));
 export const keyInUse = (p, key) => p.channels.some((c) => c.key === key);
 /** Equipment whose reading once went to a sensor with this key would go on into the new one. */
 const fedByLink = (p, key) => col.links.all().some((l) => l.projectId === p.id && l.fields.some((f) => f.channel === key));
@@ -136,7 +138,7 @@ export function addChannels(p, added, ip, more) {
     if (e instanceof Invalid) refuse(400, 'invalid_design', e.message.replace(/^channels\[\d+\]\.?/, ''));
     throw e;
   }
-  const what = `${added.map(named).join(', ')} added`;
+  const what = `${namedAll(added)} added`;
   let change;
   saveDesign(p, checkDesign(p, channels, 'owner'), () => {
     change = keepBefore(p, { channels }, { ts: S.now(), how: 'hand', what });
