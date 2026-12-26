@@ -445,6 +445,33 @@ test('an AI connection cannot give a key of the owner another meaning, which wou
   assert.deepEqual(keys(id), ['level']);
 });
 
+test('whatever an AI connection does with keys, every design of the owner can come back', () => {
+  let seed = 7;
+  const any = (n) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff, (seed >> 8) % n), done = { saved: 0, refused: 0 };
+  const as = [{ unit: '%' }, { unit: 'bar' }, { unit: '', type: 'boolean' }, { kind: 'actuator' }];
+  for (let round = 0; round < 40; round++) {
+    const { id } = create();
+    for (let i = 0; i < 14; i++) {
+      const channels = ['a', 'b'].filter(() => any(4)).map((key) => ({ key, label: key, kind: 'sensor', ...as[any(4)] }));
+      if (!any(5)) { // the owner goes on with what is there
+        const { channels: now } = col.projects.get(id);
+        if (now.length) edit(id, now[0].key, { label: `Mine ${i}` });
+        continue;
+      }
+      try {
+        ai(id, { channels });
+        done.saved++;
+      } catch (e) {
+        assert.equal(e.code, 'key_used', e.message);
+        done.refused++;
+      }
+    }
+    for (const c of list(id).filter((x, i, all) => x.actor === 'owner' || all[i + 1]?.actor === 'owner')) assert.equal(ask(id, c.id).refused, undefined);
+    col.projects.del(id); // a hub holds a limited number
+  }
+  assert.ok(done.saved > 100 && done.refused > 50, JSON.stringify(done));
+});
+
 test('an output does not go while it has limits', () => {
   const { id } = create(), a = add(id, motor), now = state(id);
   automation(id, { limits: { motor: { maxOnSec: 60 } } });

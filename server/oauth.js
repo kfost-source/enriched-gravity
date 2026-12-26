@@ -171,9 +171,9 @@ setInterval(() => {
 }, 60_000).unref();
 
 /** "ChatGPT", then "ChatGPT 2" when a second one is connected at the same time. */
-function connectionName(client, self) {
+function connectionName(client, except = []) {
   const base = agentOf(client) ? AGENTS[agentOf(client)].name : plainName(client.name);
-  const taken = new Set(col.tokens.all().filter((t) => t !== self).map(connectionLabel));
+  const taken = new Set(col.tokens.all().filter((t) => !except.includes(t)).map(connectionLabel));
   let name = base;
   for (let n = 2; taken.has(connectionLabel({ kind: 'oauth', agent: agentOf(client), name })); n++) name = `${base} ${n}`;
   return name;
@@ -185,7 +185,7 @@ for (const t of col.tokens.all()) {
   if (!client) continue;
   client.granted ??= t.created;
   col.oauthClients.put(client.id, client);
-  t.name = connectionName(client, t);
+  t.name = connectionName(client, [t]);
   t.agent = agentOf(client);
   t.resource = MCP_URL;
   col.tokens.put(t.id, t);
@@ -299,8 +299,8 @@ export function registerOAuth(route) {
       if (!forThisHub(b.resource)) return tokenError('invalid_target', 'The resource is not this hub.');
       const client = col.oauthClients.get(g.clientId);
       if (!client) return tokenError('invalid_client', 'Unknown client.', 401);
-      const token = { id: `t_${S.rid(9)}`, kind: 'oauth', name: connectionName(client), agent: agentOf(client), clientId: client.id, resource: g.resource, scopes: g.scopes, reads: READS, created: now(), lastUsed: 0 };
       const before = g.replaces.map((id) => col.tokens.get(id)).filter(Boolean);
+      const token = { id: `t_${S.rid(9)}`, kind: 'oauth', name: connectionName(client, before), agent: agentOf(client), clientId: client.id, resource: g.resource, scopes: g.scopes, reads: READS, created: now(), lastUsed: 0 };
       const pair = transaction(() => {
         for (const t of before) {
           endConnection(t);

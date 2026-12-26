@@ -26,7 +26,11 @@ test('an agent creates empty projects in Simulation, a few of them, and only wit
   assert.match(await ask('create_project', { name: 'x', settings: { power: 'solar' } }), /^invalid_arguments: "settings"/);
   assert.match(await ask('create_project', { name: '  ' }), /^bad_name/);
   for (let i = 2; i <= 5; i++) assert.ok((await ask('create_project', { name: `Number ${i}` })).project_id);
-  assert.match(await ask('create_project', { name: 'One more' }), /^rate_limited: .*5 projects a day/);
+  const full = /^rate_limited: .*5 projects a day/;
+  assert.match(await ask('create_project', { name: 'One more' }), full);
+  await hub.stop();
+  await hub.boot();
+  assert.match(await ask('create_project', { name: 'One more' }), full, 'also after a restart');
   assert.equal((await owner.call('POST', '/api/projects', { name: 'Mine' })).status, 200, 'the owner is not held up');
   const { token } = await owner.token(['read', 'control']);
   assert.match((await hub.tool(token, 'create_project', { name: 'No' })).text, /"design" permission/);
@@ -155,4 +159,67 @@ test('a version of the protocol that does not exist is refused', async (t) => {
   const { hub, token } = await setup(t);
   const status = async (version) => (await hub.json('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'ping' }, { Authorization: `Bearer ${token}`, ...(version && { 'MCP-Protocol-Version': version }) })).status;
   assert.deepEqual([await status('1999-01-01'), await status('2025-11-25'), await status('2025-06-18'), await status()], [400, 200, 200, 200]);
+});
+
+test('the time zone of the schedules is part of them, and an hour that comes twice is told apart', async (t) => {
+  const { hub, owner, ask } = await setup(t);
+  const { id } = await owner.project();
+  const { data: a } = await owner.call('GET', `/api/projects/${id}/automation`);
+  assert.equal((await owner.call('PUT', `/api/projects/${id}/automation`, { base: a.base, doc: { ...a.doc, timeZone: 'Europe/Berlin' } })).status, 200);
+  await hub.stop();
+  const file = path.join(hub.dataDir, 'enriched-gravity.db'), db = openDatabase(file), now = hub.now(), half = Array.from({ length: 40 }, (_, i) => now - i * 19 * 3_600_000);
+  for (const ts of half) db.prepare('INSERT INTO samples (project, channel, ts, value) VALUES (?, ?, ?, 1)').run(id, 'valve_open', ts);
+  db.close();
+  await hub.boot();
+  const seen = await ask('get_telemetry', { project_id: id, channel: 'valve_open', minutes: 43_200 });
+  assert.equal(seen.time_zone, 'Europe/Berlin');
+  // Written back, every time is the one it was, whatever the clocks did in between.
+  const offset = (text) => { const m = /UTC([+-]\d+)/.exec(text); return m && Number(m[1]) * 3_600_000; };
+  for (const [text] of seen.history) {
+    const t0 = Date.parse(`${text.slice(0, 19).replace(' ', 'T')}Z`) - (offset(text) ?? offset(seen.utc_offset));
+    assert.ok(half.some((ts) => Math.abs(ts - t0) < 1000), text);
+  }
+  await hub.stop();
+  const again = openDatabase(file);
+  again.prepare("UPDATE docs SET data = json_remove(data, '$.reads') WHERE col = 'tokens'").run();
+  again.close();
+  await hub.boot();
+  assert.notEqual((await ask('get_telemetry', { project_id: id })).time_zone, 'Europe/Berlin');
+});
+
+test('an "off" gets through after any number of calls', async (t) => {
+  const { hub, owner, token, ask } = await setup(t);
+  const { id } = await owner.project();
+  await owner.call('PATCH', `/api/projects/${id}`, { aiControl: true });
+  for (let i = 0; i < 125; i++) await ask('list_projects');
+  const send = (value) => ask('send_command', { project_id: id, channel: 'valve_open', value, source: 'simulation' });
+  assert.match(await send(20), /^rate_limited/);
+  assert.equal((await send(0)).status, 'acked');
+  const strange = async (value) => (await hub.json('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_command', arguments: { project_id: id, channel: 'valve_open', value } } }, { Authorization: `Bearer ${token}`, 'MCP-Protocol-Version': '2031-01-01' })).status;
+  assert.deepEqual([await strange(20), await strange(0)], [400, 200], 'nor does a version it does not know');
+});
+
+test('an "off" that the owner gave already is followed to its end', async (t) => {
+  const { hub, owner, ask } = await setup(t);
+  const { id } = await owner.project();
+  await owner.call('PATCH', `/api/projects/${id}`, { aiControl: true, sim: false });
+  const node = await NodeClient.add(hub, owner, id);
+  await node.sync({ values: { valve_open: 30 } });
+  await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'valve_open', value: 0 });
+  const sent = await ask('send_command', { project_id: id, channel: 'valve_open', value: 0 });
+  const [c] = (await node.sync({ values: { valve_open: 30 } })).data.commands;
+  await node.sync({ values: { valve_open: 0 }, acks: [c.id] });
+  const [mine] = (await ask('get_telemetry', { project_id: id })).your_commands;
+  assert.deepEqual([mine.id, mine.status], [sent.id, 'acked']);
+});
+
+test('nobody knows how old a reading from the future is, after the clock was set back', async (t) => {
+  const { hub, owner, ask } = await setup(t);
+  const { id } = await owner.project();
+  await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
+  const node = await NodeClient.add(hub, owner, id);
+  await node.sync({ values: { valve_open: 30 } });
+  await hub.setClock(-2 * 3_600_000);
+  const { v, age_seconds } = (await ask('get_telemetry', { project_id: id })).latest.valve_open;
+  assert.deepEqual([v, age_seconds], [30, null]);
 });

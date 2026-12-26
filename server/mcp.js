@@ -13,7 +13,7 @@ import { connectionLabel } from './agents.js';
 import { dosingView } from './dosing-hub.js';
 import { DESIGN_GUIDE } from './schema.js';
 import { applyDesign, createProject, summary, view } from './projects.js';
-import { queueCommand } from './telemetry.js';
+import { queueCommand, safeValues } from './telemetry.js';
 import { alertsFor, automationFor, equipmentFor, latestFor, sharedNames, telemetryFor, timesFor } from './agent-view.js';
 
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -47,7 +47,7 @@ const TOOLS = [
     description: "List the owner's projects with their scale, data source, build progress and when they were created and last changed.",
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     run: () => {
-      const { head, at } = timesFor(null);
+      const { head, at } = timesFor(null, null);
       return { ...head, projects: col.projects.all().sort((a, b) => b.created - a.created).map((p) => ({ ...plainly(summary(p)), created: at(p.created), updated: at(p.updated) })) };
     },
   },
@@ -70,12 +70,12 @@ const TOOLS = [
     scope: 'read',
     description: "Get one project in full: the owner's settings and brief (a setting that says \"not decided\" is for you to ask about), the current scene, channels, build guide, the equipment that sends readings and the latest readings. Where several sensors or outputs have the same name, same_names says how the app tells them apart.",
     inputSchema: { type: 'object', properties: { project_id: pid }, required: ['project_id'], additionalProperties: false },
-    run: (a) => {
+    run: (a, _who, _ip, token) => {
       const p = project(a), v = view(p);
       // Plants the owner has switched off stay saved, but are not something to design for.
       const settings = Object.fromEntries(Object.entries({ ...v.settings, ...(v.settings.growMethod === 'none' && { crops: '' }) }).map(([k, x]) => [k, x === null || x === 'undecided' ? NOT_DECIDED : x]));
       if (settings.budget === NOT_DECIDED) delete settings.currency;
-      const { head, at } = timesFor(p), same = sharedNames(p);
+      const { head, at } = timesFor(p, token), same = sharedNames(p);
       const { channelDefs: channels, values, nodeList, linkList, quiet, safeUnknown, plantRecords, takenAway, takenAwayPrint, nodes, nodesOnline, links, linksOnline, ...rest } = plainly(v);
       return { ...head, ...rest, created: at(v.created), updated: at(v.updated), source: v.sim ? 'simulation' : 'live hardware', settings, channels, ...(Object.keys(same).length && { same_names: same }), equipment: equipmentFor(p, at), latest: latestFor(p, at) };
     },
@@ -112,14 +112,14 @@ const TOOLS = [
     title: 'Read live values',
     annotations: READ,
     scope: 'read',
-    description: 'Latest value of every channel: v is the value, time when it was measured, age_seconds how long ago (t is the same time in milliseconds). If time is null, nobody knows how old the value is, so do not rely on it. All times are in the time_zone of the answer; now is the present. Name a channel to get its history as well, from history_from to history_to. A long history is thinned out to the lowest and highest reading of each stretch of time, and history_averages has the average of each. your_commands says what became of the commands that you sent.',
+    description: 'Latest value of every channel: v is the value, time when it was measured, age_seconds how long ago (t is the same time in milliseconds). If age_seconds is null, nobody knows how old the value is, so do not rely on it. All times are in the time_zone of the answer, unless one names another offset; now is the present. Name a channel to get its history as well, from history_from to history_to. A long history is thinned out to the lowest and highest reading of each stretch of time, and history_averages has the average of each. your_commands says what became of the commands that you sent.',
     inputSchema: {
       type: 'object',
       properties: { project_id: pid, channel: { type: 'string', description: 'Key of a channel, for its history.' }, minutes: { type: 'number', minimum: 1, maximum: 43200, description: 'How far back the history goes, in minutes: 1440 is a day, 10080 a week, 43200 the most. Without it 60.' } },
       required: ['project_id'],
       additionalProperties: false,
     },
-    run: (a, _who, _ip, tokenId) => telemetryFor(project(a), a, tokenId),
+    run: (a, _who, _ip, token) => telemetryFor(project(a), a, token),
   },
   {
     name: 'get_alerts',
@@ -129,7 +129,7 @@ const TOOLS = [
     more: true,
     description: 'What is wrong right now, in all projects or in one: values over a limit, silent sensors, controllers that are offline, an emergency stop, things that wait for the owner. With a project_id also the last 20 alerts of it that ended. Read only: only the owner can mark an alert as seen.',
     inputSchema: { type: 'object', properties: { project_id: { ...pid, description: 'Only this project. Leave it out for all.' } }, additionalProperties: false },
-    run: (a) => alertsFor(a.project_id === undefined ? null : project(a)),
+    run: (a, _who, _ip, token) => alertsFor(a.project_id === undefined ? null : project(a), token),
   },
   {
     name: 'get_automation',
@@ -139,7 +139,7 @@ const TOOLS = [
     more: true,
     description: 'The schedules, rules and output limits of a project, whether they run and why not, the emergency stop, what controls each output now, and what was switched last. Use it to explain why an output runs or does not. Read only: only the owner can change them, on the Automation tab.',
     inputSchema: { type: 'object', properties: { project_id: pid }, required: ['project_id'], additionalProperties: false },
-    run: (a) => automationFor(project(a)),
+    run: (a, _who, _ip, token) => automationFor(project(a), token),
   },
   {
     name: 'get_dosing',
@@ -163,7 +163,7 @@ const TOOLS = [
       required: ['project_id', 'channel', 'value'],
       additionalProperties: false,
     },
-    run: (a, who, ip, tokenId) => {
+    run: (a, who, ip, { id: tokenId }) => {
       const p = project(a);
       if (!p.aiControl) throw new HttpError(403, 'ai_control_disabled', 'The owner has not enabled AI control for this project (project Settings tab).');
       const sent = queueCommand(p, S.plain(a.channel), a.value, who, ip, tokenId, { source: a.source });
@@ -177,6 +177,14 @@ function project(a) {
   if (!p) throw new HttpError(404, 'not_found', `There is no project with the id "${S.plain(a?.project_id).slice(0, 60)}". ${col.projects.all().length ? `The ids are: ${col.projects.all().slice(0, 20).map((x) => `${x.id} (${x.name})`).join(', ')}.` : 'There is no project yet.'}`);
   return p;
 }
+
+/** However many calls there were, an output can be switched off. */
+function isOff(tool, args) {
+  const p = tool.name === 'send_command' && col.projects.get(S.plain(args?.project_id)), key = p && S.plain(args.channel), safe = p && safeValues(p);
+  return !!p && Object.hasOwn(safe, key) && Number(args.value) === safe[key] && ['number', 'boolean'].includes(typeof args.value);
+}
+
+const switchesOff = (msg) => msg?.method === 'tools/call' && msg.params?.name === 'send_command' && isOff(msg.params, msg.params.arguments);
 
 const TYPES = {
   string: (v) => typeof v === 'string', number: (v) => typeof v === 'number' && Number.isFinite(v), integer: (v) => Number.isInteger(v), boolean: (v) => typeof v === 'boolean',
@@ -242,7 +250,7 @@ function dispatch(msg, token, ip) {
       if (!token.scopes.includes(tool.scope)) {
         return text(`This connection does not have the "${tool.scope}" permission. To add it, the owner connects this app again (Enriched Gravity, AI connection) and ticks it there, then revokes the old connection.`, true);
       }
-      if (!S.rateLimit(`mcp:${token.id}`, 120, 60_000)) return text('rate_limited: At most 120 tool calls a minute. Wait a moment.', true);
+      if (!S.rateLimit(`mcp:${token.id}`, 120, 60_000) && !isOff(tool, params.arguments)) return text('rate_limited: At most 120 tool calls a minute. Wait a moment.', true);
       if (tool.more && !readsAll(token)) {
         return text('owner_has_to_agree: This connection was made before "Read" covered alerts, schedules, limits and the emergency stop. The owner can allow it with one press: Enriched Gravity, AI connection, "Allow". Until then, this tool is closed.', true);
       }
@@ -258,7 +266,7 @@ function dispatch(msg, token, ip) {
       };
       try {
         args = mustFit(tool, args);
-        const result = tool.run(args, who, ip, token.id);
+        const result = tool.run(args, who, ip, token);
         return result instanceof Promise ? result.then(done).catch(failed) : done(result);
       } catch (e) {
         return failed(e);
@@ -275,11 +283,10 @@ export function registerMcp(route) {
     const origin = ctx.req.headers.origin;
     if (origin && !cfg.allowedOrigins.has(origin)) throw new HttpError(403, 'bad_origin');
     ctx.token = authenticateBearer(ctx);
-    const version = ctx.req.headers['mcp-protocol-version'];
-    if (version !== undefined && !PROTOCOLS.includes(version)) throw new HttpError(400, 'unsupported_protocol_version', `This hub speaks ${PROTOCOLS.join(', ')}.`);
   };
   route('POST', '/mcp', { auth: 'open', limit: 768 * 1024, before }, (ctx) => {
-    const { body, token } = ctx;
+    const { body, token } = ctx, version = ctx.req.headers['mcp-protocol-version'];
+    if (version !== undefined && !PROTOCOLS.includes(version) && !switchesOff(body)) throw new HttpError(400, 'unsupported_protocol_version', `This hub speaks ${PROTOCOLS.join(', ')}.`);
     const one = (m) => {
       // Checked each time: the owner may have revoked it since.
       const still = col.tokens.get(token.id); // with the permissions it has now

@@ -363,7 +363,6 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
   if (actor !== 'automation' && !isOff && !S.rateLimit(`cmd:${project.id}:${byAgent ? 'ai' : 'owner'}`, 120, 60_000)) throw new HttpError(429, 'rate_limited', 'Too many commands. Slow down.');
 
   const cmd = { id: S.rid(9), channel: c.key, value, by: actor, tokenId, created, wall: now(), status: 'pending', off: isOff, check, forOwner: actor === 'owner', nodes: new Set(), to: new Set(), confirmed: new Set(), times: new Map() };
-  if (byAgent) remember(project.id, cmd);
   const note = () => audit(actor, 'command', `${project.name}: ${c.key} = ${value}`, ip);
   if (actor !== 'automation' && !isOff) note(); // automation keeps its own log
   guard.sent(project, c, value, actor, actor === 'owner' || !!ofOwner);
@@ -385,11 +384,13 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
     if (ofOwner.off) { // on its way already. But one that has carried it out may run again, whether its answer has arrived or not
       guard.askAnew(project, c.key, () => true, ofOwner.confirmed);
       for (const node of new Set([...ofOwner.confirmed, ...ofOwner.nodes])) askAnew(ofOwner, node);
+      if (byAgent) remember(project.id, tokenId, ofOwner);
       return { id: ofOwner.id, status: ofOwner.status, source: sourceName(project) };
     }
     cmd.forOwner = true; // switched off instead: still not for an agent to undo before it is confirmed
   }
 
+  if (byAgent) remember(project.id, tokenId, cmd);
   if (project.sim?.enabled) {
     simOf(project).vals[c.key] = value;
     cmd.status = 'acked';
@@ -406,13 +407,13 @@ export function queueCommand(project, channelKey, value, actor, ip = '', tokenId
 }
 
 /** The newest commands of AI connections, so that each can ask what became of its own. Only in memory, as the commands are. */
-const byAgents = new Map(); // project -> commands
-function remember(pid, cmd) {
-  byAgents.set(pid, [...(byAgents.get(pid) ?? []), cmd].slice(-60));
+const byAgents = new Map(); // project -> [connection, command]. The command can be one of the owner that did the same already
+function remember(pid, tokenId, cmd) {
+  byAgents.set(pid, [...(byAgents.get(pid) ?? []).filter(([t, c]) => t !== tokenId || c !== cmd), [tokenId, cmd]].slice(-60));
 }
 export function agentCommands(pid, tokenId) {
   sweepCommands(); // those that nobody confirmed in time
-  return (byAgents.get(pid) ?? []).filter((c) => c.tokenId === tokenId).slice(-10);
+  return (byAgents.get(pid) ?? []).filter(([t]) => t === tokenId).slice(-10).map(([, c]) => c);
 }
 
 /** The owner may have changed the limits, switched AI control off or removed the agent since. */

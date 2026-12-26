@@ -445,6 +445,7 @@ don't write a program where one of these does the work:
   same home (also a Raspberry Pi), finds what is there, and the owner picks the readings in the app. No code is needed.
   Equipment and services that can send a web request by themselves: the app makes a secret address, and the owner picks the readings.
   A small board (ESP32 and similar): one command on a computer with a USB cable sets it up with MicroPython and its sensors.
+  For this way the hub needs a public HTTPS address. Drivers were tested with simulated devices only, so plan a careful first test.
   A Raspberry Pi or a computer with sensors of its own, or anything else that runs Python: hardware/eg_node.py, below.
 hardware/README.md in the repository describes each way, hardware/DEVICES.md the sensors and drivers.
 You can't connect anything yourself: keys, codes and secret addresses are made by the owner, in the app.
@@ -462,7 +463,7 @@ get_telemetry returns the latest values, with their age, and the history of one 
 get_automation has the schedules, rules, limits and the emergency stop, and what controls each output: look there before you say why
 an output runs or doesn't. get_dosing has the dosing plan and its log. Schedules, rules and dosing run in Simulation only, and only the
 owner can write or start them, on the Automation and Dosing tabs. If several channels have the same name, same_names in get_project says
-how the app tells them apart; keep their labels as they are. The owner can take back every change of yours, under Design changes on the Settings tab.
+how the app tells them apart; keep their labels as they are. The owner can go back to before your changes, under Design changes on the Settings tab.
 send_command exists only
 when the owner granted this connection the "control" permission AND enabled AI control for the
 project; values outside a channel's min/max are refused. Ask before actuating anything.

@@ -1235,7 +1235,7 @@ export function automationView(project) {
     const o = a.state.outs[c.key], now_ = a.outputs[c.key], L = a.doc.limits[c.key];
     return [c.key, {
       safe: safeOf(a.doc, c), by: now_?.by ?? null, reason: now_?.reason || null, name: now_?.name || null,
-      automatic: programmed(project, a, c.key), manualLeftMs: a.state.manual[c.key]?.left ?? null,
+      automatic: programmed(project, a, c.key), manualLeftMs: a.state.manual[c.key]?.left ?? null, manualBy: a.state.manual[c.key]?.by ?? null,
       todayMs: L && o ? Math.round(o.daily) : 0, refused: guard.refuse(project, c, c.type === 'boolean' ? 1 - safeOf(a.doc, c) : safeOf(a.doc, c) === c.max ? c.min : c.max),
     }];
   });

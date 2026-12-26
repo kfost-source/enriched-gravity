@@ -202,7 +202,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     clear(head).append(h('div', h('a.crumb', { href: '#/', 'data-tip': 'Back to all projects.' }, 'Overview', h('span', ' / '), TABS.find(([t]) => t === tab)[2]), h('div.title', h('h1', p?.name || 'Project'), p?.description ? h('p', p.description) : null)));
     clear(marks);
     if (!p) return;
-    const by = p.designedBy?.startsWith('ai:') ? `${p.createdBy ? 'Created' : 'Designed'} with ${p.designedBy.slice(3)}` : null; // a project's own design needs no label
+    const by = p.designedBy?.startsWith('ai:') ? `${p.createdBy === p.designedBy ? 'Created' : 'Designed'} with ${p.designedBy.slice(3)}` : null; // a project's own design needs no label
     estop?.show(!p.channelDefs || p.channelDefs.some((c) => c.kind === 'actuator')); // nothing here that it could stop
     if (!saved) {
       head.append(estop.el);

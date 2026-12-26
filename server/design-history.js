@@ -11,7 +11,7 @@ const PARTS = ['channels', 'scene', 'guide'];
 const q = {
   add: db.prepare('INSERT INTO design_changes (project, ts, actor, how, what, channels, scene, guide, bytes, fresh) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
   list: db.prepare('SELECT id, ts, actor, how, what, gone FROM design_changes WHERE project = ? ORDER BY id DESC'),
-  from: db.prepare('SELECT id, how, what, channels, scene, guide, fresh FROM design_changes WHERE project = ? AND id >= ? ORDER BY id'),
+  from: db.prepare('SELECT id, actor, how, what, channels, scene, guide, fresh FROM design_changes WHERE project = ? AND id >= ? ORDER BY id'),
   sizes: db.prepare("SELECT id, actor = 'owner' AS own, bytes FROM design_changes WHERE project = ? ORDER BY id DESC"),
   row: db.prepare('SELECT * FROM design_changes WHERE id = ?'),
   guides: db.prepare('SELECT id, guide FROM design_changes WHERE project = ? AND id < ? AND guide IS NOT NULL ORDER BY id DESC'),
@@ -43,6 +43,28 @@ function freshIn(before, after) {
 }
 /** Has the key of `c` stood for something else, by what is known of it since? */
 export const wasOther = (natures, c) => !!natures && [...natures].some((n) => n[0] !== '~') && [...natures].some((n) => n.replace('~', '') !== natureOf(c));
+
+/**
+ * Keys to which an AI connection would give another meaning with these channels, so that a design of the owner that is
+ * kept could not come back: its history would be mixed with something else.
+ */
+export function wouldClose(p, channels) {
+  const add = Object.entries(freshIn(p.channels, channels)), rows = q.from.all(p.id, 0), natures = new Map(), out = new Set();
+  let state = p.channels;
+  for (let i = rows.length; ; i--) {
+    // The owner made this state, or changed it. The first one that is kept counts, too.
+    if (i === 0 || rows[i - 1].actor === 'owner' || rows[i]?.actor === 'owner') {
+      const mine = new Map(state.map((c) => [c.key, c]));
+      for (const [key, more] of add) {
+        const c = mine.get(key), before = natures.get(key) ?? [];
+        if (c && !wasOther(new Set(before), c) && (wasOther(new Set([...before, ...more]), c) || more.some((n) => n[0] !== '~' && !n.startsWith(`${kindOf(c)} `)))) out.add(key);
+      }
+    }
+    if (i === 0) return [...out];
+    for (const [key, more] of Object.entries(JSON.parse(rows[i - 1].fresh))) natures.set(key, [...(natures.get(key) ?? []), ...more]);
+    if (rows[i - 1].channels !== null) state = JSON.parse(rows[i - 1].channels);
+  }
+}
 
 /**
  * Keeps what the project is now, before `next` replaces parts of it. Call it in the transaction that saves the change,
