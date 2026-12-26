@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -253,7 +254,7 @@ class Sources(unittest.TestCase):
             self.assertEqual(json.loads(first["devices.json"])["io"], {"mqtt": {"host": "192.0.2.10"}})
             # What is there already is not offered again, and stays as it is without a yes.
             said = add([pump, fan], "all\n60\nnone\nno\n")
-            self.assertRegex(said, "1  SWITCH  Fan\n +2  SWITCH  Desk lamp")
+            self.assertRegex(said, r"1  SWITCH  Fan  \[MQTT\]\n +2  SWITCH  Desk lamp  \[Wi-Fi\]")
             self.assertNotIn("SWITCH  Pump", said)
             self.assertEqual(files(), first)
             add([pump, fan], "all\n60\nnone\nyes\n")
@@ -268,6 +269,95 @@ class Sources(unittest.TestCase):
             with self.assertRaisesRegex(home.DeviceError, "other settings for"):
                 add([switch("Heater", "a/heater")], "1\n60\nyes\n", {"mqtt": {"host": "192.0.2.99"}, "share": True})
             self.assertEqual(files(), before)
+            # The same server, written in another way, is no other one. A password file that is missing leaves out MQTT only.
+            self.assertIn("Hardware tab", add([switch("Heater", "a/heater")], "1\n60\nyes\n", {"mqtt": {"host": "192.0.2.10", "port": 1883, "tls": False}, "share": True}))
+            with unittest.mock.patch.object(home, "mqtt_switches", fails):
+                self.assertIn("mqtt is left out", add([], ""))
+
+    def test_adding_switches_can_be_cut_off_at_any_moment(self):
+        def switch(label):
+            return {"label": label, "unit": "", "type": "boolean", "output": True, "driver": "mqtt_switch", "point": "on", "settings": {"state": "a/" + label, "command": "a/%s/set" % label, "online": "a/there=yes"}}
+
+        def add(folder, label, answer, settle=home.settle):
+            with unittest.mock.patch.object(home, "SOURCES", ()), unittest.mock.patch.object(home, "look_for_mqtt", lambda server, folder: [switch(label)]), unittest.mock.patch.object(home, "settle", settle), \
+                    unittest.mock.patch("sys.stdin", io.StringIO("1\n60\n%s\n" % answer)), contextlib.redirect_stdout(io.StringIO()):
+                home.add_switches({"mqtt": {"host": "192.0.2.10"}}, folder)
+
+        def works(folder):
+            """The ids of the switches that the program would start with."""
+            read = home.approved.read_file
+            items, _ = home.approved.load(read(os.path.join(folder, "devices.json")), read(os.path.join(folder, "approved.json")), lambda name, file: home.approved.read_files(os.path.join(home.DRIVERS, name), file)[0], home.approved.local_modules(home.DRIVERS))
+            return [item["id"] for item in items]
+
+        def cut(out):
+            """The program is killed right before the end."""
+        with tempfile.TemporaryDirectory() as folder:
+            out = os.path.join(folder, "devices.json")
+            add(folder, "pump", "yes", cut)
+            home.settle(out)
+            self.assertEqual(works(folder), ["pump"], "the first one")
+            os.chmod(out, 0o640)
+            mode = os.stat(out).st_mode
+            add(folder, "fan", "no", cut)
+            self.assertEqual(sorted(os.listdir(folder)), ["approved.json", "devices.json", "devices.json.next"])
+            self.assertEqual(works(folder), ["pump"], "what was approved goes on")
+            home.settle(out)
+            self.assertEqual((sorted(os.listdir(folder)), works(folder)), (["approved.json", "devices.json"], ["pump"]))
+            add(folder, "fan", "yes", cut)
+            home.settle(out)
+            self.assertEqual((sorted(os.listdir(folder)), works(folder)), (["approved.json", "devices.json"], ["pump", "fan"]))
+            self.assertEqual(os.stat(out).st_mode, mode)
+            for damaged in ("", "[]", "{}"):
+                shutil.copy(out, out + ".next")
+                with open(os.path.join(folder, "approved.json"), "w") as fh:
+                    fh.write(damaged)
+                home.settle(out)
+                self.assertFalse(os.path.exists(out + ".next"), damaged)
+
+    @unittest.skipIf(os.name == "nt", "links need more rights there")
+    def test_devices_json_can_be_a_link(self):
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as other:
+            out, real = os.path.join(folder, "devices.json"), os.path.join(other, "mine.json")
+            os.symlink(real, out)
+            with open(real, "w") as fh:
+                fh.write("old")
+            for approved, holds in (("new", "new"), ("else", "old")):
+                with open(real, "w") as fh:
+                    fh.write("old")
+                with open(real + ".next", "w") as fh:
+                    fh.write("new")
+                with open(os.path.join(folder, "approved.json"), "w") as fh:
+                    json.dump({"devices": home.fingerprint(approved.encode())}, fh)
+                home.settle(out)
+                self.assertEqual((home.approved.read_file(real).decode(), os.path.islink(out), os.listdir(other)), (holds, True, ["mine.json"]))
+
+    def test_one_switch_is_used_once(self):
+        def found(driver, label, **settings):
+            return {"label": label, "unit": "", "type": "boolean", "output": True, "driver": driver, "point": "on", "settings": settings}
+
+        def pick(answers, *all, old=None):
+            said = io.StringIO()
+            with unittest.mock.patch("sys.stdin", io.StringIO(answers)), contextlib.redirect_stdout(said):
+                return json.loads(home.approved.pick(list(all), {}, "", old)[0]), said.getvalue()
+        mqtt, ha = found("mqtt_switch", "Pump", command="a"), found("homeassistant_switch", "Pump", entity="switch.pump")
+        both, said = pick("all\nyes\n60\n60\n", mqtt, ha)
+        self.assertEqual([d["id"] for d in both["devices"]], ["pump", "pump_2"])
+        self.assertRegex(said, r"(?s)Pump  \[MQTT\].*Pump  \[Home Assistant\].*Choose it only once.*two ways: MQTT and Home Assistant")
+        with self.assertRaisesRegex(home.DeviceError, "only once"):
+            pick("all\nno\n", mqtt, ha)
+        with self.assertRaisesRegex(home.DeviceError, "only once"):
+            pick("1\nno\n", ha, old={"devices": [{"id": "pump", "driver": "mqtt_switch", "channels": {"on": "pump"}}]})
+        self.assertNotIn("two ways:", pick("1\n60\n", mqtt, old={"devices": [{"id": "pump", "driver": "relay", "channels": {"on": "pump"}}]})[1], "one on a pin is another one")
+        self.assertNotIn("[MQTT]", pick("all\n60\n60\n", mqtt, found("mqtt_switch", "Pump", command="b"))[1], "one way needs no name")
+        # The same switch twice, written in two ways: one would block the other, so that is not approved.
+        entries = [("homeassistant_switch", {"entity": "switch.a"}, {"entity": "switch.a", "safe_on": True}),
+                   ("mqtt_switch", {"state": "a", "command": "a/set", "online": "a/there=yes"}, {"state": "a#x", "command": "a/set", "online": "b=yes", "state_on": "1"}),
+                   ("wifi_switch", {"kind": "shelly", "address": "192.0.2.7", "device": "a8032ab12345"}, {"kind": "shelly", "address": "192.0.2.8", "device": "a8032ab12345", "number": 0})]
+        for driver, *settings in entries:
+            self.assertEqual(home.approved.switch_of(driver, settings[0]), home.approved.switch_of(driver, settings[1]))
+            text = json.dumps({"interface": 1, "devices": [{"id": "abc"[n], "driver": driver, "settings": s, "channels": {"on": "abc"[n]}, "limits": {"on": {"maxOnSec": 60}}} for n, s in enumerate(settings)]})
+            with self.assertRaisesRegex(home.DeviceError, "a and b are the same switch"):
+                home.approved.look_at(text.encode(), "devices.json", home.DRIVERS)
 
     def test_switches_of_each_source(self):
         found = [{"label": "Lamp", "output": True}, {"label": "Door", "output": False}, {"label": "Fan", "output": True, "problem": "no"}]

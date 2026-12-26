@@ -190,6 +190,12 @@ def numbers(most):
     return check
 
 
+def yes_or_no(answer):
+    if answer.lower() not in ("yes", "y", "no", "n"):
+        raise ValueError("Please type yes or no.")
+    return answer.lower() in ("yes", "y")
+
+
 def longest_run(answer):
     if answer.lower() == "none":
         return None
@@ -276,12 +282,29 @@ def find_in_home_assistant(args):
     return choose([f for f in found if f["output"]], {"homeassistant": server}, args.out, "Home Assistant knows no switch, light or fan.")
 
 
-def choose(found, io, out, hint, old=None):
-    """Ask which of them to use, and write devices.json. `old` is what it holds now, if they are to be added to that."""
+def choose(found, io, out, hint):
+    """Ask which of them to use, and write devices.json."""
+    text, chosen = pick(found, io, hint)
+    if not chosen:
+        return 1
+    try:
+        with open(out, "x", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+    except OSError as e:
+        raise DeviceError("cannot write %s: %s" % (out, e.strerror))
+    print("\nWritten: %s" % out)
+    tell(chosen)
+    return 0
+
+
+def pick(found, io, hint, old=None):
+    """Ask which of them to use. Returns the text of devices.json with them, and [(what was found, its entry there)], which is
+    empty if there is nothing to choose. `old` is what devices.json holds now, if they are to be added to that."""
     kept, servers = (old["devices"], old.get("io", {})) if old else ([], {})
     good = [f for f in found if "problem" not in f]
+    several = len({source_of(x["driver"]) for x in good + kept} - {None}) > 1
     for n, f in enumerate(good, 1):
-        print("%4d  %s %s%s" % (n, "SWITCH " if f["output"] else "reading", f["label"], " (%s)" % f["unit"] if f["unit"] else ""))
+        print("%4d  %s %s%s%s" % (n, "SWITCH " if f["output"] else "reading", f["label"], " (%s)" % f["unit"] if f["unit"] else "", "  [%s]" % source_of(f["driver"]) if several else ""))
     others = [f for f in found if "problem" in f]
     if others:
         print("\nNot usable:")
@@ -289,14 +312,22 @@ def choose(found, io, out, hint, old=None):
             print("      %s: %s" % (f["label"], f["problem"]))
     if not good:
         print("Nothing found that can be used. %s See DEVICES.md." % hint)
-        return 1
+        return "", []
+    if several:
+        print("\nOne device can be found in more than one way, such as by MQTT and by Home Assistant. Choose it only once: two ways to the same\n"
+              "switch work against each other, and then other outputs are switched off too.")
     chosen = [good[n - 1] for n in ask("\nWhich ones? Numbers, or all: ", numbers(len(good)))]
     if not 0 < len(chosen) <= 40 - len(kept):
         raise DeviceError("choose 1 to %d, so nothing was written" % (40 - len(kept)))
+    ways = {d["id"]: source_of(d["driver"]) for d in kept if source_of(d["driver"])}
+    for f in chosen:
+        name, way = key_for(f["label"], set()), source_of(f["driver"])
+        if ways.setdefault(name, way) != way and not ask("%s was found in two ways: %s and %s. Are these really two devices? (yes or no): " % (f["label"], ways[name], way), yes_or_no):
+            raise DeviceError("choose it only once, so nothing was written")
     for kind in [k for k in io if any(f["driver"].startswith(k) for f in chosen)]:
-        if servers.get(kind, io[kind]) != io[kind]:
-            raise DeviceError("%s has another address or other settings for \"%s\". Put that right there by hand first, so nothing was written" % (out, kind))
-        servers = dict(servers, **{kind: io[kind]})
+        if kind in servers and not same_server(servers[kind], io[kind]):
+            raise DeviceError("devices.json has another address or other settings for \"%s\". Put that right there by hand first, so nothing was written" % kind)
+        servers = dict({kind: io[kind]}, **servers)
     devices, taken = [], {name for d in kept for name in [d["id"], *d["channels"].values()]}
     for f in chosen:
         key = key_for(f["label"], taken)
@@ -304,19 +335,31 @@ def choose(found, io, out, hint, old=None):
         if f["output"]:
             entry["limits"] = {f["point"]: {"maxOnSec": ask("%s: the longest it may stay on, in seconds, or none for no limit: " % f["label"], longest_run)}}
         devices.append(entry)
-    try:
-        if old and os.path.lexists(out + ".new"):
-            os.unlink(out + ".new")  # left by a start that was cut off
-        with open(out + ".new" if old else out, "x", encoding="utf-8", newline="\n") as fh:
-            fh.write(json.dumps({"interface": INTERFACE, "devices": kept + devices, "io": servers}, indent=2, ensure_ascii=False) + "\n")
-        if old:
-            os.replace(out + ".new", out)
-    except OSError as e:
-        raise DeviceError("cannot write %s: %s" % (out, e.strerror))
-    print("\nWritten: %s\nYour project needs these channels, with exactly these keys:" % out)
-    for f, entry in zip(chosen, devices):
+    return json.dumps({"interface": INTERFACE, "devices": kept + devices, "io": servers}, indent=2, ensure_ascii=False) + "\n", list(zip(chosen, devices))
+
+
+def tell(chosen):
+    print("Your project needs these channels, with exactly these keys:")
+    for f, entry in chosen:
         print("  %-36s %s, %s%s" % (entry["id"], "output" if f["output"] else "sensor", "on/off" if f["type"] == "boolean" else "number", ", " + f["unit"] if f["unit"] else ""))
-    return 0
+
+
+def source_of(driver):
+    """How a device on the network is reached, or None for one on pins."""
+    return {"mqtt": "MQTT", "homeassistant": "Home Assistant", "wifi": "Wi-Fi"}.get(driver.split("_")[0])
+
+
+def switch_of(driver, settings):
+    """What tells a switch on the network from every other one. The rest of its settings can differ for the same switch."""
+    names = {"mqtt_switch": ("command",), "homeassistant_switch": ("entity",), "wifi_switch": ("device", "number")}.get(driver)
+    return names and [driver] + [settings.get(name, 0) for name in names]
+
+
+def same_server(a, b):
+    """Leaves out what counts anyway if it is not written down."""
+    def shown(server):
+        return {k: v for k, v in server.items() if v is not False and not (k == "port" and v == (8883 if server.get("tls") else 1883))}
+    return shown(a) == shown(b)
 
 
 def look_at(config_raw, where, drivers):
@@ -344,6 +387,14 @@ def look_at(config_raw, where, drivers):
 
     config = parse(config_raw, where)
     items = check_devices(config, declaration_of)
+    switches = []
+    for item in items:
+        one = switch_of(item["declaration"]["name"], item["settings"])
+        for other, name in switches:
+            if one == other:
+                raise DeviceError("%s and %s are the same switch, so they would block each other. Keep only one of them in %s" % (name, item["id"], where))
+        if one:
+            switches.append((one, item["id"]))
     check_server(config.get("io", {}))
     # Fingerprints of the bytes that are shown, not of what the files may hold by the time of the answer.
     record = {"interface": INTERFACE, "devices": fingerprint(config_raw), "drivers": {n: f for n, (_, f) in sorted(shown.items())}, "fakes": fakes}
@@ -351,23 +402,30 @@ def look_at(config_raw, where, drivers):
 
 
 def command_approve(args):
-    items, io, shown, record = look_at(read_file(args.config), args.config, args.drivers)
+    return approve(read_file(args.config), args.config, args.drivers)
+
+
+def approve(config_raw, config, drivers):
+    """Show the owner everything in `config_raw`, which is in the file `config` or will be, and write approved.json after a yes."""
+    items, io, shown, record = look_at(config_raw, config, drivers)
     print(summary(items, io))
     print("\nThese drivers will run with your user's rights on this computer. Read them first:")
     for name in sorted(shown):
-        print("  " + os.path.join(folder_of(args.drivers, name), "driver.py"))
+        print("  " + os.path.join(folder_of(drivers, name), "driver.py"))
     print("With --fake, the fake.py beside each of them runs too.")
     print("\nType yes to approve exactly this: ", end="", flush=True)
     if sys.stdin.readline().strip().lower() != "yes":
         print("Not approved. Nothing was changed.")
         return 1
-    path = approval_path(args.config)
+    path = approval_path(config)
     try:
         if os.path.lexists(path + ".new"):
             os.unlink(path + ".new")  # left by an approval that was cut off
         # A new file, never one or a link that somebody put there meanwhile.
         with open(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(json.dumps(record, indent=2) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(path + ".new", path)
     except OSError as e:
         raise DeviceError("cannot write %s: %s" % (e.filename2 or e.filename or path + ".new", e.strerror))

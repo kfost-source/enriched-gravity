@@ -16,10 +16,12 @@ import http.client
 import json
 import os
 import re
+import shutil
 import socket
 import sys
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
 
@@ -28,13 +30,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import devices as approved  # noqa: E402
 import eg_node  # noqa: E402
-from eg_devices import DeviceError, clean, hidden  # noqa: E402
+from devices import yes_or_no  # noqa: E402
+from eg_devices import DeviceError, clean, fingerprint, hidden  # noqa: E402
 from eg_find import TOPICS, Finder  # noqa: E402
 from eg_mqtt import Mqtt, check_settings  # noqa: E402
 from eg_sources import SOURCES  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DRIVERS = os.path.join(HERE, "drivers")
+WAITING = ".next"          # devices.json with new switches, until they are approved
 LONGEST_NAME = 120
 MOST_FOUND = 200           # sensors offered to the hub
 FOUND_BYTES = 20 * 1024    # a whole message may have 32 KiB
@@ -281,12 +285,6 @@ def ask(question, check=lambda answer: answer):
     return approved.ask(question, check)
 
 
-def yes_or_no(answer):
-    if answer.lower() not in ("yes", "y", "no", "n"):
-        raise ValueError("Please type yes or no.")
-    return answer.lower() in ("yes", "y")
-
-
 def reach(server, folder, log):
     client = Mqtt(server, folder, log)
     good, problem = client.wait(8), client.problem
@@ -347,40 +345,63 @@ def set_up_more(settings, folder, wanted):
 
 
 def add_switches(settings, folder):
-    """Choose switches and approve them, both here. They come into devices.json, beside what it has."""
+    """Choose switches and approve them, both here. They come into devices.json, beside what it has. Until a yes, that file
+    stays as it is and the new one waits beside it, so that the program can be closed at any moment."""
     out = os.path.join(folder, "devices.json")
     before = approved.read_file(out) if os.path.lexists(out) else None
     old = approved.parse(before, "devices.json") if before is not None else None
     if old is not None:
         approved.look_at(before, out, DRIVERS)  # it must be in order before something is added
     found, servers = [], {}
-    if settings.get("mqtt"):
-        found, servers = look_for_mqtt(settings["mqtt"], folder), {"mqtt": settings["mqtt"]}
-    for source in SOURCES:
+    for source in ([types.SimpleNamespace(KEY="mqtt", switches=mqtt_switches)] if settings.get("mqtt") else []) + list(SOURCES):
         if hasattr(source, "switches"):
             try:
-                more, server = source.switches(in_order(source, settings), folder, ask)
+                more, server = source.switches(settings["mqtt"] if source.KEY == "mqtt" else in_order(source, settings), folder, ask)
             except (OSError, ValueError) as e:  # the others can still be used
                 print("%s is left out: %s" % (source.KEY, clean(str(e) or type(e).__name__)))
                 continue
             found, servers = found + more, dict(servers, **server)
-    there = [(d["driver"], d["settings"]) for d in (old or {"devices": []})["devices"]]
-    news = [f for f in found if not any(driver == f["driver"] and all(kept.get(k) == v for k, v in f["settings"].items() if k != "address") for driver, kept in there)]
+    there = [approved.switch_of(d["driver"], d.get("settings", {})) for d in (old or {"devices": []})["devices"]]
+    news = [f for f in found if approved.switch_of(f["driver"], f["settings"]) not in there]
     if not news:
         print("\nNo switches found%s." % (" that are not in devices.json already" if found else ""))
         return
     print("\nThe switches:")
-    done = False
+    text, chosen = approved.pick(news, servers, "", old)
+    real = os.path.realpath(out)  # it may be a link
     try:
-        done = not approved.choose(news, servers, out, "", old) and not approved.command_approve(argparse.Namespace(config=out, drivers=DRIVERS))
+        write_private(real + WAITING, text)
+        if before is not None:
+            shutil.copymode(real, real + WAITING)
+        done = not approved.approve(text.encode("utf-8"), out, DRIVERS)
     finally:
-        if not done:  # what was approved before goes on
-            if before is not None:
-                write_private(out, before.decode("utf-8"))
-            elif os.path.lexists(out):
-                os.unlink(out)
+        settle(out)
     if done:
-        print("\nIn the app, open the Hardware tab of your project (Live hardware): it offers to add them.")
+        print()
+        approved.tell(chosen)
+        print("In the app, open the Hardware tab of your project (Live hardware): it offers to add those that the project does not have yet.\n"
+              "If the project has an output with one of these keys already, that one now switches this device too.")
+
+
+def settle(out):
+    """End what add_switches began, also if the program was closed or the power failed meanwhile. With a yes, approved.json has
+    the fingerprint of the file that waits, and that takes its place. Without one, it goes."""
+    real = os.path.realpath(out)
+    if not os.path.lexists(real + WAITING):
+        return
+    try:
+        wanted = approved.parse(approved.read_file(approved.approval_path(out)), "approved.json")
+        yes = isinstance(wanted, dict) and wanted.get("devices") == fingerprint(approved.read_file(real + WAITING))
+    except DeviceError:  # there is no approval, or it is damaged
+        yes = False
+    if yes:
+        os.replace(real + WAITING, real)
+    else:
+        os.unlink(real + WAITING)
+
+
+def mqtt_switches(server, folder, ask):
+    return look_for_mqtt(server, folder), {"mqtt": server}
 
 
 def look_for_mqtt(server, folder):
@@ -451,8 +472,12 @@ def start(args):
     if first:
         write_private(kept, json.dumps(set_up(folder), indent=2) + "\n")
     settings = read_settings(kept)
+    settle(listed)
     if args.add == "switches":
-        add_switches(settings, folder)
+        try:
+            add_switches(settings, folder)
+        except (DeviceError, OSError, ValueError) as e:  # what was approved before still works
+            print("\nNo switch was added: %s." % clean(str(e) or type(e).__name__))
     elif args.add and not first:
         set_up_more(settings, folder, args.add)
         write_private(kept, json.dumps(settings, indent=2) + "\n")

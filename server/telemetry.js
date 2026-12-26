@@ -647,21 +647,25 @@ export function nodeView(n) {
   return { id: n.id, name: n.name, created: n.created, lastSeen: n.lastSeen || null, online: online(n), channels: n.channels || [], refusedLimits: n.refusedLimits ?? null, unused: unusedOf(n) };
 }
 
-/** What a controller sends although the project has no such sensor or output, so that the owner can add it: node id -> key -> { type, kind, at }. */
+/** What a controller sends although the project has no such sensor or output, so that the owner can add it: node id -> key -> { type, kind, since, at }. */
 const unused = new Map();
-const MOST_UNUSED = 40;
+const MOST_UNUSED = 40, UNUSED_MS = 60_000;
 function unusedOf(n) {
   const mine = unused.get(n.id);
   if (!mine) return [];
   const has = new Set(col.projects.get(n.projectId)?.channels.map((c) => c.key));
-  return [...mine].filter(([key, x]) => !has.has(key) && uptime() - x.at < 60_000).map(([key, { type, kind }]) => ({ key, type, kind })).sort((a, b) => (a.key < b.key ? -1 : 1));
+  return [...mine].filter(([key, x]) => !has.has(key) && uptime() - x.at < UNUSED_MS).map(([key, { type, kind }]) => ({ key, type, kind })).sort((a, b) => (a.key < b.key ? -1 : 1));
 }
 /** @param said {key: value}. `outputs`: the keys of what it can switch, if it says so. Returns whether there is something new. */
 function hearUnused(node, project, said, outputs) {
-  const mine = unused.get(node.id) ?? new Map(), before = JSON.stringify(unusedOf(node));
+  const mine = unused.get(node.id) ?? new Map(), before = JSON.stringify(unusedOf(node)), at = uptime();
+  for (const [key, x] of mine) if (at - x.at >= UNUSED_MS || project.channels.some((c) => c.key === key)) mine.delete(key); // these make room for others
   for (const [key, value] of Object.entries(said)) {
     if (!/^[a-z][a-z0-9_]{0,39}$/.test(key) || !['number', 'boolean'].includes(typeof value) || project.channels.some((c) => c.key === key)) continue;
-    if (mine.has(key) || mine.size < MOST_UNUSED) mine.set(key, { type: typeof value, kind: Array.isArray(outputs) ? (outputs.includes(key) ? 'actuator' : 'sensor') : null, at: uptime() });
+    const old = mine.get(key);
+    // One that keeps changing its mind is shown as it was at first, or every message would draw the open pages again.
+    if (old && at - old.since < 10_000) old.at = at;
+    else if (old || mine.size < MOST_UNUSED) mine.set(key, { type: typeof value, kind: Array.isArray(outputs) ? (outputs.includes(key) ? 'actuator' : 'sensor') : null, since: at, at });
   }
   if (mine.size) unused.set(node.id, mine);
   return JSON.stringify(unusedOf(node)) !== before;

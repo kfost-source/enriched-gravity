@@ -125,9 +125,14 @@ python3 hardware/home.py --add switches
 ```
 
 It looks for switches at your MQTT server, in your Wi-Fi and in your Home Assistant, and asks which ones the hub may use and how long each may run. Then it shows everything
-once more and asks for your *yes*. After that it runs as before, and the Hardware tab of your project offers to add them. What you chose is in `devices.json` in the
-same folder, and you can add to it in the same way later. To take a switch away, delete its part there and approve the file again with
-`python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json`.
+once more and asks for your *yes*. Until then nothing changes, also if you close the window. After that it runs as before, and the Hardware tab of your project offers to add
+the ones that the project does not have yet. If the project has an output with the same key already, that one now switches this device too. A project whose sensors and outputs
+come with its model can't take others.
+
+One device can be found in more than one way, such as by MQTT and by Home Assistant. Choose it only once: two ways to the same switch work against each other, and then other outputs are switched off too.
+
+What you chose is in `devices.json` in the same folder, and you can add to it in the same way later. To take a switch away, delete its part there and approve the file again with
+`python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json`. If it was the only one, delete the file instead.
 
 ## Home Assistant
 
@@ -162,7 +167,7 @@ right as what Home Assistant reports. Three things to know:
 **What a sensor or switch is called:** this program goes by the entity ID, as Home Assistant itself does. If you give the entity ID of one device to another there,
 that one takes its place here too, so remove the old one from your project first, or from `devices.json`. If you change to another Home Assistant, say so when
 `--add homeassistant` asks. Its sensors then count as new ones, and so does everything after `home.json` was deleted: add them again in the app.
-Switches in `devices.json` keep the address and the token from before. To use those of the new one, delete their parts there and the part `homeassistant` under `io`, and start `home.py --add switches`.
+Switches in `devices.json` keep the address and the token from before. To use those of the new one, delete their parts there and the part `homeassistant` under `io` (or the whole file, if nothing else is in it), and start `home.py --add switches`.
 
 **Switches, lights and fans** need your approval on this computer, like all outputs: `python3 hardware/home.py --add switches`.
 

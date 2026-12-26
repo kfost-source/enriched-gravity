@@ -233,7 +233,10 @@ test('what a controller sends and the project does not have is offered, and noth
   await stream.until(told);
   const news = told();
   for (const outputs of [['fan'], ['fan']]) await node.sync({ values, outputs });
+  for (const fan of [1, true, 0, false]) await node.sync({ values: { ...values, fan }, outputs: ['fan'] });
   assert.equal(told(), news, 'an open page is told once');
+  assert.equal((await unused())[0].type, 'boolean');
+  await hub.advance(11 * SECOND);
   await node.sync({ values: { fan: false } });
   assert.deepEqual((await unused())[0], { key: 'fan', type: 'boolean', kind: null }, 'an older program does not say what it is');
   assert.deepEqual((await project()).channelDefs, before);
@@ -241,6 +244,14 @@ test('what a controller sends and the project does not have is offered, and noth
   assert.equal((await unused()).length, 40);
   await hub.advance(2 * MINUTE);
   assert.deepEqual(await unused(), [], 'gone with the controller');
+  // With more than fit, each one that is added or has gone makes room.
+  const many = Object.fromEntries(Array.from({ length: 41 }, (_, i) => [`m${i}`, i])), last = async () => (await unused()).some((u) => u.key === 'm40');
+  await node.sync({ values: many });
+  assert.deepEqual([(await unused()).length, await last()], [40, false]);
+  assert.equal((await owner.call('POST', `/api/projects/${id}/channels`, { revision: (await project()).revision, channel: { key: 'm3', kind: 'sensor', type: 'number', label: 'M3', min: 0, max: 100 } })).status, 200);
+  await node.sync({ values: many });
+  assert.deepEqual([(await unused()).length, await last()], [40, true]);
+  await hub.advance(2 * MINUTE);
   await node.sync({ values, outputs: ['fan'] });
   assert.equal((await owner.call('PATCH', `/api/projects/${id}`, { sim: true })).status, 200);
   await node.sync({ values, outputs: ['fan'] });
