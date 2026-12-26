@@ -71,7 +71,7 @@ devices, controllers and AI connections.
   [hardware/DEVICES.md](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
 - **Download the programs for controllers** from the hub itself.
 - **Set up an ESP32 or Pico W with one command:** `python3 hardware/board.py` finds the board on the USB port, asks for the Wi-Fi and the connected parts,
-  copies what the board needs, and shows its first readings. Tested with a pretend board only.
+  copies what the board needs, and shows its first readings. Tested with a pretend board only. The Hardware tab shows the line to run, under **My own controller board**.
   See [its guide](hardware/micropython/README.md#set-it-up-with-one-command).
 - Sensors that report only now and then are no longer shown as stale after 20 seconds. The hub learns how often they report, and tells you when
   one stays away.

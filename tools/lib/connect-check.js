@@ -128,6 +128,46 @@ export async function connectChecks(fx, check, shots, axe) {
         assert.equal(await page.eval(`document.querySelector('main').innerText.split('Shed computer').length - 1`), 1, 'the program is listed once');
         await look('list');
       });
+      await check(`${size}: the way for a small board, and the key for any other controller`, async () => {
+        const words = `document.querySelector('.modal')?.innerText ?? ''`;
+        const open = async () => {
+          await page.goto(`${hub.origin}/#/p/${project.id}/hardware`);
+          await page.reload(); // the same address again would leave the page as it is
+          await press('.connect .choice', 'My own controller board');
+          await page.until(`${words}.includes('Add a controller')`);
+        };
+        await open();
+        assert.match(await page.eval(words), /only answers on its own computer/);
+        await look('controller');
+        await press('.modal button', 'Set up a small board');
+        await page.until(`${words}.includes('needs a public address')`, 'why a board cannot reach this hub');
+        assert.equal(await page.eval(`document.querySelector('.modal .codeblock')`), null, 'no code that would be of no use');
+        await look('board-address');
+        // The same hub behind a public address.
+        await open();
+        await page.eval(`import('/js/api.js').then((m) => { m.session.state.origin = 'https://hub.example.org'; return 1; })`);
+        await press('.modal button', 'Set up a small board');
+        await page.until(`/^python3 hardware\\/board\\.py https:\\/\\/hub\\.example\\.org \\S+$/.test(document.querySelector('.steps .codeblock')?.innerText.trim())`, 'the line for the board');
+        await look('board');
+        const code = (await page.eval(`document.querySelector('.steps .codeblock').innerText`)).trim().split(/\s+/).at(-1);
+        assert.ok((await post(`${hub.origin}/api/node/v1/pair`, { code, name: 'Shed board' })).key, 'the code works');
+        await page.until(`${words}.includes('Shed board is paired. Go on in the terminal')`);
+
+        await open();
+        await page.eval(`(document.querySelector('.modal input').value = 'Bench', 1)`);
+        await press('.modal .btn.primary', 'Create key');
+        await page.until(`${words}.includes('EG_NODE_KEY=')`);
+        await look('key');
+        await press('.modal button', 'I saved it');
+        await page.until(`document.querySelector('main table')?.innerText.includes('Bench')`, 'the new controller in the list');
+      });
+      await check(`${size}: without a public address, the program is offered for what is in the same network`, async () => {
+        await page.goto(`${hub.origin}/#/p/${project.id}/hardware`);
+        await page.reload();
+        await press('.connect .choice', 'It sends them itself');
+        await press('.modal .notice button', 'Use the program');
+        await page.until(`document.querySelectorAll('.modal').length === 1 && document.querySelector('.steps .codeblock')?.innerText.includes('home.py')`, 'the line for the program');
+      });
       await page.close();
     }
   } finally {

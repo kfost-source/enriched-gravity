@@ -25,6 +25,13 @@ export async function homeChecks(fx, check, shots, axe) {
         if (shots) await page.screenshot(path.join(shots, `${size}-home-${name}.png`));
         if (source) await axeCheck(page, source);
       };
+      await check(`${size}: Security and Settings lead to the page for other devices`, async () => {
+        for (const [at, text] of [['security', 'let it reach this hub'], ['settings', 'Use this hub from a phone']]) {
+          await page.goto(`${hub.origin}/#/${at}`);
+          await press('main a', text);
+          await says('Open the hub to your home network');
+        }
+      });
       await check(`${size}: open the hub to the home network, and close it`, async () => {
         await page.goto(`${hub.origin}/#/online`);
         await says('Open the hub to your home network');

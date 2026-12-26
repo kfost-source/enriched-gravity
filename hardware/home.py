@@ -444,6 +444,7 @@ def run(home, settings, folder, env, listed, args):
         if not os.path.exists(listed):  # outputs are made safe first, without waiting
             home.mqtt.wait(5)  # so that the first message to the hub can have the whole list
             time.sleep(1)
+    eg_node.NOT_IN_LIMITS = "this computer has no output with this key. A switch has to be approved there first"
     eg_node.LIMITS.clear()
     if os.path.exists(listed):
         found = approved.connect(listed, os.path.join(HERE, "drivers"))

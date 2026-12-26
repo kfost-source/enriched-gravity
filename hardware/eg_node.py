@@ -55,6 +55,8 @@ SYNC_SECONDS = 25             # longest wait for the hub, however slowly it answ
 
 # A driver may put anything into its reason, such as a path or an address. That stays in the log here.
 DRIVER_REFUSED = "its driver refused, and the log of the controller says why"
+# For an output without a stated time. home.py and devices.py, which take LIMITS from devices.json, say it their way.
+NOT_IN_LIMITS = "LIMITS does not say how long it may run (maxOnSec, or None for no limit)"
 
 
 class CommandRefused(Exception):
@@ -1420,7 +1422,7 @@ class Controller:
             if reason:
                 raise CommandRefused(reason)
         elif not self.demo and "maxOnSec" not in rules:
-            raise CommandRefused("LIMITS does not say how long it may run (maxOnSec, or None for no limit)")
+            raise CommandRefused(NOT_IN_LIMITS)
 
     def carry_out(self, channel, value):
         """Apply one command within the limits. False if something else had to step in."""

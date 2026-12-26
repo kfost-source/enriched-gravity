@@ -35,7 +35,7 @@ because its software refuses the certificate of that.
 1. Put MicroPython on the board, if it is not there yet: [Pico W](https://micropython.org/download/RPI_PICO_W/),
    [ESP32](https://micropython.org/download/ESP32_GENERIC/) or [another board](https://micropython.org/download/). This erases what is on the board.
 2. Connect the parts while the board has no power, then plug it in.
-3. In the hub: project → **Hardware** → **It is on a network of its own**. It shows the address and a one-time code. Run, in the folder above this one:
+3. In the hub: project → **Hardware** → **My own controller board** → **Set up a small board**. It shows the address and a one-time code. Run, in the folder above this one:
 
    ```bash
    python3 board.py https://hub.example.org CODE
@@ -60,7 +60,7 @@ yes. Then it copies the files, checks each of them on the board, reads the senso
 ## Set it up by hand
 
 1. Install a current MicroPython on the board, and on your computer its tool `mpremote`.
-2. In the hub: project → **Hardware** → **Add controller**. Save the three lines as `node.env` and add your Wi-Fi:
+2. In the hub: project → **Hardware** → **Add controller** → **Create key**. Save the three lines as `node.env` and add your Wi-Fi:
 
    ```
    WIFI_SSID=your network

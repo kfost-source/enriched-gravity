@@ -227,7 +227,10 @@ The **Hardware** tab of a project offers three ways. The hub lists the readings 
 Controllers never accept inbound connections. A node makes one signed HTTPS request every few
 seconds, carrying readings up and bringing commands back.
 
-1. **Hardware** tab → **Add controller**. The key is shown once: save it as `node.env` on the controller.
+An ESP32 or Pico W is set up [with one command](hardware/micropython/README.md#set-it-up-with-one-command) over its USB cable. It needs a hub with a public address:
+**My own controller board** → **Set up a small board** shows the line to run. For a Raspberry Pi or another computer:
+
+1. **Hardware** tab → **Add controller** → **Create key**. The key is shown once: save it as `node.env` on the controller.
 2. Test the link with simulated readings for your project's channels:
 
    ```bash
@@ -242,8 +245,8 @@ seconds, carrying readings up and bringing commands back.
    [hardware/eg_node.py](hardware/eg_node.py) for your wiring, then run it without `--simulate`.
 4. Switch the project to **Live hardware**.
 
-For an ESP32 or Pico W there is a [MicroPython client](hardware/micropython/README.md), and `hardware/board.py` sets the board up over USB. It and the
-drivers, also those for MQTT, have only been tested with fake devices so far. The protocol is small enough to port to
+The setup of small boards, their [MicroPython client](hardware/micropython/README.md) and the drivers, also those for MQTT, have only been
+tested with fake devices so far. The protocol is small enough to port to
 anything else: see [hardware/README.md](hardware/README.md).
 
 ## Going online

@@ -69,6 +69,12 @@ test('from the download to a live reading (pretend MQTT server and solar inverte
   }
   const cellar = await until('the old message', async () => (await values()).find((v) => v.v === 8));
   assert.equal(cellar.t, null, 'nobody knows its age');
+  // An output that this computer does not have: the owner reads why, in words that fit this program.
+  const { revision } = (await owner.call('GET', `/api/projects/${id}`)).data.project;
+  assert.equal((await owner.call('POST', `/api/projects/${id}/channels`, { revision, channel: { key: 'heater', label: 'Heater', kind: 'actuator', type: 'boolean' } })).status, 200);
+  assert.equal((await owner.call('POST', `/api/projects/${id}/commands`, { channel: 'heater', value: true, source: 'live hardware' })).status, 200);
+  await until('the refusal', () => /refused command for heater: .*/.test(program.said));
+  assert.match(program.said, /refused command for heater: this computer has no output with this key\. A switch has to be approved there first/);
   assert.doesNotMatch(program.said, /sync failed|Traceback/);
   assert.doesNotMatch(roof.said, /WRITE/, 'an inverter is only read');
   assert.doesNotMatch(home.said, /refill\/set/, 'nothing was switched');

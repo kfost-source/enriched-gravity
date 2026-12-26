@@ -37,10 +37,12 @@ function watch(look) {
 }
 const waiting = (text) => h('div.notice.waiting', { role: 'status' }, h('span.dot.pulse'), h('span', text));
 
+/** Only programs on the hub's own computer can use its address. */
+const onlyHere = () => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(session.state.origin).hostname);
 /** What a hub's address means for equipment that is somewhere else. `local`: what still works on the hub's own computer, for what could also use the address for the home network. */
 function reachNote(local = '') {
   const { hostname } = new URL(session.state.origin);
-  const own = ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
+  const own = onlyHere();
   if (!own && !/\.(local|lan|home|internal|test)$|^(10|127|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(hostname)) return null;
   return h('div.notice.warn', icon('alert'), h('span', own
     ? session.state.home ? 'What sends by itself cannot use the hub’s address for the home network, because it does not know the hub’s certificate. It needs a public address. ' : `This hub only answers on its own computer (localhost), so nothing else can reach it yet. ${local}`
@@ -48,7 +50,8 @@ function reachNote(local = '') {
 }
 
 /**
- * @param app { path, project(), reload(), addNode(), removeNode(node), lost() }: the open project, and what the page can do with it
+ * @param app { path, project(), reload(), redraw(), removeNode(node), lost() }: the open project, and what the page can do with it
+ * @returns {{ addNode }} for the button in the list of controllers
  */
 export function connectSection(host, app) {
   const { path } = app;
@@ -240,9 +243,10 @@ export function connectSection(host, app) {
     const kinds = h('div.choices.kinds', { role: 'group', 'aria-label': 'What do you want to connect?' }, RECIPES.map((r) => h('button.choice', { type: 'button', 'data-id': r.id, 'aria-pressed': 'false', on: { click: () => pick(r) } }, h('b', r.name), h('span', r.about))));
     const pick = (r) => { recipe = r; name.placeholder = called(); for (const b of kinds.children) b.setAttribute('aria-pressed', String(b.dataset.id === r.id)); };
     pick(recipe);
-    modal({
+    const m = modal({
       title: 'What do you want to connect?', wide: true,
-      body: h('div.col.gap-lg', kinds, field('Name', name, 'Your own name for it, such as Pump station. You can leave this empty.')),
+      body: h('div.col.gap-lg', kinds, onlyHere() ? h('div.notice.warn', icon('alert'), h('div.grow', 'This hub has no public address, so only what runs on its own computer can send to it. Without one, the program can fetch what Home Assistant, Shelly or Tasmota in your own network have.',
+        h('div.mt', h('button.btn.sm', { type: 'button', on: { click: busy(async () => { m.close(); await pairDialog(); }) } }, 'Use the program')))) : null, field('Name', name, 'Your own name for it, such as Pump station. You can leave this empty.')),
       actions: [{ label: 'Cancel' }, { label: 'Make its address', kind: 'primary', run: async (close) => {
         try {
           const r = await api.post(`${path}/links`, { name: name.value.trim() || called(), connector: recipe.id });
@@ -278,8 +282,8 @@ export function connectSection(host, app) {
     }
   }
 
-  /* ----- a program where the equipment is ----- */
-  async function pairDialog() {
+  /* ----- a program where the equipment is, or one that sets up a small board ----- */
+  async function pairDialog(board = false) {
     let r;
     try {
       r = await api.post(`${path}/pairing`);
@@ -289,22 +293,36 @@ export function connectSection(host, app) {
     const until = performance.now() + r.seconds * 1000, before = new Set(app.project().nodeList.map((n) => n.id));
     const left = h('span.num'), news = h('div', waiting(h('span', 'Waiting for the program. Time left for the code: ', left)));
     const address = session.state.home ?? session.state.origin;
-    const both = (name, line) => h('div.mt', h('span.eyebrow', name), copyRow(line, r.code));
+    const file = board ? 'board.py' : 'home.py', to = board ? session.state.origin : address;
+    const lines = () => h('div', 'In a terminal, go into the unpacked folder “enriched-gravity” and run this line. The code in it works once.',
+      [['Mac and Linux', `python3 hardware/${file}`], ['Windows', `py hardware\\${file}`]].map(([name, start]) => h('div.mt', h('span.eyebrow', name), copyRow(`${start} ${to} ${r.code}`, r.code))));
+    const download = () => h('div.mt', h('a.btn.sm', { href: '/api/hardware.zip', download: '' }, icon('save', 14), 'Download the program'));
     const tick = () => { const s = Math.max(0, Math.round((until - performance.now()) / 1000)); left.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
     tick();
     const clock = setInterval(tick, 1000);
     let node = null;
-    const m = modal({
+    const m = modal(board ? {
+      title: 'Set up an ESP32 or Pico W', wide: true,
+      body: h('div.col.gap-lg', reachNote(),
+        steps([
+          h('span', 'If the board is new, put MicroPython on it first, with nothing else connected to it: ', h('a.in-text', { href: 'https://micropython.org/download/', target: '_blank', rel: 'noreferrer' }, 'download for your board'), '. If that takes more than 10 minutes, open this window again for a new code.'),
+          'Unplug it and connect the sensors and relays. Then plug it into this or another computer, with a USB cable that also carries data. The computer needs Python 3.8 or newer.',
+          h('span', 'Get the program and unpack it on that computer: ', download()),
+          lines(),
+          'The program asks for your Wi-Fi and the pins, and shows what the board will do. The new setup starts only after you approve it there. A board that is in use already goes on with its old one until you agree to replace it.',
+        ]),
+        h('p.hint', 'The Wi-Fi password and the key go to the board only. This has been tested with a pretend board, never with a real one: begin with a lamp or a meter, not with a pump or a heater.')),
+      actions: [{ label: 'Close' }], onClose: () => { stop(); clearInterval(clock); },
+    } : {
       title: 'Connect a program at your equipment', wide: true,
       body: h('div.col.gap-lg', session.state.home ? null : reachNote('The program works on that computer. For any other one, first see: '),
         steps([
           h('span', 'Choose a computer near the equipment that stays on, such as a Raspberry Pi. It needs Python 3.8 or newer, and nothing else.'),
-          h('span', 'Get the program and unpack it there: ', h('div.mt', h('a.btn.sm', { href: '/api/hardware.zip', download: '' }, icon('save', 14), 'Download the program'))),
-          h('div', 'In a terminal, go into the unpacked folder “enriched-gravity” and run this line. The code in it works once.',
-            both('Mac and Linux', `python3 hardware/home.py ${address} ${r.code}`), both('Windows', `py hardware\\home.py ${address} ${r.code}`)),
-          'The program asks what you have, such as an MQTT server, Wi-Fi plugs or a solar inverter, and shows what it finds. After your yes it sends the names, and you choose here.',
+          h('span', 'Get the program and unpack it there: ', download()),
+          lines(),
+          'The program asks what you have, such as an MQTT server, Wi-Fi plugs, a solar inverter or Home Assistant, and shows what it finds. After your yes it sends the names, and you choose here.',
         ]),
-        h('p.hint', 'To start the program again later, run the same line without the address and the code.'),
+        h('p.hint', 'To start the program again later, run the same line without the address and the code. It does not start with the computer by itself: DEVICES.md in the download shows how to set that up.'),
         session.state.home ? h('p.hint', `This is the hub’s address for your home network. The download brings the certificate for it. On the hub’s own computer, use ${session.state.origin} instead.`) : null),
       actions: [{ label: 'Close' }], onClose: () => { stop(); clearInterval(clock); },
     });
@@ -313,7 +331,7 @@ export function connectSection(host, app) {
       if (!node) {
         node = (await api.get(path, { background: true })).project.nodeList.find((n) => !before.has(n.id));
         if (node) {
-          clear(news).append(waiting(`${node.name} is connected. Waiting for what it finds.`));
+          clear(news).append(waiting(board ? `${node.name} is paired. Go on in the terminal. Sensors that are new to this project appear here.` : `${node.name} is connected. Waiting for what it finds.`));
           changed();
         } else if (performance.now() > until) {
           clear(news).append(h('div.notice.warn', { role: 'status' }, icon('alert'), h('span', 'The code has run out. Close this and start again for a new one.')));
@@ -325,6 +343,54 @@ export function connectSection(host, app) {
       if (!l) return false;
       clear(news).append(h('div.notice.ok', { role: 'status' }, icon('check'), h('div.grow', h('b', `${node.name} is connected. `), l.fields.length === 1 ? 'It found one reading.' : `It found ${l.fields.length} readings.`), h('button.btn.primary', { type: 'button', on: { click: () => { m.close(); readingsDialog(l); } } }, 'Choose what to show')));
       return true;
+    });
+  }
+
+  /* ----- a controller with a key ----- */
+  function addNode() {
+    const name = h('input.input', { maxlength: 60, placeholder: 'e.g. Main controller' });
+    const m = modal({
+      title: 'Add a controller',
+      body: h('div.col.gap-lg',
+        h('div.notice', icon('chip'), h('div.grow', h('b', 'ESP32 or Raspberry Pi Pico W? '), 'One command sets it up over its USB cable.',
+          h('div.mt', h('button.btn.sm', { type: 'button', on: { click: busy(async () => { m.close(); await boardDialog(); }) } }, 'Set up a small board')))),
+        h('p.muted', 'For a Raspberry Pi or another computer that switches or measures by itself, make a key here. It runs a Python program that you fill in for your wiring.'),
+        session.state.home ? null : reachNote('A controller on that computer works. For any other one, first see: '),
+        field('Name', name, 'Add each controller on its own.')),
+      actions: [{ label: 'Cancel' }, { label: 'Create key', kind: 'primary', run: async (close) => {
+        try {
+          const r = await api.post(`${path}/nodes`, { name: name.value });
+          close();
+          keyDialog(r);
+          await changed();
+          app.redraw();
+        } catch (e) {
+          cancelled(e);
+        }
+      } }],
+    });
+  }
+  function keyDialog({ node, key }) {
+    const { origin, home } = session.state, env = `EG_URL=${home ?? origin}\nEG_NODE_ID=${node.id}\nEG_NODE_KEY=${key}\n`;
+    modal({ title: 'Key for the controller (shown once)', wide: true, body: h('div.col.gap-lg',
+      h('div.notice.warn', icon('key'), h('span', 'Copy this now and put it only on the controller. The hub keeps it encrypted and will not show it again. Never paste it into a chat.')),
+      h('div', h('span.eyebrow', 'Save as node.env next to eg_node.py (chmod 600)'), h('pre.codeblock.mt', env)),
+      h('div.row.wrap', h('button.btn', { type: 'button', on: { click: () => copyText(env, 'Settings copied') } }, icon('copy', 15), 'Copy settings'),
+        h('a.btn', { href: '/api/hardware.zip', download: '' }, icon('save', 15), 'Download eg_node.py and the drivers')),
+      h('div', h('span.eyebrow', 'Then, on the controller'), h('pre.codeblock.mt', 'python3 eg_node.py --env node.env --simulate   # test the link with simulated readings\npython3 eg_node.py --env node.env              # real sensors: fill in read_sensors()')),
+      home ? h('p.hint', `This is the hub’s address for your home network. The download brings the certificate for it. On the hub’s own computer, use ${origin} instead.`) : null),
+      actions: [{ label: 'I saved it', kind: 'primary' }] });
+  }
+  /** A small board needs a hub that it can reach, and whose certificate its software knows. */
+  async function boardDialog() {
+    if (session.state.origin.startsWith('https://')) return pairDialog(true);
+    modal({
+      title: 'A small board needs a public address',
+      body: h('div.col.gap-lg',
+        h('p.muted', 'An ESP32 or Pico W calls the hub over your Wi-Fi, at an address that begins with https://. This hub does not have one yet. The address for your home network does not help here: the software of these boards refuses its certificate.'),
+        h('p.muted', 'Without a public address, use a Raspberry Pi or another computer as the controller, or connect the board over MQTT, for example with ESPHome. The program at home then reads it.'),
+        h('p', h('a.in-text', { href: '#/online/anywhere' }, 'How to get a public address'))),
+      actions: [{ label: 'Close' }],
     });
   }
 
@@ -361,7 +427,8 @@ export function connectSection(host, app) {
   host.append(h('section.card.connect', h('span.eyebrow', 'Connect equipment'), h('h2', more ? 'Your equipment' : 'How do the readings get here?'), list, more ? h('h3', 'Connect more') : null,
     h('div.choices',
       way('wave', 'It sends them itself', 'Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, a script, or any service with webhooks.', 'You get a secret address for it', newAddress),
-      way('device', 'A program fetches them', 'For Zigbee2MQTT, ESPHome, Tasmota and others that use MQTT, Wi-Fi plugs and sensors such as Shelly, solar inverters, batteries and power meters. It runs on a computer near them and finds them. No ports to open. A switch it finds works only after you approve it on that computer: DEVICES.md in the download says how.', 'You get a one-time code', pairDialog),
-      way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The way to go if you want to switch outputs.', 'You get a key for it', app.addNode))));
+      way('device', 'A program fetches them', 'For Home Assistant, Zigbee2MQTT, ESPHome, Tasmota and others that use MQTT, Wi-Fi plugs and sensors such as Shelly, solar inverters, batteries and power meters. It runs on a computer near them and finds them. No ports to open. A switch it finds works only after you approve it on that computer: DEVICES.md in the download says how.', 'You get a one-time code', () => pairDialog()),
+      way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The way to go if you want to switch outputs.', 'You get a key or a one-time code for it', addNode))));
   draw();
+  return { addNode };
 }
