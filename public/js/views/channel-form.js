@@ -95,6 +95,12 @@ export function channelForm(kind, { project, reload, done, old, off, found }) {
     offText.textContent = `It starts ${off === null ? 'at its “off” value' : type === 'boolean' || off === 0 ? 'off' : `at ${off}${unit.value.trim() ? ` ${unit.value.trim()}` : ''}, its “off” value`}, and nothing is sent until you switch it. An emergency stop sets the same value. You can change what “off” means, and set limits, on the Automation tab.${found ? '' : ' This adds only the button: your controller has to know the output by its key. A switch that the program at home found has to be approved there first. Then the Hardware tab offers to add it.'}`;
   };
   for (const el of [min, max, unit]) el.addEventListener('input', draw);
+  // Readings are numbers without a unit, so older ones would be shown with the new one.
+  const newUnit = h('p.hint', { role: 'status' });
+  if (old && sensor) unit.addEventListener('input', () => {
+    const is = unit.value.trim();
+    newUnit.textContent = is === (old.unit ?? '') ? '' : `Nothing is converted: readings from before will also be shown ${is ? `in ${is}` : 'without a unit'}. If your equipment now sends other values, add a new sensor instead.`;
+  });
   // Taken names are allowed: this only says so, once the name is written.
   const same = takenNote((free) => { name.value = free; name.dispatchEvent(new Event('input')); name.focus(); });
   const mindName = () => same.set(name.value.trim(), freeName(name.value, takenNames(project().channelDefs, old?.key)));
@@ -183,7 +189,7 @@ export function channelForm(kind, { project, reload, done, old, off, found }) {
   const dialog = modal({ title: old ? `Change “${old.label}”` : sensor ? 'Add a sensor' : 'Add an output', wide: true, body: h('div.col.gap-lg.mt', { on: { input: () => err.replaceChildren() } },
     h('div', field('Name', name), same.el),
     old ? null : h('div', types),
-    range, onOff, sensor ? (simulated || fixed || !project().sim ? null : usualField) : old ? h('p.small.muted', type === 'number' ? 'The range and the step can change only while it is off. What “off” means, and limits, are on the Automation tab.' : 'What “off” means, and limits, are on the Automation tab.') : offText,
+    range, newUnit, onOff, sensor ? (simulated || fixed || !project().sim ? null : usualField) : old ? h('p.small.muted', type === 'number' ? 'The range and the step can change only while it is off. What “off” means, and limits, are on the Automation tab.' : 'What “off” means, and limits, are on the Automation tab.') : offText,
     old ? [warnRow, ...rest] : h('details.data', h('summary', sensor ? 'Warnings, group and key' : 'Group and key'), h('div.col.gap-lg.mt', warnRow, ...rest)),
     !old && !sensor && project().aiControl ? h('div.notice.warn', icon('alert'), h('div', 'AI control is on in this project, so an AI connection with permission may switch this output, too.')) : null,
     datalist('units', UNITS), datalist('groups', [...new Set(project().channelDefs.map((c) => c.group))])),
@@ -196,7 +202,7 @@ function removeChannel(old, { project, reload, done, off }) {
   let { revision } = project(), busy = false;
   modal({ title: `Remove “${old.label}”?`, body: h('div.col.mt',
     h('p.muted', old.kind === 'sensor' ? 'It leaves the dashboard, and its readings are no longer taken.' : 'It leaves the dashboard, and the hub can no longer switch it. An output can be removed only while it is off.'),
-    h('p.muted', `What was recorded is kept for as long as that of the others, so the key “${old.key}” cannot be used for another one here. You can bring this one back for a while, under “Design changes” on the Settings tab.`)),
+    h('p.muted', `What was recorded is kept for as long as that of the others, but only in the downloads on the History tab, no longer in its charts. So the key “${old.key}” cannot be used for another one here. You can bring this one back for a while, under “Design changes” on the Settings tab.`)),
   error: err, actions: [{ label: 'Cancel' }, { label: 'Remove', kind: 'danger', run: async (close) => {
     if (busy) return;
     busy = true;

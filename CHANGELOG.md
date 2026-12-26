@@ -137,6 +137,8 @@ devices, controllers and AI connections.
 - **Dosing in plain words:** refusals and stops name your pumps, and say what may be entered. The page says when the emergency stop is on, how long mixing takes, that a reading is
   out of its range, that the batch of the plan is finished, and when the amount for a day was used up in a preview. Finishing or deleting that batch says first what it means for dosing.
 - **After signing in with a recovery code** the app says how many are left, and the question for an authenticator code says what to do without the app.
+- **An alert about a reading** says since when no reading has come, instead of going on as if it were happening now.
+- **Removed sensors** keep their name and unit in the downloads. When you change the unit of a sensor, the app says that older readings are not converted.
 - **Repaired:** "Add to log" and changing an entry in the plant records did nothing.
 - **Easier on a phone:** lists on the Security page are readable without scrolling sideways, the button that saves stays in sight in every dialog, and the
   settings of a project are folded. A chart in a new project begins with its first reading.

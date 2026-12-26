@@ -11,6 +11,10 @@ export function words(a, over = !!a.recovering, when = String, brief = false) {
     const by = (a.by || []).join(', '), one = a.by?.length === 1;
     return [`${a.label} ${a.maybe ? (over ? 'may have been' : 'may be') : is} ${state}`, `You are warned when it is in this state.${by ? ` ${a.maybe ? 'This is not certain. It comes from' : 'It is reported by'} ${by}.${brief ? '' : ` The alert ends when ${one ? 'that source reports' : 'all of them report'} the other state. If ${one ? 'it' : 'one of them'} no longer has anything to do with this sensor, choose “Is it gone?” at this alert in the app.`}` : ''}`];
   }
+  if (!over && a.unheard && ['low', 'high', 'end'].includes(a.kind)) {
+    return [`${a.label} was ${{ low: 'too low', high: 'too high', end: 'at the end of its scale' }[a.kind]}`,
+      `No reading has come since ${when(a.unheard)}, so nobody can say how it is now. ${a.kind === 'end' ? `The last ones were ${num(a.value)}${unit(a)}, the end of what this sensor can show.` : worst}`];
+  }
   return {
     low: [`${a.label} ${is} too low`, worst],
     high: [`${a.label} ${is} too high`, worst],

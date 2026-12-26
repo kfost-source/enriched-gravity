@@ -93,7 +93,9 @@ function hours(p, channel, from, simulated = sourceOf(p)) {
 function everyChannel(p) {
   const old = new Set([...q.sampled.all({ project: p.id }), ...q.summed.all({ project: p.id })].map((r) => r.k));
   for (const c of p.channels) old.delete(c.key);
-  return [...namesIn(p), ...[...old].map((key) => ({ key, label: `${key} (removed)`, unit: '' }))];
+  const here = namesIn(p), known = new Map((p.watched ?? []).map((c) => [c.key, c])), gone = [...old].map((key) => ({ key, name: known.get(key)?.label ?? key, unit: known.get(key)?.unit ?? '' }));
+  const twice = (c) => gone.some((x) => x !== c && x.name === c.name);
+  return [...here, ...gone.map((c) => ({ key: c.key, label: `${c.name} (${twice(c) ? `${c.key}, ` : ''}removed)`, unit: c.unit }))];
 }
 
 /** Local time in a named zone. The offset is worked out once per quarter of an hour, which covers every real zone. */
