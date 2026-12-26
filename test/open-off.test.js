@@ -898,10 +898,13 @@ for (const who of ['the owner', 'an AI connection']) {
       await B.sync(0);
     }
     await undo();
-    await B.confirm(0); // it may be told once more
     assert.ok((await asked(x, A, 40)).includes(0));
     await A.confirm(40, 0);
-    await B.sync(0);
+    await hub.live(22);
+    assert.deepEqual(await asked(x, B, 40), [], 'the other one had done it, and was started since');
+    await press(0);
+    await B.confirm(40, 0);
+    await A.confirm(0);
     await hub.live(22);
     assert.deepEqual([await asked(x, A, 0), await asked(x, B, 0)], [[], []], 'and then it is over');
     assert.equal(await design(), 200);

@@ -261,7 +261,7 @@ function keepOffs(was, now, project, tried, { own, nodes }) {
     } else if (same && !wasOpen && !isOpen && !tried.sim?.enabled && o?.sent === safe && before?.sent !== safe && missing.length) {
       // Switched off meanwhile, but whoever was deleted before it answered runs on. The others have carried it out.
       for (const [name, x] of mine(state.real)) if (!missing.includes(x.node) && isMap(then.real) && !then.real[name]) delete state.real[name];
-      const now = Object.assign(oweOff({ outs }, key), { to: Object.fromEntries(own.filter((node) => nodes.has(node)).map((node) => [node, 'off'])), done: safe });
+      const now = Object.assign(oweOff({ outs }, key), { to: Object.fromEntries(own.filter((node) => nodes.has(node)).map((node) => [node, 'off'])), done: safe, ...(isLive && { sent: safe, sentAge: 0 }) }); // said already, or all would be asked anew
       if (project.sim?.enabled) now.rest ??= { value: safe, type: c.type, min: c.min, max: c.max };
     } else if (same && isOver && !mine(then.real).some(([, x]) => x.rest && !x.open) && (hasStarted(o, thenDoc, d, tried) || holders(mine(state.real), own).every((node) => nodes?.has(node)))) {
       // Carried out or taken back meanwhile, nothing was being put to rest again, and nobody was let off by being deleted.
