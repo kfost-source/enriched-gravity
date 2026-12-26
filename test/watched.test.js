@@ -230,6 +230,21 @@ test('undoing a repair brings the question back', () => {
   assert.deepEqual(p.away(), ['heat']);
 });
 
+test('a copy asks about the same before it goes live', () => {
+  const p = project({ sim: true }), put = (channels) => owner('PUT /api/projects/:id/design', { id: p.id }, { channels });
+  const made = [], copy = () => (made.push(owner('POST /api/projects/:id/copy', { id: p.id }, { name: `Copy ${made.length}` }).project), made.at(-1));
+  put([{ ...HEAT, key: 'w', warnHigh: 60 }]);
+  p.set([{ ...HEAT, key: 'w', warnHigh: 100 }]);
+  assert.deepEqual(copy().takenAway.map((x) => x.key), ['w'], 'weakened');
+  put([]);
+  assert.deepEqual(copy().takenAway, [], 'the owner removed it');
+  p.set([{ ...HEAT, key: 'w', warnHigh: 100 }]);
+  const last = copy();
+  assert.deepEqual(last.takenAway.map((x) => x.key), p.away(), 'removed by the owner, then made again without its warning');
+  assert.throws(() => owner('PATCH /api/projects/:id', { id: last.id }, { sim: false }), { code: 'less_watched' });
+  for (const { id } of [p, ...made]) col.projects.del(id); // a hub holds 50
+});
+
 test('an answer counts only for the values that were shown', () => {
   const p = project({ sim: true });
   p.set(p.but({ heat: { warnHigh: 61 } }));

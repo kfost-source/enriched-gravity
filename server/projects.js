@@ -341,13 +341,15 @@ export function createProject(b, actor, ip = '') {
  * records, suggestions or permission for an AI. It is in Simulation, and what switches by itself is off.
  */
 function copyProject(from, b, ip) {
-  const { name } = roomFor(b), at = now(), { description, brief, tier, settings, undecided, designedBy, scene, channels, guide, watched } = structuredClone(from);
+  const { all, name } = roomFor(b), at = now(), twin = all.find((p) => p.name.trim().toLowerCase() === name.toLowerCase()), { description, brief, tier, settings, undecided, designedBy, scene, channels, guide, watched } = structuredClone(from);
+  // Also what a second press gets, after the answer to the first was lost.
+  if (twin) throw new HttpError(409, 'name_taken', `There is a project called “${twin.name}” already. Give the copy another name.`);
   const p = {
     id: `p_${S.rid(9)}`, name, description, tier, settings, ...(undecided && { undecided }), brief, created: at, updated: at, revision: 1, designedBy,
     sim: { enabled: true }, aiControl: false, scene, channels,
     guide: { ...guide, steps: guide.steps.map((s) => ({ ...s, done: false })) },
     // What an AI changed and the owner has not seen yet is asked about before the copy goes live, too.
-    ...(watched && { watched: watched.filter((c) => !c.gone) }),
+    ...(watched && { watched: watched.filter((c) => !c.gone || channels.some((x) => x.key === c.key)) }),
   };
   transaction(() => {
     col.projects.put(p.id, p);

@@ -57,6 +57,7 @@ test('a copy has the design and the settings, each switched off, and none of wha
   assert.ok(before.automation.enabled);
   assert.equal((await from.post('/copy', { name: ' ' })).data.error, 'bad_name');
   const made = ok(await from.post('/copy', { name: 'Second' })).project, copy = api(owner, made.id);
+  assert.equal((await from.post('/copy', { name: 'second ' })).data.error, 'name_taken', 'pressed again');
   await hub.live(5);
 
   const check = async () => {
