@@ -41,11 +41,16 @@ device, physical access to controllers, and denial of service at the network lev
   hub's own encoder (`public/js/qr.js`): no image service, no network request.
   Each code works once (replay protection). Ten single-use recovery codes are issued at setup
   and can be regenerated.
+- **Another authenticator.** Replacing it on the Security page takes the password and a code from the present one or an unused
+  recovery code. Being signed in is not enough. The new one counts once it has shown a code; until then the old one does. Then
+  the old one and its recovery codes stop working, there are ten new codes, all other sign-ins end, and devices that wait for approval
+  have to ask again. AI connections and controllers stay connected. **If you have neither the authenticator nor a recovery code,
+  you cannot sign in any more,** and nobody can let you in: keep the recovery codes where you will find them without your phone.
 - **Trusted devices.** Each browser gets a random device token in an HttpOnly cookie; the hub
   stores only its hash. Signing in on an unknown browser with the correct password and code
   creates a *pending* device and shows a short approval code. It becomes trusted only when you
   type that code on a device that is already trusted (five attempts, 15 minutes). A recovery
-  code also approves the device it is used on, so a lost phone or laptop cannot lock you out.
+  code also approves the device it is used on, so you can get in without your phone or your other devices, as long as you have one left.
   Devices can be renamed and revoked; revoking ends their sign-ins immediately.
   Signing in gives the browser a new token. The one before still names the browser, without opening anything, until the new one was used,
   because an answer can get lost on its way.
@@ -60,7 +65,7 @@ device, physical access to controllers, and denial of service at the network lev
   off, the time it was off is not known: up to as much as the clock was set back may not be counted, but at least a minute is.
 - **Step-up.** Anything that changes who or what can reach your systems (new access tokens,
   approving a connector, creating or removing node keys, pairing windows, enabling AI control,
-  password and recovery-code changes, device approval and removal, deleting a project, confirming a doubtful date of the hub) needs an authenticator code from the last
+  password and recovery-code changes (replacing the authenticator always asks for more, see above), device approval and removal, deleting a project, confirming a doubtful date of the hub) needs an authenticator code from the last
   10 minutes.
 - **Audit trail.** Sign-ins, failures, device changes, connections, design updates, agent tool
   calls and commands are recorded with time, actor and address, and shown on the Security page.
@@ -300,7 +305,7 @@ An uploaded photo (`/api/projects/<id>/batches/<batch>/photos`) is treated as un
 - **After a restore**, and after undoing one, all sign-ins and agent connections have ended, so one that was removed since the
   backup cannot return. Devices in both the backup and the data it replaces keep their current state,
   so a revoked one stays revoked (not if the replaced database is too damaged to read; the log of the hub says so then). The device used for a restore in the app stays trusted. A secret
-  address for readings that was removed or renewed since the backup does not work again, with the same exception. Controllers, recovery codes and other devices are as they were then: check them.
+  address for readings that was removed or renewed since the backup does not work again, with the same exception. Controllers, the password, the authenticator, recovery codes and other devices are as they were then: check them. If you replaced an authenticator because somebody else may have it, replace it again after restoring a backup from before.
 - **Automation is off** after a restore, limits are those of the backup, and an emergency stop stays on if it was on in the backup or
   just before the restore. Today's running times stay, and real outputs that run are still put to rest where the restored project
   uses Simulation or describes them differently. If the data being replaced is too damaged to read, the hub cannot know about

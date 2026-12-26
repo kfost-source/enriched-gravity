@@ -5,10 +5,11 @@ import { api } from '../api.js';
 import { keeping, setKeeping } from '../offline.js';
 import { devicesWithSignIns } from '../sign-ins.js';
 import { backupSection } from './backup.js';
+import { replaceAuthenticator } from './authenticator.js';
 
 /** What the log calls an event, in words. The log itself keeps its own names. */
 const EVENTS = { // every event the hub writes, see test/event-names.test.js
-  ai_control: 'AI control switched on or off', automation_changed: 'Automation changed', automation_off: 'Automation switched off', automation_on: 'Automation switched on', automation_reset: 'Automation started over',
+  ai_control: 'AI control switched on or off', authenticator_begun: 'New authenticator started', authenticator_changed: 'Authenticator replaced', automation_changed: 'Automation changed', automation_off: 'Automation switched off', automation_on: 'Automation switched on', automation_reset: 'Automation started over',
   backup_created: 'Backup made', backup_deleted: 'Backup deleted', backup_downloaded: 'Backup downloaded', backup_failed: 'Backup failed', backup_restored: 'Backup restored', restore_prepared: 'Restore prepared', restore_failed: 'Restore failed', restore_cancelled: 'Restore cancelled', restore_undone: 'Restore undone',
   batch_created: 'Batch started', batch_deleted: 'Batch deleted', command: 'Output set', data_exported: 'Data downloaded', date_confirmed: 'Date confirmed', design_updated: 'Design changed', data_source: 'Simulation or live hardware chosen',
   device_pending: 'New device asked to sign in', device_revoked: 'Device revoked', device_trusted: 'Device approved', emergency_stop: 'Emergency stop pressed', emergency_stop_released: 'Emergency stop released',
@@ -142,8 +143,8 @@ export async function securityView(main) {
         if (e.code !== 'cancelled') toast(e.message, 'bad');
       }
     };
-    const creds = h('section.card.mt', h('span.eyebrow', 'Credentials'), h('h2', { style: { margin: '6px 0 14px' } }, 'Password and recovery'),
-      h('div.row.wrap', h('button.btn', { type: 'button', on: { click: changePassword } }, icon('key', 15), 'Change password'), h('button.btn', { type: 'button', on: { click: newCodes } }, icon('refresh', 15), 'New recovery codes')));
+    const creds = h('section.card.mt', h('span.eyebrow', 'Credentials'), h('h2', { style: { margin: '6px 0 14px' } }, 'Password, authenticator and recovery'),
+      h('div.row.wrap', h('button.btn', { type: 'button', on: { click: changePassword } }, icon('key', 15), 'Change password'), h('button.btn', { type: 'button', on: { click: () => replaceAuthenticator(draw) } }, icon('device', 15), 'Replace authenticator'), h('button.btn', { type: 'button', on: { click: newCodes } }, icon('refresh', 15), 'New recovery codes')));
 
     /* ----- audit ----- */
     const audit = h('section.card.mt', h('span.eyebrow', 'Log'), h('h2', { style: { margin: '6px 0 14px' } }, 'What happened recently'),

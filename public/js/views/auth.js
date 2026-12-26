@@ -86,21 +86,13 @@ function setupPanel(done) {
     const code = h('input.input.code', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, required: true, placeholder: '000000' });
     const name = input({ maxlength: 60, placeholder: 'e.g. Workshop laptop' });
     const btn = h('button.btn.primary.block', { type: 'submit' }, 'Verify and finish');
-    const grouped = r.totpSecret.match(/.{1,4}/g).join(' ');
     clear(panel).append(h('span.eyebrow', 'First-run setup · 2 of 3'), h('h2.mt', 'Add your authenticator'), steps(2),
       h('form.col.gap-lg', { on: { submit: run(btn, async () => {
         const out = await api.post('/api/setup/complete', { setupToken, code: code.value.trim(), deviceName: name.value });
         step3(out.recoveryCodes);
       }) } },
         h('p.muted', 'Sign-in always needs a 6-digit code from an authenticator app on your phone. If you have none yet: Ente Auth (Android and iPhone) and Aegis (Android) are free and open source, and any other app for TOTP codes works too. Scan the code with the app. If you are doing this on the phone itself, press “Open in the app”, or copy the key.'),
-        h('div.enrol',
-          qrFigure(r.otpauth),
-          h('div.col',
-            h('span.eyebrow', 'Or enter this key'),
-            h('div.secret', grouped),
-            h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: () => copyText(r.totpSecret, 'Key copied') } }, icon('copy', 14), 'Copy key'),
-              h('a.btn.sm', { href: r.otpauth }, icon('device', 14), 'Open in the app')),
-            h('p.hint', 'This key was generated at random for this setup and is drawn here in your browser. Treat the code like a password: anyone who scans it can produce your sign-in codes.'))),
+        enrol(r),
         field('Current 6-digit code', code),
         field('Name this device', name, 'This browser becomes your first trusted device.'),
         err, btn));
@@ -124,6 +116,16 @@ function setupPanel(done) {
   step1();
   return panel;
 }
+
+/** What to scan or type into an authenticator app. @param r { totpSecret, otpauth } */
+export const enrol = (r) => h('div.enrol',
+  qrFigure(r.otpauth),
+  h('div.col',
+    h('span.eyebrow', 'Or enter this key'),
+    h('div.secret', r.totpSecret.match(/.{1,4}/g).join(' ')),
+    h('div.row.wrap', h('button.btn.sm', { type: 'button', on: { click: () => copyText(r.totpSecret, 'Key copied') } }, icon('copy', 14), 'Copy key'),
+      h('a.btn.sm', { href: r.otpauth }, icon('device', 14), 'Open in the app')),
+    h('p.hint', 'This key was made at random just now, and the picture is drawn here in your browser. Treat both like a password: anyone who has them can produce your sign-in codes.')));
 
 function pendingPanel(info, done) {
   const panel = h('div');

@@ -136,6 +136,7 @@ devices, controllers and AI connections.
 - **One list of devices on the Security page,** with the sign-ins of each beside it. Every sign-in can be ended there.
 - **Dosing in plain words:** refusals and stops name your pumps, and say what may be entered. The page says when the emergency stop is on, how long mixing takes, that a reading is
   out of its range, that the batch of the plan is finished, and when the amount for a day was used up in a preview. Finishing or deleting that batch says first what it means for dosing.
+- **A new phone, or a lost one:** the authenticator can be replaced on the Security page, with your password and a code from the old one or a recovery code.
 - **After signing in with a recovery code** the app says how many are left, and the question for an authenticator code says what to do without the app.
 - **An alert about a reading** says since when no reading has come, instead of going on as if it were happening now.
 - **Removed sensors** keep their name and unit in the downloads. When you change the unit of a sensor, the app says that older readings are not converted.
