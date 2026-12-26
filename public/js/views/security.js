@@ -29,7 +29,13 @@ const eventName = (name) => EVENTS[name] ?? (name.startsWith('mcp:') ? `AI used 
 function eventLog() {
   const title = h('h2'), hint = h('p.small.muted'), rows = h('tbody'), err = h('p.error', { role: 'alert' });
   const more = h('button.btn.sm', { type: 'button', on: { click: busy(() => (all ? load() : open())) } });
-  const pick = select([['', 'Everybody'], ['owner', 'You and the hub'], ['ai', 'AI connections'], ['strangers', 'Nobody signed in']], '', (v) => { who = v; load(true); });
+  const pick = select([['', 'Everybody'], ['owner', 'You and the hub'], ['ai', 'AI connections'], ['strangers', 'Nobody signed in']], '', (v) => {
+    who = v;
+    before = null; // should loading fail, nothing of the others stays, and the button tries again
+    clear(rows);
+    more.classList.remove('hidden');
+    load(true);
+  });
   const picker = h('div.hidden', field('Who', pick));
   let all = false, who = '', before = null;
   const row = (a) => h('tr', h('td.small', { title: dateTime(a.ts) }, all ? dateTime(a.ts) : ago(a.ts)), h('td', a.actor), h('td.small', { title: a.action }, eventName(a.action)), h('td.small.muted', a.detail), h('td.mono.small.faint', a.ip));

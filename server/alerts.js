@@ -548,18 +548,31 @@ export function registerAlerts(route) {
     seen(row, minutes > 0, minutes ? ctx.body.sources : saidIn(row)?.by.filter((s) => !s.fresh), !minutes); // to end it says nothing about new ones
     return save(row, 'snoozed', q.snooze, minutes ? now() + minutes * MINUTE : null);
   });
-  // Several at once: those that the owner was shown, each as it was then. What came or changed since stays as it is.
+  /**
+   * Is it more than what the owner was shown? A reading may drift a little further, or nobody could ever acknowledge one that
+   * moves: by a tenth of how far it was beyond its limit, or by a hundredth of the sensor's range, whichever is more.
+   */
+  const isMore = (row, a, was) => {
+    if ((a.detail ?? null) !== (was.detail ?? null) || a.bound !== (was.bound ?? null) || a.snoozed !== (was.snoozed ?? null) || (was.recovering && !a.recovering)) return true;
+    if (!['low', 'high'].includes(a.kind)) return a.value !== (was.value ?? null); // for a silent one that is when it was last heard from
+    if (typeof was.value !== 'number') return true;
+    const c = col.projects.get(row.project)?.channels.find((x) => x.key === row.subject), far = Math.abs(was.value - a.bound);
+    return Math.abs(a.value - a.bound) - far > Math.max(far / 10, ((c?.max ?? 0) - (c?.min ?? 0)) / 100);
+  };
+  // Several at once: those that the owner was shown, each as it was then. What came, changed or got worse since stays as it is.
   route('POST', '/api/alerts/seen', { auth: 'session' }, (ctx) => {
     const list = ctx.body.alerts;
     if (!Array.isArray(list) || !list.length || list.length > 200) throw new HttpError(400, 'bad_value', 'Name the alerts, up to 200 at once.');
-    const shown = new Map(list.map((x) => [String(x?.id), x?.detail ?? null])), t = now();
+    const shown = new Map(list.map((x) => [String(x?.id), Object(x)])), t = now();
+    let already = 0; // by a try whose answer was lost, or on another device
     const rows = [...open.values()].filter((row) => {
-      const a = shown.has(String(row.id)) && view(row);
-      return a && !a.acked && !needsOwnLook(a) && (a.detail ?? null) === shown.get(String(row.id));
+      const was = shown.get(String(row.id)), a = was && view(row);
+      if (a?.acked) already++;
+      return a && !a.acked && !needsOwnLook(a) && !isMore(row, a, was);
     });
     transaction(() => { for (const row of rows) q.ack.run(t, row.id); });
     for (const row of rows) row.acked = t;
     for (const pid of new Set(rows.map((row) => row.project))) broadcast(pid, 'alerts', {});
-    return { acknowledged: rows.length };
+    return { acknowledged: rows.length, already };
   });
 }
