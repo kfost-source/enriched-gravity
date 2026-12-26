@@ -369,11 +369,16 @@ def add_switches(settings, folder):
     print("\nThe switches:")
     text, chosen = approved.pick(news, servers, "", old)
     real = os.path.realpath(out)  # it may be a link
-    try:
+
+    def wait():
         write_private(real + WAITING, text)
         if before is not None:
             shutil.copymode(real, real + WAITING)
+    try:
+        wait()
         done = not approved.approve(text.encode("utf-8"), out, DRIVERS)
+        if done:
+            wait()  # this program may have been started a second time meanwhile, and that took the file away
     finally:
         settle(out)
     if done:

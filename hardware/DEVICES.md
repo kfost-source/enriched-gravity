@@ -129,7 +129,7 @@ once more and asks for your *yes*. Until then nothing changes, also if you close
 the ones that the project does not have yet. If the project has an output with the same key already, that one now switches this device too. A project whose sensors and outputs
 come with its model can't take others.
 
-One device can be found in more than one way, such as by MQTT and by Home Assistant. Choose it only once: two ways to the same switch work against each other, and then other outputs are switched off too.
+One device can be found more than once, such as by MQTT and by Home Assistant, or there as a switch and as a light. Choose it only once: two ways to the same switch work against each other, and then other outputs are switched off too. If two switches that you choose have the same name, the program asks whether they are really two.
 
 What you chose is in `devices.json` in the same folder, and you can add to it in the same way later. To take a switch away, delete its part there and approve the file again with
 `python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json`. If it was the only one, delete the file instead.

@@ -303,8 +303,12 @@ def pick(found, io, hint, old=None):
     kept, servers = (old["devices"], old.get("io", {})) if old else ([], {})
     good = [f for f in found if "problem" not in f]
     several = len({source_of(x["driver"]) for x in good + kept} - {None}) > 1
+    names = [same_name(f["label"]) for f in good if f["output"]]
     for n, f in enumerate(good, 1):
-        print("%4d  %s %s%s%s" % (n, "SWITCH " if f["output"] else "reading", f["label"], " (%s)" % f["unit"] if f["unit"] else "", "  [%s]" % source_of(f["driver"]) if several else ""))
+        way = [source_of(f["driver"])] if several else []
+        if f["output"] and names.count(same_name(f["label"])) > 1:
+            way = [source_of(f["driver"])] + [clean(str(one)[:80]) for one in switch_of(f["driver"], f["settings"])[1:]]
+        print("%4d  %s %s%s%s" % (n, "SWITCH " if f["output"] else "reading", f["label"], " (%s)" % f["unit"] if f["unit"] else "", "  [%s]" % ", ".join(way) if way else ""))
     others = [f for f in found if "problem" in f]
     if others:
         print("\nNot usable:")
@@ -313,17 +317,21 @@ def pick(found, io, hint, old=None):
     if not good:
         print("Nothing found that can be used. %s See DEVICES.md." % hint)
         return "", []
-    if several:
-        print("\nOne device can be found in more than one way, such as by MQTT and by Home Assistant. Choose it only once: two ways to the same\n"
-              "switch work against each other, and then other outputs are switched off too.")
+    switches = [d for d in kept if switch_of(d["driver"], d.get("settings", {}))]
+    if len(names) + len(switches) > 1:
+        print("\nOne device can be found more than once, such as by MQTT and by Home Assistant, or there as a switch and as a light. Choose it\n"
+              "only once: two ways to the same switch work against each other, and then other outputs are switched off too.")
     chosen = [good[n - 1] for n in ask("\nWhich ones? Numbers, or all: ", numbers(len(good)))]
     if not 0 < len(chosen) <= 40 - len(kept):
         raise DeviceError("choose 1 to %d, so nothing was written" % (40 - len(kept)))
-    ways = {d["id"]: source_of(d["driver"]) for d in kept if source_of(d["driver"])}
-    for f in chosen:
-        name, way = key_for(f["label"], set()), source_of(f["driver"])
-        if ways.setdefault(name, way) != way and not ask("%s was found in two ways: %s and %s. Are these really two devices? (yes or no): " % (f["label"], ways[name], way), yes_or_no):
+    ids, before = {d["id"]: source_of(d["driver"]) for d in switches}, {}
+    for f in [f for f in chosen if f["output"]]:
+        name, way = same_name(f["label"]), source_of(f["driver"])
+        # Of those that are there already, only the id is known. It says something only about a name with letters from a to z.
+        other = before.get(name) or (ids.get(key_for(f["label"], set())) if any("a" <= c <= "z" for c in name) else None)
+        if other and not ask("Two are called %s (%s, %s). Are these really two devices? (yes or no): " % (f["label"], other, way), yes_or_no):
             raise DeviceError("choose it only once, so nothing was written")
+        before[name] = way
     for kind in [k for k in io if any(f["driver"].startswith(k) for f in chosen)]:
         if kind in servers and not same_server(servers[kind], io[kind]):
             raise DeviceError("devices.json has another address or other settings for \"%s\". Put that right there by hand first, so nothing was written" % kind)
@@ -342,6 +350,10 @@ def tell(chosen):
     print("Your project needs these channels, with exactly these keys:")
     for f, entry in chosen:
         print("  %-36s %s, %s%s" % (entry["id"], "output" if f["output"] else "sensor", "on/off" if f["type"] == "boolean" else "number", ", " + f["unit"] if f["unit"] else ""))
+
+
+def same_name(label):
+    return " ".join(label.casefold().split())
 
 
 def source_of(driver):

@@ -314,6 +314,22 @@ class Sources(unittest.TestCase):
                 home.settle(out)
                 self.assertFalse(os.path.exists(out + ".next"), damaged)
 
+    def test_a_second_start_while_the_first_asks(self):
+        found = {"label": "Pump", "unit": "", "type": "boolean", "output": True, "driver": "mqtt_switch", "point": "on", "settings": {"state": "a", "command": "a/set", "online": "b=yes"}}
+        with tempfile.TemporaryDirectory() as folder:
+            out, approve = os.path.join(folder, "devices.json"), home.approved.approve
+
+            def slow(*args):
+                home.settle(out)  # the second one looks whether something was left
+                self.assertEqual(os.listdir(folder), [])
+                return approve(*args)
+            with unittest.mock.patch.object(home, "SOURCES", ()), unittest.mock.patch.object(home, "look_for_mqtt", lambda server, folder: [found]), unittest.mock.patch.object(home.approved, "approve", slow), \
+                    unittest.mock.patch("sys.stdin", io.StringIO("1\n60\nyes\n")), contextlib.redirect_stdout(io.StringIO()):
+                home.add_switches({"mqtt": {"host": "192.0.2.10"}}, folder)
+            self.assertEqual(sorted(os.listdir(folder)), ["approved.json", "devices.json"])
+            read = home.approved.read_file
+            self.assertEqual(json.loads(read(os.path.join(folder, "approved.json")))["devices"], home.fingerprint(read(out)))
+
     @unittest.skipIf(os.name == "nt", "links need more rights there")
     def test_devices_json_can_be_a_link(self):
         with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as other:
@@ -342,13 +358,24 @@ class Sources(unittest.TestCase):
         mqtt, ha = found("mqtt_switch", "Pump", command="a"), found("homeassistant_switch", "Pump", entity="switch.pump")
         both, said = pick("all\nyes\n60\n60\n", mqtt, ha)
         self.assertEqual([d["id"] for d in both["devices"]], ["pump", "pump_2"])
-        self.assertRegex(said, r"(?s)Pump  \[MQTT\].*Pump  \[Home Assistant\].*Choose it only once.*two ways: MQTT and Home Assistant")
+        self.assertRegex(said, r"(?s)Pump  \[MQTT, a\].*Pump  \[Home Assistant, switch.pump\].*Choose it\sonly once.*Two are called Pump \(MQTT, Home Assistant\)")
         with self.assertRaisesRegex(home.DeviceError, "only once"):
             pick("all\nno\n", mqtt, ha)
         with self.assertRaisesRegex(home.DeviceError, "only once"):
             pick("1\nno\n", ha, old={"devices": [{"id": "pump", "driver": "mqtt_switch", "channels": {"on": "pump"}}]})
-        self.assertNotIn("two ways:", pick("1\n60\n", mqtt, old={"devices": [{"id": "pump", "driver": "relay", "channels": {"on": "pump"}}]})[1], "one on a pin is another one")
-        self.assertNotIn("[MQTT]", pick("all\n60\n60\n", mqtt, found("mqtt_switch", "Pump", command="b"))[1], "one way needs no name")
+        self.assertNotIn("Two are called", pick("1\n60\n", mqtt, old={"devices": [{"id": "pump", "driver": "relay", "channels": {"on": "pump"}}]})[1], "one on a pin is another one")
+        # Home Assistant can list one plug as a switch and as a light.
+        light = found("homeassistant_switch", "pump ", entity="light.pump")
+        said = pick("all\nyes\n60\n60\n", ha, light)[1]
+        self.assertRegex(said, r"(?s)Pump  \[Home Assistant, switch.pump\].*pump   \[Home Assistant, light.pump\].*only once.*Two are called pump  \(Home Assistant, Home Assistant\)")
+        for others, old in (((ha, light), None), ((light,), {"devices": [{"id": "pump", "driver": "homeassistant_switch", "channels": {"on": "pump"}}]})):
+            with self.assertRaisesRegex(home.DeviceError, "only once"):
+                pick("all\nno\n", *others, old=old)
+        # Names without a letter from a to z are compared as they are, and one way needs no name.
+        said = pick("all\n60\n60\n", found("mqtt_switch", "Насос", command="a"), found("mqtt_switch", "Лампа", command="b"), old={"devices": [{"id": "x", "driver": "mqtt_switch", "channels": {"on": "x"}}]})[1]
+        self.assertNotIn("Two are called", said)
+        self.assertNotIn("[MQTT", said)
+        self.assertNotIn("\x1b", pick("1\n60\n", mqtt, found("mqtt_switch", "Pump", command="b\x1b[2J"))[1], "a topic comes from the network")
         # The same switch twice, written in two ways: one would block the other, so that is not approved.
         entries = [("homeassistant_switch", {"entity": "switch.a"}, {"entity": "switch.a", "safe_on": True}),
                    ("mqtt_switch", {"state": "a", "command": "a/set", "online": "a/there=yes"}, {"state": "a#x", "command": "a/set", "online": "b=yes", "state_on": "1"}),
