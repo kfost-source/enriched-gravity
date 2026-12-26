@@ -12,7 +12,7 @@ export function origins(channels, devices = []) {
   for (const c of channels) (groups.get(plain(c.label)) || groups.set(plain(c.label), []).get(plain(c.label))).push(c.key);
   for (const keys of groups.values()) {
     if (keys.length < 2) continue;
-    const { label } = channels.find((c) => c.key === keys[0]), from = keys.map((k) => plain(devices.find((d) => d.channels?.includes(k))?.name) && devices.find((d) => d.channels.includes(k)).name);
+    const { label } = channels.find((c) => c.key === keys[0]), from = keys.map((k) => devices.find((d) => d.channels?.includes(k))?.name).map((x) => plain(x) && x);
     // A device may even be called like a key, or another sensor like this one with its device.
     const says = keys.map((k, i) => from[i] && !names.has(plain(`${label} (${from[i]})`)) && from.filter((x) => plain(x) === plain(from[i])).length === 1 && !keys.some((x) => plain(x) === plain(from[i]) && x !== k));
     keys.forEach((k, i) => out.set(k, says[i] ? from[i] : k));

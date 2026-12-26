@@ -13,6 +13,8 @@ import { hasDosing, reliesOn } from './dosing-hub.js';
 import { latest, broadcast, deleteProjectData, forgetProject, forgetReading, redesignSim, switchSource, linksOf, nodeView, quietOf, recall, safeUnknown, safeValues } from './telemetry.js';
 import { hubClock } from './clock.js';
 import { saveWords } from './last-words.js';
+import { allSeen, differences, inWords, seenByOwner, takenAway, touched } from './watched.js';
+import { fromMachine, keyUsedOnce } from './channels.js';
 
 const now = S.now;
 const hasPlants = db.prepare('SELECT EXISTS (SELECT 1 FROM batches WHERE project = ?) OR EXISTS (SELECT 1 FROM grow_log WHERE project = ?) AS n');
@@ -142,6 +144,7 @@ export function view(p) {
     nodeList: col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView),
     linkList: linksOf(p.id),
     quiet: quietOf(p.id),
+    takenAway: takenAway(p),
     values: latest(p.id),
   };
 }
@@ -153,13 +156,21 @@ function changedOutputs(before, after) {
   return [...new Set([...a.keys(), ...b.keys()])].filter((key) => a.get(key) !== b.get(key));
 }
 
+/** A list from before somebody else's change would undo that change without a word. */
+function mustBeUpToDate(p, read) {
+  if (read === undefined || read === null) throw new HttpError(400, 'revision_missing', 'Send "revision" with the list: the number that get_project gave you together with the channels you started from.');
+  if (read !== p.revision) throw new HttpError(409, 'design_changed', 'The project is not as you read it, or was changed since, by the owner or by another connection. Nothing was saved. Call get_project again, make your change in the channels it gives you now, and send them with its revision.');
+}
+
 const counted = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 
 /**
  * Replace any of scene / channels / guide, all or none: every part is validated before the
  * live project changes. Used by the UI import and by the MCP tools.
+ * @param read the revision that an AI connection read before it sent a list of channels
  */
-export function applyDesign(p, design, actor, ip = '') {
+export function applyDesign(p, design, actor, ip = '', read) {
+  if (design.channels !== undefined && actor !== 'owner') mustBeUpToDate(p, read);
   const next = {};
   const changed = [];
   let warnings = [];
@@ -192,6 +203,26 @@ export function applyDesign(p, design, actor, ip = '') {
       throw new HttpError(403, 'output_limits', `While AI control is on, or the project uses live hardware, a connection cannot add or remove outputs or change their name, type, unit, min, max, step or precision: ${keys.join(', ')}. Ask the owner to make this change, or to switch the project to Simulation, with AI control off, while you redesign.`);
     }
   }
+  // In a project with the model of a machine, the machine says what there is, and the owner can neither change sensors by hand nor undo.
+  if (actor !== 'owner') {
+    const was = fromMachine(p), is = fromMachine({ scene: next.scene ?? p.scene, channels: next.channels ?? p.channels });
+    if (!was && is) throw new HttpError(403, 'machine_model', 'Only the owner can start a project with the detailed model of a machine, on the Overview of the app. Use the ordinary object types and simulation models here.');
+    const model = (scene) => JSON.stringify(scene.objects.filter((o) => o.type === 'model'));
+    if (was && next.scene && model(next.scene) !== model(p.scene)) throw new HttpError(403, 'machine_model', 'The detailed model of the machine cannot be changed or removed by a connection. Leave its object as get_project gives it.');
+  }
+  const less = next.channels && actor !== 'owner' ? differences(p.channels, next.channels) : [];
+  if (next.channels && actor !== 'owner' && (!p.sim?.enabled || fromMachine(p))) {
+    const machine = fromMachine(p), kept = touched(p.channels, next.channels, machine), had = new Set(p.channels.map((c) => c.key));
+    if (kept.length) {
+      audit(actor, 'watch_refused', `${p.name}: ${kept.map((c) => c.key).join(', ')}`, ip);
+      const why = machine ? 'The sensors and outputs of this project come from the model of a machine, so a connection cannot add, change or remove any'
+        : 'This project uses live hardware, so a connection can add sensors, but not remove or change those that are there, nor their warnings';
+      throw new HttpError(403, 'sensor_kept', `${why}. Nothing was saved. Send what is there exactly as get_project gives it. This is different: ${kept.map((c) => `${c.label} (${c.key})`).join(', ')}. The owner can change them in the app.`);
+    }
+    const used = next.channels.filter((c) => !had.has(c.key) && keyUsedOnce(p, c.key));
+    if (used.length) throw new HttpError(409, 'key_used', `These keys belonged to an earlier sensor or output, and its history is kept: ${used.map((c) => c.key).join(', ')}. Nothing was saved. Choose other keys.`);
+  }
+  if (less.length) warnings.push(`Changed for the owner: ${inWords(less)}. If that was not meant, put it back. The owner is asked about it before this project uses live hardware.`);
   const kept = [];
   if (next.channels && actor !== 'owner') {
     // What an output starts with in Simulation would switch it at the next start of the hub.
@@ -208,13 +239,14 @@ export function applyDesign(p, design, actor, ip = '') {
   const checked = next.channels && checkDesign(p, next.channels, actor);
   if (!changed.length) throw new HttpError(400, 'invalid_design', 'Nothing to update: send scene, channels or guide.');
   const missing = unboundKeys(next.scene ?? p.scene, next.channels ?? p.channels);
-  if (missing.length) warnings = [`The scene binds to channels that are not defined: ${missing.join(', ')}`];
+  if (missing.length) warnings = [...warnings, `The scene binds to channels that are not defined: ${missing.join(', ')}`];
   if (checked?.offs?.stays.length) warnings.push(`“Off” stays as it was: ${checked.offs.stays.join(', ')}. The owner can change it on the Automation tab.`);
   const before = p.channels;
   next.revision = p.revision + 1;
   if (kept.length) warnings.push(`These outputs have limits or belong to dosing, so the value they start with was not changed: ${kept.join(', ')}. Only the owner can change it.`);
   next.updated = now();
   if (actor !== 'owner') next.designedBy = actor;
+  if (next.channels) next.watched = actor === 'owner' ? seenByOwner(p, next.channels) : p.watched ?? allSeen(p);
   saveDesign(p, checked, () => {
     keepBefore(p, next, { ts: next.updated, actor, how: 'design', what: `${changed.join(', ')} replaced` });
     col.projects.update(p.id, next);
@@ -267,6 +299,7 @@ export function registerProjects(route) {
       guide: validateGuide(design.guide),
     };
     p.scene.view = p.settings.viz;
+    p.watched = allSeen(p);
     transaction(() => {
       col.projects.put(p.id, p);
       audit('owner', 'project_created', `${p.name}${isOpen(p, 'tier') ? '' : ` (${TIERS[p.tier]})`}`, ctx.ip);
@@ -298,6 +331,11 @@ export function registerProjects(route) {
     if (b.settings !== undefined || b.tier !== undefined) Object.assign(next, decide(b, p));
     if (b.sim !== undefined && !!b.sim !== !!p.sim?.enabled) {
       checkSource(p, b.sim !== true);
+      const away = takenAway(p);
+      if (b.sim !== true && away.length && JSON.stringify(b.seen) !== JSON.stringify(away)) {
+        throw new HttpError(409, 'less_watched', `The sensors or outputs of this project were changed while it was in Simulation: ${inWords(away)}. Look at them, reload the page, then switch.`);
+      }
+      next.watched = allSeen(p);
       next.sim = { enabled: b.sim === true };
       next.sourceLog = [...(p.sourceLog || []), [now(), next.sim.enabled]].slice(-1000); // tells live history from simulated
       events.push(['data_source', next.sim.enabled ? 'simulation' : 'live hardware']);

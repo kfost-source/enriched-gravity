@@ -28,7 +28,7 @@ async function setUp(t, { sim = true } = {}) {
   /** Change channels: { key: patch, or null to remove it }. By the owner, or by an agent with a token. */
   const redesign = async (patch, token) => {
     const channels = (await project()).channelDefs.filter((c) => patch[c.key] !== null).map((c) => ({ ...c, ...patch[c.key], sim: undefined })); // the simulator models point at each other
-    if (token) return hub.tool(token, 'set_channels', { project_id: id, channels });
+    if (token) return hub.setChannels(token, id, channels);
     return owner.call('PUT', `${base}/design`, { channels });
   };
   const until = async (check, what) => {
@@ -91,7 +91,7 @@ test('a redesign is no way around limits, conditions or the emergency stop', asy
   };
   await no({ valve_open: { min: 60, initial: 60 } }, /live hardware/);
   await no({ refill: null }, /live hardware/);
-  assert.equal((await redesign({ tank_level: { label: 'Water' } }, token)).isError, false, 'the rest is still open to it');
+  assert.equal((await redesign({ tank_level: { group: 'Water' } }, token)).isError, false, 'the rest is still open to it');
 
   // The owner may, but not while the output runs: the hub could not switch it off afterwards.
   await command('valve_open', 40);
@@ -110,10 +110,10 @@ test('a redesign is no way around limits, conditions or the emergency stop', asy
   assert.match((await redesign({ refill: null })).data.message, /limits/);
   await owner.call('PATCH', `/api/projects/${(await owner.call('GET', '/api/projects')).data.projects[0].id}`, { sim: true });
   await no({ refill: null }, /has set limits/);
-  await no({ tank_level: { type: 'boolean' } }, /depends on Water/);
-  await no({ tank_level: { unit: 'cm' } }, /depends on Water/);
-  await no({ tank_level: { max: 95 } }, /depends on Water/);
-  await no({ tank_level: null }, /depends on Water/);
+  await no({ tank_level: { type: 'boolean' } }, /depends on Tank level/);
+  await no({ tank_level: { unit: 'cm' } }, /depends on Tank level/);
+  await no({ tank_level: { max: 95 } }, /depends on Tank level/);
+  await no({ tank_level: null }, /depends on Tank level/);
   assert.equal((await redesign({ tank_level: { unit: 'cm' } })).data.error, 'design_conflict', 'nor may the owner, before the condition is changed');
 
   await post('stop');

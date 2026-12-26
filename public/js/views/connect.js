@@ -5,6 +5,7 @@ import { h, clear, icon, ago, busy, confirmDialog, copyText, field, modal, selec
 import { api, session } from '../api.js';
 import { freeName, namesIn } from '../names.js';
 import { RECIPES, usualRange, whose } from '../connect-recipes.js';
+import { goLive } from '../live.js';
 
 // Whoever imports this gets it once it can be drawn as it stays, because a page that moves makes a press land on something else.
 await new Promise((done) => {
@@ -206,7 +207,7 @@ export function connectSection(host, app) {
             drawSource();
             throw new Error('Something else has been added to this project meanwhile. Choose if it should show live hardware, then press again.');
           }
-          await api.patch(path, { sim: false });
+          if (!(await goLive(project.id))) return;
         }
         const n = chosen.size;
         await api.post(`/api/links/${link.id}/fields`, { add: [...chosen.values()].sort(byLabel).map((x) => x.said()) });

@@ -250,6 +250,12 @@ export class Hub {
     return { isError: result.isError, text: result.content[0].text };
   }
 
+  /** Replaces the channels as an agent does: it reads the project first, and sends the revision it read. */
+  async setChannels(token, id, channels) {
+    const { revision } = JSON.parse((await this.tool(token, 'get_project', { project_id: id })).text);
+    return this.tool(token, 'set_channels', { project_id: id, revision, channels });
+  }
+
   setupToken() {
     return fs.readFileSync(path.join(this.dataDir, 'setup-token.txt'), 'utf8').trim();
   }

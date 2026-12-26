@@ -91,6 +91,8 @@ devices, controllers and AI connections.
 - **Undo a design change:** "Undo" appears right after a change by hand, and the **Settings** tab of a project lists the last 20 changes of yours and
   of AI connections, each with a way back. Outputs that run are never touched, and readings, limits, schedules and dosing stay as they are. An AI
   connection cannot see earlier designs. The database is upgraded for it (version 8); a copy is saved first.
+- **On live hardware an AI connection can add sensors, and you alone change or remove them and their warnings.** In Simulation it can redesign freely. If
+  that changed what you had set up, you are asked before the project goes to live hardware. A list of sensors that it read before your last change is refused.
 - **Start with the computer:** an installer for Windows and for Linux with systemd. It also updates the hub, puts the version
   before back if the new one does not start, and can undo the last update. Try it with `--dry-run` first.
 - **Install it as an app.** It then opens without the hub and shows the last known readings with their age. This needs

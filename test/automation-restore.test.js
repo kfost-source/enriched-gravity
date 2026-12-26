@@ -195,7 +195,7 @@ test('what the hub wrote down in the backup is still not the owner\'s after a re
   await restore();
   assert.equal((await get()).outputs.motor.safe, 20);
   const { token } = await owner.token(['read', 'design']);
-  assert.equal((await hub.tool(token, 'set_channels', { project_id: id, channels: [motor({ max: 90 })] })).isError, false);
+  assert.equal((await hub.setChannels(token, id, [motor({ max: 90 })])).isError, false);
 });
 
 test('a running output goes to the safe value of the restored design in Live', async (t) => {

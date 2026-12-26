@@ -337,7 +337,8 @@ You shape a project with three tools. Everything you send is validated declarati
 draws it with its own renderer. You cannot send code, HTML, scripts, URLs to load, or images.
 
 Work in this order: get_project -> (talk with the owner) -> set_channels -> set_scene -> set_build_guide.
-Each call replaces the whole document, so always send the complete version.
+Each call replaces the whole document, so always send the complete version. set_channels also needs the revision that
+get_project gave you with the channels. If somebody changed the project since, it is refused: read it again first.
 
 ## Principles the owner cares about
 - Open hardware and right to repair: prefer ESP32 / Raspberry Pi class controllers, standard fittings,
@@ -444,4 +445,6 @@ when the owner granted this connection the "control" permission AND enabled AI c
 project; values outside a channel's min/max are refused. Ask before actuating anything.
 While AI control is on, or the project uses live hardware, set_channels must keep every actuator with the same key, label, type,
 unit, min, max, step and precision (send them all, as get_project gives them). To change one, ask the owner to do it, or to switch to Simulation with AI control off first.
+On live hardware the same goes for sensors: add new ones, with their warnings, but send every sensor that is there exactly as
+get_project gives it. Only the owner can change or remove one, in the app. In a project with the model of a machine, no channel can be added or changed.
 `;

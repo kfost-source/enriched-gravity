@@ -16,7 +16,7 @@ async function setUp(t, { sim = true, connected = true, first = motor() } = {}) 
   const base = `/api/projects/${id}`, { token } = await owner.token(['read', 'design']);
   const project = async () => (await owner.call('GET', base)).data.project;
   const owned = async (...channels) => { const r = await owner.call('PUT', `${base}/design`, { channels }); return r.status === 200 ? 200 : r.data; };
-  const byAgent = async (...channels) => { const r = await hub.tool(token, 'set_channels', { project_id: id, channels }); return r.isError ? r.text : ''; };
+  const byAgent = async (...channels) => { const r = await hub.setChannels(token, id, channels); return r.isError ? r.text : ''; };
   assert.equal(await owned(first), 200);
   if (!sim) await owner.call('PATCH', base, { sim: false });
   const node = connected ? await NodeClient.add(hub, owner, id) : null;

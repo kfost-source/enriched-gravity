@@ -37,7 +37,7 @@ export function changesCard(host, id) {
       const to = await api.get(`${url}/${c.id}`);
       if (to.refused) return void modal({ title: 'This is not possible now', body: h('p.muted.mt', to.refused), actions: [{ label: 'Close', kind: 'primary' }] });
       const say = (label, names) => (names.length ? `${label}: ${names.join(', ')}. ` : '');
-      const text = `${say('Comes back', to.added)}${say('Changes', to.changed)}${say('Goes', to.removed)}${to.order ? 'The order of the sensors and outputs changes. ' : ''}${to.scene ? 'The 3D model changes. ' : ''}${to.guide ? 'The build guide changes. ' : ''}`;
+      const text = `${say('Comes back', to.added)}${say('Changes', to.changed)}${say('Goes', to.removed)}${to.details?.length ? `In detail: ${to.details.join('. ')}. ` : ''}${to.order ? 'The order of the sensors and outputs changes. ' : ''}${to.scene ? 'The 3D model changes. ' : ''}${to.guide ? 'The build guide changes. ' : ''}`;
       if (!text) return void toast('The design is the same as before this change already.');
       const ai = to.ai.length ? ` AI control is on, so an AI connection with permission may switch these as they were then: ${to.ai.join(', ')}.` : '';
       if (!(await confirmDialog('Go back to before this change?', `${text}Everything after it is undone as well.${ai} You can undo this in the same list.`, 'Go back'))) return;

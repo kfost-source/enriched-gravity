@@ -12,6 +12,7 @@ import { inPlan } from './dosing-hub.js';
 import { restValue } from './limits.js';
 import { arrivals, broadcast, commandWaits, forgetReading, restSimulated, safeValues } from './telemetry.js';
 import { saveWords } from './last-words.js';
+import { seenByOwner } from './watched.js';
 import { view } from './projects.js';
 
 const FIELDS = ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual'];
@@ -148,7 +149,7 @@ export function addChannels(p, added, ip, more) {
   let change;
   saveDesign(p, checkDesign(p, channels, 'owner'), () => {
     change = keepBefore(p, { channels }, { ts: S.now(), how: 'hand', what });
-    col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
+    col.projects.update(p.id, { channels, watched: seenByOwner(p, channels), revision: p.revision + 1, updated: S.now() });
     audit('owner', 'design_updated', `${p.name}: ${what}`, ip);
     more?.();
   });
@@ -176,7 +177,7 @@ export function registerChannels(route) {
     let change;
     saveDesign(p, checkDesign(p, channels, 'owner'), () => {
       change = keepBefore(p, { channels }, { ts: S.now(), how: 'hand', what: detail });
-      col.projects.update(p.id, { channels, revision: p.revision + 1, updated: S.now() });
+      col.projects.update(p.id, { channels, watched: seenByOwner(p, channels), revision: p.revision + 1, updated: S.now() });
       audit('owner', 'design_updated', `${p.name}: ${detail}`, ip);
     });
     saveWords(p);

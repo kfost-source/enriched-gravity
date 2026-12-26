@@ -59,7 +59,7 @@ const TOOLS = [
       // Plants the owner has switched off stay saved, but are not something to design for.
       const settings = Object.fromEntries(Object.entries({ ...v.settings, ...(v.settings.growMethod === 'none' && { crops: '' }) }).map(([k, x]) => [k, x === null || x === 'undecided' ? NOT_DECIDED : x]));
       if (settings.budget === NOT_DECIDED) delete settings.currency;
-      return { ...plainly(v), settings, channels: v.channelDefs, channelDefs: undefined, nodes: v.nodeList, nodeList: undefined, plantRecords: undefined };
+      return { ...plainly(v), settings, channels: v.channelDefs, channelDefs: undefined, nodes: v.nodeList, nodeList: undefined, plantRecords: undefined, takenAway: undefined };
     },
   },
   {
@@ -67,9 +67,9 @@ const TOOLS = [
     title: 'Replace channels',
     annotations: WRITE,
     scope: 'design',
-    description: 'Replace the project\'s channel list (sensors and actuators, with optional simulation models). Send the complete list. While the owner has AI control on, or the project uses live hardware, actuators cannot be added or removed, and their name, type, unit, min, max, step and precision cannot change. See get_design_guide.',
-    inputSchema: { type: 'object', properties: { project_id: pid, channels: { type: 'array', items: { type: 'object' } } }, required: ['project_id', 'channels'], additionalProperties: false },
-    run: (a, who, ip) => applyDesign(project(a), { channels: a.channels }, who, ip),
+    description: 'Replace the project\'s channel list (sensors and actuators, with optional simulation models). Send the complete list, starting from the channels of get_project, with its revision: a list from before somebody else\'s change is refused. On live hardware you can add sensors, with warnings, but not remove or change those that are there: send them exactly as get_project gives them. While the owner has AI control on, or the project uses live hardware, actuators cannot be added or removed, and their name, type, unit, min, max, step and precision cannot change. See get_design_guide.',
+    inputSchema: { type: 'object', properties: { project_id: pid, revision: { type: 'integer', description: 'The revision of the project that get_project gave you with the channels you started from. After a change of your own, the one in its answer.' }, channels: { type: 'array', items: { type: 'object' } } }, required: ['project_id', 'revision', 'channels'], additionalProperties: false },
+    run: (a, who, ip) => applyDesign(project(a), { channels: a.channels }, who, ip, a.revision),
   },
   {
     name: 'set_scene',
