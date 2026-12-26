@@ -137,7 +137,7 @@ export async function securityView(main) {
       if (!(await confirmDialog('Generate new recovery codes?', 'Your current codes stop working immediately.', 'Generate', 'primary'))) return;
       try {
         const r = await api.post('/api/auth/recovery-codes');
-        modal({ title: 'New recovery codes (shown once)', body: h('div.col.gap-lg', h('div.codes', r.recoveryCodes.map((c) => h('span', c))),
+        modal({ title: 'New recovery codes (shown once)', keep: true, body: h('div.col.gap-lg', h('div.codes', r.recoveryCodes.map((c) => h('span', c))),
           keepCodes(r.recoveryCodes)), actions: [{ label: 'I saved them', kind: 'primary' }] });
         draw();
       } catch (e) {

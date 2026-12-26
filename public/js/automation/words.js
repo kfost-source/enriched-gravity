@@ -12,7 +12,7 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
  */
 export function projectClock(timeZone, times = [Date.now()]) {
   const make = (kind, zone) => new Intl.DateTimeFormat(undefined, { ...kind, timeZone: zone });
-  const short = { weekday: 'short', hour: '2-digit', minute: '2-digit' }, whole = { dateStyle: 'medium', timeStyle: 'short' };
+  const short = { weekday: 'short', hour: 'numeric', minute: '2-digit' }, whole = { dateStyle: 'medium', timeStyle: 'short' };
   const here = make(whole), there = make(whole, timeZone), brief = make(short, timeZone);
   return { name: times.some((t) => here.format(t) !== there.format(t)) ? timeZone.replaceAll('_', ' ') : '', text: (t) => brief.format(t), long: (t) => there.format(t) };
 }

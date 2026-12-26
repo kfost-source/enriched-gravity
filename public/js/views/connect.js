@@ -78,7 +78,7 @@ export function connectSection(host, app) {
   /* ----- choosing readings ----- */
   async function readingsDialog(link) {
     const project = app.project(), sensors = project.channelDefs.filter((c) => c.kind === 'sensor');
-    const chosen = new Map(), known = new Set(); // name -> what the owner typed
+    const chosen = new Map(), known = new Set(); // name -> the reading, and what the owner typed: said()
     const here = location.hash;
     let empty = project.sim && (await nothingYet()); // then there is no simulation to keep
     if (location.hash !== here) return; // the owner has gone on
@@ -146,7 +146,7 @@ export function connectSection(host, app) {
         by?.classList.toggle('hidden', !tick.checked && !f.from.length);
         change.classList.toggle('unseen', !tick.checked); // it keeps its place, so that nothing moves
         if (!tick.checked) { form.classList.add('hidden'); change.setAttribute('aria-expanded', 'false'); }
-        if (tick.checked) chosen.set(f.name, said);
+        if (tick.checked) chosen.set(f.name, { ...f, said });
         else chosen.delete(f.name);
         count();
       });
@@ -155,11 +155,12 @@ export function connectSection(host, app) {
       return li;
     }
 
+    const byLabel = (a, b) => a.suggest.label.localeCompare(b.suggest.label, undefined, { numeric: true }) || a.name.localeCompare(b.name);
     /** Only what is new is added, unless something was put on the dashboard or taken off it. */
     function draw(next, anew) {
       link = next;
       if (anew) { clear(list); known.clear(); chosen.clear(); shows.clear(); rows.clear(); find.value = ''; }
-      for (const f of link.fields) {
+      for (const f of [...link.fields].sort(byLabel)) { // equipment names them in turns: what one device measures belongs together
         if (known.has(f.name)) shows.get(f.name)(f);
         else {
           const li = row(f);
@@ -189,7 +190,7 @@ export function connectSection(host, app) {
           await api.patch(path, { sim: false });
         }
         const n = chosen.size;
-        await api.post(`/api/links/${link.id}/fields`, { add: [...chosen.values()].map((said) => said()) });
+        await api.post(`/api/links/${link.id}/fields`, { add: [...chosen.values()].sort(byLabel).map((x) => x.said()) });
         await changed();
         m.close();
         toast(n === 1 ? 'The reading is on the dashboard' : `${n} readings are on the dashboard`, 'ok');
@@ -372,12 +373,14 @@ export function connectSection(host, app) {
   }
   function keyDialog({ node, key }) {
     const { origin, home } = session.state, env = `EG_URL=${home ?? origin}\nEG_NODE_ID=${node.id}\nEG_NODE_KEY=${key}\n`;
-    modal({ title: 'Key for the controller (shown once)', wide: true, body: h('div.col.gap-lg',
+    modal({ title: 'Key for the controller (shown once)', wide: true, keep: true, body: h('div.col.gap-lg',
       h('div.notice.warn', icon('key'), h('span', 'Copy this now and put it only on the controller. The hub keeps it encrypted and will not show it again. Never paste it into a chat.')),
       h('div', h('span.eyebrow', 'Save as node.env next to eg_node.py (chmod 600)'), h('pre.codeblock.mt', env)),
       h('div.row.wrap', h('button.btn', { type: 'button', on: { click: () => copyText(env, 'Settings copied') } }, icon('copy', 15), 'Copy settings'),
         h('a.btn', { href: '/api/hardware.zip', download: '' }, icon('save', 15), 'Download eg_node.py and the drivers')),
       h('div', h('span.eyebrow', 'Then, on the controller'), h('pre.codeblock.mt', 'python3 eg_node.py --env node.env --simulate   # test the link with simulated readings\npython3 eg_node.py --env node.env              # real sensors: fill in read_sensors()')),
+      h('div', h('span.eyebrow', 'Before its readings count'), h('p.muted.mt', 'A reading goes to the sensor of this project whose key is the name that read_sensors() gives it. Other names appear on the Hardware tab, under “Your equipment has more to offer”, where you can add them.',
+        app.project().sim ? ' Then choose Live hardware on the same tab. Until then the project shows made-up values and ignores what the controller sends.' : '')),
       home ? h('p.hint', `This is the hub’s address for your home network. The download brings the certificate for it. On the hub’s own computer, use ${origin} instead.`) : null),
       actions: [{ label: 'I saved it', kind: 'primary' }] });
   }

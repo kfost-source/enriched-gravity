@@ -122,7 +122,7 @@ export async function aiView(main) {
     const guide = h('div.mt-lg');
     const pairingWindow = () => (open && !c.pairingAgent
       ? h('div.notice.ok', icon('lock'), h('div.grow', h('b', 'Pairing window open '), left, h('div.small.muted', 'Any app can register now. You still approve the connection yourself.')), h('button.btn.sm', { type: 'button', on: { click: stop } }, 'Close'))
-      : h('div', h('button.btn', { type: 'button', on: { click: pair() } }, icon('lock', 15), 'Open a 10-minute pairing window')));
+      : h('div', h('button.btn', { type: 'button', on: { click: pair() } }, icon('lock', 15), 'Open a pairing window')));
     const add = `claude mcp add --transport http --scope user enriched-gravity "${c.mcpUrl}"`;
     const panels = {
       code: () => h('div.col.gap-lg',
@@ -157,7 +157,7 @@ export async function aiView(main) {
           try {
             const r = await api.post('/api/ai/tokens', { name: name.value, agent: agent.value || undefined, scopes: scopes.get(), days: Number(days.value) });
             close();
-            modal({ title: 'Access token (shown once)', body: h('div.col.gap-lg', h('div.secret', r.token),
+            modal({ title: 'Access token (shown once)', keep: true, body: h('div.col.gap-lg', h('div.secret', r.token),
               h('button.btn', { type: 'button', on: { click: () => copyText(r.token, 'Token copied') } }, icon('copy', 15), 'Copy token'),
               h('p.hint', 'Only a hash is stored here. Treat it like a password: anyone holding it has the permissions you just chose.')), actions: [{ label: 'Done', kind: 'primary' }] });
             draw();
