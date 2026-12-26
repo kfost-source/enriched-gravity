@@ -122,6 +122,17 @@ export async function offlineChecks(fx, check, shots) {
       assert.deepEqual(arrived.map((c) => c.channel), [pump.key]);
     });
 
+    /** Start the app until it is the version with this mark. It may open as the old one only after the update had its 10 seconds. */
+    const startNew = async (mark) => {
+      for (let n = 1; ; n++) {
+        const from = performance.now();
+        await page.reload();
+        await page.until(`document.querySelector('.pcard:not(.add)')`, 'the app to open');
+        if (await page.eval(`!!window.${mark}`)) return;
+        const took = Math.round(performance.now() - from);
+        assert.ok(took >= 10_000 && n < 3, `start ${n} opened the old version after ${took} ms`);
+      }
+    };
     await check('offline: a new version of the app replaces the old one whole', async () => {
       await phone.close();
       await hub.stop();
@@ -129,8 +140,7 @@ export async function offlineChecks(fx, check, shots) {
       fs.appendFileSync(f, '\nwindow.__newVersion = true;\n');
       await hub.start();
       await page.goto(`${hub.origin}/#/`);
-      await page.reload();
-      await page.until(`window.__newVersion && document.querySelector('.pcard:not(.add)')`, 'the new version');
+      await startNew('__newVersion');
       const names = await page.eval('caches.keys()');
       assert.equal(names.length, 1, `versions kept: ${names}`);
       assert.equal(await page.eval(`document.documentElement.dataset.shell`), names[0].replace('eg-app-', ''));
@@ -174,8 +184,7 @@ export async function offlineChecks(fx, check, shots) {
       await hub.stop();
       fs.appendFileSync(path.join(copy, 'public/js/catalog.js'), '\nwindow.__third = true;\n');
       await hub.start();
-      await page.reload();
-      await page.until(`window.__third && document.querySelector('.pcard:not(.add)')`);
+      await startNew('__third');
       await other.until(`window.__third && document.querySelector('.pcard:not(.add)')`, 'the other tab to follow');
       await fx.send('browsingContext.close', { context });
     });

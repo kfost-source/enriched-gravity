@@ -1579,7 +1579,11 @@ class FromTheHub(unittest.TestCase):
                 raise OSError("simulated: disk full")
             return real(*args)
 
-        with mock.patch.object(eg_node.os, "replace", replace):
+        def save(node, begin=eg_node.Controller.save_limits):  # the disk is real, the four minutes are not: they wait for it
+            begin(node)
+            self.assertTrue(node.disk.last.done.wait(60), "the disk answers")
+
+        with mock.patch.object(eg_node.os, "replace", replace), mock.patch.object(eg_node.Controller, "save_limits", save):
             rig = self.rig([[]] * 120, self.sets((0, {}, {"stop": True}))).run()
         self.assertEqual(len(tries), 3)
         self.assertEqual(rig.log.count("could not save"), 1, "said once")

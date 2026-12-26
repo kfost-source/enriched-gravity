@@ -214,7 +214,8 @@ export class Page {
     if (r.type === 'exception') throw new Error(`In page: ${r.exceptionDetails.text}`);
     return plain(r.result);
   }
-  async until(expression, what = expression, ms = 15_000) {
+  /** Waits long, because GitHub's machines stand still for several seconds at times. What has to be quick says so itself. */
+  async until(expression, what = expression, ms = 30_000) {
     const end = Date.now() + ms;
     for (;;) {
       if (await this.eval(`!!(${expression})`).catch(() => false)) return;
