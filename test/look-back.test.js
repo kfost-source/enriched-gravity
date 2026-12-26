@@ -21,7 +21,7 @@ async function setUp(t, sensors) {
     assert.equal(now.length, n, JSON.stringify(now.map((a) => [a.kind, a.subject])));
     return now;
   };
-  const ack = (list) => owner.call('POST', '/api/alerts/seen', { alerts: list.map(({ id: a, detail }) => ({ id: a, detail })) });
+  const ack = (list) => owner.call('POST', '/api/alerts/seen', { alerts: list.map(({ id: a, detail, value, bound, recovering, snoozed }) => ({ id: a, detail, value, bound, recovering, snoozed })) });
   return { hub, owner, id, base, node, revision, open, until, ack };
 }
 const HOT = { unit: '°C', warnHigh: 30 };
@@ -30,22 +30,57 @@ test('several alerts are acknowledged at once, but none that came later', async 
   const x = await setUp(t, [{ key: 'north', label: 'North', ...HOT }, { key: 'south', label: 'South', ...HOT }, { key: 'west', label: 'West', ...HOT }]);
   const shown = await x.until({ north: 35, south: 35, west: 20 }, 2);
   await x.until({ north: 35, south: 35, west: 35 }, 3);
-  assert.deepEqual((await x.ack(shown)).data, { acknowledged: 2 });
+  assert.deepEqual((await x.ack(shown)).data, { acknowledged: 2, already: 0 });
   const now = await x.open();
   assert.equal(now.length, 3, 'all are still in the list');
   assert.deepEqual(now.filter((a) => !a.acked).map((a) => a.subject), ['west']);
-  assert.deepEqual((await x.ack(shown)).data, { acknowledged: 0 }, 'their time does not change');
+  assert.deepEqual((await x.ack(shown)).data, { acknowledged: 0, already: 2 }, 'their time does not change');
   await x.hub.restart();
   assert.equal((await x.open()).filter((a) => a.acked).length, 2);
   for (const alerts of [undefined, [], {}, Array(201).fill({ id: 1 })]) assert.equal((await x.owner.call('POST', '/api/alerts/seen', { alerts })).status, 400);
-  assert.deepEqual((await x.owner.call('POST', '/api/alerts/seen', { alerts: [null, 5, { id: {} }] })).data, { acknowledged: 0 });
+  assert.deepEqual((await x.owner.call('POST', '/api/alerts/seen', { alerts: [null, 5, { id: {} }] })).data, { acknowledged: 0, already: 0 });
+});
+
+test('one that got worse, came back or was snoozed after the list was opened is not acknowledged with it', async (t) => {
+  const x = await setUp(t, [{ key: 'north', label: 'North', ...HOT }, { key: 'south', label: 'South', ...HOT }]);
+  const report = async (values, n = 3) => { for (let i = 0; i < n; i++) { await x.node.sync({ values }); await x.hub.live(10); } };
+  const north = async () => (await x.open()).find((a) => a.subject === 'north');
+  const shown = await x.until({ north: 31, south: 31 }, 2), only = shown.filter((a) => a.subject === 'north'), NONE = { acknowledged: 0, already: 0 };
+  await report({ north: 49, south: 31.4 });
+  assert.deepEqual((await x.ack(shown)).data, { acknowledged: 1, already: 0 }, 'the one that only moved a little');
+  assert.equal((await north()).acked, null, '49 is not what the list showed');
+
+  await report({ north: 20, south: 31 }, 1);
+  await x.hub.live(2);
+  const better = await north();
+  assert.equal(better.recovering, true);
+  await report({ north: 40, south: 31 }, 1);
+  assert.equal((await north()).recovering, false);
+  assert.deepEqual((await x.ack([better])).data, NONE, 'it had been getting better');
+
+  const calm = await north();
+  await x.owner.call('POST', `/api/alerts/${calm.id}/snooze`, { minutes: 60 });
+  assert.deepEqual((await x.ack([calm])).data, NONE, 'snoozed elsewhere');
+  await x.owner.call('POST', `/api/alerts/${calm.id}/snooze`, { minutes: 0 });
+  assert.deepEqual((await x.ack([{ ...calm, bound: 35 }])).data, NONE, 'another limit');
+  assert.deepEqual((await x.ack(only.map(({ id, detail }) => ({ id, detail })))).data, NONE, 'without what was shown');
+  assert.deepEqual((await x.ack([calm])).data, { acknowledged: 1, already: 0 });
+});
+
+test('a silent sensor that spoke meanwhile is not acknowledged with the list', async (t) => {
+  const x = await setUp(t, [{ key: 'north', label: 'North', ...HOT }, { key: 'south', label: 'South', ...HOT }]);
+  await x.node.sync({ values: { north: 20, south: 20 } });
+  const shown = await x.until({ south: 20 }, 1);
+  assert.equal(shown[0].kind, 'silent');
+  assert.deepEqual((await x.ack([{ ...shown[0], value: shown[0].value - MINUTE }])).data, { acknowledged: 0, already: 0 });
+  assert.deepEqual((await x.ack(shown)).data, { acknowledged: 1, already: 0 });
 });
 
 test('a leak, and one whose reason has changed, need a look of their own', async (t) => {
   const x = await setUp(t, [{ key: 'north', label: 'North', ...HOT }, { key: 'leak', label: 'Leak', type: 'boolean', max: 1, warnHigh: 0.5 }]);
   const shown = await x.until({ north: 35, leak: 1 }, 2);
-  assert.deepEqual((await x.ack(shown.map((a) => ({ ...a, detail: a.detail ?? 'something else' })))).data, { acknowledged: 0 });
-  assert.deepEqual((await x.ack(shown)).data, { acknowledged: 1 });
+  assert.deepEqual((await x.ack(shown.map((a) => ({ ...a, detail: a.detail ?? 'something else' })))).data, { acknowledged: 0, already: 0 });
+  assert.deepEqual((await x.ack(shown)).data, { acknowledged: 1, already: 0 });
   const leak = (await x.open()).find((a) => a.subject === 'leak');
   assert.equal(leak.acked, null);
   assert.equal((await x.owner.call('POST', `/api/alerts/${leak.id}/acknowledge`, { sources: leak.sources })).status, 200, 'by itself it can be');

@@ -55,6 +55,7 @@ export async function lookBackChecks(fx, check, shots, axe) {
         await look('acknowledge');
         await press('.modal button', 'Acknowledge these');
         await page.until(`document.querySelectorAll('article.alert').length === 2 && !document.querySelector('article.alert.new')`, 'both to be acknowledged, and still there');
+        await page.until(`document.activeElement?.matches('article.alert')`, 'the keyboard to be on the first of them');
         await page.until(`document.querySelector('.alert-flag .lbl').textContent === 'Alerts'`);
       });
       await check(`${size}: the history of alerts can be narrowed down to a project`, async () => {

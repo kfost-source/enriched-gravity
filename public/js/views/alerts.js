@@ -20,9 +20,11 @@ const REASON = { over: 'Back to normal', limit: 'Ended: its limit was changed', 
 
 export function alertsView(main, refresh) {
   let messages = null, about = '', project = ''; // project: the one whose history is shown, or '' for all
-  let alive = true, sig = '', before = null, shown = [];
+  let alive = true, sig = '', before = null, shown = [], together = [];
   const lost = h('div.notice.warn.hidden', { role: 'status' }, icon('offline'), 'The hub cannot be reached, so this list may be out of date.');
   const all = h('div.row', { style: { 'margin-bottom': '12px' } }), now = h('section.col'), later = h('section.col'), outside = h('div'), past = h('div.table-wrap'), rows = h('tbody');
+  // One button for good, so that the keyboard stays on it while the list below changes.
+  const allText = h('span'), allButton = all.appendChild(h('button.btn.sm', { type: 'button', on: { click: () => askAll(together) } }, icon('check', 15), allText));
   const more = h('button.btn.sm.hidden', { type: 'button', on: { click: busy(() => loadPast()) } }, 'Show older');
 
   const act = (fn, done, looksAgain = false) => busy(async () => {
@@ -40,20 +42,24 @@ export function alertsView(main, refresh) {
   function askAll(list) {
     const err = h('p.error', { role: 'alert' }), others = shown.length - list.length;
     modal({ title: `Acknowledge ${list.length} alerts?`, error: err, body: h('div.col.gap-lg',
-      h('p.muted', 'They stay in the list until their cause is over, but no longer count in the menu, and the hub sends no more messages about them.'),
-      h('ul.ack-list', list.map((a) => h('li', h('b', words(a)[0]), h('span.small.muted', ` ${a.projectName}`)))),
+      h('p.muted', 'They stay in the list until their cause is over, but no longer count in the menu, and the hub does not remind you of them again.'),
+      h('ul.ack-list', list.map((a) => h('li', h('b', words(a)[0]), h('span.small.muted', ` ${a.projectName}`), a.simulated ? h('span.chip.aqua', { style: { 'margin-left': '8px' } }, 'Simulation') : null))),
       others ? h('p.small.muted', 'Not in this list: what is acknowledged or snoozed already, what waits for you, and warnings of on/off sensors such as leak detectors. Those need a look of their own.') : null),
     actions: [{ label: 'Cancel' }, { label: 'Acknowledge these', kind: 'primary', run: async (close) => {
       err.textContent = '';
       try {
         let n = 0;
-        for (let i = 0; i < list.length; i += 200) n += (await api.post('/api/alerts/seen', { alerts: list.slice(i, i + 200).map(({ id, detail }) => ({ id, detail })) })).acknowledged;
+        for (let i = 0; i < list.length; i += 200) {
+          const r = await api.post('/api/alerts/seen', { alerts: list.slice(i, i + 200).map(({ id, detail, value, bound, recovering, snoozed }) => ({ id, detail, value, bound, recovering, snoozed })) });
+          n += r.acknowledged + r.already;
+        }
         close();
-        toast(n === list.length ? `${n} alerts acknowledged` : `${n} acknowledged. The others are over, or have changed since.`, 'ok');
+        toast(n === list.length ? `${n} alerts acknowledged` : `${n} acknowledged. The others are over, or have changed since: look at the list again.`, 'ok');
       } catch (e) {
         err.textContent = e.code === 'offline' ? 'Not certain: the hub cannot be reached. Try again.' : e.message;
       }
       await refresh().catch(() => {});
+      if (alive && document.activeElement === document.body) now.querySelector('.alert')?.focus({ preventScroll: true }); // the button is gone
     } }] });
   }
   function card(a) {
@@ -92,15 +98,18 @@ export function alertsView(main, refresh) {
     sig = next;
     const held = document.activeElement?.closest?.('.alert'), label = document.activeElement?.textContent;
     const active = open.filter((a) => !isSnoozed(a)).sort((a, b) => (b.kind === 'pump') - (a.kind === 'pump') || isQuiet(a) - isQuiet(b) || a.simulated - b.simulated || !!a.acked - !!b.acked || b.id - a.id), quiet = open.filter(isSnoozed);
-    const together = active.filter((a) => !a.acked && !needsOwnLook(a));
-    if (together.length > 1) now.before(all); else all.remove();
-    all.replaceChildren(h('button.btn.sm', { type: 'button', on: { click: () => askAll(together) } }, icon('check', 15), `Acknowledge ${together.length} at once`));
+    const onAll = document.activeElement === allButton;
+    together = active.filter((a) => !a.acked && !needsOwnLook(a));
+    allText.textContent = `Acknowledge ${together.length} at once`;
+    if (together.length < 2) all.remove();
+    else if (!all.isConnected) now.before(all);
     clear(now).append(...(active.length ? [h('h2.sr-only', 'Open'), ...active.map(card)] : [h('div.card', blank({ ic: 'check', title: quiet.length ? 'Everything open is snoozed' : 'No alert is open' }))]));
     clear(later).append(...(quiet.length ? [h('h2.mt-lg', 'Snoozed'), ...quiet.map(card)] : []));
     if (held) {
       const again = main.querySelector(`.alert[data-id="${held.dataset.id}"]`);
       ([...(again?.querySelectorAll('button, summary, a') || [])].find((b) => b.textContent === label) || again)?.focus({ preventScroll: true });
     }
+    if (onAll && !all.isConnected) now.querySelector('.alert')?.focus({ preventScroll: true });
     if (ended) loadPast(true);
   }
   async function loadPast(restart = false) {
@@ -124,6 +133,7 @@ export function alertsView(main, refresh) {
     if (!alive || !list || list.length < 2) return;
     const names = [...list].sort((a, b) => a.name.localeCompare(b.name)).map((p) => [p.id, p.archived ? `${p.name} (archived)` : p.name]), pick = select([['', 'All projects'], ...names], project, (v) => {
       project = v;
+      before = null;
       clear(rows);
       loadPast(true);
     });
