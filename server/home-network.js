@@ -293,11 +293,11 @@ function view() {
 }
 
 /** It has happened, also if a full disk does not let it into the list of events. */
-function note(event, detail, ip) {
+function note(write) {
   try {
-    audit('owner', event, detail, ip);
+    write();
   } catch (error) {
-    log.warn(event, 'The address for the home network was opened or closed. The list of events could not take that in.', { error });
+    log.warn('home_network_not_listed', 'The address for the home network was opened or closed. The list of events could not take that in.', { error });
   }
 }
 
@@ -307,7 +307,7 @@ export function registerHome(route) {
     if (!possible) throw new HttpError(409, 'not_possible', 'Only a hub that was started for this computer alone can do this.');
     if (busy) throw new HttpError(409, 'busy', 'It is being opened already.');
     await openIn(S.plain(ctx.body.network), S.plain(ctx.body.device), ctx.body.anew === true);
-    note('home_opened', `${saved.network}, at ${at?.origin}`, ctx.ip);
+    note(() => audit('owner', 'home_opened', `${saved.network}, at ${at?.origin}`, ctx.ip));
     return view();
   });
   route('POST', '/api/home/close', { auth: 'session', emptyOk: true }, (ctx) => {
@@ -327,7 +327,7 @@ export function registerHome(route) {
           gone = false;
         }
       }
-      note('home_closed', '', ctx.ip);
+      note(() => audit('owner', 'home_closed', '', ctx.ip));
       if (!gone) throw new HttpError(500, 'not_saved', 'It is closed now. But the hub could not write that down, so it opens again when the hub restarts. Look at the disk of its computer, then open it and close it once more.');
     }
     return view();
