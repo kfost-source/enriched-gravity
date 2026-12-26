@@ -36,7 +36,7 @@ async function setUp(t, channel = motor) {
     limit: async (motor, more) => {
       await owner.stepUp();
       const { doc, base: seen } = (await owner.call('GET', `${base}/automation`)).data;
-      const r = await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, ...more, limits: { motor } } });
+      const r = await owner.call('PUT', `${base}/automation`, { base: seen, doc: { ...doc, timeZone: hub.noonZone(), ...more, limits: { motor } } });
       assert.equal(r.status, 200, r.text);
     },
     /** An "off" of the owner that waits for a controller that has gone: A ran it, and B confirms. */
@@ -196,7 +196,7 @@ test('a report of "off" from before is not enough to move the safe value', async
 
 test('a confirmed "off" from before the clock was set back does not count again when the clock has caught up', async (t) => {
   const { hub, A, press, limit, owner, base } = await setUp(t, pump);
-  await limit({ maxOnSec: 3600 }, { timeZone: hub.noonZone() });
+  await limit({ maxOnSec: 3600 });
   await A.sync(false);
   await press(0);
   await A.confirm(false);
@@ -482,7 +482,7 @@ test('an earlier answer, repeated because a reply was lost, does not end an "off
 
 test('a valve that comes to rest at 2 % is closed, also while an earlier controller has not answered', async (t) => {
   const { hub, A, B, press, owner, base, limit } = await setUp(t);
-  await limit({ maxOnSec: 3600 });
+  await limit({ maxOnSec: 3600 }, { timeZone: hub.noonZone() });
   await press(40);
   await A.confirm(0, 40);
   await B.sync(40);
@@ -500,7 +500,7 @@ for (const zero of [[0, 5], 0]) test(`an output whose controller refused to swit
   const { hub, owner, base, press, limit } = await setUp(t), id = base.split('/').pop();
   for (const n of (await owner.call('GET', `${base}/nodes`)).data.nodes ?? []) await owner.call('DELETE', `/api/nodes/${n.id}`);
   const C = await NodeClient.add(hub, owner, id, 'C'), sync = async (more) => (await C.sync({ values: { motor: zero }, ...more })).data.commands;
-  await limit({ maxOnSec: 3600 });
+  await limit({ maxOnSec: 3600 }, { timeZone: hub.noonZone() });
   await sync();
   await press(0);
   await sync({ acks: (await sync()).map((c) => c.id) });
@@ -518,7 +518,7 @@ for (const zero of [[0, 5], 0]) test(`an output whose controller refused to swit
 test('an output that creeps away from "off" counts as running until a second "off" is confirmed', async (t) => {
   const { hub, A, B, press, limit, owner, base } = await setUp(t);
   await owner.call('DELETE', `/api/nodes/${B.id}`);
-  await limit({ maxOnSec: 3600 });
+  await limit({ maxOnSec: 3600 }, { timeZone: hub.noonZone() });
   await A.sync(40);
   await press(0);
   await A.confirm(40, 4);
@@ -655,6 +655,278 @@ for (const [name, off] of Object.entries(OFFS)) {
     assert.ok((await asked(x, B, reports ? 40 : undefined)).includes(0));
   });
 }
+const off20 = ({ press, agent }, who) => (who === 'the owner' ? press(20) : agent(20));
+/** Live hardware with a motor that runs at its only controller, and an AI connection. */
+async function runningAtA(t) {
+  const x = await setUp(t);
+  x.agent = await agentOf(x);
+  await x.owner.call('DELETE', `/api/nodes/${x.B.id}`);
+  await x.press(40);
+  await x.A.confirm(0, 40);
+  await x.hub.live(2);
+  return x;
+}
+for (const [name, before] of Object.entries({
+  'when nothing was open before': async () => {},
+  'after an "off" of the owner from before was carried out': async ({ press }) => press(0),
+})) test(`an "off" of an AI connection, given while an update was tried, still has to be carried out once the update is undone, ${name}`, async (t) => {
+  const x = await runningAtA(t), { hub, A, agent } = x;
+  await before(x);
+  await hub.live(2);
+  const undo = await tryUpdate(hub);
+  if (name.startsWith('after')) {
+    await A.confirm(40, 0);
+    await hub.live(12);
+  }
+  await A.sync(40);
+  await hub.live(1);
+  await agent(0);
+  await hub.live(2);
+  await undo();
+  assert.ok((await asked(x, A, 40)).includes(0));
+  await A.confirm(40, 0);
+  await hub.live(12);
+  assert.deepEqual(await asked(x, A, 40), [], 'and it is over once it is carried out');
+});
+
+test('an "off" of an AI connection, given while an update was tried, is also for a controller that was told to run meanwhile and reports nothing', async (t) => {
+  const x = await setUp(t), { hub, A, B, press } = x, agent = await agentOf(x);
+  await A.sync();
+  await B.sync(0);
+  await hub.live(2);
+  const undo = await tryUpdate(hub);
+  await A.sync(0);
+  await press(40);
+  await A.confirm(0, 40);
+  await B.sync(40);
+  await hub.live(2);
+  await agent(0);
+  await hub.live(2);
+  await undo();
+  await B.sync(40);
+  await hub.live(2);
+  assert.ok((await asked(x, B, 40)).includes(0));
+  await B.confirm(40, 0);
+  assert.ok((await asked(x, A)).includes(0));
+});
+
+for (const who of ['the owner', 'an AI connection']) for (const how of ['carried out', 'taken back']) test(`an "off" of ${who} that was ${how} while an update was tried is over once the update is undone`, async (t) => {
+  const x = await runningAtA(t), { hub, A, press, agent, design } = x;
+  await (who === 'the owner' ? press(0) : agent(0));
+  await hub.live(2);
+  const undo = await tryUpdate(hub);
+  if (how === 'carried out') await A.confirm(40, 0);
+  else {
+    await A.sync(40);
+    assert.equal(await press(40), 200);
+  }
+  await A.confirm(how === 'carried out' ? 0 : 40);
+  await hub.live(12);
+  await A.sync(40); // it is started at the device, or runs on
+  await hub.live(2);
+  await undo();
+  assert.deepEqual(await asked(x, A, 40), []);
+  assert.deepEqual(await asked(x, A, 40), []);
+  await press(0);
+  await A.confirm(40, 0);
+  await hub.live(2);
+  assert.equal(await design(), 200, 'nothing is left open');
+});
+
+for (const who of ['the owner', 'an AI connection']) {
+  const start = async (t) => {
+    const x = await runningAtA(t);
+    x.off = () => (who === 'the owner' ? x.press(0) : x.agent(0));
+    return x;
+  };
+  test(`an "off" of ${who} that was carried out in Simulation is over, also when an update is undone later`, async (t) => {
+    const x = await start(t), { hub, A, live, off } = x;
+    await off();
+    await live(false);
+    await A.confirm(40, 0);
+    await hub.live(2);
+    await live(true);
+    await A.sync(40);
+    await hub.live(2);
+    const undo = await tryUpdate(hub);
+    await A.sync(40);
+    await hub.live(2);
+    await undo();
+    assert.deepEqual(await asked(x, A, 40), []);
+  });
+  // On live hardware, one of an AI connection then looks as if it might still be open, so that is told once more.
+  for (const back of who === 'the owner' ? [true, false] : [false]) test(`an "off" of ${who} that was carried out in Simulation while an update was tried is over${back ? ', also back on live hardware' : ''}`, async (t) => {
+    const x = await start(t), { hub, A, live, off } = x;
+    await off();
+    await hub.live(2);
+    const undo = await tryUpdate(hub);
+    await live(false);
+    await A.confirm(40, 0);
+    await hub.live(2);
+    if (back) await live(true);
+    await hub.live(2);
+    await undo();
+    assert.deepEqual(await asked(x, A, 40), []);
+  });
+  for (const back of [true, false]) test(`what was being switched off again when an update is undone is told, after an "off" of ${who}${back ? ', also back on live hardware' : ''}`, async (t) => {
+    const x = await start(t), { hub, A, press, live, off } = x;
+    await off();
+    await hub.live(2);
+    const undo = await tryUpdate(hub);
+    await A.confirm(40, 0);
+    await hub.live(12);
+    await press(40);
+    await A.confirm(0, 40);
+    await hub.live(2);
+    await live(false);
+    await hub.live(2);
+    if (back) await live(true);
+    await hub.live(2);
+    await undo();
+    assert.ok((await asked(x, A, 40)).includes(0));
+  });
+  test(`an "off" of ${who} is not over for a controller that was deleted while an update was tried`, async (t) => {
+    const x = await setUp(t), { hub, owner, A, B, press } = x, agent = await agentOf(x);
+    await press(40);
+    await A.confirm(0, 40);
+    await B.sync(40);
+    await (who === 'the owner' ? press(0) : agent(0));
+    await B.confirm(40, 0);
+    await hub.live(12);
+    const undo = await tryUpdate(hub);
+    await B.sync(0);
+    assert.equal((await owner.call('DELETE', `/api/nodes/${A.id}`)).status, 200);
+    for (const s of [3, 12, 2]) {
+      await hub.live(s);
+      await B.sync(0);
+    }
+    await undo();
+    assert.ok((await asked(x, A)).includes(0));
+  });
+  for (const from of ['live hardware', 'Simulation']) test(`an "off" of ${who} is not over for a deleted controller that never reported the output, from before in ${from}`, async (t) => {
+    const x = await setUp(t), { hub, owner, A, B, press, live } = x, agent = await agentOf(x);
+    await A.sync();
+    await B.sync();
+    await (who === 'the owner' ? press(0) : agent(0));
+    if (from === 'Simulation') await live(false);
+    await hub.live(2);
+    const undo = await tryUpdate(hub);
+    await B.confirm();
+    assert.equal((await owner.call('DELETE', `/api/nodes/${A.id}`)).status, 200);
+    for (const s of [3, 12, 2]) {
+      await hub.live(s);
+      await B.confirm();
+    }
+    await undo();
+    assert.ok((await asked(x, A)).includes(0));
+  });
+  test(`an "off" of ${who} that was over does not stop what the owner has started since, also if another controller was deleted`, async (t) => {
+    const x = await setUp(t), { hub, owner, A, B, press } = x, agent = await agentOf(x);
+    await press(40);
+    await A.confirm(0, 40);
+    await B.sync(40);
+    await (who === 'the owner' ? press(0) : agent(0));
+    await hub.live(2);
+    const undo = await tryUpdate(hub);
+    await A.confirm(40, 0);
+    await B.confirm(40, 0);
+    await hub.live(2);
+    assert.equal((await owner.call('DELETE', `/api/nodes/${A.id}`)).status, 200);
+    await hub.live(12);
+    await press(40);
+    await B.confirm(0, 40);
+    await hub.live(2);
+    await undo();
+    assert.deepEqual(await asked(x, B, 40), []);
+  });
+  test(`an "off" of ${who} after one that was over in Simulation is compared with the "off" that counts now`, async (t) => {
+    const x = await start(t), { hub, A, press, live, limit, off } = x;
+    await off();
+    await live(false);
+    await hub.live(2);
+    const undo = await tryUpdate(hub);
+    await live(true);
+    await hub.live(2);
+    await A.confirm(40, 0);
+    await hub.live(12);
+    await undo();
+    await limit({ safe: 20 });
+    await live(true);
+    await hub.live(2);
+    const again = await tryUpdate(hub);
+    await press(60);
+    await A.confirm(0, 60);
+    await hub.live(2);
+    await off20(x, who);
+    await hub.live(2);
+    await again();
+    assert.ok((await asked(x, A, 60)).includes(20));
+  });
+  test(`an "off" of ${who} on live hardware is told to both controllers when an undone update leads back to Simulation`, async (t) => {
+    const x = await setUp(t), { hub, A, B, press, live } = x, agent = await agentOf(x);
+    await live(false);
+    await hub.live(2);
+    const undo = await tryUpdate(hub);
+    await live(true);
+    await A.sync(0);
+    await B.sync(0);
+    await press(40);
+    await A.confirm(0, 40);
+    await B.confirm(0, 40);
+    await hub.live(2);
+    await (who === 'the owner' ? press(0) : agent(0));
+    await A.confirm(40, 0);
+    await hub.live(2);
+    await undo();
+    await A.sync(0);
+    assert.ok((await asked(x, B)).includes(0));
+  });
+  test(`an "off" of ${who} on live hardware that was used for the first time while an update was tried goes on`, async (t) => {
+    const { hub, owner } = await Hub.claimed(t), { id } = await owner.project(), base = `/api/projects/${id}`;
+    await owner.call('PUT', `${base}/design`, { channels: [motor] });
+    const node = await NodeClient.add(hub, owner, id, 'A');
+    const sync = async (v, acks = []) => (await node.sync({ values: v === undefined ? {} : { motor: v }, acks })).data.commands;
+    await sync();
+    const agent = await agentOf({ hub, owner, base }), undo = await tryUpdate(hub);
+    assert.equal((await owner.call('PATCH', base, { sim: false })).status, 200);
+    await sync(0);
+    await hub.advance(100);
+    const press = (value) => owner.call('POST', `${base}/commands`, { channel: 'motor', value, source: 'live hardware' });
+    assert.equal((await press(40)).status, 200);
+    await sync(40, (await sync(0)).map((c) => c.id));
+    await hub.advance(100);
+    await (who === 'the owner' ? press(0) : agent(0));
+    await hub.live(2);
+    await undo();
+    assert.deepEqual((await sync()).map((c) => Number(c.value)), [0]);
+  });
+}
+
+test('once the "off" of an AI connection was carried out while an update was tried, the design can be changed, also if the controller reports nothing', async (t) => {
+  const x = await runningAtA(t), { hub, A, agent, design } = x;
+  await agent(0);
+  await hub.live(2);
+  const undo = await tryUpdate(hub);
+  await A.confirm();
+  await hub.live(12);
+  await undo();
+  await A.sync();
+  assert.equal(await design(), 200);
+});
+
+test('an "off" that was open in Simulation, and carried out while an update was tried, is over', async (t) => {
+  const x = await runningAtA(t), { hub, A, press, live } = x;
+  await press(0);
+  await live(false);
+  await A.sync(40);
+  await hub.live(2);
+  const undo = await tryUpdate(hub);
+  await A.confirm(40, 0);
+  await hub.live(3);
+  await undo();
+  assert.deepEqual(await asked(x, A, 40), []);
+});
+
 for (const answers of [true, false]) test(`what runs again on the way back from a short look at Simulation is switched off, ${answers ? 'also if the other controller answers first' : 'while the other controller is away'}`, async (t) => {
   const x = await halfDone(t), { hub, A, B, live } = x;
   await hub.live(12);
@@ -683,7 +955,7 @@ for (const [name, off] of Object.entries(OFFS)) test(`${name} still reaches a co
 });
 test('a repeated "off" does not count as running time of an output that is off', async (t) => {
   const x = await halfDone(t), { hub, owner, base, B, press, limit } = x;
-  await limit({ maxOnSec: 600, maxDailySec: 1200, restSec: 60 }, { timeZone: hub.noonZone() });
+  await limit({ maxOnSec: 600, maxDailySec: 1200, restSec: 60 });
   for (let i = 0; i < 8; i++) { await hub.live(10); await B.confirm([0, 5]); }
   const time = async () => (await owner.call('GET', `${base}/automation`)).data.outputs.motor.todayMs, before = await time();
   await press(0);

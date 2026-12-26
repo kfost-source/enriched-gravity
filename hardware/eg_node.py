@@ -138,21 +138,38 @@ class NodeError(Exception):
     pass
 
 
+def since_start():
+    """Seconds by a clock that nobody can set and that goes on while the computer sleeps. 0 where there is none."""
+    name = "CLOCK_BOOTTIME" if sys.platform.startswith("linux") else "CLOCK_MONOTONIC" if sys.platform == "darwin" else None
+    try:
+        return time.clock_gettime(getattr(time, name)) if name else 0
+    except (AttributeError, OSError):
+        return 0
+
+
+def ahead():
+    """How far the clocks that go on during a sleep are ahead of time.monotonic(), which stands still on Linux and macOS."""
+    now, other = time.monotonic(), since_start()
+    return time.time() - now, other and other - now
+
+
+def jumped(before, after):
+    """Has one of them gained time? The time of day alone can miss a sleep: it may be set back when the computer wakes up."""
+    return any(b - a > 2 for a, b in zip(before, after))
+
+
 class Sleeps:
-    """Notices that the computer was asleep. On Linux and macOS, time.monotonic() stands still meanwhile, so a reading
-    from hours ago would look new. The time of day goes on, and is ahead afterwards."""
+    """Notices that the computer was asleep. A reading from hours ago would look new otherwise."""
 
     def __init__(self):
-        self.ahead, self.woke = time.time() - time.monotonic(), None
+        self.ahead, self.woke = ahead(), None
 
     def true_age(self, age):
         """The age, or None if the computer may have slept since: then nobody knows how old the reading is.
         Setting the clock forward looks the same."""
-        now = time.monotonic()
-        ahead = time.time() - now
-        if ahead - self.ahead > 2:
+        now, before, self.ahead = time.monotonic(), self.ahead, ahead()
+        if jumped(before, self.ahead):
             self.woke = now
-        self.ahead = ahead
         if age is None:
             return None
         if not usable(age) or age < 0:
@@ -172,7 +189,7 @@ def with_age(value, age):
 
 class Node:
     extra = None  # home.py: something that adds to each message, and sees each signed reply
-    measuring = None  # when the program began to read what it now sends, by both clocks, and when it had read all of it
+    measuring = None  # when the program began to read what it now sends, how far the other clocks were ahead then, and when it had read all of it
 
     def __init__(self, url, node_id, key, timeout=10):
         parsed = urlparse(url)
@@ -221,8 +238,8 @@ class Node:
         message.update(more)
         body = json.dumps(message, separators=(",", ":")).encode()
         if self.measuring:
-            now, (began, date, ended) = time.monotonic(), self.measuring
-            if now - ended > 60 or now - began > 600 or time.time() - date - (now - began) > 2:
+            now, (began, before, ended) = time.monotonic(), self.measuring
+            if now - ended > 60 or now - began > 600 or jumped(before, ahead()):
                 raise NodeError("the computer was asleep or paused, so these readings are old: measuring again")
         ts = str(int(time.time() * 1000) + self.clock_offset_ms)
         nonce = secrets.token_urlsafe(12)
@@ -1333,7 +1350,7 @@ class Controller:
 
     def cycle(self):
         """One round: read, sync, apply. Returns True if all of it worked."""
-        clocks = time.monotonic(), time.time()
+        clocks = time.monotonic(), ahead()
         values, faults = self.read_all()
         self.node.measuring = clocks + (time.monotonic(),)
         for key in self.faults:

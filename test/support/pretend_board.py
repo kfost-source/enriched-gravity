@@ -41,7 +41,7 @@ class PretendBoard:
         self.port, self.restarts, self.ran, self.problems = None, 0, [], []
         self.change = lambda code: code  # what the cable makes of this code
         self.cut = lambda code: False  # is the cable pulled before this code runs?
-        self.noise = b""  # what something on the board prints at any time
+        self.noise = b""  # what something else on the board prints at any time: before, within and after what is asked
         self.process, self.away = None, 0
         self.power()
 
@@ -110,7 +110,7 @@ class PretendBoard:
                         continue
                     self.parts += 1
                     if not self.starting:
-                        self.say(byte)
+                        self.say(byte + self.noise if self.parts == 1 else self.noise + byte)
                     if self.parts == 2:
                         self.parts, self.busy = 0, False
                         self.say(b"\r\n>>> " if self.starting else b">")
@@ -185,7 +185,7 @@ class PretendBoard:
             self.code += byte
             if self.room == 0:
                 self.room = WINDOW
-                self.say(b"\x01", WINDOW)
+                self.say(self.noise + b"\x01", WINDOW)
             return
         self.mode, self.busy = "raw", True
         code = self.change(self.code.decode())
@@ -194,7 +194,7 @@ class PretendBoard:
         if self.cut(code):
             self.off()
             return
-        self.say(b"\x04")
+        self.say(self.noise + b"\x04" + self.noise)
         self.tell(b"X" + base64.b64encode(self.code))
 
     # ----- the port -----

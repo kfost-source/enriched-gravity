@@ -186,6 +186,12 @@ def eg_read():
             problems[channel] = "%s: %s" % (type(e).__name__, e)
     print(json.dumps([values, problems]))
 '''
+# It waits a moment, so that the sign that it was taken in still gets out.
+# Nor does a Ctrl+C that comes meanwhile, which is not an Exception, keep the board from starting afresh.
+RESET = "import machine\ntry:\n    import time\n    time.sleep(0.2)\nexcept BaseException:\n    pass\nmachine.reset()"
+# How MicroPython tells of an error: with a trace, or in short if memory is short. It can come right after what something else
+# has printed on the same line.
+ERROR = re.compile(rb"(Error|Exception|Interrupt|Exit)(:|\r?$)", re.M)
 LOOK = '''
 def eg_look(names):
     try:
@@ -296,6 +302,7 @@ class Board:
     def __init__(self, open_port, sleep=time.sleep):
         self.open_port, self.sleep, self.port = open_port, sleep, None
         self.buffer, self.secrets = b"", []
+        self.taken = False  # has the board taken in the code that was sent last, as a whole?
         self.heard = ""  # what it said while it was stopped, until the owner has seen a warning in it
         self.id = None  # of the board that the owner agreed to
         self.port = open_port()
@@ -350,6 +357,7 @@ class Board:
 
     def enter(self, seconds=21):
         """Stop what runs on the board, and be ready to run something there. Returns what it said."""
+        self.heard += self.buffer.decode("utf-8", "replace")  # a warning may be in it
         self.buffer, said = b"", b""
         begun = time.monotonic()
         asked = None
@@ -376,7 +384,7 @@ class Board:
 
     def run(self, code, seconds=LINE_SECONDS):
         """Run it, and return what it printed. The code is never in a message: it can hold a password."""
-        data = code.encode()
+        data, self.taken = code.encode(), False
         self.port.write(b"\x05A\x01")
         end = time.monotonic() + 5
         while b"R\x01" not in self.buffer:  # something on the board may have printed a line before
@@ -385,18 +393,21 @@ class Board:
             if time.monotonic() > end:
                 raise NoAnswer("the board stopped answering")
             self.fill()
-        self.buffer = self.buffer.partition(b"R\x01")[2]
+        before, _, self.buffer = self.buffer.partition(b"R\x01")
+        self.heard += before.decode("utf-8", "replace")
         window = left = int.from_bytes(self.take(2), "little")
-        sent = 0
+        sent, end = 0, time.monotonic() + 30
         while sent < len(data):
+            if time.monotonic() > end:
+                raise NoAnswer("the board does not take in what it is sent")
             if self.buffer or not left:
                 sign = self.take(1)
                 if sign == b"\x01":
                     left += window
                     continue
-                if sign != b"\x04":
-                    raise NoAnswer("the board answered something unexpected")
-                break  # it cannot take in this code, and says why
+                if sign == b"\x04":
+                    break  # it cannot take in this code, and says why
+                continue  # something else on the board has printed a line
             piece = data[sent:sent + min(left, 256)]
             self.port.write(piece)
             sent, left = sent + len(piece), left - len(piece)
@@ -404,16 +415,20 @@ class Board:
         self.port.write(b"\x04")
         if whole:
             self.until(b"\x04", 10)
-        out, wrong = self.until(b"\x04", seconds), self.until(b"\x04", 5)
+            self.taken = True
+        out = self.until(b"\x04", seconds)
+        self.taken = False  # it has ended, so if it was to start the board afresh, it did not
+        wrong = self.until(b"\x04", 5)
         self.until(b">", 5)
-        if wrong:
-            lines = wrong.decode("utf-8", "replace").strip().split("\n")
-            raise DeviceError("the board says: " + self.hide(lines[-1].strip())[:300])
+        if wrong and (ERROR.search(wrong) or b"Traceback (" in wrong or not whole):  # and not only a line of something else on the board
+            lines = wrong.strip(b"\r\n").split(b"\n")
+            line = next((line for line in reversed(lines) if ERROR.search(line)), lines[-1]).decode("utf-8", "replace")
+            raise DeviceError("the board says: " + self.hide(line).strip()[:300])  # hidden first: a password can end in a space
         return out.decode("utf-8", "replace")
 
     def ask(self, code, seconds=LINE_SECONDS, proper=lambda answer: True):
         """Run it, and return the JSON it printed: the last line that is a `proper` answer. The board can say anything."""
-        lines = self.run(code, seconds).strip().split("\n")
+        lines = self.run(code, seconds).strip("\r\n").split("\n")
         for line in reversed(lines):
             try:
                 answer = json.loads(line)
@@ -421,40 +436,36 @@ class Board:
                     return answer
             except (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError):
                 continue
-        raise DeviceError("the board answered something unexpected: " + self.hide(lines[-1])[:200])
+        raise DeviceError("the board answered something unexpected: " + self.hide(lines[-1]).strip()[:200])
 
     def check(self):
         """Is it still the board that the owner agreed to? Another one may be on the same port by now."""
         found = self.ask(WHO, proper=is_text)
         if self.id is not None and found != self.id:
-            try:
-                self.run("import machine\nmachine.reset()", 1)  # its own program goes on
-            except (NoAnswer, eg_serial.Gone):
-                pass
+            certain = self.reset()  # its own program goes on
             self.close()
-            raise OtherBoard("this is another board than the one that this program looked at. Nothing was changed on it. Connect only one board, and start again")
+            raise OtherBoard("this is another board than the one that this program looked at. Nothing was changed on it. %sConnect only one board, and start again" % (
+                "" if certain else "But its program may be stopped, and an output that was on may still be on: unplug it and plug it in again. "))
         return found
 
-    def restart(self):
-        """Start the board afresh. The port of some boards goes away for a moment."""
+    def reset(self):
+        """Tell the board to start afresh. Returns whether it certainly does: no answer can also mean that it hangs. The port of
+        some boards goes away for a moment, and is closed then."""
+        self.taken = False
         try:
-            self.run("import machine\nmachine.reset()", 1)
-        except (NoAnswer, eg_serial.Gone):
-            pass
-        self.reopen()
-
-    def begin(self):
-        """Restart it too, but keep what it says from its first moment on, as far as its port stays."""
-        try:
-            self.run("import machine\nmachine.reset()", 1)
+            self.run(RESET, 1)
+        except DeviceError:
+            return False
         except NoAnswer:
-            pass  # what has arrived is in the buffer
+            return self.taken
         except eg_serial.Gone:
-            self.heard += self.buffer.decode("utf-8", "replace")
-            self.reopen()
+            self.close()
+            return self.taken
+        return False
 
     def reopen(self):
         self.close()
+        self.heard += self.buffer.decode("utf-8", "replace")  # a warning may be in it
         self.buffer = b""
         self.sleep(1)
         end = time.monotonic() + 20
@@ -708,8 +719,6 @@ class Pins:
         self.esp32 = info["platform"] == "esp32" and not newer
         self.newer = newer and newer[1]
         self.fixed, self.moves = NEWER_ESP32.get(self.newer, ((), ()))
-        if self.newer == "S3" and "OCT" in self.machine.upper():
-            self.fixed += tuple(range(33, 38))
         if self.newer and self.newer not in NEWER_ESP32:
             print("\nThis program does not know which pins of an ESP32-%s are free. Look at the maker's page before you name one: some belong to its memory or to the USB cable," % self.newer)
             print("and some move by themselves when it is switched on.")
@@ -722,6 +731,8 @@ class Pins:
             raise ValueError("A Pico W has GPIO 0 to 22 and 26 to 28 for you. These are the GP numbers, not the places along the edge.")
         if pin in self.fixed or (self.fixed and pin > max(self.fixed + self.moves + (48 if self.newer == "S3" else 0,))):
             raise ValueError("GPIO %d of an ESP32-%s is not free: it belongs to the memory or to the USB cable, or does not exist." % (pin, self.newer))
+        if self.newer == "S3" and 33 <= pin <= 37:
+            raise ValueError("GPIO 33 to 37 belong to the memory on many ESP32-S3 boards, and this program cannot see whether they do on yours. Take another.")
         if self.newer == "S2" and pin == 46 and wire:
             raise ValueError("GPIO 46 of an ESP32-S2 can only read, not ask a thermometer.")
         if output and pin in self.moves:
@@ -1039,6 +1050,21 @@ class Setup:
             raise
         self.board.run(tools)
 
+    def restart(self, listen=False):
+        """Start the board afresh. Returns only if it certainly did: its program goes on, and its pins are as at each start.
+        `listen`: as far as its port stays, keep what it says from its first moment on."""
+        for last in (False, True):
+            certain = self.board.reset()
+            if certain:
+                self.halted = False
+            if not (certain and listen and self.board.port):
+                self.board.reopen()
+            if certain:
+                return
+            if last:
+                raise NoAnswer("the board does not start again")
+            self.stop("pass")
+
     def look(self):
         """Is it a board with MicroPython that can do this, and what is on it?"""
         self.sha = {name: hashlib.sha256(data).hexdigest() for name, data in self.wanted.items()}
@@ -1094,8 +1120,7 @@ class Setup:
             raise DeviceError("the board has only %d KB free. It needs 200. Remove files that you no longer need" % (info["room"] // 1024))
         if self.old or info["ours"] or theirs or info["start"]:
             # An answer can take minutes, and a controller's watchdog restarts the board after seconds. So let it go on until then.
-            self.board.restart()
-            self.halted = False
+            self.restart()
             self.board.close()
             self.state = "untouched"
             if not ask("\nSet it up anew? From then on it does nothing until this is finished. yes or no: ", yes_or_no):
@@ -1137,7 +1162,7 @@ class Setup:
                     raise
                 self.board.reopen()
         # The watchdog of a controller that ran goes on until the board restarts.
-        self.board.restart()
+        self.restart()
         self.stop()
         self.halted = "boot.py" in self.own  # nothing else could have switched something on
         self.look_out()
@@ -1169,7 +1194,7 @@ class Setup:
     def first_readings(self, approval, channels):
         """What the sensors say, read on the board. Returns {channel: value}."""
         print("\nThe first readings:")
-        self.board.restart()  # it has no approval yet, so its program only loads and ends
+        self.restart()  # it has no approval yet, so its program only loads and ends
         self.stop(READ)
         self.halted = "boot.py" in self.own
         self.board.run("eg_open(%r)" % approval, 40)
@@ -1228,7 +1253,7 @@ class Setup:
             for one in whole:
                 if b"[board] connected to the hub" in one:
                     return True
-                text = self.board.hide(one.decode("utf-8", "replace").strip())
+                text = self.board.hide(one.decode("utf-8", "replace")).strip()
                 if text:
                     print("  the board: %s" % text[:300])
                 # Its program goes on after most of these, and tries again by itself.
@@ -1301,15 +1326,14 @@ class Setup:
         units = {c: i["points"][p].get("unit", "") for i in items for p, c in i["channels"].items()}
         values = self.first_readings(approval, units)
         reply = self.show_hub(hub, {name: channel for name, channel in added.items() if channel in values})
-        self.board.restart()  # frees the memory that they took
+        self.restart()  # frees the memory that they took
         self.stop()
         self.halted = "boot.py" in self.own
         self.state = "approved"
         self.board.write("approved.json", approval)
         self.state = "started"
         print("\nThe board starts. It joins the Wi-Fi and calls your hub ...")
-        self.board.begin()
-        self.halted = False
+        self.restart(listen=True)
         good = self.wait()
         self.state = "done"
         self.look_back(sys.stdout)
@@ -1346,13 +1370,21 @@ class Setup:
             self.said += self.board.enter()
         except (KeyboardInterrupt, DeviceError, Help, eg_serial.SerialError):
             return False
+        same = False
         try:
-            self.board.run("import machine\nmachine.reset()", 1)
-        except (NoAnswer, eg_serial.Gone):
-            return True  # it restarts, so it gives no answer
+            self.board.check()
+            same = True
+        except OtherBoard as e:
+            print("Another board is connected now: %s." % e, file=sys.stderr)
+            return False
+        except KeyboardInterrupt:
+            return False
+        except (DeviceError, Help, eg_serial.SerialError):
+            pass  # start it again all the same
+        try:
+            return self.board.reset() and same
         except (KeyboardInterrupt, DeviceError, Help, eg_serial.SerialError):
-            pass
-        return False
+            return self.board.taken and same
 
     def give_up(self):
         """Something went wrong, or Ctrl+C. Leave the board in a state that is safe, and say which."""
@@ -1378,7 +1410,7 @@ class Setup:
         elif self.state == "failed":
             print("The program for your hub does not run now. The board tries again at each start, and may switch its outputs then.", file=sys.stderr)
         if self.halted and self.state in ("approved", "started"):
-            print("ATTENTION: your own boot.py was stopped, and an output that it had switched on may still be on. Unplug the board to switch it off.", file=sys.stderr)
+            print("ATTENTION: a program on the board, such as your own boot.py, was stopped, and an output that it had switched on may still be on. Unplug the board to switch it off.", file=sys.stderr)
         if self.halted and self.state in ("clearing", "cleared") and not self.let_go():
             print("ATTENTION: an output that was on may still be on. Unplug the board and plug it in again.", file=sys.stderr)
         self.look_back(sys.stderr)

@@ -82,6 +82,18 @@ class Person:
         raise AssertionError("no answer to: %s" % said)
 
 
+def last_start(change):
+    """The start with the approval goes through `change`, which gets the Setup and how to start it."""
+    restart = board.Setup.restart
+
+    def restarting(it, listen=False):
+        if listen:
+            change(it, lambda: restart(it, True))
+        else:
+            restart(it)
+    return mock.patch.object(board.Setup, "restart", restarting)
+
+
 class Rig(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="eg-setup-")
@@ -460,14 +472,14 @@ class TheWholeWay(Rig):
 
     def test_stopped_while_it_clears_the_board_the_program_of_the_owner_does_not_hang(self):
         """Its output is on, and nobody would watch over it."""
-        real = board.Board.restart
+        real = board.Setup.restart
 
-        def again(it):
+        def again(it, listen=False):
             if len(times) == 1:
                 times.append(1)
                 raise KeyboardInterrupt
             times.append(1)
-            real(it)
+            real(it, listen)
         for good in (True, False):
             with self.subTest(good):
                 shutil.rmtree(self.folder, True)
@@ -475,7 +487,7 @@ class TheWholeWay(Rig):
                 pretend, times = self.start(), []
                 self.running()
                 give = board.Setup.let_go if good else lambda it: False
-                with mock.patch.object(board.Board, "restart", again), mock.patch.object(board.Setup, "let_go", give):
+                with mock.patch.object(board.Setup, "restart", again), mock.patch.object(board.Setup, "let_go", give):
                     code, said = self.set_up()
                 self.assertEqual(code, 130)
                 if good:
@@ -484,6 +496,215 @@ class TheWholeWay(Rig):
                 else:
                     self.assertIn("ATTENTION: an output that was on may still be on. Unplug", said)
                 pretend.off()
+
+    def test_a_restart_counts_only_if_the_board_has_taken_it_in(self):
+        """`lost`: how often in a row it does not. After the first look the board starts again, and a second try follows."""
+        for lost in (1, 9):
+            shutil.rmtree(self.folder, True)
+            self.put("main.py", self.OWN)
+            pretend, left, run = self.start(), [lost], board.Board.run
+            self.running()
+
+            def running(it, code, *more):
+                if code == board.RESET and left[0]:
+                    left[0] -= 1
+                    raise board.NoAnswer("x")
+                return run(it, code, *more)
+            with self.subTest(lost), mock.patch.object(board.Board, "run", running):
+                code, said = self.set_up()
+                if lost == 1:
+                    self.assertIn("The board starts", said)
+                else:
+                    self.assertIn("the board does not start again", said)
+                    self.assertIn("an output that was on may still be on", said)
+                    self.assertEqual(pretend.restarts, 0)
+            pretend.off()
+
+    def test_after_a_restart_nothing_is_left_on(self):
+        """Neither if its port stays away then, nor if another board is on it."""
+        self.installed()
+        keep = os.path.join(self.dir, "keep")
+        shutil.copytree(self.folder, keep)
+        reopen = board.Board.reopen
+        for other in (False, True):
+            shutil.rmtree(self.folder, True)
+            shutil.copytree(keep, self.folder)
+            pretend = self.start()
+            self.running()
+
+            def opening(it):
+                if "approved.json" not in self.files():
+                    if not other:
+                        it.close()
+                        raise eg_serial.Gone(eg_serial.GONE)
+                    pretend.settings["id"] = "two"
+                    pretend.off()
+                    pretend.power()
+                reopen(it)
+            with self.subTest(other), mock.patch.object(board.Board, "reopen", opening):
+                code, said = self.set_up()
+                self.assertEqual(code, 1)
+                self.assertIn("Nothing on the board is approved", said)
+                self.assertNotIn("may still be on", said)
+            pretend.off()
+
+    def lost(self, when, error=None):
+        """A restart that the board does not carry out: no answer, or an error. `when()` says whether it goes that way."""
+        run = board.Board.run
+
+        def running(it, code, *more):
+            if code == board.RESET and when():
+                if error:
+                    return run(it, "raise " + error)
+                raise board.NoAnswer("x")
+            return run(it, code, *more)
+        return mock.patch.object(board.Board, "run", running)
+
+    def test_a_restart_that_ends_in_an_error_is_none(self):
+        self.put("main.py", self.OWN)
+        pretend = self.start()
+        self.running()
+        with self.lost(lambda: True, "MemoryError('memory allocation failed')"):
+            code, said = self.set_up()
+        self.assertEqual((code, pretend.restarts), (1, 0))
+        self.assertIn("an output that was on may still be on", said)
+
+    def test_the_last_start_gets_a_second_try_too(self):
+        for times in (1, 9):
+            shutil.rmtree(self.folder, True)
+            self.put("boot.py", "from machine import Pin\nPin(21, Pin.OUT, value=1)\n")
+            pretend, left = self.start(), [times]
+
+            def now():
+                left[0] -= "approved.json" in self.files()
+                return "approved.json" in self.files() and left[0] >= 0
+            with self.subTest(times), self.lost(now):
+                code, said = self.set_up()
+                if times == 1:
+                    self.assertIn("The board starts", said)
+                    self.assertNotIn("does not start again", said)
+                    self.assertNotIn("may still be on", said)
+                else:
+                    self.assertEqual(code, 1)
+                    self.assertIn("the board does not start again", said)
+                    self.assertRegex(said, "such as your own boot.py, was stopped, and an output that it had switched on may still be on")
+            pretend.off()
+
+    def test_a_port_that_stays_away_after_the_last_start(self):
+        """The board has started, so nothing that ran before is on."""
+        self.put("boot.py", "from machine import Pin\nPin(21, Pin.OUT, value=1)\n")
+        self.start()
+        reopen = board.Board.reopen
+
+        def opening(it):
+            if "approved.json" in self.files():
+                it.close()
+                raise eg_serial.Gone(eg_serial.GONE)
+            reopen(it)
+        with mock.patch.object(board.Board, "reopen", opening):
+            code, said = self.set_up()
+        self.assertEqual(code, 1)
+        self.assertIn("The board runs whenever it has power", said)
+        self.assertNotIn("may still be on", said)
+
+    def test_another_board_that_does_not_start_again(self):
+        for works in (True, False):
+            shutil.rmtree(self.folder, True)
+            self.put("main.py", self.OWN)
+            pretend, before = self.start(), []
+            self.running()
+
+            def swap():
+                pretend.settings["id"] = "two"
+                pretend.off()
+                pretend.power()
+                self.running()
+                before.append(pretend.restarts)
+                return "yes"
+            with self.subTest(works), self.lost(lambda: before and not works):
+                _, said = self.set_up([(q, swap if q == "Set it up anew" else a) for q, a in ANSWERS])
+                self.assertIn("Nothing was changed on it", said)
+                if works:
+                    self.running()
+                    self.assertGreater(pretend.restarts, before[0])
+                    self.assertNotIn("may still be on", said)
+                else:
+                    self.assertIn("its program may be stopped, and an output that was on may still be on: unplug it", said)
+            pretend.off()
+
+    def test_letting_go_says_whether_that_very_board_starts(self):
+        for name, check, reset, taken, result in (("good", None, True, True, True), ("not taken in", None, False, False, False), ("another board", board.OtherBoard("x"), True, True, False),
+                                                  ("unknown board", board.NoAnswer("x"), True, True, False), ("Ctrl+C before", None, KeyboardInterrupt(), False, False), ("Ctrl+C after", None, KeyboardInterrupt(), True, True)):
+            one = board.Setup(mock.Mock())
+            one.said, one.board = "", mock.Mock(taken=taken)
+            one.board.enter.return_value = ""
+            one.board.check.side_effect, one.board.reset.side_effect = check and [check], [reset]
+            with self.subTest(name), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(one.let_go(), result)
+                self.assertEqual(one.board.reset.called, name != "another board")
+
+    def test_a_port_that_goes_away_says_whether_the_board_restarts(self):
+        for taken in (True, False):
+            one = board.Board(mock.Mock)
+
+            def run(*_, taken=taken):
+                one.taken = taken
+                raise eg_serial.Gone("x")
+            with self.subTest(taken), mock.patch.object(one, "run", run):
+                self.assertEqual(one.reset(), taken)
+                self.assertIsNone(one.port)
+
+    def scripted(self, said, then):
+        """A board that takes in what it is sent, says `said`, and then nothing, or `then` is raised."""
+        one, port = board.Board(mock.Mock, sleep=lambda s: None), mock.Mock()
+        port.read.side_effect = [b"noise R\x01\x00\x10", b"\x04" + said, then, then, then]
+        port.write.side_effect = None
+        one.port = port
+        return one
+
+    def test_a_restart_that_has_ended_is_none_also_if_its_error_does_not_arrive(self):
+        for then in (eg_serial.Gone("x"), KeyboardInterrupt(), board.NoAnswer("x")):
+            for said, certain in ((b"", True), (b"\x04", False), (b"\x04MemoryErr", False), (b"\x04MemoryError: \r\n\x04", False)):
+                one = self.scripted(said, then)
+                with self.subTest(then=repr(then), said=said):
+                    try:
+                        self.assertEqual(one.reset(), certain)
+                    except KeyboardInterrupt:
+                        self.assertEqual(one.taken, certain)
+
+    def test_a_warning_before_an_answer_is_kept(self):
+        one = board.Board(mock.Mock)
+        one.port = mock.Mock()
+        one.buffer = b"[fail-safe] FAILED\r\nR\x01\x00\x10\x04\x04\x04>"
+        one.run("1")
+        self.assertIn("FAILED", one.heard)
+        one.heard, one.buffer = "", b"[fail-safe] FAILED"
+        one.port.write.side_effect = eg_serial.Gone("x")
+        self.assertRaises(eg_serial.Gone, one.enter)
+        self.assertIn("FAILED", one.heard)
+
+    def test_a_password_that_ends_in_spaces_is_hidden(self):
+        one = board.Board(mock.Mock)
+        one.port, one.secrets = mock.Mock(), ["pass word  "]
+        for answer, words in ((b"\x04OSError: cannot join with pass word  \r\n\x04>", r"cannot join with \(hidden\)$"), (b"pass word  \r\n\x04\x04>", r"unexpected: \(hidden\)$")):
+            one.buffer = b"R\x01\x00\x10\x04" + answer
+            with self.subTest(answer):
+                self.assertRaisesRegex(board.DeviceError, words, one.ask, "1")
+
+    def test_a_ctrl_c_does_not_keep_the_board_from_starting_afresh(self):
+        started = mock.Mock()
+        with mock.patch.dict(sys.modules, machine=mock.Mock(reset=started)), mock.patch("time.sleep", side_effect=KeyboardInterrupt):
+            try:
+                exec(board.RESET, {})
+            except KeyboardInterrupt:
+                self.fail("it was broken off")
+        started.assert_called_once_with()
+
+    def test_what_the_board_said_before_its_port_is_opened_again_is_kept(self):
+        one = board.Board(mock.Mock, sleep=lambda s: None)
+        one.buffer = b"[fail-safe] FAILED, will try again"
+        one.reopen()
+        self.assertEqual((one.heard, one.buffer), ("[fail-safe] FAILED, will try again", b""))
 
     def test_a_board_that_cannot_be_started_again(self):
         """No answer to being stopped is no sign that it restarted. And a second Ctrl+C leaves the words that follow."""
@@ -496,7 +717,7 @@ class TheWholeWay(Rig):
                 one.give_up()
             self.assertIn("an output that was on may still be on", out.getvalue())
             self.assertIn("The code is used up", out.getvalue())
-            one.board.run.assert_not_called()
+            one.board.reset.assert_not_called()
 
     def test_a_warning_is_not_lost_when_the_board_restarts_in_the_middle(self):
         self.installed()
@@ -563,15 +784,14 @@ class TheWholeWay(Rig):
         self.assertEqual(one.state, "failed")
 
     def test_a_warning_of_the_starting_board_is_said_in_the_end(self):
-        begin = board.Board.begin
         for more, code in ((b"[board] connected to the hub\n", 0), (b"[board] no connection to a hub: x\n", 1)):
             shutil.rmtree(self.folder, True)
             pretend = self.start(vanishes=False)
 
-            def failing(it):
-                begin(it)
-                it.buffer = b"[fail-safe] FAILED, will try again: OSError(5)\n" + more
-            with self.subTest(more), mock.patch.object(board.Board, "begin", failing):
+            def failing(it, start, more=more):
+                start()
+                it.board.buffer = b"[fail-safe] FAILED, will try again: OSError(5)\n" + more
+            with self.subTest(more), last_start(failing):
                 ended, said = self.set_up()
                 self.assertEqual(ended, code, said)
                 self.assertIn("ATTENTION: the board said that it could not switch its outputs off", said)
@@ -599,15 +819,13 @@ class TheWholeWay(Rig):
 
     def test_a_program_that_does_not_start_is_not_called_running(self):
         """With a port that stays, and with one that goes away, where its words can be lost."""
-        begin = board.Board.begin
-
-        def spoiled(it):
+        def spoiled(_it, start):
             self.put("approved.json", "{}")
-            begin(it)
+            start()
         for vanishes in (False, True):
             shutil.rmtree(self.folder, True)
             self.start(vanishes=vanishes)
-            with self.subTest(vanishes), mock.patch.object(board.Board, "begin", spoiled):
+            with self.subTest(vanishes), last_start(spoiled):
                 code, said = self.set_up()
             self.assertEqual(code, 1)
             self.assertRegex(said, "Its program may not have started|The program for your hub does not run now" if vanishes else "The program for your hub does not run now[^~]*make a new code first, and remove \"Test\"")
@@ -632,17 +850,17 @@ class TheWholeWay(Rig):
         self.installed()
         self.start()
         self.running()
-        enter, restart, calls = board.Board.enter, board.Board.restart, []
+        enter, restart, calls = board.Board.enter, board.Setup.restart, []
 
         def entering(it):
             return enter(it) + ("[fail-safe] FAILED" if len(calls) == 1 else "")
 
-        def restarting(it):
+        def restarting(it, listen=False):
             calls.append(1)
             if len(calls) == 2:
                 raise KeyboardInterrupt
-            restart(it)
-        with mock.patch.object(board.Board, "enter", entering), mock.patch.object(board.Board, "restart", restarting):
+            restart(it, listen)
+        with mock.patch.object(board.Board, "enter", entering), mock.patch.object(board.Setup, "restart", restarting):
             code, said = self.set_up()
         self.assertEqual(code, 130)
         self.assertIn("it could not switch its outputs off", said)
@@ -679,10 +897,10 @@ class TheWholeWay(Rig):
             if own:
                 self.put("boot.py", "print('mine')\n")
             pretend = self.start()
-            with self.subTest(own), mock.patch.object(board.Board, "begin", side_effect=KeyboardInterrupt):
+            with self.subTest(own), last_start(mock.Mock(side_effect=KeyboardInterrupt)):
                 _, said = self.set_up()
                 self.assertIn("To stop it, unplug it", said)
-                (self.assertIn if own else self.assertNotIn)("your own boot.py was stopped", said)
+                (self.assertIn if own else self.assertNotIn)("such as your own boot.py, was stopped", said)
             pretend.off()
 
     def test_stopped_in_the_middle_of_stopping_it_again(self):
@@ -761,12 +979,11 @@ class TheWholeWay(Rig):
 
     def test_too_little_memory_to_reach_the_hub(self):
         self.start(vanishes=False)
-        begin = board.Board.begin
 
-        def short(it):
-            begin(it)
-            it.buffer = b"[fail-safe] starting\n[board] no connection to a hub: MemoryError()\n"
-        with mock.patch.object(board.Board, "begin", short):
+        def short(it, start):
+            start()
+            it.board.buffer = b"[fail-safe] starting\n[board] no connection to a hub: MemoryError()\n"
+        with last_start(short):
             code, said = self.set_up()
         self.assertEqual(code, 1)
         self.assertIn(board.SHORT, said)
@@ -774,7 +991,7 @@ class TheWholeWay(Rig):
     def test_a_boot_file_that_was_cut_off(self):
         """It may have switched something on."""
         self.put("boot.py", "from machine import Pin\nimport time\nPin(21, Pin.OUT, value=1)\ntime.sleep(3)\nPin(21, Pin.OUT, value=0)\n")
-        for error, words in ((("match", board.DeviceError("x")), "The board is started again"), (("Board.write", KeyboardInterrupt()), "your own boot.py was stopped")):
+        for error, words in ((("match", board.DeviceError("x")), "The board is started again"), (("Board.write", KeyboardInterrupt()), "such as your own boot.py, was stopped")):
             pretend = self.start()
             write = board.Board.write
 
@@ -860,6 +1077,40 @@ class TheWholeWay(Rig):
         pretend.noise = b"\r\nE (1234) wifi: something\r\n"
         code, said = self.set_up()
         self.assertIn("The board starts", said)
+        self.assertRegex(said, r"air +21\.\d")
+
+    def test_an_error_of_the_board_is_seen_among_other_lines(self):
+        pretend = self.start()
+        one = board.Board(lambda: pretend.open("COM5"))
+        one.enter()
+        pretend.noise = b"\r\nE (1234) wifi: something\r\n"
+        self.assertIn("5", one.run("print(5)" + " " * 2000))
+        for code, words in (("import nothing_such", "ImportError|ModuleNotFoundError"), ("1 = 2", "SyntaxError"), ("raise MemoryError('x')", "MemoryError")):
+            self.assertRaisesRegex(board.DeviceError, words, one.run, code)
+        pretend.noise = b"E (1) wifi: "  # with no end of its line
+        for code, words in (("raise MemoryError('x')", "MemoryError"), ("class Odd(Exception): pass\nraise Odd('strange words')", "the board says: ")):
+            self.assertRaisesRegex(board.DeviceError, words, one.run, code)
+        pretend.noise = b""
+        self.assertRaisesRegex(board.DeviceError, "strange words", one.run, "class Odd(Exception): pass\nraise Odd('strange words')")
+        self.assertFalse(one.taken)
+        one.close()
+
+    def test_code_that_the_board_does_not_take_in_is_an_error(self):
+        one = board.Board(mock.Mock)
+        one.buffer = b"R\x01\x01\x00\x04\x04odd words\r\n\x04>"
+        self.assertRaisesRegex(board.DeviceError, "odd words", one.run, "print(5)")
+
+    def test_a_board_that_only_chatters_is_given_up(self):
+        clock, port = [0], mock.Mock()
+        port.read.side_effect = lambda: b"noise\r\n"
+        one = board.Board(lambda: port)
+        one.buffer = b"R\x01\x01\x00"
+
+        def now():
+            clock[0] += 0.1
+            return clock[0]
+        with mock.patch.object(board.time, "monotonic", now):
+            self.assertRaisesRegex(board.NoAnswer, "take in", one.run, "print(5)")
 
     def test_strange_answers_of_a_board(self):
         """Whatever it says: a short message, and no traceback."""
@@ -991,7 +1242,7 @@ class Parts(unittest.TestCase):
             self.assertRaises(ValueError, old.one, str(pin), True)
         self.assertEqual((old.one("34"), new.one("12", True), old.one("25", True)), (34, 12, 25))
         chip = lambda name: board.Pins({"machine": "Generic %s module with %s" % (name, name), "platform": "esp32"})
-        for name, never, no_output, free in (("ESP32S3", (19, 20, 22, 26, 32, 49, 400), (0, 3, 45, 46), (1, 21, 33, 48)), ("ESP32S2", (20, 25, 30, 47), (0, 46), (1, 33)),
+        for name, never, no_output, free in (("ESP32S3", (19, 20, 22, 26, 32, 33, 37, 49, 400), (0, 3, 45, 46), (1, 21, 38, 48)), ("ESP32S2", (20, 25, 30, 47), (0, 46), (1, 33)),
                                              ("ESP32C3", (11, 12, 18, 19, 22), (2, 8, 9, 21), (0, 10)), ("ESP32C6", (12, 13, 24, 31), (8, 9, 15), (0, 23))):
             pins = chip(name)
             for pin in never:
@@ -1003,7 +1254,7 @@ class Parts(unittest.TestCase):
                 self.assertEqual(pins.one(str(pin), True), pin)
         self.assertRaises(ValueError, chip("ESP32S2").two, "46 4")
         self.assertRaises(ValueError, chip("ESP32S2").one, "46", wire=True)
-        self.assertRaises(ValueError, board.Pins({"machine": "Generic ESP32S3 module with Octal-SPIRAM with ESP32S3", "platform": "esp32"}).one, "35")
+        self.assertRaisesRegex(ValueError, "cannot see whether they do on yours", chip("ESP32S3").one, "35")
         self.assertRaises(ValueError, board.Pins({"machine": "Generic ESP32 module with SPIRAM with ESP32", "platform": "esp32"}).one, "16")
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(chip("ESP32C5").one("7", True), 7)
