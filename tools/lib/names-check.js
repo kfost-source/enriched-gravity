@@ -29,8 +29,12 @@ const OUT = `(() => {
       if (left < r.left - 1 || right > r.right + 1) { say('out of its box', e); break; }
     }
   }
-  const stop = document.querySelector('.estop .btn')?.getBoundingClientRect();
-  if (stop && (stop.left < 0 || stop.right > w)) out.push('the emergency stop is out of sight');
+  const stop = document.querySelector('.estop .btn');
+  if (stop) {
+    const r = stop.getBoundingClientRect();
+    if (r.left < 0 || r.right > w || r.top < 0 || r.bottom > innerHeight) out.push('the emergency stop is out of sight');
+    else if (!stop.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) out.push('something lies over the emergency stop');
+  }
   return out.slice(0, 8);
 })()`;
 
