@@ -37,8 +37,7 @@ test('commands and controller messages are limited in number and size', async (t
   await limited(300, () => node.sync({ values: {} }));
   await hub.advance(MINUTE);
   assert.equal((await node.sync({ values: {}, pad: 'x'.repeat(31_000) })).status, 200);
-  const big = await node.sync({ values: {}, pad: 'x'.repeat(33_000) }).then((r) => r.status, () => 'closed');
-  assert.ok(big === 413 || big === 'closed', String(big));
+  assert.equal((await node.sync({ values: {}, pad: 'x'.repeat(33_000) })).status, 413);
 });
 
 test('every kind of answer carries the browser protections SECURITY.md lists', async (t) => {

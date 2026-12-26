@@ -10,7 +10,7 @@ import { col, audit, auditTail, dispensable, onceSaved, transaction } from './st
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { closeEndedStreams } from './telemetry.js';
-import { LONG_WAIT, homeOrigin } from './home-network.js';
+import { LONG_WAIT, WAIT, homeOrigin } from './home-network.js';
 import { dateOf, lived } from './lived.js';
 
 const now = S.now; // for dates to show. Whatever expires goes by lived()
@@ -276,7 +276,8 @@ let line = Promise.resolve();
 function inLine(ctx, check) {
   ctx.req.socket.setTimeout(LONG_WAIT); // with many in front, it takes longer than a stranger may be silent
   const turn = () => !ctx.res.destroyed && check(); // whoever has hung up is passed over
-  return (line = line.then(turn, turn));
+  line = line.then(turn, turn);
+  return line.finally(() => ctx.req.socket.setTimeout(WAIT));
 }
 
 export function registerAuth(route) {

@@ -243,7 +243,7 @@ test('the secret address: needs a code to make, can be renewed and removed, and 
   assert.match(secret, /^[\w-]{43}$/);
   assert.equal((await send(hub, 'x'.repeat(43), { a: 1 })).status, 404);
   assert.equal((await send(hub, secret, '<html>')).status, 400);
-  assert.equal((await send(hub, secret, { a: 'x'.repeat(70_000) }).catch(() => ({ status: 413 }))).status, 413);
+  assert.equal((await send(hub, secret, { a: 'x'.repeat(70_000) })).status, 413);
   const renewed = (await owner.call('POST', `/api/links/${link.id}/secret`)).data.secret;
   assert.equal((await send(hub, secret, { a: 1 })).status, 404);
   assert.equal((await send(hub, renewed, { a: 1 })).status, 200);

@@ -272,7 +272,7 @@ test('strangers in the network cannot use up what the owner needs', { skip: proc
   greedy.ask(50, '/js/views/project.js');
   assert.equal(await ends(greedy.resume()), true);
   // Nor does anything get past the count: what Node would answer by itself, and bodies without an end.
-  for (const [i, request] of ['GET / HTTP/1.1\r\nHost: HOST\r\nExpect: x', 'POST / HTTP/1.1\r\nHost: HOST\r\nTransfer-Encoding: chunked', 'POST / HTTP/1.1\r\nHost: HOST\r\nContent-Length: 999999999'].entries()) {
+  for (const [i, request] of ['GET / HTTP/1.1\r\nHost: HOST\r\nExpect: x', 'POST / HTTP/1.1\r\nHost: HOST\r\nTransfer-Encoding: chunked', 'POST / HTTP/1.1\r\nHost: HOST\r\nContent-Length: 65537', 'POST / HTTP/1.1\r\nHost: HOST\r\nContent-Length: 65536'].entries()) {
     const s = await line(t, home, `127.0.0.${20 + i}`);
     s.resume().write(`${request.replace('HOST', new URL(home.origin).host)}\r\n\r\n`);
     assert.equal(await ends(s, 2000), true, request);
@@ -347,7 +347,10 @@ test('signing in during a flood of wrong passwords: who waits gets an answer, an
   // Longer than a stranger's connection may be silent, and than a code from the app counts.
   const waiting = flood(60, 5);
   await wait(500);
-  const other = await new Browser(device(home, { from: '127.0.6.1' })).signIn(await hub.code());
+  const signingIn = new Browser(device(home, { from: '127.0.6.1' })).signIn(await hub.code());
+  await wait(500);
+  await hub.advance(2 * 60_000);
+  const other = await signingIn;
   assert.deepEqual([other.status, other.data.status], [200, 'device_pending'], other.text);
   assert.deepEqual([...new Set(await Promise.all(waiting))], [401]);
 });

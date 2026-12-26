@@ -115,8 +115,7 @@ test('only the app itself is served, whatever the path says', async (t) => {
 
 test('oversized, mistyped and malformed messages are refused, and the hub keeps running', async (t) => {
   const { hub, owner } = await Hub.claimed(t);
-  const big = await owner.call('POST', '/api/projects', { name: 'x', tier: 1, brief: 'x'.repeat(200_000) }).catch((e) => e.code);
-  assert.ok(big === 'ECONNRESET' || big === 'EPIPE' || big === 'ECONNABORTED' || big.status === 413, String(big.status ?? big));
+  assert.equal((await owner.call('POST', '/api/projects', { name: 'x', tier: 1, brief: 'x'.repeat(5_000_000) })).status, 413, 'told, also while it is still sending');
   const base = { Cookie: owner.cookie, Origin: hub.origin, 'X-EG-Request': 'fetch', 'X-EG-CSRF': owner.csrf };
   const send = (type, body) => hub.request('POST', '/api/projects', { headers: { ...base, 'Content-Type': type }, body });
   assert.equal((await send('text/plain', '{}')).status, 415);

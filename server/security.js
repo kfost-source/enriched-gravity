@@ -252,16 +252,17 @@ export function securityHeaders(res) {
 
 export function readBody(req, limit) {
   return new Promise((resolve, reject) => {
-    let size = 0;
+    let size = 0, late = null;
     const chunks = [];
+    const refuse = (headers) => reject(Object.assign(new HttpError(413, 'payload_too_large'), { headers }));
     req.on('data', (c) => {
       size += c.length;
-      if (size > limit) {
-        reject(new HttpError(413, 'payload_too_large'));
-        req.destroy();
-      } else chunks.push(c);
+      if (size <= limit) return chunks.push(c);
+      // What still comes is dropped. Whoever is cut off while sending may never see the answer, so it waits a moment for the end.
+      chunks.length = 0;
+      late ??= setTimeout(refuse, 2000, { Connection: 'close' }).unref();
     });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('end', () => (late ? refuse() : resolve(Buffer.concat(chunks))));
     req.on('error', () => reject(new HttpError(400, 'bad_request')));
   });
 }
