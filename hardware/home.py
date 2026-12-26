@@ -84,6 +84,8 @@ def pair(url, code, name):
             raise DeviceError("too many wrong codes were tried. Wait a few minutes")
         raise DeviceError("the hub did not accept the code (HTTP %d). A code works once, for 10 minutes: make a new one on the Hardware tab" % e.code)
     except (OSError, ValueError, RecursionError, http.client.HTTPException) as e:
+        if "CERTIFICATE_VERIFY_FAILED" in str(e):
+            raise DeviceError("this program does not know the hub's certificate. Is the address right? For an address in your home network, download the program again from the Hardware tab: the certificate comes with it")
         raise DeviceError("cannot reach the hub: %s" % clean(str(e) or type(e).__name__)[:200])
     values = [reply.get(k) if isinstance(reply, dict) else None for k in ("node", "key")]
     if not all(isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", v) for v in values):

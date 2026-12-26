@@ -165,8 +165,8 @@ const saving = (name) => ['INSERT', 'docs', `NEW.col = '${name}'`];
 /** A request context that records cookies the way a real response does. */
 function context(body, cookies = {}, more = {}) {
   const headers = {};
-  const res = { getHeader: (k) => headers[k], setHeader: (k, v) => (headers[k] = v), removeHeader: (k) => delete headers[k] };
-  return { params: {}, body, cookies, req: { headers: {} }, res, headers, ip: '', ...more };
+  const res = { req: {}, getHeader: (k) => headers[k], setHeader: (k, v) => (headers[k] = v), removeHeader: (k) => delete headers[k] };
+  return { params: {}, body, cookies, at: cfg, req: { headers: {} }, res, headers, ip: '', ...more };
 }
 
 test('first-run setup is all or none, and can be retried', async (t) => {

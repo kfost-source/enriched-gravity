@@ -6,11 +6,12 @@ import { log } from './log.js';
 const PATIENCE = 5000; // for requests that are still running; then they are cut off
 
 /**
- * @param server the HTTP server
+ * @param servers gives the servers that are listening
  * @param live   Set of responses that never end by themselves (live views)
+ * @param first  done at once, for what nobody should wait for
  * @param finish last things to do, in order. Each is tried, whatever happens to the others.
  */
-export function stopOnSignal({ server, live, finish }) {
+export function stopOnSignal({ servers, live, first = () => {}, finish }) {
   let stopping = false;
   let ending = false;
   let exitCode = 0;
@@ -32,14 +33,17 @@ export function stopOnSignal({ server, live, finish }) {
     if (stopping) return void end(); // asked twice: do not wait for requests any longer
     stopping = true;
     log.info('stopping', `Stopping (${signal}).`);
-    server.close(end);
+    const all = servers();
+    let left = all.length;
+    for (const server of all) server.close(() => --left || end());
     for (const res of live) res.end();
+    first();
     // Browsers keep connections open for the next request. They are closed as they fall idle.
-    setInterval(() => server.closeIdleConnections(), 50);
+    setInterval(() => all.forEach((server) => server.closeIdleConnections()), 50);
     setTimeout(() => {
       if (ending) return;
       log.warn('stop_waited', 'Some connections did not finish in time and were cut off.');
-      server.closeAllConnections();
+      for (const server of all) server.closeAllConnections();
       end(); // not left to the server, which also waits for connections that never said anything
     }, PATIENCE);
   };
@@ -50,8 +54,10 @@ export function stopOnSignal({ server, live, finish }) {
   process.on('uncaughtException', (error) => {
     exitCode = 1;
     log.error('crashed', 'The hub has to stop because of an unexpected error.', { error });
-    server.close();
-    server.closeAllConnections();
+    for (const server of servers()) {
+      server.close();
+      server.closeAllConnections();
+    }
     end();
   });
 }

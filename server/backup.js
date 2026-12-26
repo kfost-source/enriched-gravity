@@ -41,7 +41,7 @@ const tryRemove = (p, maxRetries) => {
   }
 };
 /** On Windows a virus scanner may hold a file for a moment, so try for up to two seconds. */
-const rename = (from, to) => patiently(() => fs.renameSync(from, to));
+export const rename = (from, to) => patiently(() => fs.renameSync(from, to));
 function patiently(fn, tries = 20) {
   for (; ; tries--) {
     try {

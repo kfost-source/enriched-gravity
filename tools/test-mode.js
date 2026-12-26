@@ -56,6 +56,7 @@ function refusal(method, pathname, body) {
   }
   if (pathname === '/api/ai/brainstorm') return 'Brainstorming is off in test mode because it can cost money.';
   if (method === 'POST' && /^\/api\/backups(\/|$)/.test(pathname)) return 'Backups are off in test mode: they need a password.';
+  if (pathname === '/api/home/open') return 'Test mode only answers on this computer.';
   // Its one sign-in could not be replaced: nobody knows the password.
   if (pathname === '/api/auth/logout' || (method === 'DELETE' && /^\/api\/(sessions|devices)\//.test(pathname)) || /^\/api\/devices\/[^/]+\/revoke$/.test(pathname)) return 'Test mode is always signed in. Close it with Ctrl+C in its window.';
   return null;

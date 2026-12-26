@@ -73,7 +73,7 @@ test('after an unexpected error nothing more is answered while the hub closes', 
     const server = http.createServer((_q, r) => r.end('x')).listen(0, '127.0.0.1', () => {
       const address = 'http://127.0.0.1:' + server.address().port;
       const ask = () => fetch(address).then(() => 'answered', () => 'refused');
-      stopOnSignal({ server, live: new Set(), finish: [async () => console.log('while closing:', await ask())] });
+      stopOnSignal({ servers: () => [server], live: new Set(), finish: [async () => console.log('while closing:', await ask())] });
       ask().then((before) => { console.log('before:', before); setTimeout(() => { throw new Error('made-up'); }); });
     });`;
   const { stdout, status } = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: ROOT, env: cleanEnv({}), encoding: 'utf8', timeout: 20_000 });

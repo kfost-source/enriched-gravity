@@ -5,6 +5,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { cfg } from './config.js';
 import { HARDWARE_FILES } from './hardware-list.js';
+import { homeAuthority } from './home-network.js';
 import { HttpError } from './security.js';
 
 /** A zip file of [name, Buffer]. Every entry has the same fixed date, so the same files give the same zip. */
@@ -47,6 +48,9 @@ export function registerHardwareFiles(route) {
     } catch {
       throw new HttpError(404, 'not_found', 'The hardware folder of this hub is not complete. Get it from the project’s page instead.');
     }
+    // With it these programs, and nothing else on their computer, know the hub at its address in the home network.
+    const authority = homeAuthority();
+    if (authority) files.push(['enriched-gravity/hardware/hub-certificate.pem', Buffer.from(authority)]);
     const body = zip(files);
     ctx.res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': body.length, 'Content-Disposition': `attachment; filename="enriched-gravity-hardware-${cfg.version}.zip"`, 'Cache-Control': 'no-store' });
     ctx.res.end(body);

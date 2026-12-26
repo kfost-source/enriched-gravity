@@ -176,7 +176,7 @@ setInterval(() => {
 const withoutPort = (at) => /^\[(.+)\](:\d+)?$/.exec(at)?.[1] ?? /^(\d+\.\d+\.\d+\.\d+):\d+$/.exec(at)?.[1] ?? at;
 
 export function clientIp(req) {
-  if (cfg.trustProxy) {
+  if (cfg.trustProxy && !req.home) {
     const xff = String(req.headers['x-forwarded-for'] || '')
       .split(',')
       .map((s) => s.trim())
@@ -211,7 +211,7 @@ export function parseCookies(req) {
 
 export function setCookie(res, name, value, maxAgeSec) {
   const attrs = [`${name}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${Math.floor(maxAgeSec)}`];
-  if (cfg.secure) attrs.push('Secure');
+  if ((res.req.home ?? cfg).secure) attrs.push('Secure');
   const prev = res.getHeader('Set-Cookie') || [];
   res.setHeader('Set-Cookie', [...(Array.isArray(prev) ? prev : [prev]), attrs.join('; ')]);
 }
@@ -246,6 +246,7 @@ export function securityHeaders(res) {
     'Permissions-Policy',
     'accelerometer=(), camera=(), geolocation=(), gyroscope=(), microphone=(), payment=(), usb=()',
   );
+  // Not at the address for the home network: the rule would also reach other programs that this computer serves under its name.
   if (cfg.secure) res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
 }
 

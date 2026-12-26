@@ -3,6 +3,7 @@
 // Nothing here changes the router, the firewall or an account. The owner does each step.
 import { h, clear, icon, skeletonCards, field, toast, copyText, segmented } from '../dom.js';
 import { api } from '../api.js';
+import { homeSection } from './home-network.js';
 
 const link = (href, text) => h('a.in-text', { href, target: '_blank', rel: 'noopener noreferrer' }, text);
 const copyRow = (text) => h('div.row.top', h('pre.codeblock.grow', text), h('button.btn.sm', { type: 'button', 'aria-label': 'Copy', on: { click: () => copyText(text) } }, icon('copy', 14)));
@@ -13,7 +14,7 @@ const STEPS = { address: 'The address', name: 'The name leads somewhere', reach:
 const HELP = {
   address: {
     'this-computer': ['This hub was started for this computer only.', 'Choose a way below, and start the hub with the new address.'],
-    private: ['This address only works inside your own network.', 'Choose a way below, and start the hub with a public name.'],
+    private: ['This address only works inside your own network.', 'That is enough for your own devices there. For everything else, choose a way below, and start the hub with a public name.'],
     port: ['The address has a port other than 443. Claude does not connect to one.', 'Use an address without a port if you want to connect Claude.'],
   },
   name: {
@@ -52,21 +53,26 @@ const HELP = {
   },
 };
 
-export async function onlineView(main) {
-  const wrap = h('div', h('div.col.gap-lg', skeletonCards(3)));
+/** @param where 'anywhere' to begin with the public ways, as links for AI apps do */
+export async function onlineView(main, where) {
+  const wrap = h('div', h('div.col.gap-lg', skeletonCards(3))), house = h('div');
+  const show = (v) => { house.classList.toggle('hidden', v !== 'house'); wrap.classList.toggle('hidden', v === 'house'); };
+  const first = where === 'anywhere' ? where : 'house';
   main.append(
-    h('header.page-head', h('div', h('a.crumb', { href: '#/ai', 'data-tip': 'Back to AI connection.' }, 'AI connection', h('span', ' / Going online')), h('h1', 'Give this hub a public address'),
-      h('p', 'With one, your dashboard opens from anywhere, and Claude, ChatGPT and equipment elsewhere can connect. This page explains the ways and checks the result. It changes nothing by itself.'))),
-    wrap);
-  const d = await api.get('/api/online');
+    h('header.page-head', h('div', h('a.crumb', { href: '#/ai', 'data-tip': 'Back to AI connection.' }, 'AI connection', h('span', ' / Going online')), h('h1', 'Use this hub from other devices'),
+      h('p', 'From a phone or a Raspberry Pi in the same house, or from anywhere, also with Claude and ChatGPT.'))),
+    h('div', { style: { 'margin-bottom': '16px' } }, segmented([['house', 'In the same house'], ['anywhere', 'From anywhere']], first, show)), house, wrap);
+  show(first);
+  const [d] = await Promise.all([api.get('/api/online'), homeSection(house)]);
 
   /* ----- first: is it needed, and what does it mean ----- */
   const need = h('section.card', h('span.eyebrow', 'First'), h('h2', { style: { margin: '6px 0 12px' } }, 'You may not need this'),
     list('ul.muted', [
       h('span', 'Claude Code on the hub’s own computer connects without it: see ', h('a.in-text', { href: '#/ai' }, 'AI connection'), '.'),
-      h('span', 'For your own phone and laptop, a private network is safer, because nobody else can reach the hub at all. ', link('https://www.wireguard.com/', 'WireGuard'), ' is open source and free.'),
+      'For your phone or a Raspberry Pi in the same house, choose “In the same house” above. That is safer, because nobody on the internet can reach the hub.',
     ]));
   const meaning = h('section.card', h('span.eyebrow', 'Safety'), h('h2', { style: { margin: '6px 0 12px' } }, 'What being public means'),
+    h('p.muted', { style: { 'margin-bottom': '10px' } }, 'With a public address, your dashboard opens from anywhere, and Claude, ChatGPT and equipment elsewhere can connect. This page explains the ways and checks the result. It changes nothing by itself.'),
     list('ul.muted', [
       'Anyone on the internet can open the sign-in page and try. Names with a certificate are listed publicly, so expect strangers.',
       'They need your password, an authenticator code and an approved device. Your password and one recovery code are enough too, so keep those codes safe. Use a long password that you use nowhere else.',
@@ -150,7 +156,7 @@ export async function onlineView(main) {
 
   /* ----- the check ----- */
   const result = h('div.col.gap-lg.mt', { 'aria-live': 'polite' });
-  const show = (found) => clear(result).append(...found.map((s) => {
+  const report = (found) => clear(result).append(...found.map((s) => {
     const help = s.code && (HELP[s.id][s.code] || ['Something is not right here.', 'Look at the hub’s messages.']);
     const extra = s.id === 'name' && s.found ? ` It leads to ${s.found.join(', ')}.` : s.dead ? ` Not working: ${s.dead.join(', ')}.` : s.id === 'certificate' && s.state === 'ok' && s.daysLeft !== null ? ` Valid for ${s.daysLeft} more days.` : '';
     return h('div.row.top', h('span.chip', { class: s.state === 'ok' ? 'ok' : 'warn' }, icon(s.state === 'ok' ? 'check' : 'alert', 13), s.state === 'ok' ? 'OK' : s.state === 'warn' ? 'Note' : 'Problem'),
@@ -162,7 +168,7 @@ export async function onlineView(main) {
     button.disabled = true;
     clear(result).append(h('p.muted', 'Checking. This can take up to 20 seconds.'));
     try {
-      show((await api.post('/api/online/check')).steps);
+      report((await api.post('/api/online/check')).steps);
     } catch (e) {
       clear(result);
       toast(e.message, 'bad');

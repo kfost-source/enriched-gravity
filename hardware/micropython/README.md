@@ -28,8 +28,9 @@ set in the hub, and remembers the hub's emergency stop.
 
 ## Set it up with one command
 
-You need a computer with Python 3.8 or newer and a USB cable that also carries data. Your hub must have an address that begins with `https://`. A board
-cannot reach a hub that runs only on your computer.
+You need a computer with Python 3.8 or newer and a USB cable that also carries data. Your hub must have a public address that begins with `https://`. A board
+cannot reach a hub that runs only on your computer, and it can't use the hub's address for [your home network](../../README.md#in-the-same-house) either,
+because its software refuses the certificate of that.
 
 1. Put MicroPython on the board, if it is not there yet: [Pico W](https://micropython.org/download/RPI_PICO_W/),
    [ESP32](https://micropython.org/download/ESP32_GENERIC/) or [another board](https://micropython.org/download/). This erases what is on the board.

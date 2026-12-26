@@ -745,11 +745,12 @@ export function registerTelemetry(route) {
     audit('owner', 'pairing_opened', p.name, ctx.ip);
     return { code, seconds: PAIR_TTL / 1000 };
   });
-  route('POST', '/api/node/v1/pair', { auth: 'open', limit: 1024 }, (ctx) => {
+  route('POST', '/api/node/v1/pair', { auth: 'open', away: true, limit: 1024 }, (ctx) => {
     if (!S.rateLimit(`pair:${S.placeOf(ctx.ip)}`, 10, PAIR_TTL)) throw new HttpError(429, 'rate_limited', 'Too many tries. Wait 10 minutes.');
     const code = S.normalizeRecovery(S.plain(ctx.body.code)), open = pairings.get(code), p = open && col.projects.get(open.pid);
-    // Each address has few tries, and somebody with many addresses only gets the codes closed.
-    if (!p && pairings.size && ++wrong >= MAX_WRONG) pairings.clear();
+    // Each address has few tries, and somebody with many addresses only gets the codes closed. In a home network that would
+    // help only whoever wants to be a nuisance: with all of its addresses nobody comes near a code there.
+    if (!p && !ctx.req.home && pairings.size && ++wrong >= MAX_WRONG) pairings.clear();
     if (!p || open.until < uptime()) throw new HttpError(403, 'bad_code', 'This code is wrong, used or too old. Make a new one in the hub, on the Hardware tab.');
     const { node, key } = addNode(p, ctx.body.name, ctx.ip);
     pairings.delete(code); // works once
@@ -776,7 +777,7 @@ export function registerTelemetry(route) {
   // pending commands in the reply. Request and reply are both HMAC-signed.
   // Anybody can send something here, so the body is taken in only for a controller that exists, and
   // understood only once its signature is right.
-  route('POST', '/api/node/v1/sync', { auth: 'open', limit: 32 * 1024, before: claimedNode, unparsed: true }, (ctx) => {
+  route('POST', '/api/node/v1/sync', { auth: 'open', away: true, limit: 32 * 1024, before: claimedNode, unparsed: true }, (ctx) => {
     let auth;
     try {
       auth = authenticateNode(ctx);

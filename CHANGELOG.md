@@ -46,6 +46,9 @@ devices, controllers and AI connections.
 - **History for years:** hourly and daily summaries that stay after single readings are deleted, charts, and CSV downloads.
 - **Backup and restore** in the app and on the command line, encrypted with a passphrase you choose.
 - **Claude and ChatGPT** can each connect with a sign-in that you approve.
+- **Your phone or a Raspberry Pi in the same house.** One press on the Going online page gives the hub a second, encrypted address in your home network. It makes its
+  own certificate for that, so it needs no account, no name of your own and no change in the router. Off until you open it. Not tried with a real phone yet.
+  See [the steps](README.md#in-the-same-house).
 - **Going online:** a guide, and a check of the hub's address that says what is wrong and how to fix it.
 - **Device drivers** for common sensors and relays, and a client for ESP32 and Pico W boards.
 - **Devices on your network:** Zigbee2MQTT, ESPHome, Tasmota and others are found through an MQTT server. Only tested with simulated devices.

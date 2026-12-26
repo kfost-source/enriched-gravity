@@ -38,9 +38,9 @@ const add = (method, pattern, { before }, handler) => routes.set(`${method} ${pa
   return handler(ctx);
 });
 for (const register of [registerProjects, registerTelemetry, registerAuth, registerMcp, registerOAuth, registerAutomation]) register(add);
-const response = () => ({ getHeader: () => undefined, setHeader: () => {}, removeHeader: () => {} });
+const response = () => ({ req: {}, getHeader: () => undefined, setHeader: () => {}, removeHeader: () => {} });
 const call = (key, params = {}, body = {}, more = {}) =>
-  routes.get(key)({ params, body, session: { hash: 'h_owner', sudoUntil: Infinity }, device: { id: 'd_owner', name: 'PC' }, cookies: {}, req: { headers: {} }, res: response(), ip: '', query: new URLSearchParams(), ...more });
+  routes.get(key)({ params, body, session: { hash: 'h_owner', sudoUntil: Infinity }, device: { id: 'd_owner', name: 'PC' }, cookies: {}, at: cfg, req: { headers: {} }, res: response(), ip: '', query: new URLSearchParams(), ...more });
 
 function setup() {
   const { id } = call('POST /api/projects', {}, { name: 'Tank', tier: 1 }).project;
@@ -160,7 +160,7 @@ function signIn() {
   col.devices.put(`d_${n}`, { id: `d_${n}`, name: 'Phone', status: 'trusted', tokenHash: S.sha256(`dev${n}`) });
   const session = { id: `s_${n}`, hash: S.sha256(`ses${n}`), deviceId: `d_${n}`, created: Date.now(), lastSeen: Date.now(), saved: Date.now(), sudoUntil: Infinity };
   col.sessions.put(session.hash, session);
-  return { n, session, device: col.devices.get(`d_${n}`), cookies: { [cfg.cookie.session]: `ses${n}`, [cfg.cookie.device]: `dev${n}` } };
+  return { n, at: cfg, session, device: col.devices.get(`d_${n}`), cookies: { [cfg.cookie.session]: `ses${n}`, [cfg.cookie.device]: `dev${n}` } };
 }
 function watch(id, { session }) {
   const res = new EventEmitter();
@@ -186,7 +186,7 @@ test('a live view closes at once when its sign-in ends, however it ends', async 
     },
     'sign-in found to be expired': (s) => {
       s.session.lastSeen = 0;
-      loadSession({ cookies: s.cookies });
+      loadSession({ at: cfg, cookies: s.cookies });
     },
   };
   for (const [name, end] of Object.entries(endings)) {

@@ -10,6 +10,7 @@ import { col, audit, auditTail, dispensable, onceSaved, transaction } from './st
 import * as S from './security.js';
 import { HttpError } from './security.js';
 import { closeEndedStreams } from './telemetry.js';
+import { homeOrigin } from './home-network.js';
 import { dateOf, lived } from './lived.js';
 
 const now = S.now; // for dates to show. Whatever expires goes by lived()
@@ -71,7 +72,7 @@ function approvalCode() {
 }
 
 function deviceFromCookie(ctx) {
-  const raw = ctx.cookies[cfg.cookie.device];
+  const raw = ctx.cookies[ctx.at.cookie.device];
   if (!raw) return null;
   const h = S.sha256(raw);
   return col.devices.find((d) => d.tokenHash === h || d.lastHash === h) || null;
@@ -83,14 +84,14 @@ function deviceFromCookie(ctx) {
  * browser this is (lastHash). It opens nothing: a session needs the new one.
  */
 function bindDevice(ctx, device, raw = S.rid(32)) {
-  const sent = device.tokenHash && ctx.cookies[cfg.cookie.device], tokenHash = S.sha256(raw);
+  const sent = device.tokenHash && ctx.cookies[ctx.at.cookie.device], tokenHash = S.sha256(raw);
   const lastHash = sent && sent !== raw ? S.sha256(sent) : null;
   const bound = { ...device, tokenHash, lastHash, lastSeen: now(), ip: ctx.ip, ua: ua(ctx) };
   transaction(() => {
     col.devices.put(bound.id, bound);
     killSessions((s) => s.deviceId === bound.id); // one device has one sign-in
   });
-  S.setCookie(ctx.res, cfg.cookie.device, raw, 400 * 86_400);
+  S.setCookie(ctx.res, ctx.at.cookie.device, raw, 400 * 86_400);
   return bound;
 }
 
@@ -129,11 +130,14 @@ function createSession(ctx, device) {
     ip: ctx.ip,
   };
   col.sessions.put(s.hash, s);
-  S.setCookie(ctx.res, cfg.cookie.session, raw, cfg.sessionMaxMs / 1000);
+  S.setCookie(ctx.res, ctx.at.cookie.session, raw, cfg.sessionMaxMs / 1000);
   ctx.session = s;
   ctx.device = device;
   return s;
 }
+
+/** Whether a browser that the owner trusts asks. The cookie alone opens nothing. */
+export const isKnown = (ctx) => deviceFromCookie(ctx)?.status === 'trusted';
 
 /**
  * Whose allowance a request counts against. Many can share one address: agents and controllers at
@@ -145,7 +149,7 @@ export function allowanceOf(ctx) {
   // Pages elsewhere on this host or domain can make the browser send the cookies, too. Those are refused, and not at the owner's expense.
   const site = ctx.req.headers['sec-fetch-site'];
   const own = !site || site === 'same-origin' || site === 'none';
-  const s = own && ctx.cookies[cfg.cookie.session] && col.sessions.get(S.sha256(ctx.cookies[cfg.cookie.session]));
+  const s = own && ctx.cookies[ctx.at.cookie.session] && col.sessions.get(S.sha256(ctx.cookies[ctx.at.cookie.session]));
   if (s) return `session:${s.id}`;
   const d = own && deviceFromCookie(ctx);
   if (d && d.status === 'trusted') return `device:${d.id}`;
@@ -163,13 +167,13 @@ const ahead = (s, t) => s.lastSeen > t + 2 * 60_000;
 /** Attach ctx.session / ctx.device when the request carries a live session from its own trusted device. */
 /** `passive`: the page refreshing itself. It must be signed in, but it does not keep the sign-in alive. */
 export function loadSession(ctx, passive = false) {
-  const raw = ctx.cookies[cfg.cookie.session];
+  const raw = ctx.cookies[ctx.at.cookie.session];
   if (!raw) return;
   const s = col.sessions.get(S.sha256(raw));
   if (!s) return;
   const t = lived();
   const device = col.devices.get(s.deviceId);
-  const devRaw = ctx.cookies[cfg.cookie.device];
+  const devRaw = ctx.cookies[ctx.at.cookie.device];
   const alive =
     !ahead(s, t) &&
     t - s.lastSeen < cfg.sessionIdleMs &&
@@ -262,7 +266,8 @@ function signInRefusal(ctx, o, code) {
   if (!S.rateLimit(`login:${place}`, 10, 15 * 60_000)) return wait;
   // Where the owner is signed in right now, the limit for that place is enough.
   if (col.sessions.find((s) => S.placeOf(s.ip) === place)) return null;
-  return S.rateLimit('login:*', 120, 3_600_000) ? null
+  // Strangers in the home network cannot use up what the hub's own address has.
+  return S.rateLimit(ctx.req.home ? 'login:home' : 'login:*', 120, 3_600_000) ? null
     : 'Too many sign-in attempts from many places. Wait an hour, sign in on a browser that is already approved, use a recovery code, or try again on the network where you are signed in on another device.';
 }
 
@@ -286,7 +291,8 @@ export function registerAuth(route) {
       device: { id: ctx.device.id, name: ctx.device.name },
       sudo: ctx.session.sudoUntil > lived(),
       origin: cfg.origin,
-      secure: cfg.secure,
+      home: homeOrigin(),
+      secure: ctx.at.secure,
       version: cfg.version,
       // For the copy of the last readings on the device: which sign-in it belongs to, and when that ends.
       signIn: ctx.session.id,
@@ -307,7 +313,7 @@ export function registerAuth(route) {
     }
   };
 
-  route('POST', '/api/setup/begin', { auth: 'public' }, async (ctx) => {
+  route('POST', '/api/setup/begin', { auth: 'public', away: false }, async (ctx) => {
     checkSetup(ctx);
     const username = str(ctx.body.username, 40).trim();
     if (!/^[A-Za-z0-9._-]{3,40}$/.test(username)) throw new HttpError(400, 'bad_username', 'Username: 3–40 letters, digits, dot, dash or underscore.');
@@ -323,7 +329,7 @@ export function registerAuth(route) {
     };
   });
 
-  route('POST', '/api/setup/complete', { auth: 'public' }, (ctx) => {
+  route('POST', '/api/setup/complete', { auth: 'public', away: false }, (ctx) => {
     checkSetup(ctx);
     if (!pendingSetup || pendingSetup.exp < lived()) throw new HttpError(409, 'setup_expired', 'Setup timed out. Start again.');
     const code = S.plain(ctx.body.code);
@@ -364,7 +370,7 @@ export function registerAuth(route) {
     const refusal = signInRefusal(ctx, o, code);
     if (refusal) {
       // One entry per address, and a few per hour in all, say what is going on. A flood adds no more.
-      if (S.rateLimit(`login-note:${S.placeOf(ctx.ip)}`, 1, 15 * 60_000) && S.rateLimit('login-note:*', 20, 3_600_000)) {
+      if (S.rateLimit(`login-note:${S.placeOf(ctx.ip)}`, 1, 15 * 60_000) && S.rateLimit(ctx.req.home ? 'login-note:home' : 'login-note:*', 20, 3_600_000)) {
         audit('anonymous', 'login_throttled', 'further attempts are not listed one by one', ctx.ip);
       }
       throw new HttpError(429, 'rate_limited', refusal);
@@ -436,7 +442,7 @@ export function registerAuth(route) {
     if (!d || d.status !== 'trusted' || !(d.preauthUntil > lived())) throw new HttpError(401, 'unauthenticated');
     allOrNone(ctx, () => {
       // The same token: if this answer gets lost, the browser is still the one that was approved.
-      d = bindDevice(ctx, { ...d, preauthUntil: null }, ctx.cookies[cfg.cookie.device]);
+      d = bindDevice(ctx, { ...d, preauthUntil: null }, ctx.cookies[ctx.at.cookie.device]);
       createSession(ctx, d);
       audit('owner', 'login', `signed in on newly approved "${d.name}"`, ctx.ip);
     });
@@ -445,7 +451,7 @@ export function registerAuth(route) {
 
   route('POST', '/api/auth/logout', { auth: 'session', emptyOk: true }, (ctx) => {
     killSessions((s) => s.hash === ctx.session.hash);
-    S.clearCookie(ctx.res, cfg.cookie.session);
+    S.clearCookie(ctx.res, ctx.at.cookie.session);
     audit('owner', 'logout', `"${ctx.device.name}"`, ctx.ip);
     return { ok: true };
   });
@@ -505,6 +511,7 @@ export function registerAuth(route) {
       https: cfg.secure,
       loopback: cfg.loopback,
       origin: cfg.origin,
+      home: homeOrigin(),
       trustProxy: cfg.trustProxy,
       idleMinutes: Math.round(cfg.sessionIdleMs / 60_000),
       maxDays: Math.round(cfg.sessionMaxMs / 86_400_000),
