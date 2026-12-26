@@ -46,14 +46,15 @@ function text(v, where, max, def) {
   if (v.length > max) fail(where, `at most ${max} characters`);
   return cleanText(v, max, def ?? '');
 }
-/** A name of a channel: in one line, and with nothing in it that cannot be seen. Some languages and signs need joiners between two letters. */
-function nameText(v, where, max, def) {
+/** A name of a channel or another short text: in one line, and with nothing in it that cannot be seen. Some languages and signs need joiners between two letters. */
+export function nameText(v, where, max, def) {
   const shown = typeof v === 'string' ? v.replace(/(?![\u200c\u200d\ufe00-\ufe0f\u180b-\u180d\u180f\u{e0100}-\u{e01ef}])[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu, '')
     // Another form of the sign before it: only emoji, Chinese and Mongolian signs have one, and digits in a key cap.
     .replace(/(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Script=Han}])(?<![\d#*](?=\ufe0f\u20e3))[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]+|(?<!\p{Script=Mongolian})[\u180b-\u180d\u180f]+/gu, '')
     // No letter of these needs a joiner.
     .replace(/(?<=[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Georgian}\p{Script=Hebrew}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]\p{M}*)[\u200c\u200d]+/gu, '')
-    .replace(/(?<![\p{L}\p{M}\p{Emoji_Modifier}\p{Extended_Pictographic}\ufe0f])[\u200c\u200d]+|(?<!\p{M})[\u200c\u200d]+(?![\p{L}\p{M}\p{Extended_Pictographic}])/gu, '').replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ') : v;
+    .replace(/(?<![\p{L}\p{M}\p{Emoji_Modifier}\p{Extended_Pictographic}\ufe0f])[\u200c\u200d]+|(?<!\p{M})[\u200c\u200d]+(?![\p{L}\p{M}\p{Extended_Pictographic}])/gu, '').replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ')
+    .replace(/(\p{M}{4})\p{M}+/gu, '$1') : v; // a pile of accents draws over what stands above it
   return text(shown, where, max, def);
 }
 function bool(v, where, def) {
@@ -466,7 +467,8 @@ All times in answers are in the time_zone that stands beside them; now is the pr
 get_telemetry returns the latest values, with their age, and the history of one channel. get_alerts says what is wrong right now.
 get_automation has the schedules, rules, limits and the emergency stop, and what controls each output: look there before you say why
 an output runs or doesn't. get_dosing has the dosing plan and its log. Schedules, rules and dosing run in Simulation only, and only the
-owner can write or start them, on the Automation and Dosing tabs. If several channels have the same name, same_names in get_project says
+owner can start them, on the Automation and Dosing tabs. propose_automation suggests a schedule or rule: it waits on the Automation
+tab until the owner has opened, checked and saved it, so tell the owner about it. Limits and dosing plans can't be suggested. If several channels have the same name, same_names in get_project says
 how the app tells them apart; keep their labels as they are. The owner can go back to before your changes, under Design changes on the Settings tab.
 send_command exists only
 when the owner granted this connection the "control" permission AND enabled AI control for the

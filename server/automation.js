@@ -11,6 +11,7 @@ import { arrivals, broadcast, commandWaits, dropCheck, dropOff, latest, noPressB
 import { SAVE_MS, askAll, carriedOut, describeOwed, endLater, endManual, exactly, forgetRest, hardwareView, newState, noteSent, onlyOff, outOf, oweOff, oweRest, refusal, safeOf, same, scheduled, setManual, shape, step, takeOver, wallClock } from './limits.js';
 import { uptime } from './clock.js';
 import * as dosing from './dosing-hub.js';
+import { dropProposal, mustBeAsShown, proposalsOf } from './proposals.js';
 import { EMPTY, OFF, Refused, channelPrint, checkSaved, designConflict, isHubsReason, leftOff, loosened, otherSafe, pressedAfter, stopReason, validateAutomation } from './automation-format.js';
 
 const now = S.now;
@@ -1242,6 +1243,7 @@ export function automationView(project) {
   return {
     doc: a.doc, base: docPrint(a.doc), enabled: !!a.enabled, offReason: a.enabled ? null : a.offReason, stop: a.stop, unsaved: a.unsaved, broken: a.broken, previewed: a.previewed === print(project, a.doc),
     simulation: !!project.sim?.enabled, unprotected: project.sim?.enabled ? [] : unprotected(project, a).map((n) => n.name), outputs: Object.fromEntries(outs), faults: a.enabled ? a.faults : {}, log: q.recent.all(project.id),
+    proposals: proposalsOf(project, a.doc),
   };
 }
 
@@ -1272,6 +1274,7 @@ export function registerAutomation(route) {
     if (a.broken) throw unreadable();
     if (ctx.body.base !== docPrint(a.doc)) throw new HttpError(409, 'automation_changed', 'The automation was changed in another window. Load it again, then make your change.');
     const doc = checked(project, ctx.body.doc);
+    if (ctx.body.proposal !== undefined) mustBeAsShown(project, doc, Object(ctx.body.proposal));
     const taken = doc.programs.find((p) => dosing.usesOutput(project, p.output));
     if (taken) throw new HttpError(400, 'bad_automation', `"${taken.name}" uses "${taken.output}", which is a dosing pump. Only the dosing plan may run it.`);
     if (a.stop && otherSafe(a.doc, doc, project.channels).length) throw new HttpError(409, 'stopped', 'Release the emergency stop before you change a safe value.');
@@ -1294,6 +1297,7 @@ export function registerAutomation(route) {
     else if (isHubsReason(a.offReason) && !doc.programs.some((p) => p.on)) next.offReason = leftOff(a.offReason, a.stop); // nothing waits any more, nor for schedules that are made later
     change(a, next, () => {
       audit('owner', 'automation_changed', `${project.name}: ${counted(doc.programs.length, 'schedule or rule', 'schedules and rules')}, limits for ${counted(Object.keys(doc.limits).length, 'output', 'outputs')}${weaker.length ? `, weaker limits for ${weaker.join(', ')}` : ''}`, ctx.ip);
+      if (ctx.body.proposal !== undefined) dropProposal(project, Object(ctx.body.proposal).id, ctx.ip); // it is one of the owner's own now
       if (wasOn && next.offReason) audit('owner', 'automation_off', `${project.name}: ${next.offReason}`, ctx.ip);
       for (const key of moved) followNewSettings(project, key);
     });
@@ -1303,6 +1307,12 @@ export function registerAutomation(route) {
     tick(project);
     broadcast(project.id, 'automation', { stop: of(project).stop });
     if (newSafe) broadcast(project.id, 'design', { revision: project.revision, by: 'owner' }); // open pages have to know what "off" is now
+    return view(project);
+  });
+
+  route('DELETE', '/api/projects/:id/automation/proposals/:proposal', { auth: 'session' }, (ctx) => {
+    const project = get(ctx);
+    if (dropProposal(project, ctx.params.proposal, ctx.ip, true)) broadcast(project.id, 'automation', { stop: of(project).stop });
     return view(project);
   });
 

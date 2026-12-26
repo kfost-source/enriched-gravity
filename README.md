@@ -126,14 +126,15 @@ guide, before any AI or hardware is involved.
 
 The hub is an [MCP](https://modelcontextprotocol.io) server at `/mcp`. A connected agent gets
 these tools: `get_design_guide`, `list_projects`, `get_project`, `get_telemetry`, `get_alerts`,
-`get_automation`, `get_dosing`, `create_project`, `set_channels`, `set_scene`, `set_build_guide` and `send_command`.
+`get_automation`, `propose_automation`, `get_dosing`, `create_project`, `set_channels`, `set_scene`, `set_build_guide` and
+`send_command`.
 
 Each connection holds only the permissions you tick:
 
 | Permission | Allows |
 |---|---|
 | **Read** | See projects, briefs, designs, equipment and readings, the dosing plan and its log, alerts, schedules, rules, limits and the emergency stop. Not where alerts are sent outside the app. |
-| **Design** | Create projects, and replace a project's twin, channels and build guide with validated data. On live hardware it can add sensors, but not remove or change those that are there. |
+| **Design** | Create projects, and replace a project's twin, channels and build guide with validated data. On live hardware it can add sensors, but not remove or change those that are there. Suggest schedules and rules: they wait on the Automation tab, and none runs unless you have checked and saved it. |
 | **Control** | Send actuator commands, and only in projects where you also switched on *Let AI agents send commands*. Off by default. |
 
 > **How the "AI builds the model" feature stays safe.** The agent never sends code, HTML or

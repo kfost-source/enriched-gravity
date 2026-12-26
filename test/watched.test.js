@@ -292,6 +292,7 @@ test('names that an older version saved can be sent back as they are', () => {
 test('two names do not look the same by a sign that cannot be seen, and scripts and emoji that need one keep it', () => {
   const clean = (label) => validateChannels([{ ...HEAT, label }])[0].label;
   for (const x of ['He\ufe0fat', 'He\u200cat', 'He\u{e0100}at', 'He\u17b5at', 'He\u2065at', 'He\u180bat', 'Heat\ufe0f']) assert.equal(clean(x), 'Heat', escape(x));
+  assert.equal(clean(`Heat${'\u0301'.repeat(40)}`), `Heat${'\u0301'.repeat(4)}`);
   assert.deepEqual([clean('Tank 1\ufe0f'), clean('\u041d\u0430\u200d\u0441\u043e\u0441')], ['Tank 1', '\u041d\u0430\u0441\u043e\u0441']);
   for (const x of ['1\ufe0f\u20e3', '\u2764\ufe0f', '\u845b\u{e0100}', '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645', '\u{1f469}\u200d\u{1f527}', '\u2764\ufe0f\u200d\u{1f525}']) assert.equal(clean(x), x, escape(x));
 });

@@ -63,7 +63,7 @@ test('an agent can say what is wrong and why a pump does not run, but change non
   assert.match(stop.since, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
   assert.ok((await ask('get_alerts', { project_id: id })).ended, 'those that ended are there for one project');
   const { tools } = (await hub.mcp((await owner.token(['read', 'design', 'control'])).token, 'tools/list')).data.result;
-  assert.equal(tools.some((x) => /alert|automation|limit|schedule|stop/.test(x.name) && !x.annotations.readOnlyHint), false);
+  assert.deepEqual(tools.filter((x) => /alert|automation|limit|schedule|stop/.test(x.name) && !x.annotations.readOnlyHint).map((x) => x.name), ['propose_automation'], 'which only suggests');
 });
 
 test('nothing about alerts outside the app reaches an agent, not even that they fail', async (t) => {

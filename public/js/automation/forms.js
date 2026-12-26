@@ -38,7 +38,8 @@ const need = (v, label) => {
 const newId = () => `p${[...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
 const nameInput = (p, placeholder) => h('input.input', { maxlength: 60, value: p?.name ?? '', placeholder });
 
-export function scheduleDialog({ program: p, outputs, limits, save, zone }) {
+/** @param about for a suggestion: who made it, and why */
+export function scheduleDialog({ program: p, outputs, limits, save, zone, about }) {
   let output = outputs.find((c) => c.key === p?.output) || outputs[0];
   const name = nameInput(p, 'e.g. Run the circulation pump');
   const valueBox = h('div');
@@ -59,8 +60,9 @@ export function scheduleDialog({ program: p, outputs, limits, save, zone }) {
   const runs = duration('Run for', p?.forSec ?? 600), every = duration('Every', p?.everySec ?? 3600);
   const pulseBox = h('div.form-grid', { class: pulses ? '' : 'hidden' }, runs.el, every.el);
   formDialog({
-    title: p ? 'Edit schedule' : 'New schedule', label: 'Save',
+    title: about ? 'Check this schedule' : p ? 'Edit schedule' : 'New schedule', label: 'Save',
     body: [
+      about,
       field('Name', name),
       h('div.form-grid', field('Output', select(outputs.map((c) => [c.key, c.label]), output.key, (k) => { output = outputs.find((c) => c.key === k); drawValue(); })), valueBox),
       h('div.field', h('span', 'Days'), dayBox),
@@ -84,7 +86,7 @@ function measureOf(c) {
   return /water|reservoir|nutrient|solution|tank/i.test(name) ? 'water_temp' : 'air_temp';
 }
 
-export function ruleDialog({ program: p, outputs, sensors, limits, batches, save }) {
+export function ruleDialog({ program: p, outputs, sensors, limits, batches, save, about }) {
   let output = outputs.find((c) => c.key === p?.output) || outputs[0], sensor = sensors.find((c) => c.key === p?.sensor) || sensors[0];
   const name = nameInput(p, 'e.g. Cool the workshop');
   const valueBox = h('div'), condition = h('div.col.gap-lg');
@@ -125,8 +127,9 @@ export function ruleDialog({ program: p, outputs, sensors, limits, batches, save
   drawValue(p?.value);
   drawCondition(p);
   formDialog({
-    title: p ? 'Edit rule' : 'New rule', label: 'Save',
+    title: about ? 'Check this rule' : p ? 'Edit rule' : 'New rule', label: 'Save',
     body: [
+      about,
       field('Name', name),
       field('Sensor', select(sensors.map((c) => [c.key, c.label]), sensor.key, (k) => { sensor = sensors.find((c) => c.key === k); drawCondition(); }), 'pH and EC are not offered: dosing needs extra protection and has its own page.'),
       condition,

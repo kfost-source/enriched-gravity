@@ -6,7 +6,7 @@ import { api, session } from '../api.js';
 
 const SCOPE_INFO = {
   read: ['Read', 'See projects, briefs, designs, equipment and readings, the dosing plan and its log, alerts, schedules, rules, limits and the emergency stop. Not where alerts are sent outside the app.'],
-  design: ['Design', 'Create projects, and replace a project’s twin, channels and build guide with validated data.'],
+  design: ['Design', 'Create projects, replace a project’s twin, channels and build guide with validated data, and suggest schedules and rules, which run only if you check and save them.'],
   control: ['Control', 'Send actuator commands, only in projects where you also switched AI control on.'],
 };
 

@@ -123,6 +123,7 @@ export function automationFor(project, token) {
     ...(v.broken && { problem: 'The saved schedules and limits cannot be read. The owner sees more on the Automation tab.' }),
     schedules_and_rules_run: v.enabled, ...(!v.enabled && { why_not: v.offReason ?? 'The owner has not switched them on.' }), note: 'Schedules and rules run in Simulation only.',
     schedules_and_rules: v.doc.programs.map((p) => ({ ...p, output_name: called(p.output), ...(p.sensor && { sensor_name: called(p.sensor) }), ...(p.days && { days: p.days.map((d) => DAYS[d]) }), ...(v.faults[p.id] && { problem: v.faults[p.id] }) })),
+    ...(v.proposals.length && { suggested: v.proposals.map((x) => ({ ...x.program, ...(x.program.days && { days: x.program.days.map((d) => DAYS[d]) }), suggested_by: x.by.slice(3), suggested_at: at(x.created), state: x.problem ? `It can't be used any more: ${x.problem}` : 'waits until the owner has checked and saved it' })) }),
     limits: Object.fromEntries(Object.entries(v.doc.limits).map(([key, L]) => [key, { name: called(key), ...L }])),
     ...(v.unprotected.length && { controllers_that_do_not_confirm_the_limits: v.unprotected }),
     outputs: Object.fromEntries(Object.entries(v.outputs).map(([key, o]) => [key, {
