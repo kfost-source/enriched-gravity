@@ -142,6 +142,7 @@ let last = 0, quietUntil = 0, saved = 0;
 
 const simulated = (p) => Number(!!p.sim?.enabled);
 const later = (a, b) => a > b;
+const MEASURED = new Set(['low', 'high', 'end']);
 const worse = { low: (a, b) => a < b, high: later, silent: later, offline: later };
 
 /**
@@ -323,6 +324,12 @@ function watchProject(p, w, t, dt, save, auto) {
       q.update.run(row.value, row.bound, row.id);
       changed = true;
     }
+    // The last word was bad, and nothing has come since: the alert stays, and says so.
+    const unheard = row && MEASURED.has(x.kind) && x.state === 'unknown' ? x.at ?? lastSeenOf(x.subject) ?? null : null;
+    if (row && (row.unheard ?? null) !== unheard) {
+      row.unheard = unheard;
+      changed = true;
+    }
     if (x.state === 'unknown') {
       w.score.delete(k);
       continue;
@@ -459,7 +466,7 @@ function stateOf(a) {
 const inNames = (a) => (['dosing', 'pump', 'off', 'wait'].includes(a.kind) && col.projects.get(a.project) ? spoken(col.projects.get(a.project), a.detail) : a.detail);
 const view = (a) => ({
   id: a.id, project: a.project, projectName: col.projects.get(a.project)?.name || '', kind: a.kind, subject: a.subject, simulated: !!a.simulated,
-  label: a.label, value: a.kind === 'stop' ? null : a.value, bound: a.bound, unit: a.unit, opened: a.opened, cleared: a.cleared, reason: a.reason, acked: a.acked, snoozed: a.snoozed, detail: inNames(a), recovering: !!a.recovering, ...stateOf(a),
+  label: a.label, value: a.kind === 'stop' ? null : a.value, bound: a.bound, unit: a.unit, opened: a.opened, cleared: a.cleared, reason: a.reason, acked: a.acked, snoozed: a.snoozed, detail: inNames(a), recovering: !!a.recovering, unheard: a.unheard ?? null, ...stateOf(a),
 });
 
 /** About the hub itself, not a project. It is over once the owner has confirmed the date, or it is set right. */
