@@ -53,6 +53,7 @@ function limitText(ch) {
  * @param ch       channel definition
  * @param to       { press, command, losses, off }: press() is taken at the moment of the click, and
  *                 command(key, value, press) => Promise<{status, elsewhere}> sends it (actuators only);
+ *                 moved() is true for a moment after something came or went above, when only "off" is sent;
  *                 losses() is how often the connection was lost, so that a press never waits across that;
  *                 off() is the safe value the owner set; safeUnknown() tells that the hub cannot read it,
  *                 and every controller uses its own; edit(ch) opens the form to change it, where that is possible
@@ -90,6 +91,10 @@ export function createWidget(ch, to, onOpen, saved = false) {
     const send = async (value) => {
       const press = to.press(), turn = ++newest, before = to.losses();
       if (value !== offNow()) {
+        if (to.moved?.()) { // meant for what was here before
+          say('Not sent: the page has just moved. Press again if you meant this one.');
+          return putBack();
+        }
         if (press.pressed === undefined) {
           say('Not sent: still connecting to the hub. Try again in a moment.');
           return putBack();
