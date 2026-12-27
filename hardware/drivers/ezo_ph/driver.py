@@ -8,6 +8,7 @@ class Driver:
         self.io = io
         self.circuit = io.i2c(settings["address"])
         self.command = "RT,%.1f" % settings["water_celsius"]  # set the temperature and take a reading
+        self.known = False
 
     def ask(self, command, wait):
         self.circuit.write(command.encode())
@@ -20,8 +21,18 @@ class Driver:
             raise OSError("garbled answer")
         return words.decode()
 
+    def is_it(self):
+        """Circuits for pH, EC, oxygen and others answer alike, and any of them can have any address."""
+        kind = (self.ask("I", 0.3).split(",") + ["", ""])[1]
+        if kind.lower() != "ph":
+            raise OSError("this is no pH circuit (it says \"%s\"). Check the address" % kind[:12])
+
     def read(self):
+        known, self.known = self.known, False  # after an error it may be another one
+        if not known:
+            self.is_it()
         reading = self.ask(self.command, 0.9)
         if not reading or any(c not in "0123456789." for c in reading):
             raise OSError("not a single number: " + reading)
+        self.known = True
         return {"ph": float(reading)}

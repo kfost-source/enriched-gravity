@@ -14,7 +14,9 @@ class Fake:
 
     def write(self, data):
         words = data.decode()
-        if words[:3] == "RT," and 0 <= float(words[3:]) <= 60:
+        if words == "I":
+            self.answer = b"\x01?I,pH,1.98"
+        elif words[:3] == "RT," and 0 <= float(words[3:]) <= 60:
             self.answer = b"\x01" + self.reading.encode()
         else:
             self.answer = b"\x02"

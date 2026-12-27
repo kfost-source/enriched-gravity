@@ -153,7 +153,7 @@ class Wired(unittest.TestCase):
         self.assertEqual(written, [])
         self.assertIsNone(self.set_up("", "2", "", "yes", ""))  # not this sensor: its answers are not in order
         self.assertIn("Nothing was added", self.out.getvalue())
-        self.assertEqual(set(written), {b"\x24\x00"})
+        self.assertEqual(set(written), {b"\xf3\x2d"}, "not even asked to measure")
 
     def test_only_drivers_that_measure(self):
         for name in it.PARTS + (it.THERMOMETER,):

@@ -21,6 +21,8 @@ class Fake:
         self.now[point] = value
 
     def write(self, data):
+        if data == b"\xf3\x2d":
+            self.answer = b"\x80\x10" + bytes([crc8(b"\x80\x10")])
         if data == b"\x24\x00":
             pairs = [round((self.now["temperature"] + 45) / 175 * 65535), round(self.now["humidity"] / 100 * 65535)]
             self.answer = b"".join(bytes([n >> 8, n & 255, crc8(bytes([n >> 8, n & 255]))]) for n in pairs)
