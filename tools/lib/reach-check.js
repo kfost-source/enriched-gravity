@@ -207,12 +207,15 @@ export async function reachChecks(fx, check, shots, axe) {
           await page.until(`document.querySelectorAll('.widget .spark-btn').length > 3`);
           await page.eval('(scrollTo(0, document.body.scrollHeight), 1)');
           await page.until(`document.querySelector('.estop.away')`);
-          const at = await page.eval('scrollY');
+          // Not how far it is scrolled: the list of what needs attention can come or go above, and the browser makes up for that.
+          const place = () => page.eval(`[...document.querySelectorAll('.widget .spark-btn')].at(-1).getBoundingClientRect().top`), at = await place();
           await page.eval(`([...document.querySelectorAll('.widget .spark-btn')].at(-1).click(), 1)`);
           await page.until(`document.querySelector('.modal')`);
           assert.deepEqual(await page.eval(LOOK), []);
           await close();
-          assert.deepEqual(await page.eval(`[scrollY, !!document.querySelector('.estop.away')]`), [at, true]);
+          const now = await place();
+          assert.ok(Math.abs(now - at) < 3, `the page has moved from ${at} to ${now}`);
+          assert.ok(await page.eval(`scrollY > 100 && !!document.querySelector('.estop.away')`));
         });
         await check('no emergency stop in a dialog where the project has no outputs, or no project is open', async () => {
           for (const [hash, sel, text] of [[`#/p/${empty.id}/hardware`, 'main button', 'Add '], ['#/security', 'main button', 'Change password']]) {
