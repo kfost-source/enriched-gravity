@@ -202,10 +202,10 @@ export function registerLinks(route) {
     const { add = [], remove = [] } = ctx.body;
     if (!Array.isArray(add) || !Array.isArray(remove) || add.length + remove.length > MAX_FIELDS) throw new HttpError(400, 'bad_value');
     const added = [], keys = new Set(), goes = new Map();
-    /** A group for each device, or the one that the owner has moved its other sensors to. */
+    /** A group for each device with several readings, or the one that the owner has moved its other sensors to. */
     const groupOf = ({ device }) => {
-      const now = new Set(device ? link.fields.filter((x) => x.device === device).map((x) => sensorOf(p, x.channel)?.group).filter(Boolean) : []);
-      return now.size === 1 ? [...now][0] : device || link.name.slice(0, 40);
+      const its = device ? link.fields.filter((x) => x.device === device) : [], now = new Set(its.map((x) => sensorOf(p, x.channel)?.group).filter(Boolean));
+      return now.size === 1 ? [...now][0] : its.length > 1 ? device : link.name.slice(0, 40);
     };
     for (const a of add) {
       const f = link.fields.find((x) => x.name === a?.name);

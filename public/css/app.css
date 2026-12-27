@@ -593,7 +593,7 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .compact .widgets { align-items: start; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px; }
 .compact .widget { flex-flow: row wrap; align-items: center; gap: 2px 12px; min-height: 48px; padding: 6px 12px; border-radius: 10px; }
 .compact .widget .head { flex: 1 1 96px; min-width: 0; align-items: center; flex-direction: row-reverse; justify-content: flex-end; }
-.compact .widget .head .dot { margin-top: 0; } .compact .widget .head span:not(.dot) { font-size: 13px; line-height: 1.25; color: var(--text-2); white-space: normal; overflow-wrap: anywhere; }
+.compact .widget .head .dot { margin-top: 0; } .compact .widget .head span:not(.dot) { font-size: 13px; line-height: 1.25; color: var(--text-2); white-space: normal; overflow-wrap: anywhere; -webkit-line-clamp: 6; }
 .compact .widget .body { display: contents; }
 .compact .widget .gauge, .compact .widget .levelbar, .compact .widget .range-text { display: none; }
 .compact .widget .val { order: 2; font-size: 17px; } .compact .widget .val small { font-size: 12px; margin-left: 3px; }

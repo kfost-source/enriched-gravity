@@ -441,12 +441,12 @@ test('a new reading goes into the group of its device, also after the owner has 
   const { hub, owner } = await Hub.claimed(t), { id } = await owner.project();
   await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
   const node = await NodeClient.add(hub, owner, id, 'Home program'), f = (name, device) => ({ name, type: 'number', ...(device !== undefined && { device }) });
-  await node.sync({ values: {}, found: [f('a1', 'Solar inverter'), f('a2', 'Solar inverter'), f('a3', 'Solar inverter'), f('b1', 'Rain tank'), f('c1'), f('d1', 5), f('e1', 'x'.repeat(60))] });
+  await node.sync({ values: {}, found: [f('a1', 'Solar inverter'), f('a2', 'Solar inverter'), f('a3', 'Solar inverter'), f('b1', 'Rain tank'), f('b2', 'Rain tank'), f('c1'), f('d1', 5), f('e1', 'x'.repeat(60)), f('e2', 'x'.repeat(60)), f('e3', 'Alone')] });
   const link = (await owner.call('GET', `/api/projects/${id}/links`)).data.links[0];
   const groups = async () => Object.fromEntries((await owner.call('GET', `/api/projects/${id}`)).data.project.channelDefs.filter((c) => /^[a-e]\d$/.test(c.key)).map((c) => [c.key, c.group]));
   const add = async (...names) => assert.equal((await owner.call('POST', `/api/links/${link.id}/fields`, { add: names.map((name) => ({ name })) })).status, 200);
-  await add('a1', 'b1', 'c1', 'd1', 'e1');
-  assert.deepEqual(await groups(), { a1: 'Solar inverter', b1: 'Rain tank', c1: 'Home program', d1: 'Home program', e1: 'x'.repeat(40) });
+  await add('a1', 'b1', 'c1', 'd1', 'e1', 'e3');
+  assert.deepEqual(await groups(), { a1: 'Solar inverter', b1: 'Rain tank', c1: 'Home program', d1: 'Home program', e1: 'x'.repeat(40), e3: 'Home program' });
   const { revision } = (await owner.call('GET', `/api/projects/${id}`)).data.project;
   assert.equal((await owner.call('PATCH', `/api/projects/${id}/channels/a1`, { revision, channel: { group: 'Roof' } })).status, 200);
   await add('a2');

@@ -71,7 +71,7 @@ devices, controllers and AI connections.
   themselves (SunSpec), has a list of other meters and car chargers, and takes registers that you enter. It only reads. See
   [hardware/DEVICES.md](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
 - **Download the programs for controllers** from the hub itself.
-- **Groups by device:** readings that the program at home finds begin in a group for each device, not all in one. A new reading joins the group its device has already, also if you gave that another name. Dashboards that exist stay as they are.
+- **Groups by device:** readings that the program at home finds begin in a group for each device that has several, not all in one. A new reading joins the group its device has already, also if you gave that another name. Dashboards that exist stay as they are.
 - **Readings on the dashboard:** a new kWh, A, V or pH reading shows two decimals, and whole numbers where a decimal says nothing. A reading whose age nobody knows says just that.
 - **The drivers for Atlas EZO circuits and SHT3x sensors check which part answers** before they take a reading, at the start and after each error. If you use one of them in `devices.json`, approve that file again
   after the update.
