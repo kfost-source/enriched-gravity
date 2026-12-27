@@ -10,6 +10,7 @@ import hmac
 import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -21,7 +22,6 @@ import eg_limits  # noqa: E402
 import eg_node  # noqa: E402
 from board_test import BoardRig  # noqa: E402
 from devices_test import FAN, PH, RELAY  # noqa: E402
-from support.folders import temp_folder  # noqa: E402
 
 RANDOM = sys.argv.pop(1) if len(sys.argv) > 1 and sys.argv[1].endswith(".json") else None
 KEY, NODE = "simulated-key", "n_test"
@@ -195,7 +195,9 @@ class LimitsRig(BoardRig):
 
 class OnABoard(unittest.TestCase):
     def setUp(self):
-        self.path = os.path.join(temp_folder(self), "limits")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = os.path.join(folder.name, "limits")
 
     def rig(self, *entries, limits=None, start=True, day=None, **more):
         """With the set in force and every break over."""
