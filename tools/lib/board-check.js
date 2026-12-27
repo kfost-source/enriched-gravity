@@ -204,6 +204,14 @@ export async function boardChecks(fx, check, shots, axe) {
         assert.equal(await page.eval(listed), '', 'nothing needs attention');
         await hub.call('POST', `/api/projects/${p.id}/commands`, { channel: 'fan_0', value: 1, source: 'simulation', pressed: Date.now() });
         await page.until(`${card('fan_0')}.querySelector('.switch').getAttribute('aria-checked') === 'true'`, 'one that is on');
+        // Opening the dashboard is no movement: a press right after counts.
+        await page.goto(`${hub.origin}/#/alerts`);
+        await page.until(`!document.querySelector('.widget')`);
+        await page.eval(`(() => { const o = new MutationObserver(() => { const b = document.querySelector('.widget[data-key="fan_1"]:not(.stale) .switch'); if (b && !b.disabled) { o.disconnect(); b.click(); } }); o.observe(document.body, { subtree: true, childList: true, attributes: true }); location.hash = '#/p/${p.id}/dashboard'; return 1; })()`);
+        await page.until(`/Applied|Not sent/.test(${card('fan_1')}?.innerText)`, 'an answer to a press right after the dashboard opens');
+        assert.doesNotMatch(await page.eval(`${card('fan_1')}.innerText`), /just moved/); // it may say that the page is still connecting
+        await hub.call('POST', `/api/projects/${p.id}/commands`, { channel: 'fan_1', value: 0, source: 'simulation', pressed: Date.now() });
+        await page.until(`${card('fan_1')}.querySelector('.switch').getAttribute('aria-checked') === 'false'`, 'off again');
         await pressWhen('.attention', 'fan_0', 'fan_1');
         await hub.call('PATCH', `/api/projects/${p.id}/channels/level_2`, { revision: await revision(), channel: { warnLow: 90 } });
         await page.until(`/^Battery room level \\d+\\.\\d ?% Too low: under 90 %$/.test(${listed})`, 'the list');
