@@ -70,6 +70,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   if (project) merge(project.values);
 
   const head = h('header.page-head'), tabsEl = h('nav.tabs', { 'aria-label': 'Project sections' }), body = h('div'), marks = h('div.marks');
+  for (const e of ['pointerdown', 'wheel', 'keydown']) body.addEventListener(e, () => { marked.at = -Infinity; }, { capture: true, passive: true }); // the owner has gone on
   const linkBar = h('div.notice.warn.linkbar.hidden', { role: 'status' });
   const ignored = h('div.notice.warn.ignored.hidden', { role: 'status' });
   const archived = h('div.notice.wraps.archived.hidden', { role: 'status' }, icon('save'), h('div.grow', h('b', 'This project is archived. '), 'Schedules, rules and dosing are off, it raises no alerts, and outputs can only be switched off.'),
