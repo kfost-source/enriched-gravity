@@ -104,10 +104,12 @@ class Json(unittest.TestCase):
         for bad in ("https://192.168.1.50/x", "ftp://192.168.1.50/x", "http://8.8.8.8/x", "http://example.org/x", "http://me:pw@192.168.1.50/x", "http://192.168.1.50/x#y", "http://192.168.1.50/x y", "http://192.168.1.50/\r\nHost:x",
                     "http://192.168.1.50:0/", "http://0.0.0.0/", "http://192.168.1.50/%s" % ("x" * 600), "http://[fe80::1]/", "http://3232235826/", "http://192.168.1.50\\@8.8.8.8/", ""):
             self.assertRaises(ValueError, it.page_from, bad)
-        for command in ("/relay/0?turn=on", "/cm?cmnd=Power%20On", "/rpc/Switch.Set?id=0&on=true", "/%72pc/Switch.Set", "/win&T=1", "/RESET", "/light/0"):
+        for command in ("/relay/0?turn=on", "/cm?cmnd=Power%20On", "/rpc/Switch.Set?id=0&on=true", "/%72pc/Switch.Set", "/win&T=1", "/RESET", "/light/0", "//relay/0?turn=on", "/x/../relay/0", "/%2572elay/0", "/./cm?x", "/cs?c1=Power%20On", "/?m=1&o=1", "/valve/0?go=open", "/x\\..\\relay/0", "/?cmnd=Power"):
             with self.assertRaises(ValueError) as raised:
                 it.page_from("http://192.168.1.50" + command)
             self.assertIn("can switch", str(raised.exception))
+        for fine in ("/status", "/api/settings", "/lights", "/json/state", "/x?format=json&m=1"):
+            it.page_from("http://192.168.1.50" + fine)
 
     def test_what_is_a_reading(self):
         for raw, wanted in ((5, (5, "")), (True, (True, "")), ("5.3", (5.3, "")), (" -5.3 °C", (-5.3, "°C")), ("76%", (76, "%")), ("1013.2 hPa", (1013.2, "hPa")), ("3.1 m/s", (3.1, "m/s")), ("4 m3", (4, "m3")), ("8 W/m2", (8, "W/m2")), ("ON", (True, "")), ("false", (False, "")),
@@ -150,7 +152,7 @@ class Json(unittest.TestCase):
         found = source.results()
         self.assertEqual([(f["label"], f["unit"], f["type"], f["output"]) for f in found], [("Roof Power now", "W", "number", False), ("Roof reachable", "", "boolean", False)])
         self.assertIsNone(source.results())
-        self.assertRegex(found[0]["name"], r"^json:roof_[0-9a-f]{8}/power_now$")
+        self.assertRegex(found[0]["name"], r"^json:roof_[0-9a-f]{8}/power_now_[0-9a-f]{8}$")
         self.assertEqual(len(web.asked), before, "nothing is asked before somebody wants a reading")
         self.assertEqual(self.value(source, found[0]["name"]), (412.5, None), "nobody knows its age")
         self.assertEqual(self.value(source, found[1]["name"]), (True, None))
@@ -225,17 +227,55 @@ class Json(unittest.TestCase):
             self.assertNotIn("SECRET", text)
             self.assertNotIn("0123456789abcdef", text)
 
+    def test_forms_of_a_key(self):
+        for page, texts in (("/x?apikey=TopSecretKey9", ("TopSecretKey9", "topsecretkey9", "TopSecret", "x TOPSECRETKEY9 x", "VG9wU2VjcmV0S2V5OQ==")), ("/x?token=a%2Bb%2Fc%3Dd", ("a+b/c=d", "a%2Bb%2Fc%3Dd", "a%2bb%2fc%3dd")),
+                            ("/api/k3yk3yk3y/x", ("k3yk3yk3y",)), ("/x?password=hunter", ("hunter",)), ("/x?Zx81Zx81", ("zx81zx81",))):
+            for text in texts:
+                self.assertEqual([r["label"] for r in it.readings({text: 1, "a": [{"id": text, "val": 2}], "p": {"value": 5, "unit": text[:12]}, "q": {"n": 5, "unit": text[:12]}, "good": 3}, page) if text not in ("x TOPSECRETKEY9 x", "VG9wU2VjcmV0S2V5OQ==") or r["label"] not in ("p", "q n")], ["good"], (page, text))
+        plain = it.readings({"temperature": 5, "status": 1}, "/api/v1/status?show=temperature&n=12345")
+        self.assertEqual([r["label"] for r in plain], ["temperature", "status"], "a common word is no key")
+        web = self.web(x={"Abcd1234": 5, "t": 6})
+        it.set_up("", answers(web.address + "/x?show=Abcd1234", "", ""), None)
+        self.assertIn("may be a key: 1", self.out.getvalue())
+
     def test_changing_keeps_names_and_never_gives_one_away(self):
         web = self.web(live=SOLAR)
         first = it.set_up("", answers(web.address + "/live", "1 3", "Roof", "Power", "Today", "yes", ""), None)
         again = it.set_up("", answers("", web.address + "/live", "3 4", "", "", "Power", "yes", ""), json.loads(json.dumps(first)))
         a, b = first["devices"][0], again["devices"][0]
         self.assertEqual((a["id"], a["name"]), (b["id"], b["name"]))
-        self.assertEqual([(p["key"], p["label"]) for p in b["points"]], [("today", "Today"), ("power_2", "Power")], "the key of the old power goes to nothing else")
+        self.assertEqual([p["label"] for p in b["points"]], ["Today", "Power"])
+        self.assertEqual(b["points"][0]["key"], a["points"][1]["key"])
+        # A name that was dropped goes to nothing else, not even two rounds later.
+        third = it.set_up("", answers("", web.address + "/live", "3", "", "Power", "yes", ""), it.set_up("", answers("", web.address + "/live", "4", "", "", "yes", ""), again))["devices"][0]
+        self.assertEqual((third["id"], len({p["key"] for d in (a, b, third) for p in d["points"]})), (a["id"], 4))
         self.assertEqual(it.set_up("", answers("", ""), again), again)
         self.assertIsNone(it.set_up("", answers("1", ""), again))
         other = it.set_up("", answers("1", web.address + "/live", "1", "Roof", "", "yes", ""), again)
         self.assertNotEqual(other["devices"][0]["id"], a["id"])
+
+    def test_another_device_gets_names_of_its_own(self):
+        web = self.web(live=SOLAR)
+        first = it.set_up("", answers(web.address + "/live", "1", "Roof", "Power", "yes", ""), None)
+        web.pages["/live"] = dict(SOLAR, mac="AA:BB:CC:99:99:99")
+        second = it.set_up("", answers("", web.address + "/live", "1", "Garage", "Power", "yes", ""), first)["devices"]
+        self.assertEqual(len(second), 1)
+        self.assertNotEqual(second[0]["id"], first["devices"][0]["id"])
+        self.assertNotEqual(second[0]["points"][0]["key"], first["devices"][0]["points"][0]["key"])
+        self.assertIn("Another device has this address now", self.out.getvalue())
+
+    def test_a_unit_that_changes_is_noticed_wherever_it_stands(self):
+        for before, after in (({"intemp": "21.0", "unit": "C"}, {"intemp": "70.0", "unit": "F"}), ({"Value": 500, "Unit": "Wh"}, {"Value": 0.5, "Unit": "kWh"}), ({"power": 5, "UOM": "W"}, {"power": 5, "UOM": "kW"}), ({"a": "5 W"}, {"a": "5 kW"})):
+            settings = it.set_up("", answers(self.web(x=before).address + "/x", "1", "Shed", "", "", "yes", "") if "unit" in before or "UOM" in before else answers(self.web(x=before).address + "/x", "1", "Shed", "", "yes", ""), None)
+            page = it.Page(settings["devices"][0])
+            self.assertEqual((len(page.points(before)), len(page.points(after))), (1, 0), before)
+        self.assertEqual([(r["unit"], r["said"]) for r in it.readings({"Value": 500, "Unit": "Wh"}) + it.readings({"intemp": "21.0", "unit": "C"})], [("Wh", "Wh"), ("", "C")], "beside a field with a name of its own, the owner is asked for the unit")
+
+    def test_an_odd_name_does_not_end_the_set_up(self):
+        for odd in ({"": {"mac": "AA:BB:CC"}, "t": 5}, {"a\x07": {"mac": "AA:BB:CC"}, "t": 5}, {"x" * 200: {"mac": "AA:BB:CC"}, "t": 5}, {"l": [{"id": "a\x07b", "v": 1}], "t": 5}):
+            settings = it.set_up("", answers(self.web(x=odd).address + "/x", "all", "Shed", "", "", "yes", ""), None)
+            it.check_settings(json.loads(json.dumps(settings)))
+            self.assertEqual([p["label"] for p in settings["devices"][0]["points"]], ["t"])
 
     def test_settings(self):
         web = self.web(live=SOLAR)

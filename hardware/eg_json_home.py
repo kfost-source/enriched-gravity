@@ -6,7 +6,9 @@ from an answer: this module opens exactly what is in home.json, which must be a 
 follows no redirect. An answer is data from outside: it is read, never run, and what is not understood is left out.
 NEVER RUN WITH REAL DEVICES by this project. See DEVICES.md, "Any device that answers in JSON".
 """
+import base64
 import json
+import posixpath
 import re
 import secrets
 import threading
@@ -34,7 +36,9 @@ TELL_APART = ("id", "key", "serial", "mac", "name", "sensor", "channel", "label"
 WHO = ("mac", "macaddress", "mac_address", "serial", "serialnumber", "serial_number", "sn", "uuid", "deviceid", "device_id", "uniqueid", "unique_id", "chipid", "chip_id")
 WITH_UNIT = re.compile(r"\s*([+-]?\d{1,15}(?:\.\d{1,15})?)\s*([%°µμΩA-Za-z][%°µμΩA-Za-z²³/·]{0,10}[23]?)?\s*")
 # Addresses that can switch something, also when they are only opened. The first ones belong to devices that --add wifi reads.
-COMMANDS = re.compile(r"/(cm|relay|light|color|white|roller|rpc|settings|reset|reboot|ota|update|win)([/?&.]|$)", re.I)
+COMMANDS = re.compile(r"/(cm|cs|ax|relay|light|color|white|roller|valve|rpc|settings|reset|reboot|ota|update|win)([/?&.]|$)", re.I)
+ORDERS = re.compile(r"[?&;](cmnd|c1|c2|o|turn|go)=", re.I)
+KEY_NAMES = re.compile(r"key|token|pass|pw|secret|auth|sig|user|login|code|pin|^id$|appid", re.I)  # what comes behind these in an address is private
 
 
 # --------------------------------------------------------------------------- #
@@ -56,9 +60,17 @@ def page_from(answer):
         raise ValueError("Leave out the part from # on.")
     place(host)
     path = path if path.startswith("/") else "/" + path
-    if COMMANDS.match(urllib.parse.unquote(path)):
+    if commands(path):
         raise ValueError("That address can switch or change something in a device. Shelly and Tasmota are read with --add wifi.")
     return host, path
+
+
+def commands(page):
+    """Can this address switch something, as far as anybody knows? Looked at in the way a device could understand it."""
+    for _ in range(5):
+        page = urllib.parse.unquote(page)
+    path, mark, query = page.partition("?")
+    return COMMANDS.match("/" + posixpath.normpath("/" + path.replace("\\", "/")).lstrip("/") + mark + query) or ORDERS.search(mark + query)
 
 
 def read(host, path, seconds=ASK_SECONDS, fetch=fetch):
@@ -130,15 +142,20 @@ def leaves(data, path=(), above=None):
         yield path, data, above
 
 
-def unit_of(data, path, own):
-    """The unit that the device gives with this value."""
-    if own or not path or path[-1] not in VALUE:
-        return clean(own)[:12]
-    beside = follow(data, path[:-1])
-    for key in UNIT_NEXT if isinstance(beside, dict) else ():
-        if isinstance(beside.get(key), str) and value_of(beside[key]) is None:
-            return clean(beside[key].strip())[:12]
+def beside(data, path):
+    """The unit that stands beside a value, or nothing."""
+    there = follow(data, path[:-1]) if path else None
+    for key, unit in there.items() if isinstance(there, dict) else ():
+        if key.lower() in UNIT_NEXT and isinstance(unit, str) and value_of(unit) is None:
+            return clean(unit.strip())[:12]
     return ""
+
+
+def units(data, path, own):
+    """(the unit of this value, all that the device says about it). The second one may be the unit of something else that
+    stands there, so it is only looked at to notice a change."""
+    said = clean(own)[:12] or beside(data, path)
+    return (said if own or (isinstance(path[-1], str) and path[-1].lower() in VALUE) else "") if path else said, said
 
 
 def label_of(path):
@@ -149,24 +166,46 @@ def label_of(path):
 
 
 def secrets_in(page):
-    """What may be a key in the address. A device can repeat it in its answer, and then it must not become a name for the hub."""
+    """[(what may be a key in the address, in all forms it can take; is it surely one?)]. A device can repeat it in its answer, and
+    then it must not become a name or a unit for the hub."""
     path, _, query = page.partition("?")
-    parts = [urllib.parse.unquote_plus(p.partition("=")[2] or p) for p in re.split("[&;]", query)] + [urllib.parse.unquote(p) for p in path.split("/") if len(p) >= 16]
-    return [p for p in parts if len(p) >= 4]
+    found = []
+    for part in re.split("[&;]", query):
+        name, _, value = part.partition("=")
+        value, sure = value or name, bool(value and KEY_NAMES.search(name))
+        plain = re.fullmatch(r"[a-z_,.]*|\d{1,5}", urllib.parse.unquote_plus(value))  # such as ?show=temperature
+        if len(value) >= 4 and (sure or not plain):
+            found.append((value, sure or len(value) >= 16))
+    for part in path.split("/"):
+        if len(part) >= 16 or (len(part) >= 8 and "." not in part and re.search(r"\d", part) and re.search("[a-zA-Z]", part)):
+            found.append((part, len(part) >= 16))
+    out = []
+    for value, sure in found:
+        plain = {value, urllib.parse.unquote(value), urllib.parse.unquote_plus(value)}
+        forms = plain | {urllib.parse.quote(p, safe="") for p in plain} | {base64.b64encode(p.encode()).decode().rstrip("=") for p in plain}
+        out.append(({f.casefold() for f in forms}, sure))
+    return out
+
+
+def private(text, secret):
+    """Does this text hold a key, or a good part of one?"""
+    text = str(text).casefold()
+    return any(form in text or (sure and len(text) >= 6 and text in form) for forms, sure in secret for form in forms)
 
 
 def readings(data, page=""):
-    """[{path, label, unit, type, value}] of an answer."""
-    out, private = [], secrets_in(page)
+    """[{path, label, unit, said, type, value}] of an answer."""
+    out, secret = [], secrets_in(page)
     for path, raw, _ in leaves(data):
         got = value_of(raw)
-        if any(word in str(part) for word in private for part in path + (raw,)):
-            continue
         if got is None or (path and isinstance(path[-1], str) and path[-1] in TELL_APART + WHO):
             continue
-        if all(isinstance(step, (int, str)) and (isinstance(step, int) or fair(step, 100)) or isinstance(step, list) and fair(str(step[1]), 60) for step in path):
-            out.append({"path": list(path), "label": label_of(path), "unit": unit_of(data, path, got[1]) if not isinstance(got[0], bool) else "",
-                        "type": "boolean" if isinstance(got[0], bool) else "number", "value": got[0]})
+        switch = isinstance(got[0], bool)
+        unit, said = ("", "") if switch else units(data, path, got[1])
+        if any(private(t, secret) for t in [x for step in path for x in (step if isinstance(step, list) else [step])] + [raw, unit, said]):
+            continue
+        if fair_path(list(path)):
+            out.append({"path": list(path), "label": label_of(path), "unit": unit, "said": said, "type": "boolean" if switch else "number", "value": got[0]})
         if len(out) == MOST_SHOWN:
             break
     return out
@@ -176,7 +215,7 @@ def who_is_it(data):
     """[path, value] by which the device says who it is, or None."""
     for path, value, _ in leaves(data):
         if len(path) <= 3 and path and all(isinstance(step, str) for step in path) and path[-1].lower() in WHO and isinstance(value, (str, int)) and not isinstance(value, bool) \
-                and 4 <= len(str(value)) <= 80 and len(set(str(value))) > 1:
+                and fair_path(list(path)) and 4 <= len(str(value)) <= 80 and len(set(str(value))) > 1:
             return [list(path), value]
     return None
 
@@ -197,7 +236,8 @@ def must(good):
 def fair_path(path):
     return isinstance(path, list) and len(path) <= DEEPEST + 1 and all(
         fair(step, 100) or (isinstance(step, int) and not isinstance(step, bool) and 0 <= step < MOST_SHOWN)
-        or (isinstance(step, list) and len(step) == 2 and step[0] in TELL_APART and isinstance(step[1], (str, int)) and not isinstance(step[1], bool)) for step in path)
+        or (isinstance(step, list) and len(step) == 2 and step[0] in TELL_APART and isinstance(step[1], (str, int)) and not isinstance(step[1], bool)
+            and fair(str(step[1]), 60)) for step in path)
 
 
 def check_settings(settings):
@@ -261,7 +301,7 @@ class Page:
         for p in self.d["points"]:
             try:
                 got = value_of(follow(data, p["path"]))
-                if got and isinstance(got[0], bool) == (p["type"] == "boolean") and (p["type"] == "boolean" or unit_of(data, p["path"], got[1]) == p["said"]):
+                if got and isinstance(got[0], bool) == (p["type"] == "boolean") and (p["type"] == "boolean" or units(data, p["path"], got[1])[1] == p["said"]):
                     out[p["key"]] = (p["label"], p["unit"], got[0], 0 if self.d["fresh"] else None)
             except ODD:
                 pass
@@ -297,14 +337,9 @@ def start(settings, folder, log):
 # The questions
 # --------------------------------------------------------------------------- #
 
-def key_for(label, taken):
-    key = first = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")[:34].strip("_") or "value"
-    n = 1
-    while key in taken:
-        n += 1
-        key = "%s_%d" % (first, n)
-    taken.add(key)
-    return key
+def key_for(label):
+    """With a random part, so that no other reading ever gets the name of one that was dropped."""
+    return "%s_%s" % (re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")[:30].strip("_") or "value", secrets.token_hex(4))
 
 
 def text(longest, otherwise=None):
@@ -336,9 +371,15 @@ def add(ask, devices, host, page):
     except (OSError,) + ODD as e:
         print("  Nothing was added: %s." % clean(str(e) if isinstance(e, OSError) else "it gives no proper answer"))
         return
+    hiding = len(readings(data)) - len(there)
+    if hiding:
+        print("  Left out, because they repeat a part of the address that may be a key: %d" % hiding)
     if not there:
         print("  Nothing was added: there is no number and nothing that is on or off in its answer.")
         return
+    if old and old["who"] and old["who"] != who:
+        print("  Another device has this address now, or it no longer says who it is. So this counts as a new one: add its readings in the app again.")
+    same_one = old and (not old["who"] or old["who"] == who)
     for i, r in enumerate(there, 1):
         print("  %d  %s: %s" % (i, r["label"], ("%s %s" % (show(r["value"]), r["unit"])).strip()))
 
@@ -347,15 +388,17 @@ def add(ask, devices, host, page):
         if len(picked) > MOST_POINTS:
             raise ValueError("Up to %d of one address." % MOST_POINTS)
         return picked
+    if old:
+        print("  Choose all that you want to have from now on, also those that you chose before.")
     picked = [there[n - 1] for n in ask("Which of these are readings that you want? (numbers such as 1 3 5-7, all, or empty for none): ", some)]
     if not picked:
         print("  Nothing was %s." % ("changed" if old else "added"))
         return
     name = ask("What do you call this device?%s " % (" (empty for %s)" % old["name"] if old else ""), text(40, old["name"] if old else None))
-    before = {json.dumps(p["path"]): p for p in old["points"]} if old else {}
-    points, taken = [], {p["key"] for p in before.values()}  # the name of a reading never goes to another one
+    before = {json.dumps(p["path"]): p for p in old["points"]} if same_one else {}
+    points = []
     if len(picked) > MOST_NAMED:
-        print("  They keep the names shown above. Ask for up to %d at a time to give your own." % MOST_NAMED)
+        print("  With more than %d, they keep the names shown above. You can change names and units when you add them in the app." % MOST_NAMED)
     for r in picked:
         p = before.get(json.dumps(r["path"]))
         label, unit = (p["label"], p["unit"]) if p else (r["label"], r["unit"])
@@ -363,13 +406,13 @@ def add(ask, devices, host, page):
             label = ask("Name of \"%s\", now %s (empty to keep it): " % (label, show(r["value"])), text(40, label))
             if not r["unit"] and r["type"] == "number":
                 unit = ask("  Its unit, such as °C (empty for %s): " % (unit or "none"), text(12, unit))
-        same = p and p["type"] == r["type"] and p["said"] == r["unit"]
-        points.append({"key": p["key"] if same else key_for(label, taken), "label": label, "path": r["path"], "unit": r["unit"] or unit, "said": r["unit"], "type": r["type"]})
+        same = p and p["type"] == r["type"] and p["said"] == r["said"]
+        points.append({"key": p["key"] if same else key_for(label), "label": label, "path": r["path"], "unit": r["unit"] or unit, "said": r["said"], "type": r["type"]})
     print("Some devices only pass on what others have measured, and go on showing the last value when one of those is silent.")
     fresh = ask("Does this device measure all of these itself, each time or all the time? (yes, or no if you don't know): ", yes_or_no)
     if not fresh:
         print("  Then the hub shows that the age of these readings is not known.")
-    d = {"id": old["id"] if old else "%s_%s" % (key_for(name, set())[:30].strip("_"), secrets.token_hex(4)), "name": name, "host": host, "page": page, "who": who, "fresh": fresh, "points": points}
+    d = {"id": old["id"] if same_one else key_for(name), "name": name, "host": host, "page": page, "who": who, "fresh": fresh, "points": points}
     if old:
         devices[devices.index(old)] = d
     else:

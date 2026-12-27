@@ -75,7 +75,7 @@ test('from the download to a live reading (pretend MQTT server, solar inverter a
   assert.ok(sun.length === 15 && sun.every(([name]) => /^modbus:sunny_roof_5_[0-9a-f]{8}\//.test(name)), JSON.stringify(sun));
   assert.deepEqual([sun[0][0].split('/')[1], ...sun[0].slice(1)], ['1.ac.power', 'Sunny Roof 5 Inverter power', 'W']);
   const weather = link.fields.find((f) => f.name.startsWith('json:'));
-  assert.match(weather.name, /^json:weather_[0-9a-f]{8}\/outside$/);
+  assert.match(weather.name, /^json:weather_[0-9a-f]{8}\/outside_[0-9a-f]{8}$/);
   assert.deepEqual([weather.suggest.label, weather.unit], ['Weather Outside', '°C']);
   for (const f of link.fields) assert.equal(f.value ?? null, null, 'no reading before the owner picks it');
   assert.equal((await owner.call('POST', `/api/links/${link.id}/fields`, { add: [...names(false), sun[0], [weather.name]].map(([name]) => ({ name })) })).status, 200);
