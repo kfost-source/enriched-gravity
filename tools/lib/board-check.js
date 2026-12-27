@@ -132,8 +132,12 @@ export async function boardChecks(fx, check, shots, axe) {
         if (source) await axeCheck(page, source);
         // With the keyboard: the same button moves it on, until it is at the end.
         await page.eval(`(document.querySelector('.arrange [data-key="level_0"] .down').focus(), 1)`);
-        await page.key('\uE007');
-        await page.key('\uE007');
+        const first = `document.querySelector('.arrange ul').innerText`;
+        for (let i = 0; i < 2; i++) {
+          const before = await page.eval(first);
+          await page.key('\uE007');
+          await page.until(`${first} !== ${JSON.stringify(before)}`, 'it has moved');
+        }
         assert.deepEqual(await page.eval(`[...document.querySelectorAll('.arrange ul')][0].innerText.split('\\n').map((x) => x.trim()).filter(Boolean)`), ['temperature', 'power', 'door', 'level', 'fan', 'valve'].map((x) => `Workshop ${x}`));
         assert.equal(await page.eval(`document.activeElement.getAttribute('aria-label')`), 'Move Workshop level down');
         await page.eval(`(document.querySelectorAll('.arrange .head .down')[0].click(), 1)`);
