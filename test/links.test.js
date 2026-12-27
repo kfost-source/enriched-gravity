@@ -139,6 +139,10 @@ test('every suggestion is a sensor the hub accepts, with the reading well inside
     ['Waited', 's', 0.25, 2], ['CO2', 'ppm', 742, 0], ['Power', 'W', 2140, 0], ['Odd', 'constructor', undefined, 1]]) assert.equal(suggest({ name: label, unit, value, type: 'number' }).precision, precision, `${label} ${value}`);
   assert.equal(suggest({ name: 'zigbee2mqtt/Tank sensor.waterTemp_1', value: 20, type: 'number' }).label, 'Tank sensor water Temp 1');
   assert.equal(suggest({ name: 'door', value: 1, type: 'boolean' }).type, 'boolean');
+  assert.equal(suggest({ name: 'door', type: 'boolean' }).labels, undefined, 'a name alone says nothing about which one is on');
+  const list = [...offered([['a', 'door'], ['b', 'moisture'], ['c', 'constructor'], ['d', 'rubbish'], ['e', 5]].map(([name, is]) => ({ name, type: 'boolean', class: is })).concat({ name: 'f', type: 'number', class: 'door' })).values()];
+  assert.deepEqual(list.map((f) => suggest(f).labels?.join()), ['Closed,Open', 'Dry,Wet', undefined, undefined, undefined, undefined]);
+  for (const f of list) validateChannels([suggest(f)]);
 });
 
 const make = async (owner, id, name = 'Weather station') => (await owner.call('POST', `/api/projects/${id}/links`, { name, connector: 'web' })).data;

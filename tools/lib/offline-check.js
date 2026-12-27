@@ -368,7 +368,10 @@ async function silentLink(fx, check) {
     const holdBack = () => page.eval(`(() => { window.__real = window.fetch; window.__held = []; window.fetch = (u, o) => (/\\/api\\/projects\\/[^/?]+$/.test(String(u)) && (o?.method ?? 'GET') === 'GET' ? new Promise((res, rej) => __held.push({ answer: () => res(__real(u, o)), fail: () => rej(new TypeError('connection lost')) })) : __real(u, o)); return 1; })()`);
     const letGo = () => page.eval('(window.fetch = __real, __held.forEach((x) => x.answer()), 1)');
     const off = `document.querySelector('${SWITCH}').disabled`;
-    const recovered = () => page.until(`${ready} && document.querySelector('.linkbar.hidden')`, 'the page to recover', 40_000);
+    const recovered = async () => {
+      await page.until(`${ready} && document.querySelector('.linkbar.hidden')`, 'the page to recover', 40_000);
+      await wait(800); // the list of what needs attention can come back with it, and that holds a setting back for a moment
+    };
     await check('presses: a setting that an "off" has overtaken does not make the page forget the time', async () => {
       await recovered();
       await holdBack();

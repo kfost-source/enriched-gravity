@@ -86,12 +86,13 @@ export function projectView(main, id, firstTab, known, saved = null) {
   const quietFor = (key) => (!project?.sim && project?.quiet?.[key]) || 0;
   const isFresh = () => hubNow() - lastData < FRESH_MS || (!project?.sim && Object.entries(project?.quiet || {}).some(([k, ms]) => hubNow() - times[k] < ms));
   const setLocked = (on) => { if (on && !locked) losses++; locked = on || !!saved; ctl?.onLock?.(); };
-  const widget = (c) => { const w = createWidget(c, { press, command, moved: () => performance.now() - movedAt < 700, sim: () => !!project.sim, losses: () => losses, off: () => offValue(c), safeUnknown: () => !!project.safeUnknown, quiet: () => quietFor(c.key), edit: tab === 'dashboard' && mayAdd() ? editChannel : null }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
+  const widget = (c) => { const w = createWidget(c, { press, command, moved: () => justMoved(), sim: () => !!project.sim, losses: () => losses, off: () => offValue(c), safeUnknown: () => !!project.safeUnknown, quiet: () => quietFor(c.key), edit: tab === 'dashboard' && mayAdd() ? editChannel : null }, saved ? null : openChart, !!saved); w.lock(locked); return w; };
   // The hub's own clock minus this page's stopwatch, as [when heard, difference]; empty until the hub has
   // said. A message that came late makes the difference too small, so the largest of the last minute counts.
   let clocks = [], lastPress = 0, movedAt = -Infinity, marked = { key: '', at: -Infinity };
   /** Something came into sight or went by itself, so that the controls below it are in another place than a moment ago. */
   const pageMoved = () => { movedAt = performance.now(); };
+  const justMoved = () => { const ms = performance.now() - movedAt; return ms >= 0 && ms < 700; }; // a stopwatch that was set back must not hold presses for long
   const hearClock = (d) => {
     const t = performance.now();
     if (Number.isFinite(d?.clock)) clocks = [...clocks.filter(([at]) => t - at < 60_000), [t, d.clock - t]];
@@ -531,13 +532,17 @@ export function projectView(main, id, firstTab, known, saved = null) {
     if (asked) history.replaceState(null, '', location.hash.split('?')[0]);
     if (sought) boardFind = '';
     if (project.hidden?.includes(sought)) showAll = true;
+    const attention = attentionList((key) => {
+      if (boardFind) { boardFind = ''; showAll ||= project.hidden?.includes(key); drawTab(); } else if (project.hidden?.includes(key) && !showAll) { showAll = true; hiding?.look(); }
+      marked = { key, at: performance.now() };
+      seek(key);
+    });
+    body.append(attention.el);
     const tools = project.channelDefs.length > MANY ? boardTools() : null, hiding = hiddenOnes();
     if (hiding && !tools) body.append(h('div.row.wrap.board-tools', hiding.el, addButtons()));
     if (sought) requestAnimationFrame(() => {
-      const card = body.querySelector(`.widget[data-key="${sought}"]`);
       if (asked) marked = { key: sought, at: performance.now() };
-      card?.classList.add('sought');
-      card?.scrollIntoView({ block: 'center' });
+      seek(sought);
     });
     /** Whoever is typing in the search goes on typing. */
     const redraw = () => {
@@ -545,13 +550,59 @@ export function projectView(main, id, firstTab, known, saved = null) {
       drawTab();
       const find = at !== null && body.querySelector('.board-find');
       if (find) { find.focus({ preventScroll: true }); find.setSelectionRange(at, at); }
+      pageMoved();
     };
     return {
-      ...channelWidgets(namesIn(project), tools, hiding),
+      ...channelWidgets(namesIn(project), tools, hiding, attention),
       onDesign: () => { if (looks() !== channels) redraw(); else drawNoData(); },
       onNodes: () => { if (looks() !== channels) redraw(); else drawNoData(); },
       onSource: drawTab,
     };
+  }
+
+  /** Bring the card of a sensor into sight, and mark it. */
+  function seek(key) {
+    body.querySelector('.widget.sought')?.classList.remove('sought');
+    const card = body.querySelector(`.widget[data-key="${key}"]`);
+    if (!card) return;
+    card.classList.add('sought');
+    card.tabIndex = -1;
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ block: 'center' });
+  }
+
+  /**
+   * What needs attention, above everything else, and only while there is something: sensors that warn and sensors that have gone silent.
+   * Their cards stay where they are. @param onPick called with the key of the one that was pressed
+   */
+  function attentionList(onPick) {
+    const MOST = 6, list = h('ul'), more = h('p.small'), el = h('section.notice.warn.attention.hidden', { 'aria-label': 'Needs attention' }, icon('alert'), h('div.grow', h('b', 'Needs attention'), list, more));
+    let shown = '', rows = [], waiting = 0;
+    /** Nothing moves under a hand that is about to press a control, but not for longer than ten seconds. */
+    const busyHand = () => {
+      if (!body.querySelector('.widget.actuator:hover, .widget.actuator:focus-within')) return (waiting = 0) > 0;
+      waiting ||= performance.now();
+      return performance.now() - waiting < 10_000;
+    };
+    return { el, look(widgets) {
+      const all = locked || saved ? [] : [...widgets].map(([key, w]) => [key, w.needs()]).filter(([, x]) => x).sort(([, a], [, b]) => a.silent - b.silent);
+      const first = all.slice(0, MOST), now = JSON.stringify([first.map(([key]) => key), all.length]);
+      const early = !shown; // the cards are only being drawn
+      let tall = null;
+      const measure = () => { tall ??= el.offsetHeight; };
+      if (now !== shown) {
+        if (busyHand()) return;
+        measure();
+        shown = now;
+        waiting = 0;
+        rows = first.map(([key, x]) => ({ key, value: h('b.num'), why: h('span'), name: x.name }));
+        list.replaceChildren(...rows.map((r) => h('li', h('button', { type: 'button', 'data-look': r.key, on: { click: () => onPick(r.key) } }, h('span', r.name), r.value, r.why))));
+        more.textContent = all.length > MOST ? `And ${all.length - MOST} more.` : '';
+        el.classList.toggle('hidden', !all.length);
+      }
+      first.forEach(([, x], i) => { for (const k of ['value', 'why']) if (rows[i][k].textContent !== x[k]) { measure(); rows[i][k].textContent = x[k]; } });
+      if (tall !== null && !early && el.offsetHeight !== tall) pageMoved(); // only "off" is sent for a moment: a finger can't be seen before it touches
+    } };
   }
 
   /** What the owner has hidden, or null. An output is hidden only while it is sure to be off. */
@@ -559,7 +610,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     if (!project.hidden?.length) return null;
     const cards = [], text = h('span.small.muted', { role: 'status' }), button = h('button.btn.sm', { type: 'button', 'data-hidden': true, on: { click: () => { showAll = !showAll; look(); } } });
     const isOff = (c) => !saved && !locked && !project.safeUnknown && values[c.key] === offValue(c) && hubNow() - times[c.key] < FRESH_MS;
-    let after = () => {};
+    let after = () => {}, drawn = false;
     function look() {
       let n = 0, changed = false;
       for (const { c, el } of cards) {
@@ -571,7 +622,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
       if (text.textContent !== said) text.textContent = said;
       button.textContent = showAll ? 'Hide again' : 'Show';
       button.classList.toggle('hidden', !n);
-      if (changed) { pageMoved(); after(); }
+      if (changed) { if (drawn) pageMoved(); after(); }
+      drawn = true; // before that, the cards are only being drawn
     }
     return { el: h('div.row', text, button), add: (c, el) => { if (project.hidden.includes(c.key)) { el.querySelector('.head > div').append(h('span.from', 'Hidden')); cards.push({ c, el }); } }, look, onChange: (f) => { after = f; } };
   }
@@ -637,7 +689,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   }
 
   /** A widget for each of these sensors and outputs, by group, and what keeps them up to date. */
-  function channelWidgets(defs, tools = null, hiding = null) {
+  function channelWidgets(defs, tools = null, hiding = null, attention = null) {
     const widgets = new Map();
     const groups = new Map(), sections = [];
     for (const c of defs) (groups.get(c.group) || groups.set(c.group, []).get(c.group)).push(c);
@@ -658,6 +710,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     hiding?.onChange(() => { for (const el of sections) el.classList.toggle('board-hidden', [...el.querySelectorAll('.widget')].every((w) => w.classList.contains('board-hidden'))); });
     if (hiding && tools) tools.top.children[1].after(hiding.el);
     hiding?.look();
+    attention?.look(widgets);
     tools?.filter();
     let open = true;
     /** A few at a time: quick on a slow connection without crowding out commands. */
@@ -697,12 +750,12 @@ export function projectView(main, id, firstTab, known, saved = null) {
     loadWhy();
     if (!saved) loadHistory(true); // a redraw may come from elsewhere; opening the tab is a touch, which counts
     return {
-      onLock: () => { widgets.forEach((w) => w.lock(locked)); hiding?.look(); },
+      onLock: () => { widgets.forEach((w) => w.lock(locked)); hiding?.look(); attention?.look(widgets); },
       onBack: () => { loadHistory(true); loadWhy(); },
       onAutomation: loadWhy,
       onSearch: () => hiding?.look(),
       onSync: () => { for (const [k, w] of widgets) if (times[k] !== undefined && times[k] !== w.time) w.update(values[k], times[k]); },
-      onTick: (now) => { widgets.forEach((w) => w.tick(now)); hiding?.look(); if (performance.now() > askAgain) loadWhy(); },
+      onTick: (now) => { widgets.forEach((w) => w.tick(now)); hiding?.look(); attention?.look(widgets); if (performance.now() > askAgain) loadWhy(); },
       onValues(v, t) {
         for (const [k, val] of Object.entries(v)) widgets.get(k)?.update(val, t);
         hiding?.look();

@@ -2,7 +2,7 @@
 // Dialogs for schedules, rules, limits and manual mode.
 import { h, clear, field, icon, segmented, select } from '../dom.js';
 import { formDialog, number, read } from '../plants/forms.js';
-import { amount, dayNames } from './words.js';
+import { dayNames, exact } from './words.js';
 
 /** "Off" when no safe value is set, as in server/limits.js: the value closest to 0. */
 const restValue = (c) => (c.type === 'boolean' ? 0 : Math.min(c.max, Math.max(c.min, 0)));
@@ -29,7 +29,7 @@ function valueInput(c, value, label = 'Set it to') {
     return { el: h('div.field', h('span', label), segmented([['1', 'On'], ['0', 'Off']], String(v), (x) => (v = Number(x)))), get: () => v };
   }
   const n = number({ min: c.min, max: c.max, step: c.step || 'any', value: value ?? c.max });
-  return { el: field(`${label}${c.unit ? ` (${c.unit})` : ''}`, n, `${amount(c, c.min)} to ${amount(c, c.max)}`), get: () => need(read(n, label), label) };
+  return { el: field(`${label}${c.unit ? ` (${c.unit})` : ''}`, n, `${exact(c, c.min)} to ${exact(c, c.max)}`), get: () => need(read(n, label), label) };
 }
 const need = (v, label) => {
   if (v === null || v === undefined) throw new Error(`${label}: enter a value.`);
@@ -97,7 +97,7 @@ export function ruleDialog({ program: p, outputs, sensors, limits, batches, save
     clear(condition);
     if (sensor.type === 'boolean') {
       when = q?.when ?? 'on';
-      condition.append(h('div.field', h('span', `While ${sensor.label} is`), segmented([['on', 'On'], ['off', 'Off']], when, (v) => (when = v))));
+      condition.append(h('div.field', h('span', `While ${sensor.label} is`), segmented([['on', sensor.labels?.[1] ?? 'On'], ['off', sensor.labels?.[0] ?? 'Off']], when, (v) => (when = v))));
       getCondition = () => ({ when });
       return;
     }
@@ -155,7 +155,7 @@ export function limitsDialog({ output: c, limits: L = {}, channels, save, zone }
       clear(box);
       if (sensor.type === 'boolean') {
         let block = q?.block ?? 'off';
-        box.append(h('div.field', h('span', 'it is'), segmented([['off', 'Off'], ['on', 'On']], block, (v) => (block = v))));
+        box.append(h('div.field', h('span', 'it is'), segmented([['off', sensor.labels?.[0] ?? 'Off'], ['on', sensor.labels?.[1] ?? 'On']], block, (v) => (block = v))));
         get = () => ({ sensor: sensor.key, block });
         return;
       }

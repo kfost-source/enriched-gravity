@@ -533,6 +533,7 @@ class Finding(unittest.TestCase):
     def test_a_contact_with_true_and_false(self):
         found = self.one("homeassistant/binary_sensor/0x2/contact/config", {"device_class": "door", "payload_on": False, "payload_off": True, "stat_t": "zigbee2mqtt/door", "val_tpl": "{{ value_json.contact }}", "avty": BRIDGE[:1], "dev": {"name": "Door"}})
         self.assertEqual((found["settings"]["on"], found["settings"]["off"], found["label"], found["driver"]), ("false", "true", "Door door", "mqtt_contact"))
+        self.assertEqual(found["class"], "door")
 
     def test_esphome_with_short_names(self):
         found = self.one("homeassistant/switch/tank/pump/config", {"~": "tank", "name": "Pump", "stat_t": "~/switch/pump/state", "cmd_t": "~/switch/pump/command", "avty_t": "~/status", "dev": {"name": "Tank"}})

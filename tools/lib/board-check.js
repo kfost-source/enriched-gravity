@@ -123,7 +123,7 @@ export async function boardChecks(fx, check, shots, axe) {
         const open = async () => { await page.until(`(() => { const b = document.querySelector('[data-arrange]'); b?.click(); return !!b; })()`, 'the button'); await page.until(`document.querySelector('.modal .arrange')`); };
         const saved = async () => { await press('Save'); await page.until(`!document.querySelector('.modal')`, 'it is saved'); };
         /** Press the switches of outputs in the very moment when this comes into sight. */
-        const pressWhen = (key, ...outputs) => page.eval(`(() => { const e = document.querySelector('[data-key="${key}"]') ?? document.querySelector('${key}'), o = new MutationObserver(() => { if (!e.checkVisibility()) return; o.disconnect(); for (const k of ${JSON.stringify(outputs)}) document.querySelector('.widget[data-key="' + k + '"] .switch').click(); }); o.observe(e, { attributes: true, attributeFilter: ['class'] }); return 1; })()`);
+        const pressWhen = (sel, ...outputs) => page.eval(`(() => { const o = new MutationObserver(() => { if (!document.querySelector('${sel}')?.checkVisibility()) return; o.disconnect(); for (const k of ${JSON.stringify(outputs)}) document.querySelector('.widget[data-key="' + k + '"] .switch').click(); }); o.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }); return 1; })()`);
         await page.goto(`${hub.origin}/#/p/${p.id}/dashboard`);
         await page.until(`${card('door_1')}`);
         await open();
@@ -158,7 +158,7 @@ export async function boardChecks(fx, check, shots, axe) {
         if (shots) await page.screenshot(path.join(shots, `${size}-arranged.png`));
         if (source) await axeCheck(page, source);
         // An output that goes on by itself comes back into sight, and goes away again.
-        await pressWhen('fan_2', 'fan_1');
+        await pressWhen('.widget[data-key="fan_2"]', 'fan_1');
         await hub.call('POST', `/api/projects/${p.id}/commands`, { channel: 'fan_2', value: 1, source: 'simulation', pressed: Date.now() });
         await page.until(`${card('fan_2')}.checkVisibility() && document.querySelector('.board-tools').innerText.includes('2 hidden')`, 'the fan that is on');
         assert.match(await page.eval(`${card('fan_1')}.innerText`), /Not sent: the page has just moved/, 'a press in the moment when it moves');
@@ -179,6 +179,16 @@ export async function boardChecks(fx, check, shots, axe) {
         await page.until(`${card('level_2')}.checkVisibility() && ${card('level_2')}.innerText.includes('Hidden')`, 'all are shown');
         await page.eval(`(document.querySelector('[data-hidden]').click(), 1)`);
         await page.until(`!${card('level_2')}.checkVisibility()`);
+        // The form changes how a number is shown.
+        await page.eval(`(${card('level_1')}.querySelector('[data-edit]').click(), 1)`);
+        await page.until(`document.querySelector('.modal')?.innerText.includes('Show it as')`);
+        const choose = (label, value) => page.eval(`(() => { const e = [...document.querySelectorAll('.modal .field')].find((f) => f.innerText.startsWith('${label}')).querySelector('select'); e.value = '${value}'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+        await choose('Show it as', 'stat');
+        await choose('Decimals', '3');
+        if (shots) await page.screenshot(path.join(shots, `${size}-looks.png`), true);
+        if (source) await axeCheck(page, source);
+        await saved();
+        await page.until(`!${card('level_1')}.querySelector('.levelbar') && /^\\d+\\.\\d{3} ?%/.test(${card('level_1')}.querySelector('.val').innerText)`, 'a number with three decimals');
         // "Undo" brings back the order and what was hidden.
         await open();
         await tick('level_2', 'temperature_0');
@@ -188,6 +198,32 @@ export async function boardChecks(fx, check, shots, axe) {
         await page.until(`${order}.startsWith('Pump station,Energy') && ${card('level_2')}.checkVisibility()`, 'it is shown');
         await page.until(`(() => { const b = [...document.querySelectorAll('.toast button, .toasts button')].filter((x) => x.innerText.trim() === 'Undo').at(-1); b?.click(); return !!b; })()`, '"Undo"');
         await page.until(`${order}.startsWith('Energy,Pump station') && !${card('level_2')}.checkVisibility()`, 'both are back');
+        await page.eval('(document.activeElement.blur(), 1)'); // after a dialog, the keyboard is back on the gear, which shows its tip
+        // What warns or is silent is listed above, also if it is hidden, and leads to its card.
+        const listed = `[...document.querySelectorAll('.attention:not(.hidden) li')].map((x) => x.innerText.replace(/\\s+/g, ' ')).join('; ')`, revision = async () => (await hub.call('GET', `/api/projects/${p.id}`)).project.revision;
+        assert.equal(await page.eval(listed), '', 'nothing needs attention');
+        await hub.call('POST', `/api/projects/${p.id}/commands`, { channel: 'fan_0', value: 1, source: 'simulation', pressed: Date.now() });
+        await page.until(`${card('fan_0')}.querySelector('.switch').getAttribute('aria-checked') === 'true'`, 'one that is on');
+        // Opening the dashboard is no movement: a press right after counts.
+        await page.goto(`${hub.origin}/#/alerts`);
+        await page.until(`!document.querySelector('.widget')`);
+        await page.eval(`(() => { const o = new MutationObserver(() => { const b = document.querySelector('.widget[data-key="fan_1"]:not(.stale) .switch'); if (b && !b.disabled) { o.disconnect(); b.click(); } }); o.observe(document.body, { subtree: true, childList: true, attributes: true }); location.hash = '#/p/${p.id}/dashboard'; return 1; })()`);
+        await page.until(`/Applied|Not sent/.test(${card('fan_1')}?.innerText)`, 'an answer to a press right after the dashboard opens');
+        assert.doesNotMatch(await page.eval(`${card('fan_1')}.innerText`), /just moved/); // it may say that the page is still connecting
+        await hub.call('POST', `/api/projects/${p.id}/commands`, { channel: 'fan_1', value: 0, source: 'simulation', pressed: Date.now() });
+        await page.until(`${card('fan_1')}.querySelector('.switch').getAttribute('aria-checked') === 'false'`, 'off again');
+        await pressWhen('.attention', 'fan_0', 'fan_1');
+        await hub.call('PATCH', `/api/projects/${p.id}/channels/level_2`, { revision: await revision(), channel: { warnLow: 90 } });
+        await page.until(`/^Battery room level \\d+\\.\\d ?% Too low: under 90 %$/.test(${listed})`, 'the list');
+        assert.match(await page.eval(`${card('fan_1')}.innerText`), /Not sent: the page has just moved/, 'a press in the moment when the list appears');
+        await page.until(`${card('fan_0')}.innerText.includes('Applied') && ${card('fan_0')}.querySelector('.switch').getAttribute('aria-checked') === 'false'`, '"off" is always sent');
+        assert.ok(!(await page.eval(`${card('level_2')}.checkVisibility()`)), 'it is hidden');
+        if (shots) await page.screenshot(path.join(shots, `${size}-attention.png`));
+        if (source) await axeCheck(page, source);
+        await page.eval(`(document.querySelector('.attention button').click(), 1)`);
+        await page.until(`${card('level_2')}.checkVisibility() && document.activeElement === ${card('level_2')}`, 'its card');
+        await hub.call('PATCH', `/api/projects/${p.id}/channels/level_2`, { revision: await revision(), channel: { warnLow: 20 } });
+        await page.until(`${listed} === ''`, 'nothing to look at any more');
         // An alert leads to a hidden one.
         await page.goto(`${hub.origin}/#/alerts`);
         await page.goto(`${hub.origin}/#/p/${p.id}/dashboard?show=level_2`);

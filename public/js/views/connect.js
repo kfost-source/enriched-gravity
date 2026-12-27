@@ -115,7 +115,7 @@ export function connectSection(host, app) {
       add.disabled = !chosen.size;
     };
     const shows = new Map(); // name -> writes the value into its element, so that a new one does not redraw what is being typed
-    const text = (f) => (f.value === null ? (f.type === 'boolean' ? 'On or off' : f.suggest.unit) : f.type === 'boolean' ? (f.value ? 'On' : 'Off') : withUnit({ ...f.suggest, unit: f.unit || f.suggest.unit }, f.value));
+    const text = (f) => (f.value === null ? (f.type === 'boolean' ? `${f.suggest.labels?.[1] ?? 'On'} or ${(f.suggest.labels?.[0] ?? 'off').toLowerCase()}` : f.suggest.unit) : f.type === 'boolean' ? withUnit(f.suggest, f.value) : withUnit({ ...f.suggest, unit: f.unit || f.suggest.unit }, f.value));
 
     /** Of those with one name, the first may keep it. */
     function mindNames() {

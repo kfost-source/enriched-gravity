@@ -169,6 +169,10 @@ try {
       const W = `.widget[data-key="${pump.key}"]`, press = () => page.eval(`document.querySelector('${W} .switch').click()`);
       // Several presses at a fixed pace, made within the page: on a busy computer, each call from here takes too long.
       const presses = (...pauses) => page.eval(`(async () => { for (const ms of ${JSON.stringify(pauses)}) { await new Promise((r) => setTimeout(r, ms)); document.querySelector('${W} .switch').click(); } return 1; })()`);
+      // New readings, so that no sensor goes silent meanwhile: the list of those moves the page, and holds a press back.
+      await report({ [sensor.key]: near(0.6), [pump.key]: 0 });
+      await page.until(`!document.querySelector('.widget[data-key="${sensor.key}"]').classList.contains('stale')`, 'the new reading');
+      await wait(800);
       // Answers are made up and slow, and what is sent is written down.
       await page.eval(`(() => { const real = window.fetch; window.__sent = []; window.__answer = { status: 200, body: { status: 'sent', source: 'live hardware' } };
         window.fetch = async (u, o) => { if (!String(u).endsWith('/commands')) return real(u, o); __sent.push({ ...JSON.parse(o.body), at: performance.now() }); await new Promise((r) => setTimeout(r, 600)); return new Response(JSON.stringify(__answer.body), { status: __answer.status, headers: { date: new Date().toUTCString() } }); }; return 1; })()`);

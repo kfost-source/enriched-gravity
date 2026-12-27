@@ -42,7 +42,7 @@ WAITING = ".next"          # devices.json with new switches, until they are appr
 LONGEST_NAME = 120
 MOST_FOUND = 200           # sensors offered to the hub
 FOUND_BYTES = 20 * 1024    # a whole message may have 32 KiB
-DEVICE_BYTES = 8 * 1024    # besides, for the names of their devices
+DEVICE_BYTES = 8 * 1024    # besides, for the names of their devices and the like
 AGAIN_SECONDS = 10         # before an unanswered list is sent again
 EMPTY_SECONDS = 30         # after the start, before an empty list means that there is nothing
 CLOSE_SECONDS = 3          # for the sources to end
@@ -160,7 +160,7 @@ class Home:
         elif not f["name"].startswith(key + ":") or len(f["name"].encode("utf-16-le", "replace")) > 2 * LONGEST_NAME or f["name"] != f["name"].strip() or any(hidden(c) for c in f["name"]):
             problem = "a sensor with a name that the hub does not take"
         else:
-            return dict({k: v for k, v in f.items() if k != "device" or isinstance(v, str)}, source=key, label=f["label"][:60], unit=f["unit"][:12])
+            return dict({k: v for k, v in f.items() if k not in ("device", "class") or isinstance(v, str)}, source=key, label=f["label"][:60], unit=f["unit"][:12])
         if problem not in self.odd.setdefault(key, set()):
             self.odd[key].add(problem)
             self.log("[home] %s: left out %s: %s" % (key, problem, clean(str(f))[:200]))
@@ -207,12 +207,13 @@ class Home:
         return {k: f[k] for k in ("name", "label", "unit", "type")}
 
     def listed(self):
-        """The list for the hub, with the device of each sensor as far as there is room. It is only the group that the dashboard begins with."""
+        """The list for the hub, with the device of each sensor and what an on/off one stands for, as far as there is room. Both only say how the dashboard begins."""
         out, room = [], DEVICE_BYTES
         for f in self.offered.values():
-            item, device = self.public(f), clean(f.get("device") or "")[:40].strip()
-            room -= len(json.dumps({"device": device})) if device else 0
-            out.append(dict(item, device=device) if device and room >= 0 else item)
+            more = {"device": clean(f.get("device") or "")[:40].strip(), "class": f.get("class") if f["type"] == "boolean" else None}
+            more = {k: v for k, v in more.items() if v}
+            room -= len(json.dumps(more))
+            out.append(dict(self.public(f), **more) if room >= 0 else self.public(f))
         return out
 
     def value(self, name):
