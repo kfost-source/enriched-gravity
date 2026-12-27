@@ -807,6 +807,7 @@ details.data summary { cursor: pointer; color: var(--muted); }
   /* The value always stands in the same place, whatever is drawn with it. */
   .widget .head { min-height: 34px; }
   .widget.sensor .body { gap: 8px; flex-wrap: wrap; } .widget.sensor .body > .val { order: -1; flex: 1 1 100%; } .widget.sensor .body:has(.levelbar) { flex-wrap: nowrap; align-items: flex-start; } .widget.sensor .body:has(.levelbar) > .val { flex: 1; }
+  .compact .widget.sensor .body > .val, .compact .widget.sensor .body:has(.levelbar) > .val { order: 2; flex: none; }
   .widget .gauge { width: 72px; height: 60px; }
   .levelbar { height: 60px; }
   .chart-stats { grid-template-columns: 1fr 1fr; }

@@ -179,7 +179,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
   function freshness(now) {
     if (off) nameOff();
     const old = saved || !lastT || now - lastT > Math.max(STALE_MS, to.quiet?.() || 0);
-    if (old && (saved || ch.kind === 'sensor')) state.textContent = lastT ? `Last reading ${ago(lastT)}` : last === null ? 'No reading yet' : 'Age not known yet: waiting for the next message';
+    if (old && (saved || ch.kind === 'sensor')) state.textContent = lastT ? `Last reading ${ago(lastT)}` : last === null ? 'No reading yet' : 'Not known how old this is';
     if (!saved && ch.kind !== 'sensor') age.textContent = !old ? '' : lastT ? `Last confirmed ${ago(lastT)}` : 'Not confirmed yet';
     if (old === stale) return;
     stale = old;
@@ -198,7 +198,8 @@ export function createWidget(ch, to, onOpen, saved = false) {
       freshness(hubNow());
       show(v);
       if (stale) freshness(hubNow());
-      if (t) spark?.add(t, v); // null: nobody knows how old it is
+      if (t) spark?.add(t, v);
+      else spark?.timeless();
     },
     history(points) {
       spark?.history(points);

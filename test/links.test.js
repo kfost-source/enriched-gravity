@@ -134,6 +134,9 @@ test('every suggestion is a sensor the hub accepts, with the reading well inside
     const [ok] = validateChannels([c]);
     if (value !== undefined) assert.ok(value >= ok.min && value < ok.max, `${name}: ${ok.min}..${ok.max}`);
   }
+  // A program at home sends no value before the owner picks it, and 0.04 kWh must not become 0.0 then.
+  for (const [label, unit, value, precision] of [['Energy', 'kWh', undefined, 2], ['Voltage', 'V', undefined, 2], ['pH', '', undefined, 2], ['CO2', 'ppm', undefined, 0], ['Chlorine', 'ppm', undefined, 1], ['Uptime', 's', undefined, 0], ['Energy', 'kWh', 12345.6, 2],
+    ['Waited', 's', 0.25, 2], ['CO2', 'ppm', 742, 0], ['Power', 'W', 2140, 0], ['Odd', 'constructor', undefined, 1]]) assert.equal(suggest({ name: label, unit, value, type: 'number' }).precision, precision, `${label} ${value}`);
   assert.equal(suggest({ name: 'zigbee2mqtt/Tank sensor.waterTemp_1', value: 20, type: 'number' }).label, 'Tank sensor water Temp 1');
   assert.equal(suggest({ name: 'door', value: 1, type: 'boolean' }).type, 'boolean');
 });

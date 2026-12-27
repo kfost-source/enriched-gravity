@@ -41,6 +41,7 @@ export async function boardChecks(fx, check, shots, axe) {
         assert.ok(await page.eval(`!!document.querySelector('.board.compact')`), 'so many are compact from the start');
         const height1 = await page.eval('document.documentElement.scrollHeight');
         assert.ok(await page.eval('document.documentElement.scrollWidth <= innerWidth'), 'it scrolls sideways');
+        for (const key of ['temperature_0', 'level_0', 'power_0']) assert.ok(await page.eval(`(() => { const [n, v] = ['.head span', '.val'].map((q) => ${card(key)}.querySelector(q).getBoundingClientRect()); return v.left >= n.right && v.top < n.bottom && v.bottom > n.top; })()`), `${key}: the value stands beside the name`);
         assert.deepEqual(await page.eval(`${seen}.filter((w) => w.querySelector('.head span').scrollWidth > w.querySelector('.head span').clientWidth + 1).length`), 0, 'no name is cut off');
         // Each has its button to change it, in the first line at the right edge, and it opens the form.
         assert.deepEqual(await page.eval(`${seen}.filter((w) => { const b = w.querySelector('[data-edit]')?.getBoundingClientRect(), r = w.getBoundingClientRect(); return !b || b.top > r.top + 20 || r.right - b.right > 12 || b.width < 24; }).map((w) => w.dataset.key)`), []);
@@ -73,7 +74,7 @@ export async function boardChecks(fx, check, shots, axe) {
         await page.until(`${card('fan_0')}.innerText.includes('The controller did not carry this out: the door is open')`);
         // A reading that says itself that nobody knows how old it is.
         await report({ level_3: [47, null] });
-        await page.until(`${card('level_3')}.classList.contains('stale') && ${card('level_3')}.innerText.includes('Age not known yet')`, 'the unknown age');
+        await page.until(`${card('level_3')}.classList.contains('stale') && ${card('level_3')}.innerText.includes('Not known how old')`, 'the unknown age');
         assert.match(await page.eval(`${card('level_3')}.innerText`), /47/);
         assert.deepEqual(await edge('level_3'), ['solid', true]);
         assert.ok(await page.eval(`${card('level_3')}.querySelector('.state').checkVisibility()`));
