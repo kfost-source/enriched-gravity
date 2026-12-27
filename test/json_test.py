@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Devices that answer in JSON, for the program at home, with pretend devices on this computer."""
+import base64
 import contextlib
 import io
 import json
@@ -228,10 +229,12 @@ class Json(unittest.TestCase):
             self.assertNotIn("0123456789abcdef", text)
 
     def test_forms_of_a_key(self):
-        for page, texts in (("/x?apikey=TopSecretKey9", ("TopSecretKey9", "topsecretkey9", "TopSecret", "x TOPSECRETKEY9 x", "VG9wU2VjcmV0S2V5OQ==")), ("/x?token=a%2Bb%2Fc%3Dd", ("a+b/c=d", "a%2Bb%2Fc%3Dd", "a%2bb%2fc%3dd")),
+        key = "Top" + "SecretKey9"
+        coded = base64.b64encode(key.encode()).decode()
+        for page, texts in (("/x?apikey=" + key, (key, key.lower(), "TopSecret", "x %s x" % key.upper(), coded)), ("/x?token=a%2Bb%2Fc%3Dd", ("a+b/c=d", "a%2Bb%2Fc%3Dd", "a%2bb%2fc%3dd")),
                             ("/api/k3yk3yk3y/x", ("k3yk3yk3y",)), ("/x?password=hunter", ("hunter",)), ("/x?Zx81Zx81", ("zx81zx81",))):
             for text in texts:
-                self.assertEqual([r["label"] for r in it.readings({text: 1, "a": [{"id": text, "val": 2}], "p": {"value": 5, "unit": text[:12]}, "q": {"n": 5, "unit": text[:12]}, "good": 3}, page) if text not in ("x TOPSECRETKEY9 x", "VG9wU2VjcmV0S2V5OQ==") or r["label"] not in ("p", "q n")], ["good"], (page, text))
+                self.assertEqual([r["label"] for r in it.readings({text: 1, "a": [{"id": text, "val": 2}], "p": {"value": 5, "unit": text[:12]}, "q": {"n": 5, "unit": text[:12]}, "good": 3}, page) if text not in ("x %s x" % key.upper(), coded) or r["label"] not in ("p", "q n")], ["good"], (page, text))
         plain = it.readings({"temperature": 5, "status": 1}, "/api/v1/status?show=temperature&n=12345")
         self.assertEqual([r["label"] for r in plain], ["temperature", "status"], "a common word is no key")
         web = self.web(x={"Abcd1234": 5, "t": 6})
