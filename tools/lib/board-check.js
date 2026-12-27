@@ -166,6 +166,10 @@ export async function boardChecks(fx, check, shots, axe) {
         await press('Cancel');
         for (const channel of ['fan_1', 'fan_2']) await hub.call('POST', `/api/projects/${p.id}/commands`, { channel, value: 0, source: 'simulation', pressed: Date.now() });
         await page.until(`!${card('fan_2')}.checkVisibility()`, 'it is hidden again');
+        // While some are hidden, the emergency stop still floats at the end of the page and can be pressed.
+        await page.eval('(scrollTo(0, document.body.scrollHeight), 1)');
+        await page.until(`(() => { const r = document.querySelector('.estop button').getBoundingClientRect(); return scrollY > 200 && r.height > 0 && !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.estop'); })()`, 'the emergency stop at the end of the page');
+        await page.eval('(scrollTo(0, 0), 1)');
         await page.eval(`(document.querySelector('[data-hidden]').click(), 1)`);
         await page.until(`${card('level_2')}.checkVisibility() && ${card('level_2')}.innerText.includes('Hidden')`, 'all are shown');
         await page.eval(`(document.querySelector('[data-hidden]').click(), 1)`);
@@ -186,6 +190,15 @@ export async function boardChecks(fx, check, shots, axe) {
         assert.ok(!(await page.eval('location.hash')).includes('?'));
         await hub.call('PATCH', `/api/projects/${p.id}/channels/level_1`, { revision: (await hub.call('GET', `/api/projects/${p.id}`)).project.revision, channel: { label: 'Another name' } });
         await page.until(`document.querySelector('main').innerText.includes('Another name') && ${card('level_2')}.classList.contains('sought')`, 'it is still marked when the page is drawn again');
+        await page.eval(`(location.hash = '#/p/${p.id}/dashboard?show=temperature_1', 1)`);
+        await page.until(`${card('temperature_1')}.classList.contains('sought') && !location.hash.includes('?')`, 'another one, from the dashboard itself');
+        // A group of which everything is hidden goes with its heading.
+        const now = (await hub.call('GET', `/api/projects/${p.id}`)).project;
+        await hub.call('POST', `/api/projects/${p.id}/arrange`, { revision: now.revision, order: now.channelDefs.map((c) => ({ key: c.key, group: c.group })), hidden: ['power_1', 'power_2'] });
+        await page.goto(`${hub.origin}/#/alerts`);
+        await page.goto(`${hub.origin}/#/p/${p.id}/dashboard`);
+        await page.reload();
+        await page.until(`document.querySelector('[data-hidden]') && !${card('power_1')}.checkVisibility() && ${order} === 'Pump station,Workshop,Battery room'`, 'the group and its heading are gone');
         await page.close();
       });
     }
