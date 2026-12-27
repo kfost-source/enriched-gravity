@@ -427,10 +427,11 @@ meters, or a small program of your own. [The program at home](#the-program-at-ho
 Good to know:
 
 - **Give an address that only shows something.** The program opens it every 5 seconds while the hub uses its readings. With some devices, opening an address switches something.
-  The addresses of that kind that Shelly, Tasmota and WLED use are refused, but no program can know all of them.
+  Those that Shelly, Tasmota and WLED are known for are refused, but no program can know all of them.
 - **Only what you type is opened:** a number address in your own network that begins with `http://`. The hub can neither give nor see an address, and if a device points to
   another one, the program doesn't go there. Addresses with `https://` and devices that want a user name and a password can't be read yet.
-- **A key in the address** stays on this computer, in `home.json`. It isn't shown again or sent to the hub, and parts of the answer that repeat it are left out. Without encryption, others in your network could read it.
+- **A key in the address** stays on this computer, in `home.json`. It isn't shown again or sent to the hub. If the answer repeats it, those parts are left out
+  as far as the program can recognize them: look at the list before you choose. Without encryption, others in your network could read it.
 - **How old a reading is:** some devices only pass on what others have measured, and go on showing the last value when one of those is silent. No program can see that from outside, so it asks you.
   If you say no, or don't know, the hub shows the age of these readings as unknown, and they don't count for conditions such as "no pump while the tank is low".
 - **When something changes:** a value whose unit or kind is another one than when you chose it is no reading any more, nor is one that is missing. In a list, the program goes by the
