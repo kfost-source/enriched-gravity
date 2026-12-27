@@ -448,7 +448,7 @@ from section 4 that fits the equipment, and a "test" step that checks every chan
 Everything starts on the project's Hardware tab, which shows the steps for each way. Choose the simplest one that fits, and
 don't write a program where one of these does the work:
   Wi-Fi plugs and sensors (Shelly, Tasmota and similar), Home Assistant, MQTT devices (also Zigbee through Zigbee2MQTT), and
-  solar inverters, batteries and power meters over Modbus, any device in the same home with a web address that answers in JSON: the ready-made program hardware/home.py runs on a computer in the
+  solar inverters, batteries and power meters over Modbus, ESPHome devices with web_server, any device in the same home with a web address that answers in JSON: the ready-made program hardware/home.py runs on a computer in the
   same home (also a Raspberry Pi), finds what is there, and the owner picks the readings in the app. No code is needed.
   Equipment and services that can send a web request by themselves: the app makes a secret address, and the owner picks the readings.
   A small board (ESP32 and similar): one command on a computer with a USB cable sets it up with MicroPython and its sensors.

@@ -341,7 +341,7 @@ export function connectSection(host, app) {
           h('span', 'Choose a computer near the equipment that stays on, such as a Raspberry Pi. It needs Python 3.8 or newer, and nothing else.'),
           h('span', 'Get the program and unpack it there: ', download()),
           lines(),
-          'The program asks what you have, such as an MQTT server, Wi-Fi plugs, a solar inverter, Home Assistant or another device with readings at a web address, and shows what it finds. After your yes it sends the names, and you choose here.',
+          'The program asks what you have, such as an MQTT server, Wi-Fi plugs, a solar inverter, Home Assistant, ESPHome or another device with readings at a web address, and shows what it finds. After your yes it sends the names, and you choose here.',
         ]),
         h('p.hint', 'To start the program again later, run the same line without the address and the code. It does not start with the computer by itself: DEVICES.md in the download shows how to set that up.'),
         session.state.home ? h('p.hint', `This is the hub’s address for your home network. The download brings the certificate for it. On the hub’s own computer, use ${session.state.origin} instead.`) : null),
@@ -451,7 +451,7 @@ export function connectSection(host, app) {
   host.append(h('section.card.connect', h('span.eyebrow', 'Connect equipment'), h('h2', more ? 'Your equipment' : 'How do the readings get here?'), list, more ? h('h3', 'Connect more') : null,
     h('div.choices',
       way('wave', 'It sends them itself', 'Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, a script, or any service with webhooks.', 'You get a secret address for it', newAddress),
-      way('device', 'A program fetches them', 'For Home Assistant, Zigbee2MQTT, ESPHome, Tasmota and others that use MQTT, Wi-Fi plugs and sensors such as Shelly, solar inverters, batteries and power meters, and any device at home that shows its readings in JSON at a web address. It runs on a computer near them and finds them. No ports to open. Switches it finds are chosen and approved on that computer. Then this page offers to add them.', 'You get a one-time code', () => pairDialog()),
+      way('device', 'A program fetches them', 'For Home Assistant, ESPHome, Zigbee2MQTT, Tasmota and others that use MQTT, Wi-Fi plugs and sensors such as Shelly, solar inverters, batteries and power meters, and any device at home that shows its readings in JSON at a web address. It runs on a computer near them and finds them. No ports to open. Switches it finds are chosen and approved on that computer. Then this page offers to add them.', 'You get a one-time code', () => pairDialog()),
       way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The way to go for equipment that is not smart by itself.', 'You get a key or a one-time code for it', addNode))));
   draw();
   return { addNode };

@@ -32,9 +32,10 @@ results() and value() never wait for the network: they run in the loop that talk
 A source only reads. Outputs need devices.json and an approval, see DEVICES.md.
 """
 
+import eg_esphome
 import eg_homeassistant
 import eg_json_home
 import eg_modbus_home
 import eg_wifi_home
 
-SOURCES = (eg_wifi_home, eg_modbus_home, eg_homeassistant, eg_json_home)
+SOURCES = (eg_wifi_home, eg_modbus_home, eg_homeassistant, eg_esphome, eg_json_home)

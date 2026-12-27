@@ -508,6 +508,10 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   network; whoever is on that network can then read the token. The token can do whatever its user can in Home Assistant, so make one for a user without
   administrator rights. The hub can't reach anything there: it gets the names of sensors after a yes, and readings of those that were picked. Switches need
   `devices.json` and its approval, and whoever controls Home Assistant can switch them past every limit here.
+- **ESPHome devices, asked directly, and devices that answer in JSON.** The program opens only number addresses on a private network that were typed on that computer. The hub can neither give nor
+  see one. It only asks for readings, follows no redirect, uses no proxy, and limits the size and time of an answer. For ESPHome it opens a single address, the event stream. Passwords stay in `esphome-passwords.json`
+  on that computer, and a device that once asked for the encrypted form never gets the password itself. Whoever pretends to be it could still try out simple passwords with the answer, so take a long random one. ESPHome says its name but has no number to know it by, so somebody
+  in your network can pretend to be the device. Nothing is encrypted, so whoever is on that network can read the readings, and a key in the address of a device that answers in JSON.
 - **Modbus** has no password and no encryption. The program at home connects only to addresses on a private network, only after a yes, and can only
   read: it has no code that writes to a device. But once Modbus is switched on in a device, everybody on that network can read it, and often
   change its settings. Where the device offers it, allow reading only, or only the address of the computer that runs the program. Never open its port

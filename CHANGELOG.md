@@ -71,6 +71,8 @@ devices, controllers and AI connections.
   themselves (SunSpec), has a list of other meters and car chargers, and takes registers that you enter. It only reads. See
   [hardware/DEVICES.md](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
 - **Download the programs for controllers** from the hub itself.
+- **ESPHome devices without Home Assistant and without an MQTT server:** `home.py --add esphome` reads them through ESPHome's own web server, with the true age of each reading. It only reads.
+  Tested with pretend devices only. See [hardware/DEVICES.md](hardware/DEVICES.md#esphome-asked-directly).
 - **Any device at home that shows its readings in JSON** at a web address, such as a weather station or a solar gateway: `home.py --add json` shows what is in the answer,
   and you choose. It only reads, and only the addresses that you typed on that computer. Tested with pretend devices only. See [hardware/DEVICES.md](hardware/DEVICES.md#any-device-that-answers-in-json).
 - **Set up an ESP32 or Pico W with one command:** `python3 hardware/board.py` finds the board on the USB port, asks for the Wi-Fi and the connected parts,
