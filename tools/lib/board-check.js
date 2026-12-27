@@ -49,7 +49,8 @@ export async function boardChecks(fx, check, shots, axe) {
         await page.key('\uE00C');
         await page.until(`!document.querySelector('.modal')`);
         // What needs a look says so in words here too.
-        assert.match(await page.eval(`${card('level_1')}.innerText`), /Too low: under 20 %/);
+        await report({ level_1: 5 }); // on a slow computer the one from before is old by now, and the card says that instead
+        await page.until(`${card('level_1')}.innerText.includes('Too low: under 20 %')`, 'why it warns');
         assert.match(await page.eval(`${card('level_4')}.innerText`), /No reading yet/);
         for (const key of ['fan_4', 'valve_4']) assert.match(await page.eval(`${card(key)}.innerText`), /–[^]*Not confirmed yet/, 'an output that nobody has confirmed');
         assert.doesNotMatch(await page.eval(`${card('fan_4')}.querySelector('.val').innerText`), /Off/);
