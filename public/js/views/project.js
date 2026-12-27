@@ -78,6 +78,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
 
   // Nothing is ever kept to be sent later: a press either reaches the hub now or is refused.
   let locked = !!saved;
+  let showAll = false; // also what is hidden on the dashboard
   let boardFind = ''; // what is searched for on the dashboard; it stays when the tab is drawn anew
   let losses = 0; // counted here, because a press can outlive the card it was made on
   /** How long a sensor may say nothing. The hub knows it for equipment that speaks only now and then. */
@@ -521,8 +522,18 @@ export function projectView(main, id, firstTab, known, saved = null) {
     const drawNoData = () => noData.classList.toggle('hidden', !!saved || !!project.sim || connected(project).online > 0);
     drawNoData();
     body.append(noData);
-    const channels = JSON.stringify(namesIn(project)); // also once it is known where one comes from
-    const tools = project.channelDefs.length > MANY ? boardTools() : null;
+    const looks = () => JSON.stringify([namesIn(project), project.hidden]), channels = looks(); // also once it is known where one comes from
+    const [, asked] = location.hash.split('?show='), sought = asked && project.channelDefs.find((c) => c.key === decodeURIComponent(asked))?.key; // an alert leads here
+    if (asked) history.replaceState(null, '', location.hash.split('?')[0]);
+    if (sought) boardFind = '';
+    if (project.hidden?.includes(sought)) showAll = true;
+    const tools = project.channelDefs.length > MANY ? boardTools() : null, hiding = hiddenOnes();
+    if (hiding && !tools) body.append(h('div.row.wrap.board-tools', hiding.el, addButtons()));
+    if (sought) requestAnimationFrame(() => {
+      const card = body.querySelector(`.widget[data-key="${sought}"]`);
+      card?.classList.add('sought');
+      card?.scrollIntoView({ block: 'center' });
+    });
     /** Whoever is typing in the search goes on typing. */
     const redraw = () => {
       const at = document.activeElement?.matches('.board-find') ? document.activeElement.selectionStart : null;
@@ -531,18 +542,40 @@ export function projectView(main, id, firstTab, known, saved = null) {
       if (find) { find.focus({ preventScroll: true }); find.setSelectionRange(at, at); }
     };
     return {
-      ...channelWidgets(namesIn(project), tools),
-      onDesign: () => { if (JSON.stringify(namesIn(project)) !== channels) redraw(); else drawNoData(); },
-      onNodes: () => { if (JSON.stringify(namesIn(project)) !== channels) redraw(); else drawNoData(); },
+      ...channelWidgets(namesIn(project), tools, hiding),
+      onDesign: () => { if (looks() !== channels) redraw(); else drawNoData(); },
+      onNodes: () => { if (looks() !== channels) redraw(); else drawNoData(); },
       onSource: drawTab,
     };
+  }
+
+  /** What the owner has hidden, or null. An output is hidden only while it is sure to be off. */
+  function hiddenOnes() {
+    if (!project.hidden?.length) return null;
+    const cards = [], text = h('span.small.muted', { role: 'status' }), button = h('button.btn.sm', { type: 'button', 'data-hidden': true, on: { click: () => { showAll = !showAll; look(); } } });
+    const isOff = (c) => !saved && !locked && !project.safeUnknown && values[c.key] === offValue(c) && hubNow() - times[c.key] < FRESH_MS;
+    let after = () => {};
+    function look() {
+      let n = 0, changed = false;
+      for (const { c, el } of cards) {
+        const away = c.kind === 'sensor' || isOff(c), gone = away && !showAll && !boardFind.trim();
+        if (away) n++;
+        if (el.classList.contains('away') !== gone) { el.classList.toggle('away', gone); changed = true; }
+      }
+      const said = n ? `${n} hidden` : 'Nothing is hidden now';
+      if (text.textContent !== said) text.textContent = said;
+      button.textContent = showAll ? 'Hide again' : 'Show';
+      button.classList.toggle('hidden', !n);
+      if (changed) after();
+    }
+    return { el: h('div.row', text, button), add: (c, el) => { if (project.hidden.includes(c.key)) { el.querySelector('.head > div').append(h('span.from', 'Hidden')); cards.push({ c, el }); } }, look, onChange: (f) => { after = f; } };
   }
 
   /** Above a long dashboard: a search, and the choice between cards and one line for each sensor. */
   function boardTools() {
     const parts = []; // { el, heading, words }
     const count = h('span.small.muted', { role: 'status' }), none = h('p.muted.mt-lg.hidden', 'Nothing here has that name.');
-    const find = h('input.input.board-find', { type: 'search', placeholder: 'Find by name', 'aria-label': 'Find a sensor or control by name', value: boardFind, on: { input: () => filter() } });
+    const find = h('input.input.board-find', { type: 'search', placeholder: 'Find by name', 'aria-label': 'Find a sensor or control by name', value: boardFind, on: { input: () => { filter(); ctl?.onSearch?.(); } } });
     const board = h('div.board');
     const compact = () => (window.egBoard.get() === 'auto' ? project.channelDefs.length > MANY * 2 : window.egBoard.get() === 'compact');
     const views = segmented([['cards', 'Cards'], ['compact', 'Compact']], '', (v) => window.egBoard.set(v));
@@ -563,8 +596,9 @@ export function projectView(main, id, firstTab, known, saved = null) {
     }
     look();
     window.addEventListener('eg:board', look);
-    body.append(h('div.row.wrap.board-tools', find, count, views, addButtons()), none, board);
-    return { board, add: (el, section, c) => parts.push({ el, section, words: `${c.label} ${c.key} ${c.group ?? ''}`.toLowerCase() }), filter, destroy: () => window.removeEventListener('eg:board', look) };
+    const top = h('div.row.wrap.board-tools', find, count, views, addButtons());
+    body.append(top, none, board);
+    return { board, top, add: (el, section, c) => parts.push({ el, section, words: `${c.label} ${c.key} ${c.group ?? ''}`.toLowerCase() }), filter, destroy: () => window.removeEventListener('eg:board', look) };
   }
 
   /** Add a sensor or an output by hand. A machine brings its own, and a saved copy cannot be changed. */
@@ -586,16 +620,24 @@ export function projectView(main, id, firstTab, known, saved = null) {
   function addButtons() {
     if (!mayAdd()) return null;
     const add = (kind) => busy(() => channelForm(kind, `[data-add="${kind}"]`));
-    return h('div.row.wrap', [['sensor', 'Add sensor'], ['actuator', 'Add output']].map(([kind, label]) => h('button.btn.sm', { type: 'button', 'data-add': kind, on: { click: add(kind) } }, icon('plus', 14), label)));
+    const put = busy(async () => {
+      try {
+        (await import('./arrange.js')).arrange({ project: () => project, names: () => namesIn(project), reload: () => reload(true), done: () => { showAll = false; redrawn = { again: '[data-arrange]', at: performance.now() }; return tab === 'dashboard' ? load(true) : null; } });
+      } catch (e) {
+        toast(e.message, 'bad');
+      }
+    });
+    return h('div.row.wrap', project.channelDefs.length > 1 ? h('button.btn.sm', { type: 'button', 'data-arrange': true, on: { click: put } }, icon('list', 14), 'Arrange') : null,
+      [['sensor', 'Add sensor'], ['actuator', 'Add output']].map(([kind, label]) => h('button.btn.sm', { type: 'button', 'data-add': kind, on: { click: add(kind) } }, icon('plus', 14), label)));
   }
 
   /** A widget for each of these sensors and outputs, by group, and what keeps them up to date. */
-  function channelWidgets(defs, tools = null) {
+  function channelWidgets(defs, tools = null, hiding = null) {
     const widgets = new Map();
-    const groups = new Map();
+    const groups = new Map(), sections = [];
     for (const c of defs) (groups.get(c.group) || groups.set(c.group, []).get(c.group)).push(c);
     for (const [group, chans] of groups) {
-      const grid = h('div.widgets'), first = !tools && group === groups.keys().next().value && mayAdd();
+      const grid = h('div.widgets'), first = !tools && !hiding && group === groups.keys().next().value && mayAdd();
       const section = h('div', first ? h('div.row.between.wrap.mt-lg', h('h2', group), addButtons()) : h('h2.mt-lg', group), h('div.mt', grid));
       for (const c of chans) {
         const w = widget(c);
@@ -603,9 +645,14 @@ export function projectView(main, id, firstTab, known, saved = null) {
         if (values[c.key] !== undefined) w.update(values[c.key], times[c.key]);
         grid.append(w.el);
         tools?.add(w.el, section, c);
+        hiding?.add(c, w.el);
       }
       (tools?.board || body).append(section);
+      sections.push(section);
     }
+    hiding?.onChange(() => { for (const el of sections) el.classList.toggle('away', [...el.querySelectorAll('.widget')].every((w) => w.classList.contains('away'))); });
+    if (hiding && tools) tools.top.children[1].after(hiding.el);
+    hiding?.look();
     tools?.filter();
     let open = true;
     /** A few at a time: quick on a slow connection without crowding out commands. */
@@ -645,13 +692,15 @@ export function projectView(main, id, firstTab, known, saved = null) {
     loadWhy();
     if (!saved) loadHistory(true); // a redraw may come from elsewhere; opening the tab is a touch, which counts
     return {
-      onLock: () => widgets.forEach((w) => w.lock(locked)),
+      onLock: () => { widgets.forEach((w) => w.lock(locked)); hiding?.look(); },
       onBack: () => { loadHistory(true); loadWhy(); },
       onAutomation: loadWhy,
+      onSearch: () => hiding?.look(),
       onSync: () => { for (const [k, w] of widgets) if (times[k] !== undefined && times[k] !== w.time) w.update(values[k], times[k]); },
-      onTick: (now) => { widgets.forEach((w) => w.tick(now)); if (performance.now() > askAgain) loadWhy(); },
+      onTick: (now) => { widgets.forEach((w) => w.tick(now)); hiding?.look(); if (performance.now() > askAgain) loadWhy(); },
       onValues(v, t) {
         for (const [k, val] of Object.entries(v)) widgets.get(k)?.update(val, t);
+        hiding?.look();
       },
       onCommand(c) {
         const def = project.channelDefs.find((x) => x.key === c.channel), off = !!def && c.value === offValue(def);

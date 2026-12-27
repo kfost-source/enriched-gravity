@@ -114,6 +114,71 @@ export async function boardChecks(fx, check, shots, axe) {
         await page.close();
       });
     }
+    for (const [size, width, height] of [['desktop', 1280, 800], ['phone', 390, 844]]) {
+      await check(`${size}: a dashboard is arranged with buttons and the keyboard, and parts of it are hidden`, async () => {
+        const p = await hub.project(`Order (${size})`, { design: { channels: channels.slice(0, 18) } }), page = await fx.page({ width, height, cookies: hub.cookies });
+        const card = (key) => `document.querySelector('.widget[data-key="${key}"]')`, order = `[...document.querySelectorAll('main .board h2')].filter((x) => x.checkVisibility()).map((x) => x.innerText).join()`;
+        const press = (text) => page.until(`(() => { const b = [...document.querySelectorAll('.modal button')].find((x) => x.innerText.trim() === '${text}'); b?.click(); return !!b; })()`, text);
+        const tick = (...keys) => page.eval(`(${JSON.stringify(keys)}.forEach((k) => document.querySelector('.arrange [data-key="' + k + '"] input').click()), 1)`);
+        const open = async () => { await page.until(`(() => { const b = document.querySelector('[data-arrange]'); b?.click(); return !!b; })()`, 'the button'); await page.until(`document.querySelector('.modal .arrange')`); };
+        const saved = async () => { await press('Save'); await page.until(`!document.querySelector('.modal')`, 'it is saved'); };
+        await page.goto(`${hub.origin}/#/p/${p.id}/dashboard`);
+        await page.until(`${card('door_1')}`);
+        await open();
+        assert.ok(await page.eval(`(() => { const m = document.querySelector('.modal'); return m.scrollWidth <= m.clientWidth && document.documentElement.scrollWidth <= innerWidth; })()`), 'it scrolls sideways');
+        if (shots) await page.screenshot(path.join(shots, `${size}-arrange.png`));
+        if (source) await axeCheck(page, source);
+        // With the keyboard: the same button moves it on, until it is at the end.
+        await page.eval(`(document.querySelector('.arrange [data-key="level_0"] .down').focus(), 1)`);
+        await page.key('\uE007');
+        await page.key('\uE007');
+        assert.deepEqual(await page.eval(`[...document.querySelectorAll('.arrange ul')][0].innerText.split('\\n').map((x) => x.trim()).filter(Boolean)`), ['temperature', 'power', 'door', 'level', 'fan', 'valve'].map((x) => `Workshop ${x}`));
+        assert.equal(await page.eval(`document.activeElement.getAttribute('aria-label')`), 'Move Workshop level down');
+        await page.eval(`(document.querySelectorAll('.arrange .head .down')[0].click(), 1)`);
+        assert.equal(await page.eval(`document.activeElement.getAttribute('aria-label')`), 'Move the group Workshop down');
+        await tick('power_1', 'power_2');
+        await page.eval(`(() => { const e = document.querySelector('.arrange-bar input'); e.value = 'Energy'; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+        await press('Move to group');
+        await tick('level_2', 'door_2', 'fan_2');
+        await press('Hide');
+        await saved();
+        await page.until(`${order} === 'Energy,Pump station,Workshop,Battery room'`, 'the new order');
+        await page.until(`!${card('level_2')}.checkVisibility() && !${card('fan_2')}.checkVisibility() && document.querySelector('.board-tools').innerText.includes('3 hidden')`, 'three are hidden');
+        if (shots) await page.screenshot(path.join(shots, `${size}-arranged.png`));
+        if (source) await axeCheck(page, source);
+        // An output that goes on by itself comes back into sight, and goes away again.
+        await hub.call('POST', `/api/projects/${p.id}/commands`, { channel: 'fan_2', value: 1, source: 'simulation', pressed: Date.now() });
+        await page.until(`${card('fan_2')}.checkVisibility() && document.querySelector('.board-tools').innerText.includes('2 hidden')`, 'the fan that is on');
+        await open();
+        await tick('fan_2', 'fan_1');
+        await hub.call('POST', `/api/projects/${p.id}/commands`, { channel: 'fan_1', value: 1, source: 'simulation', pressed: Date.now() });
+        await press('Hide');
+        await press('Save');
+        await page.until(`/is on. Switch it off first/.test(document.querySelector('.modal .error').innerText)`, 'what is on is not hidden');
+        await press('Cancel');
+        for (const channel of ['fan_1', 'fan_2']) await hub.call('POST', `/api/projects/${p.id}/commands`, { channel, value: 0, source: 'simulation', pressed: Date.now() });
+        await page.until(`!${card('fan_2')}.checkVisibility()`, 'it is hidden again');
+        await page.eval(`(document.querySelector('[data-hidden]').click(), 1)`);
+        await page.until(`${card('level_2')}.checkVisibility() && ${card('level_2')}.innerText.includes('Hidden')`, 'all are shown');
+        await page.eval(`(document.querySelector('[data-hidden]').click(), 1)`);
+        await page.until(`!${card('level_2')}.checkVisibility()`);
+        // "Undo" brings back the order and what was hidden.
+        await open();
+        await tick('level_2', 'temperature_0');
+        await press('Show');
+        await page.eval(`(document.querySelectorAll('.arrange .head .down')[0].click(), 1)`);
+        await saved();
+        await page.until(`${order}.startsWith('Pump station,Energy') && ${card('level_2')}.checkVisibility()`, 'it is shown');
+        await page.until(`(() => { const b = [...document.querySelectorAll('.toast button, .toasts button')].filter((x) => x.innerText.trim() === 'Undo').at(-1); b?.click(); return !!b; })()`, '"Undo"');
+        await page.until(`${order}.startsWith('Energy,Pump station') && !${card('level_2')}.checkVisibility()`, 'both are back');
+        // An alert leads to a hidden one.
+        await page.goto(`${hub.origin}/#/alerts`);
+        await page.goto(`${hub.origin}/#/p/${p.id}/dashboard?show=level_2`);
+        await page.until(`${card('level_2')}?.checkVisibility() && ${card('level_2')}.classList.contains('sought') && (() => { const r = ${card('level_2')}.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`, 'the one the alert is about');
+        assert.ok(!(await page.eval('location.hash')).includes('?'));
+        await page.close();
+      });
+    }
   } finally {
     await hub.destroy();
   }

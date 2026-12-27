@@ -13,7 +13,7 @@ import { restValue } from './limits.js';
 import { arrivals, broadcast, commandWaits, forgetReading, restSimulated, safeValues } from './telemetry.js';
 import { saveWords } from './last-words.js';
 import { seenByOwner } from './watched.js';
-import { view } from './projects.js';
+import { hiddenIn, view } from './projects.js';
 
 const FIELDS = ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual'];
 const known = db.prepare(`SELECT EXISTS (SELECT 1 FROM samples WHERE project = :p AND channel = :k) OR EXISTS (SELECT 1 FROM hourly WHERE project = :p AND channel = :k)
@@ -202,6 +202,34 @@ export function registerChannels(route) {
     if (moves) refuse(409, 'off_would_move', moves);
     const change = save(p, channels, `${named(c)} changed`, ctx.ip);
     if (range && p.sim?.enabled) restSimulated(p, c);
+    return { project: view(p), change };
+  });
+
+  /** The order and the groups of the dashboard, and what is hidden on it. Hiding is only about the dashboard: nothing else in the hub looks at it. */
+  route('POST', '/api/projects/:id/arrange', { auth: 'session' }, (ctx) => {
+    const p = col.projects.get(ctx.params.id), { revision, order, hidden } = ctx.body;
+    if (!p) throw new HttpError(404, 'not_found');
+    if (fromMachine(p)) refuse(409, 'from_machine', 'The sensors and outputs of this project come from the machine itself, so they cannot be arranged here.');
+    if (revision !== p.revision) refuse(409, 'design_changed', 'The project was changed meanwhile, in another window or by an AI. Close this, look at it again, then arrange it once more.');
+    const was = new Map(p.channels.map((c) => [c.key, c])), before = new Set(hiddenIn(p));
+    if (!Array.isArray(order) || order.length !== was.size || new Set(order.map((x) => x?.key)).size !== was.size || !order.every((x) => was.has(x?.key) && S.cleanText(x.group, 40, ''))) refuse(400, 'bad_order', 'Name each sensor and output once, with its group.');
+    if (!Array.isArray(hidden) || hidden.length > was.size || !hidden.every((key) => was.has(key))) refuse(400, 'bad_order', 'Only what is in the project can be hidden.');
+    const away = [...new Set(hidden)];
+    for (const key of away) if (!before.has(key)) mustBeOff(p, was.get(key));
+    let channels;
+    try {
+      channels = validateChannels(order.map(({ key, group }) => (was.get(key).group === group ? was.get(key) : { ...was.get(key), group })));
+    } catch (e) {
+      if (e instanceof Invalid) refuse(400, 'bad_order', e.message.replace(/^channels\[\d+\]\.?/, ''));
+      throw e;
+    }
+    const moved = channels.some((c, i) => c.key !== p.channels[i].key || c.group !== p.channels[i].group), other = away.length !== before.size || away.some((key) => !before.has(key));
+    if (other) {
+      col.projects.update(p.id, { hidden: away });
+      audit('owner', 'dashboard_hidden', `${p.name}: ${away.length} hidden on the dashboard`, ctx.ip);
+    }
+    const change = moved ? save(p, channels, 'dashboard arranged', ctx.ip) : undefined;
+    if (other && !moved) broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
     return { project: view(p), change };
   });
 

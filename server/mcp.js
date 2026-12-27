@@ -79,7 +79,7 @@ const TOOLS = [
       const settings = Object.fromEntries(Object.entries({ ...v.settings, ...(v.settings.growMethod === 'none' && { crops: '' }) }).map(([k, x]) => [k, x === null || x === 'undecided' ? NOT_DECIDED : x]));
       if (settings.budget === NOT_DECIDED) delete settings.currency;
       const { head, at } = timesFor(p, token), same = sharedNames(p);
-      const { channelDefs: channels, values, nodeList, linkList, quiet, safeUnknown, plantRecords, takenAway, takenAwayPrint, nodes, nodesOnline, links, linksOnline, ...rest } = plainly(v);
+      const { channelDefs: channels, hidden: _, values, nodeList, linkList, quiet, safeUnknown, plantRecords, takenAway, takenAwayPrint, nodes, nodesOnline, links, linksOnline, ...rest } = plainly(v);
       return { ...head, ...rest, created: at(v.created), updated: at(v.updated), source: v.sim ? 'simulation' : 'live hardware', settings, channels, ...(Object.keys(same).length && { same_names: same }), equipment: equipmentFor(p, at), latest: latestFor(p, at) };
     },
   },
