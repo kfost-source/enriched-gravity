@@ -328,10 +328,15 @@ class Parts(unittest.TestCase):
         self.assertRaisesRegex(OSError, "garbled", b.read, "humidity")
 
     def test_another_part_at_the_address_is_no_reading(self):
-        for name, point, kind, other in (("ezo_ph", "ph", b"?I,pH,", b"?I,EC,"), ("ezo_ph", "ph", b"?I,pH,", b"?I,RTD,"), ("ezo_ec", "ec", b"?I,EC,", b"?I,pH,"), ("ezo_ec", "ec", b"?I,EC,2", b"EC")):
+        for name, point, kind, other in (("ezo_ph", "ph", b"?I,pH,", b"?I,EC,"), ("ezo_ph", "ph", b"?I,pH,", b"?I,RTD,"), ("ezo_ec", "ec", b"?I,EC,", b"?I,pH,"), ("ezo_ec", "ec", b"?I,EC,", b"EC")):
             b = self.bench(name)
             good = b.read(point)
             read = b.fake.read
+            b.fake.read = lambda length: (read(length).rstrip(b"\0").replace(b",EC,", b", EC, ").replace(b",pH,", b", pH, ")).ljust(length, b"\0")
+            b.io.broken = True
+            self.assertRaises(OSError, b.read, point)
+            b.io.broken = False
+            self.assertEqual(b.read(point), good, "a space more is no other kind")
             b.fake.read = lambda length: read(length).replace(kind, other).ljust(length, b"\0")[:length]
             self.assertEqual(b.read(point), good)
             b.io.broken = True  # somebody changes the wires

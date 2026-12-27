@@ -23,7 +23,7 @@ class Driver:
 
     def is_it(self):
         """Circuits for pH, EC, oxygen and others answer alike, and any of them can have any address."""
-        kind = (self.ask("I", 0.3).split(",") + ["", ""])[1]
+        kind = (self.ask("I", 0.3).split(",") + ["", ""])[1].strip()
         if kind.lower() != "ec":
             raise OSError("this is no EC circuit (it says \"%s\"). Check the address" % kind[:12])
         # It can also send TDS, salinity and gravity. Then the first number might not be EC.
