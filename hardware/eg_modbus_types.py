@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Devices that don't describe themselves over Modbus, and where their readings are.
 
-Each list was written from the maker's own document, named in "source". None was tried with a real device. Addresses are those in
+Each list was written from the document named in "source", nearly always the maker's own. None was tried with a real device. Addresses are those in
 the request, counted from 0. The numbers in a point are its register, how it is stored, and a shift by tens: -1 means tenths.
 """
 from eg_modbus import HOLDING, INPUT
@@ -50,4 +50,14 @@ TYPES = {
         "title": "ABB Terra AC car charger", "source": "ABB, Terra AC charger Modbus communication V1.7", "unit": 1, "function": HOLDING,
         "points": [("power", "Power", "W", 0x401C, "uint32", 0), ("session", "Energy of this charge", "kWh", 0x401E, "uint32", -3)]
         + three("Current", "A", 0x4010, "uint32", -3) + three("Voltage", "V", 0x4016, "uint32", -1)},
+    # The maker's list could not be read here. Two others that were made from it agree on each of these. One by one, because a register
+    # that this system does not have would take its neighbours with it.
+    "victron_gx": {
+        "title": "Victron Cerbo GX, or another Victron GX device", "source": "Victron, CCGX Modbus TCP register list, as given by voltrus.id and aggsoft.com", "unit": 100, "function": HOLDING, "single": True,
+        "points": [("charge", "Battery charge", "%", 843, "uint16", 0), ("battery_power", "Battery power", "W", 842, "int16", 0), ("battery_voltage", "Battery voltage", "V", 840, "uint16", -1),
+                   ("battery_current", "Battery current", "A", 841, "int16", -1), ("solar", "Solar power, by solar chargers", "W", 850, "uint16", 0)]
+        + three("Consumption", "W", 817, "uint16", step=1) + three("Grid", "W", 820, "int16", step=1)
+        + [("solar_out_l%d" % (i + 1), "Solar power, inverters at the output L%d" % (i + 1), "W", 808 + i, "uint16", 0) for i in range(3)]
+        + [("solar_in_l%d" % (i + 1), "Solar power, inverters at the grid L%d" % (i + 1), "W", 811 + i, "uint16", 0) for i in range(3)]
+        + [("dc", "Power of other DC devices", "W", 860, "int16", 0)]},
 }

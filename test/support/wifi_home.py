@@ -248,6 +248,15 @@ class Awair(Web):
         return None
 
 
+class Wled(Web):
+    on, power = True, 420
+
+    def answer(self, method, path, query, body):
+        if path == "/json/info":
+            return {"ver": "0.15.0", "leds": {"count": 60, "pwr": self.power, "maxpwr": 850}, "name": "Shelf", "live": False, "wifi": {"signal": 76}, "uptime": 32, "brand": "WLED", "product": "FOSS", "mac": "60019423b441"}
+        return {"on": self.on, "bri": 127, "transition": 7} if path == "/json/state" else None
+
+
 if __name__ == "__main__":
     water = Shelly("A8032AB99999", "Water", {"temperature:100": {"id": 100, "tC": 19.5, "tF": 67.1}}, {"temperature:100": {"id": 100, "name": "temp"}})
     refill = Shelly()

@@ -475,4 +475,38 @@ class Awair:
         return {}
 
 
-KINDS = {"shelly": Shelly2(), "shelly1": Shelly1(), "tasmota": Tasmota(), "homewizard": HomeWizard(), "airgradient": AirGradient(), "awair": Awair()}
+class Wled:
+    """https://kno.wled.ge/interfaces/json-api/"""
+
+    title, login = "WLED", None
+
+    @staticmethod
+    def find(ask):
+        d = ask("/json/info", login=False)
+        if part(d, "brand") != "WLED" and not isinstance(part(d, "leds"), dict):  # one from before "brand"
+            return None
+        return {"id": one(d.get("mac")), "name": d.get("name") or "WLED", "locked": False}
+
+    @staticmethod
+    def look(ask):
+        info = ask("/json/info")
+        return {"id": one(part(info, "mac")), "info": info, "state": ask("/json/state")}
+
+    @staticmethod
+    def names(ask, data):
+        return {}
+
+    @staticmethod
+    def points(data, names=None):
+        bright, power = part(data, "state", "bri"), part(data, "info", "leds", "pwr")
+        good = isinstance(bright, int) and not isinstance(bright, bool) and 0 <= bright <= 255
+        return {"on": ("On", "", part(data, "state", "on"), 0), "brightness": ("Brightness", "%", round(bright / 2.55, 1) if good else None, 0),
+                "current": ("Current, estimated", "mA", power or None, 0),  # 0: it doesn't estimate
+                "signal": ("Wi-Fi signal", "%", part(data, "info", "wifi", "signal"), 0)}
+
+    @staticmethod
+    def outputs(data, names=None):
+        return {}
+
+
+KINDS = {"shelly": Shelly2(), "shelly1": Shelly1(), "tasmota": Tasmota(), "homewizard": HomeWizard(), "airgradient": AirGradient(), "awair": Awair(), "wled": Wled()}

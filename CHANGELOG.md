@@ -66,11 +66,11 @@ devices, controllers and AI connections.
   panel (INA219). [All parts](hardware/DEVICES.md#parts-that-have-a-driver)
 - **Home Assistant:** the program at home also offers the sensors that Home Assistant knows, with an access token that the hub never gets. Its switches,
   lights and fans can be used after your approval on that computer. Only tested with a pretend Home Assistant. See [the steps](hardware/DEVICES.md#home-assistant).
-- **Wi-Fi devices without a server.** The program at home and `devices.py find wifi` find Shelly, Tasmota, HomeWizard, AirGradient and Awair in your own
+- **Wi-Fi devices without a server.** The program at home and `devices.py find wifi` find Shelly, Tasmota, HomeWizard, AirGradient, Awair and WLED (reading only) in your own
   network and ask them directly. Shelly plugs, and those with Tasmota 13.4 or newer, are told to switch off by themselves when the program or the network is gone. Written from the makers'
   documentation and tested with pretend devices only. See [hardware/DEVICES.md](hardware/DEVICES.md#wi-fi-devices-without-a-server).
 - **Solar inverters, batteries, power meters and industrial controllers** that speak Modbus over the network: the program at home finds those that describe
-  themselves (SunSpec), has a list of other meters and car chargers, and takes registers that you enter. It only reads. See
+  themselves (SunSpec), has a list of other meters, car chargers and Victron GX devices, and takes registers that you enter. It only reads. See
   [hardware/DEVICES.md](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
 - **Adding a switch at home** also finishes when the power failed right after your yes, when `devices.json` is mounted into a container, and when `devices.py` is started next. Files of your own beside `devices.json` are left alone.
 - **Download the programs for controllers** from the hub itself.

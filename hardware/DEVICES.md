@@ -289,9 +289,10 @@ These can be asked directly in your own network. They need no MQTT server and no
 | HomeWizard | "Local API" turned on in its app | Yes, but it can't go back by itself |
 | AirGradient (from firmware 3.0.10) | Nothing | |
 | Awair | "Local API" turned on in its app | |
+| WLED | Nothing | Only read: on or off, brightness, Wi-Fi signal, and the current that it estimates, if its limiter is on |
 
 `home.py` asks whether to look for them, and `home.py --add switches` is for their switches. Without `home.py`, `devices.py find wifi` writes `devices.json` for both. To find them,
-the program tries port 80 of each address around your computer's own once, up to 16 at a time, and asks those that answer up to ten short questions.
+the program tries port 80 of each address around your computer's own once, up to 16 at a time, and asks those that answer up to eleven short questions.
 It does so only when you say yes. You can also type the addresses.
 
 All of this is written from the makers' documentation and was tested with pretend devices only.
@@ -331,7 +332,7 @@ only reads: it can't change anything in them. All of this was tested with preten
 |---|---|
 | A device that describes itself by the SunSpec standard. Makers whose documents say so: SolarEdge, Fronius, SMA, Kostal | It is found with its name, and its readings are listed: power, energy, voltage, DC inputs, battery charge, and its meters |
 | Carlo Gavazzi EM24 Ethernet | It is recognised |
-| Eastron SDM120 and SDM630, ABB B21, B23 and B24 (these need a gateway from RS-485 to Modbus TCP), Janitza UMG 511, KEBA KeContact P30, ABB Terra AC | Pick it from the list |
+| Eastron SDM120 and SDM630, ABB B21, B23 and B24 (these need a gateway from RS-485 to Modbus TCP), Janitza UMG 511, KEBA KeContact P30, ABB Terra AC, Victron Cerbo GX and other Victron GX devices | Pick it from the list |
 | Anything else with Modbus TCP, such as a PLC | Enter its registers from its manual. You see each reading at once and say whether it is right |
 
 Good to know:
@@ -343,6 +344,8 @@ Good to know:
 - Energy counters at 0 are listed once they have counted something. The standard gives 0 the meaning "nothing counted".
 - Whether + means buying or selling differs between meters, and depends on how yours is built in. Compare it with the meter's display.
 - Fronius meters have a device number of their own (normally 200), which is tried too. For others type it after the address: `192.168.1.20:502/3`.
+- For Victron, switch it on in the GX device under Settings, Services, Modbus TCP. Battery power and current above 0 mean charging, and grid power below 0 means selling.
+  Its phases L2 and L3 show 0 or nothing if you have one phase. The list was made from two copies of Victron's register list, so compare the first readings with its display.
 - For a KEBA P40 with software older than 1.2.1 don't pick P30: it counts energy in another unit.
 - If another device gets the address one day, nothing is read from it as long as the program can tell them apart: that works for devices that describe
   themselves and for the EM24 and SDM120. For all others it can't, so the fixed address matters. For a device that describes itself with a serial number,

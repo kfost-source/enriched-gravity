@@ -717,6 +717,16 @@ class Questions(Case):
         self.assertEqual([(d["type"], d["unit"], d["name"]) for d in settings["devices"]], [("eastron_sdm630", 4, "Eastron SDM630 power meter")])
         self.assertIn("Power: 100 W", self.said.getvalue())
 
+    def test_victron(self):
+        registers = {817: 640, 820: 0x10000 - 1500, 840: 523, 841: 0x10000 - 125, 842: 0x10000 - 650, 843: 81, 850: 2100}  # and nothing else: each is asked alone
+        device = self.device({100: registers}, functions=(3,), stranger=11)
+        kinds = list(eg_modbus_types.TYPES)
+        settings = self.set_up("127.0.0.1:%d" % device.port, str(1 + kinds.index("victron_gx")), "", "yes", "")
+        self.assertEqual([(d["type"], d["unit"], d["name"]) for d in settings["devices"]], [("victron_gx", 100, "Victron Cerbo GX")])
+        for words in ("Battery charge: 81 %", "Battery power: -650 W", "Battery voltage: 52.3 V", "Battery current: -12.5 A", "Consumption L1: 640 W", "Grid L1: -1500 W", "solar chargers: 2100 W"):
+            self.assertIn(words, self.said.getvalue())
+        self.assertNotIn("Grid L2", self.said.getvalue())
+
     def test_two_of_a_kind_behind_a_gateway(self):
         def em24(watts):
             words = {i: 0 for i in range(0x60)}
