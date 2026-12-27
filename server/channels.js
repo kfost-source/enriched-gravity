@@ -15,7 +15,7 @@ import { saveWords } from './last-words.js';
 import { seenByOwner } from './watched.js';
 import { hiddenIn, view } from './projects.js';
 
-const FIELDS = ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual'];
+const FIELDS = ['key', 'label', 'kind', 'type', 'labels', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual'];
 const known = db.prepare(`SELECT EXISTS (SELECT 1 FROM samples WHERE project = :p AND channel = :k) OR EXISTS (SELECT 1 FROM hourly WHERE project = :p AND channel = :k)
   OR EXISTS (SELECT 1 FROM automation_log WHERE project = :p AND output = :k) OR EXISTS (SELECT 1 FROM alerts WHERE project = :p AND subject = :k) AS n`);
 
@@ -26,6 +26,12 @@ const decimals = (step) => [0, 1, 2, 3].find((n) => Math.abs(Number(step.toFixed
 /** The machine's own list says what it has; a sensor made up beside it would not exist there. */
 export const fromMachine = (p) => p.scene.objects.some((o) => o.type === 'model') || p.channels.some((c) => c.sim?.model === 'machine');
 
+/** Names for off and on, in this order. An output keeps Off and On, so that nobody has to think about which one switches it off. */
+function mayName({ kind, type }, labels) {
+  if (labels != null && (kind !== 'sensor' || type !== 'boolean')) refuse(400, 'bad_channel', 'Only the states of an on/off sensor can be named here.');
+  if (labels?.length && !(Array.isArray(labels) && labels.length === 2 && labels.every((l) => S.cleanText(l, 60, '')))) refuse(400, 'bad_channel', 'Name both states, off and on.');
+}
+
 /** What the form asks for, as a channel of a design. */
 function channelFrom(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) refuse(400, 'bad_channel', 'Say what to add.');
@@ -34,6 +40,7 @@ function channelFrom(input) {
   const { usual, ...c } = input;
   if (!S.cleanText(c.label, 60, '')) refuse(400, 'bad_channel', 'Give it a name.');
   if (typeof c.key !== 'string' || !/^[a-z][a-z0-9_]{0,39}$/.test(c.key)) refuse(400, 'bad_channel', 'The key begins with a small letter and has only a to z, 0 to 9 and _, up to 40 in all.');
+  mayName(c, c.labels);
   if (c.kind === 'actuator' && c.type !== 'boolean' && c.step != null && !(c.step >= 1e-6)) refuse(400, 'bad_channel', 'The step has to be at least 0.000001.');
   if (c.type !== 'boolean' && !(Number.isFinite(c.min) && Number.isFinite(c.max) && c.max > c.min)) refuse(400, 'bad_channel', 'The highest value has to be above the lowest.');
   let made;
@@ -67,7 +74,7 @@ function channelFrom(input) {
   }
 }
 
-const CHANGES = ['label', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual'];
+const CHANGES = ['label', 'labels', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual'];
 const SOURCES = ['source', 'requires', 'fillBy', 'drainBy'];
 
 /** The channel `old` with what the owner changed. Fields that are not sent stay. With null, a warning goes, and the group and the usual value are the ordinary ones again. */
@@ -79,11 +86,13 @@ function changed(old, input) {
   const usual = asked === null && sensor && old.type === 'number' && ['noise', 'constant'].includes(c.sim?.model) ? (c.min + c.max) / 2 : asked;
   if (!S.cleanText(c.label, 60, '')) refuse(400, 'bad_channel', 'Give it a name.');
   const only = (names, why) => { if (names.some((k) => input[k] != null && input[k] !== old[k])) refuse(400, 'bad_channel', why); };
+  if (input.labels !== undefined) mayName(old, input.labels ?? []);
   if (old.type === 'boolean') {
+    if (c.labels == null) delete c.labels;
     only(['unit', 'min', 'max', 'step'], 'On or off has no range.');
     if (c.warnLow == null && c.warnHigh == null) delete c.warnAfterSec;
   }
-  if (old.labels) only(['unit', 'min', 'max', 'step'], 'The range of this sensor comes from the names of its states.');
+  if (old.labels && old.type !== 'boolean') only(['unit', 'min', 'max', 'step'], 'The range of this sensor comes from the names of its states.');
   if (!sensor && ['usual', 'warnLow', 'warnHigh', 'warnAfterSec'].some((k) => input[k] != null)) refuse(400, 'bad_channel', 'An output has no usual value and no warnings.');
   if (old.type === 'number') {
     for (const k of ['min', 'max']) if (!Number.isFinite(c[k])) refuse(400, 'bad_channel', 'The highest value has to be above the lowest.');

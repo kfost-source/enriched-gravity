@@ -97,7 +97,7 @@ export function ruleDialog({ program: p, outputs, sensors, limits, batches, save
     clear(condition);
     if (sensor.type === 'boolean') {
       when = q?.when ?? 'on';
-      condition.append(h('div.field', h('span', `While ${sensor.label} is`), segmented([['on', 'On'], ['off', 'Off']], when, (v) => (when = v))));
+      condition.append(h('div.field', h('span', `While ${sensor.label} is`), segmented([['on', sensor.labels?.[1] ?? 'On'], ['off', sensor.labels?.[0] ?? 'Off']], when, (v) => (when = v))));
       getCondition = () => ({ when });
       return;
     }
@@ -155,7 +155,7 @@ export function limitsDialog({ output: c, limits: L = {}, channels, save, zone }
       clear(box);
       if (sensor.type === 'boolean') {
         let block = q?.block ?? 'off';
-        box.append(h('div.field', h('span', 'it is'), segmented([['off', 'Off'], ['on', 'On']], block, (v) => (block = v))));
+        box.append(h('div.field', h('span', 'it is'), segmented([['off', sensor.labels?.[0] ?? 'Off'], ['on', sensor.labels?.[1] ?? 'On']], block, (v) => (block = v))));
         get = () => ({ sensor: sensor.key, block });
         return;
       }

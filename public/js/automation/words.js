@@ -5,6 +5,8 @@ export const dayNames = DAYS;
 
 /** A number sensor that stands for a state shows the name of it. */
 export const amount = (c, v) => (c.type !== 'boolean' && c.labels?.[v] ? `“${c.labels[v]}”` : c.type === 'boolean' ? (v ? 'on' : 'off') : `${Number(v.toFixed(c.precision ?? 1))}${c.unit ? ` ${c.unit}` : ''}`);
+/** The state of an on/off sensor in a sentence, by the name the owner gave it. */
+export const stateIs = (s, on) => (s.labels?.[on ? 1 : 0] ? `“${s.labels[on ? 1 : 0]}”` : on ? 'on' : 'off');
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
@@ -54,7 +56,7 @@ export function describe(p, channel, batches = []) {
   if (!s) return `${does}, but the sensor "${p.sensor}" was removed.`;
   const fits = s.type === 'boolean' ? ['on', 'off'].includes(p.when) : p.target || (Number.isFinite(p.start) && Number.isFinite(p.stop));
   if (!fits) return `${does}, but ${s.label} is another kind of sensor now.`; // changed by a new design
-  if (s.type === 'boolean') return `${does} while ${s.label} is ${p.when}.`;
+  if (s.type === 'boolean') return `${does} while ${s.label} is ${stateIs(s, p.when === 'on')}.`;
   if (p.target) {
     const b = batches.find((x) => x.id === p.target.batch);
     return `${does} when ${s.label} reaches the ${p.when === 'above' ? 'top' : 'bottom'} of the target range of ${b ? b.name : p.target.batch === 'b_none' ? 'a batch that you still have to choose' : 'a batch that is gone'}, until it is ${amount({ ...s, labels: null }, p.target.band)} ${p.when === 'above' ? 'below' : 'above'} that.`;
@@ -67,7 +69,7 @@ export function describe(p, channel, batches = []) {
 export function describeLock(x, channel) {
   const s = channel(x.sensor);
   if (!s) return `Blocked: the sensor "${x.sensor}" was removed`;
-  if (x.block === 'on' || x.block === 'off') return `Not while ${s.label} is ${x.block}`;
+  if (x.block === 'on' || x.block === 'off') return `Not while ${s.label} is ${stateIs(s, x.block === 'on')}`;
   return `Not when ${s.label} is ${x.block === 'below' ? 'at or below' : 'at or above'} ${amount(s, x.at)}, until it is back ${x.block === 'below' ? 'up' : 'down'} to ${amount(s, x.clear)}`;
 }
 

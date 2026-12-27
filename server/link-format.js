@@ -166,14 +166,22 @@ function collector() {
   return { out, walk, put, list, form };
 }
 
-/** What a controller says it has found: Map(name -> { type, unit?, label?, device? }). */
+/** What off and on mean for each kind of on/off sensor, as Home Assistant defines it: home-assistant.io/integrations/binary_sensor. */
+const NAMED = {
+  battery: ['Normal', 'Low'], battery_charging: ['Not charging', 'Charging'], carbon_monoxide: ['Clear', 'Detected'], cold: ['Normal', 'Cold'], connectivity: ['Disconnected', 'Connected'],
+  door: ['Closed', 'Open'], garage_door: ['Closed', 'Open'], gas: ['Clear', 'Detected'], glass_break: ['Clear', 'Broken'], heat: ['Normal', 'Hot'], light: ['No light', 'Light'], lock: ['Locked', 'Unlocked'], moisture: ['Dry', 'Wet'],
+  motion: ['Clear', 'Detected'], moving: ['Not moving', 'Moving'], occupancy: ['Clear', 'Detected'], opening: ['Closed', 'Open'], plug: ['Unplugged', 'Plugged in'], presence: ['Away', 'Home'],
+  problem: ['OK', 'Problem'], running: ['Not running', 'Running'], safety: ['Safe', 'Unsafe'], smoke: ['Clear', 'Detected'], sound: ['Clear', 'Detected'], tamper: ['Clear', 'Tampering'],
+  vibration: ['Clear', 'Detected'], window: ['Closed', 'Open'],
+};
+/** What a controller says it has found: Map(name -> { type, unit?, label?, device?, class? }). */
 export function offered(found) {
   const out = new Map();
   for (const x of Array.isArray(found) ? found.slice(0, MAX_FIELDS) : []) {
     const name = cleanText(own(x, 'name'), MAX_NAME), type = own(x, 'type');
     if (!name || name !== x.name || !['number', 'boolean'].includes(type)) continue; // a name that had to be changed would not be known there
-    const unit = cleanText(own(x, 'unit'), 12), label = cleanText(own(x, 'label'), 60), device = cleanText(own(x, 'device'), 40);
-    out.set(name, { name, type, ...(unit && type === 'number' && { unit }), ...(label && { label }), ...(device && { device }) });
+    const unit = cleanText(own(x, 'unit'), 12), label = cleanText(own(x, 'label'), 60), device = cleanText(own(x, 'device'), 40), is = own(x, 'class');
+    out.set(name, { name, type, ...(unit && type === 'number' && { unit }), ...(label && { label }), ...(device && { device }), ...(type === 'boolean' && own(NAMED, is) && { class: is }) });
   }
   return out;
 }
@@ -262,7 +270,7 @@ export function suggest(field) {
   const label = field.label || labelOf(field.name);
   let key = label.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^[^a-z]+|_+$/g, '').slice(0, 40).replace(/_+$/, '') || 'reading';
   if (key in {}) key = `${key.slice(0, 35)}_1`;
-  if (field.type === 'boolean') return { key, label, kind: 'sensor', type: 'boolean' };
+  if (field.type === 'boolean') return { key, label, kind: 'sensor', type: 'boolean', ...(own(NAMED, field.class) && { labels: NAMED[field.class] }) };
   const known = field.value !== undefined, v = field.value ?? 0, given = SAME[field.unit] ?? field.unit;
   const guess = given ? BY_UNIT[given] : KINDS.find(([rx]) => rx.test(label) || rx.test(field.name.replace(/_/g, ' ')))?.[1];
   const unit = given || guess?.unit || '', usual = /co2|carbon dioxide/i.test(label) && unit === 'ppm' ? 0 : own(DECIMALS, unit), byValue = Math.abs(v) >= 1000 ? 0 : Math.abs(v) >= 10 || Number.isInteger(v) ? 1 : 2;

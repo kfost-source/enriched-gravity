@@ -325,6 +325,19 @@ test('a failed save changes nothing', () => {
   assert.deepEqual(col.projects.get(id), before);
 });
 
+test('the states of an on/off sensor have names, which change nothing else', () => {
+  const { id } = create(), revision = () => col.projects.get(id).revision;
+  const patch = (key, channel) => call('PATCH /api/projects/:id/channels/:key', { id, key }, { revision: revision(), channel }).project.channelDefs.find((c) => c.key === key);
+  add(id, { key: 'door', label: 'Door', kind: 'sensor', type: 'boolean', labels: ['Closed', 'Open'], warnHigh: 0.5 }); add(id, level); add(id, pump);
+  const was = col.projects.get(id).channels[0];
+  assert.deepEqual(was.labels, ['Closed', 'Open']);
+  assert.deepEqual(patch('door', { labels: ['Shut', 'Open'] }), { ...was, labels: ['Shut', 'Open'] });
+  assert.equal(patch('door', { warnAfterSec: 60, warnHigh: 0.5, warnLow: null }).labels[0], 'Shut', 'they stay when something else changes');
+  assert.ok(!('labels' in patch('door', { labels: null })));
+  for (const [key, labels] of [['door', ['Open']], ['door', 'x'], ['door', ['', 'Open']], ['pump', ['Off', 'On']], ['tank_level', ['Low', 'High']]]) assert.throws(() => patch(key, { labels }), { code: 'bad_channel' }, `${key} ${labels}`);
+  assert.throws(() => add(id, { ...pump, key: 'fan', labels: ['Off', 'On'] }), { code: 'bad_channel' });
+});
+
 test('the dashboard is arranged in one step: order, groups, and what is hidden', async () => {
   const { id } = create(), key = 'POST /api/projects/:id/arrange';
   add(id, level); add(id, pump); add(id, { ...level, key: 'flow', label: 'Flow', warnLow: undefined });
