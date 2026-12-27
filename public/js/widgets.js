@@ -230,5 +230,12 @@ export function createWidget(ch, to, onOpen, saved = false) {
       if (!saved && !refused) state.textContent = on ? 'Not connected to the hub' : '';
     },
     get time() { return lastT; },
+    /** Why somebody should look at this sensor: it warns, or its readings have stopped. Null if there is no reason. */
+    needs() {
+      if (ch.kind !== 'sensor' || saved || !lastT) return null; // nobody knows how old it is: that is no news
+      const warns = card.classList.contains('warn');
+      if (!stale && !warns) return null;
+      return { name: ch.label, silent: stale, value: withUnit(ch, last), why: stale ? `Last reading ${ago(lastT)}` : ch.type === 'boolean' ? '' : state.textContent };
+    },
   };
 }

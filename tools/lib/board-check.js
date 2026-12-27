@@ -181,6 +181,18 @@ export async function boardChecks(fx, check, shots, axe) {
         await page.until(`${order}.startsWith('Pump station,Energy') && ${card('level_2')}.checkVisibility()`, 'it is shown');
         await page.until(`(() => { const b = [...document.querySelectorAll('.toast button, .toasts button')].filter((x) => x.innerText.trim() === 'Undo').at(-1); b?.click(); return !!b; })()`, '"Undo"');
         await page.until(`${order}.startsWith('Energy,Pump station') && !${card('level_2')}.checkVisibility()`, 'both are back');
+        // What warns or is silent is listed above, also if it is hidden, and leads to its card.
+        const listed = `[...document.querySelectorAll('.attention:not(.hidden) li')].map((x) => x.innerText.replace(/\\s+/g, ' ')).join('; ')`, revision = async () => (await hub.call('GET', `/api/projects/${p.id}`)).project.revision;
+        assert.equal(await page.eval(listed), '', 'nothing needs attention');
+        await hub.call('PATCH', `/api/projects/${p.id}/channels/level_2`, { revision: await revision(), channel: { warnLow: 90 } });
+        await page.until(`/^Battery room level \\d+\\.\\d ?% Too low: under 90 %$/.test(${listed})`, 'the list');
+        assert.ok(!(await page.eval(`${card('level_2')}.checkVisibility()`)), 'it is hidden');
+        if (shots) await page.screenshot(path.join(shots, `${size}-attention.png`));
+        if (source) await axeCheck(page, source);
+        await page.eval(`(document.querySelector('.attention button').click(), 1)`);
+        await page.until(`${card('level_2')}.checkVisibility() && document.activeElement === ${card('level_2')}`, 'its card');
+        await hub.call('PATCH', `/api/projects/${p.id}/channels/level_2`, { revision: await revision(), channel: { warnLow: 20 } });
+        await page.until(`${listed} === ''`, 'nothing to look at any more');
         // An alert leads to a hidden one.
         await page.goto(`${hub.origin}/#/alerts`);
         await page.goto(`${hub.origin}/#/p/${p.id}/dashboard?show=level_2`);
