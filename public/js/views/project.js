@@ -549,6 +549,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       drawTab();
       const find = at !== null && body.querySelector('.board-find');
       if (find) { find.focus({ preventScroll: true }); find.setSelectionRange(at, at); }
+      pageMoved();
     };
     return {
       ...channelWidgets(namesIn(project), tools, hiding, attention),
@@ -585,17 +586,21 @@ export function projectView(main, id, firstTab, known, saved = null) {
     return { el, look(widgets) {
       const all = locked || saved ? [] : [...widgets].map(([key, w]) => [key, w.needs()]).filter(([, x]) => x).sort(([, a], [, b]) => a.silent - b.silent);
       const first = all.slice(0, MOST), now = JSON.stringify([first.map(([key]) => key), all.length]);
+      const early = !shown; // the cards are only being drawn
+      let tall = null;
+      const measure = () => { tall ??= el.offsetHeight; };
       if (now !== shown) {
         if (busyHand()) return;
+        measure();
         shown = now;
         waiting = 0;
-        pageMoved(); // no more than "off" is sent for a moment: a finger can't be seen before it touches
         rows = first.map(([key, x]) => ({ key, value: h('b.num'), why: h('span'), name: x.name }));
         list.replaceChildren(...rows.map((r) => h('li', h('button', { type: 'button', 'data-look': r.key, on: { click: () => onPick(r.key) } }, h('span', r.name), r.value, r.why))));
         more.textContent = all.length > MOST ? `And ${all.length - MOST} more.` : '';
         el.classList.toggle('hidden', !all.length);
       }
-      first.forEach(([, x], i) => { for (const k of ['value', 'why']) if (rows[i][k].textContent !== x[k]) rows[i][k].textContent = x[k]; });
+      first.forEach(([, x], i) => { for (const k of ['value', 'why']) if (rows[i][k].textContent !== x[k]) { measure(); rows[i][k].textContent = x[k]; } });
+      if (tall !== null && !early && el.offsetHeight !== tall) pageMoved(); // only "off" is sent for a moment: a finger can't be seen before it touches
     } };
   }
 
@@ -604,7 +609,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
     if (!project.hidden?.length) return null;
     const cards = [], text = h('span.small.muted', { role: 'status' }), button = h('button.btn.sm', { type: 'button', 'data-hidden': true, on: { click: () => { showAll = !showAll; look(); } } });
     const isOff = (c) => !saved && !locked && !project.safeUnknown && values[c.key] === offValue(c) && hubNow() - times[c.key] < FRESH_MS;
-    let after = () => {};
+    let after = () => {}, drawn = false;
     function look() {
       let n = 0, changed = false;
       for (const { c, el } of cards) {
@@ -616,7 +621,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
       if (text.textContent !== said) text.textContent = said;
       button.textContent = showAll ? 'Hide again' : 'Show';
       button.classList.toggle('hidden', !n);
-      if (changed) { pageMoved(); after(); }
+      if (changed) { if (drawn) pageMoved(); after(); }
+      drawn = true; // before that, the cards are only being drawn
     }
     return { el: h('div.row', text, button), add: (c, el) => { if (project.hidden.includes(c.key)) { el.querySelector('.head > div').append(h('span.from', 'Hidden')); cards.push({ c, el }); } }, look, onChange: (f) => { after = f; } };
   }
