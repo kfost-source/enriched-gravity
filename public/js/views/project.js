@@ -526,8 +526,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
     drawNoData();
     body.append(noData);
     const looks = () => JSON.stringify([namesIn(project), project.hidden]), channels = looks(); // also once it is known where one comes from
-    const [, asked] = location.hash.split('?show='), wanted = asked ?? (performance.now() - marked.at < 10_000 ? marked.key : ''); // an alert leads here, also if this is drawn once more right after
-    const sought = wanted && project.channelDefs.find((c) => c.key === wanted)?.key;
+    const [, asked] = location.hash.split('?show='), lookFor = asked ?? (performance.now() - marked.at < 10_000 ? marked.key : ''); // an alert leads here, also if this is drawn once more right after
+    const sought = lookFor && project.channelDefs.find((c) => c.key === lookFor)?.key;
     if (asked) history.replaceState(null, '', location.hash.split('?')[0]);
     if (sought) boardFind = '';
     if (project.hidden?.includes(sought)) showAll = true;
@@ -610,7 +610,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       for (const { c, el } of cards) {
         const away = c.kind === 'sensor' || isOff(c), gone = away && !showAll && !boardFind.trim();
         if (away) n++;
-        if (el.classList.contains('away') !== gone) { el.classList.toggle('away', gone); changed = true; }
+        if (el.classList.contains('board-hidden') !== gone) { el.classList.toggle('board-hidden', gone); changed = true; }
       }
       const said = n ? `${n} hidden` : 'Nothing is hidden now';
       if (text.textContent !== said) text.textContent = said;
@@ -700,7 +700,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       (tools?.board || body).append(section);
       sections.push(section);
     }
-    hiding?.onChange(() => { for (const el of sections) el.classList.toggle('away', [...el.querySelectorAll('.widget')].every((w) => w.classList.contains('away'))); });
+    hiding?.onChange(() => { for (const el of sections) el.classList.toggle('board-hidden', [...el.querySelectorAll('.widget')].every((w) => w.classList.contains('board-hidden'))); });
     if (hiding && tools) tools.top.children[1].after(hiding.el);
     hiding?.look();
     attention?.look(widgets);
@@ -1234,6 +1234,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
   return {
     key: `p/${id}`,
     setTab(next) {
+      if (alive && tab === 'dashboard' && valid(next) === tab && location.hash.includes('?show=')) return drawTab(); // an alert leads to a sensor on the page that is open
       if (!alive || valid(next) === tab) return void (wanted = next);
       tab = valid(wanted = next);
       window.scrollTo(0, 0);
