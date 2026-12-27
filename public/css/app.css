@@ -589,7 +589,7 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 
 /* A long dashboard: a search, and one line for each sensor instead of a card. */
 .board-tools { gap: 10px; } .board-tools > .input { flex: 1 1 150px; max-width: 260px; } .board-tools > .seg { margin-left: auto; }
-.away { display: none !important; } .widget.sought { outline: 2px solid var(--accent); outline-offset: 2px; }
+main .board-hidden { display: none !important; } .widget.sought { outline: 2px solid var(--accent); outline-offset: 2px; }
 .attention { margin-bottom: 16px; } .attention ul { list-style: none; margin: 4px 0 0 -8px; padding: 0; } .attention button { display: flex; flex-wrap: wrap; gap: 0 12px; width: 100%; min-height: 32px; align-items: center; padding: 4px 8px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .attention button:hover { background: var(--well); } .attention button > span:first-child { flex: 0 1 260px; } .attention p:empty { display: none; }
 .arrange-bar { position: sticky; top: 0; z-index: 1; padding: 6px 0; background: var(--panel); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .arrange-bar > .input { flex: 1 1 180px; }
