@@ -186,7 +186,7 @@ export async function wordsChecks(fx, check, shots) {
       await picture('preview-zone');
     });
     await check('a new password is asked for twice', async () => {
-      await open('#/security', `document.querySelector('.table')`);
+      await open('#/security', `document.querySelector('.log tbody tr')`);
       await page.eval(`([...document.querySelectorAll('main button')].find((b) => b.innerText.trim() === 'Change password').id = 'change', 1)`);
       await page.click('#change');
       await page.until(`document.querySelectorAll('.modal input[type=password]').length === 3`);

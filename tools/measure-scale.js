@@ -170,7 +170,7 @@ try {
   note('Hub: first sending of the 3D file', loaded);
   if (opt.only !== 'machine') {
     await page.goto(`${hub.origin}/#/security`);
-    await page.until(`document.querySelector('.table')`);
+    await page.until(`document.querySelector('.log tbody tr')`);
     for (let i = 0; i < RUNS; i++) {
       keep('Overview', await click(page, 'nav a[href="#/"]', `document.querySelectorAll('a.pcard:not(.add)').length === ${COUNT}`));
       keep('A project', await click(page, `a.pcard[href="#/p/${first.id}"]`, `!!document.querySelector('.twin canvas, .twin svg.plan')`));

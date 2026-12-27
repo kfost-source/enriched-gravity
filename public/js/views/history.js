@@ -11,9 +11,13 @@ const PERIODS = [['7', '7 days'], ['30', '30 days'], ['90', '3 months'], ['365',
 const DAY = 1440, SHORT = [[60, '1 hour'], [360, '6 hours'], [DAY, '24 hours']];
 const FILES = { daily: 'Daily summary of every sensor', hourly: 'Hourly summary of every sensor', readings: 'Every single reading', log: 'Log entries of every batch' };
 
-/** @param kept what the owner has chosen here; it stays when the page is drawn again, so pass the same object */
-export function historyView(body, { id, channelDefs, linkList, nodeList, settings: { units } }, kept) {
-  const channels = namesIn({ channelDefs, linkList, nodeList }).filter((c) => !(c.labels && c.type === 'number')).map((c) => ({ ...c, labels: undefined })); // a state has no average
+/**
+ * @param kept what the owner has chosen here; it stays when the page is drawn again, so pass the same object
+ * @param removed sensors and outputs that are gone from the design but have readings
+ */
+export function historyView(body, { id, channelDefs, linkList, nodeList, settings: { units } }, kept, removed = []) {
+  const gone = new Set(removed.map((c) => c.key));
+  const channels = [...namesIn({ channelDefs, linkList, nodeList }), ...removed].filter((c) => !(c.labels && c.type === 'number')).map((c) => ({ ...c, labels: undefined })); // a state has no average
   if (!channels.length) return body.append(h('div.card', blank({ ic: 'chart', title: 'Nothing is measured yet', text: 'History fills by itself once this project has sensors.' }))), { add() {}, destroy() {} };
   const base = `/api/projects/${id}`;
   const chosen = () => channels.find((c) => c.key === kept.channel) ?? channels.find((c) => c.kind === 'sensor') ?? channels[0];
@@ -28,7 +32,7 @@ export function historyView(body, { id, channelDefs, linkList, nodeList, setting
   function draw() {
     // Averages of whole hours say nothing on the first day, so then the single readings are shown.
     const first = (t, older) => { if (!kept.minutes && !older && hubNow() - t < DAY * 60_000 && chosen().type === 'number') show({ ranges: SHORT, start: kept.short ?? DAY, fit: !kept.short, onRange: (m) => { kept.short = m; } }); };
-    show({ summary: true, ranges: PERIODS.map(([days, name]) => [days * DAY, name]), start: kept.minutes ?? 30 * DAY, fit: !kept.minutes, onFirst: first, onRange: (m) => { kept.minutes = m; } });
+    show({ summary: true, ranges: (gone.has(chosen().key) ? [...PERIODS, ['1825', '5 years']] : PERIODS).map(([days, name]) => [days * DAY, name]), start: kept.minutes ?? 30 * DAY, fit: !kept.minutes, onFirst: first, onRange: (m) => { kept.minutes = m; } });
   }
 
   let what = 'daily', span = '30';

@@ -199,6 +199,13 @@ export function auditTail(n = 200) {
   for (const r of newest('1', n)) if (picked.size < n) picked.set(r.id, r); // fill up with whatever is most recent
   return [...picked.values()].sort((x, y) => y.id - x.id).map(({ id: _, ...r }) => r);
 }
+/** Everything in its order, newest first. @param who 'owner', 'ai' or 'strangers', or nothing for all */
+const WHO = { owner: "actor IN ('owner', 'system')", ai: "actor NOT IN ('owner', 'system', 'anonymous')", strangers: "actor = 'anonymous'" };
+export const isWho = (who) => Object.hasOwn(WHO, who);
+export function auditPage({ before = Number.MAX_SAFE_INTEGER, who, limit = 100 } = {}) {
+  const rows = db.prepare(`SELECT id, ts, actor, action, detail, ip FROM audit WHERE id < ? AND ${WHO[who] ?? '1'} ORDER BY id DESC LIMIT ?`).all(before, limit + 1);
+  return { entries: rows.slice(0, limit), more: rows.length > limit };
+}
 export function pruneAudit() {
   for (const [where, keep] of AUDIT_GROUPS) {
     db.prepare(`DELETE FROM audit WHERE ${where} AND id <= (SELECT id FROM audit WHERE ${where} ORDER BY id DESC LIMIT 1 OFFSET ?)`).run(keep);

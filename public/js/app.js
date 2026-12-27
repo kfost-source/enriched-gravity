@@ -178,7 +178,7 @@ async function route() {
   };
   try {
     let next = null;
-    if (!a) next = homeView(page, projects);
+    if (!a) { next = homeView(page, projects); next.onAlerts(alerts); }
     else if (a === 'p' && b) next = projectView(page, b, c, projects.find((p) => p.id === b));
     else if (a === 'alerts') { next = alertsView(page, refreshAlerts); next.onAlerts(alerts); refreshAlerts().catch(() => {}); }
     else if (a === 'new') next = await open(later.newproject, 'newProjectView');

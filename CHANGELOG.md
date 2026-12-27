@@ -140,6 +140,10 @@ devices, controllers and AI connections.
 - **After signing in with a recovery code** the app says how many are left, and the question for an authenticator code says what to do without the app.
 - **Finished projects** can be archived in their settings: they leave the list and keep everything, and nothing in them starts by itself. With seven projects or more, the overview has a field to find one.
 - **When the last backup is more than a month old,** the overview says so once a month, and the Security page shows its age.
+- **Several alerts** can be acknowledged at once, after a look at the list. Warnings of leak detectors and other on/off sensors, and whatever waits for you, still need a look of their own. The history of alerts can be narrowed down to one project.
+- **Project cards** on the overview show open alerts, and when equipment that is offline was last heard from.
+- **Removed sensors** can still be looked at on the History tab.
+- **The log on the Security page** opens as a whole, back to the first entry that is kept, and shows what you did, what AI connections did, or what somebody did who was not signed in.
 - **An alert about a reading** says since when no reading has come, instead of going on as if it were happening now.
 - **Removed sensors** keep their name and unit in the downloads. When you change the unit of a sensor, the app says that older readings are not converted.
 - **Repaired:** "Add to log" and changing an entry in the plant records did nothing.

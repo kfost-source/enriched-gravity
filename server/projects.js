@@ -106,6 +106,8 @@ export function validateSettings(input, base = {}) {
   return out;
 }
 
+/** When its equipment was last heard from, or null. */
+const heardFrom = (p) => Math.max(0, ...[...col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView), ...linksOf(p.id)].map((x) => x.lastSeen || 0)) || null;
 export function summary(p) {
   const nodes = col.nodes.all().filter((n) => n.projectId === p.id).map(nodeView), links = linksOf(p.id).filter((l) => !l.node); // what a controller found counts with the controller
   return {
@@ -338,7 +340,7 @@ export function registerProjects(route) {
   };
 
   route('GET', '/api/projects', { auth: 'session', shows: true }, () => ({
-    projects: col.projects.all().sort((a, b) => b.updated - a.updated).map(summary),
+    projects: col.projects.all().sort((a, b) => b.updated - a.updated).map((p) => ({ ...summary(p), heard: heardFrom(p) })),
   }));
 
   route('POST', '/api/projects', { auth: 'session', limit: 96 * 1024 }, (ctx) => {

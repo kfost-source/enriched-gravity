@@ -672,11 +672,11 @@ export function projectView(main, id, firstTab, known, saved = null) {
       if (now === shown) return;
       shown = now;
       try {
-        const { historyView } = await import('./history.js');
+        const [{ historyView }, { channels: removed }] = await Promise.all([import('./history.js'), api.get(`${path}/removed`, { background: true }).catch(() => ({ channels: [] }))]);
         if (gone || now !== shown) return;
         inner?.destroy();
         clear(body);
-        inner = historyView(body, project, kept);
+        inner = historyView(body, project, kept, removed);
       } catch (e) {
         if (!gone) toast(e.message, 'bad');
       }

@@ -107,7 +107,7 @@ export function sparkline(ch, onOpen) {
 
 const HOUR = 60 * MIN, DAY = 24 * HOUR;
 const RANGES = [[60, '1 hour'], [360, '6 hours'], [1440, '24 hours'], [10080, '7 days'], [43200, '30 days']];
-const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 7200, 20160, 43200, 86400].map((m) => m * MIN);
+const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 7200, 20160, 43200, 86400, 262800, 525600].map((m) => m * MIN);
 const LANE = 26; // room above the readings for the marks of log entries
 
 function niceTicks(lo, hi, n) {
@@ -117,7 +117,7 @@ function niceTicks(lo, hi, n) {
   return { ticks: out, digits: Math.max(0, Math.ceil(-Math.log10(step) - 1e-9) + (step / mag === 2.5 ? 1 : 0)) };
 }
 /** Hours, and a date where a day begins. */
-const timeText = (t, day) => format(day ? DATE : { hour: 'numeric', minute: '2-digit' }).format(t);
+const timeText = (t, day, years) => format(years ? { month: 'short', year: 'numeric' } : day ? DATE : { hour: 'numeric', minute: '2-digit' }).format(t);
 const TIME = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
 // Making a formatter takes far longer than using it, and a chart that moves needs several in each picture.
 const made = new Map();
@@ -358,7 +358,7 @@ export function createChart(projectId, ch, { ranges = RANGES, start = ranges[0][
     const every = STEPS.find((k) => ((R - L) * k) / (to - from) >= 74) || STEPS.at(-1);
     grid.replaceChildren(
       ...ticks.flatMap((v, i) => [s('path', { class: 'gridline', d: `M${L} ${y(v).toFixed(1)}H${R}` }), s('text', { x: L - 8, y: y(v) + 4, 'text-anchor': 'end' }, labels[i])]),
-      ...timeMarks(from, to, every).filter(([at]) => x(at) > L + 14 && x(at) < R - 14).map(([at, day]) => s('text', { x: x(at), y: H - 6, 'text-anchor': 'middle' }, timeText(at, day))));
+      ...timeMarks(from, to, every).filter(([at]) => x(at) > L + 14 && x(at) < R - 14).map(([at, day]) => s('text', { x: x(at), y: H - 6, 'text-anchor': 'middle' }, timeText(at, day, to - from > 500 * DAY))));
 
     if (aim) {
       const x0 = Math.max(L, x(t.since)), [low, high] = aim.map(y);
