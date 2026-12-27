@@ -23,7 +23,7 @@ class Driver:
 
     def is_it(self):
         """Circuits for pH, EC, oxygen and others answer alike, and any of them can have any address."""
-        kind = (self.ask("I", 0.3).split(",") + ["", ""])[1]
+        kind = (self.ask("I", 0.3).split(",") + ["", ""])[1].strip()
         if kind.lower() != "ph":
             raise OSError("this is no pH circuit (it says \"%s\"). Check the address" % kind[:12])
 
