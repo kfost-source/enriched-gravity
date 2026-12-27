@@ -94,13 +94,15 @@ export async function sourceChecks(fx, check, shots, axe) {
         const set = (label, value) => page.eval(`(() => { const e = [...document.querySelectorAll('.modal .field')].find((f) => f.innerText.startsWith(${JSON.stringify(label)})).querySelector('input, select'); e.value = ${JSON.stringify(value)}; for (const n of ['input', 'change']) e.dispatchEvent(new Event(n, { bubbles: true })); })()`);
         await set('Name', 'Door');
         await press('.modal .seg button', 'On or off');
+        await set('What the states are called', '0');
         await set('Warn when it is', '1');
+        assert.equal(await page.eval(`[...document.querySelectorAll('.modal .field')].find((f) => f.innerText.startsWith('Warn when it is')).querySelector('select').selectedOptions[0].textContent`), 'Open');
         await set('For at least', '10');
         await look('warn-form');
         await press('.modal .btn.primary', 'Add sensor');
         await page.until(`document.querySelector('.widget[data-key="door"]')`);
         await sync({ values: { fan: 0, door: 0 } });
-        await says('Warns when it is on', '.widget[data-key="door"]');
+        await says('Warns when it is “Open”', '.widget[data-key="door"]');
         const until = Date.now() + 20_000;
         let open;
         while (!open && Date.now() < until) {
@@ -111,16 +113,16 @@ export async function sourceChecks(fx, check, shots, axe) {
         assert.ok(open, 'no alert');
         await page.until(`document.querySelector('.widget.warn[data-key="door"]')`);
         await page.eval(`(location.hash = '#/alerts', 1)`);
-        await says('Door is on');
+        await says('Door is “Open”');
         await look('warn-alert');
         // Changing it later shows what was chosen, and a time in words.
         await go('dashboard');
         await press('[data-edit="door"]');
-        await page.until(`document.querySelector('.modal .field select')?.value === '1'`);
+        await page.until(`[...document.querySelectorAll('.modal .field')].find((f) => f.innerText.startsWith('Warn when it is'))?.querySelector('select').value === '1'`);
         await set('For at least', '600');
         assert.ok(!(await page.eval(`document.querySelector('.modal').innerText`)).includes('undefined'));
         await press('.modal .btn.primary', 'Save');
-        await says('Warns when it is on for 10 minutes', '.widget[data-key="door"]');
+        await says('Warns when it is “Open” for 10 minutes', '.widget[data-key="door"]');
       });
       await check(`${size}: a project is deleted only after its running output is switched off`, async () => {
         let on = 1;
@@ -166,6 +168,23 @@ export async function sourceChecks(fx, check, shots, axe) {
         await hub.call('DELETE', `/api/projects/${other.id}`, { accepted: [] });
         await page.until(`!document.querySelector('.modal')`, 'the window to close');
         await page.until(`location.hash === '#/'`, 'the overview');
+      });
+      await check(`${size}: large numbers, lengths of time and older readings are easy to read`, async () => {
+        const home = (await hub.call('POST', '/api/projects', { name: 'House', tier: 1 })).project, U = `/api/projects/${home.id}`;
+        await hub.call('PATCH', U, { sim: false });
+        const pi = await hub.call('POST', `${U}/nodes`, { name: 'Raspberry Pi' }), send = hub.node(pi.node.id, pi.key);
+        const found = [['meter', 'Energy', 'kWh'], ['up', 'Running for', 's'], ['shed', 'Shed', '°C']].map(([name, label, unit]) => ({ name, label, unit, type: 'number' }));
+        await send({ values: {}, found });
+        const [link] = (await hub.call('GET', `${U}/links`)).links;
+        const { fields } = (await hub.call('POST', `/api/links/${link.id}/fields`, { add: found.map(({ name, label }) => ({ name, label })) })).link;
+        await send({ values: {}, readings: { meter: 1234567.891, up: 90000, shed: [18.4, 700] } });
+        await page.eval(`(location.hash = '#/p/${home.id}/dashboard', 1)`);
+        const reads = (name, words) => page.until(`document.querySelector('.widget[data-key="${fields.find((f) => f.name === name).channel}"]')?.innerText.replace(/\\s+/g, ' ').includes('${words}')`, words);
+        await reads('meter', '1 234 567.89');
+        await reads('up', '1 d 1 h');
+        await reads('shed', '11 min ago');
+        assert.equal(await page.eval(`document.querySelectorAll('.widget.stale').length`), 0, 'it is not silent, only older');
+        await look('readable');
       });
       await page.close();
     }

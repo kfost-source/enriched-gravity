@@ -13,9 +13,9 @@ import { restValue } from './limits.js';
 import { arrivals, broadcast, commandWaits, forgetReading, restSimulated, safeValues } from './telemetry.js';
 import { saveWords } from './last-words.js';
 import { seenByOwner } from './watched.js';
-import { view } from './projects.js';
+import { hiddenIn, view } from './projects.js';
 
-const FIELDS = ['key', 'label', 'kind', 'type', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual'];
+const FIELDS = ['key', 'label', 'kind', 'type', 'labels', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual', 'widget', 'precision'];
 const known = db.prepare(`SELECT EXISTS (SELECT 1 FROM samples WHERE project = :p AND channel = :k) OR EXISTS (SELECT 1 FROM hourly WHERE project = :p AND channel = :k)
   OR EXISTS (SELECT 1 FROM automation_log WHERE project = :p AND output = :k) OR EXISTS (SELECT 1 FROM alerts WHERE project = :p AND subject = :k) AS n`);
 
@@ -26,6 +26,20 @@ const decimals = (step) => [0, 1, 2, 3].find((n) => Math.abs(Number(step.toFixed
 /** The machine's own list says what it has; a sensor made up beside it would not exist there. */
 export const fromMachine = (p) => p.scene.objects.some((o) => o.type === 'model') || p.channels.some((c) => c.sim?.model === 'machine');
 
+/** Names for off and on, in this order. An output keeps Off and On, so that nobody has to think about which one switches it off. */
+function mayName({ kind, type }, labels) {
+  if (labels != null && (kind !== 'sensor' || type !== 'boolean')) refuse(400, 'bad_channel', 'Only the states of an on/off sensor can be named here.');
+  if (labels?.length && !(Array.isArray(labels) && labels.length === 2 && labels.every((l) => S.cleanText(l, 60, '')))) refuse(400, 'bad_channel', 'Name both states, off and on.');
+}
+
+/** How a number is shown. Its saved values, the downloads and the limits keep every decimal. */
+function mayShow({ kind, type, labels }, { widget, precision }) {
+  if (widget === undefined && precision === undefined) return;
+  if (kind !== 'sensor' || type === 'boolean' || labels) refuse(400, 'bad_channel', 'Only for a sensor that measures a number can this be chosen.');
+  if (widget !== undefined && !['stat', 'gauge', 'level'].includes(widget)) refuse(400, 'bad_channel', 'It can be shown as a number, a gauge or a level.');
+  if (precision !== undefined && ![0, 1, 2, 3, 4].includes(precision)) refuse(400, 'bad_channel', 'It can be shown with 0 to 4 decimals.');
+}
+
 /** What the form asks for, as a channel of a design. */
 function channelFrom(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) refuse(400, 'bad_channel', 'Say what to add.');
@@ -34,6 +48,8 @@ function channelFrom(input) {
   const { usual, ...c } = input;
   if (!S.cleanText(c.label, 60, '')) refuse(400, 'bad_channel', 'Give it a name.');
   if (typeof c.key !== 'string' || !/^[a-z][a-z0-9_]{0,39}$/.test(c.key)) refuse(400, 'bad_channel', 'The key begins with a small letter and has only a to z, 0 to 9 and _, up to 40 in all.');
+  mayName(c, c.labels);
+  mayShow(c, c);
   if (c.kind === 'actuator' && c.type !== 'boolean' && c.step != null && !(c.step >= 1e-6)) refuse(400, 'bad_channel', 'The step has to be at least 0.000001.');
   if (c.type !== 'boolean' && !(Number.isFinite(c.min) && Number.isFinite(c.max) && c.max > c.min)) refuse(400, 'bad_channel', 'The highest value has to be above the lowest.');
   let made;
@@ -56,8 +72,8 @@ function channelFrom(input) {
       if (typeof base !== 'number' || !(base >= min && base <= max)) refuse(400, 'bad_channel', `The usual value has to be from ${min} to ${max}.`);
       for (const w of [made.warnLow, made.warnHigh]) if (w !== undefined && (w < min || w > max)) refuse(400, 'bad_channel', `A warning has to be from ${min} to ${max}.`);
       if (made.warnLow >= made.warnHigh) refuse(400, 'bad_channel', '"Warn below" has to be lower than "Warn above".');
-      c.precision = max - min <= 5 ? 2 : max - min <= 200 ? 1 : 0;
-      c.widget = 'gauge';
+      c.precision ??= max - min <= 5 ? 2 : max - min <= 200 ? 1 : 0;
+      c.widget ??= 'gauge';
       c.sim = { model: 'noise', base, amplitude: (max - min) * 0.02 };
     }
     return validateChannels([c])[0];
@@ -67,7 +83,7 @@ function channelFrom(input) {
   }
 }
 
-const CHANGES = ['label', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual'];
+const CHANGES = ['label', 'labels', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual', 'widget', 'precision'];
 const SOURCES = ['source', 'requires', 'fillBy', 'drainBy'];
 
 /** The channel `old` with what the owner changed. Fields that are not sent stay. With null, a warning goes, and the group and the usual value are the ordinary ones again. */
@@ -79,11 +95,14 @@ function changed(old, input) {
   const usual = asked === null && sensor && old.type === 'number' && ['noise', 'constant'].includes(c.sim?.model) ? (c.min + c.max) / 2 : asked;
   if (!S.cleanText(c.label, 60, '')) refuse(400, 'bad_channel', 'Give it a name.');
   const only = (names, why) => { if (names.some((k) => input[k] != null && input[k] !== old[k])) refuse(400, 'bad_channel', why); };
+  if (input.labels !== undefined) mayName(old, input.labels ?? []);
+  mayShow(old, input);
   if (old.type === 'boolean') {
+    if (c.labels == null) delete c.labels;
     only(['unit', 'min', 'max', 'step'], 'On or off has no range.');
     if (c.warnLow == null && c.warnHigh == null) delete c.warnAfterSec;
   }
-  if (old.labels) only(['unit', 'min', 'max', 'step'], 'The range of this sensor comes from the names of its states.');
+  if (old.labels && old.type !== 'boolean') only(['unit', 'min', 'max', 'step'], 'The range of this sensor comes from the names of its states.');
   if (!sensor && ['usual', 'warnLow', 'warnHigh', 'warnAfterSec'].some((k) => input[k] != null)) refuse(400, 'bad_channel', 'An output has no usual value and no warnings.');
   if (old.type === 'number') {
     for (const k of ['min', 'max']) if (!Number.isFinite(c[k])) refuse(400, 'bad_channel', 'The highest value has to be above the lowest.');
@@ -202,6 +221,34 @@ export function registerChannels(route) {
     if (moves) refuse(409, 'off_would_move', moves);
     const change = save(p, channels, `${named(c)} changed`, ctx.ip);
     if (range && p.sim?.enabled) restSimulated(p, c);
+    return { project: view(p), change };
+  });
+
+  /** The order and the groups of the dashboard, and what is hidden on it. Hiding is only about the dashboard: nothing else in the hub looks at it. */
+  route('POST', '/api/projects/:id/arrange', { auth: 'session' }, (ctx) => {
+    const p = col.projects.get(ctx.params.id), { revision, order, hidden } = ctx.body;
+    if (!p) throw new HttpError(404, 'not_found');
+    if (fromMachine(p)) refuse(409, 'from_machine', 'The sensors and outputs of this project come from the machine itself, so they cannot be arranged here.');
+    if (revision !== p.revision) refuse(409, 'design_changed', 'The project was changed meanwhile, in another window or by an AI. Close this, look at it again, then arrange it once more.');
+    const was = new Map(p.channels.map((c) => [c.key, c])), before = new Set(hiddenIn(p));
+    if (!Array.isArray(order) || order.length !== was.size || new Set(order.map((x) => x?.key)).size !== was.size || !order.every((x) => was.has(x?.key) && S.cleanText(x.group, 40, ''))) refuse(400, 'bad_order', 'Name each sensor and output once, with its group.');
+    if (!Array.isArray(hidden) || hidden.length > was.size || !hidden.every((key) => was.has(key))) refuse(400, 'bad_order', 'Only what is in the project can be hidden.');
+    const away = [...new Set(hidden)];
+    for (const key of away) if (!before.has(key)) mustBeOff(p, was.get(key));
+    let channels;
+    try {
+      channels = validateChannels(order.map(({ key, group }) => (was.get(key).group === group ? was.get(key) : { ...was.get(key), group })));
+    } catch (e) {
+      if (e instanceof Invalid) refuse(400, 'bad_order', e.message.replace(/^channels\[\d+\]\.?/, ''));
+      throw e;
+    }
+    const moved = channels.some((c, i) => c.key !== p.channels[i].key || c.group !== p.channels[i].group), other = away.length !== before.size || away.some((key) => !before.has(key));
+    const change = moved ? save(p, channels, 'dashboard arranged', ctx.ip) : undefined; // first, because it can refuse
+    if (other) {
+      col.projects.update(p.id, { hidden: away });
+      audit('owner', 'dashboard_hidden', `${p.name}: ${away.length} hidden on the dashboard`, ctx.ip);
+    }
+    if (other && !moved) broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
     return { project: view(p), change };
   });
 

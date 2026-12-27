@@ -74,6 +74,13 @@ devices, controllers and AI connections.
   [hardware/DEVICES.md](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
 - **Adding a switch at home** also finishes when the power failed right after your yes, when `devices.json` is mounted into a container, and when `devices.py` is started next. Files of your own beside `devices.json` are left alone.
 - **Download the programs for controllers** from the hub itself.
+- **Easier to read:** numbers from 10 000 on have a thin space between the thousands, seconds from an hour on are shown as hours or days on a card, and a reading older than five minutes says so.
+- **Needs attention:** sensors that warn, or that have gone silent, are listed at the top of the dashboard, and one press leads to their card. Without any, nothing is shown.
+- **How a number is shown:** choose a number, a gauge or a level, and the decimals, in the form of a sensor. What is saved, and what warns, keeps every decimal. Rules and limits now show the exact values that were set.
+- **Names for on and off:** a sensor can say “Open” and “Closed”, or words of your own. For a new reading from Home Assistant or MQTT, the hub uses the names that fit what the source says it is. Outputs keep On and Off.
+- **Arrange the dashboard:** move sensors, outputs and groups up and down, rename groups, put several into a group at once, and hide what you don't need every day. What is hidden goes on recording and still raises alerts, and an output shows again whenever it is not sure to be off. An alert leads to its sensor.
+- **Groups by device:** readings that the program at home finds begin in a group for each device that has several, not all in one. A new reading joins the group its device has already, also if you gave that another name. Dashboards that exist stay as they are.
+- **Readings on the dashboard:** a new kWh, A, V or pH reading shows two decimals, and whole numbers where a decimal says nothing. A reading whose age nobody knows says just that.
 - **The drivers for Atlas EZO circuits and SHT3x sensors check which part answers** before they take a reading, at the start and after each error. If you use one of them in `devices.json`, approve that file again
   after the update. The same goes for the drivers `wifi_sensor` and `wifi_contact`, which now know WLED too.
 - **Sensors wired to a Raspberry Pi, without writing a file:** `home.py --add wired` finds 1-Wire thermometers, and asks which I2C sensors are connected. It only reads. Tested with pretend

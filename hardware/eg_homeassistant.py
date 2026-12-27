@@ -21,6 +21,7 @@ import time
 import urllib.parse
 
 from eg_devices import DeviceError, clean
+from eg_find import class_of
 from eg_mqtt import at_home
 from eg_topics import as_number
 
@@ -329,7 +330,7 @@ def describe(state):
         return None
     kind = entity.split(".")[0]
     label = about.get("friendly_name")
-    out = {"name": "%s:%s" % (KEY, entity), "less": False, "label": clean(str(label or entity)[:80]), "unit": "", "type": "boolean", "output": kind in SWITCHES}
+    out = {"name": "%s:%s" % (KEY, entity), "less": False, "label": clean(str(label or entity)[:80]), "unit": "", "type": "boolean", "output": kind in SWITCHES, "device": "Home Assistant"}
     if kind == "sensor":
         unit = about.get("unit_of_measurement")
         if not unit and not about.get("state_class"):
@@ -341,6 +342,8 @@ def describe(state):
             out["problem"] = "Home Assistant only assumes its state, so nobody could tell that it is off"
     elif kind != "binary_sensor":
         return None
+    elif class_of(about.get("device_class")):
+        out["class"] = about["device_class"]
     if len(out["name"]) > 120 - 7:  # an "id" comes into it too
         out["problem"] = "its name is too long"
     return out

@@ -170,7 +170,7 @@ class Readings(WithPretend):
     def test_what_is_offered(self):
         self.tank()
         self.there.set("sensor.phone", "80", unit_of_measurement="%", device_class="battery", friendly_name="A phone")
-        self.there.set("binary_sensor.door", "on", friendly_name="Door")
+        self.there.set("binary_sensor.door", "on", friendly_name="Door", device_class="door")
         self.there.set("switch.pump", "off", friendly_name="Pump")
         self.there.set("sensor.words", "sunny", friendly_name="Weather")
         self.there.set("light.lamp", "off", assumed_state=True)
@@ -183,6 +183,7 @@ class Readings(WithPretend):
         self.assertEqual([(f["name"], f["label"], f["unit"], f["type"], f["output"]) for f in listed], [
             ("homeassistant:0a1b2c:binary_sensor.door", "Door", "", "boolean", False), ("homeassistant:0a1b2c:sensor.tank", "Tank", "°C", "number", False),
             ("homeassistant:0a1b2c:sensor.b", "?[2J", "", "number", False), ("homeassistant:0a1b2c:sensor.phone", "A phone", "%", "number", False)])
+        self.assertEqual([(f.get("class"), f["device"]) for f in listed[:2]], [("door", "Home Assistant"), (None, "Home Assistant")])
         self.assertIsNone(source.results(), "nothing new")
         found = {f["name"]: f for f in ha.look(self.settings, self.folder)}
         self.assertEqual(found["homeassistant:switch.pump"]["settings"], {"entity": "switch.pump"})

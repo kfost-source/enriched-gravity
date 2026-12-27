@@ -22,6 +22,9 @@ start(settings, folder, log) is called only if the owner lets the hub know the n
                              `name` has up to 120 characters (an emoji counts as two), none of them invisible, and no space at its ends. `label` is cut after
                              60 characters and `unit` after 12. `type` is "number" or "boolean". One that is described in another
                              way is left out. One that cannot be used has a label and a "problem" instead of a name.
+                             "device" may be there too: the name of the device it comes from. The dashboard begins with a group for each.
+                             A "boolean" may have a "class", only if the source says so itself: a word from Home Assistant's list for binary sensors,
+                             such as "door", where True is open. Then the dashboard says "Open" and "Closed".
                              After an error the last list stays, so count a change as told only once the list is ready.
     value(name)              (value, its age in seconds, or None if nobody knows), or an error if there is none. The age counts from
                              when the device was asked, by time.monotonic(). If the computer slept since, home.py sends the

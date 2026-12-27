@@ -100,7 +100,7 @@ export function sparkline(ch, onOpen) {
     const vs = p.map((q) => q[1]), lo = fmtValue(ch, Math.min(...vs)), hi = fmtValue(ch, Math.max(...vs));
     text.textContent = p.length === 1 ? 'One reading so far' : lo === hi ? `Steady at ${lo} ${ch.unit}` : `${lo} to ${hi} ${ch.unit}`;
   });
-  return { el, add(t, v) { series.add(t, v); redraw(); }, history(points) { series.merge(points); redraw(); } };
+  return { el, add(t, v) { series.add(t, v); redraw(); }, history(points) { series.merge(points); redraw(); }, timeless() { if (!series.points.length) text.textContent = 'No chart without their times'; } };
 }
 
 /* ---------- full chart ---------- */

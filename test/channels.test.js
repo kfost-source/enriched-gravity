@@ -324,3 +324,54 @@ test('a failed save changes nothing', () => {
   }
   assert.deepEqual(col.projects.get(id), before);
 });
+
+test('the states of an on/off sensor have names, which change nothing else', () => {
+  const { id } = create(), revision = () => col.projects.get(id).revision;
+  const patch = (key, channel) => call('PATCH /api/projects/:id/channels/:key', { id, key }, { revision: revision(), channel }).project.channelDefs.find((c) => c.key === key);
+  add(id, { key: 'door', label: 'Door', kind: 'sensor', type: 'boolean', labels: ['Closed', 'Open'], warnHigh: 0.5 }); add(id, level); add(id, pump);
+  const was = col.projects.get(id).channels[0];
+  assert.deepEqual(was.labels, ['Closed', 'Open']);
+  assert.deepEqual(patch('door', { labels: ['Shut', 'Open'] }), { ...was, labels: ['Shut', 'Open'] });
+  assert.equal(patch('door', { warnAfterSec: 60, warnHigh: 0.5, warnLow: null }).labels[0], 'Shut', 'they stay when something else changes');
+  assert.ok(!('labels' in patch('door', { labels: null })));
+  for (const [key, labels] of [['door', ['Open']], ['door', 'x'], ['door', ['', 'Open']], ['pump', ['Off', 'On']], ['tank_level', ['Low', 'High']]]) assert.throws(() => patch(key, { labels }), { code: 'bad_channel' }, `${key} ${labels}`);
+  assert.throws(() => add(id, { ...pump, key: 'fan', labels: ['Off', 'On'] }), { code: 'bad_channel' });
+});
+
+test('a number is shown as the owner chooses, and nothing but that changes', () => {
+  const { id } = create(), revision = () => col.projects.get(id).revision;
+  const patch = (key, channel) => call('PATCH /api/projects/:id/channels/:key', { id, key }, { revision: revision(), channel }).project.channelDefs.find((c) => c.key === key);
+  add(id, { ...level, widget: 'level', precision: 3 }); add(id, { ...level, key: 'flow', label: 'Flow' }); add(id, pump); add(id, { key: 'door', label: 'Door', kind: 'sensor', type: 'boolean' });
+  const [was, plain] = col.projects.get(id).channels;
+  assert.deepEqual([was.widget, was.precision, plain.widget, plain.precision], ['level', 3, 'gauge', 1]);
+  assert.deepEqual(patch('tank_level', { widget: 'stat', precision: 0 }), { ...was, widget: 'stat', precision: 0 });
+  assert.equal(patch('tank_level', { warnLow: 20.25 }).warnLow, 20.25, 'a limit keeps its decimals');
+  ingestOld(col.projects.get(id), { tank_level: { v: 21.4567, t: null } });
+  assert.equal(latest(id).tank_level.v, 21.4567);
+  for (const [key, channel] of [['tank_level', { widget: 'slider' }], ['tank_level', { widget: null }], ['tank_level', { precision: 5 }], ['tank_level', { precision: '1' }], ['pump', { widget: 'toggle' }], ['door', { precision: 1 }]]) assert.throws(() => patch(key, channel), { code: 'bad_channel' }, `${key} ${JSON.stringify(channel)}`);
+});
+
+test('the dashboard is arranged in one step: order, groups, and what is hidden', async () => {
+  const { id } = create(), key = 'POST /api/projects/:id/arrange';
+  add(id, level); add(id, pump); add(id, { ...level, key: 'flow', label: 'Flow', warnLow: undefined });
+  const revision = () => col.projects.get(id).revision, all = (...keys) => keys.map((k) => ({ key: k, group: k === 'pump' ? 'Water' : 'Yard' }));
+  const arrange = (order, hidden, r = revision()) => call(key, { id }, { revision: r, order, hidden });
+  assert.equal(opts.get(key).auth, 'session');
+  const before = revision(), { project, change } = arrange(all('flow', 'pump', 'tank_level'), ['flow']);
+  assert.deepEqual([project.channelDefs.map((c) => `${c.group}/${c.key}`), project.hidden], [['Yard/flow', 'Water/pump', 'Yard/tank_level'], ['flow']]);
+  assert.equal(project.channelDefs[2].warnLow, 20, 'nothing else changes');
+  assert.ok(change, 'it can be undone');
+  assert.throws(() => arrange(all('flow', 'pump', 'tank_level'), [], before), { code: 'design_changed' });
+  for (const bad of [null, all('flow', 'pump'), all('flow', 'flow', 'pump'), all('flow', 'pump', 'other'), [...all('flow', 'pump'), { key: 'tank_level', group: ' ' }], [...all('flow', 'pump'), null]]) assert.throws(() => arrange(bad, []), { code: 'bad_order' });
+  for (const bad of [null, ['other'], ['flow', 'pump', 'flow', 'pump']]) assert.throws(() => arrange(all('flow', 'pump', 'tank_level'), bad), { code: 'bad_order' });
+
+  // Only hiding is no change of the design, so no list of an AI becomes too old by it.
+  const r = revision(), only = arrange(all('flow', 'pump', 'tank_level'), ['pump', 'pump']);
+  assert.deepEqual([only.project.hidden, only.change, revision()], [['pump'], undefined, r]);
+  arrange(all('flow', 'pump', 'tank_level'), []);
+  // An output that is on is not hidden, and one that is hidden already may be on: the dashboard shows it then.
+  queueCommand(col.projects.get(id), 'pump', 1, 'owner');
+  assert.throws(() => arrange(all('flow', 'pump', 'tank_level'), ['pump']), { code: 'output_not_off' });
+  assert.deepEqual(col.projects.get(id).hidden, []);
+  call('POST /api/projects/:id/channels/:key/remove', { id, key: 'flow' }, { revision: revision() });
+});

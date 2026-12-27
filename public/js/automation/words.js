@@ -5,6 +5,10 @@ export const dayNames = DAYS;
 
 /** A number sensor that stands for a state shows the name of it. */
 export const amount = (c, v) => (c.type !== 'boolean' && c.labels?.[v] ? `“${c.labels[v]}”` : c.type === 'boolean' ? (v ? 'on' : 'off') : `${Number(v.toFixed(c.precision ?? 1))}${c.unit ? ` ${c.unit}` : ''}`);
+/** A value that somebody has set, with all its decimals, however few the sensor is shown with. */
+export const exact = (c, v) => amount({ ...c, precision: 4 }, v);
+/** The state of an on/off sensor in a sentence, by the name the owner gave it. */
+export const stateIs = (s, on) => (s.labels?.[on ? 1 : 0] ? `“${s.labels[on ? 1 : 0]}”` : on ? 'on' : 'off');
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
@@ -45,7 +49,7 @@ const atTime = (hhmm) => wall.format(Date.parse(`2000-01-01T${hhmm}Z`));
 /** When a program runs, as a sentence. `channel` finds a channel by key, `batches` lists the batches. */
 export function describe(p, channel, batches = []) {
   const out = channel(p.output);
-  const does = out ? `${out.label} ${out.type === 'boolean' ? amount(out, p.value) : `at ${amount(out, p.value)}`}` : `"${p.output}" (removed)`;
+  const does = out ? `${out.label} ${out.type === 'boolean' ? amount(out, p.value) : `at ${exact(out, p.value)}`}` : `"${p.output}" (removed)`;
   if (p.type === 'schedule') {
     const when = p.from === p.to ? (p.from === '00:00' ? 'all day' : `from ${atTime(p.from)} for 24 hours`) : `${atTime(p.from)} to ${atTime(p.to)}`;
     return `${does}. ${days(p.days)}, ${when}${p.everySec ? `, ${duration(p.forSec)} every ${duration(p.everySec)}` : ''}.`;
@@ -54,21 +58,21 @@ export function describe(p, channel, batches = []) {
   if (!s) return `${does}, but the sensor "${p.sensor}" was removed.`;
   const fits = s.type === 'boolean' ? ['on', 'off'].includes(p.when) : p.target || (Number.isFinite(p.start) && Number.isFinite(p.stop));
   if (!fits) return `${does}, but ${s.label} is another kind of sensor now.`; // changed by a new design
-  if (s.type === 'boolean') return `${does} while ${s.label} is ${p.when}.`;
+  if (s.type === 'boolean') return `${does} while ${s.label} is ${stateIs(s, p.when === 'on')}.`;
   if (p.target) {
     const b = batches.find((x) => x.id === p.target.batch);
-    return `${does} when ${s.label} reaches the ${p.when === 'above' ? 'top' : 'bottom'} of the target range of ${b ? b.name : p.target.batch === 'b_none' ? 'a batch that you still have to choose' : 'a batch that is gone'}, until it is ${amount({ ...s, labels: null }, p.target.band)} ${p.when === 'above' ? 'below' : 'above'} that.`;
+    return `${does} when ${s.label} reaches the ${p.when === 'above' ? 'top' : 'bottom'} of the target range of ${b ? b.name : p.target.batch === 'b_none' ? 'a batch that you still have to choose' : 'a batch that is gone'}, until it is ${exact({ ...s, labels: null }, p.target.band)} ${p.when === 'above' ? 'below' : 'above'} that.`;
   }
   return p.when === 'above'
-    ? `${does} when ${s.label} rises to ${amount(s, p.start)}, until it falls to ${amount(s, p.stop)}.`
-    : `${does} when ${s.label} falls to ${amount(s, p.start)}, until it rises to ${amount(s, p.stop)}.`;
+    ? `${does} when ${s.label} rises to ${exact(s, p.start)}, until it falls to ${exact(s, p.stop)}.`
+    : `${does} when ${s.label} falls to ${exact(s, p.start)}, until it rises to ${exact(s, p.stop)}.`;
 }
 
 export function describeLock(x, channel) {
   const s = channel(x.sensor);
   if (!s) return `Blocked: the sensor "${x.sensor}" was removed`;
-  if (x.block === 'on' || x.block === 'off') return `Not while ${s.label} is ${x.block}`;
-  return `Not when ${s.label} is ${x.block === 'below' ? 'at or below' : 'at or above'} ${amount(s, x.at)}, until it is back ${x.block === 'below' ? 'up' : 'down'} to ${amount(s, x.clear)}`;
+  if (x.block === 'on' || x.block === 'off') return `Not while ${s.label} is ${stateIs(s, x.block === 'on')}`;
+  return `Not when ${s.label} is ${x.block === 'below' ? 'at or below' : 'at or above'} ${exact(s, x.at)}, until it is back ${x.block === 'below' ? 'up' : 'down'} to ${exact(s, x.clear)}`;
 }
 
 /** The limits of one output as short lines. */
@@ -80,6 +84,6 @@ export function describeLimits(L, c, channel) {
     L.minOnSec && `Runs for at least ${duration(L.minOnSec)}`,
     L.minOffSec && `Stays off for at least ${duration(L.minOffSec)}`,
     ...(L.interlocks || []).map((x) => describeLock(x, channel)),
-    L.safe !== undefined && `Safe value: ${amount(c, L.safe)}`,
+    L.safe !== undefined && `Safe value: ${exact(c, L.safe)}`,
   ].filter(Boolean);
 }

@@ -625,7 +625,7 @@ class Running(Case):
         self.soon(EVERY=0.05)
         it.sources["modbus"] = self.running(self.found(device))
         out = it.outgoing()
-        self.assertEqual(next(f for f in out["found"] if f["name"].endswith("ac.power")), {"name": "modbus:roof/1.ac.power", "label": "Sunny Roof 5 Inverter power", "unit": "W", "type": "number"})
+        self.assertEqual(next(f for f in out["found"] if f["name"].endswith("ac.power")), {"name": "modbus:roof/1.ac.power", "label": "Sunny Roof 5 Inverter power", "unit": "W", "type": "number", "device": "Sunny Roof 5"})
         it.incoming({"picked": ["modbus:roof/1.ac.power"]}, out)
         self.assertTrue(until(lambda: it.outgoing().get("readings") == {"modbus:roof/1.ac.power": 432.1}))
 
@@ -691,7 +691,7 @@ class Questions(Case):
             it.sources = {"modbus": self.running(*again["devices"])}
             it.look()
             it.incoming({"picked": ["modbus:%s/1.ac.power" % first["devices"][0]["id"]]}, {})
-            it.confirmed = [it.public(f) for f in it.offered.values()]
+            it.confirmed = it.listed()
             self.assertTrue(until(lambda: it.sources["modbus"].devices[again["devices"][0]["id"]][1].looked))
             self.assertEqual(it.outgoing(), {"readings": {}})
 

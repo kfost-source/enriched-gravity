@@ -94,11 +94,16 @@ def online_rules(d):
     return dict(zip(("online", "online_too"), rules))
 
 
+def class_of(value):
+    """What an on/off sensor stands for, if this may be such a word."""
+    return value if isinstance(value, str) and re.fullmatch("[a-z_]{1,30}", value) else None
+
+
 def entity(kind, d, device):
     """One thing a device offers, as {type, driver, settings, ...}."""
     name = d.get("name") or (None if "name" in d else d.get("device_class")) or ""
     label = " ".join(str(x) for x in (device, name) if x) or str(d.get("unique_id") or "?")
-    out = {"label": short(label, 80), "unit": "", "type": "boolean", "output": kind == "switch"}
+    out = {"label": short(label, 80), "unit": "", "type": "boolean", "output": kind == "switch", "device": short(str(device), 40)}
     try:
         if kind not in ("sensor", "binary_sensor", "switch"):
             raise NotThis("this program does not know this kind yet: %s" % short(kind, 30))
@@ -115,6 +120,8 @@ def entity(kind, d, device):
             out.update(type="number", unit=short(unit or "", 12), driver="mqtt_sensor", point="value", settings=dict(rules, value=source, stale_after=old))
         elif kind == "binary_sensor":
             out.update(driver="mqtt_contact", point="on", settings=dict(rules, value=source, on=word(d.get("payload_on", "ON")), off=word(d.get("payload_off", "OFF")), stale_after=old))
+            if class_of(d.get("device_class")):
+                out["class"] = d["device_class"]
         else:
             if d.get("command_template"):
                 raise NotThis("its commands are made in a way this program does not know")

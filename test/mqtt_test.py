@@ -527,12 +527,13 @@ class Finding(unittest.TestCase):
     def test_a_zigbee_sensor(self):
         found = self.one("homeassistant/sensor/0x1/temperature/config", {"name": "Temperature", "unit_of_measurement": "°C", "state_class": "measurement", "state_topic": "zigbee2mqtt/kitchen",
                                                                        "value_template": "{{ value_json.temperature }}", "availability": BRIDGE, "availability_mode": "all", "device": DEVICE})
-        self.assertEqual(found, {"name": "zigbee2mqtt/kitchen#temperature", "label": "Kitchen Temperature", "unit": "°C", "type": "number", "output": False, "driver": "mqtt_sensor", "point": "value",
+        self.assertEqual(found, {"name": "zigbee2mqtt/kitchen#temperature", "label": "Kitchen Temperature", "unit": "°C", "type": "number", "output": False, "device": "Kitchen", "driver": "mqtt_sensor", "point": "value",
                                  "settings": {"value": "zigbee2mqtt/kitchen#temperature", "online": "zigbee2mqtt/bridge/state#state=online", "online_too": "zigbee2mqtt/kitchen/availability#state=online", "stale_after": 0}})
 
     def test_a_contact_with_true_and_false(self):
         found = self.one("homeassistant/binary_sensor/0x2/contact/config", {"device_class": "door", "payload_on": False, "payload_off": True, "stat_t": "zigbee2mqtt/door", "val_tpl": "{{ value_json.contact }}", "avty": BRIDGE[:1], "dev": {"name": "Door"}})
         self.assertEqual((found["settings"]["on"], found["settings"]["off"], found["label"], found["driver"]), ("false", "true", "Door door", "mqtt_contact"))
+        self.assertEqual(found["class"], "door")
 
     def test_esphome_with_short_names(self):
         found = self.one("homeassistant/switch/tank/pump/config", {"~": "tank", "name": "Pump", "stat_t": "~/switch/pump/state", "cmd_t": "~/switch/pump/command", "avty_t": "~/status", "dev": {"name": "Tank"}})
@@ -894,6 +895,20 @@ class AtHome(unittest.TestCase):
         out = it.outgoing()
         self.assertGreater(len(out["found"]), 20)
         self.assertLess(len(json.dumps(out)), 21 * 1024)
+
+    def test_the_names_of_the_devices(self):
+        it = self.made()
+        for i, device in enumerate(("Tank\u202e " + "x" * 60, "", 5, None, {"a": 1})):
+            self.say(it, "d%d" % i, {"stat_t": "d/%d" % i, "unit_of_meas": "W", "name": "Power", "dev": {"name": device}})
+        devices = {f["name"]: f.get("device") for f in it.outgoing()["found"]}
+        self.assertEqual((devices["d/0"], devices["d/1"], devices["d/2"], devices["d/3"], devices["door"]), ("Tank? " + "x" * 34, None, "5", None, None))
+        for i in range(300):
+            self.say(it, "s%d" % i, {"stat_t": "s/%d" % i, "unit_of_meas": "W", "name": "P", "dev": {"name": "\U0001f600" * 40}})
+        it.look()
+        listed = it.listed()
+        self.assertEqual(len(listed), len(it.offered))
+        self.assertTrue(0 < sum("device" in f for f in listed) < len(listed), "long names of devices take no sensor's place")
+        self.assertLess(len(json.dumps({"found": listed})), 30 * 1024)
 
     def test_the_kind_can_change(self):
         it = self.made()

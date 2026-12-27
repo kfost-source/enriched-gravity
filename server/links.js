@@ -202,6 +202,11 @@ export function registerLinks(route) {
     const { add = [], remove = [] } = ctx.body;
     if (!Array.isArray(add) || !Array.isArray(remove) || add.length + remove.length > MAX_FIELDS) throw new HttpError(400, 'bad_value');
     const added = [], keys = new Set(), goes = new Map();
+    /** A group for each device with several readings, or the one that the owner has moved its other sensors to. */
+    const groupOf = ({ device }) => {
+      const its = device ? link.fields.filter((x) => x.device === device) : [], now = new Set(its.map((x) => sensorOf(p, x.channel)?.group).filter(Boolean));
+      return now.size === 1 ? [...now][0] : its.length > 1 ? device : link.name.slice(0, 40);
+    };
     for (const a of add) {
       const f = link.fields.find((x) => x.name === a?.name);
       if (!f) throw new HttpError(400, 'unknown_reading', 'That reading has not arrived on this link.');
@@ -214,7 +219,7 @@ export function registerLinks(route) {
         goes.set(f.name, c.key);
         continue;
       }
-      const base = suggest(f), c = { ...base, key: undefined, kind: 'sensor', group: link.name.slice(0, 40) };
+      const base = suggest(f), c = { ...base, key: undefined, kind: 'sensor', group: groupOf(f) };
       for (const k of ['label', 'unit', 'min', 'max']) if (a[k] !== undefined && (f.type !== 'boolean' || k === 'label')) c[k] = a[k];
       // A free key, however alike the names are, and not one from before: the history of a removed sensor stays its own.
       let key = base.key;

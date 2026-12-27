@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Dashboard widgets: one card per channel. Sensors show a value with a trend;
 // actuators add a control that sends a bounded command to the hub.
-import { h, s, icon, toggle, fmtValue, withUnit, ago, hubNow } from './dom.js';
+import { h, s, icon, toggle, shownAs, withUnit, ago, hubNow } from './dom.js';
 import { sparkline } from './chart.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -53,6 +53,7 @@ function limitText(ch) {
  * @param ch       channel definition
  * @param to       { press, command, losses, off }: press() is taken at the moment of the click, and
  *                 command(key, value, press) => Promise<{status, elsewhere}> sends it (actuators only);
+ *                 moved() is true for a moment after something came or went above, when only "off" is sent;
  *                 losses() is how often the connection was lost, so that a press never waits across that;
  *                 off() is the safe value the owner set; safeUnknown() tells that the hub cannot read it,
  *                 and every controller uses its own; edit(ch) opens the form to change it, where that is possible
@@ -77,7 +78,7 @@ export function createWidget(ch, to, onOpen, saved = false) {
       level = h('i');
       card.append(h('div.body', h('div.levelbar', level), h('div.val', valueEl, unit)));
     } else card.append(h('div.val', valueEl, unit));
-    card.append(state);
+    card.append(state, age);
     if (ch.type === 'number' && !ch.labels && onOpen) {
       spark = sparkline(ch, () => onOpen(ch));
       card.append(spark.el);
@@ -90,6 +91,10 @@ export function createWidget(ch, to, onOpen, saved = false) {
     const send = async (value) => {
       const press = to.press(), turn = ++newest, before = to.losses();
       if (value !== offNow()) {
+        if (to.moved?.()) { // meant for what was here before
+          say('Not sent: the page has just moved. Press again if you meant this one.');
+          return putBack();
+        }
         if (press.pressed === undefined) {
           say('Not sent: still connecting to the hub. Try again in a moment.');
           return putBack();
@@ -163,7 +168,9 @@ export function createWidget(ch, to, onOpen, saved = false) {
     else if (ch.type === 'boolean') control.setAttribute('aria-checked', 'false');
   }
   function show(v) {
-    valueEl.textContent = fmtValue(ch, v);
+    const [text, its] = shownAs(ch, v);
+    valueEl.textContent = text;
+    if (unit.textContent !== its) unit.textContent = its;
     viz?.set(v);
     if (level) level.style.setProperty('height', `${clamp(((v - ch.min) / (ch.max - ch.min)) * 100, 0, 100)}%`);
     // Do not fight the owner's hand while they are adjusting a control.
@@ -179,8 +186,10 @@ export function createWidget(ch, to, onOpen, saved = false) {
   function freshness(now) {
     if (off) nameOff();
     const old = saved || !lastT || now - lastT > Math.max(STALE_MS, to.quiet?.() || 0);
-    if (old && (saved || ch.kind === 'sensor')) state.textContent = lastT ? `Last reading ${ago(lastT)}` : last === null ? 'No reading yet' : 'Age not known yet: waiting for the next message';
+    if (old && (saved || ch.kind === 'sensor')) state.textContent = lastT ? `Last reading ${ago(lastT)}` : last === null ? 'No reading yet' : 'Not known how old this is';
     if (!saved && ch.kind !== 'sensor') age.textContent = !old ? '' : lastT ? `Last confirmed ${ago(lastT)}` : 'Not confirmed yet';
+    // A device that seldom speaks is not silent, but nobody should take its reading for one from now.
+    if (ch.kind === 'sensor') age.textContent = !old && now - lastT >= 300_000 ? ago(lastT) : '';
     if (old === stale) return;
     stale = old;
     card.classList.toggle('stale', old);
@@ -198,7 +207,8 @@ export function createWidget(ch, to, onOpen, saved = false) {
       freshness(hubNow());
       show(v);
       if (stale) freshness(hubNow());
-      if (t) spark?.add(t, v); // null: nobody knows how old it is
+      if (t) spark?.add(t, v);
+      else spark?.timeless();
     },
     history(points) {
       spark?.history(points);
@@ -229,5 +239,12 @@ export function createWidget(ch, to, onOpen, saved = false) {
       if (!saved && !refused) state.textContent = on ? 'Not connected to the hub' : '';
     },
     get time() { return lastT; },
+    /** Why somebody should look at this sensor: it warns, or its readings have stopped. Null if there is no reason. */
+    needs() {
+      if (ch.kind !== 'sensor' || saved || !lastT) return null; // nobody knows how old it is: that is no news
+      const warns = card.classList.contains('warn');
+      if (!stale && !warns) return null;
+      return { name: ch.label, silent: stale, value: shownAs(ch, last).filter(Boolean).join(' '), why: stale ? `Last reading ${ago(lastT)}` : ch.type === 'boolean' ? '' : state.textContent };
+    },
   };
 }
