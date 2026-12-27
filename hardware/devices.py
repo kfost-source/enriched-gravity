@@ -29,6 +29,7 @@ from eg_wifi import Wifi
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NETWORK = {"mqtt", "homeassistant", "wifi"}  # access that needs no pins
+WAITING = ".waits-for-approval"  # devices.json with new switches, while home.py asks its owner. A name that nobody gives a file of their own
 SAFE_SECONDS = 5  # shorter than HANG_SECONDS in eg_node.py
 
 
@@ -80,6 +81,72 @@ def read_file(path):
 
 def approval_path(config):
     return os.path.join(os.path.dirname(os.path.abspath(config)), "approved.json")
+
+
+def waiting_for(config):
+    """Where a new devices.json waits: beside the real file, which may be behind a link. Two folders can lead to the same one, each with an
+    approval of its own, so then the name says which."""
+    real, folder = os.path.realpath(config), os.path.realpath(os.path.dirname(os.path.abspath(config)))
+    return real + WAITING + ("" if os.path.dirname(real) == folder else "-" + fingerprint(os.fsencode(folder))[-12:])
+
+
+def was_edited(real, waits, text):
+    """Did the owner write devices.json after the one that waits? One that is only half written is no JSON."""
+    try:
+        if os.stat(real).st_mtime <= os.stat(waits).st_mtime:
+            return False
+        now = read_file(real)
+        return now != text and isinstance(parse(now, "devices.json"), dict)
+    except (OSError, DeviceError):
+        return False
+
+
+def settle(config):
+    """End what home.py began with --add switches, also if the program was closed or the power failed meanwhile. With a yes,
+    approved.json has the fingerprint of the file that waits, and that takes its place. Without one, it goes, and also if the owner
+    has changed devices.json since: that needs an approval of its own."""
+    real, waits = os.path.realpath(config), waiting_for(config)
+    try:
+        if abs(time.time() - os.lstat(waits + ".new").st_mtime) > 60:  # cut off while it was written. A younger one can still be in work
+            os.unlink(waits + ".new")
+    except OSError:
+        pass
+    if not os.path.lexists(waits):
+        return
+    try:
+        text = read_file(waits)
+        wanted = parse(read_file(approval_path(config)), "approved.json")
+        yes = isinstance(wanted, dict) and wanted.get("devices") == fingerprint(text) and not was_edited(real, waits, text)
+    except DeviceError:  # there is no approval, or it is damaged
+        yes = False
+    try:
+        if yes:
+            put(waits, text, real)
+        else:
+            os.unlink(waits)
+    except FileNotFoundError:
+        pass  # another start of this program was faster
+    except OSError as e:
+        if yes:  # without it, nothing would start: approved.json is about the new file
+            raise DeviceError("cannot write %s: %s. What you approved waits in %s: put that in its place, then start again" % (real, e.strerror, waits))
+
+
+def put(waits, text, real):
+    """In one step where that is possible. A file that is mounted into a container can only be written over: if that is cut off,
+    the one that waits is still there, and the next start does it again."""
+    try:
+        os.replace(waits, real)
+    except FileNotFoundError:
+        raise
+    except OSError:
+        with open(real, "wb") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.unlink(waits)
+        except OSError:
+            pass  # it is the same as the new one now
 
 
 def show_value(v, p):
@@ -414,6 +481,7 @@ def look_at(config_raw, where, drivers):
 
 
 def command_approve(args):
+    settle(args.config)
     return approve(read_file(args.config), args.config, args.drivers)
 
 
@@ -490,6 +558,7 @@ def connect(config, drivers, fake=False, server=None):
 
 
 def command_run(args):
+    settle(args.config)  # home.py may have been cut off right after a yes
     devices = connect(args.config, args.drivers, args.fake)
     # The controller program does the rest: the signed link, run times, faults and a safe stop.
     eg_node.read_sensors, eg_node.apply_command, eg_node.fail_safe = devices.read, devices.apply, devices.safe

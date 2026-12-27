@@ -24,6 +24,8 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 // projectId -> { values: { key: { v, t, heard, since, says, repeated } }, saved: { key: t } }. t is when it was measured, or null if nobody knows;
 // heard is when it last arrived, and since when it arrived for the first time. up: the uptime() at heard, for whoever must not go by a clock that is set. says: what arrived then, if it was not from now. That can be older than v. repeated: it comes from a program that sends it again and again while it holds.
 const live = new Map();
+// What each controller last said about a sensor that is a number: projectId -> { key: { controller: { v, known: whether its age is } } }. For firstWords().
+const numbers = new Map();
 const liveOf = (pid) => live.get(pid) || live.set(pid, { values: {}, saved: {} }).get(pid);
 /** For everyone who shows or uses readings. One whose age nobody knows has t: null and must not decide anything. */
 export const latest = (pid) => Object.fromEntries(Object.entries(liveOf(pid).values).map(([k, x]) => [k, { v: x.v, t: x.t, ...(x.t === null && { since: x.since }) }]));
@@ -201,6 +203,7 @@ export function deleteProjectData(pid) {
 
 export function forgetProject(pid) {
   live.delete(pid);
+  numbers.delete(pid);
   sim.delete(pid);
   lastOffs.delete(pid);
   lastPresses.delete(pid);
@@ -460,6 +463,18 @@ function expire(pid, c, why) {
   broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by, ...(why && { why }) });
 }
 
+/**
+ * A number that is an on/off sensor from now on: what its controller said last is its first word, or a leak would only be noticed
+ * once the controller is back. Call this after a change of the design, before saveWords(). In Simulation too: words are always those
+ * of real equipment.
+ */
+export function firstWords(project) {
+  for (const c of project.channels) if (c.kind === 'sensor' && c.type === 'boolean') for (const [id, x] of Object.entries(numbers.get(project.id)?.[c.key] ?? {})) {
+    const node = col.nodes.get(id);
+    if (node?.projectId === project.id && node.channels?.includes(c.key) && !Object.hasOwn(node.words || {}, c.key)) hearController(node, c, fitted(c, x.v), x.known);
+  }
+}
+
 /** Shows the last words about on/off sensors that have no reading: after a start, after Simulation, or when a sensor is in the design again. */
 export function recall(project) {
   if (project.sim?.enabled) return;
@@ -555,6 +570,7 @@ export function restSimulated(project, c) {
 /** Its last reading, once a sensor or output is no longer in the design. */
 export function forgetReading(pid, key) {
   const L = live.get(pid);
+  delete numbers.get(pid)?.[key];
   if (!L) return;
   delete L.values[key];
   delete L.saved[key];
@@ -898,6 +914,12 @@ export function registerTelemetry(route) {
       const x = hearController(node, c, v, c.key in said || old[c.key].t !== null);
       news ||= x.news;
       must ||= x.must;
+    }
+    for (const c of project.channels) {
+      const v = c.kind === 'sensor' && c.type !== 'boolean' ? fitted(c, c.key in said ? said[c.key] : old[c.key]?.v) : undefined;
+      if (v === undefined) continue;
+      if (!numbers.has(project.id)) numbers.set(project.id, Object.create(null));
+      (numbers.get(project.id)[c.key] ??= {})[node.id] = { v, known: c.key in said || old[c.key].t !== null };
     }
     // Also about a sensor that is not in the design now, or a number for a while: it can come back, and then its last word counts.
     for (const key of Object.keys(node.words || {})) {

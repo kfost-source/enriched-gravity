@@ -13,7 +13,7 @@ import { inPlan } from './dosing-hub.js';
 import { sensorIsBack } from './alerts.js';
 import { view } from './projects.js';
 import { safeOf } from './limits.js';
-import { broadcast, commandWaits, forgetReading, noPressBefore, recall, restSimulated, runWaits, safeValues, stillRuns } from './telemetry.js';
+import { broadcast, commandWaits, firstWords, forgetReading, noPressBefore, recall, restSimulated, runWaits, safeValues, stillRuns } from './telemetry.js';
 import { saveWords } from './last-words.js';
 import { differences, seenByOwner, unlikeKnown } from './watched.js';
 
@@ -142,6 +142,7 @@ export function registerDesignBack(route) {
     noPressBefore(p, rest); // a press from before the output was removed can still be on its way
     if (p.sim?.enabled) for (const c of rest) restSimulated(p, c);
     for (const c of added) if (!isOutput(c)) sensorIsBack(p.id, c.key);
+    firstWords(p);
     saveWords(p);
     recall(p); // but what a link last said about an on/off sensor still holds
     broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });

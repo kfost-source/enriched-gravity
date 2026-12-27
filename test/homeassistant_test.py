@@ -12,20 +12,20 @@ import socket
 import ssl
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
 import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "hardware"))
+sys.path[:0] = [HERE, os.path.join(HERE, "..", "hardware")]
 sys.dont_write_bytecode = True
 
 import devices  # noqa: E402
 import eg_homeassistant as ha  # noqa: E402
 import eg_io  # noqa: E402
 import home  # noqa: E402
+from support.folders import temp_folder  # noqa: E402
 
 TOKEN = "a-secret.token_1"
 TOKEN_FILE = "homeassistant-token.txt"
@@ -137,9 +137,7 @@ class WithPretend(unittest.TestCase):
     def setUp(self):
         self.there, self.said = Pretend(), []
         self.addCleanup(self.there.close)
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.folder = folder.name
+        self.folder = temp_folder(self)
         ha.save_token(os.path.join(self.folder, TOKEN_FILE), TOKEN)
         self.settings = {"url": self.there.url, "token_file": TOKEN_FILE, "id": "0a1b2c"}
         self.patch(ha, "ROUND_SECONDS", 0.1)

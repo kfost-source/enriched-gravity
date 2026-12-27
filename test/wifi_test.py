@@ -143,6 +143,17 @@ class Makes(Base):
         device.ago = -900
         self.assertIsNone(self.one(device)[1]["CO₂"][1], "its clock or ours is wrong")
 
+    def test_wled(self):
+        device = self.there(pretend.Wled())
+        found, values = self.one(device)
+        self.assertEqual((found["kind"], found["id"], found["name"], found["outputs"]), ("wled", "60019423b441", "Shelf", {}))
+        self.assertEqual({k: v[0] for k, v in values.items()}, {"On": True, "Brightness": 49.8, "Current, estimated": 420, "Wi-Fi signal": 76})
+        self.assertEqual({m for m, _ in device.asked}, {"GET"})
+        device.power, device.on = 0, False
+        values = self.one(device)[1]
+        self.assertNotIn("Current, estimated", values, "0 means that it does not estimate")
+        self.assertIs(values["On"][0], False)
+
 
 class Asking(Base):
     def device(self, kind, web, login=None):
@@ -637,7 +648,7 @@ class Looking(Base):
             self.assertEqual({m for m, _ in web.asked}, {"GET"})
 
     def test_every_offer_fits_its_driver(self):
-        webs = [self.there(d()) for d in (pretend.Shelly, pretend.OldShelly, pretend.Tasmota, pretend.HomeWizard, pretend.Air, pretend.Awair)]
+        webs = [self.there(d()) for d in (pretend.Shelly, pretend.OldShelly, pretend.Tasmota, pretend.HomeWizard, pretend.Air, pretend.Awair, pretend.Wled)]
         offers = find.offers(self.search(self.folder(), *webs)[0])
         self.assertGreater(len(offers), 25)
         for f in offers:

@@ -206,6 +206,74 @@ test('it stays that way while the server says "later" or hangs up, until a sign-
   await s.untilMail(2); // the stop shows that the password is right, so the leak doesn't wait for its hour
 });
 
+test('places with the same mailbox share the wait after a wrong password, and one with another password does not', { skip: noOpenssl }, async (t) => {
+  const s = await withMail(t), a = await s.real('Line A'), other = await s.real('Line B'), tries = () => s.m.said.filter((x) => x.startsWith('AUTH')).length;
+  for (const to of ['me@example.net', 'you@example.net']) await s.owner.call('POST', `/api/notify/${(await s.addMail({ to })).data.destination.id}/on`);
+  let how = () => '535 no';
+  s.m.answer = (line) => (line.startsWith('AUTH') ? how() : undefined);
+  await leak(s, other);
+  await s.pass(3 * HOUR);
+  const first = tries();
+  assert.ok(first <= 7, `${first} tries in three hours`); // as one place alone, but for the first one
+  assert.deepEqual((await s.list()).map((d) => [d.last.code, d.failing]), [['login', true], ['login', true]], 'both say so');
+  await s.pass(3 * HOUR);
+  assert.ok(tries() - first <= 4, `${tries() - first} more tries in three hours`);
+  // The right password for the same mailbox, at a place of its own, waits for nobody.
+  const right = Buffer.from('\0hub@example.org\0right').toString('base64');
+  s.m.answer = (line) => (line.startsWith('AUTH') && !line.endsWith(right) ? '535 no' : undefined);
+  await s.owner.stepUp();
+  const third = (await s.addMail({ to: 'third@example.net', password: 'right' })).data.destination;
+  await s.owner.call('POST', `/api/notify/${third.id}/on`);
+  await s.press(a);
+  await s.pass(2 * MINUTE);
+  await s.untilMail(1);
+  s.m.answer = () => undefined;
+  await s.pass(33 * MINUTE);
+  const got = (to) => s.m.mail.filter((m) => readMail(m).head.includes(`To: <${to}>`)).map((m) => readMail(m).text).join();
+  for (const to of ['me@example.net', 'you@example.net']) assert.ok(got(to).includes('Line A') && got(to).includes('Line B'), `${to}: ${got(to)}`);
+  assert.deepEqual((await s.list()).map((d) => d.last.code), [null, null, null]);
+});
+
+test('places with the same mailbox: one short refusal counts once, and holds up no emergency stop', { skip: noOpenssl }, async (t) => {
+  const s = await withMail(t), a = await s.real('Line A'), other = await s.real('Line B'), tries = () => s.m.said.filter((x) => x.startsWith('AUTH')).length;
+  for (const to of ['me@example.net', 'you@example.net', 'us@example.net']) await s.owner.call('POST', `/api/notify/${(await s.addMail({ to })).data.destination.id}/on`);
+  const refused = async (n) => {
+    for (let i = 0; i < 4 && tries() === n - 3; i++) await s.pass(MINUTE / 2, MINUTE / 2); // what is new waits a minute for more
+    for (let i = 0; i < 100 && tries() < n; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(tries(), n);
+  };
+  const busy = (line) => (line.startsWith('AUTH') ? '421 busy' : undefined);
+  s.m.answer = busy;
+  await s.press(a);
+  await refused(3);
+  s.m.answer = () => undefined;
+  await s.pass(2 * MINUTE);
+  await s.untilMail(3);
+  // The same for a leak.
+  s.m.answer = busy;
+  const before = tries();
+  await leak(s, other);
+  await refused(before + 3);
+  s.m.answer = () => undefined;
+  await s.pass(3 * MINUTE);
+  await s.untilMail(6);
+});
+
+test('a place that is switched off and on begins its wait anew', { skip: noOpenssl }, async (t) => {
+  const s = await withMail(t), a = await s.real('Line A'), other = await s.real('Line B'), d = (await s.addMail()).data.destination;
+  await s.owner.call('POST', `/api/notify/${d.id}/on`);
+  s.m.answer = (line) => (line.startsWith('AUTH') ? '535 no' : undefined);
+  await leak(s, a);
+  await s.pass(2 * HOUR);
+  await s.owner.stepUp();
+  for (const what of ['off', 'on']) assert.equal((await s.owner.call('POST', `/api/notify/${d.id}/${what}`)).status, 200);
+  let n = 0;
+  s.m.answer = (line) => (line.startsWith('AUTH') && !n++ ? '421 busy' : undefined);
+  await leak(s, other);
+  await s.pass(4 * MINUTE);
+  await s.untilMail(1);
+});
+
 test('the mail server is checked like any other place', { skip: noOpenssl }, async (t) => {
   const s = await withMail(t, { names: { 'local.example.org': ['127.0.0.1'], 'mixed.example.org': [`${WEB} ${HOME}`], 'wrong.example.org': [WEB] } });
   const no = async (more, status, error) => {

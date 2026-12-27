@@ -40,6 +40,8 @@ devices, controllers and AI connections.
   for dosing, schedules and rules that the hub stopped and that wait for you, and for a dosing pump that runs although it should be off.
 - **Messages outside the app** about new alerts, through [ntfy](https://ntfy.sh) (open source, the public server or your own), a webhook, or e-mail from your own mailbox. Off until
   you set them up under **Alerts**. They say only that something needs attention, and in which project, unless you choose more.
+- **Two places for e-mail with the same mailbox** share the wait after a wrong password, so that its provider is less likely to lock it. An emergency stop never waits for another place.
+- **A sensor that is changed from a number to on/off** warns at once if its controller reported "on" last, also while that controller is away. After a restart of the hub, it warns once the controller reports again.
 - **A quiet alert** when dosing has waited more than a day for something that only you can do, such as a calibration or fresh water. It is on the Alerts page only,
   unless you choose "Also quiet alerts" for messages.
 - **Automation:** schedules and rules for outputs, with a preview first. They run in Simulation only for now.
@@ -64,12 +66,13 @@ devices, controllers and AI connections.
   panel (INA219). [All parts](hardware/DEVICES.md#parts-that-have-a-driver)
 - **Home Assistant:** the program at home also offers the sensors that Home Assistant knows, with an access token that the hub never gets. Its switches,
   lights and fans can be used after your approval on that computer. Only tested with a pretend Home Assistant. See [the steps](hardware/DEVICES.md#home-assistant).
-- **Wi-Fi devices without a server.** The program at home and `devices.py find wifi` find Shelly, Tasmota, HomeWizard, AirGradient and Awair in your own
+- **Wi-Fi devices without a server.** The program at home and `devices.py find wifi` find Shelly, Tasmota, HomeWizard, AirGradient, Awair and WLED (reading only) in your own
   network and ask them directly. Shelly plugs, and those with Tasmota 13.4 or newer, are told to switch off by themselves when the program or the network is gone. Written from the makers'
   documentation and tested with pretend devices only. See [hardware/DEVICES.md](hardware/DEVICES.md#wi-fi-devices-without-a-server).
 - **Solar inverters, batteries, power meters and industrial controllers** that speak Modbus over the network: the program at home finds those that describe
-  themselves (SunSpec), has a list of other meters and car chargers, and takes registers that you enter. It only reads. See
+  themselves (SunSpec), has a list of other meters, car chargers and Victron GX devices, and takes registers that you enter. It only reads. See
   [hardware/DEVICES.md](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
+- **Adding a switch at home** also finishes when the power failed right after your yes, when `devices.json` is mounted into a container, and when `devices.py` is started next. Files of your own beside `devices.json` are left alone.
 - **Download the programs for controllers** from the hub itself.
 - **Easier to read:** numbers from 10 000 on have a thin space between the thousands, seconds from an hour on are shown as hours or days on a card, and a reading older than five minutes says so.
 - **Needs attention:** sensors that warn, or that have gone silent, are listed at the top of the dashboard, and one press leads to their card. Without any, nothing is shown.
@@ -79,7 +82,7 @@ devices, controllers and AI connections.
 - **Groups by device:** readings that the program at home finds begin in a group for each device that has several, not all in one. A new reading joins the group its device has already, also if you gave that another name. Dashboards that exist stay as they are.
 - **Readings on the dashboard:** a new kWh, A, V or pH reading shows two decimals, and whole numbers where a decimal says nothing. A reading whose age nobody knows says just that.
 - **The drivers for Atlas EZO circuits and SHT3x sensors check which part answers** before they take a reading, at the start and after each error. If you use one of them in `devices.json`, approve that file again
-  after the update.
+  after the update. The same goes for the drivers `wifi_sensor` and `wifi_contact`, which now know WLED too.
 - **Sensors wired to a Raspberry Pi, without writing a file:** `home.py --add wired` finds 1-Wire thermometers, and asks which I2C sensors are connected. It only reads. Tested with pretend
   sensors only. See [hardware/DEVICES.md](hardware/DEVICES.md#sensors-wired-to-a-raspberry-pi).
 - **ESPHome devices without Home Assistant and without an MQTT server:** `home.py --add esphome` reads them through ESPHome's own web server, with the true age of each reading. It only reads.
@@ -112,6 +115,7 @@ devices, controllers and AI connections.
 - **An AI connection can create a project,** empty and in Simulation, and read alerts, schedules, rules, limits and the emergency stop, so that it can say
   why a pump does not run. It still cannot change any of them. Connections that you approved before get this once you press "Allow" on the **AI connection**
   page. There you can also take permissions away, and a new connection can replace the old one.
+- **An AI connection that reads live values of an archived project** is told that it is in the archive.
 - **An AI connection can suggest a schedule or a rule.** It waits on the **Automation** tab, marked with who suggested it and why. Nothing runs until you have
   checked and saved it, tried it in a preview and switched it on. One press dismisses it.
 - **Clearer answers for AI connections:** times as a clock shows them, how old each reading is, what became of a command, and errors that name the choices.

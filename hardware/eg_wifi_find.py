@@ -151,7 +151,7 @@ def search(folder, ask, answer=None):
             raise ValueError("This computer's network is not known. Type the addresses of the devices.")
         return where
     if answer is None:
-        print("\nWi-Fi plugs, meters and sensors that answer in your own network, without a server: Shelly, Tasmota, HomeWizard, AirGradient, Awair.")
+        print("\nWi-Fi plugs, meters and sensors that answer in your own network, without a server: Shelly, Tasmota, HomeWizard, AirGradient, Awair, WLED.")
         if network:
             print("To find them, this computer tries each address in %s once." % network)
             answer = ask("Look for them now? (yes, no, or their addresses): ", possible)

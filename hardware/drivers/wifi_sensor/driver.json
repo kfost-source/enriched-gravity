@@ -26,7 +26,8 @@
         "tasmota",
         "homewizard",
         "airgradient",
-        "awair"
+        "awair",
+        "wled"
       ],
       "help": "The make: shelly is Plus, Pro and newer, shelly1 the first generation"
     },

@@ -59,7 +59,7 @@ const unknownChannel = (project, key) => new HttpError(404, 'unknown_channel', `
 const mustHave = (project, key) => { if (!project.channels.some((c) => c.key === key)) throw unknownChannel(project, key); };
 
 export async function telemetryFor(project, { channel, minutes = 60 }, token) {
-  const { head, at } = timesFor(project, token), out = { source: sourceName(project), ...head, latest: latestFor(project, at) };
+  const { head, at } = timesFor(project, token), out = { ...(project.archived && { archived: 'The owner has put this project into the archive: nothing in it runs until the owner takes it out, and in Simulation its values stand still.' }), source: sourceName(project), ...head, latest: latestFor(project, at) };
   const sent = commandsFor(project, token.id, at);
   if (sent.length) out.your_commands = sent;
   if (channel !== undefined) {

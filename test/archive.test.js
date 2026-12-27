@@ -94,7 +94,13 @@ test('an AI connection reads it and changes nothing', async (t) => {
   const { hub, owner, id, archive } = await setUp(t), agent = await owner.token(['read', 'design', 'control']);
   await archive();
   assert.match(JSON.stringify(await hub.tool(agent.token, 'get_project', { project_id: id })), /archived\\":true/);
+  assert.match(JSON.stringify(await hub.tool(agent.token, 'get_telemetry', { project_id: id })), /archived\\":\\"The owner has put/);
   assert.match(JSON.stringify(await hub.tool(agent.token, 'set_channels', { project_id: id, revision: 1, channels: [] })), /archived: This project/);
+  const { name } = (await owner.call('GET', `/api/projects/${id}`)).data.project;
+  assert.match(JSON.stringify(await hub.tool(agent.token, 'create_project', { name })), /in the archive[^]*only the owner can take it out/);
+  await archive({ archived: false });
+  assert.doesNotMatch(JSON.stringify(await hub.tool(agent.token, 'get_telemetry', { project_id: id })), /archived/);
+  assert.match(JSON.stringify(await hub.tool(agent.token, 'create_project', { name })), /Go on with that one/);
 });
 
 const now = async (x, key) => { const v = (await x.project()).values[key]; return v?.v ?? v; };
