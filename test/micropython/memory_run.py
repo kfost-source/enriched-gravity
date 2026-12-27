@@ -40,8 +40,9 @@ class Pretend:
         self.asked = bytes(data)
         return len(data)
 
-    def readfrom(self, _address, length):
-        return b"\x01" + (b"?O,EC" if self.asked == b"O,?" else b"7.000") + bytes(length - 6)
+    def readfrom(self, address, length):
+        answer = b"\x01" + {b"O,?": b"?O,EC", b"I": b"?I,pH,1.98" if address == 99 else b"?I,EC,2.10"}.get(self.asked, b"7.000")
+        return answer + bytes(length - len(answer))
 
     def scan(self):
         return [b"\x28\xab\x89\x67\x45\x23\x01\x99"]
