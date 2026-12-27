@@ -589,11 +589,15 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 
 /* A long dashboard: a search, and one line for each sensor instead of a card. */
 .board-tools { gap: 10px; } .board-tools > .input { flex: 1 1 150px; max-width: 260px; } .board-tools > .seg { margin-left: auto; }
+main .board-hidden { display: none !important; } .widget.sought { outline: 2px solid var(--accent); outline-offset: 2px; }
+.arrange-bar { position: sticky; top: 0; z-index: 1; padding: 6px 0; background: var(--panel); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .arrange-bar > .input { flex: 1 1 180px; }
+.arrange ul { list-style: none; margin: 0 0 18px; padding: 0; } .arrange-row { display: flex; align-items: center; gap: 4px; padding: 5px 0; border-bottom: 1px solid var(--line); } .arrange-row.head { border: 0; }
+.arrange-row > .input { flex: 1; min-width: 0; margin-right: 4px; font-weight: 600; } .arrange-row > .check { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; } .arrange-row .chip { margin-left: auto; } .arrange-row .up svg { transform: rotate(180deg); } .arrange-row > .btn { min-width: 36px; justify-content: center; }
 .board > :first-child > .mt-lg { margin-top: 18px; }
 .compact .widgets { align-items: start; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px; }
 .compact .widget { flex-flow: row wrap; align-items: center; gap: 2px 12px; min-height: 48px; padding: 6px 12px; border-radius: 10px; }
 .compact .widget .head { flex: 1 1 96px; min-width: 0; align-items: center; flex-direction: row-reverse; justify-content: flex-end; }
-.compact .widget .head .dot { margin-top: 0; } .compact .widget .head span:not(.dot) { font-size: 13px; line-height: 1.25; color: var(--text-2); white-space: normal; overflow-wrap: anywhere; }
+.compact .widget .head .dot { margin-top: 0; } .compact .widget .head span:not(.dot) { font-size: 13px; line-height: 1.25; color: var(--text-2); white-space: normal; overflow-wrap: anywhere; -webkit-line-clamp: 6; }
 .compact .widget .body { display: contents; }
 .compact .widget .gauge, .compact .widget .levelbar, .compact .widget .range-text { display: none; }
 .compact .widget .val { order: 2; font-size: 17px; } .compact .widget .val small { font-size: 12px; margin-left: 3px; }
@@ -807,6 +811,7 @@ details.data summary { cursor: pointer; color: var(--muted); }
   /* The value always stands in the same place, whatever is drawn with it. */
   .widget .head { min-height: 34px; }
   .widget.sensor .body { gap: 8px; flex-wrap: wrap; } .widget.sensor .body > .val { order: -1; flex: 1 1 100%; } .widget.sensor .body:has(.levelbar) { flex-wrap: nowrap; align-items: flex-start; } .widget.sensor .body:has(.levelbar) > .val { flex: 1; }
+  .compact .widget.sensor .body > .val, .compact .widget.sensor .body:has(.levelbar) > .val { order: 2; flex: none; }
   .widget .gauge { width: 72px; height: 60px; }
   .levelbar { height: 60px; }
   .chart-stats { grid-template-columns: 1fr 1fr; }

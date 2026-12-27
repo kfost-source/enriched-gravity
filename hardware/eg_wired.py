@@ -199,7 +199,7 @@ class Source:
             watch = Watch(part, log, True, self.closing, KEY)
             for point in d["points"]:
                 p, name = part.declared["points"][point], "%s:%s/%s" % (KEY, d["id"], point)
-                self.found.append({"name": name, "label": ("%s %s" % (d["name"], label_of(d["driver"], point, p)))[:60].strip(), "unit": p.get("unit", ""), "type": p["type"], "output": False})
+                self.found.append({"name": name, "label": ("%s %s" % (d["name"], label_of(d["driver"], point, p)))[:60].strip(), "unit": p.get("unit", ""), "type": p["type"], "output": False, "device": d["name"]})
                 self.readings[name] = Reading(watch, point)
 
     def results(self):

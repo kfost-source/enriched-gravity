@@ -431,7 +431,7 @@ class Source:
             self.listeners.append(listener)
             for p in d["points"]:
                 name = "%s:%s/%s" % (KEY, d["id"], p["key"])
-                self.found.append({"name": name, "label": ("%s %s" % (d["name"][:max(10, 59 - len(p["label"]))].strip(), p["label"]))[:60].strip(), "unit": p["unit"], "type": KINDS[domain(p["entity"])], "output": False})
+                self.found.append({"name": name, "label": ("%s %s" % (d["name"][:max(10, 59 - len(p["label"]))].strip(), p["label"]))[:60].strip(), "unit": p["unit"], "type": KINDS[domain(p["entity"])], "output": False, "device": d["name"]})
                 self.readings[name] = (listener, p)
 
     def results(self):

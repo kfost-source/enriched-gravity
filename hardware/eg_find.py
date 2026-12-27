@@ -98,7 +98,7 @@ def entity(kind, d, device):
     """One thing a device offers, as {type, driver, settings, ...}."""
     name = d.get("name") or (None if "name" in d else d.get("device_class")) or ""
     label = " ".join(str(x) for x in (device, name) if x) or str(d.get("unique_id") or "?")
-    out = {"label": short(label, 80), "unit": "", "type": "boolean", "output": kind == "switch"}
+    out = {"label": short(label, 80), "unit": "", "type": "boolean", "output": kind == "switch", "device": short(str(device), 40)}
     try:
         if kind not in ("sensor", "binary_sensor", "switch"):
             raise NotThis("this program does not know this kind yet: %s" % short(kind, 30))

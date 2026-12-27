@@ -42,6 +42,7 @@ WAITING = ".next"          # devices.json with new switches, until they are appr
 LONGEST_NAME = 120
 MOST_FOUND = 200           # sensors offered to the hub
 FOUND_BYTES = 20 * 1024    # a whole message may have 32 KiB
+DEVICE_BYTES = 8 * 1024    # besides, for the names of their devices
 AGAIN_SECONDS = 10         # before an unanswered list is sent again
 EMPTY_SECONDS = 30         # after the start, before an empty list means that there is nothing
 CLOSE_SECONDS = 3          # for the sources to end
@@ -159,7 +160,7 @@ class Home:
         elif not f["name"].startswith(key + ":") or len(f["name"].encode("utf-16-le", "replace")) > 2 * LONGEST_NAME or f["name"] != f["name"].strip() or any(hidden(c) for c in f["name"]):
             problem = "a sensor with a name that the hub does not take"
         else:
-            return dict(f, source=key, label=f["label"][:60], unit=f["unit"][:12])
+            return dict({k: v for k, v in f.items() if k != "device" or isinstance(v, str)}, source=key, label=f["label"][:60], unit=f["unit"][:12])
         if problem not in self.odd.setdefault(key, set()):
             self.odd[key].add(problem)
             self.log("[home] %s: left out %s: %s" % (key, problem, clean(str(f))[:200]))
@@ -205,6 +206,15 @@ class Home:
     def public(f):
         return {k: f[k] for k in ("name", "label", "unit", "type")}
 
+    def listed(self):
+        """The list for the hub, with the device of each sensor as far as there is room. It is only the group that the dashboard begins with."""
+        out, room = [], DEVICE_BYTES
+        for f in self.offered.values():
+            item, device = self.public(f), clean(f.get("device") or "")[:40].strip()
+            room -= len(json.dumps({"device": device})) if device else 0
+            out.append(dict(item, device=device) if device and room >= 0 else item)
+        return out
+
     def value(self, name):
         """What is sent for this name: the reading, or [reading, its age] if it is not from just now."""
         f = self.readable[name]
@@ -233,7 +243,7 @@ class Home:
             self.looked = now
             self.look()
         readings = {}
-        listed = [self.public(f) for f in self.offered.values()]
+        listed = self.listed()
         # An unanswered list waits, so that one that the hub refuses cannot keep the connection down.
         # Just after the start, an empty list only means that the devices have not been heard yet.
         due = listed != self.confirmed and (listed or self.told or now - self.started >= EMPTY_SECONDS) and (self.sent_at is None or now - self.sent_at >= AGAIN_SECONDS)

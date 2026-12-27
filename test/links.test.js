@@ -134,6 +134,9 @@ test('every suggestion is a sensor the hub accepts, with the reading well inside
     const [ok] = validateChannels([c]);
     if (value !== undefined) assert.ok(value >= ok.min && value < ok.max, `${name}: ${ok.min}..${ok.max}`);
   }
+  // A program at home sends no value before the owner picks it, and 0.04 kWh must not become 0.0 then.
+  for (const [label, unit, value, precision] of [['Energy', 'kWh', undefined, 2], ['Voltage', 'V', undefined, 2], ['pH', '', undefined, 2], ['CO2', 'ppm', undefined, 0], ['Chlorine', 'ppm', undefined, 1], ['Uptime', 's', undefined, 0], ['Energy', 'kWh', 12345.6, 2],
+    ['Waited', 's', 0.25, 2], ['CO2', 'ppm', 742, 0], ['Power', 'W', 2140, 0], ['Odd', 'constructor', undefined, 1]]) assert.equal(suggest({ name: label, unit, value, type: 'number' }).precision, precision, `${label} ${value}`);
   assert.equal(suggest({ name: 'zigbee2mqtt/Tank sensor.waterTemp_1', value: 20, type: 'number' }).label, 'Tank sensor water Temp 1');
   assert.equal(suggest({ name: 'door', value: 1, type: 'boolean' }).type, 'boolean');
 });
@@ -432,6 +435,22 @@ test('after the clock was set back, the list goes by the times that it is told f
   await say({ readings: { soil: [20, 3 * 3600] } });
   const age = hub.now() - (await links())[0].fields[0].t;
   assert.ok(Math.abs(age - 3 * HOUR) < 60_000, `${age / HOUR} hours old`);
+});
+
+test('a new reading goes into the group of its device, also after the owner has renamed that', async (t) => {
+  const { hub, owner } = await Hub.claimed(t), { id } = await owner.project();
+  await owner.call('PATCH', `/api/projects/${id}`, { sim: false });
+  const node = await NodeClient.add(hub, owner, id, 'Home program'), f = (name, device) => ({ name, type: 'number', ...(device !== undefined && { device }) });
+  await node.sync({ values: {}, found: [f('a1', 'Solar inverter'), f('a2', 'Solar inverter'), f('a3', 'Solar inverter'), f('b1', 'Rain tank'), f('b2', 'Rain tank'), f('c1'), f('d1', 5), f('e1', 'x'.repeat(60)), f('e2', 'x'.repeat(60)), f('e3', 'Alone')] });
+  const link = (await owner.call('GET', `/api/projects/${id}/links`)).data.links[0];
+  const groups = async () => Object.fromEntries((await owner.call('GET', `/api/projects/${id}`)).data.project.channelDefs.filter((c) => /^[a-e]\d$/.test(c.key)).map((c) => [c.key, c.group]));
+  const add = async (...names) => assert.equal((await owner.call('POST', `/api/links/${link.id}/fields`, { add: names.map((name) => ({ name })) })).status, 200);
+  await add('a1', 'b1', 'c1', 'd1', 'e1', 'e3');
+  assert.deepEqual(await groups(), { a1: 'Solar inverter', b1: 'Rain tank', c1: 'Home program', d1: 'Home program', e1: 'x'.repeat(40), e3: 'Home program' });
+  const { revision } = (await owner.call('GET', `/api/projects/${id}`)).data.project;
+  assert.equal((await owner.call('PATCH', `/api/projects/${id}/channels/a1`, { revision, channel: { group: 'Roof' } })).status, 200);
+  await add('a2');
+  assert.equal((await groups()).a2, 'Roof');
 });
 
 test('a controller names what it has found, and sends readings only for what the owner picks', async (t) => {

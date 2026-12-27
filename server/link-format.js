@@ -166,14 +166,14 @@ function collector() {
   return { out, walk, put, list, form };
 }
 
-/** What a controller says it has found: Map(name -> { type, unit?, label? }). */
+/** What a controller says it has found: Map(name -> { type, unit?, label?, device? }). */
 export function offered(found) {
   const out = new Map();
   for (const x of Array.isArray(found) ? found.slice(0, MAX_FIELDS) : []) {
     const name = cleanText(own(x, 'name'), MAX_NAME), type = own(x, 'type');
     if (!name || name !== x.name || !['number', 'boolean'].includes(type)) continue; // a name that had to be changed would not be known there
-    const unit = cleanText(own(x, 'unit'), 12), label = cleanText(own(x, 'label'), 60);
-    out.set(name, { name, type, ...(unit && type === 'number' && { unit }), ...(label && { label }) });
+    const unit = cleanText(own(x, 'unit'), 12), label = cleanText(own(x, 'label'), 60), device = cleanText(own(x, 'device'), 40);
+    out.set(name, { name, type, ...(unit && type === 'number' && { unit }), ...(label && { label }), ...(device && { device }) });
   }
   return out;
 }
@@ -242,6 +242,8 @@ const BY_UNIT = {
   '%': { min: 0, max: 100, widget: 'gauge' }, '°C': { min: -40, max: 125, widget: 'gauge' }, '°F': { min: -40, max: 257, widget: 'gauge' }, pH: { min: 0, max: 14, widget: 'gauge' },
   hPa: { min: 0, max: 2000 }, dBm: { min: -130, max: 20 }, ppm: { min: 0, max: 10000 },
 };
+// Decimals, where one would hide something or say nothing. A program at home names its readings before anyone has seen a value.
+const DECIMALS = { kWh: 2, MWh: 2, kW: 2, A: 2, V: 2, Hz: 2, bar: 2, pH: 2, 'mS/cm': 2, 'm³': 2, 'm³/h': 2, 'µS/cm': 0, s: 0, lx: 0, dBm: 0, hPa: 1 };
 const SAME = { C: '°C', F: '°F', l: 'L', ml: 'mL', 'l/min': 'L/min', m3: 'm³', 'm3/h': 'm³/h', lux: 'lx' };
 
 /** Words from a technical name: "zigbee2mqtt/Tank sensor.waterTemp_1" -> "Tank sensor water temp 1" */
@@ -263,11 +265,12 @@ export function suggest(field) {
   if (field.type === 'boolean') return { key, label, kind: 'sensor', type: 'boolean' };
   const known = field.value !== undefined, v = field.value ?? 0, given = SAME[field.unit] ?? field.unit;
   const guess = given ? BY_UNIT[given] : KINDS.find(([rx]) => rx.test(label) || rx.test(field.name.replace(/_/g, ' ')))?.[1];
+  const unit = given || guess?.unit || '', usual = /co2|carbon dioxide/i.test(label) && unit === 'ppm' ? 0 : own(DECIMALS, unit), byValue = Math.abs(v) >= 1000 ? 0 : Math.abs(v) >= 10 || Number.isInteger(v) ? 1 : 2;
   // A guess that the reading itself contradicts is no guess: 0.4 may be 40 %, but 180 is not.
   const fits = guess && (!known || v > guess.min - 1e-9 && v < guess.max + 1e-9);
   const range = fits ? guess : { min: v < 0 ? -roomy(v) : 0, max: known ? roomy(v) : 1e6 };
   return {
     key, label, kind: 'sensor', type: 'number', unit: given ?? (fits ? guess.unit : ''), min: range.min, max: range.max,
-    precision: !known ? 1 : Math.abs(v) >= 1000 ? 0 : Math.abs(v) >= 10 || Number.isInteger(v) ? 1 : 2, widget: (fits && guess.widget) || 'stat',
+    precision: usual === undefined ? (known ? byValue : 1) : known && Math.abs(v) < 10 && !Number.isInteger(v) ? Math.max(usual, byValue) : usual, widget: (fits && guess.widget) || 'stat',
   };
 }
