@@ -589,7 +589,7 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 
 /* A long dashboard: a search, and one line for each sensor instead of a card. */
 .board-tools { gap: 10px; } .board-tools > .input { flex: 1 1 150px; max-width: 260px; } .board-tools > .seg { margin-left: auto; }
-.put-away { display: none !important; } .widget.sought { outline: 2px solid var(--accent); outline-offset: 2px; }
+main .board-hidden { display: none !important; } .widget.sought { outline: 2px solid var(--accent); outline-offset: 2px; }
 .arrange-bar { position: sticky; top: 0; z-index: 1; padding: 6px 0; background: var(--panel); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .arrange-bar > .input { flex: 1 1 180px; }
 .arrange ul { list-style: none; margin: 0 0 18px; padding: 0; } .arrange-row { display: flex; align-items: center; gap: 4px; padding: 5px 0; border-bottom: 1px solid var(--line); } .arrange-row.head { border: 0; }
 .arrange-row > .input { flex: 1; min-width: 0; margin-right: 4px; font-weight: 600; } .arrange-row > .check { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; } .arrange-row .chip { margin-left: auto; } .arrange-row .up svg { transform: rotate(180deg); } .arrange-row > .btn { min-width: 36px; justify-content: center; }
