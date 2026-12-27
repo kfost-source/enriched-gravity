@@ -122,6 +122,8 @@ export async function boardChecks(fx, check, shots, axe) {
         const tick = (...keys) => page.eval(`(${JSON.stringify(keys)}.forEach((k) => document.querySelector('.arrange [data-key="' + k + '"] input').click()), 1)`);
         const open = async () => { await page.until(`(() => { const b = document.querySelector('[data-arrange]'); b?.click(); return !!b; })()`, 'the button'); await page.until(`document.querySelector('.modal .arrange')`); };
         const saved = async () => { await press('Save'); await page.until(`!document.querySelector('.modal')`, 'it is saved'); };
+        /** Press the switches of outputs in the very moment when this comes into sight. */
+        const pressWhen = (key, ...outputs) => page.eval(`(() => { const e = document.querySelector('[data-key="${key}"]') ?? document.querySelector('${key}'), o = new MutationObserver(() => { if (!e.checkVisibility()) return; o.disconnect(); for (const k of ${JSON.stringify(outputs)}) document.querySelector('.widget[data-key="' + k + '"] .switch').click(); }); o.observe(e, { attributes: true, attributeFilter: ['class'] }); return 1; })()`);
         await page.goto(`${hub.origin}/#/p/${p.id}/dashboard`);
         await page.until(`${card('door_1')}`);
         await open();
@@ -147,8 +149,10 @@ export async function boardChecks(fx, check, shots, axe) {
         if (shots) await page.screenshot(path.join(shots, `${size}-arranged.png`));
         if (source) await axeCheck(page, source);
         // An output that goes on by itself comes back into sight, and goes away again.
+        await pressWhen('fan_2', 'fan_1');
         await hub.call('POST', `/api/projects/${p.id}/commands`, { channel: 'fan_2', value: 1, source: 'simulation', pressed: Date.now() });
         await page.until(`${card('fan_2')}.checkVisibility() && document.querySelector('.board-tools').innerText.includes('2 hidden')`, 'the fan that is on');
+        assert.match(await page.eval(`${card('fan_1')}.innerText`), /Not sent: the page has just moved/, 'a press in the moment when it moves');
         await open();
         await tick('fan_2', 'fan_1');
         await hub.call('POST', `/api/projects/${p.id}/commands`, { channel: 'fan_1', value: 1, source: 'simulation', pressed: Date.now() });
@@ -176,6 +180,8 @@ export async function boardChecks(fx, check, shots, axe) {
         await page.goto(`${hub.origin}/#/p/${p.id}/dashboard?show=level_2`);
         await page.until(`${card('level_2')}?.checkVisibility() && ${card('level_2')}.classList.contains('sought') && (() => { const r = ${card('level_2')}.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`, 'the one the alert is about');
         assert.ok(!(await page.eval('location.hash')).includes('?'));
+        await hub.call('PATCH', `/api/projects/${p.id}/channels/level_1`, { revision: (await hub.call('GET', `/api/projects/${p.id}`)).project.revision, channel: { label: 'Another name' } });
+        await page.until(`document.querySelector('main').innerText.includes('Another name') && ${card('level_2')}.classList.contains('sought')`, 'it is still marked when the page is drawn again');
         await page.close();
       });
     }
