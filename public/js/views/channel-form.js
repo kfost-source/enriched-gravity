@@ -73,6 +73,9 @@ export function channelForm(kind, { project, reload, done, old, off, found }) {
 
   const range = h('div.col.gap-lg', row(field('Unit', unit), field('Lowest', min), field('Highest', max), sensor ? null : field('Step', step)));
   const warnRow = sensor ? row(field('Warn below (optional)', warnLow), field('Warn above (optional)', warnHigh)) : null;
+  const shows = select([['stat', 'A number'], ['gauge', 'A gauge'], ['level', 'A level, like a tank']], old?.widget ?? 'gauge');
+  const decimals = select([...(old ? [] : [['', 'What fits the range']]), ...[0, 1, 2, 3, 4].map((n) => [String(n), n ? `${n}, such as ${(21.5432).toFixed(n)}` : 'None, such as 22'])], old ? String(old.precision ?? 1) : '');
+  const looks = sensor && !old?.labels ? row(field('Show it as', shows, 'A gauge and a level go from the lowest to the highest value.'), field('Decimals', decimals, 'Only for showing it. What is saved and what warns keep all of them.')) : null;
   const usualField = h('div'), usualHint = 'Shown in Simulation, a little up and down, until a controller sends real readings.';
   // On or off: a limit of one half warns in one of the two states.
   const warned = old?.type === 'boolean' ? warnsIn(old).join('') : '';
@@ -105,6 +108,7 @@ export function channelForm(kind, { project, reload, done, old, off, found }) {
     onOff.classList.toggle('hidden', !sensor || type !== 'boolean');
     range.classList.toggle('hidden', type === 'boolean');
     warnRow?.classList.toggle('hidden', type === 'boolean');
+    looks?.classList.toggle('hidden', type === 'boolean');
     if (sensor) return usualField.replaceChildren(type === 'number' ? field('Usual value (optional)', usual, usualHint) : field('Usual state', usualOn, 'Shown in Simulation, until a controller sends real readings.'));
     const lo = val(min), hi = val(max), off = type === 'boolean' ? 0 : lo < hi ? safeValue({ type, min: lo, max: hi }) : null;
     offText.textContent = `It starts ${off === null ? 'at its “off” value' : type === 'boolean' || off === 0 ? 'off' : `at ${off}${unit.value.trim() ? ` ${unit.value.trim()}` : ''}, its “off” value`}, and nothing is sent until you switch it. An emergency stop sets the same value. You can change what “off” means, and set limits, on the Automation tab.${found ? '' : ' This adds only the button: your controller has to know the output by its key. A switch that the program at home found has to be approved there first. Then the Hardware tab offers to add it.'}`;
@@ -143,6 +147,7 @@ export function channelForm(kind, { project, reload, done, old, off, found }) {
       if (bad) return wrong('This is not a number.', bad);
       if (!fixed) Object.assign(channel, { unit: unit.value.trim(), min: val(min), max: val(max) });
       if (fixed) { /* only its name, group and warnings */ } else if (channel.min === undefined || channel.max === undefined || channel.max <= channel.min) return wrong('The highest value has to be above the lowest.', channel.min === undefined ? min : max);
+      if (looks) Object.assign(channel, { widget: shows.value, ...(decimals.value !== '' && { precision: Number(decimals.value) }) });
       if (sensor) Object.assign(channel, { ...(!simulated && !fixed && { usual: val(usual) }), warnLow: val(warnLow) ?? null, warnHigh: val(warnHigh) ?? null });
       else {
         channel.step = val(step);
@@ -176,7 +181,7 @@ export function channelForm(kind, { project, reload, done, old, off, found }) {
     }
   };
 
-  const inputs = () => ({ label: name.value, group: group.value, unit: unit.value, min: min.value, max: max.value, step: step.value, usual: type === 'number' ? usual.value : usualOn.value, ...warnings(), ...(sensor && type === 'boolean' && { labels: JSON.stringify(names()) }) });
+  const inputs = () => ({ label: name.value, group: group.value, unit: unit.value, min: min.value, max: max.value, step: step.value, usual: type === 'number' ? usual.value : usualOn.value, ...warnings(), ...(sensor && type === 'boolean' && { labels: JSON.stringify(names()) }), ...(looks && type === 'number' && { widget: shows.value, precision: decimals.value }) });
   const fixed = !!old?.labels && old.type === 'number'; // its range comes from the names of its states
   const simulated = old?.sim && !['noise', 'constant'].includes(old.sim.model); // worked out from others
   if (old) {
@@ -206,7 +211,7 @@ export function channelForm(kind, { project, reload, done, old, off, found }) {
     h('div', field('Name', name), same.el),
     old ? null : h('div', types),
     range, newUnit, onOff, sensor ? (simulated || fixed || !project().sim ? null : usualField) : old ? h('p.small.muted', type === 'number' ? 'The range and the step can change only while it is off. What “off” means, and limits, are on the Automation tab.' : 'What “off” means, and limits, are on the Automation tab.') : offText,
-    old ? [warnRow, ...rest] : h('details.data', h('summary', sensor ? 'Warnings, group and key' : 'Group and key'), h('div.col.gap-lg.mt', warnRow, ...rest)),
+    old ? [warnRow, looks, ...rest] : h('details.data', h('summary', sensor ? 'Warnings, looks, group and key' : 'Group and key'), h('div.col.gap-lg.mt', warnRow, looks, ...rest)),
     !old && !sensor && project().aiControl ? h('div.notice.warn', icon('alert'), h('div', 'AI control is on in this project, so an AI connection with permission may switch this output, too.')) : null,
     datalist('units', UNITS), datalist('groups', [...new Set(project().channelDefs.map((c) => c.group))])),
   error: err, actions: [{ label: 'Cancel' }, { label: old ? 'Save' : sensor ? 'Add sensor' : 'Add output', kind: 'primary', run: save }] });

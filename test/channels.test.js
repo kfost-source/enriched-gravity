@@ -338,6 +338,19 @@ test('the states of an on/off sensor have names, which change nothing else', () 
   assert.throws(() => add(id, { ...pump, key: 'fan', labels: ['Off', 'On'] }), { code: 'bad_channel' });
 });
 
+test('a number is shown as the owner chooses, and nothing but that changes', () => {
+  const { id } = create(), revision = () => col.projects.get(id).revision;
+  const patch = (key, channel) => call('PATCH /api/projects/:id/channels/:key', { id, key }, { revision: revision(), channel }).project.channelDefs.find((c) => c.key === key);
+  add(id, { ...level, widget: 'level', precision: 3 }); add(id, { ...level, key: 'flow', label: 'Flow' }); add(id, pump); add(id, { key: 'door', label: 'Door', kind: 'sensor', type: 'boolean' });
+  const [was, plain] = col.projects.get(id).channels;
+  assert.deepEqual([was.widget, was.precision, plain.widget, plain.precision], ['level', 3, 'gauge', 1]);
+  assert.deepEqual(patch('tank_level', { widget: 'stat', precision: 0 }), { ...was, widget: 'stat', precision: 0 });
+  assert.equal(patch('tank_level', { warnLow: 20.25 }).warnLow, 20.25, 'a limit keeps its decimals');
+  ingestOld(col.projects.get(id), { tank_level: { v: 21.4567, t: null } });
+  assert.equal(latest(id).tank_level.v, 21.4567);
+  for (const [key, channel] of [['tank_level', { widget: 'slider' }], ['tank_level', { widget: null }], ['tank_level', { precision: 5 }], ['tank_level', { precision: '1' }], ['pump', { widget: 'toggle' }], ['door', { precision: 1 }]]) assert.throws(() => patch(key, channel), { code: 'bad_channel' }, `${key} ${JSON.stringify(channel)}`);
+});
+
 test('the dashboard is arranged in one step: order, groups, and what is hidden', async () => {
   const { id } = create(), key = 'POST /api/projects/:id/arrange';
   add(id, level); add(id, pump); add(id, { ...level, key: 'flow', label: 'Flow', warnLow: undefined });

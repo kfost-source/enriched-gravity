@@ -162,6 +162,16 @@ export async function boardChecks(fx, check, shots, axe) {
         await page.until(`${card('level_2')}.checkVisibility() && ${card('level_2')}.innerText.includes('Hidden')`, 'all are shown');
         await page.eval(`(document.querySelector('[data-hidden]').click(), 1)`);
         await page.until(`!${card('level_2')}.checkVisibility()`);
+        // The form changes how a number is shown.
+        await page.eval(`(${card('level_1')}.querySelector('[data-edit]').click(), 1)`);
+        await page.until(`document.querySelector('.modal')?.innerText.includes('Show it as')`);
+        const choose = (label, value) => page.eval(`(() => { const e = [...document.querySelectorAll('.modal .field')].find((f) => f.innerText.startsWith('${label}')).querySelector('select'); e.value = '${value}'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+        await choose('Show it as', 'stat');
+        await choose('Decimals', '3');
+        if (shots) await page.screenshot(path.join(shots, `${size}-looks.png`), true);
+        if (source) await axeCheck(page, source);
+        await saved();
+        await page.until(`!${card('level_1')}.querySelector('.levelbar') && /^\\d+\\.\\d{3} ?%/.test(${card('level_1')}.querySelector('.val').innerText)`, 'a number with three decimals');
         // "Undo" brings back the order and what was hidden.
         await open();
         await tick('level_2', 'temperature_0');

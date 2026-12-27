@@ -15,7 +15,7 @@ import { saveWords } from './last-words.js';
 import { seenByOwner } from './watched.js';
 import { hiddenIn, view } from './projects.js';
 
-const FIELDS = ['key', 'label', 'kind', 'type', 'labels', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual'];
+const FIELDS = ['key', 'label', 'kind', 'type', 'labels', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual', 'widget', 'precision'];
 const known = db.prepare(`SELECT EXISTS (SELECT 1 FROM samples WHERE project = :p AND channel = :k) OR EXISTS (SELECT 1 FROM hourly WHERE project = :p AND channel = :k)
   OR EXISTS (SELECT 1 FROM automation_log WHERE project = :p AND output = :k) OR EXISTS (SELECT 1 FROM alerts WHERE project = :p AND subject = :k) AS n`);
 
@@ -32,6 +32,14 @@ function mayName({ kind, type }, labels) {
   if (labels?.length && !(Array.isArray(labels) && labels.length === 2 && labels.every((l) => S.cleanText(l, 60, '')))) refuse(400, 'bad_channel', 'Name both states, off and on.');
 }
 
+/** How a number is shown. Its saved values, the downloads and the limits keep every decimal. */
+function mayShow({ kind, type, labels }, { widget, precision }) {
+  if (widget === undefined && precision === undefined) return;
+  if (kind !== 'sensor' || type === 'boolean' || labels) refuse(400, 'bad_channel', 'Only for a sensor that measures a number can this be chosen.');
+  if (widget !== undefined && !['stat', 'gauge', 'level'].includes(widget)) refuse(400, 'bad_channel', 'It can be shown as a number, a gauge or a level.');
+  if (precision !== undefined && ![0, 1, 2, 3, 4].includes(precision)) refuse(400, 'bad_channel', 'It can be shown with 0 to 4 decimals.');
+}
+
 /** What the form asks for, as a channel of a design. */
 function channelFrom(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) refuse(400, 'bad_channel', 'Say what to add.');
@@ -41,6 +49,7 @@ function channelFrom(input) {
   if (!S.cleanText(c.label, 60, '')) refuse(400, 'bad_channel', 'Give it a name.');
   if (typeof c.key !== 'string' || !/^[a-z][a-z0-9_]{0,39}$/.test(c.key)) refuse(400, 'bad_channel', 'The key begins with a small letter and has only a to z, 0 to 9 and _, up to 40 in all.');
   mayName(c, c.labels);
+  mayShow(c, c);
   if (c.kind === 'actuator' && c.type !== 'boolean' && c.step != null && !(c.step >= 1e-6)) refuse(400, 'bad_channel', 'The step has to be at least 0.000001.');
   if (c.type !== 'boolean' && !(Number.isFinite(c.min) && Number.isFinite(c.max) && c.max > c.min)) refuse(400, 'bad_channel', 'The highest value has to be above the lowest.');
   let made;
@@ -63,8 +72,8 @@ function channelFrom(input) {
       if (typeof base !== 'number' || !(base >= min && base <= max)) refuse(400, 'bad_channel', `The usual value has to be from ${min} to ${max}.`);
       for (const w of [made.warnLow, made.warnHigh]) if (w !== undefined && (w < min || w > max)) refuse(400, 'bad_channel', `A warning has to be from ${min} to ${max}.`);
       if (made.warnLow >= made.warnHigh) refuse(400, 'bad_channel', '"Warn below" has to be lower than "Warn above".');
-      c.precision = max - min <= 5 ? 2 : max - min <= 200 ? 1 : 0;
-      c.widget = 'gauge';
+      c.precision ??= max - min <= 5 ? 2 : max - min <= 200 ? 1 : 0;
+      c.widget ??= 'gauge';
       c.sim = { model: 'noise', base, amplitude: (max - min) * 0.02 };
     }
     return validateChannels([c])[0];
@@ -74,7 +83,7 @@ function channelFrom(input) {
   }
 }
 
-const CHANGES = ['label', 'labels', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual'];
+const CHANGES = ['label', 'labels', 'unit', 'min', 'max', 'step', 'group', 'warnLow', 'warnHigh', 'warnAfterSec', 'usual', 'widget', 'precision'];
 const SOURCES = ['source', 'requires', 'fillBy', 'drainBy'];
 
 /** The channel `old` with what the owner changed. Fields that are not sent stay. With null, a warning goes, and the group and the usual value are the ordinary ones again. */
@@ -87,6 +96,7 @@ function changed(old, input) {
   if (!S.cleanText(c.label, 60, '')) refuse(400, 'bad_channel', 'Give it a name.');
   const only = (names, why) => { if (names.some((k) => input[k] != null && input[k] !== old[k])) refuse(400, 'bad_channel', why); };
   if (input.labels !== undefined) mayName(old, input.labels ?? []);
+  mayShow(old, input);
   if (old.type === 'boolean') {
     if (c.labels == null) delete c.labels;
     only(['unit', 'min', 'max', 'step'], 'On or off has no range.');
