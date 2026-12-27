@@ -107,13 +107,13 @@ The hub shows the first line with its own address and a one-time code. If the hu
 `hub-certificate.pem`, by which these programs know the hub. Nothing else on the computer trusts it. The program then:
 
 1. swaps the code for a key of its own, and keeps it in `enriched-gravity-home` in your user folder. The hub learns the computer's name, or what you give with `--name`;
-2. asks for your MQTT server and looks for devices there, then for [Wi-Fi devices](#wi-fi-devices-without-a-server), [devices with Modbus](#solar-inverters-batteries-and-power-meters), and for your [Home Assistant](#home-assistant). None of them is needed;
+2. asks for your MQTT server and looks for devices there, then for [Wi-Fi devices](#wi-fi-devices-without-a-server), [devices with Modbus](#solar-inverters-batteries-and-power-meters), for your [Home Assistant](#home-assistant), and for [other devices that answer in JSON](#any-device-that-answers-in-json). None of them is needed;
 3. asks whether the hub may know the names of the sensors. After a yes, the names go to the hub, also those found later;
 4. sends the readings of the sensors that you add in the app, and of no others.
 
 It only connects outward, so your router needs no open port. To answer the questions again, delete `home.json` in that folder.
-Devices with Modbus and the sensors of Home Assistant then count as new ones: add them in the app again. Wi-Fi devices keep their names.
-To look for Wi-Fi devices again, or to add or remove devices with Modbus only, start it once with `--add wifi` or `--add modbus`. For Home Assistant, that is `--add homeassistant`; an empty address removes it.
+Devices with Modbus, the sensors of Home Assistant and devices that answer in JSON then count as new ones: add them in the app again. Wi-Fi devices keep their names.
+To look for Wi-Fi devices again, or to add or remove devices with Modbus only, start it once with `--add wifi` or `--add modbus`. For Home Assistant, that is `--add homeassistant`; an empty address removes it. For devices that answer in JSON, it is `--add json`.
 
 The list for the hub has room for up to 200 sensors. Those you added come first and are read also if they don't fit, and the kinds of devices share the rest. If something didn't fit, the
 program says what, and how to get it.
@@ -349,6 +349,33 @@ Good to know:
 
 The readings are fetched every 5 seconds, only those you picked. Every 10 minutes the program looks at the others, to see what the device has,
 and sooner if something gave no answer.
+
+## Any device that answers in JSON
+
+Many devices show their readings at a web address in your own network, in a form for programs called JSON: weather stations and their gateways, solar gateways, energy
+meters, or a small program of your own. [The program at home](#the-program-at-home) can read any of them, and only reads.
+
+1. Find the address. The device's manual calls it a local API, a REST API or a JSON API. Open it in your browser: it should show text with names and numbers, such as
+   `{"outside": {"temperature": 7.2}}`. Sometimes it has to be switched on in the device first.
+2. Give the device a fixed address in your router.
+3. Start the program, or add the device later with `python3 hardware/home.py --add json`, and type the address, such as `http://192.168.1.50/status.json`.
+4. It shows all numbers and all that is on or off in the answer. Choose the ones you want, and give them names and units.
+
+Good to know:
+
+- **Give an address that only shows something.** The program opens it every 5 seconds while the hub uses its readings. With some devices, opening an address switches something.
+  Those that Shelly, Tasmota and WLED are known for are refused, but no program can know all of them.
+- **Only what you type is opened:** a number address in your own network that begins with `http://`. The hub can neither give nor see an address, and if a device points to
+  another one, the program doesn't go there. Addresses with `https://` and devices that want a user name and a password can't be read yet.
+- **A key in the address** stays on this computer, in `home.json`. It isn't shown again or sent to the hub. If the answer repeats it, those parts are left out
+  as far as the program can recognize them: look at the list before you choose. Without encryption, others in your network could read it.
+- **How old a reading is:** some devices only pass on what others have measured, and go on showing the last value when one of those is silent. No program can see that from outside, so it asks you.
+  If you say no, or don't know, the hub shows the age of these readings as unknown, and they don't count for conditions such as "no pump while the tank is low".
+- **When something changes:** a value whose unit or kind is another one than when you chose it is no reading any more, nor is one that is missing. In a list, the program goes by the
+  name or number that an entry gives itself, if it has one, and otherwise by its place. If the answer has a MAC address or serial number, readings count only while that is the same.
+- An answer may have up to 128 KB and take up to 5 seconds. One address can give up to 60 readings, and the program reads up to 20 addresses.
+
+All of this was tested with pretend devices only.
 
 ## Write a driver
 
