@@ -347,7 +347,7 @@ class Sources(unittest.TestCase):
             out = self.waiting(folder)
             waits, unlink = out + home.approved.WAITING, os.unlink
             with unittest.mock.patch("os.replace", side_effect=OSError(16, "Device or resource busy")), \
-                    unittest.mock.patch("os.unlink", side_effect=lambda path: unlink(path) if path != waits else (_ for _ in ()).throw(PermissionError(13, "Permission denied"))):
+                    unittest.mock.patch("os.unlink", side_effect=lambda path: unlink(path) if not path.endswith(home.approved.WAITING) else (_ for _ in ()).throw(PermissionError(13, "Permission denied"))):
                 home.settle(out)
                 self.assertEqual((home.approved.read_file(out), os.path.exists(waits)), (b"new", True))
             for text, holds in ((b'{"devices": []}', b'{"devices": []}'), (b'{"devi', b"new")):  # the second one is half written
