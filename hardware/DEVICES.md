@@ -396,6 +396,7 @@ If the sensors are connected to the pins of a Raspberry Pi, run [the program at 
 contacts, flow meters and the ADS1115, use [`devices.json`](#use-a-device).
 
 1. Switch on what you need with `sudo raspi-config` under **Interface Options**: **1-Wire** for DS18B20 thermometers, **I2C** for the others. Then restart the Raspberry Pi.
+   1-Wire takes GPIO 4 for itself, and I2C takes GPIO 2 and 3, so nothing else, such as a relay, may be connected there.
 2. Turn off its power before you connect anything. Both kinds use 3.3 V. The data wire of the thermometers goes to GPIO 4, with a resistor of 4.7 kilo-ohms between data and 3.3 V.
 3. Start the program, or add the sensors later with `python3 hardware/home.py --add wired`.
 4. **Thermometers** are found by themselves. It shows what each one measures now, and you give those you want a name. To tell which is which, warm one with your hand.
@@ -408,7 +409,9 @@ Good to know:
 - **Only name a sensor that is really there.** To measure, the program has to write to its address. If another part has that address, such as a board that drives motors, it could change
   something. That is why the program doesn't look for I2C parts by itself.
 - A thermometer is known by its serial number. I2C sensors have none that the program could go by: if you put another one of the same kind in its place, its readings count as the same sensor.
-- Each address can be used once. A sensor whose address is in `devices.json` too is left out here.
+- Each address can be used once. A sensor whose address is also in the `devices.json` in the same folder is left out here. With a driver of your own for I2C in that file, add all I2C sensors there.
+- If another program from this folder uses an address, the sensor has no reading here until that program ends. Programs of others can't be noticed.
+- **Never connect an INA219 to mains voltage.** It is for direct current up to 26 V.
 - If it says "Permission denied", add your user to the group `i2c` with `sudo adduser $USER i2c`, and sign in again.
 - It works on similar boards too, if their Linux has the I2C bus as `/dev/i2c-1`.
 

@@ -4,10 +4,12 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import unittest.mock
 
@@ -15,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, "..", "hardware")]
 sys.dont_write_bytecode = True
 
+import eg_io  # noqa: E402
 import eg_wired as it  # noqa: E402
 from devices import DeviceError  # noqa: E402
 from eg_check import load_fake  # noqa: E402
@@ -161,9 +164,9 @@ class Wired(unittest.TestCase):
     def test_an_address_is_used_once(self):
         self.part("sht31", address=68)
         with open(os.path.join(self.folder, "devices.json"), "w", encoding="utf-8") as fh:
-            json.dump({"interface": 1, "devices": [{"id": "a", "driver": "sht31", "channels": {"temperature": "t"}}, {"id": "b", "driver": "../x"}, 5]}, fh)
+            json.dump({"interface": 1, "devices": [{"id": "a", "driver": "sht31", "channels": {"temperature": "t"}}, {"id": "b", "driver": "relay", "channels": {}}]}, fh)
         self.assertIsNone(self.set_up("2", "", ""))
-        self.assertIn("in use already", self.out.getvalue())
+        self.assertIn("devices.json uses the same", self.out.getvalue())
         settings = {"devices": [{"id": "sht31_1", "driver": "sht31", "name": "Shed", "settings": {"address": 68}, "points": ["temperature"]}]}
         source, names = self.source(settings)
         self.assertEqual(names, {})
@@ -171,13 +174,84 @@ class Wired(unittest.TestCase):
         for odd in ("[", "[]", "{}", '{"devices": 5}', '{"io": 5, "devices": []}'):
             with open(os.path.join(self.folder, "devices.json"), "w", encoding="utf-8") as fh:
                 fh.write(odd)
-            self.assertEqual(it.used_elsewhere(self.folder), set())
+            self.assertIn("not in order", it.used_elsewhere(self.folder)(68) or "not in order" * (odd == '{}'))
+
+    def test_a_driver_of_their_own_in_devices_json(self):
+        """Nobody but that driver knows which address its part has. It could be a board that drives pumps."""
+        written, folder = [], os.path.join(self.folder, "drivers", "pump_board")
+        real = os.path.join(HERE, "..", "hardware", "drivers")
+        self.io.parts[64] = types.SimpleNamespace(write=written.append, read=bytes)
+        os.makedirs(folder)
+        for name in it.PARTS:
+            shutil.copytree(os.path.join(real, name), os.path.join(self.folder, "drivers", name))
+        with open(os.path.join(real, "template", "driver.json"), encoding="utf-8") as fh:
+            d = json.load(fh)
+        for settings, given in (({"i2c_address": {"type": "integer", "min": 1, "max": 127, "help": "a"}}, {"i2c_address": 64}), ({}, {})):
+            with open(os.path.join(folder, "driver.json"), "w", encoding="utf-8") as fh:
+                json.dump(dict(d, name="pump_board", uses=["i2c"], settings=settings, example=given), fh)
+            with open(os.path.join(folder, "driver.py"), "w") as fh:
+                fh.write("class Driver:\n    pass\n")
+            with open(os.path.join(self.folder, "devices.json"), "w", encoding="utf-8") as fh:
+                json.dump({"interface": 1, "devices": [{"id": "a", "driver": "pump_board", "settings": given, "channels": {}}]}, fh)
+            with unittest.mock.patch.object(it, "HERE", self.folder):
+                self.assertIsNone(self.set_up("4", "", "", ""))
+                self.assertIn("pump_board", self.out.getvalue())
+        self.assertEqual(written, [])
+
+    def test_a_copy_on_another_computer_says_nothing(self):
+        os.unlink(self.model)
+        self.assertRaises(OSError, it.start, {"devices": [{"id": "sht31_1", "driver": "sht31", "name": "Shed", "settings": {"address": 68}, "points": ["temperature"]}]}, self.folder, self.log.append)
+
+    def test_a_damaged_driver_stops_only_its_own_sensor(self):
+        self.part("sht31", address=68)
+        real = os.path.join(HERE, "..", "hardware", "drivers")
+        for name in it.PARTS + (it.THERMOMETER,):
+            shutil.copytree(os.path.join(real, name), os.path.join(self.folder, "drivers", name))
+        os.unlink(os.path.join(self.folder, "drivers", "scd4x", "driver.json"))
+        for name, text in (("ds18b20", "class Driver(\n"), ("bme280", "import os\nclass Driver:\n    pass\n")):
+            with open(os.path.join(self.folder, "drivers", name, "driver.py"), "w") as fh:
+                fh.write(text)
+        self.probe(A, 20)
+        with unittest.mock.patch.object(it, "HERE", self.folder):
+            settings = self.set_up("1", "", "yes", "Shed", "")  # sht31 is the first one of the list now
+            self.assertIn("Left out", self.out.getvalue())
+            source, names = self.source(settings)
+            self.until(lambda: source.value(names["Shed Air temperature"]))
+
+    def test_programs_that_use_the_same_bus(self):
+        if not eg_io.fcntl or not sys.platform.startswith("linux"):
+            self.skipTest("needs Linux")
+        real, sent = os.open, []
+        for name, change in (("open", lambda path, flags, *more: real(self.bus if path == "/dev/i2c-1" else path, flags, *more)), ("write", lambda fd, data: sent.append(data) or len(data))):
+            patch = unittest.mock.patch.object(eg_io.os, name, change)
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = unittest.mock.patch.object(eg_io.fcntl, "ioctl", lambda *a: 0)
+        patch.start()
+        self.addCleanup(patch.stop)
+        one, two, outputs = eg_io.PoliteIO(), eg_io.PoliteIO(), eg_io.LinuxIO()
+        part = one.i2c(64)
+        part.write(b"a")
+        self.assertRaisesRegex(OSError, "reads this I2C address already", two.i2c, 64)
+        two.i2c(65).write(b"b")  # another address is free
+        one.i2c(64).write(b"c")  # and its own one, after an error
+        there = outputs.i2c(64)  # one that may switch something never waits and is never refused
+        self.assertRaisesRegex(OSError, "uses this I2C address", one.parts[64].write, b"d")
+        there.write(b"e")
+        outputs.i2c(64).write(b"f")
+        there.close()
+        one.parts[64].write(b"g")
+        one.close()
+        two.i2c(64).write(b"h")
+        self.assertEqual(sent, [b"a", b"b", b"c", b"e", b"f", b"g", b"h"])
+        with unittest.mock.patch.object(eg_io, "note", unittest.mock.Mock(side_effect=OSError("no locks here"))):
+            outputs.i2c(64).write(b"i")
 
     def test_the_settings(self):
         d = {"id": "sht31_1", "driver": "sht31", "name": "Shed", "settings": {"address": 68}, "points": ["temperature"]}
         t = {"id": "ds18b20_1", "driver": "ds18b20", "name": "Water", "settings": {"serial": A}, "points": ["temperature"]}
         it.check_settings({"devices": [d, t]})
-        for change in ({"driver": "relay"}, {"driver": "../x"}, {"settings": {}}, {"settings": {"address": 70}}, {"settings": {"address": 68, "x": 1}}, {"points": []}, {"points": ["co2"]}, {"points": [[]]}, {"name": "\u202e"}, {"id": "../a"}, {"id": "ds18b20_1"},
+        for change in ({"driver": "relay"}, {"driver": "../x"}, {"settings": {}}, {"settings": {"address": 70}}, {"driver": "ezo_ph", "settings": {"address": 3, "water_celsius": 25}, "points": ["ph"]}, {"settings": {"address": 68, "x": 1}}, {"points": []}, {"points": ["co2"]}, {"points": [[]]}, {"name": "\u202e"}, {"id": "../a"}, {"id": "ds18b20_1"},
                        {"driver": "ds18b20", "settings": {"serial": A}}, {"driver": "ds18b20", "settings": {"serial": "../../../etc"}}, {"driver": []}):
             damaged = {"devices": [t, dict(d, **change)]}
             self.assertRaises(ValueError, it.check_settings, damaged)

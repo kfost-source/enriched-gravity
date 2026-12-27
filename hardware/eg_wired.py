@@ -14,9 +14,9 @@ import threading
 import time
 
 from devices import folder_of, numbers, yes_or_no
-from eg_check import read_files
+from eg_check import code_problems, read_files
 from eg_devices import Device, DeviceError, check_declaration, clean, driver_class, fill_settings, fits, hidden, parse
-from eg_io import LinuxIO
+from eg_io import PoliteIO
 from eg_wifi import Reading, Watch, clock
 
 KEY = "wired"
@@ -26,6 +26,7 @@ MORE = "Forget sensors that you don't need: start this program once with --add w
 HERE = os.path.dirname(os.path.abspath(__file__))
 THERMOMETER = "ds18b20"
 PARTS = ("bme280", "sht31", "scd4x", "ina219", "ezo_ph", "ezo_ec")  # on I2C: each only measures
+USUAL = range(8, 120)      # the other I2C addresses have a meaning of their own
 ADDRESSES = {"scd4x": 98}  # of those that have no setting for it
 SERIAL = re.compile(r"(10|22|28|3b|42)-[0-9a-f]{12}")  # families of thermometers that the kernel's w1_therm reads
 ONEWIRE = "/sys/bus/w1/devices"
@@ -56,7 +57,7 @@ def here():
 
 
 def open_io():
-    return LinuxIO()
+    return PoliteIO()
 
 
 def declared_in(name):
@@ -71,6 +72,9 @@ def declaration(name):
     d, source = declared_in(name)
     if len(d["uses"]) != 1 or d["uses"][0] not in ("i2c", "onewire") or any(p["kind"] != "sensor" for p in d["points"].values()):
         raise DeviceError("the driver \"%s\" does more than measure" % name)
+    problems = code_problems(source, d.get("imports", ()))
+    if problems:
+        raise DeviceError("the driver \"%s\" does things that it has no need for: %s" % (name, "; ".join(problems)))
     return d, source
 
 
@@ -80,23 +84,28 @@ def address_of(driver, settings):
 
 
 def used_elsewhere(folder):
-    """The I2C addresses of devices.json. Two that talk to one part at the same time would garble its answers."""
-    found = set()
-    try:
-        with open(os.path.join(folder, "devices.json"), encoding="utf-8") as fh:
-            config = json.load(fh)
-        if config.get("io", {}).get("i2c_bus", 1) != 1:
-            return found
-        for entry in config["devices"]:
-            try:
-                d, _ = declared_in(entry["driver"])
-                if "i2c" in d["uses"]:
-                    found.add(address_of(entry["driver"], fill_settings(d, entry.get("settings", {}), "devices.json")))
-            except (DeviceError, OSError, LookupError, TypeError, AttributeError):
-                pass
-    except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError):
-        pass  # home.py says what is wrong with it
-    return found - {None}
+    """A function that says for an I2C address what stands against it in devices.json, or nothing. Two that talk to one part at the
+    same time would garble its answers, and the part of somebody's own driver could be one that switches something."""
+    path, found, odd = os.path.join(folder, "devices.json"), set(), None
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                config = json.load(fh)
+            for entry in config["devices"] if config.get("io", {}).get("i2c_bus", 1) == 1 else ():
+                name = entry["driver"]
+                d, _ = declared_in(name)
+                if "i2c" not in d["uses"]:
+                    continue
+                if name in PARTS + ("analog",):
+                    found.add(address_of(name, fill_settings(d, entry.get("settings", {}), "devices.json")))
+                else:
+                    odd = "devices.json has the I2C driver \"%s\", and only that one knows its addresses. Add this sensor to devices.json, too" % clean(name)
+        except (DeviceError, OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError):
+            odd = "devices.json is not in order, so nobody knows which I2C addresses it uses"
+
+    def against(address):
+        return None if address is None else odd or ("devices.json uses the same I2C address" if address in found else None)
+    return against
 
 
 # --------------------------------------------------------------------------- #
@@ -126,6 +135,7 @@ def check_settings(settings):
         must(isinstance(d.get("points"), list) and d["points"] and all(isinstance(p, str) and p in declared["points"] for p in d["points"]) and len(set(d["points"])) == len(d["points"]))
         ids.add(d["id"])
         places.add(d["settings"].get("serial") or address_of(d["driver"], d["settings"]))
+        must(address_of(d["driver"], d["settings"]) in (None,) + tuple(USUAL))
     must(len(ids) == len(places) == len(settings["devices"]))
 
 
@@ -174,12 +184,18 @@ def label_of(driver, point, p):
 class Source:
     def __init__(self, settings, folder, log, clock=clock):
         self.closing, self.told, self.found, self.readings = threading.Event(), False, [], {}
+        if not here():
+            raise OSError("no sensors can be wired to this computer")
         io, taken = open_io(), used_elsewhere(folder)
         for d in settings["devices"]:
-            if address_of(d["driver"], d["settings"]) in taken:
-                log("[%s] %s is left out: devices.json uses the same I2C address" % (KEY, clean(d["name"])))
+            try:
+                clash = taken(address_of(d["driver"], d["settings"]))
+                if clash:
+                    raise OSError(clash)
+                part = Part(d, io, clock)
+            except (DeviceError, OSError) as e:  # the others go on
+                log("[%s] %s is left out: %s" % (KEY, clean(d["name"]), clean(str(e))))
                 continue
-            part = Part(d, io, clock)
             watch = Watch(part, log, True, self.closing, KEY)
             for point in d["points"]:
                 p, name = part.declared["points"][point], "%s:%s/%s" % (KEY, d["id"], point)
@@ -211,8 +227,17 @@ def show(points):
 
 def measure(d, seconds=FIRST_SECONDS):
     """What it measures now, as Part.points() gives it."""
-    part = Part(d, open_io())
-    end = time.monotonic() + seconds
+    io, end = open_io(), time.monotonic() + seconds
+    try:
+        return measure_with(Part(d, io), end)
+    except DeviceError as e:
+        raise OSError(clean(str(e)))
+    finally:
+        if hasattr(io, "close"):
+            io.close()  # or its note would keep out the program that reads it from now on
+
+
+def measure_with(part, end):
     while True:
         try:
             points = part.points(part.look())
@@ -238,6 +263,8 @@ def text(longest, otherwise=None):
 
 def setting(ask, key, spec):
     default = spec.get("default")
+    if key == "address":
+        spec = dict(spec, min=max(spec["min"], USUAL[0]), max=min(spec["max"], USUAL[-1]))
 
     def check(answer):
         try:
@@ -259,6 +286,11 @@ def add_thermometers(ask, devices):
     there = [s for s in thermometers() if s not in known][:MOST_DEVICES - len(devices)]
     if not there:
         return
+    try:
+        driver_class(THERMOMETER, declaration(THERMOMETER)[1])
+    except DeviceError as e:
+        print("\n1-Wire thermometers are left out: %s" % clean(str(e)))
+        return
     print("\n1-Wire thermometers found: %d. To tell which is which, warm one with your hand, and start this program once with --add wired." % len(there))
     print("Measuring ...", flush=True)
     for serial in there:
@@ -273,7 +305,16 @@ def add_thermometers(ask, devices):
 
 
 def add_parts(ask, devices, folder):
-    offered = [(name, declaration(name)[0]) for name in PARTS]
+    offered = []
+    for name in PARTS:
+        try:
+            d, source = declaration(name)
+            driver_class(name, source)
+            offered.append((name, d))
+        except DeviceError as e:
+            print("Left out: %s" % clean(str(e)))
+    if not offered:
+        return
     print("\nSensors on I2C (the pins SDA and SCL) can't say what they are, so this program doesn't look for them. It knows these:")
     for i, (_, d) in enumerate(offered, 1):
         print("  %d  %s" % (i, clean(d["title"])))
@@ -288,10 +329,15 @@ def add_parts(ask, devices, folder):
         if not picked:
             return
         driver, declared = offered[picked[0] - 1]
+        if declared.get("summary"):
+            print("  %s" % clean(declared["summary"]))
         settings = {key: setting(ask, key, spec) for key, spec in declared["settings"].items()}
         address = address_of(driver, settings)
-        if address in used_elsewhere(folder) or any(address_of(d["driver"], d["settings"]) == address for d in devices):
-            print("  Nothing was added: address %d (0x%02x) is in use already, here or in devices.json." % (address, address))
+        clash = used_elsewhere(folder)(address)
+        if not clash and any(address_of(d["driver"], d["settings"]) == address for d in devices):
+            clash = "address %d (0x%02x) is in use already" % (address, address)
+        if clash:
+            print("  Nothing was added: %s." % clash)
             continue
         if not ask("  This asks the part at address %d (0x%02x) to measure. Is that surely this sensor? Another part could be changed by it. (yes or no): " % (address, address), yes_or_no):
             continue
@@ -318,11 +364,11 @@ def set_up(folder, ask, old):
     if devices:
         print("\nThese sensors wired to this %s are read:" % (board or "computer"))
         for i, d in enumerate(devices, 1):
-            print("  %d  %s: %s" % (i, clean(d["name"]), clean(declaration(d["driver"])[0]["title"])))
+            print("  %d  %s: %s" % (i, clean(d["name"]), d["driver"]))
         gone = ask("Numbers of those to forget (empty to keep all): ", numbers(len(devices)))
         devices = [d for i, d in enumerate(devices, 1) if i not in gone]
     if not onewire or not i2c:
-        print("\nSensors wired to this %s: %s. If you have some, switch %s on (sudo raspi-config, Interface Options), restart it, and start this program once with --add wired" % (
+        print("\nSensors wired to this %s: %s. If you have some, switch %s on (sudo raspi-config, Interface Options), restart it, and start this program once with --add wired. 1-Wire takes GPIO 4 for itself, and I2C takes GPIO 2 and 3: nothing else, such as a relay, may be connected there" % (
             board or "computer", " and ".join((["no 1-Wire thermometer was found"] if not onewire else []) + (["I2C is off"] if not i2c else [])), "that" if onewire or i2c else "1-Wire or I2C"))
     add_thermometers(ask, devices)
     if i2c:
