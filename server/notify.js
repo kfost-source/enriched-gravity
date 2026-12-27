@@ -105,13 +105,17 @@ function of(d) {
   working.set(d.id, (o = { last: null, mailbox: mailboxOf(d), arrived: -Infinity, queues: QUEUES.map(queue) }));
   return o;
 }
-/** What places with the same mailbox share: its provider counts the wrong passwords for all of them together. With another password, a place is on its own, so that a wrong one never holds up a right one. */
-const mailboxes = new Map(); // -> { queue: { busy: whether one of them is trying the password now, refused: how often in a row } }
+/**
+ * What places with the same mailbox share for all but emergency stops: its provider counts the wrong passwords for all of them
+ * together. With another password, a place is on its own, so that a wrong one never holds up a right one. A stop never waits
+ * because of another place, so its queue has no part in this.
+ */
+const mailboxes = new Map(); // -> { busy: whether one of them is trying the password now, refused: how many rounds in a row, at: when the last one was, next: when to try again }
 function mailboxOf(d) {
   if (d.type !== 'email') return null;
   try {
     const { login, password } = secretOf(d), key = S.hmacHex(BOX_KEY, JSON.stringify([d.host, login, password]));
-    return mailboxes.get(key) || mailboxes.set(key, Object.fromEntries(QUEUES.map((x) => [x, { busy: false, refused: 0 }]))).get(key);
+    return mailboxes.get(key) || mailboxes.set(key, { busy: false, refused: 0, at: -Infinity, next: 0 }).get(key);
   } catch {
     return null; // sealed with another key: nothing can be sent, and that is said there
   }
@@ -201,11 +205,12 @@ function consider(d, o, w, open, t, up) {
     if (w.sent.length >= PER_HOUR + room) return;
   }
 
-  const tries = w.noLogin && o.mailbox?.[w.name];
-  if (tries) {
-    if (tries.busy) return; // another place is trying the same password right now, and its answer counts for this one too
-    tries.busy = true;
+  let tries = w.name === 'rest' && w.noLogin && o.mailbox;
+  if (tries?.busy) { // another place is trying the same password right now, and its answer counts for this one too
+    if (!urgent) return;
+    tries = null;
   }
+  if (tries) tries.busy = true;
 
   const count = due.length;
   let turns = due; // who goes to the end of the line first
@@ -271,30 +276,38 @@ function settle(d, w, alerts, over) {
   }
   for (const [key, x] of over) if (w.over.get(key) === x) w.over.delete(key);
 }
-/** All that waited because of the password goes on, also at the other places with this mailbox. @param but these queues are left as they are */
-function passwordWorks(o, ...but) {
-  for (const x of Object.values(o.mailbox ?? {})) x.refused = 0;
-  for (const x of [o, ...sameMailbox(o)].flatMap((y) => y.queues)) if (!but.includes(x) && x.noLogin) worksAgain(x);
+const restOf = (o) => o.queues.find((w) => w.name === 'rest');
+/** What waited at the other places with this mailbox goes on, except stops, which go their own way. */
+function passwordWorks(o) {
+  if (o.mailbox) o.mailbox.refused = 0;
+  for (const w of sameMailbox(o).map(restOf)) if (w.noLogin) worksAgain(w);
 }
 function result(d, o, w, error) {
   const code = error ? (error instanceof NotSent ? error.code : 'failed') : null;
   o.last = { at: now(), code };
   if (!error) {
     o.arrived = uptime();
-    passwordWorks(o, w);
+    for (const x of o.queues) if (x !== w && x.noLogin) worksAgain(x); // the password is right
+    passwordWorks(o);
     return worksAgain(w); // the other queue can still fail: the server may not take those, or not as many
   }
   // Until a sign-in works again, whatever else goes wrong in between.
   if (code === 'login' || code === 'login-later') w.noLogin = true;
   else if (['sender', 'recipient', 'unanswered'].includes(code)) w.noLogin = false;
-  if (['sender', 'recipient', 'unanswered'].includes(code)) passwordWorks(o, ...o.queues); // this place itself still has a problem
-  const shared = w.noLogin && o.mailbox?.[w.name];
+  if (['sender', 'recipient', 'unanswered'].includes(code)) passwordWorks(o); // this place itself still has a problem
+  const shared = w.name === 'rest' && w.noLogin && o.mailbox;
+  if (shared && code.startsWith('login') && w.tryAt <= shared.at) { // several tried at the same time: that counts once
+    w.fails ||= 1;
+    w.next = Math.max(w.next, shared.next);
+    return;
+  }
   const after = w.name === 'rest' ? RETRY : w.noLogin ? RETRY_STOP_LOGIN : code === 'unanswered' ? RETRY_STOP_TAKEN : RETRY_STOP;
   w.next = uptime() + (after[Math.max(w.fails, shared ? shared.refused : 0)] ?? after.at(-1));
   w.fails++;
   if (shared && code.startsWith('login')) {
-    shared.refused++;
-    for (const other of sameMailbox(o)) for (const x of other.queues) if (x.name === w.name) { // it need not find out for itself
+    Object.assign(shared, { refused: shared.refused + 1, at: uptime(), next: w.next });
+    for (const other of sameMailbox(o)) { // it need not find out for itself
+      const x = restOf(other);
       Object.assign(x, { noLogin: true, next: Math.max(x.next, w.next) });
       if (!x.first.size) continue; // it has nothing to say now
       x.fails = Math.max(x.fails, w.fails);
@@ -502,7 +515,9 @@ export function registerNotify(route) {
       }
       const last = working.get(d.id)?.last;
       working.delete(d.id);
-      of(d).last = last ?? null;
+      const o = of(d);
+      o.last = last ?? null;
+      if (o.mailbox) o.mailbox.refused = 0; // the owner wants it to try anew
     }
     return { destination: view(d) };
   });

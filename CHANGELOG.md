@@ -40,8 +40,8 @@ devices, controllers and AI connections.
   for dosing, schedules and rules that the hub stopped and that wait for you, and for a dosing pump that runs although it should be off.
 - **Messages outside the app** about new alerts, through [ntfy](https://ntfy.sh) (open source, the public server or your own), a webhook, or e-mail from your own mailbox. Off until
   you set them up under **Alerts**. They say only that something needs attention, and in which project, unless you choose more.
-- **Two places for e-mail with the same mailbox** share the wait after a wrong password, so that its provider is less likely to lock it.
-- **A sensor that is changed from a number to on/off** warns at once if its controller reported "on" last, also while that controller is away.
+- **Two places for e-mail with the same mailbox** share the wait after a wrong password, so that its provider is less likely to lock it. An emergency stop never waits for another place.
+- **A sensor that is changed from a number to on/off** warns at once if its controller reported "on" last, also while that controller is away. After a restart of the hub, it warns once the controller reports again.
 - **A quiet alert** when dosing has waited more than a day for something that only you can do, such as a calibration or fresh water. It is on the Alerts page only,
   unless you choose "Also quiet alerts" for messages.
 - **Automation:** schedules and rules for outputs, with a preview first. They run in Simulation only for now.
@@ -75,7 +75,7 @@ devices, controllers and AI connections.
 - **Adding a switch at home** also finishes when the power failed right after your yes, when `devices.json` is mounted into a container, and when `devices.py` is started next. Files of your own beside `devices.json` are left alone.
 - **Download the programs for controllers** from the hub itself.
 - **The drivers for Atlas EZO circuits and SHT3x sensors check which part answers** before they take a reading, at the start and after each error. If you use one of them in `devices.json`, approve that file again
-  after the update.
+  after the update. The same goes for the drivers `wifi_sensor` and `wifi_contact`, which now know WLED too.
 - **Sensors wired to a Raspberry Pi, without writing a file:** `home.py --add wired` finds 1-Wire thermometers, and asks which I2C sensors are connected. It only reads. Tested with pretend
   sensors only. See [hardware/DEVICES.md](hardware/DEVICES.md#sensors-wired-to-a-raspberry-pi).
 - **ESPHome devices without Home Assistant and without an MQTT server:** `home.py --add esphome` reads them through ESPHome's own web server, with the true age of each reading. It only reads.

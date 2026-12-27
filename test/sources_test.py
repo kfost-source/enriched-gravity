@@ -300,7 +300,7 @@ class Sources(unittest.TestCase):
             os.chmod(out, 0o640)
             mode = os.stat(out).st_mode
             add(folder, "fan", "no", cut)
-            self.assertEqual(sorted(os.listdir(folder)), ["approved.json", "devices.json", "devices.json" + home.WAITING])
+            self.assertEqual(sorted(os.listdir(folder)), ["approved.json", "devices.json", "devices.json" + home.approved.WAITING])
             self.assertEqual(works(folder), ["pump"], "what was approved goes on")
             home.settle(out)
             self.assertEqual((sorted(os.listdir(folder)), works(folder)), (["approved.json", "devices.json"], ["pump"]))
@@ -309,16 +309,16 @@ class Sources(unittest.TestCase):
             self.assertEqual((sorted(os.listdir(folder)), works(folder)), (["approved.json", "devices.json"], ["pump", "fan"]))
             self.assertEqual(os.stat(out).st_mode, mode)
             for damaged in ("", "[]", "{}"):
-                shutil.copy(out, out + home.WAITING)
+                shutil.copy(out, out + home.approved.WAITING)
                 with open(os.path.join(folder, "approved.json"), "w") as fh:
                     fh.write(damaged)
                 home.settle(out)
-                self.assertFalse(os.path.exists(out + home.WAITING), damaged)
+                self.assertFalse(os.path.exists(out + home.approved.WAITING), damaged)
 
     def waiting(self, folder, yes=True):
         """A new devices.json that waits beside the old one. Returns the path of the old one."""
         out = os.path.join(folder, "devices.json")
-        for path, text in ((out, "old"), (out + home.WAITING, "new")):
+        for path, text in ((out, "old"), (out + home.approved.WAITING, "new")):
             with open(path, "w") as fh:
                 fh.write(text)
         with open(os.path.join(folder, "approved.json"), "w") as fh:
@@ -334,7 +334,7 @@ class Sources(unittest.TestCase):
                 self.waiting(folder)
                 with unittest.mock.patch("os.fsync", side_effect=OSError(28, "No space left on device")), self.assertRaisesRegex(home.DeviceError, "No space left.*waits in .*put that in its place"):
                     home.settle(out)
-                self.assertEqual(home.approved.read_file(out + home.WAITING), b"new", "the next start can do it again")
+                self.assertEqual(home.approved.read_file(out + home.approved.WAITING), b"new", "the next start can do it again")
                 home.settle(out)
                 self.assertEqual(home.approved.read_file(out), b"new")
             self.waiting(folder, yes=False)
@@ -342,11 +342,29 @@ class Sources(unittest.TestCase):
                 home.settle(out)  # one that nobody approved is no reason not to start
             self.assertEqual(home.approved.read_file(out), b"old")
 
+    def test_an_edit_by_the_owner_is_not_written_over(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = self.waiting(folder)
+            waits, unlink = out + home.approved.WAITING, os.unlink
+            with unittest.mock.patch("os.replace", side_effect=OSError(16, "Device or resource busy")), \
+                    unittest.mock.patch("os.unlink", side_effect=lambda path: unlink(path) if path != waits else (_ for _ in ()).throw(PermissionError(13, "Permission denied"))):
+                home.settle(out)
+                self.assertEqual((home.approved.read_file(out), os.path.exists(waits)), (b"new", True))
+            for text, holds in ((b'{"devices": []}', b'{"devices": []}'), (b'{"devi', b"new")):  # the second one is half written
+                self.waiting(folder)
+                os.utime(waits, (time.time() - 100,) * 2)
+                with open(out, "wb") as fh:
+                    fh.write(text)
+                asked = []
+                with unittest.mock.patch.object(home.approved, "approve", lambda raw, *_: asked.append(raw)):
+                    home.approved.command_approve(types.SimpleNamespace(config=out, drivers=home.DRIVERS))
+                self.assertEqual((asked, home.approved.read_file(out), os.path.exists(waits)), ([holds], holds, False))
+
     def test_files_beside_devices_json(self):
         """What a start that was cut off left behind goes. The owner's own files stay."""
         with tempfile.TemporaryDirectory() as folder:
             out = os.path.join(folder, "devices.json")
-            half, own = out + home.WAITING + ".new", [out + ".next", out + ".old"]
+            half, own = out + home.approved.WAITING + ".new", [out + ".next", out + ".old"]
             for path in (half, *own):
                 open(path, "w").close()
             home.settle(out)
@@ -389,12 +407,26 @@ class Sources(unittest.TestCase):
             for approved, holds in (("new", "new"), ("else", "old")):
                 with open(real, "w") as fh:
                     fh.write("old")
-                with open(real + home.WAITING, "w") as fh:
+                with open(home.waiting_for(out), "w") as fh:
                     fh.write("new")
                 with open(os.path.join(folder, "approved.json"), "w") as fh:
                     json.dump({"devices": home.fingerprint(approved.encode())}, fh)
                 home.settle(out)
                 self.assertEqual((home.approved.read_file(real).decode(), os.path.islink(out), os.listdir(other)), (holds, True, ["mine.json"]))
+
+    @unittest.skipIf(os.name == "nt", "links need more rights there")
+    def test_two_folders_with_the_same_devices_json(self):
+        with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two, tempfile.TemporaryDirectory() as other:
+            real, (first, second) = os.path.join(other, "mine.json"), [os.path.join(folder, "devices.json") for folder in (one, two)]
+            for path in (first, second):
+                os.symlink(real, path)
+            with open(home.waiting_for(first), "w") as fh:
+                fh.write("new")
+            with open(os.path.join(one, "approved.json"), "w") as fh:
+                json.dump({"devices": home.fingerprint(b"new")}, fh)
+            home.settle(second)  # nothing was approved there
+            home.settle(first)
+            self.assertEqual((home.approved.read_file(real), os.listdir(other)), (b"new", ["mine.json"]))
 
     def test_one_switch_is_used_once(self):
         def found(driver, label, **settings):

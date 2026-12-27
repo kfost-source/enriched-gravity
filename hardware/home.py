@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import devices as approved  # noqa: E402
 import eg_node  # noqa: E402
-from devices import WAITING, settle, yes_or_no  # noqa: E402
+from devices import settle, waiting_for, yes_or_no  # noqa: E402
 from eg_devices import DeviceError, clean, fingerprint, hidden  # noqa: E402
 from eg_find import TOPICS, Finder  # noqa: E402
 from eg_mqtt import Mqtt, check_settings  # noqa: E402
@@ -367,12 +367,12 @@ def add_switches(settings, folder):
         return
     print("\nThe switches:")
     text, chosen = approved.pick(news, servers, "", old)
-    real = os.path.realpath(out)  # it may be a link
+    real, waits = os.path.realpath(out), waiting_for(out)  # it may be a link
 
     def wait():
-        write_private(real + WAITING, text)
+        write_private(waits, text)
         if before is not None:
-            shutil.copymode(real, real + WAITING)
+            shutil.copymode(real, waits)
     try:
         wait()
         done = not approved.approve(text.encode("utf-8"), out, DRIVERS)

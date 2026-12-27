@@ -83,11 +83,29 @@ def approval_path(config):
     return os.path.join(os.path.dirname(os.path.abspath(config)), "approved.json")
 
 
+def waiting_for(config):
+    """Where a new devices.json waits: beside the real file, which may be behind a link. Two folders can lead to the same one, each with an
+    approval of its own, so then the name says which."""
+    real, folder = os.path.realpath(config), os.path.realpath(os.path.dirname(os.path.abspath(config)))
+    return real + WAITING + ("" if os.path.dirname(real) == folder else "-" + fingerprint(os.fsencode(folder))[-12:])
+
+
+def was_edited(real, waits, text):
+    """Did the owner write devices.json after the one that waits? One that is only half written is no JSON."""
+    try:
+        if os.stat(real).st_mtime <= os.stat(waits).st_mtime:
+            return False
+        now = read_file(real)
+        return now != text and isinstance(parse(now, "devices.json"), dict)
+    except (OSError, DeviceError):
+        return False
+
+
 def settle(config):
     """End what home.py began with --add switches, also if the program was closed or the power failed meanwhile. With a yes,
-    approved.json has the fingerprint of the file that waits, and that takes its place. Without one, it goes."""
-    real = os.path.realpath(config)
-    waits = real + WAITING
+    approved.json has the fingerprint of the file that waits, and that takes its place. Without one, it goes, and also if the owner
+    has changed devices.json since: that needs an approval of its own."""
+    real, waits = os.path.realpath(config), waiting_for(config)
     try:
         if abs(time.time() - os.lstat(waits + ".new").st_mtime) > 60:  # cut off while it was written. A younger one can still be in work
             os.unlink(waits + ".new")
@@ -98,7 +116,7 @@ def settle(config):
     try:
         text = read_file(waits)
         wanted = parse(read_file(approval_path(config)), "approved.json")
-        yes = isinstance(wanted, dict) and wanted.get("devices") == fingerprint(text)
+        yes = isinstance(wanted, dict) and wanted.get("devices") == fingerprint(text) and not was_edited(real, waits, text)
     except DeviceError:  # there is no approval, or it is damaged
         yes = False
     try:

@@ -135,6 +135,7 @@ One device can be found more than once, such as by MQTT and by Home Assistant, o
 
 What you chose is in `devices.json` in the same folder, and you can add to it in the same way later. To take a switch away, delete its part there and approve the file again with
 `python3 hardware/devices.py approve ~/enriched-gravity-home/devices.json`. If it was the only one, delete the file instead.
+In a container, mount the whole folder and not its files one by one: `approved.json` has to be replaced there.
 
 ### Start it with the computer
 
@@ -305,6 +306,7 @@ All of this is written from the makers' documentation and was tested with preten
   If the address of such a Tasmota now belongs to another one with a password, that one gets the password once, and then at most
   once an hour. Until the right one is back and that hour is over, or you start the program again, the plug can't be switched from here.
 - **Devices that run on a battery** sleep and can't be asked. Let them report by themselves: over MQTT, or to an address from **Connect equipment** in the app.
+- **WLED** goes on giving its last brightness while the light is off, so look at *on* as well.
 - **Each reading belongs to one device,** by its MAC address or serial number, and never goes to another one. Bluetooth sensors, and temperature probes that give their
   number, are told apart in the same way. Other things that are wired to a device are known only by their place there. With Tasmota, sensors without a number of their own, such as two BME280, get
   other names when one is added or removed, so check their readings then. Temperatures from Tasmota come in °C and pressures in hPa, whatever is set there. After you replace something, look for the devices again.
