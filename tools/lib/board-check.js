@@ -135,8 +135,13 @@ export async function boardChecks(fx, check, shots, axe) {
         const first = `document.querySelector('.arrange ul').innerText`;
         for (let i = 0; i < 2; i++) {
           const before = await page.eval(first);
-          await page.key('\uE007');
-          await page.until(`${first} !== ${JSON.stringify(before)}`, 'it has moved');
+          // Firefox can lose a key when another check opens a window at that moment. So press again, in front, but only if nothing moved.
+          for (let tries = 0; tries < 4 && (await page.eval(first)) === before; tries++) {
+            await fx.send('browsingContext.activate', { context: page.context });
+            await page.key('\uE007');
+            await page.until(`${first} !== ${JSON.stringify(before)}`, 'it has moved', 2000).catch(() => {});
+          }
+          assert.notEqual(await page.eval(first), before, 'the key moves it');
         }
         assert.deepEqual(await page.eval(`[...document.querySelectorAll('.arrange ul')][0].innerText.split('\\n').map((x) => x.trim()).filter(Boolean)`), ['temperature', 'power', 'door', 'level', 'fan', 'valve'].map((x) => `Workshop ${x}`));
         assert.equal(await page.eval(`document.activeElement.getAttribute('aria-label')`), 'Move Workshop level down');
