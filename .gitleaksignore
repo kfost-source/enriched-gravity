@@ -1,0 +1,4 @@
+# False alarms of Gitleaks, each by its commit, file, rule and line. Nothing else is left out of the scan.
+# A made-up key for a test, in base64: the pretend device in test/json_test.py repeats it. It was never a real one.
+43e3c5ab85521a406890dc60b96f4e28e0782439:test/json_test.py:generic-api-key:231
+43e3c5ab85521a406890dc60b96f4e28e0782439:test/json_test.py:generic-api-key:234
