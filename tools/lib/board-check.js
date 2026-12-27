@@ -181,6 +181,7 @@ export async function boardChecks(fx, check, shots, axe) {
         await page.until(`${order}.startsWith('Pump station,Energy') && ${card('level_2')}.checkVisibility()`, 'it is shown');
         await page.until(`(() => { const b = [...document.querySelectorAll('.toast button, .toasts button')].filter((x) => x.innerText.trim() === 'Undo').at(-1); b?.click(); return !!b; })()`, '"Undo"');
         await page.until(`${order}.startsWith('Energy,Pump station') && !${card('level_2')}.checkVisibility()`, 'both are back');
+        await page.eval('(document.activeElement.blur(), 1)'); // after a dialog, the keyboard is back on the gear, which shows its tip
         // What warns or is silent is listed above, also if it is hidden, and leads to its card.
         const listed = `[...document.querySelectorAll('.attention:not(.hidden) li')].map((x) => x.innerText.replace(/\\s+/g, ' ')).join('; ')`, revision = async () => (await hub.call('GET', `/api/projects/${p.id}`)).project.revision;
         assert.equal(await page.eval(listed), '', 'nothing needs attention');
