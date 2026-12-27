@@ -428,7 +428,7 @@ class Source:
             for key, (label, unit) in list(w.offered.items()):
                 name = "%s:%s/%s" % (KEY, id_, key)
                 self.names[name] = (line, w, key)
-                out.append({"name": name, "label": "%s %s" % (shorter(w.name, 59 - len(label)), label), "unit": unit, "type": "number", "output": False})
+                out.append({"name": name, "label": "%s %s" % (shorter(w.name, 59 - len(label)), label), "unit": unit, "type": "number", "output": False, "device": w.name})
         return out
 
     def value(self, name):

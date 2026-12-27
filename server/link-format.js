@@ -166,14 +166,14 @@ function collector() {
   return { out, walk, put, list, form };
 }
 
-/** What a controller says it has found: Map(name -> { type, unit?, label? }). */
+/** What a controller says it has found: Map(name -> { type, unit?, label?, device? }). */
 export function offered(found) {
   const out = new Map();
   for (const x of Array.isArray(found) ? found.slice(0, MAX_FIELDS) : []) {
     const name = cleanText(own(x, 'name'), MAX_NAME), type = own(x, 'type');
     if (!name || name !== x.name || !['number', 'boolean'].includes(type)) continue; // a name that had to be changed would not be known there
-    const unit = cleanText(own(x, 'unit'), 12), label = cleanText(own(x, 'label'), 60);
-    out.set(name, { name, type, ...(unit && type === 'number' && { unit }), ...(label && { label }) });
+    const unit = cleanText(own(x, 'unit'), 12), label = cleanText(own(x, 'label'), 60), device = cleanText(own(x, 'device'), 40);
+    out.set(name, { name, type, ...(unit && type === 'number' && { unit }), ...(label && { label }), ...(device && { device }) });
   }
   return out;
 }

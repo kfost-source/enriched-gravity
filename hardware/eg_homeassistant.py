@@ -329,7 +329,7 @@ def describe(state):
         return None
     kind = entity.split(".")[0]
     label = about.get("friendly_name")
-    out = {"name": "%s:%s" % (KEY, entity), "less": False, "label": clean(str(label or entity)[:80]), "unit": "", "type": "boolean", "output": kind in SWITCHES}
+    out = {"name": "%s:%s" % (KEY, entity), "less": False, "label": clean(str(label or entity)[:80]), "unit": "", "type": "boolean", "output": kind in SWITCHES, "device": "Home Assistant"}
     if kind == "sensor":
         unit = about.get("unit_of_measurement")
         if not unit and not about.get("state_class"):

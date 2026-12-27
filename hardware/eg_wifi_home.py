@@ -77,7 +77,7 @@ class Source:
         for d in settings["devices"]:
             for key, p in d["points"].items():
                 name = "%s:%s/%s" % (KEY, d["id"], key)
-                self.found.append({"name": name, "label": ("%s %s" % (d["name"], p["label"]))[:80], "unit": p["unit"], "type": p["type"], "output": False})
+                self.found.append({"name": name, "label": ("%s %s" % (d["name"], p["label"]))[:80], "unit": p["unit"], "type": p["type"], "output": False, "device": d["name"]})
                 self.readings[name] = (d, key)
 
     def results(self):

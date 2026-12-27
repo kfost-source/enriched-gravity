@@ -541,7 +541,7 @@ class AtHome(Base):
         self.addCleanup(it.sources["wifi"].close)
         asked = len(shelly.asked)
         out = it.outgoing()
-        self.assertIn({"name": "wifi:a8032ab12345/switch:0.power", "label": "Refill power", "unit": "W", "type": "number"}, [dict(f, name=f["name"].replace("apower", "power")) for f in out["found"]])
+        self.assertIn({"name": "wifi:a8032ab12345/switch:0.power", "label": "Refill power", "unit": "W", "type": "number", "device": "Refill"}, [dict(f, name=f["name"].replace("apower", "power")) for f in out["found"]])
         it.incoming({"picked": ["wifi:a8032ab12345/switch:0.voltage", "wifi:a8032ab12345/switch:0.on"]}, out)
         self.assertEqual(len(shelly.asked), asked, "nothing is asked before a reading is wanted")
         began = time.monotonic()
