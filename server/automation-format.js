@@ -46,6 +46,8 @@ const bad = (msg) => {
 };
 
 export const EMPTY = Object.freeze({ version: 1, timeZone: 'UTC', sensors: {}, limits: {}, programs: [] });
+/** Stands in the copy of a project for the batch it still has to get. No batch ever has this id: real ones are longer. */
+export const NO_BATCH = 'b_none';
 export const TARGET_MEASURES = ['air_temp', 'humidity', 'water_temp'];
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);

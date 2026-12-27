@@ -608,6 +608,7 @@ test/        smoke.test.js (end-to-end security and behaviour checks)
              history.test.js (summaries and downloads)
              automation.test.js, decisions.test.js, limits-cases.json (schedules, rules, limits, emergency stop)
              alerts.test.js (when alerts open and end)
+             look-back.test.js (several alerts at once, removed sensors, the older log), copy-project.test.js
              last-words.test.js (a leak stays an alert, whatever happens to the project meanwhile)
              notify.test.js, notify-faults.test.js, notify-room.test.js (messages outside the app, sent to pretend servers)
              stop-reasons.test.js (after a restore or an undone update: who stopped what)

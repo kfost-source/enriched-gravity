@@ -108,7 +108,7 @@ export function ruleDialog({ program: p, outputs, sensors, limits, batches, save
     const start = number({ value: q?.start ?? '' }), stop = number({ value: q?.stop ?? '' }), band = number({ value: q?.target?.band ?? '' });
     let batch = q?.target?.batch ?? usable[0]?.id;
     const own = h('div'), theirs = h('div.form-grid',
-      field('Batch', select([...usable.map((b) => [b.id, b.name]), ...(q?.target && !usable.some((b) => b.id === batch) ? [[batch, 'A batch that is finished or gone']] : [])], batch, (v) => (batch = v)), 'Follows the target range of the stage it is in.'),
+      field('Batch', select([...usable.map((b) => [b.id, b.name]), ...(q?.target && !usable.some((b) => b.id === batch) ? [[batch, batch === 'b_none' ? 'Choose a batch' : 'A batch that is finished or gone']] : [])], batch, (v) => (batch = v)), 'Follows the target range of the stage it is in.'),
       field(`Stop this far inside the range${u}`, band));
     const words = () => {
       const up = when === 'above';

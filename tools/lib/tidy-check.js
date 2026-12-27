@@ -106,7 +106,9 @@ export async function tidyChecks(fx, check, shots, axe) {
         await go(`${base}/settings`, `document.querySelector('.create-bar')`);
         const save = `document.querySelector('.create-bar .primary')`;
         assert.ok(await inSight(save));
-        assert.ok(await page.eval(`document.documentElement.scrollHeight`) < 2200, 'it is a short page');
+        // Not the height of the page: more cards stand below, and one of them comes a moment later.
+        const parts = await page.eval(`[...document.querySelectorAll('.part')].map((d) => d.offsetHeight)`);
+        assert.ok(parts.length === 4 && parts.every((px) => px < 80), `each part is one line: ${parts}`);
         await picture('settings');
         await page.eval(`(() => { for (const d of document.querySelectorAll('.part')) d.open = true; return 1; })()`);
         assert.ok(await inSight(save), 'and also with everything unfolded');

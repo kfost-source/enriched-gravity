@@ -57,7 +57,7 @@ export function describe(p, channel, batches = []) {
   if (s.type === 'boolean') return `${does} while ${s.label} is ${p.when}.`;
   if (p.target) {
     const b = batches.find((x) => x.id === p.target.batch);
-    return `${does} when ${s.label} reaches the ${p.when === 'above' ? 'top' : 'bottom'} of the target range of ${b ? b.name : 'a batch that is gone'}, until it is ${amount({ ...s, labels: null }, p.target.band)} ${p.when === 'above' ? 'below' : 'above'} that.`;
+    return `${does} when ${s.label} reaches the ${p.when === 'above' ? 'top' : 'bottom'} of the target range of ${b ? b.name : p.target.batch === 'b_none' ? 'a batch that you still have to choose' : 'a batch that is gone'}, until it is ${amount({ ...s, labels: null }, p.target.band)} ${p.when === 'above' ? 'below' : 'above'} that.`;
   }
   return p.when === 'above'
     ? `${does} when ${s.label} rises to ${amount(s, p.start)}, until it falls to ${amount(s, p.stop)}.`

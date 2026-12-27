@@ -13,7 +13,7 @@ import { uptime } from './clock.js';
 import * as dosing from './dosing-hub.js';
 import { REASON as ARCHIVED, mustBeActive } from './archive.js';
 import { dropProposal, mustBeAsShown, proposalsOf } from './proposals.js';
-import { EMPTY, OFF, Refused, channelPrint, checkSaved, designConflict, isHubsReason, leftOff, loosened, otherSafe, pressedAfter, stopReason, validateAutomation } from './automation-format.js';
+import { EMPTY, NO_BATCH, OFF, Refused, channelPrint, checkSaved, designConflict, isHubsReason, leftOff, loosened, otherSafe, pressedAfter, stopReason, validateAutomation } from './automation-format.js';
 
 const now = S.now;
 const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -474,6 +474,19 @@ export function endAll(project, ip) {
   if (a.enabled) switchOff(project, a, OFF.byOwner, 'owner', ip);
   else if (isHubsReason(a.offReason)) change(a, { offReason: leftOff(a.offReason, a.stop) });
   tick(project);
+}
+
+/**
+ * The limits, schedules and rules of a project for its copy: each one switched off, without a preview, and no batch to follow.
+ * What the outputs did, who stopped them and what a controller still has to do stay behind.
+ */
+export function copySettings(from, to) {
+  const { doc, broken } = of(from);
+  if (broken) throw unreadable();
+  dosing.copyPlan(from, to);
+  if (docPrint(doc) === docPrint(EMPTY)) return;
+  const programs = doc.programs.map((p) => ({ ...p, on: false, ...(p.target && { target: { ...p.target, batch: NO_BATCH } }) }));
+  change(of(to), { doc: structuredClone({ ...doc, programs }), clock: wallClock(doc.timeZone) });
 }
 
 const programmed = (project, a, key) => dosing.runsOutput(project, key) || !!a.enabled && !!project.sim?.enabled && a.doc.programs.some((p) => p.on && p.output === key);

@@ -933,6 +933,23 @@ export function projectView(main, id, firstTab, known, saved = null) {
         if (e.code !== 'cancelled') toast(e.message, 'bad');
       }
     };
+    const copy = () => {
+      const called = h('input.input', { maxlength: 80, value: `${project.name.slice(0, 70).replace(/[\ud800-\udbff]$/, '')} (copy)` }), error = h('p.error', { role: 'alert' });
+      modal({ title: `Copy “${project.name}”`, error, body: h('div.col.gap-lg', field('Name of the copy', called),
+        h('p.muted', 'The copy begins with this project’s saved design, build guide, settings, description and brief for AI agents, and with its limits, schedules, rules and dosing plan. All schedules, rules and dosing are off until you have looked at them and switched them on.'),
+        h('p.muted', 'It is in Simulation. Controllers, keys, addresses, readings, plant records and permissions for AI agents do not come along.')),
+      actions: [{ label: 'Cancel' }, { label: 'Copy', kind: 'primary', run: async (close) => {
+        try {
+          const made = (await api.post(`${path}/copy`, { name: called.value })).project;
+          close();
+          window.dispatchEvent(new Event('eg:projects-changed'));
+          toast('Copied. This is the new project.', 'ok');
+          location.hash = `#/p/${made.id}`;
+        } catch (e) {
+          error.textContent = e.message;
+        }
+      } }] });
+    };
     const changes = h('div');
     let list;
     if (mayAdd()) import('./design-changes.js').then((m) => { list = m.changesCard(changes, id); }).catch((e) => changes.replaceChildren(h('p.error', e.message)));
@@ -947,6 +964,8 @@ export function projectView(main, id, firstTab, known, saved = null) {
         h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Off by default. When on, a connection that also holds the “control” permission can set this project’s outputs within their limits. Every command is recorded in the audit log. Turning this on asks for your authenticator code.'),
         h('p.muted.mt', { style: { 'margin-top': '6px' } }, 'Turning it off only stops new commands from agents. What is already running keeps running: switch it off yourself', hasOutputs(project) ? ', or press “Emergency stop” at the top of this page' : '', '.', isMachine(project) ? ' This app cannot stop the machine: use the red button on it.' : '')), aiSwitch)),
       changes,
+      h('section.card.mt', h('div.row.between.wrap', h('div.grow', h('h2', 'Copy project'), h('p.muted', { style: { 'margin-top': '6px' } }, 'Begin the next one with this design. The copy is in Simulation and has no equipment, and no schedule, rule or dosing runs in it.')),
+        h('button.btn', { type: 'button', on: { click: copy } }, icon('copy', 15), 'Copy'))),
       project.archived ? '' : h('section.card.mt', h('div.row.between.wrap', h('div.grow', h('h2', 'Archive project'), h('p.muted', { style: { 'margin-top': '6px' } }, 'For one that is finished: it leaves the list, schedules, rules and dosing go off, and everything is kept.')),
         h('button.btn', { type: 'button', on: { click: busy(() => archive(true)) } }, icon('save', 15), 'Archive'))),
       h('section.card.mt', { style: { 'border-color': 'rgba(255,107,107,0.3)' } }, h('div.row.between.wrap', h('div', h('h2', 'Delete project'), h('p.muted', { style: { 'margin-top': '6px' } }, 'Removes the twin, history and controller keys from this hub.')),
