@@ -373,13 +373,14 @@ and sooner if something gave no answer.
 Good to know:
 
 - **Use a password.** ESPHome's web server also has buttons for everything that the device can switch, so without one, everybody in your network can press them. With `type: digest`, the
-  password itself is never sent. With `basic` it is sent without encryption, so somebody in your network could read it. It stays on this computer, in
+  password itself is never sent, but whoever pretends to be the device could try out simple passwords at home: take a long random one. With `basic` it is sent without encryption, so somebody in your network could read it. It stays on this computer, in
   `esphome-passwords.json`. If the device refuses it, the program tries it again after an hour. `type: digest` needs a newer ESPHome: if yours doesn't know it, update it first.
 - **How old a reading is:** the device tells the program each reading as it is made. What it says when the program connects is from its memory, so the age is
   shown as unknown until the next one. For a sensor that is measured every minute, that takes up to a minute. Contacts and switches only say when something changes: a door that nobody
   opens for a day has a reading that is a day old. Filters such as `heartbeat` repeat an old reading as a new one, and nobody can see that from outside.
 - **Which device it is:** ESPHome's web server doesn't give a number of the device, only its name. If another name answers at the address, there are no readings
   until you add the device again. So give each device a name of its own.
+- Older versions of ESPHome can call two things the same, such as sensors of the same name on two sub-devices. Those are left out: update ESPHome, or rename one.
 - **After you rename a sensor** or change its unit, add the device again: until then it has no reading. Updates of ESPHome don't change the names here.
 - The program keeps one connection open for each device while the hub uses its readings. On an ESP8266 with little free memory, that can be too much. It reads up to 20 devices and up
   to 60 readings of each.
