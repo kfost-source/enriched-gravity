@@ -37,7 +37,7 @@ class Pretend:
 
     def __init__(self, entities, title="Cellar", kind=None, chunked=True, first=None):
         self.entities, self.title, self.kind, self.chunked, self.first = entities, title, kind, chunked, first
-        self.asked, self.live, self.down = [], [], False
+        self.asked, self.live, self.down, self.lock = [], [], False, threading.Lock()  # it says all it has before anything else happens
         self.server = socket.create_server(("127.0.0.1", 0))
         self.address = "127.0.0.1:%d" % self.server.getsockname()[1]
         threading.Thread(target=self.serve, daemon=True).start()
@@ -71,14 +71,15 @@ class Pretend:
                 sock.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
                 return sock.close()
             sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" + (b"Transfer-Encoding: chunked\r\n" if self.chunked else b"Connection: keep-alive\r\n") + b"\r\n")
-            if self.first is not None:
-                sock.sendall(self.first)
-            else:
-                self.write(sock, "ping", json.dumps({"title": self.title, "comment": "", "ota": True, "log": True, "lang": "en"}))
-                for e in self.entities:
-                    self.write(sock, "state", json.dumps(e, ensure_ascii=False))
-                self.write(sock, "log", "\033[0;36m[D][sensor:094]: state")
-            self.live.append(sock)
+            with self.lock:
+                if self.first is not None:
+                    sock.sendall(self.first)
+                else:
+                    self.write(sock, "ping", json.dumps({"title": self.title, "comment": "", "ota": True, "log": True, "lang": "en"}))
+                    for e in self.entities:
+                        self.write(sock, "state", json.dumps(e, ensure_ascii=False))
+                    self.write(sock, "log", "\033[0;36m[D][sensor:094]: state")
+                self.live.append(sock)
 
     def lets_in(self, sent):
         if self.kind == "basic":
@@ -94,17 +95,20 @@ class Pretend:
         sock.sendall(b"%x\r\n%s\r\n" % (len(data), data) if self.chunked else data)
 
     def say(self, *entities, event="state"):
-        for sock in self.live:
+        with self.lock:
+            live = list(self.live)
+        for sock in live:
             for e in entities:
                 with contextlib.suppress(OSError):
                     self.write(sock, event, e if isinstance(e, str) else json.dumps(e, ensure_ascii=False))
 
     def drop(self):
-        for sock in self.live:
-            with contextlib.suppress(OSError):
-                sock.shutdown(socket.SHUT_RDWR)
-            sock.close()
-        self.live = []
+        with self.lock:
+            for sock in self.live:
+                with contextlib.suppress(OSError):
+                    sock.shutdown(socket.SHUT_RDWR)
+                sock.close()
+            self.live = []
 
     def close(self):
         self.server.close()
@@ -145,8 +149,8 @@ class Esphome(unittest.TestCase):
         self.addCleanup(device.close)
         return device
 
-    def add(self, device, picked="all", old=None, login=None, forget=""):
-        given = ([forget] if old else []) + [device.address, picked, ""]
+    def add(self, device, picked="all", old=None, login=None, forget="", basic="yes"):
+        given = ([forget] if old else []) + [device.address] + ([basic] if device.kind == "basic" else []) + [picked, ""]
         with unittest.mock.patch("builtins.input", lambda q: ""), unittest.mock.patch("getpass.getpass", lambda q: login or ""):
             settings = it.set_up(self.folder, answers(*given), old)
         if settings:
@@ -297,7 +301,94 @@ class Esphome(unittest.TestCase):
         source, names = self.source(self.add(device, login="s3cret"))
         device.kind = "basic"  # somebody else has the address, and asks for the password itself
         self.refused(lambda: source.value(names["Cellar Fan"]), "was not sent")
+        # Not even when it is added again: that is what somebody would provoke. And never without a yes.
+        old = self.add(self.device(CELLAR, kind="digest"), login="s3cret")
+        old["devices"][0]["host"] = device.address
+        self.assertEqual(it.set_up(self.folder, answers("", device.address, ""), old), old)
+        self.assertIn("did not do so before", self.out.getvalue())
+        self.assertIsNone(it.set_up(self.folder, answers(device.address, "no", ""), None))
+        # A damaged home.json opens no way either.
+        for login in (None, "digest"):
+            old["devices"][0]["login"] = login
+            it.save_passwords(self.folder, {old["devices"][0]["id"]: ("admin", "s3cret")}, it.PASSWORDS)
+            source, names = self.source(old)
+            self.refused(lambda: source.value(names["Cellar Fan"]), "password")
         self.assertFalse([sent for _, sent in device.asked if sent and sent.startswith("Basic")])
+
+    def test_a_password_in_its_answer_stays_here(self):
+        for more in ({"title": "The s3cret cellar"}, {"entities": [sensor("S3CRET", "1 V", 1)]}, {"entities": [sensor("A", "1 s3cret", 1, uom="s3cret")]}):
+            self.assertIsNone(self.add(self.device(more.get("entities", CELLAR), title=more.get("title", "Cellar"), kind="digest"), login="s3cret"))
+            self.assertIn("a part of what it says", self.out.getvalue())
+
+    def test_all_states_again_are_not_new(self):
+        now, full = [1000.0], dict(sensor("A", "2 V", 2), name="A")
+        device = self.device([dict(sensor("A", "1 V", 1), name="A")])
+        source, names = self.source(self.add(device), clock=lambda: now[0])
+        a = lambda: source.value(names["Cellar A"])  # noqa: E731
+        self.until(a)
+        device.say(sensor("A", "2 V", 2))
+        self.until(a, lambda got: got == (2, 0))
+        for _ in range(3):
+            now[0] += 10
+            device.say("{}", event="ping")
+            self.until(lambda: source.listeners[0].heard, lambda at: at == now[0])
+        device.say(full, sensor("B", "1 V", 1))  # a browser has opened its page
+        self.until(lambda: source.listeners[0].states, lambda states: "sensor/B" in states)
+        self.assertEqual(a(), (2, 30))
+        device.say(dict(full, value=3, state="3 V"), sensor("C", "1 V", 1))  # something was missed
+        self.until(lambda: source.listeners[0].states, lambda states: "sensor/C" in states)
+        self.assertEqual(a(), (3, None))
+
+    def test_a_late_burst_is_not_new(self):
+        now = [1000.0]
+        device = self.device([sensor("A", "1 V", 1)])
+        source, names = self.source(self.add(device), clock=lambda: now[0])
+        a = lambda: source.value(names["Cellar A"])  # noqa: E731
+        self.until(a)
+        now[0] += 29
+        device.say(sensor("A", "2 V", 2), sensor("A", "3 V", 3))
+        self.until(a, lambda got: got == (3, 29))
+        now[0] += 9
+        device.say(sensor("A", "4 V", 4))
+        self.until(a, lambda got: got == (4, 0))
+
+    def test_two_things_with_one_name(self):
+        def two(one, other):
+            return [dict({"id": "sensor-t", "state": "%d V" % v, "value": v}, name=n) for n, v in ((one, 1), (other, 50))] + [sensor("B", "1 V", 1)]
+        device = self.device(two("T", "T"))
+        settings = self.add(device)
+        self.assertEqual([p["entity"] for p in settings["devices"][0]["points"]], ["sensor/B"])
+        self.assertIn("calls two things the same: sensor-t", self.out.getvalue())
+        device.entities = two("T", "T")[1:]
+        source, names = self.source(self.add(device))
+        t = lambda: source.value(names["Cellar t"])  # noqa: E731
+        self.until(t)
+        device.entities = two("А", "Б")
+        device.drop()
+        self.refused(t, "two things")
+
+    def test_a_ping_without_data(self):
+        now = [1000.0]
+        device = self.device([sensor("A", "1 V", 1)])
+        source, names = self.source(self.add(device), clock=lambda: now[0])
+        self.until(lambda: source.value(names["Cellar A"]))
+        for _ in range(5):
+            now[0] += 10
+            for sock in device.live:
+                with contextlib.suppress(OSError):  # one is from the set-up
+                    sock.sendall(b"16\r\nid: 5\r\nevent: ping\r\n\r\n\r\n")
+            self.until(lambda: source.listeners[0].heard, lambda at: at == now[0])
+        self.assertEqual((source.value(names["Cellar A"]), self.log), ((1, None), []))
+
+    def test_an_impossible_length(self):
+        device = self.device([], first=b"ffffffffffffffffffff\r\n")
+        self.assertIsNone(self.add(device))
+        self.assertIn("the connection broke off", self.out.getvalue())
+
+    def test_a_switch_that_only_assumes(self):
+        got = it.States()
+        got.take("state", json.dumps({"id": "switch/F", "name": "F", "value": True, "state": "ON", "assumed_state": True}), 0)
+        self.assertIsNone(it.reading_in("switch/F", got.take("state", json.dumps({"id": "switch/F", "value": False, "state": "OFF"}), 5)[1]))
 
     def test_another_device_at_the_address(self):
         device = self.device(CELLAR)
@@ -331,7 +422,8 @@ class Esphome(unittest.TestCase):
             self.until(lambda: source.value(names["Cellar A"]))
             for sock in device.live:
                 with contextlib.suppress(OSError):
-                    sock.sendall(b"2710\r\n" + (b":" + b"x" * 98 + b"\n") * 100 + b"\r\n")
+                    for _ in range(100):  # each is small
+                        sock.sendall(b"65\r\n" + b"event: log\ndata: " + b"x" * 82 + b"\n\n" + b"\r\n")
             self.until(lambda: any("too much" in line for line in self.log), bool)
         many = self.device([sensor("S%d" % i, "1 V", 1) for i in range(500)])
         source, names = self.source(self.add(many, "1-60"))
@@ -344,10 +436,11 @@ class Esphome(unittest.TestCase):
             self.assertRaises(ValueError, it.address_from, bad)
         good = self.add(self.device(CELLAR))
         d = good["devices"][0]
-        for change in ({"host": "8.8.8.8"}, {"host": "192.168.1.1\r\nX: y"}, {"id": "A"}, {"login": "none"}, {"title": ""}, {"points": []}, {"points": [dict(d["points"][0], entity="fan/x")]}, {"points": [d["points"][0]] * 2}, {"points": [dict(d["points"][0], unit=None)]}, {"name": "\u202e"}):
+        for change in ({"host": "8.8.8.8"}, {"login": 0}, {"host": "192.168.1.1\r\nX: y"}, {"id": "A"}, {"login": "none"}, {"title": ""}, {"points": []}, {"points": [dict(d["points"][0], entity="fan/x")]}, {"points": [d["points"][0]] * 2}, {"points": [dict(d["points"][0], unit=None)]}, {"name": "\u202e"}):
             damaged = {"devices": [dict(d, **change), dict(d, id="other")]}
             self.assertRaises(ValueError, it.check_settings, damaged)
             self.assertEqual(it.repair(damaged), {"devices": [dict(d, id="other")]})
+        self.assertRaises(ValueError, it.check_settings, {"devices": [{k: v for k, v in d.items() if k != "login"}]})
 
     def test_nobody_wants_it_any_more(self):
         device, now = self.device(CELLAR), [0.0]

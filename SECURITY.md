@@ -510,7 +510,7 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   `devices.json` and its approval, and whoever controls Home Assistant can switch them past every limit here.
 - **ESPHome devices, asked directly, and devices that answer in JSON.** The program opens only number addresses on a private network that were typed on that computer. The hub can neither give nor
   see one. It only asks for readings, follows no redirect, uses no proxy, and limits the size and time of an answer. For ESPHome it opens a single address, the event stream. Passwords stay in `esphome-passwords.json`
-  on that computer, and a device that once asked for the encrypted form never gets the password itself. ESPHome says its name but has no number to know it by, so somebody
+  on that computer, and a device that once asked for the encrypted form never gets the password itself. Whoever pretends to be it could still try out simple passwords with the answer, so take a long random one. ESPHome says its name but has no number to know it by, so somebody
   in your network can pretend to be the device. Nothing is encrypted, so whoever is on that network can read the readings, and a key in the address of a device that answers in JSON.
 - **Sensors wired to a Raspberry Pi.** The program loads only the drivers in its own folder that measure and control nothing, and talks only to the I2C addresses that were named on that computer.
 - **Modbus** has no password and no encryption. The program at home connects only to addresses on a private network, only after a yes, and can only
