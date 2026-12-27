@@ -71,6 +71,7 @@ devices, controllers and AI connections.
   themselves (SunSpec), has a list of other meters and car chargers, and takes registers that you enter. It only reads. See
   [hardware/DEVICES.md](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
 - **Download the programs for controllers** from the hub itself.
+- **Easier to read:** numbers from 10 000 on have a thin space between the thousands, seconds from an hour on are shown as hours or days on a card, and a reading older than five minutes says so.
 - **Needs attention:** sensors that warn, or that have gone silent, are listed at the top of the dashboard, and one press leads to their card. Without any, nothing is shown.
 - **How a number is shown:** choose a number, a gauge or a level, and the decimals, in the form of a sensor. What is saved, and what warns, keeps every decimal. Rules and limits now show the exact values that were set.
 - **Names for on and off:** a sensor can say “Open” and “Closed”, or words of your own. For a new reading from Home Assistant or MQTT, the hub uses the names that fit what the source says it is. Outputs keep On and Off.

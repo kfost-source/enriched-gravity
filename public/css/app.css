@@ -579,7 +579,7 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .widget.stale .val, .widget.stale .val small { color: var(--faint); }
 .widget.stale .gauge path.fg, .widget.stale .sparkline .line { stroke: var(--faint); }
 .widget .state { font-size: 12px; color: var(--faint); min-height: 18px; }
-.widget .state.age:empty { display: none; }
+.widget .state.age:empty { display: none; } .widget.sensor .state.age { color: var(--muted); font-weight: 400; min-height: 0; }
 .widget.warn .state { color: var(--amber); font-weight: 600; }
 .widget .body { display: flex; align-items: center; gap: 14px; }
 .widget .num:empty { display: none; }
@@ -605,7 +605,7 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .compact .widget .val { order: 2; font-size: 17px; } .compact .widget .val small { font-size: 12px; margin-left: 3px; }
 .compact .widget .spark-btn { order: 1; width: 48px; flex: none; margin: 0; } .compact .widget svg.sparkline { height: 24px; }
 .compact .widget > .switch, .compact .widget .body > button { order: 3; }
-.compact .widget .state { order: 4; flex: 1 0 100%; min-height: 0; } .compact .widget .state:empty, .compact .widget.sensor:not(.warn, .stale) .state { display: none; }
+.compact .widget .state { order: 4; flex: 1 0 100%; min-height: 0; } .compact .widget .state:empty, .compact .widget.sensor:not(.warn, .stale) .state:not(.age) { display: none; }
 /* The way to change it stands at the right edge, in the first line, however wide the rest is. */
 .compact .widget:has(.gear) { padding-right: 40px; } .compact .widget .btn.gear { position: absolute; top: 11px; right: 8px; margin: 0; }
 .compact .widget .why { order: 5; flex: 1 0 100%; margin: 0; }

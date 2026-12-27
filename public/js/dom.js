@@ -345,7 +345,16 @@ export function fmtValue(ch, v) {
   if (v === undefined || v === null) return '–';
   if (ch.labels) return ch.labels[Math.round(v)] ?? String(v);
   if (ch.type === 'boolean') return v ? 'On' : 'Off';
-  return Number(v).toFixed(ch.precision ?? 1);
+  const text = Number(v).toFixed(ch.precision ?? 1);
+  if (Math.abs(v) < 10_000) return text;
+  const [whole, rest] = text.split('.');
+  return [whole.replace(/\B(?=(\d{3})+$)/g, '\u202f'), rest].filter(Boolean).join('.'); // a thin space, which no language reads as a decimal sign
+}
+/** The same in two parts, for a card. Seconds from an hour on, such as the time a device has been running, read better as days and hours. */
+export function shownAs(ch, v) {
+  if (ch.kind !== 'sensor' || ch.type !== 'number' || ch.labels || ch.unit !== 's' || !(v >= 3600)) return [fmtValue(ch, v), ch.type === 'boolean' || ch.labels ? '' : ch.unit];
+  const min = Math.floor(v / 60), [big, small, names] = min >= 1440 ? [Math.floor(min / 1440), Math.floor(min / 60) % 24, ['d', 'h']] : [Math.floor(min / 60), min % 60, ['h', 'min']];
+  return [`${big} ${names[0]}${small ? ` ${small} ${names[1]}` : ''}`, ''];
 }
 /** A reading with its unit, ready for a sentence: "5.9 pH", "On", "No reading". */
 export const withUnit = (ch, v) => (v === undefined || v === null ? 'No reading' : `${fmtValue(ch, v)}${ch.type !== 'boolean' && !ch.labels && ch.unit ? ` ${ch.unit}` : ''}`);

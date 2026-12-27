@@ -169,6 +169,23 @@ export async function sourceChecks(fx, check, shots, axe) {
         await page.until(`!document.querySelector('.modal')`, 'the window to close');
         await page.until(`location.hash === '#/'`, 'the overview');
       });
+      await check(`${size}: large numbers, lengths of time and older readings are easy to read`, async () => {
+        const home = (await hub.call('POST', '/api/projects', { name: 'House', tier: 1 })).project, U = `/api/projects/${home.id}`;
+        await hub.call('PATCH', U, { sim: false });
+        const pi = await hub.call('POST', `${U}/nodes`, { name: 'Raspberry Pi' }), send = hub.node(pi.node.id, pi.key);
+        const found = [['meter', 'Energy', 'kWh'], ['up', 'Running for', 's'], ['shed', 'Shed', '°C']].map(([name, label, unit]) => ({ name, label, unit, type: 'number' }));
+        await send({ values: {}, found });
+        const [link] = (await hub.call('GET', `${U}/links`)).links;
+        const { fields } = (await hub.call('POST', `/api/links/${link.id}/fields`, { add: found.map(({ name, label }) => ({ name, label })) })).link;
+        await send({ values: {}, readings: { meter: 1234567.891, up: 90000, shed: [18.4, 700] } });
+        await page.eval(`(location.hash = '#/p/${home.id}/dashboard', 1)`);
+        const reads = (name, words) => page.until(`document.querySelector('.widget[data-key="${fields.find((f) => f.name === name).channel}"]')?.innerText.replace(/\\s+/g, ' ').includes('${words}')`, words);
+        await reads('meter', '1 234 567.89');
+        await reads('up', '1 d 1 h');
+        await reads('shed', '11 min ago');
+        assert.equal(await page.eval(`document.querySelectorAll('.widget.stale').length`), 0, 'it is not silent, only older');
+        await look('readable');
+      });
       await page.close();
     }
   } finally {
