@@ -327,6 +327,35 @@ class Parts(unittest.TestCase):
         b.io.garbled = 0xFF
         self.assertRaisesRegex(OSError, "garbled", b.read, "humidity")
 
+    def test_another_part_at_the_address_is_no_reading(self):
+        for name, point, kind, other in (("ezo_ph", "ph", b"?I,pH,", b"?I,EC,"), ("ezo_ph", "ph", b"?I,pH,", b"?I,RTD,"), ("ezo_ec", "ec", b"?I,EC,", b"?I,pH,"), ("ezo_ec", "ec", b"?I,EC,", b"EC")):
+            b = self.bench(name)
+            good = b.read(point)
+            read = b.fake.read
+            b.fake.read = lambda length: (read(length).rstrip(b"\0").replace(b",EC,", b", EC, ").replace(b",pH,", b", pH, ")).ljust(length, b"\0")
+            b.io.broken = True
+            self.assertRaises(OSError, b.read, point)
+            b.io.broken = False
+            self.assertEqual(b.read(point), good, "a space more is no other kind")
+            b.fake.read = lambda length: read(length).replace(kind, other).ljust(length, b"\0")[:length]
+            self.assertEqual(b.read(point), good)
+            b.io.broken = True  # somebody changes the wires
+            self.assertRaises(OSError, b.read, point)
+            b.io.broken = False
+            for _ in range(2):
+                self.assertRaisesRegex(OSError, "this is no (pH|EC) circuit", b.read, point)
+            b.fake.read = read
+            self.assertEqual(b.read(point), good)
+
+    def test_a_newer_sensor_is_not_heated(self):
+        b, sent = self.bench("sht31"), []
+
+        def write(data):
+            sent.append(data)
+        b.fake.write, b.fake.read = write, lambda length: b"\xff" * length
+        self.assertRaisesRegex(OSError, "no SHT30", b.read, "humidity")
+        self.assertEqual(sent, [b"\xf3\x2d"])
+
     def test_more_current_than_the_board_can_measure_is_no_reading(self):
         b = self.bench("ina219")
         b.fake.set("current", 3.19)
@@ -354,7 +383,7 @@ class CompatibilityTest(Folder):
             ("relay", "driver.py", 'io.output(settings["pin"], self.safe_on != self.active_low)', 'io.output(settings["pin"], self.safe_on == self.active_low)', "flicker"),
             ("relay", "driver.py", 'return {"on": self.pin.get() != self.active_low}', 'return {"on": False}', "do what they are told"),
             ("relay", "driver.py", "self.pin.set(value != self.active_low)", "self.pin.set(value != self.active_low)\n        self.io.sleep(6)", "do what they are told"),
-            ("sht31", "driver.py", "if crc8(data[0:2]) != data[2] or crc8(data[3:5]) != data[5]:", "if False:", "garbage"),
+            ("sht31", "driver.py", "def crc8(data):", "def crc8(data):\n    return data[0]\n\n\ndef unused(data):", "garbage"),
             ("sht31", "driver.py", "-45 + 175", "-40 + 175", "sensors report"),
             ("ina219", "driver.py", "if self.register(0) != self.CONFIG:", "if False:", "garbage"),
             ("ezo_ph", "driver.py", "self.ask(self.command, 0.9)", "self.ask(self.command, 5.1)", "sensors report"),

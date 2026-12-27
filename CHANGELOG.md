@@ -71,6 +71,8 @@ devices, controllers and AI connections.
   themselves (SunSpec), has a list of other meters and car chargers, and takes registers that you enter. It only reads. See
   [hardware/DEVICES.md](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
 - **Download the programs for controllers** from the hub itself.
+- **The drivers for Atlas EZO circuits and SHT3x sensors check which part answers** before they take a reading, at the start and after each error. If you use one of them in `devices.json`, approve that file again
+  after the update.
 - **Sensors wired to a Raspberry Pi, without writing a file:** `home.py --add wired` finds 1-Wire thermometers, and asks which I2C sensors are connected. It only reads. Tested with pretend
   sensors only. See [hardware/DEVICES.md](hardware/DEVICES.md#sensors-wired-to-a-raspberry-pi).
 - **ESPHome devices without Home Assistant and without an MQTT server:** `home.py --add esphome` reads them through ESPHome's own web server, with the true age of each reading. It only reads.

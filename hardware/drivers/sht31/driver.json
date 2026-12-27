@@ -1,7 +1,7 @@
 {
   "interface": 1,
   "name": "sht31",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "title": "Air temperature and humidity: Sensirion SHT30, SHT31 or SHT35",
   "license": "AGPL-3.0-or-later",
   "summary": "Written from the maker's datasheet.",

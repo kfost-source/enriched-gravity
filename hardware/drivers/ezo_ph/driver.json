@@ -1,7 +1,7 @@
 {
   "interface": 1,
   "name": "ezo_ph",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "title": "pH: Atlas Scientific EZO-pH circuit",
   "license": "AGPL-3.0-or-later",
   "summary": "In I2C mode. Calibrate the probe with the maker's instructions first. Written from the maker's datasheet.",

@@ -14,6 +14,9 @@ class Fake:
 
     def write(self, data):
         words = data.decode()
+        if words == "I":
+            self.answer = b"\x01?I,EC, 2.10"
+            return
         if words == "O,?":
             self.answer = b"\x01?,O,EC"
             return

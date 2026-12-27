@@ -1,7 +1,7 @@
 {
   "interface": 1,
   "name": "ezo_ec",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "title": "EC: Atlas Scientific EZO-EC circuit",
   "license": "AGPL-3.0-or-later",
   "summary": "In I2C mode. Calibrate the probe with the maker's instructions first. Written from the maker's datasheet; needs firmware 2.13 or newer.",
