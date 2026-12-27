@@ -51,6 +51,8 @@ python3 hardware/devices.py run devices.json --env node.env          # real hub,
 
 The carbon dioxide sensor measures by itself every 5 seconds, and its reading goes to the hub with its age. Set `altitude`, in metres, if you live high up.
 
+If you only want to read sensors wired to a Raspberry Pi, you need no `devices.json`: [the program at home asks for them](#sensors-wired-to-a-raspberry-pi).
+
 For parts on your network, see [below](#devices-on-your-network). For any other part, [write a driver](#write-a-driver).
 
 `devices.json`:
@@ -107,13 +109,13 @@ The hub shows the first line with its own address and a one-time code. If the hu
 `hub-certificate.pem`, by which these programs know the hub. Nothing else on the computer trusts it. The program then:
 
 1. swaps the code for a key of its own, and keeps it in `enriched-gravity-home` in your user folder. The hub learns the computer's name, or what you give with `--name`;
-2. asks for your MQTT server and looks for devices there, then for [Wi-Fi devices](#wi-fi-devices-without-a-server), [devices with Modbus](#solar-inverters-batteries-and-power-meters), for your [Home Assistant](#home-assistant), for [ESPHome devices](#esphome-asked-directly), and for [other devices that answer in JSON](#any-device-that-answers-in-json). None of them is needed;
+2. asks for your MQTT server and looks for devices there, then for [Wi-Fi devices](#wi-fi-devices-without-a-server), [devices with Modbus](#solar-inverters-batteries-and-power-meters), for your [Home Assistant](#home-assistant), for [ESPHome devices](#esphome-asked-directly), on a Raspberry Pi for [sensors wired to it](#sensors-wired-to-a-raspberry-pi), and for [other devices that answer in JSON](#any-device-that-answers-in-json). None of them is needed;
 3. asks whether the hub may know the names of the sensors. After a yes, the names go to the hub, also those found later;
 4. sends the readings of the sensors that you add in the app, and of no others.
 
 It only connects outward, so your router needs no open port. To answer the questions again, delete `home.json` in that folder.
-Devices with Modbus, the sensors of Home Assistant, ESPHome devices and devices that answer in JSON then count as new ones: add them in the app again. Wi-Fi devices keep their names.
-To look for Wi-Fi devices again, or to add or remove devices with Modbus only, start it once with `--add wifi` or `--add modbus`. For Home Assistant, that is `--add homeassistant`; an empty address removes it. For ESPHome devices, it is `--add esphome`, and for devices that answer in JSON, `--add json`.
+Devices with Modbus, the sensors of Home Assistant, ESPHome devices, wired sensors and devices that answer in JSON then count as new ones: add them in the app again. Wi-Fi devices keep their names.
+To look for Wi-Fi devices again, or to add or remove devices with Modbus only, start it once with `--add wifi` or `--add modbus`. For Home Assistant, that is `--add homeassistant`; an empty address removes it. For ESPHome devices, it is `--add esphome`, for sensors wired to a Raspberry Pi `--add wired`, and for devices that answer in JSON, `--add json`.
 
 The list for the hub has room for up to 200 sensors. Those you added come first and are read also if they don't fit, and the kinds of devices share the rest. If something didn't fit, the
 program says what, and how to get it.
@@ -387,6 +389,33 @@ Good to know:
 - Add a device in one way only. One that Home Assistant or your MQTT server already knows would be there twice.
 
 This is written from ESPHome's documentation and was tested with pretend devices only.
+
+## Sensors wired to a Raspberry Pi
+
+If the sensors are connected to the pins of a Raspberry Pi, run [the program at home](#the-program-at-home) on it. It asks what is connected, and you write no file. It only reads. For relays,
+contacts, flow meters and the ADS1115, use [`devices.json`](#use-a-device).
+
+1. Switch on what you need with `sudo raspi-config` under **Interface Options**: **1-Wire** for DS18B20 thermometers, **I2C** for the others. Then restart the Raspberry Pi.
+   1-Wire takes GPIO 4 for itself, and I2C takes GPIO 2 and 3, so nothing else, such as a relay, may be connected there.
+2. Turn off its power before you connect anything. Both kinds use 3.3 V. The data wire of the thermometers goes to GPIO 4, with a resistor of 4.7 kilo-ohms between data and 3.3 V.
+3. Start the program, or add the sensors later with `python3 hardware/home.py --add wired`.
+4. **Thermometers** are found by themselves. It shows what each one measures now, and you give those you want a name. To tell which is which, warm one with your hand.
+5. **I2C sensors** can't say what they are, so you choose yours from a list and give its address. The program tries it at once and shows what it measures.
+
+It knows these on I2C: SHT30/31/35, BME280 and BMP280, SCD40/41, INA219, and the pH and conductivity circuits of Atlas Scientific.
+
+Good to know:
+
+- **Only name a sensor that is really there.** To measure, the program has to write to its address. If another part has that address, such as a board that drives motors, it could change
+  something. That is why the program doesn't look for I2C parts by itself.
+- A thermometer is known by its serial number. I2C sensors have none that the program could go by: if you put another one of the same kind in its place, its readings count as the same sensor.
+- Each address can be used once. A sensor whose address is also in the `devices.json` in the same folder is left out here. With a driver of your own for I2C in that file, add all I2C sensors there.
+- If another program from this folder uses an address, the sensor has no reading here until that program ends. Programs of others can't be noticed.
+- **Never connect an INA219 to mains voltage.** It is for direct current up to 26 V.
+- If it says "Permission denied", add your user to the group `i2c` with `sudo adduser $USER i2c`, and sign in again.
+- It works on similar boards too, if their Linux has the I2C bus as `/dev/i2c-1`.
+
+This was tested with pretend sensors only.
 
 ## Any device that answers in JSON
 

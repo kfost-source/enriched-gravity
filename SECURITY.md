@@ -512,6 +512,7 @@ Schedules, rules and limits for outputs. [docs/automation.md](docs/automation.md
   see one. It only asks for readings, follows no redirect, uses no proxy, and limits the size and time of an answer. For ESPHome it opens a single address, the event stream. Passwords stay in `esphome-passwords.json`
   on that computer, and a device that once asked for the encrypted form never gets the password itself. Whoever pretends to be it could still try out simple passwords with the answer, so take a long random one. ESPHome says its name but has no number to know it by, so somebody
   in your network can pretend to be the device. Nothing is encrypted, so whoever is on that network can read the readings, and a key in the address of a device that answers in JSON.
+- **Sensors wired to a Raspberry Pi.** The program loads only the drivers in its own folder that measure and control nothing, and talks only to the I2C addresses that were named on that computer. It says nothing to an address that a program with `devices.json` uses.
 - **Modbus** has no password and no encryption. The program at home connects only to addresses on a private network, only after a yes, and can only
   read: it has no code that writes to a device. But once Modbus is switched on in a device, everybody on that network can read it, and often
   change its settings. Where the device offers it, allow reading only, or only the address of the computer that runs the program. Never open its port

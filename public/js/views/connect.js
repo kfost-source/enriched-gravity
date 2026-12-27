@@ -375,7 +375,7 @@ export function connectSection(host, app) {
       body: h('div.col.gap-lg',
         h('div.notice', icon('chip'), h('div.grow', h('b', 'ESP32 or Raspberry Pi Pico W? '), 'One command sets it up over its USB cable.',
           h('div.mt', h('button.btn.sm', { type: 'button', on: { click: busy(async () => { m.close(); await boardDialog(); }) } }, 'Set up a small board')))),
-        h('p.muted', 'For a Raspberry Pi or another computer that switches or measures by itself, make a key here. It runs a Python program that you fill in for your wiring.'),
+        h('p.muted', 'For a Raspberry Pi or another computer that switches or measures by itself, make a key here. It runs a Python program that you fill in for your wiring. If it only has thermometers or common I2C sensors, there is an easier way: go back, choose “A program fetches them”, and run that program on the Raspberry Pi.'),
         session.state.home ? null : reachNote('A controller on that computer works. For any other one, first see: '),
         field('Name', name, 'Add each controller on its own.')),
       actions: [{ label: 'Cancel' }, { label: 'Create key', kind: 'primary', run: async (close) => {
@@ -451,7 +451,7 @@ export function connectSection(host, app) {
   host.append(h('section.card.connect', h('span.eyebrow', 'Connect equipment'), h('h2', more ? 'Your equipment' : 'How do the readings get here?'), list, more ? h('h3', 'Connect more') : null,
     h('div.choices',
       way('wave', 'It sends them itself', 'Home Assistant, Shelly, ESPHome, LoRaWAN, Node-RED, a script, or any service with webhooks.', 'You get a secret address for it', newAddress),
-      way('device', 'A program fetches them', 'For Home Assistant, ESPHome, Zigbee2MQTT, Tasmota and others that use MQTT, Wi-Fi plugs and sensors such as Shelly, solar inverters, batteries and power meters, and any device at home that shows its readings in JSON at a web address. It runs on a computer near them and finds them. No ports to open. Switches it finds are chosen and approved on that computer. Then this page offers to add them.', 'You get a one-time code', () => pairDialog()),
+      way('device', 'A program fetches them', 'For Home Assistant, ESPHome, Zigbee2MQTT, Tasmota and others that use MQTT, Wi-Fi plugs and sensors such as Shelly, solar inverters, batteries and power meters, sensors wired to a Raspberry Pi, and any device at home that shows its readings in JSON at a web address. It runs on a computer near them and finds them. No ports to open. Switches it finds are chosen and approved on that computer. Then this page offers to add them.', 'You get a one-time code', () => pairDialog()),
       way('chip', 'My own controller board', 'ESP32, Pico W or Raspberry Pi with sensors, pumps, valves or relays. The way to go for equipment that is not smart by itself.', 'You get a key or a one-time code for it', addNode))));
   draw();
   return { addNode };

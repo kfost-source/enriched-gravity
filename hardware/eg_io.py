@@ -28,6 +28,20 @@ EVENT = "=QIIII6I"                                 # struct gpio_v2_line_event
 I2C_SLAVE = 0x0703                                 # include/uapi/linux/i2c-dev.h
 
 
+OFD_GETLK, OFD_SETLK = 36, 37                      # include/uapi/asm-generic/fcntl.h: locks that belong to one open file
+READ_LOCK, WRITE_LOCK, NO_LOCK = 0, 1, 2
+FLOCK = "hhqqi4x"                                  # struct flock, or flock64 on 32-bit systems
+READER = 128                                       # the note of a program that only reads is at this byte and the address
+
+
+def note(fd, kind, byte, look=False):
+    """Programs tell each other through locks on the bus file who uses which address. This never waits. The kernel takes a note
+    away when the file is closed, also if the program crashed. With look=True: does somebody else hold a note there?"""
+    data = struct.pack(FLOCK, kind, os.SEEK_SET, byte, 1, 0)
+    got = fcntl.fcntl(fd, OFD_GETLK if look else OFD_SETLK, data)
+    return look and struct.unpack(FLOCK, got)[0] != NO_LOCK
+
+
 def iowr(number, layout):
     return 3 << 30 | struct.calcsize(layout) << 16 | 0xB4 << 8 | number
 
@@ -83,8 +97,13 @@ class I2C:
     def __init__(self, fd):
         self.fd = fd
 
+    def close(self):
+        fd, self.fd = self.fd, None
+        if fd is not None:
+            os.close(fd)
+
     def __del__(self):
-        os.close(self.fd)
+        self.close()
 
     def write(self, data):
         if os.write(self.fd, bytes(data)) != len(data):
@@ -95,6 +114,20 @@ class I2C:
         if len(data) != length:
             raise OSError(errno.EIO, "the I2C device sent too little")
         return data
+
+
+class PoliteI2C(I2C):
+    """For a program that only reads: it says nothing to a part that a program with devices.json uses. A few messages belong
+    together there, and one of ours in between would give both a wrong answer."""
+
+    def __init__(self, fd, address):
+        super().__init__(fd)
+        self.address = address
+
+    def write(self, data):
+        if note(self.fd, WRITE_LOCK, self.address, look=True):
+            raise OSError(errno.EBUSY, "another program on this computer uses this I2C address")
+        super().write(data)
 
 
 class Thermometer:
@@ -186,9 +219,44 @@ class LinuxIO(NetworkIO):
         except BaseException:
             os.close(fd)
             raise
+        return self._i2c(fd, address)
+
+    def _i2c(self, fd, address):
+        try:
+            note(fd, READ_LOCK, address)
+        except (OSError, AttributeError):
+            pass  # it is for others to know: an output must never depend on it
         return I2C(fd)
 
     def onewire(self, serial):
         if not serial or any(c not in "0123456789abcdef-" for c in serial):
             raise ValueError("a 1-Wire serial looks like 28-0123456789ab")
         return Thermometer("/sys/bus/w1/devices/%s/w1_slave" % serial)
+
+
+class PoliteIO(LinuxIO):
+    """For a program that only reads. One such program can use an address, and none while a program with devices.json does."""
+
+    def __init__(self):
+        super().__init__()
+        self.parts = {}
+
+    def i2c(self, address):
+        if address in self.parts:
+            self.parts.pop(address).close()  # opened again after an error
+        self.parts[address] = part = super().i2c(address)
+        return part
+
+    def _i2c(self, fd, address):
+        try:
+            note(fd, WRITE_LOCK, READER + address)
+        except BaseException as e:
+            os.close(fd)
+            if isinstance(e, OSError) and e.errno in (errno.EAGAIN, errno.EACCES):
+                raise OSError(errno.EBUSY, "another program on this computer reads this I2C address already")
+            raise
+        return PoliteI2C(fd, address)
+
+    def close(self):
+        while self.parts:
+            self.parts.popitem()[1].close()
