@@ -61,7 +61,7 @@ test('from the download to a live reading (pretend MQTT server, solar inverter a
   const program = start([path.join('enriched-gravity', 'hardware', 'home.py'), hub.origin, code, '--name', 'Cellar', '--folder', path.join(dir, 'kept'), '--interval', '0.5'], { cwd: dir });
   // Each answer waits for its question: a "yes" in the wrong place would look around in the network of whoever runs this.
   for (const [question, answer] of [['Address of your MQTT server', `127.0.0.1:${port}`], ['Wi-Fi plugs, meters', 'no'], ['or the address of a device)', `127.0.0.1:${roofPort}`],
-    ['Address of another device', ''], ['Address of your Home Assistant', ''],
+    ['Address of another device', ''], ['Address of your Home Assistant', ''], ['Address of an ESPHome device', ''],
     ['Such an address', `http://127.0.0.1:${station.address().port}/live?key=not-for-the-hub`], ['Which of these', '1'], ['What do you call this device', 'Weather'], ['Name of', 'Outside'],
     ['measure all of these itself', 'yes'], ['(empty if that is all): ', ''], ['to your hub? (yes or no)', 'yes']]) {
     await until(question, () => program.said.includes(question));

@@ -366,9 +366,9 @@ class Claimed:
         return self._wifi.output(kind, address, number, n)
 
 
-def load_passwords(folder):
+def load_passwords(folder, name=PASSWORDS):
     """{device: (user, password)}. They stay in this file: not in devices.json, a log or a message to the hub."""
-    path = os.path.join(folder, PASSWORDS)
+    path = os.path.join(folder, name)
     if not os.path.exists(path):
         return {}
     with open(path, encoding="utf-8") as fh:
@@ -383,9 +383,9 @@ def load_passwords(folder):
     return {number: tuple(login) for number, login in kept.items()}
 
 
-def save_passwords(folder, logins):
+def save_passwords(folder, logins, name=PASSWORDS):
     """In one step, and readable by this user only (on Windows, as private as its folder)."""
-    path = os.path.join(folder, PASSWORDS)
+    path = os.path.join(folder, name)
     if os.path.lexists(path + ".new"):
         os.unlink(path + ".new")  # left by a start that was cut off
     with open(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8", newline="\n") as fh:

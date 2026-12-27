@@ -107,13 +107,13 @@ The hub shows the first line with its own address and a one-time code. If the hu
 `hub-certificate.pem`, by which these programs know the hub. Nothing else on the computer trusts it. The program then:
 
 1. swaps the code for a key of its own, and keeps it in `enriched-gravity-home` in your user folder. The hub learns the computer's name, or what you give with `--name`;
-2. asks for your MQTT server and looks for devices there, then for [Wi-Fi devices](#wi-fi-devices-without-a-server), [devices with Modbus](#solar-inverters-batteries-and-power-meters), for your [Home Assistant](#home-assistant), and for [other devices that answer in JSON](#any-device-that-answers-in-json). None of them is needed;
+2. asks for your MQTT server and looks for devices there, then for [Wi-Fi devices](#wi-fi-devices-without-a-server), [devices with Modbus](#solar-inverters-batteries-and-power-meters), for your [Home Assistant](#home-assistant), for [ESPHome devices](#esphome-asked-directly), and for [other devices that answer in JSON](#any-device-that-answers-in-json). None of them is needed;
 3. asks whether the hub may know the names of the sensors. After a yes, the names go to the hub, also those found later;
 4. sends the readings of the sensors that you add in the app, and of no others.
 
 It only connects outward, so your router needs no open port. To answer the questions again, delete `home.json` in that folder.
-Devices with Modbus, the sensors of Home Assistant and devices that answer in JSON then count as new ones: add them in the app again. Wi-Fi devices keep their names.
-To look for Wi-Fi devices again, or to add or remove devices with Modbus only, start it once with `--add wifi` or `--add modbus`. For Home Assistant, that is `--add homeassistant`; an empty address removes it. For devices that answer in JSON, it is `--add json`.
+Devices with Modbus, the sensors of Home Assistant, ESPHome devices and devices that answer in JSON then count as new ones: add them in the app again. Wi-Fi devices keep their names.
+To look for Wi-Fi devices again, or to add or remove devices with Modbus only, start it once with `--add wifi` or `--add modbus`. For Home Assistant, that is `--add homeassistant`; an empty address removes it. For ESPHome devices, it is `--add esphome`, and for devices that answer in JSON, `--add json`.
 
 The list for the hub has room for up to 200 sensors. Those you added come first and are read also if they don't fit, and the kinds of devices share the rest. If something didn't fit, the
 program says what, and how to get it.
@@ -232,7 +232,7 @@ what it found, and writes `devices.json` for what you choose. It is a list to ch
 | What you have | What it needs |
 |---|---|
 | Zigbee2MQTT | Its Home Assistant integration switched on (`homeassistant: enabled: true`), and better also `availability`. Without that, nobody notices a dead sensor at once: its last reading counts for up to 3 hours, or 25 hours for contacts, and a switch out of reach still counts as off |
-| ESPHome | The `mqtt:` part in the device's file |
+| ESPHome | The `mqtt:` part in the device's file. Without an MQTT server, see [ESPHome, asked directly](#esphome-asked-directly) |
 | Tasmota | MQTT set up on the device. Its own way of describing itself is on by default |
 | Anything else that describes itself for Home Assistant | Nothing more, if it uses simple descriptions |
 | Any other device that uses MQTT | Fill in the drivers `mqtt_sensor`, `mqtt_contact` and `mqtt_switch` by hand. This works for Shelly, for example |
@@ -349,6 +349,43 @@ Good to know:
 
 The readings are fetched every 5 seconds, only those you picked. Every 10 minutes the program looks at the others, to see what the device has,
 and sooner if something gave no answer.
+
+## ESPHome, asked directly
+
+[ESPHome](https://esphome.io/) devices can be read without Home Assistant and without an MQTT server, through the web server that ESPHome brings along.
+[The program at home](#the-program-at-home) only reads them.
+
+1. Add this to the device's file, and install it on the device again. Put the password into your `secrets.yaml`:
+
+   ```yaml
+   web_server:
+     port: 80
+     auth:
+       type: digest
+       username: admin
+       password: !secret web_password
+   ```
+
+2. Give the device a fixed address in your router.
+3. Start the program, or add the device later with `python3 hardware/home.py --add esphome`, and type its address, such as `192.168.1.60`.
+4. It shows the device's sensors, contacts and switches. Choose the ones you want. The hub gets the state of a switch, and can't switch it.
+
+Good to know:
+
+- **Use a password.** ESPHome's web server also has buttons for everything that the device can switch, so without one, everybody in your network can press them. With `type: digest`, the
+  password itself is never sent. With `basic` it is sent without encryption, so somebody in your network could read it. It stays on this computer, in
+  `esphome-passwords.json`. If the device refuses it, the program tries it again after an hour. `type: digest` needs a newer ESPHome: if yours doesn't know it, update it first.
+- **How old a reading is:** the device tells the program each reading as it is made. What it says when the program connects is from its memory, so the age is
+  shown as unknown until the next one. For a sensor that is measured every minute, that takes up to a minute. Contacts and switches only say when something changes: a door that nobody
+  opens for a day has a reading that is a day old. Filters such as `heartbeat` repeat an old reading as a new one, and nobody can see that from outside.
+- **Which device it is:** ESPHome's web server doesn't give a number of the device, only its name. If another name answers at the address, there are no readings
+  until you add the device again. So give each device a name of its own.
+- **After you rename a sensor** or change its unit, add the device again: until then it has no reading. Updates of ESPHome don't change the names here.
+- The program keeps one connection open for each device while the hub uses its readings. On an ESP8266 with little free memory, that can be too much. It reads up to 20 devices and up
+  to 60 readings of each.
+- Add a device in one way only. One that Home Assistant or your MQTT server already knows would be there twice.
+
+This is written from ESPHome's documentation and was tested with pretend devices only.
 
 ## Any device that answers in JSON
 

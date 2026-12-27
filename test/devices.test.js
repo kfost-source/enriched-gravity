@@ -38,6 +38,12 @@ test('the program at home takes sensors from other sources too (simulated)', { s
   t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
 });
 
+test('ESPHome devices, asked directly (simulated)', { skip }, (t) => {
+  const run = spawnSync(python, [path.join(import.meta.dirname, 'esphome_test.py')], { encoding: 'utf8', timeout: 120_000 });
+  assert.equal(run.status, 0, run.stderr || String(run.error));
+  t.diagnostic(run.stderr.match(/Ran \d+ tests/)?.[0]);
+});
+
 test('Devices that answer in JSON (simulated)', { skip }, (t) => {
   const run = spawnSync(python, [path.join(import.meta.dirname, 'json_test.py')], { encoding: 'utf8', timeout: 120_000 });
   assert.equal(run.status, 0, run.stderr || String(run.error));
