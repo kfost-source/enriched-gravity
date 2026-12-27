@@ -220,8 +220,8 @@ class Reading:
 class Watch:
     """Looks at a device every few seconds, for as long as somebody wants its readings."""
 
-    def __init__(self, device, log, background, closing):
-        self.device, self.log, self.background, self.closing = device, log, background, closing
+    def __init__(self, device, log, background, closing, tag="wifi"):
+        self.device, self.log, self.background, self.closing, self.tag = device, log, background, closing, tag
         self.seen, self.problem, self.wanted, self.thread = None, "not asked yet", 0, None
         self.starting, self.asked = threading.Lock(), threading.Event()
 
@@ -254,12 +254,12 @@ class Watch:
             try:
                 self.look()
                 if told:
-                    self.log("[wifi] %s answers again" % self.device.address)
+                    self.log("[%s] %s answers again" % (self.tag, self.device.address))
                 pause, told = EVERY_SECONDS, None
             except Exception as e:  # whatever it sent, the next look may be better
                 self.problem = str(e) or type(e).__name__
                 if self.problem != told:
-                    self.log("[wifi] %s: %s" % (self.device.address, self.problem))
+                    self.log("[%s] %s: %s" % (self.tag, self.device.address, self.problem))
                 pause, told = min(MOST_WAIT, pause * 2), self.problem
             self.asked.set()
             self.closing.wait(pause)

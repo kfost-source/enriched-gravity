@@ -244,6 +244,7 @@ An ESP32 or Pico W is set up [with one command](hardware/micropython/README.md#s
    and other devices with MQTT, `python3 hardware/devices.py find ADDRESS` [finds them](hardware/DEVICES.md#devices-on-your-network),
    and `python3 hardware/devices.py find wifi` finds Shelly, Tasmota and others that [need no server](hardware/DEVICES.md#wi-fi-devices-without-a-server).
    For solar inverters, batteries and power meters, see [Modbus](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
+   Other devices at home that show their readings [in JSON at a web address](hardware/DEVICES.md#any-device-that-answers-in-json) can be read too.
    For anything else, write a driver, or fill in `read_sensors()`, `apply_command()`, `fail_safe()` and `LIMITS` in
    [hardware/eg_node.py](hardware/eg_node.py) for your wiring, then run it without `--simulate`.
 4. Switch the project to **Live hardware**.
