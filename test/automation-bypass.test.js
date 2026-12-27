@@ -724,6 +724,7 @@ test('saved states of an earlier version are read, and damaged ones stop the pro
 test('a waiting "off" goes on after a visit to Simulation, with the safe value that the owner set there', async (t) => {
   const { owner, base, command, controller, redesign, put } = await setUp(t, { sim: false });
   const { node } = await controller({ valve_open: 0 });
+  await wait(200); // or its report of 0, a moment before, counts as the answer to the "off" on a slow computer
   await command('valve_open', 0);
   const values = async (limits) => (await node.sync({ values: {}, ...(limits !== undefined && { limits }) })).data.commands.map((c) => c.value);
   assert.deepEqual(await values(0), [0]);
