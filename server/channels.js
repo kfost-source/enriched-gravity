@@ -224,11 +224,11 @@ export function registerChannels(route) {
       throw e;
     }
     const moved = channels.some((c, i) => c.key !== p.channels[i].key || c.group !== p.channels[i].group), other = away.length !== before.size || away.some((key) => !before.has(key));
+    const change = moved ? save(p, channels, 'dashboard arranged', ctx.ip) : undefined; // first, because it can refuse
     if (other) {
       col.projects.update(p.id, { hidden: away });
       audit('owner', 'dashboard_hidden', `${p.name}: ${away.length} hidden on the dashboard`, ctx.ip);
     }
-    const change = moved ? save(p, channels, 'dashboard arranged', ctx.ip) : undefined;
     if (other && !moved) broadcast(p.id, 'design', { revision: p.revision, by: 'owner' });
     return { project: view(p), change };
   });
