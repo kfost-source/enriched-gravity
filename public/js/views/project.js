@@ -565,7 +565,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       for (const { c, el } of cards) {
         const away = c.kind === 'sensor' || isOff(c), gone = away && !showAll && !boardFind.trim();
         if (away) n++;
-        if (el.classList.contains('away') !== gone) { el.classList.toggle('away', gone); changed = true; }
+        if (el.classList.contains('put-away') !== gone) { el.classList.toggle('put-away', gone); changed = true; }
       }
       const said = n ? `${n} hidden` : 'Nothing is hidden now';
       if (text.textContent !== said) text.textContent = said;
@@ -655,7 +655,7 @@ export function projectView(main, id, firstTab, known, saved = null) {
       (tools?.board || body).append(section);
       sections.push(section);
     }
-    hiding?.onChange(() => { for (const el of sections) el.classList.toggle('away', [...el.querySelectorAll('.widget')].every((w) => w.classList.contains('away'))); });
+    hiding?.onChange(() => { for (const el of sections) el.classList.toggle('put-away', [...el.querySelectorAll('.widget')].every((w) => w.classList.contains('put-away'))); });
     if (hiding && tools) tools.top.children[1].after(hiding.el);
     hiding?.look();
     tools?.filter();
