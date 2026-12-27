@@ -11,6 +11,7 @@ repair(settings)             may be missing. Makes settings that are in order ou
                              --add begins with them.
                              A name that a device had must never go to another one, also after home.json was deleted: the
                              hub may still have it picked. A random part in new names does it.
+here()                       may be missing. False on a computer where the source can't have any device: then it is not mentioned there.
 set_up(folder, ask, old)     asks its questions, prints what it found, and returns its settings, or None if it is not
                              wanted. `old` is what it returned before, or None, also if that is damaged and repair() can't help. ask(question, check) is home.ask. They are
                              kept as JSON, so use only what JSON gives back unchanged: no tuples, and text as keys.
@@ -37,5 +38,6 @@ import eg_homeassistant
 import eg_json_home
 import eg_modbus_home
 import eg_wifi_home
+import eg_wired
 
-SOURCES = (eg_wifi_home, eg_modbus_home, eg_homeassistant, eg_esphome, eg_json_home)
+SOURCES = (eg_wifi_home, eg_modbus_home, eg_homeassistant, eg_esphome, eg_wired, eg_json_home)

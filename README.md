@@ -244,6 +244,7 @@ An ESP32 or Pico W is set up [with one command](hardware/micropython/README.md#s
    and other devices with MQTT, `python3 hardware/devices.py find ADDRESS` [finds them](hardware/DEVICES.md#devices-on-your-network),
    and `python3 hardware/devices.py find wifi` finds Shelly, Tasmota and others that [need no server](hardware/DEVICES.md#wi-fi-devices-without-a-server).
    For solar inverters, batteries and power meters, see [Modbus](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
+   Sensors wired to a Raspberry Pi can be read [without writing a file](hardware/DEVICES.md#sensors-wired-to-a-raspberry-pi).
    ESPHome devices can also be [asked directly](hardware/DEVICES.md#esphome-asked-directly), without a server.
    Other devices at home that show their readings [in JSON at a web address](hardware/DEVICES.md#any-device-that-answers-in-json) can be read too.
    For anything else, write a driver, or fill in `read_sensors()`, `apply_command()`, `fail_safe()` and `LIMITS` in

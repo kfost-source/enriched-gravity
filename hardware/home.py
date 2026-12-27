@@ -487,7 +487,7 @@ def start(args):
         set_up_more(settings, folder, args.add)
         write_private(kept, json.dumps(settings, indent=2) + "\n")
     for source in SOURCES:
-        if source.KEY not in settings:  # home.json is older. Nobody may be there to answer a question
+        if source.KEY not in settings and getattr(source, "here", lambda: True)():  # home.json is older. Nobody may be there to answer a question
             print("New: this program can now read %s. Start it once with --add %s" % (source.TITLE, source.KEY))
 
     home = Home(settings["share"])
