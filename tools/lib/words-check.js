@@ -248,12 +248,11 @@ export async function wordsChecks(fx, check, shots) {
       assert.doesNotMatch(await text('body'), /20\d\d/, 'nobody who is not signed in learns when');
       await picture('restore-sign-in');
       // A code works once, so the one from the last half minute may be refused.
+      // On a slow machine the sign-in takes a while: then the form is gone only at the next look.
       for (let i = 0; i < 8; i++) {
-        await page.eval(`(() => { const [user, pass, code] = document.querySelectorAll('form input'); user.value = '${OWNER}'; pass.value = '${hub.password}'; code.value = '${hub.code()}'; return 1; })()`);
-        await page.click('form button[type=submit]');
-        await new Promise((r) => setTimeout(r, 1500));
-        if (await page.eval(`!document.querySelector('form')`)) break;
-        await new Promise((r) => setTimeout(r, 4000));
+        const asks = await page.eval(`(() => { const form = document.querySelector('form'); if (!form) return false; const [user, pass, code] = form.querySelectorAll('input'); user.value = '${OWNER}'; pass.value = '${hub.password}'; code.value = '${hub.code()}'; form.querySelector('button[type=submit]').click(); return true; })()`);
+        if (!asks) break;
+        await page.until(`!document.querySelector('form')`, 'signed in', 5500).catch(() => {});
       }
       await page.until(says('Your backup is back in place', '.modal'), 'the good news');
       await picture('restore-done');
