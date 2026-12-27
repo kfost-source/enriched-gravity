@@ -459,14 +459,9 @@ def label_of(name):
     return clean(" ".join(words)).strip()[:40].strip() or "Value"
 
 
-def key_for(label, taken):
-    key = first = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")[:34].strip("_") or "value"
-    n = 1
-    while key in taken:
-        n += 1
-        key = "%s_%d" % (first, n)
-    taken.add(key)
-    return key
+def key_for(label):
+    """With a random part, so that no other reading ever gets the name of one that was dropped."""
+    return "%s_%s" % (re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")[:30].strip("_") or "value", secrets.token_hex(4))
 
 
 def show(got):
@@ -507,6 +502,9 @@ def add(ask, folder, devices, logins, host):
     if len(rows) < len(there):
         print("  Left out, because they have no reading now: %d" % (len(there) - len(rows)))
 
+    if before:
+        print("  Choose all that you want to have from now on, also those that you chose before.")
+
     def some(answer):
         picked = numbers(len(rows))(answer)
         if len(picked) > MOST_POINTS:
@@ -516,11 +514,11 @@ def add(ask, folder, devices, logins, host):
     if not picked:
         print("  Nothing was %s." % ("changed" if old else "added"))
         return
-    points, taken = [], {p["key"] for p in before.values()}  # the name of a reading never goes to another one
+    points = []
     for name, label, unit, _ in picked:
         p = before.pop(same(before, name), None)
-        points.append({"key": p["key"] if p and p["unit"] == unit and domain(p["entity"]) == domain(name) else key_for(label, taken), "entity": name, "label": label, "unit": unit})
-    d = {"id": old["id"] if old and old["title"] == title else "%s_%s" % (key_for(title, set())[:30].strip("_"), secrets.token_hex(4)), "name": title[:40].strip(), "title": title, "host": host, "login": how, "points": points}
+        points.append({"key": p["key"] if p and p["unit"] == unit and domain(p["entity"]) == domain(name) else key_for(label), "entity": name, "label": label, "unit": unit})
+    d = {"id": old["id"] if old and old["title"] == title else key_for(title), "name": title[:40].strip(), "title": title, "host": host, "login": how, "points": points}
     logins.pop(old["id"] if old else None, None)
     if login and how:
         logins[d["id"]] = login

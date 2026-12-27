@@ -187,7 +187,7 @@ class Esphome(unittest.TestCase):
             device = self.device(CELLAR, chunked=chunked)
             settings = self.add(device)
             d = settings["devices"][0]
-            self.assertEqual([(p["key"], p["entity"], p["unit"]) for p in d["points"]], [("outside_temperature", "sensor/Outside Temperature", "°C"), ("humidity", "sensor/Humidity", "%"),
+            self.assertEqual([(p["key"][:-9], p["entity"], p["unit"]) for p in d["points"]], [("outside_temperature", "sensor/Outside Temperature", "°C"), ("humidity", "sensor/Humidity", "%"),
                                                                                          ("tank_low", "binary_sensor/Tank Low", ""), ("fan", "switch/Fan", "")])
             self.assertRegex(d["id"], r"^cellar_[0-9a-f]{8}$")
             source, names = self.source(settings)
@@ -261,11 +261,11 @@ class Esphome(unittest.TestCase):
         # Asked again, with the new names: the name for the hub stays where it is sure.
         device.entities = [sensor("Outside Temperature", "7 °C", 7), sensor("New", "1 V", 1)]
         again = self.add(device, old=settings)
-        self.assertEqual([again["devices"][0]["id"]] + [p["key"] for p in again["devices"][0]["points"]], [settings["devices"][0]["id"], "outside_temperature", "new"])
+        self.assertEqual([again["devices"][0]["id"]] + [p["key"] for p in again["devices"][0]["points"]], [settings["devices"][0]["id"], settings["devices"][0]["points"][0]["key"], again["devices"][0]["points"][1]["key"]])
         # A unit that changed makes it another reading, and two of the same name get names of their own.
         device.entities = [sensor("Outside Temperature", "45 °F", 45), sensor("Shed/Outside Temperature", "9 °C", 9)]
         third = self.add(device, old=again)
-        self.assertEqual([p["key"] for p in third["devices"][0]["points"]], ["outside_temperature_2", "shed_outside_temperature"])
+        self.assertEqual(len({p["key"] for x in (again, third) for p in x["devices"][0]["points"]}), 4)
 
     def test_passwords(self):
         for kind in ("basic", "digest"):
