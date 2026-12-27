@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import devices as approved  # noqa: E402
 import eg_node  # noqa: E402
-from devices import yes_or_no  # noqa: E402
+from devices import WAITING, settle, yes_or_no  # noqa: E402
 from eg_devices import DeviceError, clean, fingerprint, hidden  # noqa: E402
 from eg_find import TOPICS, Finder  # noqa: E402
 from eg_mqtt import Mqtt, check_settings  # noqa: E402
@@ -38,7 +38,6 @@ from eg_sources import SOURCES  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DRIVERS = os.path.join(HERE, "drivers")
-WAITING = ".next"          # devices.json with new switches, until they are approved
 LONGEST_NAME = 120
 MOST_FOUND = 200           # sensors offered to the hub
 FOUND_BYTES = 20 * 1024    # a whole message may have 32 KiB
@@ -386,23 +385,6 @@ def add_switches(settings, folder):
         approved.tell(chosen)
         print("In the app, open the Hardware tab of your project (Live hardware): it offers to add those that the project does not have yet.\n"
               "If the project has an output with one of these keys already, that one now switches this device too.")
-
-
-def settle(out):
-    """End what add_switches began, also if the program was closed or the power failed meanwhile. With a yes, approved.json has
-    the fingerprint of the file that waits, and that takes its place. Without one, it goes."""
-    real = os.path.realpath(out)
-    if not os.path.lexists(real + WAITING):
-        return
-    try:
-        wanted = approved.parse(approved.read_file(approved.approval_path(out)), "approved.json")
-        yes = isinstance(wanted, dict) and wanted.get("devices") == fingerprint(approved.read_file(real + WAITING))
-    except DeviceError:  # there is no approval, or it is damaged
-        yes = False
-    if yes:
-        os.replace(real + WAITING, real)
-    else:
-        os.unlink(real + WAITING)
 
 
 def mqtt_switches(server, folder, ask):

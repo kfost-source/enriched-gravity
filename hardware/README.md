@@ -139,6 +139,8 @@ X-EG-Signature: <64 hex characters>
   from 2 on, and one of more than 30 days counts as unknown. A reading without an age is from now. If a round of your node can take longer than that,
   work the age out just before sending. An older hub leaves a reading with an age out, so send one of a sensor of your own that way only after a reply with
   `"ages": true`.
+  Age and time count from when a message is read by the hub. If the hub's computer stands still, a message that waited meanwhile looks as if it had just been sent: in a test
+  in which the hub stood still for 20 seconds, one reading was saved 19 seconds late.
   For an output, leave the age out if you can read its state now. An "on" with an age counts like one from now. An "off" with an age is no sign that it has stopped:
   its running time ends with an "off" without an age, or when the node confirms a command to switch it off. Unless the output is meant to run, the hub sends that command.
 - `acks`: ids of commands this node has applied since its last sync.

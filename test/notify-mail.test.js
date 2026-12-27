@@ -206,6 +206,36 @@ test('it stays that way while the server says "later" or hangs up, until a sign-
   await s.untilMail(2); // the stop shows that the password is right, so the leak doesn't wait for its hour
 });
 
+test('places with the same mailbox share the wait after a wrong password, and one with another password does not', { skip: noOpenssl }, async (t) => {
+  const s = await withMail(t), a = await s.real('Line A'), other = await s.real('Line B'), tries = () => s.m.said.filter((x) => x.startsWith('AUTH')).length;
+  for (const to of ['me@example.net', 'you@example.net']) await s.owner.call('POST', `/api/notify/${(await s.addMail({ to })).data.destination.id}/on`);
+  let how = () => '535 no';
+  s.m.answer = (line) => (line.startsWith('AUTH') ? how() : undefined);
+  await leak(s, other);
+  await s.press(a);
+  await s.pass(3 * HOUR);
+  const first = tries();
+  assert.ok(first <= 18, `${first} tries in three hours`); // one place alone: 14 with a leak and a stop
+  assert.deepEqual((await s.list()).map((d) => [d.last.code, d.failing]), [['login', true], ['login', true]], 'both say so');
+  await s.pass(3 * HOUR);
+  assert.ok(tries() - first <= 10, `${tries() - first} more tries in three hours`); // as one place alone
+  // The right password for the same mailbox, at a place of its own, waits for nobody.
+  const right = Buffer.from('\0hub@example.org\0right').toString('base64');
+  s.m.answer = (line) => (line.startsWith('AUTH') && !line.endsWith(right) ? '535 no' : undefined);
+  await s.owner.stepUp();
+  const third = (await s.addMail({ to: 'third@example.net', password: 'right' })).data.destination;
+  await s.owner.call('POST', `/api/notify/${third.id}/on`);
+  await s.release(a);
+  await s.press(a);
+  await s.pass(2 * MINUTE);
+  await s.untilMail(1);
+  s.m.answer = () => undefined;
+  await s.pass(33 * MINUTE);
+  const got = (to) => s.m.mail.filter((m) => readMail(m).head.includes(`To: <${to}>`)).map((m) => readMail(m).text).join();
+  for (const to of ['me@example.net', 'you@example.net']) assert.ok(got(to).includes('Line A') && got(to).includes('Line B'), `${to}: ${got(to)}`);
+  assert.deepEqual((await s.list()).map((d) => d.last.code), [null, null, null]);
+});
+
 test('the mail server is checked like any other place', { skip: noOpenssl }, async (t) => {
   const s = await withMail(t, { names: { 'local.example.org': ['127.0.0.1'], 'mixed.example.org': [`${WEB} ${HOME}`], 'wrong.example.org': [WEB] } });
   const no = async (more, status, error) => {

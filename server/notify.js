@@ -80,6 +80,7 @@ const isUrgent = (a) => a.kind === 'pump' || (a.kind === 'stop' && !!a.detail);
 
 const working = new Map(); // destination -> what only matters now
 const BOOT = uptime(), STARTED = now();
+const BOX_KEY = crypto.randomBytes(32).toString('hex');
 /**
  * An emergency stop has a queue of its own, which shares nothing with that of all other alerts: whatever they do, and
  * whatever the server answers, an open stop is tried again soon, until it arrives. Tries are at least a minute
@@ -101,9 +102,21 @@ function of(d) {
     const before = sent.filter((x) => x[1] === name).map(([at, , keys]) => ({ up: up - (t - at), keys }));
     return { name, first: new Map(), tried: new Map(), marks: new Map(), unanswered: new Map(), seen: new Map(), over: new Map(), sent: before, busy: false, fails: 0, next: 0, tryAt: Math.max(-Infinity, ...before.map((x) => x.up)) };
   };
-  working.set(d.id, (o = { last: null, arrived: -Infinity, queues: QUEUES.map(queue) }));
+  working.set(d.id, (o = { last: null, mailbox: mailboxOf(d), arrived: -Infinity, queues: QUEUES.map(queue) }));
   return o;
 }
+/** What places with the same mailbox share: its provider counts the wrong passwords for all of them together. With another password, a place is on its own, so that a wrong one never holds up a right one. */
+const mailboxes = new Map(); // -> { queue: { busy: whether one of them is trying the password now, refused: how often in a row } }
+function mailboxOf(d) {
+  if (d.type !== 'email') return null;
+  try {
+    const { login, password } = secretOf(d), key = S.hmacHex(BOX_KEY, JSON.stringify([d.host, login, password]));
+    return mailboxes.get(key) || mailboxes.set(key, Object.fromEntries(QUEUES.map((x) => [x, { busy: false, refused: 0 }]))).get(key);
+  } catch {
+    return null; // sealed with another key: nothing can be sent, and that is said there
+  }
+}
+const sameMailbox = (o) => (o.mailbox ? [...working.values()].filter((x) => x !== o && x.mailbox === o.mailbox) : []);
 const worksAgain = (w) => Object.assign(w, { fails: 0, next: 0, noLogin: false });
 const secretOf = (d) => JSON.parse(S.unseal(d.secret, `notify:${d.id}`));
 
@@ -188,6 +201,12 @@ function consider(d, o, w, open, t, up) {
     if (w.sent.length >= PER_HOUR + room) return;
   }
 
+  const tries = w.noLogin && o.mailbox?.[w.name];
+  if (tries) {
+    if (tries.busy) return; // another place is trying the same password right now, and its answer counts for this one too
+    tries.busy = true;
+  }
+
   const count = due.length;
   let turns = due; // who goes to the end of the line first
   if (w.name === 'stop') { // each stop is named, so there are only so many in a message. Those that waited longest go first
@@ -233,7 +252,10 @@ function consider(d, o, w, open, t, up) {
     for (const x of over.values()) if (taken) x.unanswered++;
     settle(d, w, enough, new Map([...over].filter(([, x]) => (x.tries >= OVER_TRIES && uptime() - x.up >= OVER_FOR) || x.unanswered >= UNANSWERED)));
     if (enough.length) save();
-  }).catch((error) => log.error('messages_failed', 'Messages outside the app could not be worked out.', { error })).finally(() => (w.busy = false));
+  }).catch((error) => log.error('messages_failed', 'Messages outside the app could not be worked out.', { error })).finally(() => {
+    w.busy = false;
+    if (tries) tries.busy = false;
+  });
 }
 /** These arrived, or are not tried any more. */
 function settle(d, w, alerts, over) {
@@ -249,20 +271,36 @@ function settle(d, w, alerts, over) {
   }
   for (const [key, x] of over) if (w.over.get(key) === x) w.over.delete(key);
 }
+/** All that waited because of the password goes on, also at the other places with this mailbox. @param but these queues are left as they are */
+function passwordWorks(o, ...but) {
+  for (const x of Object.values(o.mailbox ?? {})) x.refused = 0;
+  for (const x of [o, ...sameMailbox(o)].flatMap((y) => y.queues)) if (!but.includes(x) && x.noLogin) worksAgain(x);
+}
 function result(d, o, w, error) {
   const code = error ? (error instanceof NotSent ? error.code : 'failed') : null;
   o.last = { at: now(), code };
   if (!error) {
     o.arrived = uptime();
-    for (const x of o.queues) if (x !== w && x.noLogin) worksAgain(x); // the password is right
+    passwordWorks(o, w);
     return worksAgain(w); // the other queue can still fail: the server may not take those, or not as many
   }
   // Until a sign-in works again, whatever else goes wrong in between.
   if (code === 'login' || code === 'login-later') w.noLogin = true;
   else if (['sender', 'recipient', 'unanswered'].includes(code)) w.noLogin = false;
+  if (['sender', 'recipient', 'unanswered'].includes(code)) passwordWorks(o, ...o.queues); // this place itself still has a problem
+  const shared = w.noLogin && o.mailbox?.[w.name];
   const after = w.name === 'rest' ? RETRY : w.noLogin ? RETRY_STOP_LOGIN : code === 'unanswered' ? RETRY_STOP_TAKEN : RETRY_STOP;
-  w.next = uptime() + (after[w.fails] ?? after.at(-1));
+  w.next = uptime() + (after[Math.max(w.fails, shared ? shared.refused : 0)] ?? after.at(-1));
   w.fails++;
+  if (shared && code.startsWith('login')) {
+    shared.refused++;
+    for (const other of sameMailbox(o)) for (const x of other.queues) if (x.name === w.name) { // it need not find out for itself
+      Object.assign(x, { noLogin: true, next: Math.max(x.next, w.next) });
+      if (!x.first.size) continue; // it has nothing to say now
+      x.fails = Math.max(x.fails, w.fails);
+      other.last = o.last;
+    }
+  }
   // Only where to, never the whole address: it can be a secret.
   if (w.fails === 1) log.warn('message_not_sent', `A message to ${d.host} could not be sent (${code}). It is tried again.`, code === 'failed' ? { error } : undefined);
 }
@@ -434,7 +472,10 @@ export function registerNotify(route) {
     const o = of(d);
     if (error && !(error instanceof NotSent)) log.error('message_test_failed', 'A test message could not be made.', { error });
     o.last = { at: now(), code: error ? (error instanceof NotSent ? error.code : 'failed') : null };
-    if (!error) o.queues.forEach(worksAgain);
+    if (!error) {
+      o.queues.forEach(worksAgain);
+      passwordWorks(o);
+    }
     return { destination: view(d) };
   });
 

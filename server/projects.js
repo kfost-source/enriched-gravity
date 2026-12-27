@@ -11,7 +11,7 @@ import { checkDesign, checkSource, copySettings, endAll, hasLimits, saveDesign }
 import { outputFacts } from './automation-format.js';
 import { keepBefore, keysKept, nextRevision, wouldClose } from './design-history.js';
 import { hasDosing, reliesOn } from './dosing-hub.js';
-import { latest, broadcast, checkAllOff, endPresses, mayStillRun, queueCommand, deleteProjectData, forgetProject, forgetReading, redesignSim, switchSource, linksOf, nodeView, quietOf, recall, safeUnknown, safeValues, simulatedValue } from './telemetry.js';
+import { latest, broadcast, checkAllOff, endPresses, mayStillRun, queueCommand, deleteProjectData, firstWords, forgetProject, forgetReading, redesignSim, switchSource, linksOf, nodeView, quietOf, recall, safeUnknown, safeValues, simulatedValue } from './telemetry.js';
 import { hubClock } from './clock.js';
 import { saveWords } from './last-words.js';
 import { allSeen, differences, inWords, seenByOwner, takenAway, takenAwayPrint, touched } from './watched.js';
@@ -282,6 +282,7 @@ export function applyDesign(p, design, actor, ip = '', read) {
   if (next.channels) {
     for (const c of p.channels) if (c.kind === 'sensor' && !before.some((x) => x.key === c.key)) forgetReading(p.id, c.key); // from before it was removed
     redesignSim(p, before);
+    firstWords(p);
     saveWords(p);
     recall(p);
   }
@@ -306,6 +307,7 @@ export function createProject(b, actor, ip = '') {
   if (byAi) {
     if (all.length >= MOST_BY_AI) throw new HttpError(400, 'too_many_projects', 'There is little room left for projects, so only the owner can create more, in the app.');
     const twin = all.find((p) => p.name.trim().toLowerCase() === name.toLowerCase());
+    if (twin?.archived) throw new HttpError(409, 'name_taken', `There is a project called "${twin.name}" in the archive (${twin.id}), and only the owner can take it out of there. Ask the owner, or choose another name.`);
     if (twin) throw new HttpError(409, 'name_taken', `There is a project called "${twin.name}" already (${twin.id}). Go on with that one, or choose another name.`);
     // Counted twice: a deleted project is missing in the first, and a restart forgets the second.
     if (all.filter((p) => p.createdBy && Math.abs(now() - p.created) < 86_400_000).length >= DAY_BY_AI || !S.rateLimit('ai-projects', DAY_BY_AI, 86_400_000)) throw new HttpError(429, 'rate_limited', `AI connections can create ${DAY_BY_AI} projects a day, all together. The owner can create more in the app.`);

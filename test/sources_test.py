@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 import unittest.mock
@@ -299,7 +300,7 @@ class Sources(unittest.TestCase):
             os.chmod(out, 0o640)
             mode = os.stat(out).st_mode
             add(folder, "fan", "no", cut)
-            self.assertEqual(sorted(os.listdir(folder)), ["approved.json", "devices.json", "devices.json.next"])
+            self.assertEqual(sorted(os.listdir(folder)), ["approved.json", "devices.json", "devices.json" + home.WAITING])
             self.assertEqual(works(folder), ["pump"], "what was approved goes on")
             home.settle(out)
             self.assertEqual((sorted(os.listdir(folder)), works(folder)), (["approved.json", "devices.json"], ["pump"]))
@@ -308,11 +309,59 @@ class Sources(unittest.TestCase):
             self.assertEqual((sorted(os.listdir(folder)), works(folder)), (["approved.json", "devices.json"], ["pump", "fan"]))
             self.assertEqual(os.stat(out).st_mode, mode)
             for damaged in ("", "[]", "{}"):
-                shutil.copy(out, out + ".next")
+                shutil.copy(out, out + home.WAITING)
                 with open(os.path.join(folder, "approved.json"), "w") as fh:
                     fh.write(damaged)
                 home.settle(out)
-                self.assertFalse(os.path.exists(out + ".next"), damaged)
+                self.assertFalse(os.path.exists(out + home.WAITING), damaged)
+
+    def waiting(self, folder, yes=True):
+        """A new devices.json that waits beside the old one. Returns the path of the old one."""
+        out = os.path.join(folder, "devices.json")
+        for path, text in ((out, "old"), (out + home.WAITING, "new")):
+            with open(path, "w") as fh:
+                fh.write(text)
+        with open(os.path.join(folder, "approved.json"), "w") as fh:
+            json.dump({"devices": home.fingerprint(b"new" if yes else b"old")}, fh)
+        return out
+
+    def test_a_file_that_cannot_be_replaced_is_written_over(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = self.waiting(folder)
+            with unittest.mock.patch("os.replace", side_effect=OSError(16, "Device or resource busy")):  # mounted into a container
+                home.settle(out)
+                self.assertEqual((home.approved.read_file(out), sorted(os.listdir(folder))), (b"new", ["approved.json", "devices.json"]))
+                self.waiting(folder)
+                with unittest.mock.patch("os.fsync", side_effect=OSError(28, "No space left on device")), self.assertRaisesRegex(home.DeviceError, "No space left.*waits in .*put that in its place"):
+                    home.settle(out)
+                self.assertEqual(home.approved.read_file(out + home.WAITING), b"new", "the next start can do it again")
+                home.settle(out)
+                self.assertEqual(home.approved.read_file(out), b"new")
+            self.waiting(folder, yes=False)
+            with unittest.mock.patch("os.unlink", side_effect=PermissionError(13, "Permission denied")):
+                home.settle(out)  # one that nobody approved is no reason not to start
+            self.assertEqual(home.approved.read_file(out), b"old")
+
+    def test_files_beside_devices_json(self):
+        """What a start that was cut off left behind goes. The owner's own files stay."""
+        with tempfile.TemporaryDirectory() as folder:
+            out = os.path.join(folder, "devices.json")
+            half, own = out + home.WAITING + ".new", [out + ".next", out + ".old"]
+            for path in (half, *own):
+                open(path, "w").close()
+            home.settle(out)
+            self.assertTrue(os.path.exists(half), "another start may be writing it right now")
+            os.utime(half, (time.time() - 100,) * 2)
+            home.settle(out)
+            self.assertEqual(sorted(os.listdir(folder)), sorted(os.path.basename(p) for p in own))
+
+    def test_devices_py_ends_it_too(self):
+        run = types.SimpleNamespace(drivers=home.DRIVERS, fake=False)
+        with tempfile.TemporaryDirectory() as folder:
+            run.config = out = self.waiting(folder)
+            with unittest.mock.patch.object(home.approved, "connect", side_effect=home.DeviceError("enough")), self.assertRaisesRegex(home.DeviceError, "enough"):
+                home.approved.command_run(run)
+            self.assertEqual((home.approved.read_file(out), sorted(os.listdir(folder))), (b"new", ["approved.json", "devices.json"]))
 
     def test_a_second_start_while_the_first_asks(self):
         found = {"label": "Pump", "unit": "", "type": "boolean", "output": True, "driver": "mqtt_switch", "point": "on", "settings": {"state": "a", "command": "a/set", "online": "b=yes"}}
@@ -340,7 +389,7 @@ class Sources(unittest.TestCase):
             for approved, holds in (("new", "new"), ("else", "old")):
                 with open(real, "w") as fh:
                     fh.write("old")
-                with open(real + ".next", "w") as fh:
+                with open(real + home.WAITING, "w") as fh:
                     fh.write("new")
                 with open(os.path.join(folder, "approved.json"), "w") as fh:
                     json.dump({"devices": home.fingerprint(approved.encode())}, fh)

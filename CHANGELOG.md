@@ -40,6 +40,8 @@ devices, controllers and AI connections.
   for dosing, schedules and rules that the hub stopped and that wait for you, and for a dosing pump that runs although it should be off.
 - **Messages outside the app** about new alerts, through [ntfy](https://ntfy.sh) (open source, the public server or your own), a webhook, or e-mail from your own mailbox. Off until
   you set them up under **Alerts**. They say only that something needs attention, and in which project, unless you choose more.
+- **Two places for e-mail with the same mailbox** share the wait after a wrong password, so that its provider is less likely to lock it.
+- **A sensor that is changed from a number to on/off** warns at once if its controller reported "on" last, also while that controller is away.
 - **A quiet alert** when dosing has waited more than a day for something that only you can do, such as a calibration or fresh water. It is on the Alerts page only,
   unless you choose "Also quiet alerts" for messages.
 - **Automation:** schedules and rules for outputs, with a preview first. They run in Simulation only for now.
@@ -70,6 +72,7 @@ devices, controllers and AI connections.
 - **Solar inverters, batteries, power meters and industrial controllers** that speak Modbus over the network: the program at home finds those that describe
   themselves (SunSpec), has a list of other meters and car chargers, and takes registers that you enter. It only reads. See
   [hardware/DEVICES.md](hardware/DEVICES.md#solar-inverters-batteries-and-power-meters).
+- **Adding a switch at home** also finishes when the power failed right after your yes, when `devices.json` is mounted into a container, and when `devices.py` is started next. Files of your own beside `devices.json` are left alone.
 - **Download the programs for controllers** from the hub itself.
 - **The drivers for Atlas EZO circuits and SHT3x sensors check which part answers** before they take a reading, at the start and after each error. If you use one of them in `devices.json`, approve that file again
   after the update.
@@ -105,6 +108,7 @@ devices, controllers and AI connections.
 - **An AI connection can create a project,** empty and in Simulation, and read alerts, schedules, rules, limits and the emergency stop, so that it can say
   why a pump does not run. It still cannot change any of them. Connections that you approved before get this once you press "Allow" on the **AI connection**
   page. There you can also take permissions away, and a new connection can replace the old one.
+- **An AI connection that reads live values of an archived project** is told that it is in the archive.
 - **An AI connection can suggest a schedule or a rule.** It waits on the **Automation** tab, marked with who suggested it and why. Nothing runs until you have
   checked and saved it, tried it in a preview and switched it on. One press dismisses it.
 - **Clearer answers for AI connections:** times as a clock shows them, how old each reading is, what became of a command, and errors that name the choices.

@@ -460,6 +460,21 @@ function expire(pid, c, why) {
   broadcast(pid, 'command', { id: c.id, channel: c.channel, value: c.value, status: 'expired', by: c.by, ...(why && { why }) });
 }
 
+/**
+ * A number that is an on/off sensor from now on: what its controller said last is its first word, or a leak would only be noticed
+ * once the controller is back. Call this after a change of the design, before saveWords().
+ */
+export function firstWords(project) {
+  if (project.sim?.enabled) return;
+  const { values } = liveOf(project.id), words = wordsOf(project);
+  for (const c of project.channels) {
+    const x = c.kind === 'sensor' && c.type === 'boolean' && !words[c.key] && values[c.key], v = x ? fitted(c, x.v) : undefined;
+    if (v === undefined) continue;
+    const node = col.nodes.all().find((n) => n.projectId === project.id && n.channels?.includes(c.key) && !Object.hasOwn(n.words || {}, c.key));
+    if (node) hearController(node, c, v, x.t !== null);
+  }
+}
+
 /** Shows the last words about on/off sensors that have no reading: after a start, after Simulation, or when a sensor is in the design again. */
 export function recall(project) {
   if (project.sim?.enabled) return;
