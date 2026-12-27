@@ -566,7 +566,7 @@ svg.plan .flow { stroke-dasharray: 7 9; animation: dash 1s linear infinite; }
 .widget .head span:not(.dot) { line-height: 1.35; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; } /* the end of a name often tells most */
 .widget .val { font-weight: 600; font-variant-numeric: tabular-nums; font-size: 28px; line-height: 1.1; }
 .widget.words .val { font-size: 19px; line-height: 1.3; }
-.widget .val small { font-size: 13px; color: var(--muted); margin-left: 5px; }
+.widget .val small { font-size: 13px; color: var(--muted); margin-left: 5px; display: inline-block; max-width: 100%; } /* a unit goes to the next line as a whole */
 .widget svg.sparkline { display: block; width: 100%; height: 38px; }
 .widget.warn { border-color: var(--warn-line); }
 /* Simulated values look different from real ones, also without reading anything. */
